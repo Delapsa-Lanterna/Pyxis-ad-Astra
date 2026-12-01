@@ -4,7 +4,8 @@ import { createShipSpec, createWeaponSpec, createDefaultVariant, createDefaultSk
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { fixtureCsvRecord, fixtureJointSnapshot, fixtureSpecRecord } from '@/test/fixtures/joint-edit/joint-record';
 import { csvDraftRow, csvTableIndex } from '@/test/fixtures/csv-row';
-import { jointProblemBlocks } from '@/domain/joint-edit';
+import { jointObject, jointProblemBlocks } from '@/domain/joint-edit';
+import { variantJointFixture } from '@/test/fixtures/joint-edit/variant-joint-edit';
 import { validateJointFiles, createJointFileValidation } from './joint-editor-validation';
 import { sessionUpdateFixture } from '@/test/fixtures/write-result';
 
@@ -107,6 +108,31 @@ describe('joint file validation', () => {
     expect(JSON.stringify(snapshot)).toBe(before);
     await validateJointFiles(snapshot, {});
     expect(reads.context).toHaveBeenCalledTimes(3);
+  });
+  it.each(['local', 'reference'] as const)('blocks a built-in weapon conflict in the %s layer of the final variant', async (layer) => {
+    const snapshot = variantJointFixture();
+    const record = snapshot.records.find((item) => item.key === 'variant')!;
+    const local = jointObject(record.value);
+    const weaponGroups = [{ mode: 'LINKED', autofire: false, weapons: { WS1: 'other_weapon' } }];
+    if (layer === 'reference') {
+      const source = { ...record.source!, source: 'reference' as const, path: 'R:/mod/sample.variant' };
+      record.composition = {
+        replace: false,
+        excluded: [],
+        layers: [{ source, version: { path: source.path, fingerprint: 'layer' }, replace: false, data: { weaponGroups } }],
+      };
+    }
+    const values = { variant: { state: 'present' as const, value: { ...local, weaponGroups: layer === 'local' ? weaponGroups : [] } } };
+    const conflicts = (await validateJointFiles(snapshot, values, undefined, [], snapshot)).filter(
+      (issue) => issue.code === 'variant.builtin_weapon_conflict',
+    );
+    expect(conflicts).toMatchObject([
+      {
+        severity: 'error',
+        location: { path: record.source!.path, field: 'weaponGroups[0].weapons["WS1"]' },
+      },
+    ]);
+    expect(jointProblemBlocks(snapshot, values, conflicts[0]!)).toBe(true);
   });
   it('reports an unreadable table independently and validates the remaining table', async () => {
     const snapshot = fixture();

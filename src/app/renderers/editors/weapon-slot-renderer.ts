@@ -152,7 +152,7 @@ function drawOutline(ctx: CanvasRenderingContext2D, type: string, radius: number
     stroke(drawTriangle, radius * 1.1);
   } else if (type === 'STATION_MODULE') {
     stroke(drawHexagon, radius * 0.92);
-  } else if (type !== 'SYSTEM') {
+  } else {
     stroke(drawPentagon, radius * 0.92);
   }
 }
@@ -212,7 +212,7 @@ export function drawWeaponSlotVisual(ctx: CanvasRenderingContext2D, options: Wea
   const mountAlpha = refit
     ? (refit.highlighted ? 1 : 0.25) * (refit.builtin ? 0.3 : 0.5) * (usesSizeLayers(type) ? 1 : 0.7)
     : options.style.alpha;
-  if (type !== 'SYSTEM') {
+  if (type !== 'SYSTEM' || refit) {
     ctx.save();
     if (zoom !== undefined) ctx.scale(zoom, zoom);
     outlineRadii.forEach((radius, index) => {

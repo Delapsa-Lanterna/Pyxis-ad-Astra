@@ -1,5 +1,5 @@
 import { mount, flushPromises } from '@vue/test-utils';
-import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach, onTestFinished } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { initializeSettingsStore } from '@/stores/settings.store';
 import { createSettingsFixture } from '@/test/fixtures/settings';
@@ -91,6 +91,7 @@ function harness(count = 6) {
   mocks.entries.push({ ...mocks.entries[0]!, id: 'hidden', data: { hidden: 'TRUE' } });
   mocks.entries.push({ ...mocks.entries[0]!, id: '', label: '', data: {} });
   const variant = shallowRef(projectVariantPanel(variantJointFixture(), {}).variants[0]!);
+  const showLocal = ref(true);
   const inputs = createFieldInputs(ref('variant'));
   vi.stubGlobal(
     'ResizeObserver',
@@ -105,7 +106,11 @@ function harness(count = 6) {
       setup() {
         provideFieldInputs(inputs);
         return () =>
-          h(VariantHullmodPicker, { root: { sessionId: 's', modRoot: 'M:/mod', kind: 'variant', id: 'variant' }, variant: variant.value });
+          h(VariantHullmodPicker, {
+            root: { sessionId: 's', modRoot: 'M:/mod', kind: 'variant', id: 'variant' },
+            variant: variant.value,
+            sourceFilter: { coreRoot: null, excluded: new Set(showLocal.value ? [] : ['mod']) },
+          });
       },
     },
     {
@@ -120,9 +125,25 @@ function harness(count = 6) {
       },
     },
   );
-  return { wrapper, inputs, variant, picker: wrapper.findComponent(VariantHullmodPicker) };
+  return { wrapper, inputs, variant, showLocal, picker: wrapper.findComponent(VariantHullmodPicker) };
 }
 describe('original hullmod picker', () => {
+  it('updates an open search from the shared source selection and dismisses the removed candidate details', async () => {
+    const own = harness();
+    onTestFinished(() => own.wrapper.unmount());
+    await flushPromises();
+    await own.wrapper.get('input[placeholder="搜索 ID／名称"]').setValue('mod_1');
+    await flushPromises();
+    await own.wrapper.get('[data-entry-id="mod_1"]').trigger('mouseenter');
+    expect(own.wrapper.find('.variant-hullmod-tooltip').exists()).toBe(true);
+    own.showLocal.value = false;
+    await flushPromises();
+    expect(own.wrapper.find('[data-entry-id="mod_1"]').exists()).toBe(false);
+    expect(own.wrapper.find('.variant-hullmod-tooltip').exists()).toBe(false);
+    own.showLocal.value = true;
+    await flushPromises();
+    expect(own.wrapper.get('[data-entry-id="mod_1"]').isVisible()).toBe(true);
+  });
   it('retries the catalog using the normal read mode', async () => {
     mocks.errorText = 'Catalog fixture unavailable';
     const own = harness();

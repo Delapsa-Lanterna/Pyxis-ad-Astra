@@ -56,6 +56,8 @@ export interface JointVariantPreview {
 }
 export interface JointVariantCatalogRead {
   root: JointEditRoot;
+  coreRoot: string | null;
+  referenceMods: { modRoot: string; name: string | null }[];
   referenceSettings: JointEditSnapshot['referenceSettings'];
   catalog: JointVariantCatalog;
 }

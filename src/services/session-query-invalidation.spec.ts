@@ -161,7 +161,7 @@ const cases: Array<{
     read: () => queryJointVariantCatalog(root, kind),
     matching: { ...empty, paths: [matching] },
     unrelated: { ...empty, paths: [unrelated] },
-    value: { root, referenceSettings: snapshot.referenceSettings, catalog: { kind, entries: [] } },
+    value: { root, coreRoot: null, referenceMods: [], referenceSettings: snapshot.referenceSettings, catalog: { kind, entries: [] } },
   })),
   { name: 'joint-edit-candidate', read: () => queryJointEditPreview(draft), matching: changed, unrelated: detail, value: snapshot },
   {

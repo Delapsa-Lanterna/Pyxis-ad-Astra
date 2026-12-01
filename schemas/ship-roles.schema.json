@@ -19,6 +19,12 @@
         "key": "role",
         "type": "object",
         "label": "角色",
+        "keySchema": {
+          "key": "variantId",
+          "type": "string",
+          "label": "装配 ID",
+          "source": "csv:variants.variantId"
+        },
         "default": {
           "includeDefault": true
         },

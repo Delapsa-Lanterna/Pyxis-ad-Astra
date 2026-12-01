@@ -63,6 +63,19 @@ describe('variant equipment actions', () => {
     const stripped = stripVariant(data, hull);
     expect(stripVariant(stripped, hull)).toEqual(stripped);
   });
+  it('clears a conflicting variant weapon while retaining the built-in assignment', () => {
+    const hull = variantJointFixture().hull!;
+    const data = { weaponGroups: [{ weapons: { WS1: 'conflicting_weapon' } }, { weapons: { WS1: 'chaingun' } }] };
+    expect(stripVariant(data, hull).weaponGroups).toEqual([{ weapons: { WS1: 'chaingun' } }]);
+  });
+  it('preserves hidden SYSTEM assignments and their group indices during clear', () => {
+    const hull = variantJointFixture().hull!;
+    hull.slots = [hull.slots[0]!, { id: 'WS2', type: 'SYSTEM' }];
+    const systemGroup = { mode: 'ALTERNATING', autofire: true, weapons: { WS2: 'fixture_system' } };
+    const data: RowData = { weaponGroups: [{ weapons: { optional: 'fixture_normal' } }, systemGroup, { weapons: { WS1: 'chaingun' } }] };
+    expect(stripVariant(data, hull, false).weaponGroups).toEqual([{ weapons: {} }, systemGroup, { weapons: { WS1: 'chaingun' } }]);
+    expect(stripVariant(data, hull, true).weaponGroups).toEqual([{ weapons: { WS1: 'chaingun' } }]);
+  });
   it('traverses the current module branch once per physical record and keeps parent scopes distinct', () => {
     const snapshot = variantJointFixture(),
       root = snapshot.records.find((record) => record.key === 'variant')!;

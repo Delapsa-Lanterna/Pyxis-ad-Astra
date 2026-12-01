@@ -1,5 +1,5 @@
 vi.mock('@/orchestrators/project-sync.orchestrator', async () => ({ ...(await import('@/test/unit/project-changes')) }));
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { installCanvas2DStub } from '@/test/unit/canvas-stub';
 import { variantJointFixture } from '@/test/fixtures/joint-edit/variant-joint-edit';
@@ -86,6 +86,68 @@ describe('variant scene pointer dismissal', () => {
     await own.get('.variant-scene').trigger('keydown', { key: 'Enter' });
     expect(own.emitted('slot')?.at(-1)?.[0]).toBe(1);
     own.unmount();
+  });
+  it.each([
+    ['SYSTEM', false],
+    ['SYSTEM', true],
+    ['DECORATIVE', true],
+  ])('exposes a refit slot of type %s with built-in=%s', async (type, builtin) => {
+    installCanvas2DStub();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: 1000,
+      bottom: 700,
+      width: 1000,
+      height: 700,
+      toJSON: () => ({}),
+    });
+    const variant = projectVariantPanel(variantJointFixture(), {}).variants[0]!;
+    const original = variant.weapons[0]!;
+    const weapon = { ...original, builtin, slot: { ...original.slot, type, mount: 'HIDDEN' } };
+    const drawSlot = vi.spyOn(await import('@/app/renderers/editors/weapon-slot-renderer'), 'drawWeaponSlotVisual');
+    const own = mount(ImmersiveHullScene, {
+      props: { variant: { ...variant, weapons: [weapon] }, sessionId: 's', refitSlots: true },
+      global: { stubs: { ImmersiveText: true } },
+    });
+    onTestFinished(() => own.unmount());
+    const canvas = own.get('canvas');
+    if (type === 'SYSTEM') {
+      expect(drawSlot).not.toHaveBeenCalled();
+      await canvas.trigger('mousedown', { button: 0, clientX: 390, clientY: 350 });
+      expect(own.emitted('blank')).toEqual([[]]);
+      expect(own.emitted('slot')).toBeUndefined();
+      await own.setProps({ showSystemSlots: true });
+    }
+    expect(drawSlot).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ type, refit: expect.objectContaining({ builtin }) }),
+    );
+    await canvas.trigger('mousedown', { button: 0, clientX: 390, clientY: 350 });
+    await own.get('.variant-scene').trigger('keydown', { key: 'Enter' });
+    expect(own.emitted('slot')).toEqual([
+      [0, { x: 390, y: 350 }],
+      [0, { x: 390, y: 350 }],
+    ]);
+    await canvas.trigger('contextmenu', { button: 2, clientX: 390, clientY: 350 });
+    expect(own.emitted('remove') ?? []).toEqual(builtin ? [] : [[0]]);
+    if (type === 'SYSTEM') {
+      drawSlot.mockClear();
+      await own.setProps({ showSystemSlots: false });
+      await own.get('.variant-scene').trigger('keydown', { key: 'Enter' });
+      expect(own.emitted('slot')).toHaveLength(2);
+      expect(own.find('.variant-slot-label').exists()).toBe(false);
+      expect(drawSlot).not.toHaveBeenCalled();
+    }
   });
   it('shows the installed module name and follows module replacement and removal', async () => {
     installCanvas2DStub();
@@ -202,7 +264,7 @@ describe('variant scene pointer dismissal', () => {
       ['sample', 'Sample beam', 17.6, false, 'Sample beam (18 OP)', '18'],
       ['sample', 'Sample beam', 0, false, 'Sample beam (0 OP)', '0'],
       ['sample', 'Sample beam', undefined, false, 'Sample beam (来源未确定 OP)', '来源未确定'],
-      ['sample', 'Sample beam', NaN, false, 'Sample beam (来源未确定 OP)', '来源未确定'],
+      ['sample', 'Sample beam', NaN, false, 'Sample beam (数值无效 OP)', '数值无效'],
       ['sample', 'Sample beam', 0, true, 'Sample beam (内置)', '内置'],
       ['', '', 0, false, '中型 实弹 炮塔 (空槽)', '空槽'],
     ] as const) {

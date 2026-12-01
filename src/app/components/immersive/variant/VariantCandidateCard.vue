@@ -64,8 +64,8 @@
       <template v-else
         ><ImmersiveText
           :active="active"
-          :text="formatVariantNumber(cost)"
-          :runs="[{ text: formatVariantNumber(cost), color: current ? '#9bff00' : '#ffd200' }]"
+          :text="costLabel"
+          :runs="[{ text: costLabel, color: current ? '#9bff00' : '#ffd200' }]"
           font="op" /><ImmersiveText :active="active" text="装配点数" font="caption" /></template
     ></strong>
   </button>
@@ -75,6 +75,7 @@ import { computed } from 'vue';
 import { pathBasename } from '@/shared/lib/paths';
 import type { ReadonlyVariantEntry, JointEditRoot, ResourceRef } from '@/shared/types';
 import { formatVariantNumber } from '@/domain/immersive/variant/variant-panel';
+import { INVALID_WEAPON_OP } from '@/domain/immersive/variant/variant-actions';
 import { immersiveCatalogScene } from '@/domain/immersive/hull-scene';
 import { weaponImageLayers, weaponLoadedMissile } from '@/shared/lib/starsector/weapon-images';
 import { immersiveWingLayout } from '@/domain/immersive/hull-scene';
@@ -130,10 +131,14 @@ const scene = computed(() => (props.kind === 'wings' ? immersiveCatalogScene(pro
 const wingLayout = computed(() =>
   immersiveWingLayout(immersiveNumber(data.value, 'num', NaN), schemaStringValue(data.value.formation), 72),
 );
-const cardDiagnostic = computed(
-  () =>
-    props.diagnostic || (props.kind === 'wings' ? wingLayout.value.diagnostic || (!scene.value ? '战机联队装配／船体来源缺失' : '') : ''),
-);
+const invalidCost = computed(() => props.kind === 'weapons' && Number.isNaN(props.cost));
+const costLabel = computed(() => (invalidCost.value ? '无效' : formatVariantNumber(props.cost)));
+const cardDiagnostic = computed(() => {
+  if (props.kind === 'weapons') return [props.diagnostic, invalidCost.value ? INVALID_WEAPON_OP : ''].filter(Boolean).join('\n');
+  return (
+    props.diagnostic || (props.kind === 'wings' ? wingLayout.value.diagnostic || (!scene.value ? '战机联队装配／船体来源缺失' : '') : '')
+  );
+});
 const mediaUrl = (resource: ResourceRef) => props.mediaUrl(resource);
 const summary = computed(() =>
   props.kind === 'variants'

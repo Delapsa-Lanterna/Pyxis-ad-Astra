@@ -3,7 +3,7 @@ import ImmersiveWeaponIcon from '@/app/components/immersive/ImmersiveWeaponIcon.
 import ResourceThumbnail from '@/app/components/media/ResourceThumbnail.vue';
 import type * as JointEditServiceModule from '@/services/joint-edit.service';
 import { mount, flushPromises } from '@vue/test-utils';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { JointVariantEntry } from '@/shared/types';
 import { wingJointFixture } from '@/test/fixtures/joint-edit/wing-joint-edit';
 import VariantCandidateCard from './VariantCandidateCard.vue';
@@ -66,6 +66,15 @@ function harness(kind: 'weapons' | 'wings' | 'variants', visibility: { current?:
   };
 }
 describe('catalog-driven candidate cards', () => {
+  it('shows zero as a cost and explains invalid weapon OP values', async () => {
+    const own = harness('weapons');
+    onTestFinished(() => own.wrapper.unmount());
+    await own.wrapper.setProps({ cost: 0 });
+    expect(own.wrapper.get('.variant-candidate-card-value').text()).toBe('0装配点数');
+    await own.wrapper.setProps({ cost: NaN });
+    expect(own.wrapper.get('.variant-candidate-card-value').text()).toBe('无效装配点数');
+    expect(own.wrapper.attributes('title')).toBe('武器装配点数 (OPs) 数值无效');
+  });
   it('uses a plain hull thumbnail and shows the module name, hull and complete ID', async () => {
     const own = harness('variants');
     expect(own.wrapper.text()).toContain('候选');

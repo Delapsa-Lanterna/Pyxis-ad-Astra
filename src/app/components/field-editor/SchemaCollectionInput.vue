@@ -27,7 +27,7 @@
           v-else-if="row.dynamic && !array && row.origin === null"
           class="field-map-key-editor"
           :value="row.key"
-          :options="slotOptions.filter((option) => option.value === row.key || !entries.some((entry) => entry.key === option.value))"
+          :options="renameOptions(row.key)"
           :render-label="renderSelectLabel"
           filterable
           tag
@@ -67,7 +67,7 @@
         filterable
         tag
         size="small"
-        placeholder="选择槽位"
+        :placeholder="keyField.label"
         :render-label="renderSelectLabel"
         @update:value="add(adding!, $event)"
         @update:show="!$event && closeSlotSelect()"
@@ -90,7 +90,7 @@
 import { computed, ref, watch, shallowRef, nextTick } from 'vue';
 import type { SelectInst, SelectRenderLabel } from 'naive-ui/es/select';
 import { useFieldSourceOptions } from '@/app/composables/field-editor/use-field-source-options';
-import { flattenSelectOptions, schemaSelectOptions } from '@/domain/field-editor/field-options';
+import { flattenSelectOptions, schemaSelectOptions, type FlatSelectOption } from '@/domain/field-editor/field-options';
 import EditorCollapse from '@/app/components/editors/common/EditorCollapse.vue';
 import EditorCollapseItem from '@/app/components/editors/common/EditorCollapseItem.vue';
 import SchemaFieldRow from './SchemaFieldRow.vue';
@@ -142,13 +142,23 @@ const { sourceOptions } = useFieldSourceOptions({
   value: () => undefined,
   runtimeContext: () => props.runtimeContext,
 });
-const slotOptions = computed(() => {
-  const options = flattenSelectOptions(schemaSelectOptions(keyField.value, sourceOptions.value));
-  const known = new Set(options.map((option) => option.value));
-  return [...options, ...entries.value.filter((entry) => !known.has(entry.key)).map((entry) => ({ label: entry.key, value: entry.key }))];
-});
+const names = computed(() => [...entries.value, ...definitions.value].map(({ key }) => key));
+const usedNames = computed(() => new Set(names.value.concat(props.field.reservedKeys ?? [])));
 const keyPicker = computed(() => Boolean(keyField.value.source || keyField.value.options?.length));
-const availableSlots = computed(() => slotOptions.value.filter((option) => !entries.value.some((entry) => entry.key === option.value)));
+const keyOptions = computed(() => {
+  const availableSlots: FlatSelectOption[] = [],
+    selected = new Map<string, { index: number; option: FlatSelectOption }>();
+  for (const option of flattenSelectOptions(schemaSelectOptions(keyField.value, sourceOptions.value))) {
+    if (usedNames.value.has(option.value)) selected.set(option.value, { index: availableSlots.length, option });
+    else availableSlots.push(option);
+  }
+  return { availableSlots, selected };
+});
+const availableSlots = computed(() => keyOptions.value.availableSlots);
+function renameOptions(key: string) {
+  const current = keyOptions.value.selected.get(key);
+  return availableSlots.value.toSpliced(current?.index ?? availableSlots.value.length, 0, current?.option ?? { label: key, value: key });
+}
 const adding = shallowRef<FieldSchema | null>(null),
   slotSelect = ref<SelectInst | null>(null);
 async function closeSlotSelect() {
@@ -290,6 +300,7 @@ const rows = computed<Row[]>((previous) => {
       label: '额外字段',
       type: 'object',
       allowExtraFields: true,
+      keySchema: props.field.keySchema,
       valueSchema: item.value,
       operations: props.field.operations,
       reservedKeys: [...(props.field.reservedKeys ?? []), ...fixedRows.map((row) => row.key), ...groups.map((row) => row.key)],
@@ -393,19 +404,15 @@ function remove(row: Row) {
     : undefined;
   publish(next, edit);
 }
-function validateName(row: Row, name: string) {
-  return name !== row.key &&
-    (entries.value.some((entry) => entry.key === name) ||
-      definitions.value.some((field) => field.key === name) ||
-      props.field.reservedKeys?.includes(name))
-    ? '名称重复或为保留名称'
-    : null;
+function validateName(row: Row | null, name: string) {
+  return name !== row?.key && usedNames.value.has(name) ? '名称重复或为保留名称' : null;
 }
 function rename(row: Row, update: SchemaFieldUpdate) {
   row = rows.value.find((current) => current.id === row.id)!;
   if (update.kind !== 'set') return;
-  const key = String(update.value),
-    next = [...entries.value];
+  const key = String(update.value);
+  if (key === row.key || validateName(row, key)) return;
+  const next = [...entries.value];
   next[row.index] = { key, val: row.value };
   const previous = filePath.value
     ? props.runtimeContext!.document!.prepared([
@@ -426,14 +433,11 @@ function rename(row: Row, update: SchemaFieldUpdate) {
   publish(next, edit);
 }
 function add(choice: FieldSchema, selected?: string) {
+  if (selected !== undefined && validateName(null, selected)) return;
   adding.value = null;
   const initial = selected ?? (props.field.keySchema ? schemaInitialValue(props.field.keySchema) : 'newField');
   let key = array.value ? String(entries.value.length) : String(initial);
-  for (
-    let sequence = 1;
-    entries.value.some((entry) => entry.key === key) || definitions.value.some((field) => field.key === key);
-    sequence++
-  )
+  for (let sequence = 1; usedNames.value.has(key); sequence++)
     key = typeof initial === 'number' ? String(initial + sequence) : `${String(initial)}${sequence}`;
   const value = schemaInitialValue(choice),
     prepared = prepareSchemaValue(value, choice),

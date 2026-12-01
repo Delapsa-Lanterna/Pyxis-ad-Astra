@@ -138,6 +138,8 @@ describe('variant joint actions', () => {
     const target = ref(baseline.root);
     mocks.catalog.mockResolvedValue({
       root: baseline.root,
+      coreRoot: null,
+      referenceMods: [],
       referenceSettings: baseline.referenceSettings,
       catalog: { kind: 'weapons', entries: [] },
     });
@@ -283,6 +285,8 @@ describe('variant joint actions', () => {
     };
     mocks.catalog.mockResolvedValue({
       root: snapshot.root,
+      coreRoot: null,
+      referenceMods: [],
       referenceSettings: snapshot.referenceSettings,
       catalog: { kind: 'weapons', entries: [entry] },
     });
@@ -366,11 +370,15 @@ describe('variant joint actions', () => {
     mocks.catalog
       .mockResolvedValueOnce({
         root: snapshot.root,
+        coreRoot: null,
+        referenceMods: [],
         referenceSettings: snapshot.referenceSettings,
         catalog: { kind: 'weapons', entries: [entry] },
       })
       .mockResolvedValueOnce({
         root: snapshot.root,
+        coreRoot: null,
+        referenceMods: [],
         referenceSettings: snapshot.referenceSettings,
         catalog: { kind: 'weapons', entries: [{ ...entry, sourceVersion: { ...entry.sourceVersion, fingerprint: 'next' } }] },
       });

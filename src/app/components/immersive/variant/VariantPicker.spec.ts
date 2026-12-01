@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, it, expect, onTestFinished, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import { h, provide, ref, shallowRef, shallowReactive } from 'vue';
+import { computed, h, provide, ref, shallowRef, shallowReactive } from 'vue';
 import { immersiveBlockedKey } from '../immersive-render-context';
-import { NInput, NSelect, NButton, NModal } from 'naive-ui';
+import { NInput, NSelect, NButton, NModal, NCheckbox, NPopover } from 'naive-ui';
 import { createFieldInputs, provideFieldInputs } from '@/shared/runtime/field-inputs';
-import type { JointVariantEntry, ResourceSource } from '@/shared/types';
+import type { JointVariantCatalogRead, JointVariantEntry, ResourceSource } from '@/shared/types';
 import VariantPicker from './VariantPicker.vue';
 import VariantImmersivePanel from './VariantImmersivePanel.vue';
 import { variantJointFixture } from '@/test/fixtures/joint-edit/variant-joint-edit';
@@ -14,10 +14,17 @@ import { jointObject } from '@/domain/joint-edit';
 const deckMedia = vi.hoisted(() => ({ replaceCollection: vi.fn(), releaseCollection: vi.fn(), dataUrl: vi.fn(() => '') }));
 const appFeedback = vi.hoisted(() => ({ error: vi.fn(), info: vi.fn(), choose: vi.fn() }));
 vi.mock('@/app/composables/use-resource-media-registry', () => ({ useResourceMediaRegistry: () => deckMedia }));
-const mocks = vi.hoisted(() => ({ entries: [] as JointVariantEntry[], enabled: [] as Array<() => boolean> }));
+const mocks = vi.hoisted(() => ({
+  entries: [] as JointVariantEntry[],
+  referenceMods: [] as JointVariantCatalogRead['referenceMods'],
+}));
 vi.mock('@/app/composables/use-thumbnail-preload', () => ({ useThumbnailPreload: () => ({ prepare: vi.fn(), url: () => '' }) }));
 beforeEach(() => {
-  mocks.enabled = [];
+  mocks.referenceMods = shallowReactive([
+    { modRoot: 'M:/ref-a', name: 'Reference' },
+    { modRoot: 'M:/ref-b', name: 'Reference' },
+    { modRoot: 'M:/empty', name: 'Empty reference' },
+  ]);
   appFeedback.error.mockClear();
   appFeedback.info.mockClear();
   appFeedback.choose.mockReset();
@@ -33,16 +40,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 vi.mock('@/app/composables/immersive-editor/variant/use-variant-catalog', () => ({
-  useVariantCatalog: (_root: unknown, _kind: unknown, enabled: () => boolean) => {
-    mocks.enabled.push(enabled);
-    return {
-      entries: shallowRef(mocks.entries),
-      snapshot: shallowRef(null),
-      loading: ref(false),
-      errorText: ref(''),
-      load: vi.fn(),
-    };
-  },
+  useVariantCatalog: (_root: unknown, _kind: unknown, enabled: () => boolean, scope?: () => ResourceSource | undefined) => ({
+    entries: computed(() =>
+      enabled() ? mocks.entries.filter((entry) => !scope?.() || (scope() === 'core') === (entry.source.source === 'core')) : [],
+    ),
+    snapshot: shallowRef({ coreRoot: 'M:/game/starsector-core', referenceMods: mocks.referenceMods }),
+    loading: ref(false),
+    errorText: ref(''),
+    load: vi.fn(),
+  }),
 }));
 vi.mock('@/app/composables/use-visible-resource-media', () => ({
   useVisibleResourceMedia: () => ({ setMediaRoot: () => {}, mediaRef: () => () => {}, mediaSrc: () => '' }),
@@ -52,7 +58,7 @@ function harness(
   kind: 'weapons' | 'wings' | 'variants' = 'weapons',
   count = 2,
   systemHints = false,
-  costs: (number | null)[] = [],
+  costs: (number | string | null)[] = [],
   currentId = 'compatible',
   inPanel = false,
   emptyDeck = false,
@@ -108,13 +114,22 @@ function harness(
       data: { OPs: cost, 'op cost': cost, cost_cruiser: cost, cost_frigate: index },
     }));
   if (systemHints)
-    mocks.entries.push({
-      ...mocks.entries[0]!,
-      id: 'system',
-      label: '系统武器',
-      data: { id: 'system', hints: ' PD, SYSTEM , ANTI_FTR ' },
-      spec: { type: 'ENERGY', size: 'SMALL' },
-    });
+    mocks.entries.push(
+      {
+        ...mocks.entries[0]!,
+        id: 'system',
+        label: '系统武器',
+        data: { id: 'system', hints: ' PD, SYSTEM , ANTI_FTR ' },
+        spec: { type: 'ENERGY', size: 'SMALL' },
+      },
+      {
+        ...mocks.entries[0]!,
+        id: 'system-decoration',
+        label: '系统装饰武器',
+        data: { id: 'system-decoration' },
+        spec: { type: 'DECORATIVE', size: 'SMALL', aiHints: ['SYSTEM'] },
+      },
+    );
   mocks.entries.push({ ...mocks.entries[0]!, id: '', label: '', data: {} });
   if (kind === 'variants')
     mocks.entries = mocks.entries.map((entry, index) => ({
@@ -150,6 +165,7 @@ function harness(
     commitVariantInputs: vi.fn(async () => true),
     cancelVariantAction,
     installVariantWeapon: vi.fn(async () => true),
+    stripVariantBranch: vi.fn(async () => true),
     installVariantModule: vi.fn(async () => true),
     updateVariant: vi.fn(async () => true),
     applyVariantAction: vi.fn(),
@@ -187,7 +203,7 @@ function harness(
     {
       attachTo: document.body,
       global: {
-        components: { NInput, NSelect, NButton, NModal },
+        components: { NInput, NSelect, NButton, NModal, NCheckbox, NPopover },
         stubs: {
           teleport: true,
           ImmersiveText: { props: ['text'], template: '<span>{{text}}</span>' },
@@ -260,7 +276,10 @@ describe('variant candidate picker', () => {
     await flushPromises();
     expect(own.wrapper.find('.variant-placement-hints').text()).toContain('实弹炮');
 
-    own.wrapper.getComponent(NSelect).vm.$emit('update:value', 'module');
+    own.wrapper
+      .findAllComponents(NSelect)
+      .find((select) => !select.props('multiple'))!
+      .vm.$emit('update:value', 'module');
     await flushPromises();
     await own.wrapper.get('.test-slot').trigger('mousedown', { button: 0, shiftKey: true });
     await own.wrapper.get('.test-slot').trigger('click');
@@ -344,6 +363,28 @@ describe('variant candidate picker', () => {
     expect(appFeedback.info).toHaveBeenCalledWith(expect.stringContaining('装配点数不足'));
     expect(own.wrapper.find('.variant-picker').exists()).toBe(false);
     own.wrapper.unmount();
+  });
+  it.each([
+    [null, 2, null],
+    ['1.5', 1, '武器装配点数 (OPs) 数值无效'],
+  ] as const)('uses the weapon OP rule for Shift placement with %s', async (raw, calls, problem) => {
+    const own = harness('weapons', 2, false, [raw], '', true);
+    onTestFinished(() => own.wrapper.unmount());
+    const variant = own.wrapper.findComponent(VariantImmersivePanel).props('panel').variants[0]!;
+    variant.weapons[1]!.slot.type = 'ENERGY';
+    variant.weapons[1]!.cost = 0;
+    variant.opUsed = variant.opTotal;
+    const slot = own.wrapper.get('.test-slot');
+    await slot.trigger('click');
+    await flushPromises();
+    await own.wrapper.get('[data-entry-id="entry_0"]').trigger('click');
+    await flushPromises();
+    await slot.trigger('mousedown', { button: 0, shiftKey: true });
+    await slot.trigger('click');
+    await flushPromises();
+    expect(own.vm.installVariantWeapon).toHaveBeenCalledTimes(calls);
+    if (problem) expect(appFeedback.info).toHaveBeenCalledWith(expect.stringContaining(problem));
+    else expect(appFeedback.info).not.toHaveBeenCalled();
   });
   it('confirms the first allocation above the hull limit once per editor window', async () => {
     const own = harness('weapons', 2, false, [], '', true);
@@ -489,15 +530,21 @@ describe('variant candidate picker', () => {
     await flushPromises();
     expect(own.wrapper.findComponent(VariantPicker).props('kind')).toBe('variants');
     expect(own.wrapper.findComponent(VariantPicker).props('moduleContext')?.snapshot.root.id).toBe('aurora_refit');
-    await own.wrapper.get('[aria-label="引用 MOD"]').trigger('click');
+    await own.wrapper.get('.variant-refit-tools button:last-child').trigger('click');
+    const sourceSelect = own.wrapper.getComponent(NSelect);
+    sourceSelect.vm.$emit('update:value', ['core']);
     await own.wrapper.get('.test-blank').trigger('click');
     await flushPromises();
     expect(own.wrapper.find('.variant-picker').exists()).toBe(false);
     await own.wrapper.get('.test-module').trigger('click');
-    expect(own.wrapper.findAll('[aria-checked=true]').map((toggle) => toggle.attributes('aria-label'))).toEqual(['本 MOD']);
+    await flushPromises();
+    expect(sourceSelect.props('value')).toEqual(['core']);
+    expect(own.wrapper.findAll('.variant-picker [data-entry-id]').map((card) => card.attributes('data-entry-id'))).toEqual([
+      'incompatible',
+    ]);
     own.wrapper.unmount();
   });
-  it('defaults modules to this Mod, combines sources, searches hull names and unloads the current module', async () => {
+  it('shows effective modules, searches hull names and keeps the installed module available for unloading', async () => {
     const own = harness('variants');
     await flushPromises();
     expect(
@@ -505,10 +552,8 @@ describe('variant candidate picker', () => {
         .findAll('[data-entry-id]')
         .filter((card) => card.isVisible())
         .map((card) => card.attributes('data-entry-id')),
-    ).toEqual(['compatible']);
-    await own.wrapper.get('[aria-label=原版]').trigger('click');
-    await flushPromises();
-    expect(own.picker.findAll('[data-entry-id]').filter((card) => card.isVisible())).toHaveLength(2);
+    ).toEqual(['compatible', 'incompatible']);
+    expect(own.picker.get('.variant-current-title').text()).toBe('当前模块');
     await own.wrapper.find('input').setValue('Hull 1');
     await flushPromises();
     expect(own.picker.get('[data-entry-id=incompatible]').isVisible()).toBe(true);
@@ -518,42 +563,59 @@ describe('variant candidate picker', () => {
     expect(own.picker.get('.variant-module-edit').attributes('disabled')).toBeDefined();
     own.wrapper.unmount();
   });
-  it.each(
-    (
-      [
-        [],
-        ['core'],
-        ['mod'],
-        ['reference'],
-        ['core', 'mod'],
-        ['core', 'reference'],
-        ['mod', 'reference'],
-        ['core', 'mod', 'reference'],
-      ] as ResourceSource[][]
-    ).map((sources) => ({ sources })),
-  )('filters module candidates by the selected sources $sources', async ({ sources }) => {
-    const own = harness('variants');
-    mocks.entries.push({ ...mocks.entries[0]!, id: 'referenced', source: { ...mocks.entries[0]!.source, source: 'reference' } });
-    const toggles = own.wrapper.findAll('[role=checkbox]');
-    expect(toggles.map((toggle) => toggle.attributes('aria-label'))).toEqual(['原版', '本 MOD', '引用 MOD']);
-    expect(toggles.map((toggle) => toggle.attributes('aria-checked'))).toEqual(['false', 'true', 'false']);
-    for (const [index, source] of (['core', 'mod', 'reference'] as const).entries()) {
-      if (sources.includes(source) !== (source === 'mod')) await toggles[index]!.trigger('click');
+  it.each(['weapons', 'wings', 'variants'] as const)('filters %s through the window source selection', async (kind) => {
+    const own = harness(kind, 2, false, [], '', true);
+    onTestFinished(() => own.wrapper.unmount());
+    const base = mocks.entries[0]!;
+    for (const [id, source, root] of [
+      ['core-candidate', 'core', 'M:/game/starsector-core'],
+      ['ref-a-candidate', 'reference', 'M:/ref-a'],
+      ['ref-b-candidate', 'reference', 'M:/ref-b'],
+    ] as const) {
+      mocks.entries.push({ ...base, id, source: { ...base.source, source, root }, spec: { type: 'BALLISTIC', size: 'SMALL' } });
     }
+    await own.wrapper.get(kind === 'variants' ? '.test-module' : kind === 'weapons' ? '.test-slot' : '.variant-wing-tile').trigger('click');
     await flushPromises();
+    await own.wrapper.get('.variant-refit-tools button:last-child').trigger('click');
+    const select = own.wrapper.getComponent(NSelect);
+    expect(select.props('options')?.map((option) => option.label)).toEqual([
+      '原版 (Core)',
+      '本 MOD',
+      'Reference (ref-a)',
+      'Reference (ref-b)',
+      'Empty reference',
+    ]);
+    const keys = select.props('options')!.map((option) => String(option.value));
+    expect(select.props('value')).toEqual(keys);
     const visible = () =>
-      own.picker
+      own.wrapper
+        .get('.variant-picker-list')
         .findAll('[data-entry-id]')
         .filter((card) => card.isVisible())
         .map((card) => card.attributes('data-entry-id'));
-    expect(visible().sort()).toEqual(
-      sources.map((source) => ({ core: 'incompatible', mod: 'compatible', reference: 'referenced' })[source]).sort(),
-    );
-    expect(mocks.enabled.map((enabled) => enabled())).toEqual([sources.some((source) => source !== 'core'), sources.includes('core')]);
-    await own.wrapper.find('input').setValue('referenced');
+    const candidates = ['core-candidate', 'ref-a-candidate', 'ref-b-candidate'];
+    expect(visible()).toEqual(expect.arrayContaining(candidates));
+    const search = own.wrapper.get<HTMLInputElement>('.variant-picker-heading input');
+    await search.setValue('candidate');
     await flushPromises();
-    expect(visible()).toEqual(sources.includes('reference') ? ['referenced'] : []);
-    own.wrapper.unmount();
+    select.vm.$emit('update:value', [keys[3]!]);
+    await flushPromises();
+    expect(select.props('value')).toEqual([keys[3]]);
+    expect(visible()).toEqual(['ref-b-candidate']);
+    select.vm.$emit('update:value', []);
+    await flushPromises();
+    expect(visible()).toEqual([]);
+    expect(search.element.value).toBe('candidate');
+    mocks.referenceMods.push({ modRoot: 'M:/new-ref', name: 'New reference' });
+    await flushPromises();
+    expect(select.props('value')).toEqual([select.props('options')!.at(-1)!.value]);
+    select.vm.$emit('update:value', [keys[0]!, keys[2]!]);
+    await flushPromises();
+    expect(
+      visible()
+        .filter((id) => id?.endsWith('-candidate'))
+        .sort(),
+    ).toEqual(['core-candidate', 'ref-a-candidate']);
   });
   it('releases filtered candidate nodes and recreates them when they match again', async () => {
     const own = harness();
@@ -669,7 +731,13 @@ describe('variant candidate picker', () => {
         .findAll('.variant-picker-list [data-entry-id]')
         .filter((row) => row.isVisible())
         .map((row) => row.attributes('data-entry-id'));
-    const descending = ['entry_1', 'entry_3', 'entry_2', 'entry_0', 'entry_5', 'entry_4'];
+    const descending = [
+      'entry_1',
+      'entry_3',
+      'entry_2',
+      'entry_0',
+      ...(kind === 'weapons' ? ['entry_4', 'entry_5'] : ['entry_5', 'entry_4']),
+    ];
     expect(ids()).toEqual(descending);
     await own.wrapper.find('input').setValue('候选');
     expect(ids()).toEqual(descending);
@@ -688,6 +756,96 @@ describe('variant candidate picker', () => {
     await list.trigger('scroll');
     expect(ids()).toEqual(descending);
     own.wrapper.unmount();
+  });
+  it('selects a marked weapon for a SYSTEM slot and sends removal through the same equipment action', async () => {
+    const own = harness('weapons', 2, true, [], '', true);
+    onTestFinished(() => own.wrapper.unmount());
+    const slot = own.wrapper.findComponent(VariantImmersivePanel).props('panel').variants[0]!.weapons[1]!.slot;
+    slot.type = 'SYSTEM';
+    await own.wrapper.get('.variant-refit-tools button:last-child').trigger('click');
+    const [checkbox, showWeapons] = own.wrapper.findAll('[role="checkbox"]');
+    const slotTarget = own.wrapper.get('.test-slot');
+    const clear = own.wrapper.get('button.variant-refit-actions-button:last-child');
+    expect(checkbox!.attributes('aria-checked')).toBe('false');
+    await clear.trigger('click');
+    expect(own.vm.stripVariantBranch).toHaveBeenLastCalledWith('variant', false);
+    await slotTarget.trigger('click');
+    await slotTarget.trigger('contextmenu');
+    await flushPromises();
+    expect(own.wrapper.findComponent(VariantPicker).exists()).toBe(false);
+    expect(own.vm.installVariantWeapon).not.toHaveBeenCalled();
+    await checkbox!.trigger('click');
+    expect(checkbox!.attributes('aria-checked')).toBe('true');
+    await clear.trigger('click');
+    expect(own.vm.stripVariantBranch).toHaveBeenLastCalledWith('variant', true);
+    await slotTarget.trigger('click');
+    await flushPromises();
+    const manual = own.wrapper.get('footer input');
+    await manual.setValue('fixture_pending');
+    expect(own.inputs.dirty.value).toBe(true);
+    await checkbox!.trigger('click');
+    expect(own.wrapper.findComponent(VariantPicker).exists()).toBe(false);
+    expect(own.inputs.dirty.value).toBe(false);
+    await checkbox!.trigger('click');
+    await showWeapons!.trigger('click');
+    await slotTarget.trigger('click');
+    await flushPromises();
+    await own.wrapper.get('[data-entry-id="system"]').trigger('click');
+    await flushPromises();
+    expect(own.vm.installVariantWeapon).toHaveBeenCalledExactlyOnceWith('variant', 'WS2', 'system', false);
+    await own.wrapper.get('.test-slot').trigger('contextmenu');
+    await flushPromises();
+    expect(own.vm.installVariantWeapon).toHaveBeenLastCalledWith('variant', 'WS2', '', false);
+  });
+  it('opens the actual built-in weapon details without enabling any slot edit', async () => {
+    const own = harness('weapons', 2, true, [], '', true);
+    onTestFinished(() => own.wrapper.unmount());
+    const weapon = own.wrapper.findComponent(VariantImmersivePanel).props('panel').variants[0]!.weapons[1]!;
+    weapon.builtin = true;
+    weapon.slot.type = 'SYSTEM';
+    await own.wrapper.get('.variant-refit-tools button:last-child').trigger('click');
+    await own.wrapper.findAll('[role="checkbox"]')[0]!.trigger('click');
+    await own.wrapper.get('.test-slot').trigger('contextmenu');
+    await flushPromises();
+    expect(own.vm.installVariantWeapon).not.toHaveBeenCalled();
+    await own.wrapper.get('.test-slot').trigger('keydown', { key: 'Enter' });
+    await flushPromises();
+    expect(document.body.querySelector('[role="dialog"] aside')?.textContent).toBe(weapon.id);
+    expect(own.wrapper.findComponent(VariantPicker).exists()).toBe(false);
+  });
+  it.each(['ENERGY', 'SYSTEM'])('toggles marked candidates for a %s slot while preserving the current search', async (type) => {
+    const own = harness('weapons', 2, true, [], '', true);
+    onTestFinished(() => own.wrapper.unmount());
+    const weapon = own.wrapper.findComponent(VariantImmersivePanel).props('panel').variants[0]!.weapons[1]!;
+    weapon.slot.type = type;
+    const misc = own.wrapper.get('.variant-refit-tools button:last-child');
+    expect(misc.text()).toBe('杂项');
+    expect(own.wrapper.find('[aria-label="装配杂项"]').exists()).toBe(false);
+    await misc.trigger('click');
+    const [editSlots, showWeapons] = own.wrapper.get('[aria-label="装配杂项"]').findAll('[role="checkbox"]');
+    expect(showWeapons!.text()).toBe('显示 SYSTEM 武器');
+    expect(showWeapons!.attributes('aria-checked')).toBe('false');
+    if (type === 'SYSTEM') await editSlots!.trigger('click');
+    await own.wrapper.get('.test-slot').trigger('click');
+    await flushPromises();
+
+    const markedIds = () =>
+      own.wrapper
+        .findAll('.variant-picker-list [data-entry-id^="system"]')
+        .filter((item) => item.isVisible())
+        .map((item) => item.attributes('data-entry-id'));
+    expect(markedIds()).toEqual([]);
+    await showWeapons!.trigger('click');
+    await flushPromises();
+    expect(markedIds()).toEqual(['system', 'system-decoration']);
+    const search = own.wrapper.get<HTMLInputElement>('.variant-picker-heading input');
+    await search.setValue('system-decoration');
+    await flushPromises();
+    expect(markedIds()).toEqual(['system-decoration']);
+    await showWeapons!.trigger('click');
+    await flushPromises();
+    expect(markedIds()).toEqual([]);
+    expect(search.element.value).toBe('system-decoration');
   });
   it('applies system hints when showing all weapons and searching', async () => {
     const own = harness('weapons', 2, true);

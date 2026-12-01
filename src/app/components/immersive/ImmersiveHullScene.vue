@@ -60,6 +60,8 @@ const props = defineProps<{
   sessionId: string;
   iconSize?: number;
   wingLayout?: ImmersiveWingLayout;
+  refitSlots?: boolean;
+  showSystemSlots?: boolean;
   resourceUrl?: (resource: ResourceRef) => string;
 }>();
 const emit = defineEmits<{
@@ -97,7 +99,8 @@ const SLOT_LABELS: Record<string, string> = {
 const hoverLabel = computed<TextRun[]>(() => {
   const weapon = hoverWeapon.value;
   if (!weapon) return [];
-  if (weapon.slot.type === 'STATION_MODULE') {
+  const moduleSlot = weapon.slot.type === 'STATION_MODULE' && !(props.refitSlots && weapon.builtin);
+  if (moduleSlot) {
     const module = props.variant.modules.find((module) => module.slot.id === weapon.slot.id)?.variant;
     if (module)
       return [{ text: module.name || schemaStringValue(module.spec.hullName || module.spec.hullId), color: IMMERSIVE_COLORS.text }];
@@ -105,15 +108,15 @@ const hoverLabel = computed<TextRun[]>(() => {
   let name = weapon.name || weapon.id,
     highlight: string,
     suffix = ')';
-  if (!weapon.id || weapon.slot.type === 'STATION_MODULE') {
+  if (!weapon.id || moduleSlot) {
     name = [weapon.slot.size, weapon.slot.type, weapon.slot.mount]
       .map((value) => SLOT_LABELS[schemaStringValue(value)] ?? schemaStringValue(value))
       .join(' ');
     highlight = '空槽';
   } else if (weapon.builtin) highlight = '内置';
   else {
-    const cost = weapon.cost ?? NaN;
-    highlight = Number.isFinite(cost) ? String(Math.round(cost)) : '来源未确定';
+    const cost = weapon.cost;
+    highlight = cost === undefined ? '来源未确定' : Number.isFinite(cost) ? String(Math.round(cost)) : '数值无效';
     suffix = ' OP)';
   }
   return [
@@ -226,7 +229,12 @@ const point = (slot: DeepReadonly<RowData>) => {
 const interactiveSlots = computed(() =>
   props.variant.weapons
     .map((weapon, index) => ({ weapon, index }))
-    .filter(({ weapon }) => !['SYSTEM', 'DECORATIVE', 'LAUNCH_BAY'].includes(schemaStringValue(weapon.slot.type))),
+    .filter(({ weapon }) => {
+      const type = schemaStringValue(weapon.slot.type);
+      if (type === 'SYSTEM') return Boolean(props.showSystemSlots);
+      if (props.refitSlots && weapon.builtin) return true;
+      return type !== 'DECORATIVE' && type !== 'LAUNCH_BAY';
+    }),
 );
 const selection = useCanvasSelection(
   state,
@@ -305,9 +313,8 @@ function drawVariant(ctx: CanvasRenderingContext2D, variant: ImmersiveHullScene,
   );
 }
 function drawSlots(ctx: CanvasRenderingContext2D) {
-  for (const [index, weapon] of props.variant.weapons.entries()) {
+  for (const { weapon, index } of interactiveSlots.value) {
     const slot = weapon.slot;
-    if (['DECORATIVE', 'LAUNCH_BAY', 'SYSTEM'].includes(schemaStringValue(slot.type))) continue;
     drawWeaponSlotVisual(ctx, {
       showArc: state.hovered.value?.i === index,
       point: point(slot),
@@ -353,7 +360,7 @@ function activateSelected() {
   const position = point(weapon.slot),
     bounds = canvas.value!.getBoundingClientRect();
   const anchor = { x: bounds.left + position.x, y: bounds.top + position.y };
-  if (weapon.slot.type === 'STATION_MODULE') {
+  if (weapon.slot.type === 'STATION_MODULE' && !(props.refitSlots && weapon.builtin)) {
     emit('module', index, anchor);
   } else {
     emit('slot', index, anchor);
@@ -363,7 +370,7 @@ function contextMenu(event: MouseEvent) {
   const target = selection.byPointer(event.offsetX, event.offsetY);
   if (target) {
     event.preventDefault();
-    emit('remove', target.i);
+    if (!(props.refitSlots && props.variant.weapons[target.i]!.builtin)) emit('remove', target.i);
     paint();
   }
 }
@@ -414,7 +421,15 @@ function fit() {
   paint();
 }
 watch(() => props.variant.key, fit);
-watch(() => [props.variant, props.wingLayout], paint, { flush: 'post' });
+watch(() => [props.variant, props.wingLayout, props.showSystemSlots], paint, { flush: 'post' });
+watch(
+  () => props.showSystemSlots,
+  (shown) => {
+    const selected = state.selected.value;
+    if (!shown && selected !== null && props.variant.weapons[selected]?.slot.type === 'SYSTEM') state.clear();
+  },
+  { flush: 'sync' },
+);
 let observer: ResizeObserver, stopRatio: () => void;
 const scheduleResize = useLayoutFrame(resize);
 onMounted(() => {

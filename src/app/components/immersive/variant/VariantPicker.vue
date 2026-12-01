@@ -12,7 +12,7 @@
       <n-input v-model:value="search" placeholder="搜索 ID／名称" clearable />
     </header>
     <div v-if="currentEntry" class="variant-current-title">
-      <ImmersiveText v-if="kind === 'variants'" text="当前模块 · 点击卸下" font="heading" block /><ImmersiveText
+      <ImmersiveText v-if="kind === 'variants'" text="当前模块" font="heading" block /><ImmersiveText
         v-else
         text="当前装备 · 按住 Ctrl 比较"
         :runs="[{ text: '当前装备 · 按住 ' }, { text: 'Ctrl', color: '#ffd200' }, { text: ' 比较' }]"
@@ -33,19 +33,7 @@
       @hover="showCandidate(currentId, $event)"
       @leave="hover.leave"
     />
-    <div v-if="kind === 'variants'" class="variant-picker-filters ui-layout-grid">
-      <ImmersiveFilterToggle
-        v-for="source in moduleSources"
-        :key="source.value"
-        :label="source.label"
-        :text="source.label"
-        :checked="selectedSources.includes(source.value)"
-        color="#aadeff"
-        font="filter"
-        @toggle="toggleSource(source.value)"
-      />
-    </div>
-    <div v-else class="variant-picker-filters ui-layout-grid" :class="{ 'weapon-filter-grid': kind === 'weapons' }">
+    <div v-if="kind !== 'variants'" class="variant-picker-filters ui-layout-grid" :class="{ 'weapon-filter-grid': kind === 'weapons' }">
       <ImmersiveFilterToggle
         v-for="option in filterOptions"
         :key="option.value"
@@ -57,14 +45,17 @@
         @toggle="toggleFilter(option)"
       />
     </div>
-    <button
+    <n-button
       v-if="kind === 'variants'"
-      class="variant-module-edit ui-button ui-control-button ui-control-border ui-text-normal"
+      class="variant-module-edit"
+      size="small"
+      type="primary"
+      secondary
       :disabled="!moduleContext?.variant"
       @click="$emit('edit-module')"
     >
-      <ImmersiveText text="编辑模块装配" font="heading" />
-    </button>
+      编辑模块装配
+    </n-button>
     <div ref="listSurface" data-media-viewport class="variant-picker-list" @scroll="scrollList">
       <ImmersiveText v-if="loading" text="正在读取候选目录" />
       <div v-else-if="errorText"><ImmersiveText :text="errorText" block /><n-button @click="load">重试</n-button></div>
@@ -93,9 +84,8 @@
     </div>
     <details class="variant-picker-extra">
       <summary class="immersive-disclosure-summary ui-layout-row ui-layout-center ui-control-pointer">
-        <ImmersiveText text="来源与 ID" font="caption" ink-aligned />
+        <ImmersiveText text="手动填写 ID" font="caption" ink-aligned />
       </summary>
-      <n-select v-if="kind !== 'variants'" :virtual-scroll="false" v-model:value="origin" :options="origins" />
       <footer class="variant-picker-extra-footer ui-footer ui-layout-row">
         <n-input v-model:value="manualId" placeholder="手动填写 ID" @keydown.enter.stop.prevent="manual" /><n-button @click="manual"
           >提交 ID</n-button
@@ -136,23 +126,26 @@ import { computed, ref, onMounted, onScopeDispose, watch, type ComputedRef } fro
 import { debugLog } from '@/shared/runtime/app-log-queue';
 import { useFieldInputs } from '@/shared/runtime/field-inputs';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
-import type {
-  ReadonlyVariantEntry,
-  JointEditRoot,
-  RowData,
-  ResourceSource,
-  JointEditSnapshot,
-  JointValue,
-  ResourceRef,
-} from '@/shared/types';
+import type { ReadonlyVariantEntry, JointEditRoot, RowData, JointEditSnapshot, JointValue, ResourceRef } from '@/shared/types';
 import type { VariantPanelEntry } from '@/domain/immersive/variant/variant-panel';
 import type { ImmersiveRenderContext } from '../immersive-render-context';
 import { useVariantCatalog } from '@/app/composables/immersive-editor/variant/use-variant-catalog';
 import { isRowData } from '@/shared/lib/row-data';
 import { schemaStringValue } from '@/domain/schema/schema-values';
 import { immersiveNumber } from '@/domain/immersive/fields';
-import { weaponSlotCompatibility, isSystemWeapon, type HullmodCategory } from '@/domain/immersive/variant/variant-actions';
-import { weaponFilterDefaults, weaponFilterMatches, VARIANT_CARD_STEP } from '@/domain/immersive/variant/variant-picker';
+import {
+  variantWeaponCost,
+  weaponSlotCompatibility,
+  isSystemWeapon,
+  type HullmodCategory,
+} from '@/domain/immersive/variant/variant-actions';
+import {
+  variantSourceAllowed,
+  weaponFilterDefaults,
+  weaponFilterMatches,
+  VARIANT_CARD_STEP,
+  type VariantSourceFilter,
+} from '@/domain/immersive/variant/variant-picker';
 import { weaponTypeColor } from '@/domain/immersive/weapon-icon';
 import ImmersiveText from '../ImmersiveText.vue';
 import VariantCandidateDetails from './VariantCandidateDetails.vue';
@@ -173,6 +166,8 @@ const props = defineProps<{
     render: ImmersiveRenderContext;
   };
   weaponSlot?: RowData;
+  showSystemWeapons?: boolean;
+  sourceFilter?: VariantSourceFilter;
   currentId: string;
   anchor: { x: number; y: number };
   commitManual: (id: string) => Promise<boolean>;
@@ -185,17 +180,10 @@ const emit = defineEmits<{
 const surface = ref<HTMLElement | null>(null),
   listSurface = ref<HTMLElement | null>(null),
   search = ref(''),
-  origin = ref('all'),
   types = ref<string[]>(props.kind === 'weapons' ? weaponFilterDefaults(props.weaponSlot!).types : ['INTERCEPTOR', 'FIGHTER', 'BOMBER']),
   sizes = ref<string[]>(props.kind === 'weapons' ? weaponFilterDefaults(props.weaponSlot!).sizes : []),
   manualId = ref(''),
   compare = ref(false);
-const moduleSources = [
-  { label: '原版', value: 'core' as const },
-  { label: '本 MOD', value: 'mod' as const },
-  { label: '引用 MOD', value: 'reference' as const },
-];
-const selectedSources = ref<ResourceSource[]>(['mod']);
 const viewportWidth = ref(window.innerWidth);
 const comparing = computed(() => compare.value && props.currentId && props.currentId !== hover.selected.value);
 const detailPaneWidth = computed(() =>
@@ -205,11 +193,6 @@ const detailPaneWidth = computed(() =>
   ),
 );
 const detailWidth = computed(() => detailPaneWidth.value * (comparing.value ? 2 : 1) + (comparing.value ? 3 : 0));
-function toggleSource(source: ResourceSource) {
-  selectedSources.value = selectedSources.value.includes(source)
-    ? selectedSources.value.filter((value) => value !== source)
-    : [...selectedSources.value, source];
-}
 const hover = useImmersiveHover<string>(
   (): number => detailWidth.value,
   () => (props.kind === 'wings' ? 'right' : 'left'),
@@ -221,39 +204,33 @@ function showCandidate(id: string, event: MouseEvent | FocusEvent) {
 const mainCatalog = useVariantCatalog(
   () => props.root,
   () => props.kind,
-  () => props.kind !== 'variants' || selectedSources.value.some((source) => source !== 'core'),
+  () => true,
   () => (props.kind === 'variants' ? 'mod' : undefined),
 );
 const coreCatalog = useVariantCatalog(
   () => props.root,
   () => 'variants',
-  () => props.kind === 'variants' && selectedSources.value.includes('core'),
+  () => props.kind === 'variants',
   () => 'core',
 );
 const entries = computed(() =>
   props.kind === 'variants'
     ? [
-        ...mainCatalog.entries.value.filter(
-          (entry) => entry.source.source !== 'core' && selectedSources.value.includes(entry.source.source),
-        ),
-        ...coreCatalog.entries.value.filter((entry) => selectedSources.value.includes('core') && entry.source.source === 'core'),
+        ...mainCatalog.entries.value.filter((entry) => entry.source.source !== 'core'),
+        ...coreCatalog.entries.value.filter((entry) => entry.source.source === 'core'),
       ]
     : mainCatalog.entries.value,
 );
 const loading = computed(() => mainCatalog.loading.value || coreCatalog.loading.value);
 const errorText = computed(() => mainCatalog.errorText.value || coreCatalog.errorText.value);
 function load() {
-  if (props.kind !== 'variants' || selectedSources.value.some((source) => source !== 'core')) void mainCatalog.load();
-  if (props.kind === 'variants' && selectedSources.value.includes('core')) void coreCatalog.load();
+  void mainCatalog.load();
+  if (props.kind === 'variants') void coreCatalog.load();
 }
-const origins = [
-  { label: '全部来源', value: 'all' },
-  { label: '当前 Mod', value: 'mod' },
-  { label: 'Core', value: 'core' },
-];
 const data = (entry: ReadonlyVariantEntry) => (isRowData(entry.data) ? entry.data : {});
 const string = (entry: ReadonlyVariantEntry, key: string) => schemaStringValue(data(entry)[key]);
 const label = (entry: ReadonlyVariantEntry) => entry.label;
+const systemSlot = computed(() => props.weaponSlot?.type === 'SYSTEM');
 const filterOptions = computed(() =>
   props.kind === 'weapons'
     ? [
@@ -277,7 +254,7 @@ function toggleFilter(option: { value: string; group: string }) {
     : [...selected.value, option.value];
 }
 function cost(entry: ReadonlyVariantEntry) {
-  return immersiveNumber(data(entry), props.kind === 'weapons' ? 'OPs' : 'op cost', NaN);
+  return props.kind === 'weapons' ? variantWeaponCost(data(entry)) : immersiveNumber(data(entry), 'op cost', NaN);
 }
 function diagnostic(entry: ReadonlyVariantEntry) {
   return props.kind === 'weapons' && props.weaponSlot
@@ -307,29 +284,32 @@ function locate() {
 }
 const filtered = computed(() => {
   const needle = search.value.trim().toLowerCase();
-  const items = entries.value.filter(
-    (entry) =>
-      Boolean(entry.id) &&
-      (props.kind !== 'weapons' || !isSystemWeapon(data(entry), isRowData(entry.spec) ? entry.spec : {})) &&
-      (origin.value === 'all' || entry.source.source === origin.value) &&
-      (!needle || [entry.id, label(entry), entry.moduleHull?.name ?? ''].some((value) => value.toLowerCase().includes(needle))) &&
-      (props.kind === 'variants'
-        ? entry.moduleHull?.hints.includes('MODULE')
-        : props.kind === 'weapons'
-          ? isRowData(entry.spec) && weaponFilterMatches(entry.spec, types.value, sizes.value)
-          : types.value.includes(['INTERCEPTOR', 'BOMBER'].includes(string(entry, 'role')) ? string(entry, 'role') : 'FIGHTER')),
-  );
-  items.sort((a, b) => {
-    if (props.kind === 'variants')
-      return (
-        (a.moduleHull?.name ?? '').localeCompare(b.moduleHull?.name ?? '') || a.label.localeCompare(b.label) || a.id.localeCompare(b.id)
-      );
-    const left = cost(a),
-      right = cost(b);
+  const items = entries.value.filter((entry) => {
+    if (
+      !entry.id ||
+      !variantSourceAllowed(entry.source, props.sourceFilter) ||
+      (needle && ![entry.id, label(entry), entry.moduleHull?.name ?? ''].some((value) => value.toLowerCase().includes(needle)))
+    )
+      return false;
+    if (props.kind === 'variants') return entry.moduleHull?.hints.includes('MODULE');
+    if (props.kind === 'wings')
+      return types.value.includes(['INTERCEPTOR', 'BOMBER'].includes(string(entry, 'role')) ? string(entry, 'role') : 'FIGHTER');
+    if (!isRowData(entry.spec)) return false;
+    const marked = isSystemWeapon(data(entry), entry.spec);
+    return (props.showSystemWeapons || !marked) && weaponFilterMatches(entry.spec, types.value, sizes.value, systemSlot.value || marked);
+  });
+  if (props.kind === 'variants')
+    return items.sort(
+      (a, b) =>
+        (a.moduleHull?.name ?? '').localeCompare(b.moduleHull?.name ?? '') || a.label.localeCompare(b.label) || a.id.localeCompare(b.id),
+    );
+  const costs = new Map(items.map((entry) => [entry, cost(entry)]));
+  return items.sort((a, b) => {
+    const left = costs.get(a)!,
+      right = costs.get(b)!;
     if (Number.isNaN(left) || Number.isNaN(right)) return Number.isNaN(left) === Number.isNaN(right) ? 0 : Number.isNaN(left) ? 1 : -1;
     return right - left;
   });
-  return items;
 });
 const entryById = computed(() => new Map(entries.value.map((entry) => [entry.id, entry])));
 const viewport = useRetainedList(

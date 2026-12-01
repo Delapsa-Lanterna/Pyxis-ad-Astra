@@ -76,15 +76,24 @@ pub struct JointVariantPreview {
 #[serde(rename_all = "camelCase")]
 pub struct JointVariantCatalogRead {
     pub root: JointEditRoot,
+    pub core_root: Option<String>,
+    pub reference_mods: Vec<JointCatalogReferenceMod>,
     pub reference_settings: JointReferenceSettings,
     pub catalog: JointVariantCatalog,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JointCatalogReferenceMod {
+    pub mod_root: String,
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum JointEditReadResult {
     Snapshot(Box<JointEditSnapshot>),
-    Catalog(JointVariantCatalogRead),
+    Catalog(Box<JointVariantCatalogRead>),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -27,8 +27,8 @@ use crate::services::project::test_support::project_workspace;
 use crate::services::{prepare_joint_edit, project, write_transactions};
 #[cfg(test)]
 use crate::services::{project_save, project_sync};
-use crate::test_support::TestWorkspace;
 use crate::test_support::work_counts;
+use crate::test_support::{TestWorkspace, isolated_test};
 #[cfg(test)]
 use crate::{io, services};
 use serde_json::json;
@@ -895,6 +895,9 @@ fn variant_skin_slots_and_sources() {
 
 #[test]
 fn module_variant_catalog_lightweight_sources_and_skins() {
+    if isolated_test() {
+        return;
+    }
     let (dir, mut root) = fixture();
     release_project_session(&root.session_id).unwrap();
     let game = project_workspace("module_catalog");
@@ -953,12 +956,52 @@ fn module_variant_catalog_lightweight_sources_and_skins() {
             "data/variants/var.variant",
             r#"{"variantId":"var","hullId":"core_ship","weaponGroups":[]}"#,
         ),
+        (
+            "data/variants/shared.variant",
+            r#"{"variantId":"shared","hullId":"core_ship","weaponGroups":[]}"#,
+        ),
     ] {
         let path = game.join("starsector-core").join(relative);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         write_utf8_no_bom(&path, content).unwrap();
     }
     let mut trace = PerformanceTrace::new("module.catalog.test");
+    let references = project_workspace("module_catalog_references");
+    let mut manifests = Vec::new();
+    for (folder, name, entries) in [
+        ("ref-a", "Reference A", &[("shared", "First")][..]),
+        (
+            "ref-b",
+            "Reference B",
+            &[("shared", "Second"), ("unique", "Second only")][..],
+        ),
+        ("empty", "Empty reference", &[][..]),
+    ] {
+        let path = references.join(folder);
+        fs::create_dir_all(path.join("data/variants")).unwrap();
+        write_utf8_no_bom(
+            &path.join("mod_info.json"),
+            &json!({"id":folder,"name":name,"version":"1"}).to_string(),
+        )
+        .unwrap();
+        for (id, label) in entries {
+            write_utf8_no_bom(
+                &path.join("data/variants").join(format!("{id}.variant")),
+                &json!({"variantId":id,"hullId":"a","displayName":label,"weaponGroups":[]})
+                    .to_string(),
+            )
+            .unwrap();
+        }
+        manifests
+            .push(project::open_project_session_traced(&path, Some(&game), &mut trace).unwrap());
+    }
+    project::set_reference_sources(
+        &manifests
+            .iter()
+            .map(|manifest| manifest.session_id.clone())
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
     root.session_id = project::open_project_session_traced(&dir, Some(&game), &mut trace)
         .unwrap()
         .session_id;
@@ -980,11 +1023,56 @@ fn module_variant_catalog_lightweight_sources_and_skins() {
         .map(|entry| entry.id.as_str())
         .collect::<Vec<_>>();
     ids.sort();
-    assert_eq!(ids, ["added", "twin", "var"]);
+    assert_eq!(ids, ["added", "shared", "twin", "unique", "var"]);
+    assert_eq!(
+        local
+            .reference_mods
+            .iter()
+            .map(|reference| (reference.mod_root.as_str(), reference.name.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            (manifests[0].mod_root.as_str(), Some("Reference A")),
+            (manifests[1].mod_root.as_str(), Some("Reference B")),
+            (manifests[2].mod_root.as_str(), Some("Empty reference")),
+        ]
+    );
+    assert!(
+        local
+            .core_root
+            .as_deref()
+            .unwrap()
+            .ends_with("starsector-core")
+    );
+    let shared = local
+        .catalog
+        .entries
+        .iter()
+        .find(|entry| entry.id == "shared")
+        .unwrap();
+    let unique = local
+        .catalog
+        .entries
+        .iter()
+        .find(|entry| entry.id == "unique")
+        .unwrap();
+    assert_eq!(
+        shared.source.reference.as_ref().unwrap().session_id,
+        manifests[0].session_id
+    );
+    assert_eq!(shared.label, "First");
+    assert_eq!(
+        unique.source.reference.as_ref().unwrap().session_id,
+        manifests[1].session_id
+    );
     for entry in &local.catalog.entries {
         assert_eq!(entry.data.as_object().unwrap().len(), 3);
         assert!(entry.spec.is_none() && entry.preview.is_none() && entry.projectile.is_none());
-        assert_eq!(entry.source.source, ResourceSource::Mod);
+        let expected_source = if ["shared", "unique"].contains(&entry.id.as_str()) {
+            ResourceSource::Reference
+        } else {
+            ResourceSource::Mod
+        };
+        assert_eq!(entry.source.source, expected_source);
         assert!(
             entry
                 .module_hull
@@ -1022,7 +1110,9 @@ fn module_variant_catalog_lightweight_sources_and_skins() {
         core.catalog.entries[0].resource_refs["icon"].source,
         ResourceSource::Core
     );
+    project::set_reference_sources(&[]).unwrap();
     cleanup(dir, &root);
+    references.close().unwrap();
     game.close().unwrap();
 }
 

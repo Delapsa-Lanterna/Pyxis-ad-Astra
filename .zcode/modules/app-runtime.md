@@ -50,7 +50,7 @@
 - `src/app/components/MainWindowFrame.vue`：主窗口空间及主内容区域的展示框架。
 - `src/app/components/WindowTooltip.vue`：窗口统一接管原生 title 提示，持有悬浮等待、主题展示与释放。
 - `src/app/composables/immersive-editor-assembly.ts`：舰船、皮肤、武器、联队和装配的实现选择、会话交接及展示媒体适配。
-- `src/app/composables/joint-editor-validation.ts`：联合来源图与候选内容的字段、整表、规格及装配检查装配。
+- `src/app/composables/joint-editor-validation.ts`：联合来源图与候选内容的字段、整表、规格及装配检查装配。装配检查消费最终合成的武器组。
 - `src/app/composables/spec-editor-assembly.ts`：Spec 查询定义与依赖实现选择。
 - `src/app/composables/use-app-close-participant.ts`：应用关闭六阶段、业务动作注入、保存等待、确认和恢复。
 - `src/app/composables/use-app-lifecycle-assembly.ts`：窗口关闭、参与者工厂、菜单宿主、项目展示准备、设置提交与编辑历史容量装配。

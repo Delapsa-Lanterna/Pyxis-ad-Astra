@@ -27,6 +27,7 @@ import { jsonFileFixture } from '../../fixtures/json-file';
 import { projectJsonValue } from '@/domain/json-document';
 import { windowsPathCaseFixture } from '../../fixtures/windows-path-case';
 import { sessionUpdateFixture, savedWriteFixture } from '../../fixtures/write-result';
+import { matchesCatalogScope } from '../queries';
 import { createBrowserModel, type BrowserModel } from '../model';
 import { emit } from './events';
 import { MISC_CONFIG_FILES, miscConfigDefinition } from '@/domain/misc-config';
@@ -356,11 +357,10 @@ export async function dispatch(command: string, args: Record<string, unknown>, m
       if (payload.catalog)
         return {
           root: payload.root,
+          ...model.catalogSources(),
           catalog: {
             kind: payload.catalog,
-            entries: model
-              .catalog(payload.catalog)
-              .filter((entry) => !payload.catalogSource || entry.source.source === payload.catalogSource),
+            entries: model.catalog(payload.catalog).filter((entry) => matchesCatalogScope(entry, payload.catalogSource)),
           },
           referenceSettings: model.graph(payload.root.kind).referenceSettings,
         };

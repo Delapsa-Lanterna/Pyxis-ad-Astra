@@ -1,6 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { weaponFilterDefaults, weaponFilterMatches } from './variant-picker';
+import { normalizeFsPath } from '@/shared/lib/paths';
+import { variantSourceKey, variantSourceOptions, weaponFilterDefaults, weaponFilterMatches } from './variant-picker';
 import { weaponSlotCompatibility } from './variant-actions';
+
+it('assigns separate path keys to named references and recognizes Core entries from a Core project', () => {
+  const options = variantSourceOptions([
+    { modRoot: 'M:/mods/a', name: 'Reference' },
+    { modRoot: 'M:/mods/b', name: 'Reference' },
+    { modRoot: 'M:/mods/empty', name: null },
+  ]);
+  expect(options.map(({ label }) => label)).toEqual(['原版 (Core)', '本 MOD', 'Reference (a)', 'Reference (b)', 'empty']);
+  const location = { source: 'mod' as const, root: 'M:/game/starsector-core', relPath: 'data/weapons.csv', path: 'fixture' };
+  expect(variantSourceKey(location, normalizeFsPath('M:/GAME/STARSECTOR-CORE'))).toBe('core');
+  expect(variantSourceKey({ ...location, source: 'reference', root: 'm:\\mods\\A' }, null)).toBe(options[2]!.value);
+  expect(options[2]!.value).not.toBe(options[3]!.value);
+});
 
 describe('weapon selector slot defaults and independent filters', () => {
   it.each([

@@ -1,18 +1,15 @@
 .variant-modal-mask {
   background: rgba(0, 0, 0, 0.66);
 }
-.variant-window-shell {
-  position: relative;
-  display: block;
-}
 .variant-window-shell .immersive-editor-scroll {
-  position: absolute;
-  inset: 0;
+  display: flex;
+  flex-direction: column;
   scrollbar-gutter: auto;
 }
 .variant-immersive-panel {
   position: relative;
-  height: 100%;
+  flex: 1;
+  min-height: 0;
 }
 .variant-refit-header {
   position: absolute;
@@ -64,7 +61,6 @@
 }
 .variant-cut-button:disabled,
 .variant-add-mod:disabled,
-.variant-module-edit:disabled,
 .variant-step:disabled {
   opacity: 0.4;
   cursor: default;
@@ -387,7 +383,7 @@
 }
 .variant-module-edit {
   margin-bottom: 3px;
-  min-height: 25px;
+  border: 1px solid var(--color-border-strong);
   flex: none;
 }
 .variant-candidate-card > .immersive-weapon-icon {
@@ -400,9 +396,6 @@
 .variant-picker-extra {
   padding-top: 3px;
   flex: none;
-}
-.variant-picker-extra .n-select {
-  margin-bottom: 3px;
 }
 .variant-picker-extra > .variant-picker-extra-footer {
   gap: 3px;
@@ -551,6 +544,9 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-1);
   padding-top: var(--space-1);
+}
+.variant-hullmod-extra > .n-select {
+  grid-column: 1 / -1;
 }
 .variant-hullmod-tooltip {
   position: fixed;

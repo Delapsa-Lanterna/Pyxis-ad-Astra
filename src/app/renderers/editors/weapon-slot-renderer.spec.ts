@@ -77,6 +77,24 @@ describe('drawWeaponSlotVisual', () => {
     expect(recorder.calls('fill').at(-1)!.args[0]).toBe(color);
     expect(recorder.calls('stroke').some((entry) => entry.args[0] === color)).toBe(true);
   });
+  it('draws a visible outline for a SYSTEM slot in refit', () => {
+    const recorder = createCanvasRecorder();
+    const options = {
+      showArc: false,
+      angle: 0,
+      arc: 0,
+      mount: 'HIDDEN',
+      point,
+      size: 'SMALL',
+      type: 'SYSTEM',
+      style: { ...weaponSlotStyle('SYSTEM', 0.6), centerRadius: 0 },
+    };
+    drawWeaponSlotVisual(recorder.ctx, options);
+    expect(recorder.calls('stroke')).toHaveLength(0);
+    drawWeaponSlotVisual(recorder.ctx, { ...options, refit: { scale: 1, highlighted: false, builtin: false } });
+    expect(recorder.calls('stroke')).toHaveLength(3);
+    expect(recorder.calls('stroke').every((stroke) => stroke.args[0] === WEAPON_COLORS.SYSTEM && stroke.alpha > 0)).toBe(true);
+  });
   it('draws the slot center at full alpha when selected', () => {
     const recorder = createCanvasRecorder();
     drawWeaponSlotVisual(recorder.ctx, {

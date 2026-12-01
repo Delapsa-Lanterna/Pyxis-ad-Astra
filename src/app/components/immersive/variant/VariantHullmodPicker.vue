@@ -104,16 +104,14 @@
         <n-input v-model:value="search" placeholder="搜索 ID／名称" clearable />
         <details @toggle="measure">
           <summary class="immersive-disclosure-summary ui-layout-row ui-layout-center ui-control-pointer">
-            <ImmersiveText text="来源与安装选项" font="caption" ink-aligned />
+            <ImmersiveText text="安装选项" font="caption" ink-aligned />
           </summary>
           <div class="variant-hullmod-extra ui-layout-grid">
-            <n-select :virtual-scroll="false" v-model:value="origin" :options="origins" /><n-select
-              :virtual-scroll="false"
-              v-model:value="category"
-              :options="categories"
-            /><n-input v-model:value="manualId" placeholder="手动填写 ID" @keydown.enter.stop.prevent="manual" /><n-button @click="manual"
-              >提交 ID</n-button
-            >
+            <n-select :virtual-scroll="false" v-model:value="category" :options="categories" /><n-input
+              v-model:value="manualId"
+              placeholder="手动填写 ID"
+              @keydown.enter.stop.prevent="manual"
+            /><n-button @click="manual">提交 ID</n-button>
           </div>
         </details>
       </div>
@@ -129,6 +127,7 @@ import { useLayoutFrame } from '@/shared/runtime/use-layout-frame';
 import { computed, ref, watch, nextTick, onMounted, onScopeDispose, type ComputedRef } from 'vue';
 import { debugLog } from '@/shared/runtime/app-log-queue';
 import type { JointEditRoot, ReadonlyVariantEntry } from '@/shared/types';
+import { variantSourceAllowed, type VariantSourceFilter } from '@/domain/immersive/variant/variant-picker';
 import type { VariantPanelEntry } from '@/domain/immersive/variant/variant-panel';
 import type { HullmodCategory } from '@/domain/immersive/variant/variant-actions';
 import {
@@ -157,7 +156,11 @@ import ImmersiveText from '../ImmersiveText.vue';
 import ImmersiveFilterGroup from '../ImmersiveFilterGroup.vue';
 import ImmersiveResourceIcon from '../ImmersiveResourceIcon.vue';
 import VariantHullmodDetails from './VariantHullmodDetails.vue';
-const props = defineProps<{ root: JointEditRoot; variant: VariantPanelEntry }>();
+const props = defineProps<{
+  root: JointEditRoot;
+  variant: VariantPanelEntry;
+  sourceFilter?: VariantSourceFilter;
+}>();
 const emit = defineEmits<{
   select: [id: string, category: HullmodCategory];
   'manual-commit': [id: string, category: HullmodCategory];
@@ -172,7 +175,6 @@ const filters = ref<HTMLElement | null>(null),
   listHeight = ref(506);
 const width = ref(867),
   search = ref(''),
-  origin = ref('all'),
   category = ref<HullmodCategory>('normal'),
   manualId = ref(''),
   designs = ref<string[] | null>(null),
@@ -186,7 +188,9 @@ const { entries, snapshot, loading, errorText, load } = useVariantCatalog(
   () => 'hullmods',
 );
 const reference = computed(() => ({ referenceSettings: snapshot.value?.referenceSettings ?? { resources: {}, values: {}, versions: [] } }));
-const availableEntries = computed(() => entries.value.filter(visibleHullmod));
+const availableEntries = computed(() =>
+  entries.value.filter((entry) => variantSourceAllowed(entry.source, props.sourceFilter) && visibleHullmod(entry)),
+);
 const designOptions = computed(() => hullmodFilterOptions(availableEntries.value, 'design')),
   tagOptions = computed(() => hullmodFilterOptions(availableEntries.value, 'tags'));
 const installed = (id: string) => props.variant.mods.find((mod) => mod.id === id);
@@ -204,7 +208,6 @@ const filtered = computed(() => {
   return sortHullmods(
     availableEntries.value.filter(
       (entry) =>
-        (origin.value === 'all' || entry.source.source === origin.value) &&
         (!needle || [entry.id, entry.label].some((value) => value.toLowerCase().includes(needle))) &&
         hullmodMatches(entry, designs.value, tags.value),
     ),
@@ -359,11 +362,6 @@ watch(
     void nextTick(positionDetails);
   },
 );
-const origins = [
-  { label: '全部来源', value: 'all' },
-  { label: '当前 Mod', value: 'mod' },
-  { label: 'Core', value: 'core' },
-];
 const categories = [
   { label: '普通插件', value: 'normal' },
   { label: '永久插件', value: 'permanent' },

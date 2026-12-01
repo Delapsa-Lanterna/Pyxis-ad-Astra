@@ -9,6 +9,34 @@ import { equipVariantWing, setVariantHullmod } from './variant-actions';
 import type { RowData } from '@/shared/types';
 
 describe('variant base configuration projection', () => {
+  it('reports SYSTEM installs and conflicting built-in assignments from the actual weapon groups', () => {
+    const snapshot = variantJointFixture();
+    const hull = snapshot.hull!;
+    const variant = jointObject(snapshot.records.find((record) => record.key === 'variant')!.value);
+    hull.slots = hull.slots.map((slot) => ({ ...(slot as RowData), type: 'SYSTEM' }));
+    hull.slots.push({ id: 'EMPTY', type: 'SYSTEM', size: 'SMALL', locations: [0, 0] });
+    hull.weapons.WS1 = 'second_conflict';
+    expect(projectVariantPanel(snapshot, {}).variants[0]!.weapons[0]).toMatchObject({ id: 'chaingun', builtin: true });
+    const equipped = (weapons: RowData) =>
+      projectVariantPanel(snapshot, {
+        variant: { state: 'present', value: { ...variant, weaponGroups: [{ weapons }, { weapons: { WS1: 'second_conflict' } }] } },
+      }).variants[0]!.diagnostics.filter((issue) =>
+        ['variant.system_slot_equipped', 'variant.builtin_weapon_conflict'].includes(issue.code),
+      );
+    expect(equipped({ WS1: 'chaingun', WS2: 'chaingun', EMPTY: '' })).toMatchObject([
+      { severity: 'warning', code: 'variant.system_slot_equipped', path: 'weaponGroups[0].weapons["WS2"]' },
+      {
+        severity: 'error',
+        code: 'variant.builtin_weapon_conflict',
+        path: 'weaponGroups[1].weapons["WS1"]',
+        message: expect.stringContaining('second_conflict'),
+      },
+    ]);
+    expect(equipped({ WS1: 'public_fixture_weapon' })).toMatchObject([
+      { severity: 'error', path: 'weaponGroups[0].weapons["WS1"]' },
+      { severity: 'error', path: 'weaponGroups[1].weapons["WS1"]' },
+    ]);
+  });
   it.each([
     ['FIGHTER', 5],
     ['FRIGATE', 10],
@@ -120,6 +148,20 @@ describe('variant base configuration projection', () => {
     expect(variant).toMatchObject({ opUsed: 36, capacity: 12200, dissipation: 950 });
     expect(variant.mods[0]!).toMatchObject({ category: 's', cost: 0 });
     expect(variant.stats[0]!.display).toBe('80');
+  });
+  it.each([
+    [{ state: 'present', value: {} }, 0, 61, null],
+    [{ state: 'present', value: { OPs: '1.5' } }, NaN, NaN, 'variant.weapon_op_invalid'],
+    [{ state: 'missing' }, undefined, NaN, 'variant.weapon_compatibility'],
+  ] as const)('distinguishes blank, invalid and missing weapon costs for %o', (value, cost, budget, code) => {
+    const snapshot = variantJointFixture();
+    snapshot.records.find((record) => record.key === 'weapon-csv')!.value = value;
+    const variant = projectVariantPanel(snapshot, {}).variants[0]!;
+    expect(variant.weapons[1]!.cost).toBe(cost);
+    expect(variant.opUsed).toBe(budget);
+    expect(variant.diagnostics.filter((issue) => issue.path === 'weaponSlots["WS2"]').map((issue) => issue.code)).toEqual(
+      code ? [code] : [],
+    );
   });
   it('retains excess bays and reports unknown costs and flux limits', () => {
     const snapshot = variantJointFixture();

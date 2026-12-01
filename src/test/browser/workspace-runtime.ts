@@ -10,7 +10,7 @@ import { jsonFileFixture } from '../fixtures/json-file';
 import { projectJsonValue } from '@/domain/json-document';
 import { entityTargetFixture } from '../fixtures/entity-target';
 import { buildModNavigationSections } from '@/domain/workspace/mod-navigation';
-import { gameQuery, gameCatalog } from './queries';
+import { gameQuery, gameCatalog, gameCatalogSources, matchesCatalogScope } from './queries';
 import { gameImages, gameAudio } from './sample-data';
 import { gameCommands } from './queries';
 import { normalizeFsPath, pathBelongsToRoot, relativePathFromRoot } from '@/shared/lib/paths';
@@ -838,14 +838,13 @@ export function createBrowserWorkspace(
         if (input.catalog)
           return {
             root: input.root,
+            ...gameCatalogSources(receiver),
             referenceSettings: { values: {}, versions: [], resources: {} },
             catalog: {
               kind: input.catalog,
-              entries: gameCatalog(receiver, input.catalog).filter(
-                (entry) => !input.catalogSource || entry.source.source === input.catalogSource,
-              ),
+              entries: gameCatalog(receiver, input.catalog).filter((entry) => matchesCatalogScope(entry, input.catalogSource)),
             },
-          };
+          } satisfies T.JointVariantCatalogRead;
         return receiver.queryJoint(input);
       }
       case 'prepare_joint_edit':

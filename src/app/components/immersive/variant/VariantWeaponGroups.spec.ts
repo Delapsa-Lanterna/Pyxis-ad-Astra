@@ -1,6 +1,6 @@
 import { dialogText, selectDialogOption } from '@/test/unit/dialog-text';
 import type { AppFeedback } from '@/shared/types';
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, onTestFinished } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { h, ref, shallowRef } from 'vue';
 import { createFieldInputs, provideFieldInputs } from '@/shared/runtime/field-inputs';
@@ -17,9 +17,11 @@ vi.mock('@/app/composables/use-resource-media-registry', () => ({
   useResourceMediaRegistry: () => ({ replaceCollection: media.replace, dataUrl: () => '' }),
 }));
 afterEach(() => vi.clearAllMocks());
-function harness() {
+function harness(systemSlot = false) {
   const snapshot = variantJointFixture(),
     values = shallowRef<Record<string, JointValue>>({ variant: snapshot.records.find((record) => record.key === 'variant')!.value });
+  const editSystemSlots = ref(false);
+  if (systemSlot) snapshot.hull!.slots[1] = { id: 'WS2', type: 'SYSTEM', mount: 'TURRET', size: 'SMALL', locations: [0, 0] };
   const snapshotRef = shallowRef(snapshot);
   const inputs = createFieldInputs(ref('variant'));
   const applyVariantAction = vi.fn((key: string, transform: (data: Readonly<RowData>) => RowData) => {
@@ -35,14 +37,41 @@ function harness() {
       setup() {
         provideFieldInputs(inputs);
         return () =>
-          h(VariantWeaponGroups, { recordKey: 'variant', variant: projectVariantPanel(snapshot, values.value).variants[0]!, vm });
+          h(VariantWeaponGroups, {
+            recordKey: 'variant',
+            variant: projectVariantPanel(snapshot, values.value).variants[0]!,
+            vm,
+            editSystemSlots: editSystemSlots.value,
+          });
       },
     },
     { global: { stubs: { ImmersiveText: { props: ['text'], template: '<span>{{text}}</span>' } } } },
   );
-  return { wrapper, inputs, applyVariantAction, values, vm, snapshotRef, group: wrapper.findComponent(VariantWeaponGroups) };
+  return {
+    wrapper,
+    inputs,
+    applyVariantAction,
+    values,
+    vm,
+    snapshotRef,
+    editSystemSlots,
+    group: wrapper.findComponent(VariantWeaponGroups),
+  };
 }
 describe('variant weapon group confirmation', () => {
+  it('protects SYSTEM group membership from a shift assignment until editing is enabled', async () => {
+    const own = harness(true);
+    onTestFinished(() => own.wrapper.unmount());
+    expect(own.wrapper.findAll('.variant-group-weapon-row')).toHaveLength(1);
+    await own.wrapper.findAll('[role=radio]')[6]!.trigger('click', { shiftKey: true });
+    await own.inputs.commit();
+    const groups = jointObject(own.values.value.variant).weaponGroups as RowData[];
+    expect(groups[0]!.weapons).toEqual({ WS2: 'chaingun' });
+    expect(groups[6]!.weapons).toEqual({ WS1: 'chaingun' });
+    own.editSystemSlots.value = true;
+    await flushPromises();
+    expect(own.wrapper.findAll('.variant-group-weapon-row')).toHaveLength(2);
+  });
   it.each(['local', 'current', null])('applies only the selected conflict result: %s', async (handling) => {
     const own = harness();
     await flushPromises();

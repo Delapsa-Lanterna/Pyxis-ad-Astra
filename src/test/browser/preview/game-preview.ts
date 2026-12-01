@@ -1,7 +1,7 @@
 import type { ScenarioOptions } from '../contracts';
 import { createWorkspaceProject } from '../project';
 import { coreRoot, workspaceRoots } from './game-files';
-import { gameCatalog } from '../queries';
+import { gameCatalog, gameCatalogSources } from '../queries';
 
 export function createGamePreview(options: ScenarioOptions, mod?: string, id?: string) {
   const projects = [coreRoot, ...workspaceRoots].map((root, index) => createWorkspaceProject(root, index));
@@ -40,6 +40,7 @@ export function createGamePreview(options: ScenarioOptions, mod?: string, id?: s
   model.scene = options.scene;
   model.rows.push(...project.tables.get('ships')!.rows);
   model.header.splice(0, model.header.length, ...project.tables.get('ships')!.header);
+  model.catalogSources = () => gameCatalogSources(project);
   model.catalog = (kind) =>
     gameCatalog(project, kind).filter((entry) => !options.source || options.source === 'all' || entry.source.source === options.source);
   model.saveSettings({

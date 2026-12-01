@@ -916,6 +916,17 @@ describe('complete browser workspace fixtures', () => {
       payload: { root: owner.graph('variant').root, catalog: 'variants' },
     })) as T.JointVariantCatalogRead;
     expect(new Set(catalogue.catalog.entries.map(({ source }) => source.source))).toEqual(new Set(['mod', 'reference', 'core']));
+    expect(catalogue.coreRoot).toBe(coreRoot);
+    expect(catalogue.referenceMods).toEqual(
+      owner
+        .sources()
+        .filter((source) => source !== owner && source.manifest.modRoot !== coreRoot)
+        .map(({ manifest }) => ({ modRoot: manifest.modRoot, name: manifest.modInfo!.name })),
+    );
+    const local = (await workspace.invoke('main', 'query_joint_edit', {
+      payload: { root: owner.graph('variant').root, catalog: 'variants', catalogSource: 'mod' },
+    })) as T.JointVariantCatalogRead;
+    expect(new Set(local.catalog.entries.map(({ source }) => source.source))).toEqual(new Set(['mod', 'reference']));
   });
 
   it('renders and filters complete slot metadata while retaining raw IDs', async () => {

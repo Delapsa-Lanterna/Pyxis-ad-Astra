@@ -324,7 +324,12 @@ export async function validateJointFiles(
     }
   }
   if (snapshot.root.kind === 'variant' && snapshot.hull) {
-    const panel = projectVariantPanel(snapshot, current);
+    const panel = projectVariantPanel(
+      snapshot,
+      Object.fromEntries(
+        Object.entries(current).map(([key, value]) => [key, value.state === 'present' ? { ...value, value: data.get(key)! } : value]),
+      ),
+    );
     for (const variant of panel.variants) {
       const record = snapshot.records.find((record) => record.key === variant.key)!;
       for (const issue of locate(record, variant.diagnostics)) issues.push(issue);

@@ -226,6 +226,7 @@ const props = defineProps<{
   variant: VariantPanelEntry;
   vm: ReturnType<typeof useImmersiveVariantEditor>;
   problemPath?: string[];
+  editSystemSlots?: boolean;
 }>();
 const emit = defineEmits<{ close: [] }>();
 const feedback = useAppFeedback(),
@@ -241,7 +242,9 @@ function locate(path: string[]) {
 let baseline = sevenWeaponGroups(jointEffectiveObject(props.vm.snapshot.value!, props.vm.joint.draftValue.value, props.recordKey));
 const groups = ref<RowData[]>(deepClone(baseline));
 const dirty = computed(() => !stableDeepEqual(groups.value, baseline));
-const equipped = computed(() => sortedGroupWeapons(props.variant.weapons));
+const equipped = computed(() =>
+  sortedGroupWeapons(props.variant.weapons.filter((weapon) => props.editSystemSlots || weapon.slot.type !== 'SYSTEM')),
+);
 const hoveredWeapon = ref<VariantWeapon | null>(null),
   hoveredGroup = ref<number | null>(null),
   shiftHeld = ref(false);

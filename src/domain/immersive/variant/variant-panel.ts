@@ -7,7 +7,13 @@ import { hullDataIndex, hullFieldValue } from '../hull-fields';
 import { isRowData } from '@/shared/lib/row-data';
 import { schemaStringValue } from '@/domain/schema/schema-values';
 import { weaponStatistics } from '../weapon/weapon-statistics';
-import { variantWeaponGroups, weaponSlotCompatibility, type HullmodCategory } from './variant-actions';
+import {
+  INVALID_WEAPON_OP,
+  variantWeaponCost,
+  variantWeaponGroups,
+  weaponSlotCompatibility,
+  type HullmodCategory,
+} from './variant-actions';
 import { variantModuleEntries } from '@/shared/lib/starsector/variant-modules';
 import { getSchema } from '@/domain/schema/config-schema-registry';
 import type { ImmersiveField, ImmersiveStat } from '../fields';
@@ -27,7 +33,7 @@ export interface VariantWeapon extends MountedWeaponImages {
   builtin: boolean;
   flux: number;
   peakFlux: number;
-  cost: number;
+  cost: number | undefined;
   diagnostic: string;
 }
 export interface VariantWing {
@@ -178,15 +184,35 @@ export function projectVariantPanel(
       const fields = [name, hullField, vf('fluxCapacitors', '幅能寄存器'), vf('fluxVents', '耗散通道')];
       fields[2]!.font = 'ship-title';
       fields[3]!.font = 'ship-title';
+      const problem = (code: string, path: string, message: string): FieldProblem => ({
+        severity: 'warning',
+        code: `variant.${code}`,
+        path,
+        message,
+      });
+      const diagnostics: FieldProblem[] = [];
       const weapons = hull.slots.filter(isRowData).map((slot): VariantWeapon => {
-        const id = hull.weapons[schemaStringValue(slot.id)] ?? '';
+        const slotId = schemaStringValue(slot.id);
+        const builtin = Object.hasOwn(hull.builtInWeapons, slotId);
+        const id = (builtin ? hull.builtInWeapons[slotId] : hull.weapons[slotId]) ?? '';
         const item = specRecord('weapon', id),
           weapon = jointObject(item?.value),
           row = csv('weapons', id),
           weaponCsv = jointObject(row?.value);
         const projectile = specRecord('projectile', schemaStringValue(weapon.projectileSpecId));
         const statistics = weaponStatistics(weaponCsv, weapon, jointObject(projectile?.value));
-        const builtin = Object.hasOwn(hull.builtInWeapons, schemaStringValue(slot.id));
+        const cost = builtin || !id ? 0 : row?.value.state === 'present' ? variantWeaponCost(weaponCsv) : undefined;
+        const diagnostic = id
+          ? !item || item.value.state === 'missing' || row?.value.state !== 'present'
+            ? '武器来源缺失：' + id
+            : builtin
+              ? ''
+              : weaponSlotCompatibility(slot, weapon)
+          : '';
+        const invalidOp = Number.isNaN(cost);
+        const path = `weaponSlots[${JSON.stringify(slotId)}]`;
+        if (diagnostic) diagnostics.push(problem('weapon_compatibility', path, `${slotId}：${diagnostic}`));
+        if (invalidOp) diagnostics.push(problem('weapon_op_invalid', path, `${slotId}：${INVALID_WEAPON_OP} · ${id}`));
         return {
           ...mountedWeaponImages(
             weapon,
@@ -203,14 +229,8 @@ export function projectVariantPanel(
           builtin,
           flux: id ? statistics.sustainedFlux : 0,
           peakFlux: id ? statistics.fluxPerSecond : 0,
-          cost: builtin || !id ? 0 : immersiveNumber(weaponCsv, 'OPs', NaN, 'weapons'),
-          diagnostic: id
-            ? !item || item.value.state === 'missing' || !row || row.value.state === 'missing'
-              ? '武器来源缺失：' + id
-              : builtin
-                ? ''
-                : weaponSlotCompatibility(slot, weapon)
-            : '',
+          cost,
+          diagnostic: [diagnostic, invalidOp ? INVALID_WEAPON_OP : ''].filter(Boolean).join('\n'),
         };
       });
       const fitted = Array.isArray(variant.wings) ? variant.wings : [];
@@ -318,26 +338,32 @@ export function projectVariantPanel(
       const opUsed =
         vents +
         capacitors +
-        weapons.reduce((sum, weapon) => sum + weapon.cost, 0) +
+        weapons.reduce((sum, weapon) => sum + (weapon.cost ?? NaN), 0) +
         wings.reduce((sum, wing) => sum + wing.cost, 0) +
         mods.reduce((sum, mod) => sum + mod.cost, 0);
       const opTotal = number('ordnance points'),
         fluxLimit = ({ FIGHTER: 5, FRIGATE: 10, DESTROYER: 20, CRUISER: 30, CAPITAL_SHIP: 50 } as Record<string, number>)[hullSize] ?? 100;
-      const problem = (code: string, path: string, message: string): FieldProblem => ({
-        severity: 'warning',
-        code: `variant.${code}`,
-        path,
-        message,
-      });
-      const diagnostics = weapons
-        .filter((weapon) => weapon.diagnostic)
-        .map((weapon) =>
-          problem(
-            'weapon_compatibility',
-            `weaponSlots[${JSON.stringify(schemaStringValue(weapon.slot.id))}]`,
-            `${schemaStringValue(weapon.slot.id)}：${weapon.diagnostic}`,
-          ),
-        );
+      const systemSlots = new Set(weapons.filter(({ slot }) => slot.type === 'SYSTEM').map(({ slot }) => schemaStringValue(slot.id)));
+      const groups = Array.isArray(variant.weaponGroups) ? variant.weaponGroups : [];
+      for (const [index, group] of groups.entries()) {
+        if (!isRowData(group) || !isRowData(group.weapons)) continue;
+        for (const [slot, weapon] of Object.entries(group.weapons)) {
+          if (typeof weapon !== 'string' || !weapon) continue;
+          const path = `weaponGroups[${index}].weapons[${JSON.stringify(slot)}]`;
+          if (Object.hasOwn(hull.builtInWeapons, slot)) {
+            const builtin = hull.builtInWeapons[slot]!;
+            if (weapon !== builtin)
+              diagnostics.push({
+                severity: 'error',
+                code: 'variant.builtin_weapon_conflict',
+                path,
+                message: `槽位 ${slot} 已内置武器 ${builtin}，装配不能安装 ${weapon}。`,
+              });
+          } else if (systemSlots.has(slot)) {
+            diagnostics.push(problem('system_slot_equipped', path, `装配在 SYSTEM 槽位 ${slot} 安装了武器 ${weapon}。`));
+          }
+        }
+      }
       for (const recordKey of new Set([
         hull.hullKey,
         ...Object.values(hull.fields).flatMap((inputs) => inputs.map((field) => field.recordKey)),
@@ -363,7 +389,7 @@ export function projectVariantPanel(
       if (opUsed > opTotal) diagnostics.push(problem('op_budget', 'variantId', `装配点数超预算：${opUsed}/${opTotal}`));
       if (vents > fluxLimit || capacitors > fluxLimit)
         diagnostics.push(problem('flux_limit', 'fluxVents', `幅能分配超过船体级别基础上限 ${fluxLimit}`));
-      if (!Number.isFinite(opUsed)) diagnostics.push(problem('op_source', 'variantId', '装配点数来源未确定，查看缺失装备／插件记录'));
+      if (!Number.isFinite(opUsed)) diagnostics.push(problem('op_source', 'variantId', '装配点数无法计算，请查看装备和插件诊断'));
       return {
         key,
         role,

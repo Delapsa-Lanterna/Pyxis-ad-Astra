@@ -13,8 +13,7 @@ import {
   variantBranchKeys,
   stripVariant,
   equipVariantWeapon,
-  weaponSlotCompatibility,
-  isSystemWeapon,
+  weaponEquipIncompatibility,
 } from '@/domain/immersive/variant/variant-actions';
 import { queryJointVariantCatalog } from '@/services/joint-edit.service';
 import { readModuleCandidateIssue } from './use-variant-candidate';
@@ -98,13 +97,15 @@ export function useImmersiveVariantEditor(runtime: ImmersiveEditorRuntime) {
           return null;
         const captured = snapshot.value!,
           graph = displaySnapshot.value!;
+        const hull = graph.variants[key]!;
+        if (Object.hasOwn(hull.builtInWeapons, slotId)) return null;
         const record = captured.records.find((record) => record.key === key)!;
         if (isExternalSource(record.source?.source)) {
           if (inputCommitted && joint.saving.value) return null;
           await createOverrides([key]);
           return null;
         }
-        const slot = graph.variants[key]!.slots.filter(isRowData).find((slot) => slot.id === slotId)!;
+        const slot = hull.slots.filter(isRowData).find((slot) => slot.id === slotId)!;
         const before = deepClone(joint.draftValue.value),
           admitted = joint.inputs.captureContext();
         const current = () =>
@@ -114,7 +115,8 @@ export function useImmersiveVariantEditor(runtime: ImmersiveEditorRuntime) {
           joint.currentTarget.value === target &&
           snapshot.value === captured &&
           !joint.inputs.dirty.value &&
-          stableDeepEqual(before, joint.draftValue.value);
+          stableDeepEqual(before, joint.draftValue.value) &&
+          !Object.hasOwn(displaySnapshot.value!.variants[key]!.builtInWeapons, slotId);
         if (id) {
           const catalog = await queryJointVariantCatalog(target, 'weapons', signal);
           if (!current()) return null;
@@ -124,18 +126,13 @@ export function useImmersiveVariantEditor(runtime: ImmersiveEditorRuntime) {
             ? `找不到武器 ${id} 的目录记录。`
             : !spec
               ? `找不到武器 ${id} 的规格文件。`
-              : [
-                  isSystemWeapon(isRowData(entry.data) ? entry.data : {}, spec) ? '这件武器带有 SYSTEM 标记。' : '',
-                  weaponSlotCompatibility(slot, spec),
-                ]
-                  .filter(Boolean)
-                  .join('；');
+              : weaponEquipIncompatibility(slot, isRowData(entry.data) ? entry.data : {}, spec);
           if (reason) {
             const choice = await feedback.choose({
               title: '仍然安装此武器？',
               content: () =>
                 dialogBody(
-                  `将装配 ${jointObject(before[key]).variantId} 的槽位 ${slotId} 中的 ${graph.variants[key]!.weapons[slotId] || '空槽位'} 换为 ${entry?.label ?? id} (${id})。`,
+                  `将装配 ${jointObject(before[key]).variantId} 的槽位 ${slotId} 中的 ${hull.weapons[slotId] || '空槽位'} 换为 ${entry?.label ?? id} (${id})。`,
                   '槽位：' + String(slot.size) + '，' + String(slot.type) + '。',
                   ...reason.split('；'),
                   '来源：',
@@ -216,7 +213,7 @@ export function useImmersiveVariantEditor(runtime: ImmersiveEditorRuntime) {
             if (choice !== 'install' || !current()) return false;
           }
         }
-        if (!current()) return false;
+        if (!current() || Object.hasOwn(displaySnapshot.value!.variants[key]!.builtInWeapons, slotId)) return false;
         const switched = await runtime.switchReference(
           [
             {
@@ -252,7 +249,7 @@ export function useImmersiveVariantEditor(runtime: ImmersiveEditorRuntime) {
     return accepted;
   }
 
-  async function stripVariantBranch(key: string): Promise<boolean> {
+  async function stripVariantBranch(key: string, editSystemSlots = false): Promise<boolean> {
     if (variantActionPending.value) return false;
     const target = joint.currentTargetKey.value;
     variantActionPending.value = true;
@@ -288,6 +285,7 @@ export function useImmersiveVariantEditor(runtime: ImmersiveEditorRuntime) {
           content: () =>
             dialogBody(
               '清空以下装配的可编辑武器、战机联队、普通／永久／S 插件及幅能分配：',
+              ...(!editSystemSlots ? ['保留 SYSTEM 槽位上的武器和分组。'] : []),
               ...keys.map((key) => {
                 const record = graph.records.find((record) => record.key === key)!;
                 return dialogGroup(
@@ -312,7 +310,10 @@ export function useImmersiveVariantEditor(runtime: ImmersiveEditorRuntime) {
           joint.inputs.dirty.value
         )
           return null;
-        return keys.map((key) => ({ key, transform: (data: Readonly<RowData>) => stripVariant(data, graph.variants[key]!) }));
+        return keys.map((key) => ({
+          key,
+          transform: (data: Readonly<RowData>) => stripVariant(data, graph.variants[key]!, editSystemSlots),
+        }));
       },
       {
         ready: (changes) => {

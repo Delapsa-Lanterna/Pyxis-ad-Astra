@@ -42,6 +42,23 @@ export const gameCommands = new Set([
   'delete_misc_config',
 ]);
 
+export function gameCatalogSources(project: WorkspaceProject): Pick<T.JointVariantCatalogRead, 'coreRoot' | 'referenceMods'> {
+  return {
+    coreRoot,
+    referenceMods: project
+      .sources()
+      .filter((source) => source !== project && source.manifest.modRoot !== coreRoot)
+      .map(({ manifest }) => ({
+        modRoot: manifest.modRoot,
+        name: typeof manifest.modInfo?.name === 'string' ? manifest.modInfo.name : null,
+      })),
+  };
+}
+
+export function matchesCatalogScope(entry: T.JointVariantEntry, scope?: T.ResourceSource): boolean {
+  return !scope || (scope === 'mod' ? entry.source.source !== 'core' : entry.source.source === scope);
+}
+
 export function gameCatalog(project: WorkspaceProject, kind: T.JointVariantCatalogKind): T.JointVariantEntry[] {
   const used = new Set<string>();
   return project.sources().flatMap((source) => {

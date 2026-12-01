@@ -11,6 +11,8 @@
       ref="scene"
       :variant="current"
       :session-id="vm.joint.currentTarget.value!.sessionId"
+      refit-slots
+      :show-system-slots="editSystemSlots"
       @slot="openWeaponPicker"
       @module="openModulePicker"
       @blank="candidatePicker?.cancel()"
@@ -20,7 +22,35 @@
       <ImmersivePanelRow :stat="current.fields[0]!" :render="render" />
       <div class="variant-refit-tools ui-layout-row ui-layout-stack">
         <slot name="meta" />
-        <n-button size="small" title="滚轮缩放 · 右键平移 · 点击槽位装配" @click="scene!.fit()">居中</n-button>
+        <div class="ui-control-row action-group">
+          <n-button size="small" title="滚轮缩放 · 右键平移 · 点击槽位装配" @click="scene!.fit()">居中</n-button>
+          <n-popover trigger="click" placement="bottom-start" :show-arrow="false">
+            <template #trigger><n-button size="small">杂项</n-button></template>
+            <div ref="miscOptions" class="ui-content-column" role="group" aria-label="装配杂项">
+              <n-checkbox
+                :checked="editSystemSlots"
+                :disabled="blocked || vm.variantActionPending.value"
+                @update:checked="setSystemSlotEditing"
+              >
+                允许编辑 SYSTEM 槽位
+              </n-checkbox>
+              <n-checkbox v-model:checked="showSystemWeapons" :disabled="blocked">显示 SYSTEM 武器</n-checkbox>
+              <span>候选来源</span>
+              <n-select
+                multiple
+                :to="miscOptions ?? undefined"
+                :virtual-scroll="false"
+                :max-tag-count="1"
+                :value="selectedSources"
+                :options="sourceOptions"
+                :disabled="blocked"
+                placeholder="未选择"
+                aria-label="候选来源"
+                @update:value="selectSources"
+              />
+            </div>
+          </n-popover>
+        </div>
         <n-select
           :virtual-scroll="false"
           v-if="panel.variants.length > 1"
@@ -96,6 +126,8 @@
         :root="vm.joint.currentTarget.value!"
         :kind="picker.kind"
         :weapon-slot="picker.kind === 'weapons' ? current.weapons[picker.index]!.slot : undefined"
+        :show-system-weapons="showSystemWeapons"
+        :source-filter="sourceFilter"
         :current-id="currentId"
         :anchor="picker.anchor"
         :commit-manual="(id) => applySelection(id, 'normal', true)"
@@ -116,6 +148,7 @@
       <VariantHullmodPicker
         :root="vm.joint.currentTarget.value!"
         :variant="current"
+        :source-filter="sourceFilter"
         @select="applySelection"
         @manual-commit="applyManualSelection"
         @close="closeHullmods"
@@ -132,6 +165,11 @@
         /></template>
       </VariantHullmodPicker>
     </n-modal>
+    <n-modal v-if="inspectedWeapon" :show="true" @update:show="!$event && (inspectedWeapon = '')">
+      <div role="dialog" aria-modal="true" aria-label="内置武器详情" tabindex="-1">
+        <VariantCandidateDetails :root="vm.joint.currentTarget.value!" kind="weapons" :id="inspectedWeapon" />
+      </div>
+    </n-modal>
     <n-modal
       v-if="groupsOpen"
       :show="true"
@@ -143,6 +181,7 @@
       @update:show="!$event && (groupsOpen = false)"
     >
       <VariantWeaponGroups
+        :edit-system-slots="editSystemSlots"
         :problem-path="groupsOpen.problemPath"
         :record-key="current.key"
         :variant="current"
@@ -157,19 +196,22 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, inject, ref, watch, nextTick, onScopeDispose } from 'vue';
+import { computed, inject, ref, shallowRef, watch, nextTick, onScopeDispose } from 'vue';
 import { immersiveBlockedKey } from '../immersive-render-context';
 import type { VariantPanel } from '@/domain/immersive/variant/variant-panel';
 import { formatVariantNumber } from '@/domain/immersive/variant/variant-panel';
 import { immersiveNumber } from '@/domain/immersive/fields';
 import {
   equipVariantWing,
-  isSystemWeapon,
+  INVALID_WEAPON_OP,
   setVariantHullmod,
-  weaponSlotCompatibility,
+  variantWeaponCost,
+  weaponEquipIncompatibility,
   type HullmodCategory,
 } from '@/domain/immersive/variant/variant-actions';
 import type { JointVariantCatalogKind, ReadonlyVariantEntry } from '@/shared/types';
+import { normalizeFsPath } from '@/shared/lib/paths';
+import { variantSourceOptions } from '@/domain/immersive/variant/variant-picker';
 import { isRowData } from '@/shared/lib/row-data';
 import { jointObject } from '@/domain/joint-edit';
 import { variantModuleEntries } from '@/shared/lib/starsector/variant-modules';
@@ -179,6 +221,7 @@ import ImmersiveText from '../ImmersiveText.vue';
 import ImmersivePanelRow from '../ImmersivePanelRow.vue';
 import ImmersiveHullScene from '../ImmersiveHullScene.vue';
 import VariantPicker from './VariantPicker.vue';
+import VariantCandidateDetails from './VariantCandidateDetails.vue';
 import VariantHullmodPicker from './VariantHullmodPicker.vue';
 import VariantWeaponGroups from './VariantWeaponGroups.vue';
 import VariantRefitStats from './VariantRefitStats.vue';
@@ -190,6 +233,7 @@ import { useResourceMediaRegistry } from '@/app/composables/use-resource-media-r
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 const props = defineProps<{ panel: VariantPanel; render: ImmersiveRenderContext; vm: ReturnType<typeof useImmersiveVariantEditor> }>();
 const blocked = inject(immersiveBlockedKey, ref(false));
+const miscOptions = ref<HTMLElement | null>(null);
 const catalogRoot = () => props.vm.joint.currentTarget.value!,
   catalogEnabled = () => Boolean(props.vm.joint.currentTarget.value);
 const catalogs = {
@@ -197,15 +241,37 @@ const catalogs = {
   wings: useVariantCatalog(catalogRoot, () => 'wings', catalogEnabled),
 };
 useVariantCatalog(catalogRoot, () => 'hullmods', catalogEnabled);
+const excludedSources = shallowRef(new Set<string>());
+const sourceOptions = computed(() => variantSourceOptions(catalogs.weapons.snapshot.value?.referenceMods ?? []));
+const coreRoot = computed(() => {
+  const root = catalogs.weapons.snapshot.value?.coreRoot;
+  return root ? normalizeFsPath(root) : null;
+});
+const selectedSources = computed(() =>
+  sourceOptions.value.filter(({ value }) => !excludedSources.value.has(value)).map(({ value }) => value),
+);
+function selectSources(selected: string[]) {
+  const next = new Set(excludedSources.value);
+  const checked = new Set(selected);
+  for (const { value } of sourceOptions.value) {
+    if (checked.has(value)) next.delete(value);
+    else next.add(value);
+  }
+  excludedSources.value = next;
+}
+const sourceFilter = computed(() => ({ coreRoot: coreRoot.value, excluded: excludedSources.value }));
 const lastWeapon = ref<{ id: string; label: string } | null>(null),
   lastWing = ref<{ id: string; label: string } | null>(null);
 let pointerGesture: { button: number; shiftKey: boolean } | null = null;
+const editSystemSlots = ref(false);
+const showSystemWeapons = ref(false);
 const selectedKey = ref(''),
   groupsButton = ref<HTMLButtonElement | null>(null),
   refitStats = ref<{ focusPicker: () => void } | null>(null),
   scene = ref<InstanceType<typeof ImmersiveHullScene> | null>(null),
   candidatePicker = ref<InstanceType<typeof VariantPicker> | null>(null),
   picker = ref<{ kind: JointVariantCatalogKind; index: number; key: string; anchor: { x: number; y: number } } | null>(null),
+  inspectedWeapon = ref(''),
   groupsOpen = ref<false | { problemPath?: string[] }>(false);
 const current = computed(
   () => props.panel.variants.find((variant) => variant.key === selectedKey.value) ?? props.panel.variants[0] ?? null,
@@ -296,13 +362,17 @@ async function openPicker(kind: JointVariantCatalogKind, index: number, anchor =
 }
 async function prepareEquipment(kind: JointVariantCatalogKind, index: number) {
   if (!current.value || !(await props.vm.commitVariantInputs()) || blocked.value) return false;
-  if ((kind === 'weapons' && current.value.weapons[index]!.builtin) || (kind === 'wings' && current.value.wings[index]!.builtin))
-    return false;
-  if (
-    kind === 'weapons' &&
-    ['SYSTEM', 'DECORATIVE', 'LAUNCH_BAY', 'STATION_MODULE'].includes(schemaStringValue(current.value.weapons[index]!.slot.type))
-  )
-    return false;
+  if (kind === 'wings' && current.value.wings[index]!.builtin) return false;
+  if (kind === 'weapons' || kind === 'variants') {
+    const weapon = current.value.weapons[index]!;
+    if (
+      weapon.builtin ||
+      (kind === 'weapons' &&
+        (['DECORATIVE', 'LAUNCH_BAY', 'STATION_MODULE'].includes(schemaStringValue(weapon.slot.type)) ||
+          (weapon.slot.type === 'SYSTEM' && !editSystemSlots.value)))
+    )
+      return false;
+  }
   if (!current.value.editable) {
     await props.vm.createOverrides([current.value.key]);
     return false;
@@ -350,7 +420,17 @@ function finishRightClick(event: MouseEvent) {
 async function removeEquipment(kind: JointVariantCatalogKind, index: number) {
   if (await prepareEquipment(kind, index)) await selectEquipment({ kind, index, key: current.value!.key }, '', 'normal');
 }
-function openWeaponPicker(index: number, anchor: { x: number; y: number }) {
+async function openWeaponPicker(index: number, anchor: { x: number; y: number }) {
+  const variant = current.value!;
+  const weapon = variant.weapons[index]!;
+  if (weapon.slot.type === 'SYSTEM' && !editSystemSlots.value) return;
+  if (weapon.builtin) {
+    if ((await props.vm.commitVariantInputs()) && !blocked.value && current.value?.key === variant.key) {
+      closePicker();
+      inspectedWeapon.value = weapon.id;
+    }
+    return;
+  }
   if (pointerGesture?.button === 0 && pointerGesture.shiftKey && lastWeapon.value) {
     void repeatWeapon(index);
     return;
@@ -369,7 +449,16 @@ function closePicker() {
   props.vm.cancelVariantAction();
   const wasHullmod = picker.value?.kind === 'hullmods';
   picker.value = null;
+  inspectedWeapon.value = '';
   if (wasHullmod) void nextTick(() => refitStats.value?.focusPicker());
+}
+function setSystemSlotEditing(checked: boolean) {
+  editSystemSlots.value = checked;
+  const request = picker.value;
+  if (!checked && request?.kind === 'weapons' && current.value!.weapons[request.index]!.slot.type === 'SYSTEM') {
+    candidatePicker.value?.cancel();
+    if (picker.value === request) closePicker();
+  }
 }
 async function closeHullmods() {
   if (!(await props.vm.commitVariantInputs())) return false;
@@ -403,13 +492,20 @@ async function repeatWeapon(index: number) {
     return;
   }
   const spec = isRowData(entry.spec) ? entry.spec : {};
-  const incompatibility = isSystemWeapon(isRowData(entry.data) ? entry.data : {}, spec)
-    ? '这件武器带有 SYSTEM 标记。'
-    : weaponSlotCompatibility(target.slot, spec);
-  const existingCost = target.builtin || !target.id ? 0 : target.cost;
-  const candidateCost = immersiveNumber(isRowData(entry.data) ? entry.data : {}, 'OPs', NaN);
-  if (incompatibility || !Number.isFinite(candidateCost) || variant.opUsed - existingCost + candidateCost > variant.opTotal) {
-    feedback.info('无法重复安装：' + (incompatibility || '装配点数不足') + '。普通点击槽位可打开选择器并确认强制安装。');
+  const incompatibility = weaponEquipIncompatibility(target.slot, isRowData(entry.data) ? entry.data : {}, spec);
+  const candidateCost = variantWeaponCost(isRowData(entry.data) ? entry.data : {});
+  const nextUsed = variant.opUsed - (target.cost ?? NaN) + candidateCost;
+  const reason =
+    incompatibility ||
+    (Number.isNaN(candidateCost)
+      ? INVALID_WEAPON_OP
+      : !Number.isFinite(nextUsed)
+        ? '当前装配点数无法计算'
+        : nextUsed > variant.opTotal
+          ? '装配点数不足'
+          : '');
+  if (reason) {
+    feedback.info('无法重复安装：' + reason + '。普通点击槽位可打开选择器并确认强制安装。');
     return;
   }
   await props.vm.installVariantWeapon(key, schemaStringValue(target.slot.id), weapon.id);
@@ -535,7 +631,7 @@ function closeGroups() {
 }
 function clearVariant() {
   const key = current.value!.key;
-  void props.vm.stripVariantBranch(key);
+  void props.vm.stripVariantBranch(key, editSystemSlots.value);
 }
 watch(
   blocked,
@@ -543,6 +639,7 @@ watch(
     if (value) {
       endRightDrag();
       picker.value = null;
+      inspectedWeapon.value = '';
       groupsOpen.value = false;
     }
   },
@@ -553,6 +650,7 @@ watch(
   () => {
     props.vm.cancelVariantAction();
     picker.value = null;
+    inspectedWeapon.value = '';
     groupsOpen.value = false;
   },
 );

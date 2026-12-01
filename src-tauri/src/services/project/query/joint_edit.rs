@@ -138,8 +138,29 @@ pub fn query_variant_catalog(
     };
     let mut root = root.clone();
     root.mod_root.clone_from(&session.manifest.mod_root);
+    let core_root = session.manifest.starsector_root.as_ref().map(|root| {
+        Path::new(root)
+            .join("starsector-core")
+            .to_string_lossy()
+            .into_owned()
+    });
+    let reference_mods = session
+        .references
+        .iter()
+        .map(|view| JointCatalogReferenceMod {
+            mod_root: view.identity.mod_root.clone(),
+            name: view
+                .session
+                .manifest
+                .mod_info
+                .as_ref()
+                .and_then(|data| string_field(data, "name")),
+        })
+        .collect();
     Ok(JointVariantCatalogRead {
         root,
+        core_root,
+        reference_mods,
         reference_settings,
         catalog,
     })
@@ -696,9 +717,11 @@ fn variant_source(
     variant: &VariantFile,
     source: ResourceSource,
 ) -> AppResult<(EntityFileLocation, FileVersion)> {
+    let variant_path = windows_path_key(&variant.path);
     if source != ResourceSource::Core
         && let Some(view) = session.references.iter().find(|view| {
-            Path::new(&view.identity.mod_root).join(&variant.rel_path) == Path::new(&variant.path)
+            let path = Path::new(&view.identity.mod_root).join(&variant.rel_path);
+            windows_path_key(&path.to_string_lossy()) == variant_path
         })
     {
         return Ok((
@@ -727,36 +750,32 @@ fn module_variant_catalog(
     session: &mut ProjectSession,
     source: ResourceSource,
 ) -> AppResult<JointVariantCatalog> {
-    let variants = if source == ResourceSource::Mod {
-        let mut variants = session.variant_files.as_ref().clone();
-        for view in &session.references {
-            for file in view.session.variant_files.iter() {
-                if !variants.iter().any(|own| own.variant_id == file.variant_id) {
-                    variants.push(file.clone());
-                }
-            }
-        }
-        variants
-    } else {
+    let mod_variants = session.variant_files.iter().chain(
         session
+            .references
+            .iter()
+            .flat_map(|view| view.session.variant_files.iter()),
+    );
+    let variants = if source == ResourceSource::Mod {
+        let mut seen = BTreeSet::new();
+        mod_variants
+            .filter(|file| seen.insert(file.variant_id.as_str()))
+            .cloned()
+            .collect::<Vec<_>>()
+    } else {
+        let files = session
             .manifest
             .starsector_root
             .as_ref()
             .map(|root| core::load_core_variant_files(root))
-            .transpose()?
-            .map(|files| {
-                files
-                    .iter()
-                    .filter(|file| {
-                        !session
-                            .variant_files
-                            .iter()
-                            .any(|own| own.variant_id == file.variant_id)
-                    })
-                    .cloned()
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default()
+            .transpose()?;
+        let mut seen: BTreeSet<_> = mod_variants.map(|file| file.variant_id.as_str()).collect();
+        files
+            .iter()
+            .flat_map(|files| files.iter())
+            .filter(|file| seen.insert(file.variant_id.as_str()))
+            .cloned()
+            .collect::<Vec<_>>()
     };
     if variants.is_empty() {
         return Ok(JointVariantCatalog {
