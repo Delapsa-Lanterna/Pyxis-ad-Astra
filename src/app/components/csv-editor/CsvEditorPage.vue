@@ -46,13 +46,13 @@
         <div class="top-action-group action-group">
           <n-button
             :disabled="view.currentTableLocked || !model.document.value?.canUndo.value"
-            :title="view.undoTitle"
+            :title="model.document.value?.undoTitle.value"
             @click="actions.undoCurrentTableEdit"
             >撤销</n-button
           >
           <n-button
             :disabled="view.currentTableLocked || !model.document.value?.canRedo.value"
-            :title="view.redoTitle"
+            :title="model.document.value?.redoTitle.value"
             @click="actions.redoCurrentTableEdit"
             >重做</n-button
           >

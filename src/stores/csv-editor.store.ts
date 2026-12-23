@@ -37,7 +37,7 @@ import {
 import { recordQueuedLog, shouldQueueLog, infoLog } from '@/shared/runtime/app-log-queue';
 import { logFields } from '@/shared/lib/log-fields';
 import { defineStore } from 'pinia';
-import { computed, markRaw, reactive, ref, shallowReactive, type Raw } from 'vue';
+import { computed, markRaw, reactive, ref, shallowReactive, type Raw, type ComputedRef } from 'vue';
 import { createFieldInputs, type FieldInputs } from '@/shared/runtime/field-inputs';
 
 import { normalizeFsPath } from '@/shared/lib/paths';
@@ -46,6 +46,7 @@ import { DEFAULT_CSV_SEARCH_FIELD } from '@/domain/csv-editor/csv-search';
 import { useDraftSessionsStore } from '@/stores/draft-sessions.store';
 import {
   applyCsvDraftEdit,
+  csvHistoryTitle,
   applyCsvTableIndexDraft,
   acceptSavedCsvTableIndex,
   acceptSavedCsvTableRows,
@@ -72,6 +73,10 @@ import { csvTableIssues } from '@/domain/csv-editor/csv-validation';
 import { cloneQuerySnapshot } from '@/shared/lib/query-snapshot';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
 
+interface CsvTableActions extends DocumentEditorActions<CsvTableTarget> {
+  undoTitle: ComputedRef<string>;
+  redoTitle: ComputedRef<string>;
+}
 interface CsvTableRuntime extends CsvTableState {
   problems: Raw<ReturnType<typeof createEditorProblems>> | null;
   inputs: Raw<FieldInputs>;
@@ -79,7 +84,7 @@ interface CsvTableRuntime extends CsvTableState {
   readGeneration: number;
   saving: boolean;
   saveActions: Raw<Pick<DocumentEditorActions<CsvTableTarget>, 'save' | 'waitForSave' | 'saving'>> | null;
-  editor: Raw<DocumentEditorActions<CsvTableTarget>> | null;
+  editor: Raw<CsvTableActions> | null;
 }
 interface CsvModRuntime extends Omit<CsvModState, 'documents'> {
   sessionId: string;
@@ -533,7 +538,7 @@ export const useCsvEditorStore = defineStore('csv-editor', () => {
     document.validationContext = markRaw(cloneQuerySnapshot<CsvValidationContext>(context));
   }
 
-  function getTableEditor(target: CsvTableTarget): DocumentEditorActions<CsvTableTarget> {
+  function getTableEditor(target: CsvTableTarget): CsvTableActions {
     const state = stateMap.get(target.modRoot)!;
     const runtime = state.documents[target.table];
     if (runtime.editor) return runtime.editor;
@@ -560,6 +565,10 @@ export const useCsvEditorStore = defineStore('csv-editor', () => {
       saving: computed(() => runtime.saving || (runtime.saveActions?.saving.value ?? false)),
       canUndo: computed(() => canUndoCsvTable(target.modRoot, target.table) || inputs.dirty.value),
       canRedo: computed(() => canRedoCsvTable(target.modRoot, target.table) || inputs.dirty.value),
+      undoTitle: computed(() => (inputs.dirty.value ? '提交当前输入后撤销' : csvHistoryTitle(peekUndoEntry(runtime.history), 'undo'))),
+      redoTitle: computed(() =>
+        inputs.dirty.value ? '提交当前输入后重做可用的编辑' : csvHistoryTitle(peekRedoEntry(runtime.history), 'redo'),
+      ),
       undo: () => replay('undo'),
       redo: () => replay('redo'),
     }));

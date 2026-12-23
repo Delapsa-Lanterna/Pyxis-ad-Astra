@@ -3,8 +3,7 @@ import { useCsvEditorStore } from '@/stores/csv-editor.store';
 import { csvColumnsForTable } from '@/domain/csv-editor/csv-column-schema';
 import { csvDirtyCells } from '@/domain/csv-editor/csv-dirty';
 import { DEFAULT_CSV_SEARCH_FIELD } from '@/domain/csv-editor/csv-search';
-import { peekUndoEntry, peekRedoEntry } from '@/domain/edit-session';
-import { csvHistoryTitle, csvVisibleRowKeys, hasCsvRowOrderChanges } from '@/domain/csv-editor/csv-table-draft';
+import { csvVisibleRowKeys, hasCsvRowOrderChanges } from '@/domain/csv-editor/csv-table-draft';
 import { isLoadedCsvTableRow } from '@/domain/csv-editor/csv-table-rows';
 import type { CsvTableTarget } from '@/shared/types';
 export function useCsvEditorModel(target: Readonly<Ref<CsvTableTarget | null>>) {
@@ -83,14 +82,6 @@ export function useCsvEditorModel(target: Readonly<Ref<CsvTableTarget | null>>) 
     return (rowKey: string, col: string) => csvDirtyCells(table[rowKey])?.[col] !== undefined;
   });
 
-  const undoTitle = computed(() => {
-    const table = modState.value?.documents[currentTab.value];
-    return table?.inputs.dirty.value ? '提交当前输入后撤销' : csvHistoryTitle(table && peekUndoEntry(table.history), 'undo');
-  });
-  const redoTitle = computed(() => {
-    const table = modState.value?.documents[currentTab.value];
-    return table?.inputs.dirty.value ? '提交当前输入后重做可用的编辑' : csvHistoryTitle(table && peekRedoEntry(table.history), 'redo');
-  });
   const canSaveCurrentTable = computed(() => Boolean(modState.value && tables.canSaveTable(target.value!)));
   return {
     target,
@@ -119,8 +110,6 @@ export function useCsvEditorModel(target: Readonly<Ref<CsvTableTarget | null>>) 
       hasCurrentTableChanges,
       hasCurrentTableExternalUpdate,
       isDirty,
-      undoTitle,
-      redoTitle,
       canSaveCurrentTable,
     }),
   };
