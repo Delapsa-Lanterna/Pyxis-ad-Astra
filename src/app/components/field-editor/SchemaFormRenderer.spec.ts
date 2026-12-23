@@ -29,6 +29,7 @@ function mountForm(modelValue: RowData, allowExtraFields?: boolean) {
   setActivePinia(createPinia());
   initializeSettingsStore(createSettingsFixture());
   return mount(SchemaFormRenderer, {
+    attachTo: document.body,
     props: { schema: { ...schema, allowExtraFields }, modelValue },
     global: {
       components: { NCollapse, NCollapseItem },
@@ -120,6 +121,24 @@ describe('SchemaFormRenderer', () => {
     form.findComponent(SchemaFieldRenderer).vm.$emit('update', { kind: 'set', value: 'updated' });
     await nextTick();
     expect(form.emitted('update:modelValue')?.at(-1)).toEqual([{ name: 'updated', custom: null }]);
+  });
+  it('filters by name, key and modified values without replacing mounted fields or losing expansion', async () => {
+    const form = mountForm({ name: 'changed', level: 2 }, true);
+    const name = form.get('.field-stub').element;
+    await form.setProps({ search: ' LEVel ' });
+    const groups = form.findAll('.schema-section');
+    expect(groups.map((group) => group.isVisible())).toEqual([false, true, false]);
+    expect(groups[1]!.classes()).toContain('n-collapse-item--active');
+    await form.setProps({ search: '名称' });
+    expect(groups.map((group) => group.isVisible())).toEqual([true, false, false]);
+    await form.setProps({ search: '', modifiedFrom: { name: 'initial', level: 2 } });
+    expect(groups.map((group) => group.isVisible())).toEqual([true, false, false]);
+    await form.setProps({ search: '等级' });
+    expect(form.get('[role="status"]').text()).toContain('0');
+    await form.setProps({ search: '', modifiedFrom: undefined });
+    expect(groups[1]!.classes()).not.toContain('n-collapse-item--active');
+    expect(form.get('.field-stub').element).toBe(name);
+    expect(form.emitted('update:modelValue')).toBeUndefined();
   });
   it('mounts fields when their section first opens and retains them after closing', async () => {
     const form = mountForm({ name: 'a', level: 1 });

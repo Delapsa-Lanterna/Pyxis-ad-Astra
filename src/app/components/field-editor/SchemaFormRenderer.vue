@@ -8,14 +8,18 @@
     @update="onFieldUpdate(schema.root!.key, $event)"
   />
   <EditorCollapse v-else :expanded-names="expandedNames" @update:expanded-names="updateExpandedNames">
+    <p v-if="matches && !matches.counts.size" class="ui-text-muted ui-text-small ui-text-reset" role="status">匹配 0 个字段</p>
     <template v-for="section in sections" :key="section.id">
-      <n-collapse-item :name="section.id" :title="section.label" class="schema-section">
+      <n-collapse-item v-show="!matches || matches.counts.has(section.id)" :name="section.id" :title="section.label" class="schema-section">
         <template #header-extra
-          ><small class="section-header-meta ui-text-muted">{{ section.fields.length }} 项</small></template
+          ><small class="section-header-meta ui-text-muted"
+            >{{ matches?.counts.get(section.id) ?? section.fields.length }} 项</small
+          ></template
         >
         <SchemaFieldRenderer
           v-for="field in section.fields"
           :key="field.key"
+          v-show="!matches || matches.fields.has(field.key)"
           :field="field"
           :value="getNestedValue(modelValue, field.key)"
           :runtime-context="fieldRuntimeContext"
@@ -23,7 +27,13 @@
         />
       </n-collapse-item>
     </template>
-    <n-collapse-item v-if="showExtraFields" name="__extra" title="额外字段" class="schema-section">
+    <n-collapse-item
+      v-if="showExtraFields"
+      v-show="!matches || matches.counts.has('__extra')"
+      name="__extra"
+      title="额外字段"
+      class="schema-section"
+    >
       <template #header-extra
         ><small class="section-header-meta ui-text-muted">{{ extraKeys.length }} 项</small></template
       >
@@ -46,7 +56,10 @@ import NCollapseItem from '@/app/components/editors/common/EditorCollapseItem.vu
 import { extraJsonFieldKeys } from '@/shared/lib/json-fields';
 import type { RowData } from '@/shared/types';
 import type { FieldEditorContext } from '@/domain/field-editor/field-editor-context';
-import type { FileSchema, SectionSchema, SchemaFieldUpdate } from '@/domain/schema/schema.types';
+import { stableDeepEqual } from '@/shared/lib/stable-compare';
+import { isRowData } from '@/shared/lib/row-data';
+import { useFieldInputs } from '@/shared/runtime/field-inputs';
+import type { FieldSchema, FileSchema, SectionSchema, SchemaFieldUpdate } from '@/domain/schema/schema.types';
 import {
   getExtraFieldSource,
   getSchemaFieldKeys,
@@ -65,6 +78,8 @@ const feedback = useAppFeedback();
 
 const props = defineProps<{
   schema: FileSchema;
+  search?: string;
+  modifiedFrom?: RowData;
   runtimeContext?: FieldEditorContext | null;
 }>();
 
@@ -111,6 +126,50 @@ const extraKnownKeys = computed<string[]>(() => {
 const extraKeys = computed<string[]>(() => extraJsonFieldKeys(extraModelValue.value, extraKnownKeys.value));
 const showExtraFields = computed(() => (mode.value === 'smart' ? props.schema.allowExtraFields === true : extraKeys.value.length > 0));
 
+const inputs = useFieldInputs();
+const query = computed(() => props.search?.trim().toLowerCase() ?? '');
+const filterCollapsed = reactive(new Set<string>());
+watch([query, () => Boolean(props.modifiedFrom)], () => filterCollapsed.clear(), { flush: 'sync' });
+function matchesText(field: FieldSchema): boolean {
+  return (
+    [field.label, field.key, field.description].some((text) => text?.toLowerCase().includes(query.value)) ||
+    Boolean(
+      field.nested?.some(matchesText) ||
+      field.variants?.some(matchesText) ||
+      (field.item && matchesText(field.item)) ||
+      (field.valueSchema && matchesText(field.valueSchema)),
+    )
+  );
+}
+
+const matches = computed(() => {
+  const baseline = props.modifiedFrom;
+  if (!query.value && !baseline) return null;
+  const pending = baseline ? (inputs?.pending.value.map(({ path }) => compositionPath(path ?? '')) ?? []) : [];
+  const changed = (key: string) => {
+    if (!baseline || !stableDeepEqual(getNestedValue(localValue.value, key), getNestedValue(baseline, key))) return true;
+    const path = compositionPath(key);
+    return pending.some((parts) => path.every((part, i) => parts[i] === part));
+  };
+  const fields = new Set<string>();
+  const counts = new Map<string, number>();
+  for (const section of sections.value) {
+    const whole = section.label.toLowerCase().includes(query.value);
+    const selected = section.fields.filter((field) => (whole || matchesText(field)) && changed(field.key));
+    if (selected.length) counts.set(section.id, selected.length);
+    for (const field of selected) fields.add(field.key);
+  }
+  if (showExtraFields.value) {
+    const source = extraSource.value;
+    const previous = source ? baseline?.[source] : baseline;
+    const keys = new Set([...extraKeys.value, ...extraJsonFieldKeys(isRowData(previous) ? previous : {}, extraKnownKeys.value)]);
+    const extra = [...keys].filter(
+      (key) => ('额外字段'.includes(query.value) || key.toLowerCase().includes(query.value)) && changed(source ? source + '.' + key : key),
+    );
+    if (extra.length) counts.set('__extra', extra.length);
+  }
+  return { fields, counts };
+});
 const collapsedSections = reactive(new Set<string>());
 
 function syncCollapsedSections() {
@@ -126,12 +185,15 @@ watch(() => schemaSectionCollapseIdentity(props.schema), syncCollapsedSections, 
   immediate: true,
 });
 
-const expandedNames = computed(() =>
-  [...sections.value.map((section) => section.id), '__extra'].filter((id) => !collapsedSections.has(id)),
+const visibleSections = computed(() =>
+  matches.value ? [...matches.value.counts.keys()] : [...sections.value.map((section) => section.id), '__extra'],
 );
+const collapsed = computed(() => (matches.value ? filterCollapsed : collapsedSections));
+const expandedNames = computed(() => visibleSections.value.filter((id) => !collapsed.value.has(id)));
 function updateExpandedNames(names: (string | number)[]) {
-  collapsedSections.clear();
-  for (const id of [...sections.value.map((section) => section.id), '__extra']) if (!names.includes(id)) collapsedSections.add(id);
+  const open = new Set(names);
+  collapsed.value.clear();
+  for (const id of visibleSections.value) if (!open.has(id)) collapsed.value.add(id);
 }
 
 defineExpose({

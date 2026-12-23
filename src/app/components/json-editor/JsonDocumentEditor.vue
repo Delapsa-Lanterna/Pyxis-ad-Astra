@@ -33,13 +33,35 @@
           >保存</n-button
         ></template
       >
+      <template v-if="document.schema.value.sections?.length" #default>
+        <div class="action-group">
+          <n-input
+            v-model:value="fieldSearch"
+            class="ui-content-fill"
+            size="small"
+            clearable
+            placeholder="筛选字段名称、键或说明"
+            :input-props="{ 'aria-label': '筛选字段' }"
+          />
+          <n-button
+            size="small"
+            :type="modifiedOnly ? 'primary' : 'default'"
+            :aria-pressed="modifiedOnly"
+            @click="modifiedOnly = !modifiedOnly"
+            >仅看修改</n-button
+          >
+        </div>
+      </template>
     </EditorHeader>
     <EditorProblems :ignore-warnings="settings.ignoreEditorWarnings" :issues="document.problems.issues.value" @locate="locateProblem" />
     <div class="editor-fields ui-content-scroll">
       <p v-if="schemaRuntimeContext.composition" class="ui-text-muted ui-text-small ui-text-reset">
         {{ schemaRuntimeContext.partial ? '待组合文件' : '完整定义文件' }}
       </p>
-      <div v-show="Object.values(previews).some(Boolean)" class="panel-card ui-layout-row ui-control-border ui-content-surface">
+      <div
+        v-show="!filtering && Object.values(previews).some(Boolean)"
+        class="panel-card ui-layout-row ui-control-border ui-content-surface"
+      >
         <div
           v-for="(src, label) in previews"
           :key="label"
@@ -56,8 +78,15 @@
           />
         </div>
       </div>
-      <SchemaFormRenderer ref="form" :schema="document.schema.value" v-model="draft" :runtime-context="schemaRuntimeContext" />
-      <EditorCollapse v-if="document.companionSchema" v-model:expanded-names="companionExpanded">
+      <SchemaFormRenderer
+        ref="form"
+        :search="fieldSearch"
+        :modified-from="modifiedOnly ? document.record.value.value : undefined"
+        :schema="document.schema.value"
+        v-model="draft"
+        :runtime-context="schemaRuntimeContext"
+      />
+      <EditorCollapse v-if="document.companionSchema" v-show="!filtering || companionMatches" v-model:expanded-names="companionExpanded">
         <EditorCollapseItem name="nexerelin" title="势力争霸" class="schema-section">
           <n-button v-if="draft.nexerelin === undefined" @click="draft = { ...draft, nexerelin: {} }">添加势力争霸配置</n-button>
           <SchemaFormRenderer
@@ -73,6 +102,7 @@
   </section>
 </template>
 <script setup lang="ts">
+import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import { dialogBody, dialogFiles } from '@/shared/ui/dialog-content';
 import { computed, h, nextTick, ref, useTemplateRef } from 'vue';
 import EditorProblems from '@/shared/ui/EditorProblems.vue';
@@ -113,12 +143,24 @@ const { canNavigateBaseHull, navigateToBaseHull, previews, schemaRuntimeContext,
   props.locateBaseHull,
 );
 const draft = props.document.draftValue;
+const fieldSearch = ref('');
+const modifiedOnly = ref(false);
+const filtering = computed(() => Boolean(fieldSearch.value.trim()) || modifiedOnly.value);
+const companionMatches = computed(
+  () =>
+    '势力争霸 nexerelin'.includes(fieldSearch.value.trim().toLowerCase()) &&
+    (!modifiedOnly.value ||
+      !stableDeepEqual(draft.value.nexerelin, props.document.record.value.value.nexerelin) ||
+      props.document.inputs.pending.value.some((field) => field.path?.startsWith('nexerelin'))),
+);
 const form = useTemplateRef('form');
 const companionForm = useTemplateRef('companionForm');
 const companionExpanded = ref<(string | number)[]>(['nexerelin']);
 const companionContext = computed(() => ({ ...schemaRuntimeContext.value, composition: undefined, partial: true }));
 async function locateProblem(issue: FieldProblem) {
   const companion = issue.path.startsWith('nexerelin');
+  fieldSearch.value = '';
+  modifiedOnly.value = false;
   if (companion) {
     companionExpanded.value = ['nexerelin'];
     await nextTick();
@@ -129,7 +171,12 @@ async function locateProblem(issue: FieldProblem) {
     admitted = props.document.inputs.captureContext();
   const current = () => selectedForm.value === view && admitted() && target === props.document.targetKey.value;
   try {
-    if (issue.code === 'field.input_invalid') return await props.document.inputs.focus(issue.path);
+    if (issue.code === 'field.input_invalid') {
+      await nextTick();
+      if (current()) await view.locate(issue, view.$el.parentElement, current);
+      if (current()) await props.document.inputs.focus(issue.path);
+      return;
+    }
     if ((await props.document.inputs.commit()) === false) return;
     if (!current()) return;
     const path = issue.location?.field;
