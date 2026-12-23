@@ -259,18 +259,35 @@ export function moveShipCenter(ship: RowData, center: number[]) {
     g.bounds[i + 1] = snapToStep((g.bounds[i + 1] || 0) + dx);
   }
 }
-export function updateShipOperation(ship: RowData, gesture: ShipGesture, absolute: number[]) {
+export function shipTargetMove(ship: RowData, target: EditorTarget, mirror: boolean) {
   const g = shipCollections(ship),
-    { kind, target, pair } = gesture;
-  const snapped = absolute.map((v) => snapToStep(v)),
-    relative = shipAbsoluteToRelative(snapped, g.center).map((v) => snapToStep(v));
+    { kind, i } = target;
+  // Canvas right is the second absolute ship axis. Up is the negative first axis.
+  if (kind === 'center') {
+    const [x, y] = g.center;
+    return (dx: number, dy: number) => moveShipCenter(ship, [x! - dy, y! + dx]);
+  }
+  if (kind !== 'weapon' && kind !== 'engine' && kind !== 'launchBayPort' && kind !== 'shield' && kind !== 'bound') return null;
+  if (kind === 'weapon' && str(g.slots[i]!.type).toUpperCase() === 'LAUNCH_BAY') return null;
+  const point =
+    kind === 'shield'
+      ? g.shieldCenter
+      : kind === 'bound'
+        ? g.bounds.slice(i * 2, i * 2 + 2)
+        : kind === 'engine'
+          ? arr(g.engines[i]!.location, [0, 0])
+          : kind === 'weapon'
+            ? arr(g.slots[i]!.locations, [0, 0])
+            : bayPorts(g.slots[i]!.locations)[target.port!]!;
+  const gesture = beginShipOperation(ship, kind, target, g.center, mirror)!;
+  return (dx: number, dy: number) => moveShipRelative(g, ship, gesture, [point[0]! + dx, point[1]! + dy]);
+}
+
+function moveShipRelative(g: ReturnType<typeof shipCollections>, ship: RowData, gesture: ShipGesture, relative: number[]) {
+  const { kind, target, pair } = gesture;
   const slot = g.slots[target.i],
     engine = g.engines[target.i];
-  if (kind === 'center') moveShipCenter(ship, snapped);
-  else if (kind === 'shield') ship.shieldCenter = relative;
-  else if (kind === 'collisionRadius') ship.collisionRadius = Math.max(0, Math.round(distance(absolute, g.center)));
-  else if (kind === 'shieldRadius')
-    ship.shieldRadius = Math.max(0, Math.round(distance(absolute, shipRelativeToAbsolute(g.shieldCenter, g.center))));
+  if (kind === 'shield') ship.shieldCenter = relative;
   else if (kind === 'bound') {
     g.bounds.splice(target.i * 2, 2, relative[0]!, relative[1]!);
     if (pair) g.bounds.splice(pair.i * 2, 2, ...mirrorOffsetPoint(relative));
@@ -280,12 +297,27 @@ export function updateShipOperation(ship: RowData, gesture: ShipGesture, absolut
       const other = g.slots[pair.i]!;
       other.locations = updateBayPort(other.locations, pair.port!, mirrorBayPort(relative));
     }
-  } else if (kind === 'weapon' || kind === 'engine') {
+  } else {
     const source = kind === 'weapon' ? slot! : engine!,
       key = kind === 'weapon' ? 'locations' : 'location';
     source[key] = relative;
     if (pair) (kind === 'weapon' ? g.slots : g.engines)[pair.i]![key] = mirrorOffsetPoint(relative);
-  } else if (kind === 'weaponAngle' || kind === 'engineAngle') {
+  }
+}
+export function updateShipOperation(ship: RowData, gesture: ShipGesture, absolute: number[]) {
+  const g = shipCollections(ship),
+    { kind, target, pair } = gesture;
+  const snapped = absolute.map((v) => snapToStep(v)),
+    relative = shipAbsoluteToRelative(snapped, g.center).map((v) => snapToStep(v));
+  const slot = g.slots[target.i],
+    engine = g.engines[target.i];
+  if (kind === 'center') moveShipCenter(ship, snapped);
+  else if (kind === 'shield' || kind === 'bound' || kind === 'launchBayPort' || kind === 'weapon' || kind === 'engine')
+    moveShipRelative(g, ship, gesture, relative);
+  else if (kind === 'collisionRadius') ship.collisionRadius = Math.max(0, Math.round(distance(absolute, g.center)));
+  else if (kind === 'shieldRadius')
+    ship.shieldRadius = Math.max(0, Math.round(distance(absolute, shipRelativeToAbsolute(g.shieldCenter, g.center))));
+  else if (kind === 'weaponAngle' || kind === 'engineAngle') {
     const source = kind === 'weaponAngle' ? slot! : engine!,
       key = kind === 'weaponAngle' ? 'locations' : 'location';
     source.angle = pointAngle(shipRelativeToAbsolute(arr(source[key], [0, 0]), g.center), absolute);

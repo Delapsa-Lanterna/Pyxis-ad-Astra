@@ -39,6 +39,12 @@ function mountCanvas(withInspector = false) {
     radius: () => 5,
     deleteSelected: () => {},
     shortcuts: {},
+    moveTarget: () => {
+      const x = Number(value.value.x);
+      return (dx) => {
+        value.value.x = x + dx;
+      };
+    },
     inspector: () => null,
     previewTakesOver: () => false,
     preview: () => null,
@@ -253,6 +259,59 @@ describe('explicit inspector locking', () => {
   );
 });
 
+describe('keyboard movement', () => {
+  it.each(['release', 'blur', 'save'] as const)('commits repeated deltas in one history step at %s', async (boundary) => {
+    const { wrapper, state, document, value, inputs, onDraftMutated } = mountCanvas();
+    onTestFinished(() => wrapper.unmount());
+    state.select({ kind: 'slot', i: 0 });
+    const canvas = wrapper.get('canvas');
+    await canvas.trigger('keydown', { key: 'ArrowRight' });
+    await flushPromises();
+    expect(value.value.x).toBe(0.5);
+    await canvas.trigger('keydown', { key: 'ArrowRight', repeat: true });
+    await canvas.trigger('keydown', { key: 'ArrowRight', repeat: true, shiftKey: true });
+    expect(value.value.x).toBe(6);
+    expect(onDraftMutated).not.toHaveBeenCalled();
+    if (boundary === 'blur') window.dispatchEvent(new Event('blur'));
+    else if (boundary === 'save') await inputs.commit();
+    else await canvas.trigger('keyup', { key: 'ArrowRight' });
+    await canvas.trigger('keyup', { key: 'ArrowRight' });
+    await flushPromises();
+    expect(onDraftMutated).toHaveBeenCalledOnce();
+    expect(value.value.x).toBe(6);
+    await document.undo();
+    expect(value.value.x).toBe(0);
+    await document.redo();
+    expect(value.value.x).toBe(6);
+  });
+  it('leaves an input alone and retains a short key tap until the action can start', async () => {
+    const { wrapper, state, onDraftMutated, value } = mountCanvas();
+    onTestFinished(() => wrapper.unmount());
+    state.select({ kind: 'slot', i: 0 });
+    await wrapper.get('input').trigger('keydown', { key: 'ArrowRight' });
+    expect(value.value.x).toBe(0);
+    const canvas = wrapper.get('canvas');
+    canvas.element.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    canvas.element.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowLeft', bubbles: true }));
+    await flushPromises();
+    expect(onDraftMutated).toHaveBeenCalledOnce();
+    expect(value.value.x).toBe(-0.5);
+  });
+  it('returns to hover and selection after pending input cancels an action', async () => {
+    const { wrapper, state, inputs, onDraftMutated, hooks } = mountCanvas();
+    onTestFinished(() => wrapper.unmount());
+    const preview = vi.spyOn(hooks, 'preview');
+    const release = inputs.registerFinalizer(() => false);
+    const canvas = wrapper.get('canvas');
+    await canvas.trigger('mousedown', { button: 0, clientX: 7 });
+    await flushPromises();
+    release();
+    await canvas.trigger('mousemove', { clientX: 4 });
+    expect(preview).toHaveBeenCalledOnce();
+    expect(state.selected.value).toBe(0);
+    expect(onDraftMutated).not.toHaveBeenCalled();
+  });
+});
 describe('canvas pointer completion', () => {
   it('anchors Spec wheel navigation at the pointer without publishing a draft', () => {
     const { wrapper, editor, viewport, onDraftMutated } = mountCanvas();

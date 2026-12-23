@@ -39,6 +39,17 @@ export function addWeaponBarrel(weapon: RowData, mode: WeaponViewMode, point: Po
   }
   return { i, pair: paired ? i + 1 : null };
 }
+export function weaponBarrelMove(weapon: RowData, mode: WeaponViewMode, i: number, mirror: boolean) {
+  const { offsets } = projectWeaponBarrels(weapon, mode);
+  const pair = mirror ? findMirrorBarrelIndex(offsets, i) : null;
+  const x = offsets[i * 2]!,
+    y = offsets[i * 2 + 1]!;
+  return (dx: number, dy: number) => moveBarrel(offsets, i, pair, x + dx, y + dy);
+}
+function moveBarrel(offsets: number[], i: number, pair: number | null, x: number, y: number) {
+  offsets.splice(i * 2, 2, x, y);
+  if (pair !== null) offsets.splice(pair * 2, 2, x, mirrorLateral(y));
+}
 export function updateWeaponBarrel(
   weapon: RowData,
   mode: WeaponViewMode,
@@ -54,8 +65,7 @@ export function updateWeaponBarrel(
   } else {
     const x = snapToStep(point.x),
       y = snapToStep(point.y);
-    offsets.splice(i * 2, 2, x, y);
-    if (pair !== null) offsets.splice(pair * 2, 2, x, mirrorLateral(y));
+    moveBarrel(offsets, i, pair, x, y);
   }
 }
 export function deleteWeaponBarrel(weapon: RowData, mode: WeaponViewMode, i: number, mirror: boolean) {

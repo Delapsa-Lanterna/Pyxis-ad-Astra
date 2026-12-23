@@ -5,6 +5,7 @@ import { findMirrorBarrelIndex } from '@/domain/editors/lib/mirror';
 import {
   addWeaponBarrel,
   updateWeaponBarrel,
+  weaponBarrelMove,
   deleteWeaponBarrel,
   previewWeaponOperation,
   projectWeaponBarrels,
@@ -29,6 +30,14 @@ describe('weapon barrel geometry', () => {
       expect(weapon.custom).toEqual({ keep: true });
     },
   );
+  it.each(['turret', 'hardpoint'] as const)('nudges mirrored %s offsets without rounding the unaffected axis', (mode) => {
+    const weapon = normalizeWeaponSpec({});
+    addWeaponBarrel(weapon, mode, { x: 1.125, y: 0.5 }, true);
+    const move = weaponBarrelMove(weapon, mode, 0, true);
+    move(0, -0.5);
+    move(0, -1);
+    expect(projectWeaponBarrels(weapon, mode)).toEqual({ offsets: [1.125, -0.5, 1.125, 0.5], angles: [0, 0] });
+  });
   it('adds one point on the horizontal centerline and rejects a left-right pair', () => {
     const weapon = normalizeWeaponSpec({});
     expect(addWeaponBarrel(weapon, 'turret', { x: 37, y: 0 }, true).pair).toBeNull();

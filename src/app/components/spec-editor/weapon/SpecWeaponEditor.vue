@@ -32,7 +32,7 @@
         </div>
         <n-button :type="view.mirror ? 'primary' : 'default'" :aria-pressed="view.mirror" @click="actions.toggleMirror">镜像编辑</n-button>
         <n-button :type="view.fitted ? 'primary' : 'default'" :aria-pressed="view.fitted" @click="actions.fitView">适应视图</n-button>
-        <span class="ship-mode-hint ui-text-muted">T 打开右侧</span>
+        <span class="ship-mode-hint ui-text-muted" title="方向键每次移动 0.5，按住 Shift 每次移动 5">T 定位 · 方向键微调</span>
       </div>
     </EditorHeader>
     <div class="editor-body ui-content-contained">
@@ -40,6 +40,9 @@
         <canvas
           ref="canvasRef"
           class="editor-canvas ui-canvas-image"
+          aria-label="武器编辑画布"
+          aria-description="方向键移动选中项 0.5，Shift 加方向键移动 5，T 定位到检查器"
+          tabindex="0"
           @mousedown="canvas.onDown"
           @mousemove="canvas.onMove"
           @mouseup="canvas.onUp"

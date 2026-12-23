@@ -18,6 +18,7 @@ import {
   previewWeaponOperation,
   addWeaponBarrel,
   updateWeaponBarrel,
+  weaponBarrelMove,
   deleteWeaponBarrel,
 } from '@/domain/spec-editor/weapon/spec-weapon-editing';
 import { findMirrorBarrelIndex } from '@/domain/editors/lib/mirror';
@@ -185,6 +186,7 @@ export function useSpecWeaponEditorViewModel(
       preview: (input) =>
         previewWeaponOperation(localWeapon.value, viewMode.value, state.selected.value, input, fromCanvas(input.point.x, input.point.y)),
       previewTakesOver: (input) => input.shiftKey || input.ctrlKey,
+      moveTarget: (target) => weaponBarrelMove(localWeapon.value, viewMode.value, target.i, state.mirrorMode.value),
       deleteSelected: () => deleteBarrelFor(viewMode.value),
       shortcuts: { u: () => setView('turret'), h: () => setView('hardpoint') },
       inspector: () =>

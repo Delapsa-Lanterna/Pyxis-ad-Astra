@@ -11,16 +11,20 @@ export function useCanvasSelection(
     Boolean(target && identity && target.kind === identity.kind && target.i === identity.i && target.port === identity.port);
   function nearest(x: number, y: number) {
     const items = targets(x, y);
-    const locked = items.find((target) => matches(target, state.inspectorLock.value)) ?? null;
-    const nearby =
-      items
-        .filter((target) => !matches(target, state.inspectorLock.value) && target.distance <= radius(target))
-        .sort((a, b) => a.distance - b.distance)[0] ?? null;
-    return (
-      nearby ??
-      locked ??
-      (nearestFallback && !state.inspectorLock.value ? (items.sort((a, b) => a.distance - b.distance)[0] ?? null) : null)
-    );
+    const lock = state.inspectorLock.value;
+    let locked: CanvasTarget | null = null,
+      nearby: CanvasTarget | null = null,
+      nearest: CanvasTarget | null = null;
+    // Strict comparison retains the painter's target order for equal distances.
+    for (const item of items) {
+      if (matches(item, lock)) {
+        locked = item;
+        continue;
+      }
+      if (item.distance <= radius(item) && (!nearby || item.distance < nearby.distance)) nearby = item;
+      if (nearestFallback && !lock && (!nearest || item.distance < nearest.distance)) nearest = item;
+    }
+    return nearby ?? locked ?? nearest;
   }
   function select(target: CanvasTarget) {
     state.select({ kind: target.kind, i: target.i, port: target.port });

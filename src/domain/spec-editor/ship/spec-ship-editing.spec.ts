@@ -6,6 +6,7 @@ import {
   previewShipOperation,
   beginShipOperation,
   updateShipOperation,
+  shipTargetMove,
   moveShipCenter,
   deleteShipElement,
   addShipElement,
@@ -56,6 +57,38 @@ const input = (patch: Partial<CanvasInput> = {}): CanvasInput => ({
 });
 
 describe('ship edit operations', () => {
+  it('translates a selected target and its geometric pair from a stable origin', () => {
+    const source = ship();
+    const move = shipTargetMove(source, { kind: 'engine', i: 0 }, true)!;
+    move(0, -8);
+    move(0, -8.5);
+    expect((source.engineSlots as RowData[]).map((slot) => slot.location)).toEqual([
+      [7, -0.5],
+      [7, 0.5],
+    ]);
+    shipTargetMove(source, { kind: 'weapon', i: 1 }, true)!(0.5, 5);
+    expect((source.weaponSlots as RowData[]).slice(0, 2).map((slot) => slot.locations)).toEqual([
+      [30.5, 35],
+      [30.5, -35],
+    ]);
+    expect((source.weaponSlots as RowData[])[0]!.custom).toEqual({ name: 'source' });
+    shipTargetMove(source, { kind: 'bound', i: 1 }, true)!(-0.5, 0);
+    expect(source.bounds).toEqual([0, 20, 9.5, 20, 9.5, -20]);
+    shipTargetMove(source, { kind: 'launchBayPort', i: 2, port: 1 }, false)!(0, 0.5);
+    expect((source.weaponSlots as RowData[])[2]!.locations).toEqual([0, 0, 2, 3.5]);
+    expect(shipTargetMove(source, { kind: 'weapon', i: 2 }, false)).toBeNull();
+  });
+  it('moves shield and center along screen axes with the same relative compensation as dragging', () => {
+    const source = ship();
+    shipTargetMove(source, { kind: 'shield', i: 0 }, false)!(1, 2);
+    expect(source.shieldCenter).toEqual([6, 12]);
+    const move = shipTargetMove(source, { kind: 'center', i: 0 }, false)!;
+    move(1, 2);
+    move(2, 4);
+    expect(source.center).toEqual([6, 22]);
+    expect(source.shieldCenter).toEqual([4, 8]);
+    expect((source.weaponSlots as RowData[])[2]!.locations).toEqual([-2, -4, 0, -1]);
+  });
   it.each(['collisionRadius', 'shieldRadius'] as const)('previews and edits %s before a pointer target has been selected', (kind) => {
     const source = ship(),
       absolute = [20, 30],

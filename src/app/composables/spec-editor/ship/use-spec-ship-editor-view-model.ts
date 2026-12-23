@@ -18,6 +18,7 @@ import {
   previewShipOperation,
   beginShipOperation,
   updateShipOperation,
+  shipTargetMove,
   addShipElement,
   deleteShipElement,
   removeShipPort,
@@ -327,6 +328,10 @@ export function useSpecShipEditorViewModel(
       preview: (input) =>
         previewShipOperation(localShip.value, mode.value, state.target.value, input, absolutePoint(input), state.mirrorMode.value),
       previewTakesOver: (input) => shipPreviewTakesOver(mode.value, input),
+      moveTarget: (target) => {
+        if (target.kind === 'center') centerRevision++;
+        return shipTargetMove(localShip.value, target, state.mirrorMode.value);
+      },
       deleteSelected: () => deleteSelected(),
       shortcuts: Object.fromEntries(modes.map((item) => [item.shortcut.toLowerCase(), () => setMode(item.value)])),
       inspector: () => {
