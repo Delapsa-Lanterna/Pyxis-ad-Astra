@@ -598,48 +598,45 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
                 row_key,
                 identity,
                 write,
-            } => {
-                if written.contains(table) {
-                    let rows = csv_tables::loaded_registered_csv_rows(&session, *table)?;
-                    let key = key_map
+            } if written.contains(table) => {
+                let rows = csv_tables::loaded_registered_csv_rows(&session, *table)?;
+                let key = key_map
+                    .iter()
+                    .find(|entry| entry.previous_key == *row_key)
+                    .map(|entry| entry.next_key.as_str())
+                    .unwrap_or(row_key);
+                let row = rows.iter().find(|row| row.row_key == key).or_else(|| {
+                    description_changes
                         .iter()
-                        .find(|entry| entry.previous_key == *row_key)
-                        .map(|entry| entry.next_key.as_str())
-                        .unwrap_or(row_key);
-                    let row = rows.iter().find(|row| row.row_key == key).or_else(|| {
-                        description_changes
-                            .iter()
-                            .find(|change| {
-                                identity.get("id") == Some(&change.previous_id)
-                                    && identity.get("type").map(String::as_str)
+                        .find(|change| {
+                            identity.get("id") == Some(&change.previous_id)
+                                && identity.get("type").map(String::as_str)
+                                    == Some(change.description_type)
+                        })
+                        .and_then(|change| {
+                            rows.iter().find(|row| {
+                                row.data.get("id").and_then(Value::as_str) == Some(&change.next_id)
+                                    && row.data.get("type").and_then(Value::as_str)
                                         == Some(change.description_type)
                             })
-                            .and_then(|change| {
-                                rows.iter().find(|row| {
-                                    row.data.get("id").and_then(Value::as_str)
-                                        == Some(&change.next_id)
-                                        && row.data.get("type").and_then(Value::as_str)
-                                            == Some(change.description_type)
-                                })
-                            })
-                    });
-                    // A table can also contain read-only siblings. They still belong to their own source.
-                    if let Some(row) = row {
-                        record.value = JointValue::Present(Value::Object(row.data.clone()));
-                        record.source = Some(write.clone());
-                        *row_key = row.row_key.clone();
-                        for (key, value) in identity {
-                            if let Some(text) = row.data.get(key).and_then(Value::as_str) {
-                                *value = text.into();
-                            }
+                        })
+                });
+                // A table can also contain read-only siblings. They still belong to their own source.
+                if let Some(row) = row {
+                    record.value = JointValue::Present(Value::Object(row.data.clone()));
+                    record.source = Some(write.clone());
+                    *row_key = row.row_key.clone();
+                    for (key, value) in identity {
+                        if let Some(text) = row.data.get(key).and_then(Value::as_str) {
+                            *value = text.into();
                         }
-                    } else if record
-                        .source
-                        .as_ref()
-                        .is_some_and(|source| source.source == ResourceSource::Mod)
-                    {
-                        record.value = JointValue::Missing;
                     }
+                } else if record
+                    .source
+                    .as_ref()
+                    .is_some_and(|source| source.source == ResourceSource::Mod)
+                {
+                    record.value = JointValue::Missing;
                 }
             }
             _ => {}

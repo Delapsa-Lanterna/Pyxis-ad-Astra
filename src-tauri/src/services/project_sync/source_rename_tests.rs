@@ -62,10 +62,7 @@ fn source_replacement_preserves_the_editor_path_across_atomic_rename_sequences()
     fs::write(&file, "after").unwrap();
     let mut batch = SourceChangeBatch {
         root: root.to_string_lossy().into_owned(),
-        renames: vec![
-            (file.clone(), discarded.clone()),
-            (temp.clone(), file.clone()),
-        ],
+        renames: vec![(file.clone(), discarded.clone()), (temp, file.clone())],
         ..Default::default()
     };
     let required = [
