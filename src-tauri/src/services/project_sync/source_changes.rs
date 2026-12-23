@@ -352,7 +352,14 @@ pub(super) fn consume_source_batch(batch: &SourceChangeBatch) {
     consume_queued_source_batch(batch, None);
 }
 // Consumers receive final destinations, including files nested below renamed directories.
-fn resolved_renames(batch: &SourceChangeBatch, required: &[String]) -> Vec<(String, String)> {
+fn resolved_renames(
+    batch: &SourceChangeBatch,
+    required: &[String],
+) -> AppResult<Vec<(String, String)>> {
+    if batch.renames.is_empty() {
+        return Ok(Vec::new());
+    }
+    let boundary = FsRootBoundary::new(Path::new(&batch.root), "rename source")?;
     let candidates = required
         .iter()
         .map(PathBuf::from)
@@ -363,8 +370,9 @@ fn resolved_renames(batch: &SourceChangeBatch, required: &[String]) -> Vec<(Stri
         if !seen.insert(windows_path_key(&original.to_string_lossy())) {
             continue;
         }
-        let mut current = original.clone();
+        let mut destinations = Vec::new();
         for (before, after) in &batch.renames {
+            let current = destinations.last().unwrap_or(&original);
             let current_key = windows_path_key(&current.to_string_lossy());
             let before_key = windows_path_key(&before.to_string_lossy());
             let suffix = if current_key == before_key {
@@ -378,21 +386,33 @@ fn resolved_renames(batch: &SourceChangeBatch, required: &[String]) -> Vec<(Stri
                 .components()
                 .skip(current.components().count() - suffix)
                 .collect();
-            current = if suffix == 0 {
+            destinations.push(if suffix == 0 {
                 after.clone()
             } else {
                 after.join(remaining)
-            };
+            });
         }
-        if current != original {
-            results.push((
-                original.to_string_lossy().into_owned(),
-                current.to_string_lossy().into_owned(),
-            ));
+        // Atomic replacement can move the previous bytes to a transient name. Follow the last
+        // surviving destination, including a real rename followed by a replacement in the same batch.
+        for current in destinations.iter().rev() {
+            if current == &original {
+                break;
+            }
+            let target = boundary.resolve_absolute_target(current, "renamed source")?;
+            if target
+                .try_exists()
+                .map_err(|error| AppError::from(error).at_path(&target))?
+            {
+                results.push((
+                    original.to_string_lossy().into_owned(),
+                    target.to_string_lossy().into_owned(),
+                ));
+                break;
+            }
         }
     }
     results.sort_by_key(|(before, _)| Reverse(Path::new(before).components().count()));
-    results
+    Ok(results)
 }
 fn consume_queued_source_batch(batch: &SourceChangeBatch, queued: Option<Arc<SaveTask>>) {
     let root = batch.root.clone();
@@ -459,7 +479,7 @@ fn consume_queued_source_batch(batch: &SourceChangeBatch, queued: Option<Arc<Sav
                 &required,
                 &reads,
             )?;
-            let renames = resolved_renames(batch, &required);
+            let renames = resolved_renames(batch, &required)?;
             if !renames.is_empty() {
                 for update in &mut result.session_updates {
                     Arc::make_mut(&mut update.content).invalidation.renames = Some(renames.clone());
