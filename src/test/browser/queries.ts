@@ -70,10 +70,7 @@ export function presentEntity(receiver: WorkspaceProject, entity: T.EntityData):
           : key;
     if (Object.hasOwn(local, field)) continue;
     const layer = composition.layers.findLast((entry) => Object.hasOwn(entry.data, field));
-    if (!layer) {
-      delete references[key];
-      continue;
-    }
+    if (!layer) continue;
     const source = receiver.sources().find((entry) => normalizeFsPath(entry.manifest.modRoot) === normalizeFsPath(layer.source.root));
     const inherited = source?.entities.get(source.entityKey(entity.kind, entity.id))?.resourceRefs[key];
     references[key] = {

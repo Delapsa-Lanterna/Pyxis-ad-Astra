@@ -18,6 +18,16 @@ import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import { jointObject } from '@/domain/joint-edit';
 import { cell } from '@/shared/lib/starsector';
 
+const beamTextures: Record<string, [string, string]> = {
+  SMOOTH: ['beamfringeb', 'beamcoreb'],
+  MEDIUM: ['beamfringec', 'beamcorec'],
+  ROUGH: ['beamfringe', 'beamcore'],
+  CHUNKY: ['beam_chunky_fringe', 'beam_chunky_core'],
+  ROUGH2: ['beam_rough2_fringe', 'beam_rough2_core'],
+  WEAVE: ['beam_weave_fringe', 'beam_weave_core'],
+  LASER: ['beam_laser_fringe', 'beam_laser_core'],
+};
+
 export interface GameSource {
   manifest: T.ProjectManifest;
   textFiles: Map<string, string>;
@@ -61,15 +71,22 @@ export function createWorkspaceProject(root: string, index: number, files = game
       };
     }
     for (const [key, value] of Object.entries(data)) image(key, value);
-    if (
-      (kind === 'weapon' || kind === 'projectile') &&
-      Array.isArray(data.textureType) &&
-      (data.specClass === 'beam' || data.spawnType === 'BEAM' || data.spawnType === 'BALLISTIC_AS_BEAM')
-    ) {
-      // The field inspector and ribbon renderer address the same textures by different keys.
-      for (const [index, key] of ['fringeTexture', 'coreTexture'].entries()) {
-        image('textureType[' + index + ']', data.textureType[index]);
-        image(key, data.textureType[index]);
+    if (kind === 'projectile' || (kind === 'weapon' && data.specClass === 'beam')) {
+      image('hitGlow', 'graphics/fx/hit_glow.png');
+      if (data.specClass === 'beam' || data.spawnType === 'BEAM' || data.spawnType === 'BALLISTIC_AS_BEAM') {
+        const custom = Array.isArray(data.textureType) ? data.textureType : null;
+        const pair = typeof data.textureType === 'string' ? beamTextures[data.textureType] : undefined;
+        for (const [index, key] of ['fringeTexture', 'coreTexture'].entries()) {
+          // The field inspector and renderer address the same explicit textures by different keys.
+          const path = custom?.[index] ?? 'graphics/fx/' + (pair ?? beamTextures.SMOOTH!)[index] + '.png';
+          image(key, path);
+          if (custom) image('textureType[' + index + ']', path);
+        }
+      } else if (data.spawnType === 'PLASMA') image('plasmaRay', 'graphics/fx/torpedoray32.png');
+      else if (data.specClass === 'missile') image('contrailTexture', 'graphics/fx/contrail64b.png');
+      else {
+        image('projectileTrail', 'graphics/fx/projtrail.png');
+        image('projectileBody', 'graphics/fx/projbody.png');
       }
     }
     return result;

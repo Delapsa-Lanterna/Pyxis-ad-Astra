@@ -3,7 +3,7 @@ import { parseFileSchema } from './schema-asset-parser';
 import { validateOptionCatalog } from './value-catalogs';
 
 const SOURCES: Record<string, FileSchema> = Object.fromEntries(
-  Object.entries(import.meta.glob<unknown>('../../../schemas/*.schema.json', { eager: true, import: 'default' })).map(([path, asset]) => {
+  Object.entries(import.meta.glob('../../../schemas/*.schema.json', { eager: true, import: 'default' })).map(([path, asset]) => {
     const id = path.slice(path.lastIndexOf('/') + 1, -'.schema.json'.length);
     return [id, parseFileSchema(id, asset)];
   }),

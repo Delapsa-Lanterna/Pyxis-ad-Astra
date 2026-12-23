@@ -556,6 +556,83 @@ describe('complete browser workspace fixtures', () => {
     expect(reloaded[0]!.data).toEqual(original[0]!.data);
     expect(reloaded[1]!.data.name).toBe('Independent copy');
   });
+  it('registers every image in the sample directories', () => {
+    const paths = Object.keys(import.meta.glob('../game/**/*.{png,jpg,jpeg}'));
+    expect(new Set(gameImages.keys())).toEqual(new Set(paths.map((path) => gameRoot + path.slice('../game'.length))));
+  });
+  it('resolves the actual effect textures of every sampled beam and projectile through both query paths', async () => {
+    const workspace = createBrowserWorkspace();
+    const counts = { beam: 0, ballisticAsBeam: 0, ballistic: 0, missile: 0 };
+    const paths = new Set<string>();
+    let loaded = 0;
+    for (const project of workspace.projects) {
+      const { sessionId, modRoot } = project.manifest;
+      for (const entity of project.entities.values()) {
+        if (entity.kind !== 'weapon' && entity.kind !== 'projectile') continue;
+        const draft = entity.kind === 'weapon' ? ((entity.data as T.RowData).spec as T.RowData) : (entity.data as T.RowData);
+        if (entity.kind === 'weapon' && draft.specClass !== 'beam') continue;
+        const group =
+          entity.kind === 'weapon'
+            ? 'beam'
+            : draft.spawnType === 'BALLISTIC_AS_BEAM'
+              ? 'ballisticAsBeam'
+              : draft.specClass === 'missile'
+                ? 'missile'
+                : 'ballistic';
+        counts[group]++;
+        const keys = [
+          'hitGlow',
+          ...(group === 'missile'
+            ? ['contrailTexture']
+            : group === 'ballistic'
+              ? ['projectileTrail', 'projectileBody']
+              : ['fringeTexture', 'coreTexture']),
+        ];
+        const payload = { sessionId, kind: entity.kind, id: entity.id };
+        const saved = (await workspace.invoke('main', 'query_entity', { payload })) as T.EntityData;
+        const current = (await workspace.invoke('main', 'query_draft_resources', { payload: { ...payload, draft } })) as Record<
+          string,
+          T.ResourceRef
+        >;
+        const resources = keys.map((key) => {
+          const resource = saved.resourceRefs[key]!;
+          expect(resource).toMatchObject({ ownerId: entity.id, key, ownerKind: 'weapon' });
+          expect(current[key]).toEqual(resource);
+          if (resource.source === 'core') paths.add(resource.relPath);
+          return resource;
+        });
+        const result = (await workspace.invoke('main', 'query_resource_data_urls', {
+          payload: { sessionId, resources },
+        })) as T.ResourceDataUrlBatchResult;
+        expect(result.entries).toHaveLength(keys.length);
+        for (const entry of result.entries) {
+          expect(entry.dataUrl, entity.id + ' ' + entry.relPath).toBeTruthy();
+          expect(entry.dataUrl).toBe(gameImages.get((entry.source === 'core' ? coreRoot : modRoot) + '/' + entry.relPath));
+          loaded++;
+        }
+      }
+    }
+    expect(counts).toEqual({ beam: 11, ballisticAsBeam: 19, ballistic: 17, missile: 19 });
+    expect(loaded).toBe(179);
+    expect(paths).toEqual(
+      new Set(
+        [
+          'hit_glow',
+          'beamcore',
+          'beamfringe',
+          'beamcoreb',
+          'beamfringeb',
+          'beam_laser_core',
+          'beam_laser_fringe',
+          'beam_rough2_core',
+          'beam_rough2_fringe',
+          'contrail64b',
+          'projbody',
+          'projtrail',
+        ].map((name) => 'graphics/fx/' + name + '.png'),
+      ),
+    );
+  });
   it('delivers both field and render keys for every explicit beam texture pair', async () => {
     const workspace = createBrowserWorkspace();
     const tested = new Set<string>();
@@ -604,7 +681,14 @@ describe('complete browser workspace fixtures', () => {
         draft: { specClass: 'beam', numFrames: 4, turretSprite: 'graphics/example00.png', hardpointSprite: 'graphics/single.png' },
       };
     const read = (query: T.DraftResourcesPayload) => workspace.invoke('main', 'query_draft_resources', { payload: query });
-    expect(Object.keys((await read({ ...payload, kind: 'weapon' })) as object)).toEqual(['turretSprite', 'hardpointSprite']);
+    const base = (await read({ ...payload, kind: 'weapon' })) as Record<string, T.ResourceRef>;
+    expect(Object.entries(base).map(([key, resource]) => [key, resource.relPath, resource.source])).toEqual([
+      ['turretSprite', 'graphics/example00.png', 'core'],
+      ['hardpointSprite', 'graphics/single.png', 'core'],
+      ['hitGlow', 'graphics/fx/hit_glow.png', 'core'],
+      ['fringeTexture', 'graphics/fx/beamfringeb.png', 'core'],
+      ['coreTexture', 'graphics/fx/beamcoreb.png', 'core'],
+    ]);
     const frames = (await read({ ...payload, kind: 'weapon', weaponAnimationFrames: true })) as Record<string, T.ResourceRef>;
     expect(Object.entries(frames).map(([key, resource]) => [key, resource.relPath, resource.source])).toEqual([
       ['turretSprite[1]', 'graphics/example01.png', 'core'],

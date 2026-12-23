@@ -2,12 +2,10 @@ import { parseValueCatalog } from './schema-asset-parser';
 import type { FieldSchema, ValueCatalog } from './schema.types';
 
 const CATALOGS: Record<string, ValueCatalog> = Object.fromEntries(
-  Object.entries(import.meta.glob<unknown>('../../../schemas/value-catalogs/*.json', { eager: true, import: 'default' })).map(
-    ([path, asset]) => {
-      const id = path.slice(path.lastIndexOf('/') + 1, -'.json'.length);
-      return [id, parseValueCatalog(id, asset)];
-    },
-  ),
+  Object.entries(import.meta.glob('../../../schemas/value-catalogs/*.json', { eager: true, import: 'default' })).map(([path, asset]) => {
+    const id = path.slice(path.lastIndexOf('/') + 1, -'.json'.length);
+    return [id, parseValueCatalog(id, asset)];
+  }),
 );
 
 export function valueCatalog(id: string): ValueCatalog {
