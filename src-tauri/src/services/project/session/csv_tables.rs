@@ -185,7 +185,7 @@ pub(crate) fn ensure_session_table_rows(session: &mut ProjectSession, key: &str)
                     )
                     .at_path(&path));
                 }
-                session_table_mut(session, key)?.source = Some(Arc::new(source));
+                session_table_mut(session, key)?.source = Some(source);
             }
         }
         return Ok(());
@@ -201,7 +201,7 @@ pub(crate) fn ensure_session_table_rows(session: &mut ProjectSession, key: &str)
     let path = Path::new(&session.manifest.mod_root).join(&relative);
     let (version, source) = if path.exists() {
         let (version, source) = io::read_versioned_csv(&path)?;
-        (version, Some(Arc::new(source)))
+        (version, Some(source))
     } else {
         let source = missing_source(session, &relative)?.and_then(|table| table.source.clone());
         (io::file_version(&path)?, source)

@@ -367,7 +367,7 @@ impl SourceReader {
             return Ok(source.clone());
         }
         let file = self.read_file(&path)?;
-        let source = Arc::new(io::parse_csv_data(&path.to_string_lossy(), &file.bytes)?);
+        let source = io::parse_csv_data(&file.version, &file.bytes)?;
         self.stamps.insert(key.clone(), stamp(&path)?);
         self.versions.insert(key.clone(), file.version);
         self.csv_sources.insert(key, source.clone());
@@ -813,8 +813,8 @@ impl SourceReader {
                     }
                 },
                 Some("csv") => {
-                    if let Ok(source) = io::parse_csv_data(&version.path, text.as_bytes()) {
-                        self.csv_sources.insert(relative.clone(), Arc::new(source));
+                    if let Ok(source) = io::parse_csv_data(&version, text.as_bytes()) {
+                        self.csv_sources.insert(relative.clone(), source);
                     }
                     self.records.remove(&relative);
                 }
