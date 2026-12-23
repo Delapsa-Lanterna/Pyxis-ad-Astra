@@ -11,7 +11,7 @@ use base64::engine::general_purpose::STANDARD;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, File};
 use std::io::{Error, ErrorKind, Write};
 #[cfg(windows)]
 use std::os::windows::ffi::OsStrExt;
@@ -889,7 +889,7 @@ fn publish_bytes(
     let (temporary, mut file) = loop {
         let sequence = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
         let temporary = path.with_file_name(format!(".pyxis-{}-{sequence}.tmp", process::id()));
-        match fs::File::create_new(&temporary) {
+        match File::create_new(&temporary) {
             Ok(file) => break (temporary, file),
             Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(AppError::from(error).at_path(path)),
@@ -1186,7 +1186,7 @@ mod tests {
         let root = project_workspace("publish_on_close");
         let path = root.join("settings.json");
         fs::write(&path, b"original").unwrap();
-        let mut reader = fs::File::open(&path).unwrap();
+        let mut reader = File::open(&path).unwrap();
         let mut builder = FileChangeSetBuilder::new(&root).unwrap();
         builder
             .text_file("settings.json", Some("new".into()))
