@@ -3,20 +3,22 @@ use super::model::{self, ProjectSession};
 use super::session::{csv_tables, source_versions};
 use super::sources::{self, SourceReader, project_csv};
 use crate::domain::entity_definitions as entity_rules;
-use crate::errors::AppError;
 use crate::errors::AppResult;
 use crate::io::{self, FsRootBoundary};
 use crate::models;
 use crate::models::EntityKind;
-use crate::models::file_content::{CsvContent, Record};
+use crate::models::file_content::{CsvContent, CsvSource, Record};
 use crate::models::file_value::Value;
 use crate::models::{
     CsvTableKey, FileChangeKind, FileChangeRecord, InvalidatedEntityRef, InvalidatedQueryKind,
     InvalidatedQueryScope, InvalidatedResourceScope, ProjectInvalidation, ResourceSource,
 };
 use crate::parsers::game;
+#[cfg(test)]
+use crate::test_support::work_counts;
 use model::MISSION_LIST_REL_PATH;
 use model::MISSION_LIST_TABLE_KEY;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -55,9 +57,10 @@ fn apply_session_changes(
         }
     }
     let mut reader = source_versions::source_reader_for_session(session)?;
+    let previous = reader.csv_sources.clone();
     reader.accept_changes(changes)?;
     let mut result = refresh_sources_from(session, &resources, &mut reader)?;
-    let mut files = BTreeMap::<String, (Option<String>, Option<String>)>::new();
+    let mut files = BTreeMap::<String, (Option<&str>, Option<&str>)>::new();
     for change in changes {
         for (after, path, text, snapshots) in [
             (
@@ -81,9 +84,9 @@ fn apply_session_changes(
                     )? {
                         let pair = files.entry(relative).or_default();
                         if after {
-                            pair.1.clone_from(&file.text);
+                            pair.1 = file.text.as_deref();
                         } else {
-                            pair.0.clone_from(&file.text);
+                            pair.0 = file.text.as_deref();
                         }
                     }
                 }
@@ -92,16 +95,18 @@ fn apply_session_changes(
             {
                 let pair = files.entry(relative).or_default();
                 if after {
-                    pair.1.clone_from(text);
+                    pair.1 = text.as_deref();
                 } else {
-                    pair.0.clone_from(text);
+                    pair.0 = text.as_deref();
                 }
             }
         }
     }
     let mut entities = Vec::new();
     for (path, (before, after)) in files {
-        for entity in changed_file_entities(&path, before.as_deref(), after.as_deref())? {
+        let old = previous.get(&path).map(Arc::as_ref);
+        let new = reader.csv_sources.get(&path).map(Arc::as_ref);
+        for entity in changed_file_entities(&path, before, after, old, new)? {
             if !entities.contains(&entity) {
                 entities.push(entity);
             }
@@ -145,6 +150,18 @@ fn affected_csv_tables(path: &str) -> Vec<CsvTableKey> {
         .map(|spec| spec.key)
         .collect()
 }
+fn csv_snapshot<'a>(
+    text: Option<&str>,
+    source: Option<&'a CsvSource>,
+) -> AppResult<Option<Cow<'a, CsvContent>>> {
+    let Some(text) = text else { return Ok(None) };
+    // A writer may have already adopted the new rows while another session still holds the old document.
+    if let Some(source) = source.filter(|source| source.document.source.as_ref() == text) {
+        return Ok(Some(Cow::Borrowed(&source.document.content)));
+    }
+    Ok(Some(Cow::Owned(game::read_csv_content(text.as_bytes())?)))
+}
+
 fn csv_entities<'a>(
     content: &'a CsvContent,
     column: &str,
@@ -163,6 +180,8 @@ fn changed_file_entities(
     path: &str,
     before: Option<&str>,
     after: Option<&str>,
+    old_source: Option<&CsvSource>,
+    new_source: Option<&CsvSource>,
 ) -> AppResult<Vec<InvalidatedEntityRef>> {
     let mut result = Vec::new();
     for definition in entity_definitions::entity_definitions() {
@@ -209,13 +228,8 @@ fn changed_file_entities(
             .filter(|table| model::csv_table_spec(*table).rel_path == path)
         {
             let column = model::csv_table_spec(table).entity_id_field;
-            let parse = |text: Option<&str>| {
-                text.map(|text| game::read_csv_content(text.as_bytes()))
-                    .transpose()
-                    .map_err(AppError::from)
-            };
-            let previous = parse(before)?;
-            let current = parse(after)?;
+            let previous = csv_snapshot(before, old_source)?;
+            let current = csv_snapshot(after, new_source)?;
             // Header edits only change the meaning of rows reaching the first changed column.
             let common = previous
                 .as_ref()
@@ -315,18 +329,17 @@ pub(super) fn refresh_sources_from(
             summary.available = false;
             continue;
         }
-        let csv = reader.csv(&path)?;
-        let accepted = before.source.as_ref().is_some_and(|source| {
-            reader
-                .csv_sources
-                .get(spec.rel_path)
-                .is_some_and(|next| source.document.source == next.document.source)
+        let source = reader.csv_source(&path)?;
+        let accepted = before.source.as_ref().is_some_and(|current| {
+            Arc::ptr_eq(current, &source) || current.document.source == source.document.source
         });
         let refreshed = if load && !accepted {
+            #[cfg(test)]
+            work_counts::record("refresh-csv", &path);
             Some(csv_tables::table_snapshot_from_csv(
                 before,
                 *table,
-                csv.clone(),
+                project_csv(&source, &path),
             )?)
         } else {
             None
@@ -339,9 +352,9 @@ pub(super) fn refresh_sources_from(
             state.next_row_seq = sequence;
             state.row_index = None;
         } else if !load {
-            state.header.clone_from(&csv.header);
+            state.header.clone_from(&source.document.content.header);
         }
-        state.source = reader.csv_sources.get(spec.rel_path).cloned();
+        state.source = Some(source);
         let header = state.header.clone();
         let total = state.rows.as_ref().map(|rows| rows.len());
         let summary = session
@@ -561,7 +574,7 @@ mod tests {
     use crate::services::project::test_support::project_workspace;
     use crate::test_support::work_counts;
     use std::fs;
-    use std::slice;
+    use std::{ptr, slice};
 
     #[test]
     fn committed_text_and_variant_reuse_unaffected_sources() {
@@ -632,6 +645,8 @@ mod tests {
             &file.path,
             file.before_text.as_deref(),
             file.after_text.as_deref(),
+            None,
+            None,
         )
     }
     fn invalidated_entity(kind: EntityKind, id: Option<String>) -> InvalidatedEntityRef {
@@ -1188,6 +1203,77 @@ mod tests {
     }
 
     #[test]
+    fn csv_comparison_borrows_only_the_matching_side_of_a_change() {
+        let text = "id,name\nship,Before\n";
+        let next = "id,name\nship,After\n";
+        let source = game::read_csv(text.as_bytes()).unwrap();
+        let same = csv_snapshot(Some(text), Some(&source)).unwrap().unwrap();
+        assert!(matches!(same,Cow::Borrowed(value) if ptr::eq(value,&source.document.content)));
+        let different = csv_snapshot(Some(next), Some(&source)).unwrap().unwrap();
+        assert!(matches!(different, Cow::Owned(_)));
+        assert_eq!(different.records[0].cells[1], "After");
+        assert!(csv_snapshot(None, Some(&source)).unwrap().is_none());
+        assert_eq!(
+            csv_snapshot(Some("id\n\"bad"), Some(&source))
+                .unwrap_err()
+                .code(),
+            "parse.csv_unterminated_quote"
+        );
+    }
+
+    #[test]
+    fn csv_refresh_reuses_accepted_rows_and_projects_each_changed_session_once() {
+        let root = project_workspace("csv_refresh_projection");
+        let table = CsvTableKey::Ships;
+        let file = root.join(model::csv_table_spec(table).rel_path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let start = "id,name\nship,First\nship,Second\n";
+        let next = "id,name\nship,Third\nship,Second\n";
+        fs::write(&file, start).unwrap();
+        let mut trace = PerformanceTrace::new("csv.projection");
+        let mut writer = session::build_project_session(&root, None, &mut trace).unwrap();
+        let mut observer = writer.clone();
+        csv_tables::ensure_registered_table_rows(&mut writer, table).unwrap();
+        csv_tables::ensure_registered_table_rows(&mut observer, table).unwrap();
+        let identity = |session: &ProjectSession| session.csv_tables["ships"].rows.clone().unwrap();
+        let first = identity(&writer);
+        let other = identity(&observer);
+        let projections = work_counts::count("refresh-csv", &file);
+        let reads = work_counts::count("read", &file);
+        let parses = work_counts::count("parse", &file);
+        let lease = io::acquire_root_write_lock(&root).unwrap();
+        fs::write(&file, next).unwrap();
+        let changes = [file_change(&file, Some(start), Some(next))];
+        for current in [&mut writer, &mut observer] {
+            let result = invalidate_session_changes(current, &changes).unwrap();
+            assert_eq!(
+                result.entities,
+                vec![invalidated_entity(EntityKind::Ship, Some("ship".into()))]
+            );
+            let rows = identity(current);
+            assert_eq!(rows[0].data["name"], "Third");
+            assert_eq!(rows[1].data["name"], "Second");
+            assert_eq!(rows[0].row_key, first[0].row_key);
+            assert_eq!(rows[1].row_key, first[1].row_key);
+            assert_ne!(rows[0].row_key, rows[1].row_key);
+            invalidate_session_changes(current, &changes).unwrap();
+            assert!(Arc::ptr_eq(&identity(current), &rows));
+        }
+        assert_eq!(other[0].data["name"], "First");
+        assert_eq!(first[0].data["name"], "First");
+        assert!(!Arc::ptr_eq(&identity(&writer), &identity(&observer)));
+        assert!(Arc::ptr_eq(
+            writer.csv_tables["ships"].source.as_ref().unwrap(),
+            observer.csv_tables["ships"].source.as_ref().unwrap()
+        ));
+        assert_eq!(work_counts::count("read", &file), reads);
+        assert_eq!(work_counts::count("parse", &file), parses + 1);
+        assert_eq!(work_counts::count("refresh-csv", &file), projections + 2);
+        drop(lease);
+        root.close().unwrap();
+    }
+
+    #[test]
     fn short_duplicate_ids_agree_across_table_counts_and_committed_entities() {
         let root = project_workspace("duplicate_id_projection");
         let hulls = root.join("data/hulls");
@@ -1255,7 +1341,8 @@ mod tests {
                 continue;
             };
             let path = model::csv_table_spec(table).rel_path;
-            let entities = changed_file_entities(path, Some(before), Some(&after)).unwrap();
+            let entities =
+                changed_file_entities(path, Some(before), Some(&after), None, None).unwrap();
             assert_eq!(
                 entities,
                 vec![invalidated_entity(definition.kind, Some("long".into()))]

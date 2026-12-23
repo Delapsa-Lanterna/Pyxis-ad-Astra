@@ -8,7 +8,7 @@ use crate::io;
 use crate::models::file_content::{CsvContent, CsvSource};
 use crate::models::{CsvRow, CsvTable, CsvTableKey, EntitySummaries};
 use crate::parsers::game;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
@@ -258,25 +258,18 @@ pub(in crate::services::project) fn table_snapshot_from_csv(
     csv: CsvTable,
 ) -> AppResult<(Vec<String>, Vec<SessionCsvRow>, u64)> {
     let identity = model::csv_table_spec(table).entity_id_field;
-    let key = |row: &CsvRow| {
+    let key = |is_comment: bool, data: &Map<String, Value>| {
         (
-            row.is_comment,
-            row.data
-                .get(identity)
+            is_comment,
+            data.get(identity)
                 .and_then(Value::as_str)
                 .map(str::to_owned),
-            row.data
-                .get("type")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+            data.get("type").and_then(Value::as_str).map(str::to_owned),
         )
     };
     let mut known = BTreeMap::<(bool, Option<String>, Option<String>), VecDeque<String>>::new();
     for row in state.rows.as_deref().map(Vec::as_slice).unwrap_or(&[]) {
-        let row_key = key(&CsvRow {
-            data: row.data.clone(),
-            is_comment: row.is_comment,
-        });
+        let row_key = key(row.is_comment, &row.data);
         known
             .entry(row_key)
             .or_default()
@@ -288,7 +281,7 @@ pub(in crate::services::project) fn table_snapshot_from_csv(
         .into_iter()
         .enumerate()
         .map(|(index, row)| {
-            let signature = key(&row);
+            let signature = key(row.is_comment, &row.data);
             let row_key = known
                 .get_mut(&signature)
                 .and_then(VecDeque::pop_front)

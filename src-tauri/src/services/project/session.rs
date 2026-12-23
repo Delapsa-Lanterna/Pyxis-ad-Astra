@@ -234,21 +234,21 @@ pub(super) fn build_project_session(
     source_versions::capture_project_versions(&mut sources)?;
     let mut csv_tables = build_registered_session_csv_tables();
     for (key, table) in &mut csv_tables {
-        if let Some(csv) = sources.tables.get(&table.path) {
-            table.header = csv.header.clone();
+        if let Some(csv) = sources.tables.remove(&table.path) {
+            table.header = csv.header;
+            table.next_row_seq = csv.rows.len() as u64;
             table.rows = Some(Arc::new(
                 csv.rows
-                    .iter()
+                    .into_iter()
                     .enumerate()
                     .map(|(index, row)| SessionCsvRow {
                         row_key: format!("{key}:row:{index}"),
-                        data: row.data.clone(),
+                        data: row.data,
                         is_comment: row.is_comment,
                         source_row: Some(index),
                     })
                     .collect(),
             ));
-            table.next_row_seq = csv.rows.len() as u64;
             table.source = sources.csv_sources.get(&table.path).cloned();
         }
     }
