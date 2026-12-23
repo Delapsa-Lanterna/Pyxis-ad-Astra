@@ -187,6 +187,7 @@ async function closeEditorWindow() {
 
 useWindowShortcuts({
   undoRedoInEditable: true,
+  saveCompositionTarget: () => surface.value?.editorView()?.contentDOM,
   commands: {
     close: () => void closeEditorWindow(),
     save: () => void saveFile(),

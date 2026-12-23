@@ -147,6 +147,7 @@ async function crossEditorLifecycle(app, fixture, check) {
       let session = await compose(page, '中');
       try {
         await surface(page).press('Control+s');
+        await page.locator('.text-editor-status, .code-editor-status').filter({ hasText: '保存中' }).waitFor();
         assert.equal(await readFile(path, 'utf8'), 'sample\r\n');
         await session.send('Input.insertText', { text: '中文' });
       } finally {

@@ -1,15 +1,19 @@
 import { onMounted, onUnmounted } from 'vue';
 import { eventEffectNotPerformed } from 'naive-ui/es/_utils/event';
 import { useWindowCloseState } from './use-window-close-state';
-import { isEditableKeyTarget, shortcutCommandFromKeyEvent, type ShortcutCommand } from '@/shared/lib/keyboard-shortcuts';
+import {
+  isEditableKeyTarget,
+  shortcutCommandFromKeyEvent,
+  type ShortcutCommand,
+  type ShortcutKeyOptions,
+} from '@/shared/lib/keyboard-shortcuts';
 
-export interface WindowShortcutHandlers {
+export interface WindowShortcutHandlers extends ShortcutKeyOptions {
   priority?: (event: KeyboardEvent) => boolean;
   commands?: Partial<Record<ShortcutCommand, () => void>>;
   // Plain keys (no Ctrl/Alt/Meta): never fire inside inputs, textareas, selects or
   // contenteditable targets; a hit always prevents the default behavior.
   keys?: Record<string, (event: KeyboardEvent) => void>;
-  undoRedoInEditable?: boolean;
   keyScope?: (event: KeyboardEvent) => boolean;
 }
 
@@ -17,13 +21,13 @@ export function useWindowShortcuts(handlers: WindowShortcutHandlers) {
   const closing = useWindowCloseState();
   const modal = () => document.querySelector('[aria-modal="true"]:not([style*="display: none"])');
   function onKeyDown(event: KeyboardEvent) {
-    if (closing?.value || event.isComposing) return;
+    if (closing?.value) return;
     if (event.defaultPrevented || !eventEffectNotPerformed(event)) return;
-    if (handlers.priority?.(event)) {
+    if (!event.isComposing && handlers.priority?.(event)) {
       event.preventDefault();
       return;
     }
-    const command = shortcutCommandFromKeyEvent(event, { undoRedoInEditable: handlers.undoRedoInEditable });
+    const command = shortcutCommandFromKeyEvent(event, handlers);
     if (command) {
       const commandHandler = handlers.commands?.[command];
       if (!commandHandler) return;
@@ -36,7 +40,7 @@ export function useWindowShortcuts(handlers: WindowShortcutHandlers) {
       commandHandler();
       return;
     }
-    if (!handlers.keys || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (event.isComposing || !handlers.keys || event.ctrlKey || event.altKey || event.metaKey) return;
     if (handlers.keyScope && !handlers.keyScope(event)) return;
     if (isEditableKeyTarget(event.target)) return;
     const keyHandler = handlers.keys[event.key.toLowerCase()];

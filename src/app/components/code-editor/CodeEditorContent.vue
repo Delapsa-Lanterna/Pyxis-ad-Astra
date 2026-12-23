@@ -252,6 +252,7 @@ watch(
 );
 useWindowShortcuts({
   undoRedoInEditable: true,
+  saveCompositionTarget: () => surface.value?.editorView()?.contentDOM,
   commands: {
     save: () => run(() => save()),
     close: () => run(closeCurrentWindow),

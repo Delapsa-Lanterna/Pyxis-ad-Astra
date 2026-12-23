@@ -157,6 +157,37 @@ describe('useWindowShortcuts commands', () => {
     press('t');
     expect(run).toHaveBeenCalledTimes(3);
   });
+  it('queues a composing document save only on its own surface while other keys stay with the IME', () => {
+    const save = vi.fn(),
+      other = vi.fn(),
+      priority = vi.fn(() => true);
+    const content = document.createElement('div'),
+      search = document.createElement('input');
+    content.contentEditable = 'true';
+    document.body.append(content, search);
+    mountDispatch({
+      commands: { save, saveMod: other, undo: other, redo: other, close: other, find: other, locate: other },
+      undoRedoInEditable: true,
+      saveCompositionTarget: () => content,
+      priority,
+      keys: { a: other },
+    });
+    const composing = { ctrlKey: true, isComposing: true };
+    expect(press('s', composing, content).defaultPrevented).toBe(true);
+    expect(press('S', { isComposing: true, metaKey: true }, content).defaultPrevented).toBe(true);
+    expect(press('s', composing, search).defaultPrevented).toBe(false);
+    for (const key of ['Escape', 'z', 'y', 'f', 'p']) expect(press(key, composing, content).defaultPrevented).toBe(false);
+    expect(press('s', { ...composing, altKey: true }, content).defaultPrevented).toBe(false);
+    expect(press('s', { ...composing, shiftKey: true }, content).defaultPrevented).toBe(false);
+    expect(press('a', { isComposing: true }, content).defaultPrevented).toBe(false);
+    const dialog = document.createElement('div');
+    dialog.setAttribute('aria-modal', 'true');
+    document.body.append(dialog);
+    press('s', composing, content);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(priority).not.toHaveBeenCalled();
+    expect(other).not.toHaveBeenCalled();
+  });
   it('routes escape to the close command', () => {
     const close = vi.fn();
     mountDispatch({ commands: { close } });
