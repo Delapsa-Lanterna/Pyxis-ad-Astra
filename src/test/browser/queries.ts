@@ -9,6 +9,7 @@ import { createShipSpec, createSystemSpec, createSkillSpec } from '@/domain/enti
 import { createWeaponSpec } from '@/domain/entity-write/spec-construction';
 import { miscConfigDefinition } from '@/domain/misc-config';
 import { entityTargetFixture } from '../fixtures/entity-target';
+import { jointWingVariant } from '@/domain/joint-edit';
 import { composeJson } from '@/domain/json-composition';
 import { jsonFileFixture } from '../fixtures/json-file';
 import { projectJsonValue } from '@/domain/json-document';
@@ -55,13 +56,49 @@ export function gameCatalogSources(project: WorkspaceProject): Pick<T.JointVaria
   };
 }
 
-export function matchesCatalogScope(entry: T.JointVariantEntry, scope?: T.ResourceSource): boolean {
-  return !scope || (scope === 'mod' ? entry.source.source !== 'core' : entry.source.source === scope);
+export function catalogResult(
+  kind: T.JointVariantCatalogKind,
+  candidates: T.JointVariantEntry[],
+  scope?: T.ResourceSource,
+): T.JointVariantCatalogResult['catalog'] {
+  const previews = new Map<string, T.JointVariantPreview>();
+  const entries = candidates
+    .filter((entry) => !scope || (scope === 'mod' ? entry.source.source !== 'core' : entry.source.source === scope))
+    .map(({ preview, ...entry }) => {
+      if (kind === 'wings' && preview) previews.set(jointWingVariant(entry.data)!, preview);
+      return entry;
+    });
+  return { kind, entries, wingPreviews: Object.fromEntries(previews) };
 }
 
 export function gameCatalog(project: WorkspaceProject, kind: T.JointVariantCatalogKind): T.JointVariantEntry[] {
   const used = new Set<string>();
-  return project.sources().flatMap((source) => {
+  const fighters = new Map<string, Pick<T.JointVariantEntry, 'preview' | 'specVersion' | 'specSource'>>();
+  const sources = project.sources();
+  function fighter(id: string) {
+    if (fighters.has(id)) return fighters.get(id)!;
+    if (!sources.some((source) => source.entities.has(source.entityKey('variant', id)))) return null;
+    const { records, hull, bindings } = project.graph('variant', id);
+    const variant = records.find((record) => record.key === bindings.variant)!;
+    const specs = records.flatMap((record) =>
+      record.target.kind === 'spec' && record.value.state === 'present' && record.target.target.kind !== 'variant'
+        ? [
+            {
+              kind: record.target.target.kind,
+              id: record.target.target.id,
+              data: record.value.value,
+              source: record.source,
+              sourceVersion: record.sourceVersion,
+              resourceRefs: record.resourceRefs,
+            },
+          ]
+        : [],
+    );
+    const result = { preview: { hull: hull!, spec: hull!.spec, specs }, specVersion: variant.sourceVersion, specSource: variant.source };
+    fighters.set(id, result);
+    return result;
+  }
+  return sources.flatMap((source) => {
     const origin =
       source.manifest.modRoot === coreRoot ? ('core' as const) : source === project ? ('mod' as const) : ('reference' as const);
     const reference = { sessionId: source.manifest.sessionId, modRoot: source.manifest.modRoot };
@@ -88,7 +125,8 @@ export function gameCatalog(project: WorkspaceProject, kind: T.JointVariantCatal
           relPath: path,
           ...(origin === 'reference' ? { reference } : {}),
         };
-        const preview = kind === 'wings' ? project.graph('wing', id) : kind === 'variants' ? project.graph('variant', id) : null;
+        const wing = kind === 'wings' ? fighter(String(data.variant)) : null;
+        const moduleHull = kind === 'variants' ? project.graph('variant', id).hull : null;
         const resourceRefs = source.resources(kind === 'weapons' ? 'weapon' : kind === 'hullmods' ? 'hullmods' : 'ship', id, spec ?? data);
         for (const resource of Object.values(resourceRefs))
           Object.assign(resource, {
@@ -110,30 +148,12 @@ export function gameCatalog(project: WorkspaceProject, kind: T.JointVariantCatal
           spec,
           source: location,
           sourceVersion: source.version(location.path),
-          specSource: entity?.target.source ?? null,
-          specVersion: entity?.baseVersions[0] ?? null,
+          specSource: (kind === 'wings' ? wing?.specSource : entity?.target.source) ?? null,
+          specVersion: (kind === 'wings' ? wing?.specVersion : entity?.baseVersions[0]) ?? null,
           resourceRefs,
           primaryRole: String(data['role desc'] ?? data.role ?? ''),
-          moduleHull:
-            kind === 'variants'
-              ? { id: String(data.hullId), name: String(preview!.hull!.spec.hullName), hints: preview!.hull!.hints }
-              : null,
-          preview: preview
-            ? {
-                hull: preview.hull!,
-                spec: preview.hull!.spec,
-                specs: preview.records
-                  .filter((record) => record.target.kind === 'spec' && record.value.state === 'present')
-                  .map((record) => ({
-                    kind: (record.target as Extract<T.JointRecordTarget, { kind: 'spec' }>).target.kind,
-                    id: (record.target as Extract<T.JointRecordTarget, { kind: 'spec' }>).target.id,
-                    data: (record.value as Extract<T.JointValue, { state: 'present' }>).value,
-                    source: record.source,
-                    sourceVersion: record.sourceVersion,
-                    resourceRefs: record.resourceRefs,
-                  })),
-              }
-            : null,
+          moduleHull: moduleHull ? { id: String(data.hullId), name: String(moduleHull.spec.hullName), hints: moduleHull.hints } : null,
+          preview: wing?.preview ?? null,
           projectile: projectile
             ? {
                 kind: 'projectile' as const,

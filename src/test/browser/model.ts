@@ -191,7 +191,7 @@ export function createBrowserModel(
               role: 'FIGHTER',
               num: '3',
               formation: 'CLAW',
-              variant: 'sarissa_Fighter',
+              variant: resourceSize && kind === 'wings' ? id + '_fighter' : 'sarissa_Fighter',
               cost_cruiser: '10',
               uiTags: 'Weapons',
               'tech/manufacturer': 'Low Tech',

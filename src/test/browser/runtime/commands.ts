@@ -1,5 +1,6 @@
 import type {
   JointEditQuery,
+  JointVariantCatalogResult,
   JointEditDraft,
   JointEditPrepared,
   SaveJointEditPayload,
@@ -28,7 +29,7 @@ import { jsonFileFixture } from '../../fixtures/json-file';
 import { projectJsonValue } from '@/domain/json-document';
 import { windowsPathCaseFixture } from '../../fixtures/windows-path-case';
 import { sessionUpdateFixture, savedWriteFixture } from '../../fixtures/write-result';
-import { matchesCatalogScope } from '../queries';
+import { catalogResult } from '../queries';
 import { createBrowserModel, type BrowserModel } from '../model';
 import { emit } from './events';
 import { MISC_CONFIG_FILES, miscConfigDefinition } from '@/domain/misc-config';
@@ -362,12 +363,9 @@ export async function dispatch(command: string, args: Record<string, unknown>, m
         return {
           root: payload.root,
           ...model.catalogSources(),
-          catalog: {
-            kind: payload.catalog,
-            entries: model.catalog(payload.catalog).filter((entry) => matchesCatalogScope(entry, payload.catalogSource)),
-          },
+          catalog: catalogResult(payload.catalog, model.catalog(payload.catalog), payload.catalogSource),
           referenceSettings: model.graph(payload.root.kind).referenceSettings,
-        };
+        } satisfies JointVariantCatalogResult;
       if (payload.root.kind === 'wing' && !payload.root.id) payload.root.id = model.graph('wing').root.id;
       return model.project(payload.root, payload.values);
     }

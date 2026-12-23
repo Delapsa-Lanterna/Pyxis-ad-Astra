@@ -54,6 +54,7 @@ const cases: Array<{
   matching: ProjectInvalidation;
   unrelated: ProjectInvalidation;
   value: unknown;
+  expected?: unknown;
 }> = [
   ...ENTITY_FIELD_SOURCES.map((source) => ({
     name: source,
@@ -161,7 +162,14 @@ const cases: Array<{
     read: () => queryJointVariantCatalog(root, kind),
     matching: { ...empty, paths: [matching] },
     unrelated: { ...empty, paths: [unrelated] },
-    value: { root, coreRoot: null, referenceMods: [], referenceSettings: snapshot.referenceSettings, catalog: { kind, entries: [] } },
+    value: {
+      root,
+      coreRoot: null,
+      referenceMods: [],
+      referenceSettings: snapshot.referenceSettings,
+      catalog: { kind, entries: [], wingPreviews: {} },
+    },
+    expected: { root, coreRoot: null, referenceMods: [], referenceSettings: snapshot.referenceSettings, catalog: { kind, entries: [] } },
   })),
   { name: 'joint-edit-candidate', read: () => queryJointEditPreview(draft), matching: changed, unrelated: detail, value: snapshot },
   {
@@ -255,7 +263,7 @@ describe('business-owned query invalidation', () => {
     await ended;
     finish(value);
   });
-  it.each(cases)('$name retains a pending request across unrelated changes', async ({ read, unrelated, value }) => {
+  it.each(cases)('$name retains a pending request across unrelated changes', async ({ read, unrelated, value, expected = value }) => {
     let finish!: (value: unknown) => void,
       settled = false;
     invoke.mockImplementationOnce(
@@ -272,7 +280,7 @@ describe('business-owned query invalidation', () => {
     await Promise.resolve();
     expect(settled).toBe(false);
     finish(value);
-    await expect(pending).resolves.toEqual(value);
+    await expect(pending).resolves.toEqual(expected);
   });
   it.each(
     Object.entries(CONFIG_FIELD_SOURCES).flatMap(([source, path]) =>

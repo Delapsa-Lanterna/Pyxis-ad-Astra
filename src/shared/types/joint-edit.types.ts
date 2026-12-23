@@ -61,6 +61,13 @@ export interface JointVariantCatalogRead {
   referenceSettings: JointEditSnapshot['referenceSettings'];
   catalog: JointVariantCatalog;
 }
+export type JointVariantCatalogResult = Omit<JointVariantCatalogRead, 'catalog'> & {
+  catalog: {
+    kind: JointVariantCatalogKind;
+    entries: Omit<JointVariantEntry, 'preview'>[];
+    wingPreviews: Record<string, JointVariantPreview>;
+  };
+};
 export interface JointVariantCatalog {
   kind: JointVariantCatalogKind;
   entries: JointVariantEntry[];

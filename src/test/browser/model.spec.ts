@@ -8,7 +8,7 @@ import { jointObject } from '@/domain/joint-edit';
 import { createSettingsFixture } from '../fixtures/settings';
 import { jsonWriteFixture } from '../fixtures/json-file';
 import { projectJsonValue } from '@/domain/json-document';
-import type { JsonRecoveryPlan } from '@/shared/types';
+import type { JsonRecoveryPlan, JointVariantCatalogResult } from '@/shared/types';
 import type { CsvTableIndex, CsvSave, SettingsSnapshot, PerformanceMonitorStatus } from '@/shared/types';
 
 describe('browser sample service', () => {
@@ -63,6 +63,20 @@ describe('browser sample service', () => {
       const resources = model.catalog('weapons').map((entry) => entry.resourceRefs.sprite!.relPath);
       expect(new Set(resources).size).toBe(30);
     }
+  });
+  it.each([
+    [0, 1],
+    [128, 30],
+  ])('preserves distinct fighter images at resource size %i', async (size, count) => {
+    const model = createBrowserModel('wings', 30, 'resources', size);
+    installBrowserModel(model);
+    const { catalog } = await invoke<JointVariantCatalogResult>('query_joint_edit', {
+      payload: { root: model.graph('variant').root, catalog: 'wings' },
+    });
+    expect(catalog.entries).toHaveLength(30);
+    expect(catalog.entries.every((entry) => !Object.hasOwn(entry, 'preview'))).toBe(true);
+    expect(Object.keys(catalog.wingPreviews)).toHaveLength(count);
+    expect(new Set(Object.values(catalog.wingPreviews).map(({ hull }) => hull.sprite!.relPath)).size).toBe(count);
   });
   it('delivers monitor samples and maintains reset, export and detailed recording state', async () => {
     const model = createBrowserModel('csv');

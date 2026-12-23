@@ -1067,9 +1067,18 @@ describe('complete browser workspace fixtures', () => {
     const owner = workspace.projects[1]!;
     const catalogue = (await workspace.invoke('main', 'query_joint_edit', {
       payload: { root: owner.graph('variant').root, catalog: 'variants' },
-    })) as T.JointVariantCatalogRead;
+    })) as T.JointVariantCatalogResult;
     expect(new Set(catalogue.catalog.entries.map(({ source }) => source.source))).toEqual(new Set(['mod', 'reference', 'core']));
+    expect(catalogue.catalog.wingPreviews).toEqual({});
     expect(catalogue.coreRoot).toBe(coreRoot);
+    const wings = (await workspace.invoke('main', 'query_joint_edit', {
+      payload: { root: owner.graph('variant').root, catalog: 'wings' },
+    })) as T.JointVariantCatalogResult;
+    const fighter = wings.catalog.entries.find((entry) => entry.id === 'sarissa_wing')!;
+    expect(fighter).not.toHaveProperty('preview');
+    expect(fighter.specSource).toMatchObject({ source: 'core', relPath: 'data/variants/fighters/sarissa_Fighter.variant' });
+    expect(fighter.specVersion!.path).toBe(fighter.specSource!.path);
+    expect(wings.catalog.wingPreviews.sarissa_Fighter!.hull.spec.hullId).toBe('sarissa');
     expect(catalogue.referenceMods).toEqual(
       owner
         .sources()
@@ -1078,7 +1087,7 @@ describe('complete browser workspace fixtures', () => {
     );
     const local = (await workspace.invoke('main', 'query_joint_edit', {
       payload: { root: owner.graph('variant').root, catalog: 'variants', catalogSource: 'mod' },
-    })) as T.JointVariantCatalogRead;
+    })) as T.JointVariantCatalogResult;
     expect(new Set(local.catalog.entries.map(({ source }) => source.source))).toEqual(new Set(['mod', 'reference']));
   });
 

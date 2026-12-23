@@ -1,6 +1,7 @@
 import type {
   JointEditSnapshot,
   JointVariantCatalogRead,
+  JointVariantCatalogResult,
   JointEditPrepared,
   JointEditQuery,
   JointEditRoot,
@@ -14,7 +15,7 @@ import type {
   ProjectInvalidation,
   DocumentEdit,
 } from '@/shared/types';
-import { jointCatalogAffected } from '@/domain/joint-edit';
+import { jointCatalogAffected, jointWingVariant } from '@/domain/joint-edit';
 import { invokeCommand, invokeSaveCommand, type SaveCommandRequest } from '@/shared/runtime/command.runtime';
 import { readLiveSessionQuery, type SessionQueryDefinition, CachedSessionQuery } from '@/services/query-cache.service';
 
@@ -36,8 +37,18 @@ const readJointCandidate = new CachedSessionQuery<JointEditQuery, JointEditSnaps
 
 const readJointCatalog = new CachedSessionQuery<JointEditQuery, JointVariantCatalogRead>({
   queryKind: 'joint-edit-catalog',
-  load: ({ parameters }) => invokeCommand<JointVariantCatalogRead>('query_joint_edit', { payload: parameters }),
-  invalidates: (parameters, invalidation) => jointCatalogAffected(invalidation, parameters.catalog!),
+  load: async ({ parameters }) => {
+    const { catalog, ...sources } = await invokeCommand<JointVariantCatalogResult>('query_joint_edit', { payload: parameters });
+    const { kind, wingPreviews } = catalog;
+    // Share the effective preview across wings without sharing their formation, count or source.
+    const entries = catalog.entries.map((entry) => {
+      const id = kind === 'wings' ? jointWingVariant(entry.data) : null;
+      const preview = id !== null && Object.hasOwn(wingPreviews, id) ? wingPreviews[id]! : null;
+      return { ...entry, preview };
+    });
+    return { ...sources, catalog: { kind, entries } };
+  },
+  invalidates: (parameters, invalidation, ready) => jointCatalogAffected(invalidation, parameters.catalog!, ready?.catalog.entries),
 });
 
 const readJointPreparation = {

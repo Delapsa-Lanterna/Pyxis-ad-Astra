@@ -154,7 +154,7 @@
 - Mod 写入版本必须保持所属根范围；Core 来源消费独立 `sourceVersion` 核对，授权 Mod 覆盖目标保留不存在凭据。
 - Skin 缺少 `descriptionId` 时必须消费 `skinHullId`，显式空引用呈现缺失状态；恢复默认描述通过明确字段移除动作提交。
 - `newSources` 只允许声明关联图中的 ship、variant 与 skin 创建类型及 ID；准备必须捕获新增关联的 Mod 版本，保存核对原目标与不存在凭据。
-- `query_joint_edit` 的 catalog 请求返回 `JointVariantCatalogRead`；目录读取所属类型、配置、原版根与带名称的实际引用 MOD 清单；模块目录按本 MOD、有序引用 MOD、原版的优先级去重。战机联队预览在一次来源图内按实际 ID 去重并消费有效船体投影，返回来源、版本和 `ResourceRef`。可写基线消费 `JointEditSnapshot` 与原权威查询。
+- `query_joint_edit` 的 catalog 请求在 Rust 端返回 `JointVariantCatalogRead`，前端按 `JointVariantCatalogResult` 接收并为目录条目关联只读预览；目录读取所属类型、配置、原版根与带名称的实际引用 MOD 清单；模块目录按本 MOD、有序引用 MOD、原版的优先级去重。战机联队按实际装配 ID 各准备一次来源、版本及有效船体投影，目录的 `wingPreviews` 依装配 ID 交付共享预览，联队保留各自的 CSV、来源、版本和 `ResourceRef`。可写基线消费 `JointEditSnapshot` 与原权威查询。
 - `referenceSettings` 共同提供 Core／Mod 的幅能参数、引擎样式、UI 资源及配置版本；`ResourceRef` 由后端授权，展示消费者分别登记媒体集合。
 - variants 按实际装配记录键提供根与关联装配的有效投影；catalog 只允许按请求种类返回武器、战机联队或插件的元数据、来源、资源与版本。
 - 三方比较必须按对象字段路径与 CSV 记录内容执行，数组与文本整体选择；独立修改保留两侧业务内容。

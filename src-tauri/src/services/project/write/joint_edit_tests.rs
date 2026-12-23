@@ -1064,9 +1064,10 @@ fn module_variant_catalog_lightweight_sources_and_skins() {
         unique.source.reference.as_ref().unwrap().session_id,
         manifests[1].session_id
     );
+    assert!(local.catalog.wing_previews.is_empty());
     for entry in &local.catalog.entries {
         assert_eq!(entry.data.as_object().unwrap().len(), 3);
-        assert!(entry.spec.is_none() && entry.preview.is_none() && entry.projectile.is_none());
+        assert!(entry.spec.is_none() && entry.projectile.is_none());
         let expected_source = if ["shared", "unique"].contains(&entry.id.as_str()) {
             ResourceSource::Reference
         } else {
@@ -1192,6 +1193,63 @@ fn weapon_render_hints_skin_chain() {
 }
 
 #[test]
+fn wing_catalog_shares_one_preview_and_version_across_registered_wings() {
+    let (dir, mut root) = fixture();
+    release_project_session(&root.session_id).unwrap();
+    let mut rows = String::from("id,variant,num\n");
+    for index in 0..128 {
+        rows.push_str(&format!("wing_{index},var,{}\n", index + 1));
+    }
+    rows.push_str("unknown,missing,1\n");
+    fs::write(dir.join("data/hulls/wing_data.csv"), rows).unwrap();
+    root.session_id = project::open_project_session_traced(
+        &dir,
+        None,
+        &mut PerformanceTrace::new("wings.shared"),
+    )
+    .unwrap()
+    .session_id;
+    root.kind = JointEditKind::Variant;
+    root.id = "var".into();
+    let result =
+        services::query_variant_catalog(&root, JointVariantCatalogKind::Wings, None).unwrap();
+    let catalog = &result.catalog;
+    assert_eq!(catalog.entries.len(), 129);
+    assert_eq!(catalog.wing_previews.len(), 1);
+    assert_eq!(catalog.wing_previews["var"].spec["hullId"], "a");
+    let version = io::file_version(&dir.join("data/variants/var.variant")).unwrap();
+    for entry in &catalog.entries {
+        if entry.id == "unknown" {
+            assert!(entry.spec_source.is_none() && entry.spec_version.is_none());
+        } else {
+            assert_eq!(entry.data["variant"], "var");
+            assert_eq!(entry.spec_version.as_ref(), Some(&version));
+            assert_eq!(
+                entry.data["num"],
+                (entry
+                    .id
+                    .strip_prefix("wing_")
+                    .unwrap()
+                    .parse::<usize>()
+                    .unwrap()
+                    + 1)
+                .to_string()
+            );
+        }
+    }
+    let wire = serde_json::to_value(catalog).unwrap();
+    assert_eq!(wire["wingPreviews"].as_object().unwrap().len(), 1);
+    assert!(
+        wire["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry.get("preview").is_none())
+    );
+    cleanup(dir, &root);
+}
+
+#[test]
 fn variant_wing_catalog_core_reference() {
     let (dir, mut root) = fixture();
     let game = project_workspace("variant_catalog_core");
@@ -1228,7 +1286,7 @@ fn variant_wing_catalog_core_reference() {
     let snapshot =
         services::query_variant_catalog(&root, JointVariantCatalogKind::Wings, None).unwrap();
     let entries = snapshot.catalog.entries;
-    assert!(entries[0].preview.is_some());
+    assert!(snapshot.catalog.wing_previews.contains_key("fighter_var"));
     assert_eq!(entries[0].label, "Authority fighter Support Fighter");
     assert_eq!(entries[0].source.source, ResourceSource::Mod);
     assert_eq!(
@@ -2853,7 +2911,11 @@ fn variant_catalog_core_repeated_reads() {
                 matches!(kind, JointVariantCatalogKind::Weapons)
             );
             assert_eq!(
-                entry.preview.is_some(),
+                entry
+                    .data
+                    .get("variant")
+                    .and_then(Value::as_str)
+                    .is_some_and(|variant| initial.catalog.wing_previews.contains_key(variant)),
                 matches!(kind, JointVariantCatalogKind::Wings)
             );
         }

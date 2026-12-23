@@ -41,7 +41,6 @@ pub struct JointVariantEntry {
     pub source: EntityFileLocation,
     pub source_version: FileVersion,
     pub resource_refs: BTreeMap<String, ResourceRef>,
-    pub preview: Option<JointVariantPreview>,
     pub projectile: Option<JointPreviewSpec>,
     pub primary_role: Option<String>,
 }
@@ -101,6 +100,7 @@ pub enum JointEditReadResult {
 pub struct JointVariantCatalog {
     pub kind: JointVariantCatalogKind,
     pub entries: Vec<JointVariantEntry>,
+    pub wing_previews: BTreeMap<String, JointVariantPreview>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

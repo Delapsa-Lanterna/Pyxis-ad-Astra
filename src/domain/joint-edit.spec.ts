@@ -9,7 +9,7 @@ import {
   jointCatalogAffected,
 } from './joint-edit';
 import { shipJointFixture } from '@/test/fixtures/joint-edit/ship-joint-edit';
-import { jointFixtureValues } from '@/test/fixtures/joint-edit/joint-record';
+import { jointFixtureValues, fixtureLocation } from '@/test/fixtures/joint-edit/joint-record';
 import type { JointEditPrepared, JointValue, JointEditSnapshot, JsonValue } from '@/shared/types';
 import { sessionUpdateFixture } from '@/test/fixtures/write-result';
 const present = (value: JsonValue): JointValue => ({ state: 'present', value });
@@ -39,6 +39,31 @@ describe('joint edit field and physical target projection', () => {
     invalidation.paths = ['M:/mod/mod_info.json'];
     invalidation.entities = [];
     for (const kind of ['weapons', 'wings', 'hullmods', 'variants'] as const) expect(jointCatalogAffected(invalidation, kind)).toBe(true);
+  });
+  it('matches accepted wing variants by exact ID and Windows source paths including unresolved files', () => {
+    const invalidation = sessionUpdateFixture('s', 'M:/mod').content.invalidation;
+    const entries = [
+      { data: { variant: 'fighter' }, specSource: fixtureLocation('M:/mod', 'data/variants/fighters/resolved.variant') },
+      { data: { variant: 'missing' }, specSource: null },
+    ];
+    invalidation.entities = [{ kind: 'variant', id: 'carrier' }];
+    invalidation.paths = ['M:/mod/data/variants/carrier.variant'];
+    invalidation.resources = [{ source: 'mod', relPath: 'data/variants/carrier.variant' }];
+    const affected = (updates: Partial<typeof invalidation>) => jointCatalogAffected({ ...invalidation, ...updates }, 'wings', entries);
+    expect(affected({})).toBe(false);
+    expect(affected({ entities: [{ kind: 'variant', id: 'Fighter' }] })).toBe(false);
+    for (const id of ['fighter', 'missing', null]) expect(affected({ entities: [{ kind: 'variant', id }] })).toBe(true);
+    expect(affected({ paths: ['m:/MOD/data/variants/fighters/RESOLVED.variant'] })).toBe(true);
+    expect(affected({ resources: [{ source: 'mod', relPath: 'data/variants/fighters/resolved.variant' }] })).toBe(true);
+    expect(affected({ paths: ['M:/mod/data/variants/fighters'] })).toBe(true);
+    expect(affected({ paths: [...invalidation.paths, 'M:/mod/data/config/settings.json'] })).toBe(true);
+    expect(affected({ tables: ['wings'] })).toBe(true);
+    expect(affected({ entities: [] })).toBe(true);
+    expect(affected({ entities: [...invalidation.entities, { kind: 'weapon', id: 'shot' }] })).toBe(true);
+    expect(affected({ resources: [{ source: 'reference', relPath: 'data/variants/carrier.variant' }] })).toBe(true);
+    expect(affected({ renames: [['old', 'new']] })).toBe(true);
+    expect(affected({ session: true })).toBe(true);
+    expect(jointCatalogAffected(invalidation, 'wings')).toBe(true);
   });
   it('checks every submitted CSV record with its declared rule and keeps same-file rows distinct', () => {
     const snapshot = shipJointFixture();

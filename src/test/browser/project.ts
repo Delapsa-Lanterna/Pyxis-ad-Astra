@@ -10,7 +10,7 @@ import { gameFiles, gameImages, gameRoot, coreRoot, gameTablePaths } from './sam
 import { readGameCsv } from './format';
 import { renderGameCsv } from './format';
 import { buildGameJoint } from './joint';
-import { gameQuery, gameCatalog, gameCommands } from './queries';
+import { gameQuery, gameCatalog, gameCatalogSources, catalogResult, gameCommands } from './queries';
 import { installModelQueries } from './runtime/commands';
 import { jsonFileFixture } from '../fixtures/json-file';
 import { projectJsonValue } from '@/domain/json-document';
@@ -499,14 +499,12 @@ export function createWorkspaceProject(root: string, index: number, files = game
     if (command === 'query_joint_edit') {
       const input = payload as unknown as T.JointEditQuery;
       return input.catalog
-        ? {
+        ? ({
             root: input.root,
+            ...gameCatalogSources(project),
             referenceSettings: { values: {}, versions: [], resources: {} },
-            catalog: {
-              kind: input.catalog,
-              entries: model.catalog(input.catalog).filter((entry) => !input.catalogSource || entry.source.source === input.catalogSource),
-            },
-          }
+            catalog: catalogResult(input.catalog, model.catalog(input.catalog), input.catalogSource),
+          } satisfies T.JointVariantCatalogResult)
         : queryJoint(input);
     }
     return undefined;

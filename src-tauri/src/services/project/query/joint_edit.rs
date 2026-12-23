@@ -473,43 +473,51 @@ fn variant_catalog(
             core::load_core_source_data(root, csv_table_spec(table).core_source_requirements)
         })
         .transpose()?;
-    let wing_variants = if matches!(kind, JointVariantCatalogKind::Wings) {
-        rows.rows
+    // The effective variant is shared by every wing naming it. Resolve the source and version once in load order.
+    let mut wing_variants = BTreeMap::new();
+    if matches!(kind, JointVariantCatalogKind::Wings) {
+        let mut requested = rows
+            .rows
             .values()
             .filter_map(|row| row.data.get("variant").and_then(Value::as_str))
-            .filter_map(|id| {
+            .collect::<BTreeSet<_>>();
+        let variants = session
+            .variant_files
+            .iter()
+            .map(|variant| (variant, ResourceSource::Mod))
+            .chain(
                 session
-                    .variant_files
+                    .references
                     .iter()
-                    .find(|variant| variant.variant_id == id)
-                    .map(|variant| (id.to_owned(), (variant.clone(), ResourceSource::Mod)))
-                    .or_else(|| {
-                        session
-                            .references
-                            .iter()
-                            .flat_map(|view| view.session.variant_files.iter())
-                            .find(|variant| variant.variant_id == id)
-                            .map(|variant| {
-                                (id.to_owned(), (variant.clone(), ResourceSource::Reference))
-                            })
-                    })
-                    .or_else(|| {
-                        core.as_ref()
-                            .and_then(|data| {
-                                data.variant_files
-                                    .iter()
-                                    .find(|variant| variant.variant_id == id)
-                            })
-                            .map(|variant| (id.to_owned(), (variant.clone(), ResourceSource::Core)))
-                    })
-            })
-            .collect::<BTreeMap<_, _>>()
-    } else {
-        BTreeMap::new()
-    };
+                    .flat_map(|view| view.session.variant_files.iter())
+                    .map(|variant| (variant, ResourceSource::Reference)),
+            )
+            .chain(
+                core.iter()
+                    .flat_map(|data| data.variant_files.iter())
+                    .map(|variant| (variant, ResourceSource::Core)),
+            );
+        for (variant, source) in variants {
+            if requested.remove(variant.variant_id.as_str()) {
+                let (location, version) = variant_source(session, variant, source)?;
+                wing_variants.insert(
+                    variant.variant_id.clone(),
+                    (
+                        variant.hull_id.clone(),
+                        string_field(&variant.data, "displayName").unwrap_or_default(),
+                        location,
+                        version,
+                    ),
+                );
+            }
+            if requested.is_empty() {
+                break;
+            }
+        }
+    }
     let hull_ids = wing_variants
         .values()
-        .map(|(variant, _)| variant.hull_id.clone())
+        .map(|(hull, ..)| hull.clone())
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
@@ -518,7 +526,7 @@ fn variant_catalog(
     } else {
         Some(hull_references::build_hull_references(session, &hull_ids)?)
     };
-    let previews = catalog_wing_previews(
+    let wing_previews = catalog_wing_previews(
         session,
         wing_variants.keys().cloned().collect(),
         damage_icons,
@@ -564,7 +572,18 @@ fn variant_catalog(
         } else {
             None
         };
-        if let Some(resource) = table_references::csv_source_resource_ref(
+        let wing_variant = row
+            .data
+            .get("variant")
+            .and_then(Value::as_str)
+            .and_then(|id| wing_variants.get(id));
+        if let Some((hull, ..)) = wing_variant
+            && let Some(resource) = wing_hulls
+                .as_ref()
+                .and_then(|hulls| hulls.sprites.get(hull))
+        {
+            refs.insert("icon".into(), resource.clone());
+        } else if let Some(resource) = table_references::csv_source_resource_ref(
             spec_source
                 .as_ref()
                 .map(|location| location.source)
@@ -577,11 +596,6 @@ fn variant_catalog(
         )? {
             refs.insert("icon".into(), resource);
         }
-        let wing_variant = row
-            .data
-            .get("variant")
-            .and_then(Value::as_str)
-            .and_then(|id| wing_variants.get(id));
         let mut projectile = if let Some(data) = &spec
             && data
                 .get("renderHints")
@@ -635,22 +649,18 @@ fn variant_catalog(
         } else {
             None
         };
-        if let (Some((variant, source)), Some(hulls)) = (wing_variant, &wing_hulls) {
-            if let Some(resource) = hulls.sprites.get(&variant.hull_id) {
-                refs.insert("icon".into(), resource.clone());
-            }
-            let (location, version) = variant_source(session, variant, *source)?;
-            spec_source = Some(location);
-            spec_version = Some(version);
-        }
-        let label = if let (Some((variant, _)), Some(hulls)) = (wing_variant, &wing_hulls) {
+        let label = if let (Some((hull, name, location, version)), Some(hulls)) =
+            (wing_variant, &wing_hulls)
+        {
+            spec_source = Some(location.clone());
+            spec_version = Some(version.clone());
             [
                 hulls
                     .hull_names
-                    .get(&variant.hull_id)
+                    .get(hull)
                     .cloned()
-                    .unwrap_or_else(|| variant.hull_id.clone()),
-                string_field(&variant.data, "displayName").unwrap_or_default(),
+                    .unwrap_or_else(|| hull.clone()),
+                name.clone(),
             ]
             .into_iter()
             .filter(|part| !part.is_empty())
@@ -702,14 +712,15 @@ fn variant_catalog(
             source: row.source,
             source_version: row.version,
             resource_refs: refs,
-            preview: wing_variant
-                .and_then(|(variant, _)| previews.get(&variant.variant_id))
-                .cloned(),
             projectile,
             primary_role,
         });
     }
-    Ok(JointVariantCatalog { kind, entries })
+    Ok(JointVariantCatalog {
+        kind,
+        entries,
+        wing_previews,
+    })
 }
 
 fn variant_source(
@@ -781,6 +792,7 @@ fn module_variant_catalog(
         return Ok(JointVariantCatalog {
             kind: JointVariantCatalogKind::Variants,
             entries: Vec::new(),
+            wing_previews: BTreeMap::new(),
         });
     }
     let mut graph = JointGraph {
@@ -855,7 +867,6 @@ fn module_variant_catalog(
             spec: None,
             spec_source: None,
             spec_version: None,
-            preview: None,
             projectile: None,
             primary_role: None,
         });
@@ -863,6 +874,7 @@ fn module_variant_catalog(
     Ok(JointVariantCatalog {
         kind: JointVariantCatalogKind::Variants,
         entries,
+        wing_previews: BTreeMap::new(),
     })
 }
 
@@ -871,6 +883,9 @@ fn catalog_wing_previews(
     ids: Vec<String>,
     damage_icons: BTreeMap<String, ResourceRef>,
 ) -> AppResult<BTreeMap<String, JointVariantPreview>> {
+    if ids.is_empty() {
+        return Ok(BTreeMap::new());
+    }
     let mut graph = JointGraph {
         sources: joint_sources(session)?,
         session,

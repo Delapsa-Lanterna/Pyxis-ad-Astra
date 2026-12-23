@@ -13,6 +13,8 @@ import type {
   FieldProblem,
   ProjectInvalidation,
   JointVariantCatalogKind,
+  ReadonlyJsonValue,
+  ReadonlyVariantEntry,
   CsvTableKey,
   EntityKind,
 } from '@/shared/types';
@@ -28,8 +30,46 @@ import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { csvValueError } from '@/domain/schema/csv-value-validation';
 import { normalizeFsPath, normalizeRelPath, isAbsoluteFsPath, pathBelongsToRoot } from '@/shared/lib/paths';
 
-export function jointCatalogAffected(invalidation: ProjectInvalidation, kind: JointVariantCatalogKind): boolean {
+export function jointWingVariant(data: ReadonlyJsonValue): string | null {
+  return isRowData(data) && typeof data.variant === 'string' ? data.variant : null;
+}
+
+type WingDependency = Pick<ReadonlyVariantEntry, 'data' | 'specSource'>;
+
+function wingVariantsAffected(entries: readonly WingDependency[], invalidation: ProjectInvalidation): boolean {
+  // The preview graph follows the fighter variant itself. Its carrier and other variants can change independently.
+  if (invalidation.tables.length || invalidation.renames?.length || invalidation.resources.some((resource) => resource.source !== 'mod'))
+    return true;
+  const changes = [...invalidation.paths, ...invalidation.resources.map((resource) => resource.relPath)];
+  if (changes.some((path) => !/(?:^|\/)data\/variants\/.+\.variant$/i.test(normalizeRelPath(path)))) return true;
+  const ids = new Set(invalidation.entities.map((entity) => entity.id));
+  const changedPaths = new Set(changes.map(normalizeFsPath));
+  const sources = new Set<string>();
+  for (const { data, specSource } of entries) {
+    if (ids.has(jointWingVariant(data))) return true;
+    if (specSource) {
+      sources.add(specSource.path);
+      sources.add(specSource.relPath);
+    }
+  }
+  for (const path of sources) if (changedPaths.has(normalizeFsPath(path))) return true;
+  return false;
+}
+
+export function jointCatalogAffected(
+  invalidation: ProjectInvalidation,
+  kind: JointVariantCatalogKind,
+  ready?: readonly WingDependency[],
+): boolean {
   if (invalidation.session) return true;
+  if (
+    kind === 'wings' &&
+    ready &&
+    invalidation.entities.length &&
+    invalidation.entities.every(({ kind, id }) => kind === 'variant' && id)
+  ) {
+    return wingVariantsAffected(ready, invalidation);
+  }
   const tables: Record<JointVariantCatalogKind, CsvTableKey[]> = {
     weapons: ['weapons', 'descriptions'],
     wings: ['wings', 'ships', 'weapons', 'descriptions', 'hullmods', 'shipSystems'],

@@ -67,7 +67,8 @@ export function useVariantCatalog(
         const update = sessionContentUpdate(event, root().sessionId);
         if (!update) return undefined;
         if (!enabled() || update.manifest.sessionId !== root().sessionId) return undefined;
-        if (jointCatalogAffected(update.invalidation, kind())) return load(true);
+        const ready = loading.value || errorText.value ? undefined : snapshot.value?.catalog.entries;
+        if (jointCatalogAffected(update.invalidation, kind(), ready)) return load(true);
         return undefined;
       },
       (sessionId) => {

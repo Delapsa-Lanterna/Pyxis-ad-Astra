@@ -169,6 +169,42 @@ describe('variant joint actions', () => {
       wrapper.unmount();
     }
   });
+  it('keeps mounted wing candidates for carrier saves and requests the changed fighter once', async () => {
+    const { snapshot, entry } = weaponCatalog();
+    const fighter = wingJointFixture();
+    const specSource = fighter.records.find((record) => record.key === 'variant')!.source!;
+    mocks.catalog.mockResolvedValue({
+      root: snapshot.root,
+      coreRoot: null,
+      referenceMods: [],
+      referenceSettings: snapshot.referenceSettings,
+      catalog: { kind: 'wings', entries: [{ ...entry, id: 'wing', data: { variant: 'sarissa_Fighter' }, specSource }] },
+    });
+    const wrapper = mount({
+      setup() {
+        useVariantCatalog(
+          () => snapshot.root,
+          () => 'wings',
+        );
+        return () => null;
+      },
+    });
+    try {
+      await flushPromises();
+      expect(mocks.catalog).toHaveBeenCalledOnce();
+      const update = sessionUpdateFixture('s', 'M:/mod').content.invalidation;
+      update.paths = ['M:/mod/data/variants/carrier.variant'];
+      update.entities = [{ kind: 'variant', id: 'carrier' }];
+      await projectChangeFixture('s', update);
+      expect(mocks.catalog).toHaveBeenCalledOnce();
+      update.paths = [specSource.path];
+      update.entities = [{ kind: 'variant', id: 'sarissa_Fighter' }];
+      await projectChangeFixture('s', update);
+      expect(mocks.catalog).toHaveBeenCalledTimes(2);
+    } finally {
+      wrapper.unmount();
+    }
+  });
   it('keeps an accepted graph through delayed removal and accepts new equipment in one display update', async () => {
     const baseline = variantJointFixture();
     const graph = structuredClone(baseline);

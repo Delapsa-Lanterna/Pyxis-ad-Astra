@@ -12,7 +12,7 @@ import { beginDebug, debugLog, shouldQueueLog } from '@/shared/runtime/app-log-q
 export interface SessionQueryDefinition<TParameters extends object, TResult> {
   queryKind: string;
   load: (identity: SessionQueryIdentity<TParameters>) => Promise<TResult>;
-  invalidates: (parameters: TParameters, invalidation: ProjectInvalidation) => boolean;
+  invalidates: (parameters: TParameters, invalidation: ProjectInvalidation, ready?: DeepReadonly<TResult>) => boolean;
 }
 type QueryInvalidationHandler = (sessionId: string, invalidation: ProjectInvalidation | null, queries: SessionQueryIdentity[]) => void;
 interface LiveQuery {
@@ -85,18 +85,24 @@ export class CachedSessionQuery<TParameters extends object, TResult> {
     const cache = this.cache;
     subscribeCacheLimits(cache);
     caches.add((sessionId, invalidation, queries) => {
-      const matches = (identity: SessionQueryIdentity<TParameters>) =>
-        identity.sessionId === sessionId &&
-        (!invalidation || invalidation.session || definition.invalidates(identity.parameters, invalidation));
+      const matches = (entry: QueryEntry<TParameters, TResult> | QueryPending<TParameters, TResult>) => {
+        const { identity } = entry;
+        if (identity.sessionId !== sessionId) return false;
+        if (!invalidation || invalidation.session) return true;
+        // Only accepted results can narrow the dependency set of a query.
+        return 'value' in entry
+          ? definition.invalidates(identity.parameters, invalidation, entry.value)
+          : definition.invalidates(identity.parameters, invalidation);
+      };
       for (const key of [...cache.keys()]) {
         const entry = cache.peek(key)!;
-        if (!matches(entry.identity)) continue;
+        if (!matches(entry)) continue;
         queries.push(entry.identity);
         cache.delete(key);
       }
       for (const key of [...cache.pendingKeys()]) {
         const entry = cache.getPending(key)!;
-        if (!matches(entry.identity)) continue;
+        if (!matches(entry)) continue;
         queries.push(entry.identity);
         cache.deletePending(key);
         entry.request.invalidate(invalidation ? 'project' : 'session');
