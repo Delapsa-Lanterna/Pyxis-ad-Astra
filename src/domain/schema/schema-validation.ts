@@ -8,6 +8,7 @@ import {
   schemaKeyValueEntries,
 } from '@/domain/schema/schema-values';
 import type { FieldProblem, RowData } from '@/shared/types';
+import { invalidNumberMessage } from '@/shared/lib/input-number';
 import { isEntityId, entityIdInvalidMessage } from '@/domain/schema/schema-identity';
 
 export function schemaFieldIssues(
@@ -106,7 +107,7 @@ export function schemaFieldIssues(
   if (field.type === 'float' || field.type === 'integer') {
     if (typeof value !== 'number' && typeof value !== 'string') return fail('应为数字');
     const result = convertSchemaScalarInput(String(value), field);
-    return result.kind === 'set' ? [] : fail(result.kind === 'error' ? result.message : '请输入完整有效数字');
+    return result.kind === 'set' ? [] : fail(result.kind === 'error' ? result.message : invalidNumberMessage(field.type === 'integer'));
   }
   if (field.type === 'boolean')
     return typeof value === 'boolean' || ['true', 'false'].includes(String(value).toLowerCase()) ? [] : fail('应为布尔值');

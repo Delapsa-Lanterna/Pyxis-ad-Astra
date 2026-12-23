@@ -4,6 +4,7 @@ import { readGameInteger, readGameNumber, prepareSchemaValue, prepareValue, gene
 import type { PreparedFileValue } from '@/shared/types';
 import { pathBasename } from '@/shared/lib/paths';
 import { deepClone } from '@/shared/lib/starsector';
+import { invalidNumberMessage } from '@/shared/lib/input-number';
 
 export interface SchemaKeyValueEntry {
   key: string;
@@ -92,7 +93,8 @@ export function convertSchemaScalarInput(raw: string, field: FieldSchema): Schem
   }
   if (!raw.trim()) return field.required ? error('必填字段不能为空') : { kind: 'remove' };
   const value = field.type === 'boolean' ? parseSchemaPlainBoolean(raw) : parseSchemaPlainNumber(raw, field.type === 'integer');
-  if (typeof value === 'string') return error(field.type === 'boolean' ? '请输入有效布尔值' : '请输入完整有效数字');
+  if (typeof value === 'string')
+    return error(field.type === 'boolean' ? '请输入有效布尔值' : invalidNumberMessage(field.type === 'integer'));
   if (typeof value === 'number' && ((field.min !== undefined && value < field.min) || (field.max !== undefined && value > field.max)))
     return error('数值超出字段允许范围');
   return { kind: 'set', value };

@@ -159,7 +159,7 @@ describe('Smart numeric input with real Naive UI', () => {
   it('rejects fractional integers and restores cancelled raw input for an equal baseline', async () => {
     const { session } = await harness('required', true);
     await wrapper.get('input').setValue('1.5');
-    await expect(session.saveDraft()).rejects.toMatchObject({ action: 'commit-field-inputs' });
+    await expect(session.saveDraft()).rejects.toMatchObject({ action: 'commit-field-inputs', message: 'Count：请输入有效整数' });
     session.resetDraft();
     await flushPromises();
     expect((wrapper.get('input').element as HTMLInputElement).value).toBe('4');

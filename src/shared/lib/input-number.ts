@@ -1,3 +1,7 @@
+export function invalidNumberMessage(integer: boolean): string {
+  return integer ? '请输入有效整数' : '请输入完整有效数字';
+}
+
 export function parseInputNumber(raw: string, integer: boolean): number | string {
   const text = raw.trim();
   if (text === '') return raw;

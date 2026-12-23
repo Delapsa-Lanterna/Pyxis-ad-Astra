@@ -59,6 +59,13 @@ describe('schema scalar commit contract', () => {
     expect(JSON.stringify(removed)).toBe('{"nested":{"__proto__":{},"keep":2}}');
     expect(schemaKeyValueOutput([{ key: '__proto__', val: 'business' }], undefined)).toEqual(JSON.parse('{"__proto__":"business"}'));
   });
+  it.each([
+    ['integer', '1.5', '请输入有效整数'],
+    ['float', '1e', '请输入完整有效数字'],
+    ['boolean', 'true1', '请输入有效布尔值'],
+  ] as const)('names the expected %s input', (type, raw, message) => {
+    expect(convertSchemaScalarInput(raw, { key: 'field', label: 'Field', type })).toEqual({ kind: 'error', message });
+  });
   it('returns an explicit error for incomplete and unsafe numeric input', () => {
     const field = { key: 'count', label: '数量', type: 'integer' as const };
     expect(convertSchemaScalarInput('-', field)).toMatchObject({ kind: 'error' });

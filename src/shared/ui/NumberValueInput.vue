@@ -51,7 +51,7 @@
 import { computed, getCurrentInstance, ref } from 'vue';
 import { keepInputComposition } from '@/shared/runtime/field-inputs';
 import { useRawFieldInput, type InputConversion } from '@/shared/runtime/raw-field-input';
-import { parseInputNumber } from '@/shared/lib/input-number';
+import { invalidNumberMessage, parseInputNumber } from '@/shared/lib/input-number';
 import { focusFieldInput } from '@/shared/runtime/focus-field-input';
 import { cell } from '@/shared/lib/starsector';
 
@@ -128,7 +128,7 @@ function convert(text: string): InputConversion<number | null> {
     return props.clearAction === 'remove' ? { kind: 'remove' } : { kind: 'value', value: null };
   }
   const value = props.parseValue ? props.parseValue(text) : parseInputNumber(text, props.integer);
-  if (typeof value === 'string') return { kind: 'error', message: '请输入完整有效数字' };
+  if (typeof value === 'string') return { kind: 'error', message: invalidNumberMessage(props.integer) };
   if ((props.min !== undefined && value < props.min) || (props.max !== undefined && value > props.max))
     return { kind: 'error', message: '数值超出允许范围' };
   return { kind: 'value', value };
