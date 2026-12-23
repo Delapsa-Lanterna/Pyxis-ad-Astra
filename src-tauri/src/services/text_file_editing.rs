@@ -36,8 +36,8 @@ pub fn load_text_file(root: &str, path: &str) -> AppResult<TextFileData> {
     if text::binary(&bytes) {
         return Err(AppError::message("text.binary", "该文件为二进制内容").at_path(&path));
     }
-    let decoded = text::decode_plain(&bytes, "utf-8")
-        .map_err(|error| AppError::from(error).at_path(&path))?;
+    let decoded =
+        text::into_plain_utf8(bytes).map_err(|error| AppError::from(error).at_path(&path))?;
     Ok(TextFileData {
         entity: None,
         path: path.to_string_lossy().into_owned(),
@@ -308,6 +308,25 @@ mod tests {
         );
 
         assert!(result.is_err());
+        root.close().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn text_reads_and_saves_reject_directory_junctions() {
+        let (root, outside, link) =
+            TestWorkspace::junction("text_directory_junction", "data/linked");
+        let external = outside.join("outside.txt");
+        write_utf8_no_bom(&external, "unchanged").unwrap();
+        let path = link.join("outside.txt");
+        let target = path.to_string_lossy();
+        let read = load_text_file(&root.to_string_lossy(), &target).unwrap_err();
+        let write =
+            save_text_file(&root.to_string_lossy(), &target, "replaced".into()).unwrap_err();
+        assert_eq!(read.code(), "path.link_rejected");
+        assert_eq!(write.code(), "path.link_rejected");
+        assert_eq!(fs::read(&external).unwrap(), b"unchanged");
+        fs::remove_dir(link).unwrap();
         root.close().unwrap();
     }
 

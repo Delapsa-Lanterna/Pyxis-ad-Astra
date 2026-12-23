@@ -151,7 +151,7 @@ fn is_text_file(path: &Path) -> AppResult<bool> {
     if text::binary(&bytes) {
         return Ok(false);
     }
-    text::decode_plain(&bytes, "utf-8").map_err(|error| AppError::from(error).at_path(path))?;
+    text::plain_utf8(&bytes).map_err(|error| AppError::from(error).at_path(path))?;
     Ok(true)
 }
 pub fn query_file_text_target(session: &str, relative: &str) -> AppResult<Option<FileTextTarget>> {
