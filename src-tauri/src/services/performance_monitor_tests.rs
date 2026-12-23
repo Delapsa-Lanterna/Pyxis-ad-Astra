@@ -16,20 +16,20 @@ fn sample(duration: f64) -> PerformanceSample {
     }
 }
 
-fn batch(instance: &str, caches: Value) -> PerformanceBatch {
+fn batch(instance: &str, caches: &Value) -> PerformanceBatch {
     serde_json::from_value(json!({"samples":[],"overwritten":0,"environment":{"instance":instance,"version":env!("CARGO_PKG_VERSION"),"width":1280,"height":720,"dpr":1.5,"supported":["event","longtask"],"caches":caches,"payload":"private"}})).unwrap()
 }
 #[test]
 fn window_counters_are_numeric_and_distinct_from_intervals() {
     let mut monitor = Monitor::default();
     let initial = json!({"media-data":{"activeBytes":400,"idleBytes":200,"pending":1}});
-    monitor.deliver("main", batch("first", initial.clone()), 2.0);
-    monitor.deliver("main", batch("first", initial), 3.0);
+    monitor.deliver("main", batch("first", &initial), 2.0);
+    monitor.deliver("main", batch("first", &initial), 3.0);
     let later = json!({"media-data":{"activeBytes":40,"idleBytes":210,"pending":0}});
-    monitor.deliver("main", batch("first", later.clone()), 4.0);
+    monitor.deliver("main", batch("first", &later), 4.0);
     monitor.deliver(
         "editor",
-        batch("another", json!({"media-data":{"activeBytes":3000}})),
+        batch("another", &json!({"media-data":{"activeBytes":3000}})),
         5.0,
     );
     let report = monitor.export();
@@ -53,7 +53,7 @@ fn window_counters_are_numeric_and_distinct_from_intervals() {
     assert_eq!(counters.len(), 3);
     assert_eq!(counters[1]["ts"], 4000.0);
     assert_ne!(counters[0]["id"], counters[2]["id"]);
-    monitor.deliver("main", batch("first", json!({})), 6.0);
+    monitor.deliver("main", batch("first", &json!({})), 6.0);
     let released = monitor.export();
     assert_eq!(
         released["traceEvents"].as_array().unwrap().last().unwrap()["args"],
@@ -61,7 +61,7 @@ fn window_counters_are_numeric_and_distinct_from_intervals() {
     );
     monitor.deliver(
         "main",
-        batch("new", json!({"media-data":{"activeBytes":1}})),
+        batch("new", &json!({"media-data":{"activeBytes":1}})),
         7.0,
     );
     assert_eq!(
@@ -124,7 +124,7 @@ fn monitor_report_example() {
         "main",
         batch(
             "fixture",
-            json!({"decoded-images":{"activeBytes":4096,"pending":1}}),
+            &json!({"decoded-images":{"activeBytes":4096,"pending":1}}),
         ),
         10.0,
     );
