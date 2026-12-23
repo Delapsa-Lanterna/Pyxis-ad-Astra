@@ -701,11 +701,13 @@ fn variant_module_layers_follow_last_slot_and_keep_sparse_local_content() {
     root.kind = JointEditKind::Variant;
     root.id = "var".into();
     let directories = work_counts::count("layer-directory", &core);
+    let composed = work_counts::count("joint-layer", &local);
     let snapshot = query_joint_edit(&root).unwrap();
     assert_eq!(
         work_counts::count("layer-directory", &core),
         directories + 1
     );
+    assert_eq!(work_counts::count("joint-layer", &local), composed + 1);
     let key = snapshot.bindings["variant"].clone();
     let bindings = &snapshot.variants[&key].modules;
     assert_eq!(
@@ -735,6 +737,23 @@ fn variant_module_layers_follow_last_slot_and_keep_sparse_local_content() {
     assert!(written.get("unknown").is_none());
     let loaded = query_joint_edit(&root).unwrap();
     assert_eq!(loaded.variants[&key].modules.len(), 2);
+    assert_eq!(work_counts::count("joint-layer", &local), composed + 3);
+    let mut cleared = payload(loaded);
+    cleared.values.retain(|k, _| k == &key);
+    let JointValue::Present(data) = cleared.values.get_mut(&key).unwrap() else {
+        panic!("variant is present")
+    };
+    data["modules"] = json!([{"B":"retired"}]);
+    let preview =
+        joint_edit::query_joint_edit_values(&root, Some(&cleared.values), &[], &BTreeSet::new())
+            .unwrap();
+    let child_key = &preview.variants[&key].modules[1].variant_key;
+    let child = preview
+        .records
+        .iter()
+        .find(|r| &r.key == child_key)
+        .unwrap();
+    assert!(child.referenced_by.contains(&"Variant:var".into()));
     cleanup(dir, &root);
     game.close().unwrap();
 }

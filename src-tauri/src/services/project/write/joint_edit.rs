@@ -1,10 +1,11 @@
 use super::entity_write::descriptions::DescriptionRename;
 use super::entity_write::{content, descriptions, variant_references};
 use crate::domain::document_edit::JsonDraft;
+use crate::domain::joint_hull::JointHullIndex;
 use crate::domain::schema::ScalarKind;
 use crate::domain::schema::ScalarRule;
 use crate::domain::{
-    csv_column_order, entity_construction, entity_definitions, joint_hull, save_edits, schema,
+    csv_column_order, entity_construction, entity_definitions, save_edits, schema,
 };
 use crate::errors::{AppError, AppResult};
 use crate::io::{self, FileChangeSetBuilder};
@@ -705,20 +706,11 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
         .collect::<BTreeMap<_, _>>()
         .into_values()
         .collect();
-    if matches!(saved.root.kind, JointEditKind::Ship | JointEditKind::Skin) {
-        saved.hull = joint_hull::project_ship_hull(&saved.records, &saved.bindings["spec"])?;
-    }
-    if let Some(key) = saved.bindings.get("variant") {
-        saved.hull = joint_hull::project_joint_hull(&saved.records, key)?;
-    }
-    saved.variants.clear();
-    for record in &saved.records {
-        if matches!(&record.target,JointRecordTarget::Spec {target} if target.kind==EntityKind::Variant)
-            && let Some(hull) = joint_hull::project_joint_hull(&saved.records, &record.key)?
-        {
-            saved.variants.insert(record.key.clone(), hull);
-        }
-    }
+    (saved.hull, saved.variants) = JointHullIndex::new(&saved.records)?.project(
+        saved.root.kind,
+        &saved.root.id,
+        &saved.bindings,
+    )?;
     let target = WriteContentTarget::Joint {
         root: saved.root.clone(),
     };

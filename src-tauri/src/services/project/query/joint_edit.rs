@@ -2,10 +2,10 @@ use super::super::model::{ProjectSession, WEAPON_SPRITE_FIELDS, csv_table_spec, 
 use super::super::query::entity_targets::{EntityTargetIndex, prepare_entity_targets};
 use super::super::session::{csv_tables, lock_ready_session, session_handle};
 use super::json_layers::JsonLayerBatch;
-use crate::domain::joint_hull::description_id;
+use crate::domain::joint_hull::{JointHullIndex, description_id};
 use crate::domain::{
-    entity_definitions, entity_identity, joint_edit, joint_hull,
-    json_composition as domain_json_composition, variant_modules,
+    entity_definitions, entity_identity, joint_edit, json_composition as domain_json_composition,
+    variant_modules,
 };
 use crate::errors::{AppError, AppResult};
 use crate::io;
@@ -268,65 +268,7 @@ pub(in crate::services::project) fn query_joint_edit_values(
         .cloned()
         .collect();
     let mut records = graph.records.into_values().collect::<Vec<_>>();
-    let hull = if matches!(root.kind, JointEditKind::Ship | JointEditKind::Skin) {
-        joint_hull::project_ship_hull(&records, &bindings["spec"])?
-    } else if let Some(key) = bindings.get("variant") {
-        joint_hull::project_joint_hull(&records, key)?
-    } else {
-        None
-    };
-    if let Some(hull) = &hull {
-        if root.kind == JointEditKind::Wing {
-            bindings.insert("spec".into(), hull.hull_key.clone());
-        }
-        bindings.insert(
-            "hullCsv".into(),
-            hull.fields["hitpoints"][0].record_key.clone(),
-        );
-        if root.kind == JointEditKind::Skin {
-            bindings.insert("csv".into(), hull.display_bindings["csv"].clone());
-        }
-        if let Some(description) = hull.display_bindings.get("description") {
-            bindings.insert("description".into(), description.clone());
-        }
-        let system = joint_hull::hull_field_value(&records, &hull.fields["system id"]);
-        if let Some(id) = system
-            .as_ref()
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty())
-        {
-            bindings.insert(
-                "system".into(),
-                serde_json::to_string(&("spec", EntityKind::System, id))?,
-            );
-        }
-        let field = &hull.fields["shield type"][0];
-        if let Some(record) = records.iter().find(|record| record.key == field.record_key)
-            && let JointValue::Present(data) = &record.value
-            && string_field(data, &field.path).as_deref() == Some("PHASE")
-        {
-            let id = string_field(data, "defense id").unwrap_or_else(|| "phasecloak".into());
-            bindings.insert(
-                "defense".into(),
-                serde_json::to_string(&("spec", EntityKind::System, id))?,
-            );
-        }
-    }
-    let mut variants = BTreeMap::new();
-    for record in &records {
-        if matches!(&record.target, JointRecordTarget::Spec { target } if target.kind == EntityKind::Variant)
-        {
-            let projected =
-                if let Some(hull) = hull.as_ref().filter(|hull| hull.variant_key == record.key) {
-                    Some(hull.clone())
-                } else {
-                    joint_hull::project_joint_hull(&records, &record.key)?
-                };
-            if let Some(hull) = projected {
-                variants.insert(record.key.clone(), hull);
-            }
-        }
-    }
+    let graph_count = records.len();
     let mut variant_ids = parent_ids.clone();
     if let Some(values) = values {
         variant_ids.extend(renamed_variants(&records, values));
@@ -415,7 +357,47 @@ pub(in crate::services::project) fn query_joint_edit_values(
         });
     }
     csv_tables::ensure_registered_table_rows(&mut session, CsvTableKey::Wings)?;
-    let references = reference_catalog(&session, &records)?;
+    // Rename-only parents belong to the write scope, not to the projected assembly.
+    let index = JointHullIndex::new(&records[..graph_count])?;
+    let (hull, variants) = index.project(root.kind, &root.id, &bindings)?;
+    if let Some(hull) = &hull {
+        if root.kind == JointEditKind::Wing {
+            bindings.insert("spec".into(), hull.hull_key.clone());
+        }
+        bindings.insert(
+            "hullCsv".into(),
+            hull.fields["hitpoints"][0].record_key.clone(),
+        );
+        if root.kind == JointEditKind::Skin {
+            bindings.insert("csv".into(), hull.display_bindings["csv"].clone());
+        }
+        if let Some(description) = hull.display_bindings.get("description") {
+            bindings.insert("description".into(), description.clone());
+        }
+        let system = index.field(&hull.fields["system id"]);
+        if let Some(id) = system
+            .as_ref()
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+        {
+            bindings.insert(
+                "system".into(),
+                serde_json::to_string(&("spec", EntityKind::System, id))?,
+            );
+        }
+        let field = &hull.fields["shield type"][0];
+        if let Some(record) = records.iter().find(|record| record.key == field.record_key)
+            && let JointValue::Present(data) = &record.value
+            && string_field(data, &field.path).as_deref() == Some("PHASE")
+        {
+            let id = string_field(data, "defense id").unwrap_or_else(|| "phasecloak".into());
+            bindings.insert(
+                "defense".into(),
+                serde_json::to_string(&("spec", EntityKind::System, id))?,
+            );
+        }
+    }
+    let references = reference_catalog(&session, &records, &index)?;
     for record in &mut records {
         if let Some(owners) = references.get(&record.key) {
             record.referenced_by = owners.iter().cloned().collect();
@@ -859,21 +841,16 @@ fn module_variant_catalog(
             graph.visiting.clear();
             graph.spec(EntityKind::Variant, &variant.variant_id, "catalog")?;
             let key = serde_json::to_string(&("spec", EntityKind::Variant, &variant.variant_id))?;
-            let records = graph.records.values().cloned().collect::<Vec<_>>();
-            let hull = joint_hull::project_joint_hull(&records, &key)?;
+            let index = JointHullIndex::new(graph.records.values())?;
+            let hull = index.variant(&key)?;
             let summary = hull.map(|hull| {
-                let name_value = joint_hull::hull_field_value(&records, &hull.fields["name"]);
-                let data = |key: &str| match &graph.records[key].value {
-                    JointValue::Present(data) => data.clone(),
-                    JointValue::Missing => Value::Null,
-                };
-                let spec = data(&hull.hull_key);
+                let name_value = index.field(&hull.fields["name"]);
                 let name = name_value
                     .as_ref()
                     .and_then(Value::as_str)
                     .filter(|name| !name.is_empty())
                     .map(str::to_owned)
-                    .or_else(|| string_field(&spec, "hullName"))
+                    .or_else(|| string_field(&hull.spec, "hullName"))
                     .unwrap_or_else(|| variant.hull_id.clone());
                 (
                     JointModuleHull {
@@ -947,33 +924,22 @@ fn catalog_wing_previews(
         graph.spec(EntityKind::Variant, id, "catalog")?;
     }
     let records = graph.records.into_values().collect::<Vec<_>>();
+    let index = JointHullIndex::new(&records)?;
     let mut previews = BTreeMap::new();
     for id in ids {
         let key = serde_json::to_string(&("spec", EntityKind::Variant, &id))?;
-        let Some(hull) = joint_hull::project_joint_hull(&records, &key)? else {
+        let Some(hull) = index.variant(&key)? else {
             continue;
         };
-        let hull_record = records
-            .iter()
-            .find(|record| record.key == hull.hull_key)
-            .expect("projected hull belongs to catalog graph");
-        let JointValue::Present(spec) = &hull_record.value else {
+        let Some(spec) = index.value(&hull.hull_key) else {
             continue;
         };
         let weapons = hull.weapons.values().collect::<BTreeSet<_>>();
-        let projectiles = records
+        let projectiles = weapons
             .iter()
-            .filter_map(|record| match &record.target {
-                JointRecordTarget::Spec { target }
-                    if target.kind == EntityKind::Weapon && weapons.contains(&target.id) =>
-                {
-                    match &record.value {
-                        JointValue::Present(data) => string_field(data, "projectileSpecId"),
-                        JointValue::Missing => None,
-                    }
-                }
-                _ => None,
-            })
+            .filter_map(|id| index.spec(EntityKind::Weapon, id))
+            .filter_map(|record| index.value(&record.key))
+            .filter_map(|data| string_field(data, "projectileSpecId"))
             .collect::<BTreeSet<_>>();
         let specs = records
             .iter()
@@ -1813,13 +1779,15 @@ fn location(source: ResourceSource, root: &Path, rel_path: &str) -> EntityFileLo
 fn reference_catalog(
     session: &ProjectSession,
     records: &[JointEditRecord],
+    index: &JointHullIndex<'_>,
 ) -> AppResult<BTreeMap<String, BTreeSet<String>>> {
     let current = records
         .iter()
         .filter_map(|record| match (&record.target, &record.value) {
-            (JointRecordTarget::Spec { target }, JointValue::Present(data)) => {
-                Some(((target.kind, target.id.as_str()), data))
-            }
+            (JointRecordTarget::Spec { target }, JointValue::Present(data)) => Some((
+                (target.kind, target.id.as_str()),
+                index.value(&record.key).unwrap_or(data),
+            )),
             _ => None,
         })
         .collect::<BTreeMap<_, _>>();

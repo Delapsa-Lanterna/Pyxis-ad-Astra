@@ -1,5 +1,4 @@
 use super::*;
-use crate::domain::joint_hull::hull_field_value;
 use crate::models::JointEditRecord;
 use crate::services::project::PerformanceTrace;
 use crate::services::project_sync::release_project_session;
@@ -30,18 +29,10 @@ fn skin_root_composes_every_layer_and_keeps_source_inputs() {
     let snapshot = query_joint_edit(&root).unwrap();
     let hull = snapshot.hull.as_ref().unwrap();
     assert_eq!(hull.skin_keys.len(), 2);
-    assert_eq!(
-        hull_field_value(&snapshot.records, &hull.fields["fleet pts"]),
-        Some(json!(5.0))
-    );
-    assert_eq!(
-        hull_field_value(&snapshot.records, &hull.fields["base value"]),
-        Some(json!(625.0))
-    );
-    assert_eq!(
-        hull_field_value(&snapshot.records, &hull.fields["max speed"]),
-        Some(json!(140))
-    );
+    let index = JointHullIndex::new(&snapshot.records).unwrap();
+    assert_eq!(index.field(&hull.fields["fleet pts"]), Some(json!(5.0)));
+    assert_eq!(index.field(&hull.fields["base value"]), Some(json!(625.0)));
+    assert_eq!(index.field(&hull.fields["max speed"]), Some(json!(140)));
     assert_eq!(hull.fields["max speed"].len(), 3);
     assert_eq!(hull.spec["hullId"], "child");
     assert_eq!(hull.sprite.as_ref().unwrap().rel_path, "graphics/child.png");
@@ -79,10 +70,9 @@ fn skin_root_saves_independent_layers_and_follows_skin_rename() {
     let saved = submit(&request).unwrap().content.unwrap().value;
     assert_eq!(saved.root.kind, JointEditKind::Skin);
     assert_eq!(
-        hull_field_value(
-            &saved.records,
-            &saved.hull.as_ref().unwrap().fields["max speed"]
-        ),
+        JointHullIndex::new(&saved.records)
+            .unwrap()
+            .field(&saved.hull.as_ref().unwrap().fields["max speed"]),
         Some(json!(190))
     );
     let mut request = payload(saved);
@@ -108,10 +98,9 @@ fn skin_root_saves_independent_layers_and_follows_skin_rename() {
     let saved = submit(&request).unwrap().content.unwrap().value;
     assert_eq!(saved.root.id, "renamed");
     assert_eq!(
-        hull_field_value(
-            &saved.records,
-            &saved.hull.as_ref().unwrap().fields["max speed"]
-        ),
+        JointHullIndex::new(&saved.records)
+            .unwrap()
+            .field(&saved.hull.as_ref().unwrap().fields["max speed"]),
         Some(json!(140))
     );
     assert!(dir.join("data/hulls/skins/renamed.skin").exists());
