@@ -17,9 +17,10 @@ vi.mock('@/app/composables/use-resource-media-registry', () => ({
   useResourceMediaRegistry: () => ({ replaceCollection: media.replace, dataUrl: () => '' }),
 }));
 afterEach(() => vi.clearAllMocks());
-function harness(systemSlot = false) {
+function harness(systemSlot = false, groups?: RowData[]) {
   const snapshot = variantJointFixture(),
     values = shallowRef<Record<string, JointValue>>({ variant: snapshot.records.find((record) => record.key === 'variant')!.value });
+  if (groups) values.value.variant = { state: 'present', value: { ...jointObject(values.value.variant), weaponGroups: groups } };
   const editSystemSlots = ref(false);
   if (systemSlot) snapshot.hull!.slots[1] = { id: 'WS2', type: 'SYSTEM', mount: 'TURRET', size: 'SMALL', locations: [0, 0] };
   const snapshotRef = shallowRef(snapshot);
@@ -176,6 +177,31 @@ describe('variant weapon group confirmation', () => {
     await flushPromises();
     expect(own.applyVariantAction).not.toHaveBeenCalled();
     own.wrapper.unmount();
+  });
+  it('checks and highlights only the last assignment and counts its flux once', async () => {
+    const groups: RowData[] = [
+      { mode: 'LINKED', weapons: { WS2: 'earlier' }, custom: 'keep' },
+      { mode: 'ALTERNATING', weapons: { WS2: 'chaingun' } },
+    ];
+    const own = harness(false, groups);
+    onTestFinished(() => own.wrapper.unmount());
+    await flushPromises();
+    const rows = own.wrapper.findAll('.variant-group-summary-row');
+    const checked = own.wrapper.findAll('[role=radio][aria-checked=true]');
+    expect(checked).toHaveLength(1);
+    expect(checked[0]!.attributes('aria-label')).toContain('第2组');
+    expect(rows[0]!.classes()).toContain('empty');
+    expect(rows[1]!.text()).toContain('交替');
+    expect(rows[1]!.text()).toContain('400');
+    await rows[0]!.trigger('mouseenter');
+    expect(own.wrapper.findAll('.variant-group-weapon-row.highlighted')).toHaveLength(0);
+    await rows[0]!.trigger('click');
+    expect(own.inputs.dirty.value).toBe(false);
+    await rows[1]!.trigger('mouseenter');
+    expect(own.wrapper.findAll('.variant-group-weapon-row.highlighted')).toHaveLength(1);
+    await own.inputs.commit();
+    expect(own.applyVariantAction).not.toHaveBeenCalled();
+    expect(jointObject(own.values.value.variant).weaponGroups).toEqual(groups);
   });
   it('moves a Shift batch into group seven and commits all memberships together', async () => {
     const own = harness();

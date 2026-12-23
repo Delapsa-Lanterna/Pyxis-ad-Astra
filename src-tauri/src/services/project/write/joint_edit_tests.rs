@@ -1684,6 +1684,82 @@ fn wing_fixture() -> (TestWorkspace, JointEditRoot) {
 }
 
 #[test]
+fn variant_weapon_groups_project_last_assignment_and_keep_original_references() {
+    let (dir, mut root) = wing_fixture();
+    release_project_session(&root.session_id).unwrap();
+    let path = dir.join("data/variants/var.variant");
+    let groups = json!([
+        {"mode":"LINKED","weapons":{"one":"weapon","two":"weapon"},"custom":"first"},
+        {"mode":"ALTERNATING","weapons":{"two":"second","absent":"weapon"},"custom":"last"}
+    ]);
+    write_utf8_no_bom(
+        &path,
+        &json!({"variantId":"var","hullId":"a","weaponGroups":groups,"fluxVents":2}).to_string(),
+    )
+    .unwrap();
+    let second = dir.join("data/weapons/second.wpn");
+    write_utf8_no_bom(&second, r#"{"id":"second","specClass":"beam","size":"SMALL","turretOffsets":[0,0],"hardpointOffsets":[0,0]}"#).unwrap();
+    write_utf8_no_bom(
+        &dir.join("data/weapons/weapon_data.csv"),
+        "id,name,OPs\nweapon,First,5\nsecond,Second,10\n",
+    )
+    .unwrap();
+    let mut trace = PerformanceTrace::new("variant.weapons");
+    root.session_id = project::open_project_session_traced(&dir, None, &mut trace)
+        .unwrap()
+        .session_id;
+    let expected = BTreeMap::from([
+        ("one".into(), "weapon".into()),
+        ("two".into(), "second".into()),
+    ]);
+    let parses = work_counts::count("parse", &second);
+    let wing = query_joint_edit(&root).unwrap();
+    assert_eq!(wing.hull.unwrap().weapons, expected);
+    root.kind = JointEditKind::Variant;
+    root.id = "var".into();
+    let snapshot = query_joint_edit(&root).unwrap();
+    assert_eq!(work_counts::count("parse", &second), parses);
+    let key = snapshot.bindings["variant"].clone();
+    assert_eq!(snapshot.variants[&key].weapons, expected);
+    let mut write = payload(snapshot);
+    write.values.retain(|k, _| k == &key);
+    let JointValue::Present(data) = write.values.get_mut(&key).unwrap() else {
+        panic!("variant is present")
+    };
+    assert_eq!(data["weaponGroups"], groups);
+    data["fluxVents"] = json!(4);
+    let result = submit(&write).unwrap();
+    assert_eq!(result.changes.len(), 1);
+    assert_eq!(
+        result.content.unwrap().value.variants[&key].weapons,
+        expected
+    );
+    assert_eq!(
+        file_formats::read_json_value(&path).unwrap()["weaponGroups"],
+        groups
+    );
+    assert_eq!(
+        query_joint_edit(&root).unwrap().variants[&key].weapons,
+        expected
+    );
+    let JointValue::Present(data) = write.values.get_mut(&key).unwrap() else {
+        panic!("variant is present")
+    };
+    data["weaponGroups"][1]["weapons"] = json!({"one":"second","two":"weapon"});
+    let preview =
+        joint_edit::query_joint_edit_values(&root, Some(&write.values), &[], &BTreeSet::new())
+            .unwrap();
+    assert_eq!(
+        preview.variants[&key].weapons,
+        BTreeMap::from([
+            ("one".into(), "weapon".into()),
+            ("two".into(), "weapon".into())
+        ])
+    );
+    cleanup(dir, &root);
+}
+
+#[test]
 fn wing_sources_and_fitted_weapons() {
     let (dir, root) = wing_fixture();
     let snapshot = query_joint_edit(&root).unwrap();

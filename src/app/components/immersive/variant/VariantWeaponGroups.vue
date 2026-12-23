@@ -100,10 +100,10 @@
                 </svg>
               </span>
               <ImmersiveSquareToggle
-                v-for="(group, index) in groups"
+                v-for="(_, index) in groups"
                 :key="index"
                 role="radio"
-                :checked="Object.hasOwn(groupWeapons(group), String(weapon.slot.id))"
+                :checked="groupOf(weapon) === index"
                 :label="weapon.name + '第' + (index + 1) + '组'"
                 :title="assignmentHint"
                 :on-image="images.toggle20_on || ''"
@@ -128,22 +128,14 @@
           </div>
           <div class="variant-group-summary-list">
             <button
-              v-for="(group, index) in groups"
+              v-for="({ group, members, flux }, index) in summaries"
               :key="index"
               class="variant-group-summary-row ui-button ui-layout-grid ui-layout-center ui-control-pointer ui-layout-stretch ui-control-reset"
               :data-group-index="index"
-              :class="{ empty: !members(group).length }"
-              :style="{ backgroundColor: members(group).length ? groupColor(members(group)) + '40' : '#000000' }"
+              :class="{ empty: !members.length }"
+              :style="{ backgroundColor: members.length ? groupColor(members) + '40' : '#000000' }"
               :aria-label="'第' + (index + 1) + '组开火模式'"
-              :title="
-                modeHint +
-                (Number.isFinite(groupFlux(group))
-                  ? ''
-                  : '\n幅能来源未确定：' +
-                    members(group)
-                      .map((weapon) => weapon.id)
-                      .join('、'))
-              "
+              :title="modeHint + (Number.isFinite(flux) ? '' : '\n幅能来源未确定：' + members.map((weapon) => weapon.id).join('、'))"
               @mouseenter="hoveredGroup = index"
               @mouseleave="hoveredGroup = null"
               @focus="hoveredGroup = index"
@@ -151,16 +143,8 @@
               @click="toggleMode(index)"
             >
               <ImmersiveText :text="'武器组 ' + (index + 1)" ink-aligned outlined />
-              <ImmersiveText
-                :text="members(group).length ? (group.mode === 'ALTERNATING' ? '交替' : '齐射') : '---'"
-                ink-aligned
-                outlined
-              />
-              <ImmersiveText
-                :text="members(group).length && Number.isFinite(groupFlux(group)) ? integerFlux(groupFlux(group)) : '---'"
-                ink-aligned
-                outlined
-              />
+              <ImmersiveText :text="members.length ? (group.mode === 'ALTERNATING' ? '交替' : '齐射') : '---'" ink-aligned outlined />
+              <ImmersiveText :text="members.length && Number.isFinite(flux) ? integerFlux(flux) : '---'" ink-aligned outlined />
             </button>
           </div>
           <div class="variant-group-budget">
@@ -197,6 +181,7 @@ import { dialogBody, dialogGroup, dialogSelect, dialogDisclosure } from '@/share
 import { computed, ref, onMounted, onScopeDispose, watch } from 'vue';
 import type { RowData, JsonValue } from '@/shared/types';
 import type { VariantPanelEntry, VariantWeapon } from '@/domain/immersive/variant/variant-panel';
+import { variantWeaponAssignments } from '@/domain/immersive/variant/variant-actions';
 import { formatVariantNumber } from '@/domain/immersive/variant/variant-panel';
 import { immersiveArcPath } from '@/domain/immersive/hull-scene';
 import { deepClone } from '@/shared/lib/starsector';
@@ -259,8 +244,19 @@ const mountLabel = (weapon: VariantWeapon) =>
       : weapon.slot.mount === 'HIDDEN'
         ? '隐藏'
         : '炮塔';
-const members = (group: RowData) => equipped.value.filter((weapon) => Object.hasOwn(groupWeapons(group), String(weapon.slot.id)));
-const groupFlux = (group: RowData) => members(group).reduce((sum, weapon) => sum + weapon.flux, 0);
+const assignments = computed(() => variantWeaponAssignments(groups.value));
+const groupOf = (weapon: VariantWeapon) => assignments.value.get(String(weapon.slot.id))?.group;
+const summaries = computed(() => {
+  const rows = groups.value.map((group) => ({ group, members: [] as VariantWeapon[], flux: 0 }));
+  for (const weapon of equipped.value) {
+    const index = groupOf(weapon);
+    if (index === undefined) continue;
+    const row = rows[index]!;
+    row.members.push(weapon);
+    row.flux += weapon.flux;
+  }
+  return rows;
+});
 const integerFlux = (value: number) => formatVariantNumber(Math.trunc(value));
 const budget = computed(() => [
   { label: '幅能耗散/秒', value: props.variant.dissipation },
@@ -317,7 +313,7 @@ function setGroup(index: number, key: string, value: JsonValue) {
   groups.value[index] = { ...groups.value[index]!, [key]: value };
 }
 function toggleMode(index: number) {
-  if (members(groups.value[index]!).length) setGroup(index, 'mode', groups.value[index]!.mode === 'LINKED' ? 'ALTERNATING' : 'LINKED');
+  if (summaries.value[index]!.members.length) setGroup(index, 'mode', groups.value[index]!.mode === 'LINKED' ? 'ALTERNATING' : 'LINKED');
 }
 function move(weapon: VariantWeapon, destination: number, batch: boolean) {
   groups.value = assignGroupWeapons(groups.value, batch ? matchingGroupWeapons(equipped.value, weapon) : [weapon], destination);
@@ -327,7 +323,7 @@ function hoverWeapon(weapon: VariantWeapon, event: MouseEvent) {
   shiftHeld.value = event.shiftKey;
 }
 function highlighted(weapon: VariantWeapon) {
-  if (hoveredGroup.value !== null) return Object.hasOwn(groupWeapons(groups.value[hoveredGroup.value]!), String(weapon.slot.id));
+  if (hoveredGroup.value !== null) return groupOf(weapon) === hoveredGroup.value;
   return (
     hoveredWeapon.value !== null &&
     (weapon.slot.id === hoveredWeapon.value.slot.id ||

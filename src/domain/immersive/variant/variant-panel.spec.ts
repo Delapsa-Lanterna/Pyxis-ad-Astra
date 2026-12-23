@@ -38,6 +38,90 @@ describe('variant base configuration projection', () => {
       { severity: 'error', path: 'weaponGroups[1].weapons["WS1"]' },
     ]);
   });
+  it('counts each final assignment even after a mount is removed and keeps the physical group paths', () => {
+    const snapshot = variantJointFixture();
+    const variant = snapshot.records.find((record) => record.key === 'variant')!;
+    const data: RowData = {
+      ...jointObject(variant.value),
+      weaponGroups: [{ weapons: { WS2: 'earlier' }, extra: 'keep' }, { weapons: { WS2: 'chaingun', ABSENT: 'aux' } }],
+      wings: [],
+      fluxCapacitors: 0,
+      hullMods: [],
+    };
+    variant.value = { state: 'present', value: data };
+    const cost = fixtureCsvRecord('extra', 'weapons', { id: 'aux' }, { id: 'aux', OPs: '21' });
+    snapshot.records.push(fixtureSpecRecord('extra-spec', 'weapon', { id: 'aux' }), cost);
+    const original = structuredClone(data);
+    const panel = projectVariantPanel(snapshot, {}).variants[0]!;
+    expect(panel.opUsed).toBe(31);
+    expect(panel.weapons.map((weapon) => weapon.slot.id)).toEqual(['WS1', 'WS2']);
+    expect(panel.diagnostics).toMatchObject([
+      {
+        severity: 'warning',
+        code: 'variant.weapon_slot_duplicate',
+        path: 'weaponGroups[0].weapons["WS2"]',
+        message: expect.stringContaining('第 2 组'),
+      },
+      {
+        severity: 'warning',
+        code: 'variant.weapon_slot_missing',
+        path: 'weaponGroups[1].weapons["ABSENT"]',
+        message: expect.stringContaining('21 点'),
+      },
+    ]);
+    cost.value = { state: 'present', value: { id: 'aux', OPs: '21.5' } };
+    const invalid = projectVariantPanel(snapshot, {}).variants[0]!;
+    expect(invalid.opUsed).toBe(31);
+    expect(invalid.diagnostics.at(-1)).toMatchObject({
+      code: 'variant.weapon_op_invalid',
+      path: 'weaponGroups[1].weapons["ABSENT"]',
+      message: expect.stringContaining('"21.5"'),
+    });
+    cost.value = { state: 'missing' };
+    const missing = projectVariantPanel(snapshot, {}).variants[0]!;
+    expect(missing.opUsed).toBeNaN();
+    expect(missing.diagnostics.find((issue) => issue.code === 'variant.weapon_slot_missing')?.message).toContain('来源缺失');
+    expect(data).toEqual(original);
+  });
+  it('distinguishes an explicitly empty weapon ID from an unassigned mount', () => {
+    const snapshot = variantJointFixture();
+    const variant = snapshot.records.find((r) => r.key === 'variant')!;
+    const groups = [{ weapons: { WS2: '' } }];
+    snapshot.hull!.weapons.WS2 = '';
+    const panel = projectVariantPanel(snapshot, {
+      variant: { state: 'present', value: { ...jointObject(variant.value), weaponGroups: groups } },
+    }).variants[0]!;
+    expect(panel.opUsed).toBeNaN();
+    expect(panel.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: 'variant.weapon_id_empty',
+        severity: 'warning',
+        path: 'weaponGroups[0].weapons["WS2"]',
+      }),
+    );
+    expect(groups[0]!.weapons.WS2).toBe('');
+  });
+  it.each([
+    ['A', 16777216],
+    ['C', 16777218],
+  ] as const)('accumulates weapon prices in game order when %s has the largest cost', (slot, total) => {
+    const snapshot = variantJointFixture(),
+      hull = snapshot.hull!;
+    const ids = ['C', 'B', 'A'];
+    hull.builtInWeapons = {};
+    hull.slots = ids.map((id) => ({ id, type: 'BALLISTIC', size: 'MEDIUM', mount: 'TURRET', locations: [0, 0] }));
+    hull.weapons = Object.fromEntries(ids.map((id) => [id, id === slot ? 'large' : 'chaingun']));
+    snapshot.records.push(
+      fixtureSpecRecord('large-spec', 'weapon', { id: 'large', type: 'BALLISTIC', size: 'MEDIUM' }),
+      fixtureCsvRecord('large-cost', 'weapons', { id: 'large' }, { id: 'large', OPs: '16777216' }),
+    );
+    const panel = projectVariantPanel(snapshot, {
+      variant: { state: 'present', value: { variantId: 'fixture', hullId: 'aurora', weaponGroups: [{ weapons: hull.weapons }] } },
+      'weapon-csv': { state: 'present', value: { OPs: '1' } },
+    }).variants[0]!;
+    expect(panel.opUsed).toBe(total);
+    expect(panel.weapons.map((weapon) => weapon.slot.id)).toEqual(ids);
+  });
   it.each([
     ['FIGHTER', 5],
     ['FRIGATE', 10],

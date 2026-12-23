@@ -319,16 +319,21 @@ impl<'a> JointHullIndex<'a> {
             .value(variant_key)
             .and_then(|data| data.get("weaponGroups"))
             .and_then(Value::as_array)
+            && !groups.is_empty()
         {
+            // HullVariantSpec applies the last assignment to each non-built-in mount.
+            let editable = slots
+                .iter()
+                .filter_map(|slot| slot.get("id").and_then(Value::as_str))
+                .filter(|slot| !built_in_weapons.contains_key(*slot))
+                .collect::<BTreeSet<_>>();
             for group in groups {
                 if let Some(items) = group.get("weapons").and_then(Value::as_object) {
                     for (slot, weapon) in items {
-                        if slots
-                            .iter()
-                            .any(|item| item.get("id").and_then(Value::as_str) == Some(slot))
+                        if editable.contains(slot.as_str())
                             && let Some(id) = weapon.as_str()
                         {
-                            weapons.entry(slot.clone()).or_insert_with(|| id.into());
+                            weapons.insert(slot.clone(), id.into());
                         }
                     }
                 }

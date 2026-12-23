@@ -17,8 +17,12 @@ export function variantModuleEntries(value: JsonValue | undefined): Array<[strin
 /** Order displayed by the game. File operations keep the original entry order. */
 export function variantModuleSlots(value: JsonValue | undefined): Array<[string, string]> {
   const entries = variantModuleEntries(value);
-  if (!isRowData(value)) return entries;
-  // JSONObject.getNames visits Java HashMap buckets. String.hashCode consumes UTF-16 units.
+  return isRowData(value) ? sortVariantSlots(entries) : entries;
+}
+
+/** Sorts a fresh list of slot entries in place, in the game's HashMap iteration order. */
+export function sortVariantSlots<T>(entries: Array<[string, T]>): Array<[string, T]> {
+  // Java hashes UTF-16 units. A stable sort retains insertion order inside a bucket.
   let capacity = 16;
   while (entries.length > capacity * 0.75) capacity *= 2;
   function bucket(slot: string) {

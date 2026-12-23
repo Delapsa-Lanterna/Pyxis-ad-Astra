@@ -14,6 +14,7 @@ import type {
 import { jointObject } from '@/domain/joint-edit';
 import { hullDataIndex, hullFieldValue } from '../hull-fields';
 import { isRowData } from '@/shared/lib/row-data';
+import { sortVariantSlots } from '@/shared/lib/starsector/variant-modules';
 import { schemaStringValue } from '@/domain/schema/schema-values';
 import { gameInt32, readGameInt32, floatValue } from '@/domain/schema/game-number';
 import { weaponStatistics } from '../weapon/weapon-statistics';
@@ -24,6 +25,7 @@ import {
   hullmodCostIssue,
   variantHullmodCost,
   variantWeaponGroups,
+  variantWeaponAssignments,
   weaponSlotCompatibility,
   type HullmodCategory,
 } from './variant-actions';
@@ -344,20 +346,25 @@ export function projectVariantPanel(
             .join('\n'),
         ),
       );
-      let equipment = 0;
-      for (const weapon of weapons) if (weapon.id && !weapon.builtin) equipment = addEquipmentOp(equipment, weapon.cost);
-      for (const wing of wings) if (wing.id && !wing.builtin) equipment = addEquipmentOp(equipment, wing.cost);
-      const sum = equipment + mods.reduce((sum, mod) => sum + mod.cost, 0) + vents + capacitors;
-      const opUsed = signedOp(sum);
-      const opTotal = readGameInt32(schemaStringValue(fieldValue('ordnance points'))) ?? number('ordnance points'),
-        fluxLimit = ({ FIGHTER: 5, FRIGATE: 10, DESTROYER: 20, CRUISER: 30, CAPITAL_SHIP: 50 } as Record<string, number>)[hullSize] ?? 100;
-      const systemSlots = new Set(weapons.filter(({ slot }) => slot.type === 'SYSTEM').map(({ slot }) => schemaStringValue(slot.id)));
       const groups = Array.isArray(variant.weaponGroups) ? variant.weaponGroups : [];
+      const assignments = variantWeaponAssignments(groups);
+      const mounts = new Map(weapons.map((weapon) => [schemaStringValue(weapon.slot.id), weapon]));
+      // Float addition follows the game's weapon map, including keys with free built-ins.
+      const costs = new Map<string, number | undefined>();
+      for (const slot of Object.keys(hull.builtInWeapons)) costs.set(slot, 0);
+      for (const slot of assignments.keys()) costs.set(slot, 0);
+      for (const [slot, weapon] of mounts) if (weapon.id) costs.set(slot, weapon.cost);
       for (const [index, group] of groups.entries()) {
         if (!isRowData(group) || !isRowData(group.weapons)) continue;
         for (const [slot, weapon] of Object.entries(group.weapons)) {
-          if (typeof weapon !== 'string' || !weapon) continue;
+          if (typeof weapon !== 'string') continue;
           const path = `weaponGroups[${index}].weapons[${JSON.stringify(slot)}]`;
+          if (!weapon) {
+            diagnostics.push(problem('weapon_id_empty', path, `槽位 ${slot} 的武器 ID 为空，原版无法载入装配。`));
+            costs.set(slot, undefined);
+            continue;
+          }
+          const current = assignments.get(slot)!;
           if (Object.hasOwn(hull.builtInWeapons, slot)) {
             const builtin = hull.builtInWeapons[slot]!;
             if (weapon !== builtin)
@@ -367,11 +374,30 @@ export function projectVariantPanel(
                 path,
                 message: `槽位 ${slot} 已内置武器 ${builtin}，装配不能安装 ${weapon}。`,
               });
-          } else if (systemSlots.has(slot)) {
+          } else if (current.group !== index) {
+            diagnostics.push(
+              problem('weapon_slot_duplicate', path, `槽位 ${slot} 在多组中指定，最后一次指定在第 ${current.group + 1} 组。`),
+            );
+          } else if (!mounts.has(slot)) {
+            const row = csv('weapons', weapon);
+            const cost = row?.value.state === 'present' ? equipmentOpCost('weapons', content(row)) : undefined;
+            costs.set(slot, cost);
+            const reason = cost === undefined ? '来源缺失' : `原版仍计入 ${cost} 点`;
+            diagnostics.push(problem('weapon_slot_missing', path, `船体缺少槽位 ${slot}，武器 ${weapon}：${reason}。`));
+            const issue = cost === undefined ? '' : equipmentOpIssue('weapons', content(row), cost);
+            if (issue) diagnostics.push(problem('weapon_op_invalid', path, `${slot}：${issue} · ${weapon}`));
+          } else if (mounts.get(slot)?.slot.type === 'SYSTEM') {
             diagnostics.push(problem('system_slot_equipped', path, `装配在 SYSTEM 槽位 ${slot} 安装了武器 ${weapon}。`));
           }
         }
       }
+      let equipment = 0;
+      for (const [, cost] of sortVariantSlots([...costs])) equipment = addEquipmentOp(equipment, cost);
+      for (const wing of wings) if (wing.id && !wing.builtin) equipment = addEquipmentOp(equipment, wing.cost);
+      const sum = equipment + mods.reduce((sum, mod) => sum + mod.cost, 0) + vents + capacitors;
+      const opUsed = signedOp(sum);
+      const opTotal = readGameInt32(schemaStringValue(fieldValue('ordnance points'))) ?? number('ordnance points'),
+        fluxLimit = ({ FIGHTER: 5, FRIGATE: 10, DESTROYER: 20, CRUISER: 30, CAPITAL_SHIP: 50 } as Record<string, number>)[hullSize] ?? 100;
       for (const recordKey of new Set([
         hull.hullKey,
         ...Object.values(hull.fields).flatMap((inputs) => inputs.map((field) => field.recordKey)),

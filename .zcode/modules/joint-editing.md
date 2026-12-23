@@ -149,7 +149,7 @@
 - Core 来源必须携带来源版本与当前 Mod 创建凭据；覆盖修改经显式确认并写入授权 Mod 目标。
 - `JointEditQuery` 分别承载正式根、可选 CSV `rowKey`、草稿值、`newSources` 与可选 catalog；`rowKey` 由后端解析已保存 ID，草稿关联投影消费独立捕获值。
 - `JointEditRoot` 完整表达 `sessionId`、`modRoot`、kind 和 id；五类根为 ship、skin、weapon、wing 与 variant。
-- `JointHull` 表达装配、基础船体、Skin 链、实际字段绑定、逐船体 CSV／描述／系统展示绑定、完整有效槽位、有效 hints、内置装备、模块定位与授权贴图；有效值按继承顺序投影，字段提交消费所属 `recordKey` 与 path，展示绑定指向同一来源图中的实际记录键。
+- `JointHull` 表达装配、基础船体、Skin 链、实际字段绑定、逐船体 CSV／描述／系统展示绑定、完整有效槽位、有效 hints、内置装备、模块定位与授权贴图；有效值按继承顺序投影。实际槽位的武器以最后一组指定的 ID 为准，船体与皮肤内置武器优先。装配记录保留全部原始分组与引用。字段提交消费所属 `recordKey` 与 path，展示绑定指向同一来源图中的实际记录键。
 - `JointRecordTarget` 分别表达规格、CSV 与文本；CSV 具有 table、`rowKey`、业务 identity 和授权 write。
 - `JointValue` 区分 missing 与 present；`null`、删除、数组和文本原文保持各自语义。
 - Mod 写入版本必须保持所属根范围；Core 来源消费独立 `sourceVersion` 核对，授权 Mod 覆盖目标保留不存在凭据。

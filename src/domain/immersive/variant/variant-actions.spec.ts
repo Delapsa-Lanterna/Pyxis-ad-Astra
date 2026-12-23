@@ -11,6 +11,7 @@ import {
   stripVariant,
   variantBranchKeys,
   variantWeaponGroups,
+  variantWeaponAssignments,
   isSystemWeapon,
 } from './variant-actions';
 import { setVariantModule } from '@/shared/lib/starsector/variant-modules';
@@ -147,6 +148,28 @@ describe('variant equipment actions', () => {
     expect(equipVariantWeapon(data, 'A', '').weaponGroups).toEqual([{ ...data.weaponGroups[0], weapons: { B: 'other' } }]);
     expect(data.weaponGroups[0]!.weapons.A).toBe('old');
     expect(equipVariantWeapon({}, 'X', 'gun').weaponGroups).toEqual([{ mode: 'LINKED', autofire: false, weapons: { X: 'gun' } }]);
+  });
+  it('uses the final group for replacements and keeps the other assignments and group fields', () => {
+    const data: { weaponGroups: RowData[] } = {
+      weaponGroups: [
+        { mode: 'LINKED', weapons: { A: 'first', B: 'kept' }, custom: 1 },
+        { mode: 'ALTERNATING', weapons: { A: 'last' }, custom: 2 },
+      ],
+    };
+    const original = structuredClone(data);
+    expect([...variantWeaponAssignments(data.weaponGroups)]).toEqual([
+      ['A', { group: 1, id: 'last' }],
+      ['B', { group: 0, id: 'kept' }],
+    ]);
+    expect(equipVariantWeapon(data, 'A', 'changed').weaponGroups).toEqual([
+      { ...data.weaponGroups[0], weapons: { B: 'kept' } },
+      { ...data.weaponGroups[1], weapons: { A: 'changed' } },
+    ]);
+    expect(equipVariantWeapon(data, 'A', '').weaponGroups).toEqual([
+      { ...data.weaponGroups[0], weapons: { B: 'kept' } },
+      { ...data.weaponGroups[1], weapons: {} },
+    ]);
+    expect(data).toEqual(original);
   });
   it('moves exactly one slot between existing groups', () => {
     expect(

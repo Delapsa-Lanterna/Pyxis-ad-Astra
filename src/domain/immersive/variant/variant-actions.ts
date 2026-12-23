@@ -105,9 +105,18 @@ export function stripVariant(data: Readonly<RowData>, hull: JointHull, editSyste
 export function variantWeaponGroups(data: Readonly<RowData>): RowData[] {
   return Array.isArray(data.weaponGroups) ? data.weaponGroups.filter(isRowData) : [];
 }
+// A repeated slot keeps its first position in the game's weapon map and takes its last assignment.
+export function variantWeaponAssignments(groups: readonly JsonValue[]) {
+  const assignments = new Map<string, { group: number; id: string }>();
+  for (const [index, group] of groups.entries()) {
+    if (!isRowData(group) || !isRowData(group.weapons)) continue;
+    for (const [slot, id] of Object.entries(group.weapons)) if (typeof id === 'string') assignments.set(slot, { group: index, id });
+  }
+  return assignments;
+}
 export function equipVariantWeapon(data: Readonly<RowData>, slotId: string, weaponId: string): RowData {
   const groups = deepClone(variantWeaponGroups(data));
-  const index = groups.findIndex((group) => isRowData(group.weapons) && Object.hasOwn(group.weapons, slotId));
+  const index = groups.findLastIndex((group) => isRowData(group.weapons) && Object.hasOwn(group.weapons, slotId));
   for (const group of groups) if (isRowData(group.weapons)) delete group.weapons[slotId];
   if (weaponId) {
     if (!groups.length) groups.push({ mode: 'LINKED', autofire: false, weapons: {} });
