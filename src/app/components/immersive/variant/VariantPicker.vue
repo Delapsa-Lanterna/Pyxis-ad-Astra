@@ -1,6 +1,7 @@
 <template>
   <div
     ref="surface"
+    v-show="!suspended"
     class="variant-picker ui-layout-row ui-layout-stack ui-content-surface"
     :style="position"
     tabindex="-1"
@@ -160,6 +161,7 @@ import { useThumbnailPreload } from '@/app/composables/use-thumbnail-preload';
 import { variantCandidateThumbnail } from '@/app/composables/immersive-editor/variant/variant-candidate-thumbnail';
 const props = defineProps<{
   root: JointEditRoot;
+  suspended?: boolean;
   kind: 'weapons' | 'wings' | 'variants';
   moduleContext?: {
     entry?: ReadonlyVariantEntry;
@@ -378,6 +380,16 @@ watch(
   { flush: 'post' },
 );
 watch(comparing, locate, { flush: 'post' });
+watch(
+  () => props.suspended,
+  (suspended) => {
+    if (!suspended) {
+      locate();
+      surface.value!.focus({ preventScroll: true });
+    }
+  },
+  { flush: 'post' },
+);
 const inputs = useFieldInputs()!,
   feedback = useAppFeedback(),
   prefix = 'variant-picker/manual';
@@ -399,7 +411,11 @@ onScopeDispose(
       const id = manualId.value;
       manualId.value = '';
       const accepted = await props.commitManual(id);
-      if (!accepted) manualId.value = id;
+      if (!accepted) {
+        manualId.value = id;
+        await nextTick();
+        surface.value?.querySelector<HTMLInputElement>('footer input')?.focus();
+      }
       return accepted;
     }
     return undefined;

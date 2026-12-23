@@ -123,6 +123,7 @@
       ><VariantPicker
         v-if="picker && picker.kind !== 'hullmods'"
         ref="candidatePicker"
+        :suspended="blocked"
         :root="vm.joint.currentTarget.value!"
         :kind="picker.kind"
         :weapon-slot="picker.kind === 'weapons' ? current.weapons[picker.index]!.slot : undefined"
@@ -638,7 +639,9 @@ watch(
   (value) => {
     if (value) {
       endRightDrag();
-      picker.value = null;
+      // The selector owns the pending reference input until its save review is settled.
+      if (!(picker.value?.kind === 'variants' && props.vm.variantActionPending.value && props.vm.referenceChanging.value))
+        picker.value = null;
       inspectedWeapon.value = '';
       groupsOpen.value = false;
     }

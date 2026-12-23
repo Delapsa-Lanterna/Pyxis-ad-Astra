@@ -60,7 +60,7 @@ function harness(
   systemHints = false,
   costs: (number | string | null)[] = [],
   currentId = 'compatible',
-  inPanel = false,
+  inPanel: boolean | 'teleport' = false,
   emptyDeck = false,
   secondWing = false,
   withModule = false,
@@ -205,7 +205,7 @@ function harness(
       global: {
         components: { NInput, NSelect, NButton, NModal, NCheckbox, NPopover },
         stubs: {
-          teleport: true,
+          teleport: inPanel !== 'teleport',
           ImmersiveText: { props: ['text'], template: '<span>{{text}}</span>' },
           ImmersivePanelRow: true,
           VariantWingIcon: true,
@@ -522,6 +522,53 @@ describe('variant candidate picker', () => {
     await flushPromises();
     expect(own.wrapper.find('.variant-picker').exists()).toBe(false);
     own.wrapper.unmount();
+  });
+  it.each([true, false])('retains the selector and manual input until its own module save settles: %s', async (accepted) => {
+    // A stub Teleport is recreated on parent rerenders. The real one must retain the registered input.
+    const own = harness('variants', 2, false, [], '', 'teleport');
+    let complete!: (accepted: boolean) => void;
+    const pending = new Promise<boolean>((resolve) => (complete = resolve));
+    try {
+      vi.mocked(own.vm.installVariantModule).mockImplementationOnce(async () => {
+        own.vm.variantActionPending.value = true;
+        own.vm.referenceChanging.value = true;
+        own.blocked.value = true;
+        const result = await pending;
+        own.vm.referenceChanging.value = false;
+        own.blocked.value = false;
+        own.vm.variantActionPending.value = false;
+        return result;
+      });
+      await own.wrapper.get('.test-module').trigger('click');
+      await flushPromises();
+      const owner = own.wrapper.getComponent(VariantPicker);
+      const picker = owner.get('.variant-picker').element;
+      await owner.get('.variant-picker-heading input').setValue('Hull');
+      const input = owner.get<HTMLInputElement>('footer input');
+      await input.setValue('pending_module');
+      await input.trigger('keydown', { key: 'Enter' });
+      await flushPromises();
+      expect(own.vm.installVariantModule).toHaveBeenCalledExactlyOnceWith('variant', 'WS2', 'pending_module', true);
+      expect(owner.get('.variant-picker').isVisible()).toBe(false);
+      expect(input.element.isConnected).toBe(true);
+      complete(accepted);
+      await flushPromises();
+      expect(own.inputs.dirty.value).toBe(!accepted);
+      if (accepted) {
+        expect(own.wrapper.findComponent(VariantPicker).exists()).toBe(false);
+        expect(picker.isConnected).toBe(false);
+      } else {
+        expect(owner.get('.variant-picker').element).toBe(picker);
+        expect(owner.get('.variant-picker').isVisible()).toBe(true);
+        expect(owner.get<HTMLInputElement>('.variant-picker-heading input').element.value).toBe('Hull');
+        expect(input.element.value).toBe('pending_module');
+        expect(document.activeElement).toBe(input.element);
+      }
+    } finally {
+      complete(false);
+      await flushPromises();
+      own.wrapper.unmount();
+    }
   });
   it('opens the module picker for a scene module event and preserves its parent target', async () => {
     const own = harness('variants', 2, false, [], '', true);
