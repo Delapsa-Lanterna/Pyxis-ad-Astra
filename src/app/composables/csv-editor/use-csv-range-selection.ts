@@ -17,6 +17,7 @@ export function useCsvRangeSelection(options: {
   activate: (rowKey: string | null, column: string | null) => void;
   context: () => string;
   scrolled: () => void;
+  pinnedEdge?: () => number;
 }) {
   const first = shallowRef<RangeCell | null>(null),
     last = shallowRef<RangeCell | null>(null);
@@ -140,7 +141,8 @@ export function useCsvRangeSelection(options: {
       rect = panel.getBoundingClientRect(),
       model = options.model();
     const row = Math.max(0, Math.min(model.rowKeys.length - 1, Math.floor((pointer.y - rect.top + panel.scrollTop - 24) / 24)));
-    const x = pointer.x - rect.left + panel.scrollLeft;
+    const local = pointer.x - rect.left;
+    const x = local < (options.pinnedEdge?.() ?? 16) ? local : local + panel.scrollLeft;
     let left = 16,
       col = 0;
     while (col < model.columns.length - 1 && x >= left + model.columns[col]!.widthPx) left += model.columns[col++]!.widthPx;
@@ -154,7 +156,7 @@ export function useCsvRangeSelection(options: {
     const top = panel.scrollTop,
       left = panel.scrollLeft;
     panel.scrollTop += velocity(pointer.y, rect.top + 24, rect.bottom);
-    panel.scrollLeft += velocity(pointer.x, rect.left + 16, rect.right);
+    panel.scrollLeft += velocity(pointer.x, rect.left + (options.pinnedEdge?.() ?? 16), rect.right);
     if (top !== panel.scrollTop || left !== panel.scrollLeft) options.scrolled();
     locate();
     frame = requestAnimationFrame(animate);

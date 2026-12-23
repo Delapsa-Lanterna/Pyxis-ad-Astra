@@ -17,6 +17,21 @@ export interface CsvRenderColumn {
   column: CsvGridColumn;
   gridColumn: number;
   offsetPx: number;
+  pinned?: boolean;
+}
+
+export function csvColumnPins(columns: CsvGridColumn[], through: string | null, width: number) {
+  const positions = new Map<string, number>();
+  let edge = 16;
+  const last = columns.findIndex((column) => column.key === through);
+  // Retain room for the resizable scrolling columns when the window or a pinned column changes size.
+  for (let index = 0; index <= last && index + 1 < columns.length; index++) {
+    const column = columns[index]!;
+    if (edge + column.widthPx + 80 > width) break;
+    positions.set(column.key, edge);
+    edge += column.widthPx;
+  }
+  return { positions, edge };
 }
 
 export function csvRenderColumns(
@@ -25,21 +40,27 @@ export function csvRenderColumns(
   width: number,
   active: string | undefined,
   previous: CsvRenderColumn[] = [],
+  pinnedEdge = 16,
 ): CsvRenderColumn[] {
   let offsetPx = 16;
   const positions = columns.map((column, index) => {
-    const view = { column, gridColumn: index + 2, offsetPx };
+    const view = { column, gridColumn: index + 2, offsetPx, pinned: offsetPx < pinnedEdge };
     offsetPx += column.widthPx;
     return view;
   });
-  const visible = positions.filter((view) => view.offsetPx + view.column.widthPx > left + 16 && view.offsetPx < left + width);
+  const visible = positions.filter((view) => view.offsetPx + view.column.widthPx > left + pinnedEdge && view.offsetPx < left + width);
   const first = visible[0]?.gridColumn ?? Infinity;
   const last = visible.at(-1)?.gridColumn ?? -Infinity;
   // Retain the active column so horizontal clipping preserves its editor anchor.
-  const next = positions.filter((view) => (view.gridColumn >= first - 1 && view.gridColumn <= last + 1) || view.column.key === active);
+  const next = positions.filter(
+    (view) => (view.gridColumn >= first - 1 && view.gridColumn <= last + 1) || view.column.key === active || view.pinned,
+  );
   // Reuse unchanged projections so pixel scrolling does not rerender every retained row.
   return next.length === previous.length &&
-    next.every((view, index) => view.column === previous[index]!.column && view.offsetPx === previous[index]!.offsetPx)
+    next.every(
+      (view, index) =>
+        view.column === previous[index]!.column && view.offsetPx === previous[index]!.offsetPx && view.pinned === previous[index]!.pinned,
+    )
     ? previous
     : next;
 }

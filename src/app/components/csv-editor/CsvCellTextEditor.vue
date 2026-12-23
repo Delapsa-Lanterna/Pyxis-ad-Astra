@@ -15,7 +15,7 @@
       @keydown.esc="handleEscape"
     ></textarea>
     <div class="csv-cell-text-actions ui-control-between">
-      <span class="csv-cell-text-hint ui-text-muted">Enter 提交，Alt+Enter 换行，Esc 取消</span>
+      <span class="ui-text-note ui-text-muted">Enter 提交，Alt+Enter 换行，Esc 取消</span>
       <button type="button" class="csv-cell-text-commit ui-button ui-text-small" @click="commit">提交</button>
     </div>
   </div>

@@ -12,7 +12,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-function fixture(count = 8) {
+function fixture(count = 8, pinnedEdge = 16) {
   const panel = shallowRef<HTMLElement | null>(null),
     identity = ref('one');
   const rows = Array.from({ length: count }, (_, index) => csvDraftRow({ a: String(index), b: '' }, 'row-' + index));
@@ -49,6 +49,7 @@ function fixture(count = 8) {
           activate,
           context: () => identity.value,
           scrolled,
+          pinnedEdge: () => pinnedEdge,
         });
         return () => h('div', { ref: panel }, [h('div', { 'data-row-key': 'row-0' }, [h('div', { 'data-column-key': 'a' })])]);
       },
@@ -85,7 +86,7 @@ function fixture(count = 8) {
       target: wrapper.get('[data-column-key]').element,
       preventDefault: vi.fn(),
     }) as unknown as PointerEvent;
-  return { range, event, activate, release, frames, inputs, identity, scrolled, model };
+  return { range, event, activate, release, frames, inputs, identity, scrolled, model, panel };
 }
 describe('CSV range pointer lifecycle', () => {
   it('finds both ends of an all-row selection with a bounded number of row lookups', () => {
@@ -101,6 +102,17 @@ describe('CSV range pointer lifecycle', () => {
     expect(range.selectedKeys.value.has('row-1000')).toBe(false);
     expect(range.rowRange(1000)).toBe('');
     expect(range.selectedRows.value).toHaveLength(1999);
+  });
+  it('uses the fixed column hit area while the other columns scroll', async () => {
+    const { range, event, panel } = fixture(8, 116);
+    panel.value!.scrollLeft = 100;
+    range.start(event(20, 30));
+    range.move(event(75, 92));
+    await flushPromises();
+    expect(range.bounds.value).toEqual({ top: 0, bottom: 2, left: 0, right: 0 });
+    range.move(event(145, 92));
+    expect(range.bounds.value).toEqual({ top: 0, bottom: 2, left: 0, right: 1 });
+    range.up(event(145, 92));
   });
   it('leaves short clicks without capture, input submission or activation', async () => {
     const { range, event, inputs, activate, release, frames } = fixture();

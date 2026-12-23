@@ -26,7 +26,7 @@
       </button>
     </div>
     <div
-      v-for="({ column, gridColumn }, index) in columns"
+      v-for="({ column, gridColumn, pinned, offsetPx }, index) in columns"
       :key="column.key"
       class="csv-grid-cell"
       role="gridcell"
@@ -34,13 +34,14 @@
         column.className,
         {
           dirty: isDirty(row.rowKey, column.key),
+          'csv-column-pinned': pinned,
           'csv-cell-selected': selected && selectedColumn === column.key,
           'csv-cell-in-range': inRange(gridColumn - 2),
         },
       ]"
       :aria-selected="inRange(gridColumn - 2) || (selected && selectedColumn === column.key)"
       :data-column-key="column.key"
-      :style="{ gridColumn }"
+      :style="{ gridColumn, left: pinned ? offsetPx + 'px' : undefined }"
       :aria-colindex="gridColumn"
     >
       <div

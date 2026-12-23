@@ -1,7 +1,7 @@
 import { csvDraftRow } from '@/test/fixtures/csv-row';
 import { describe, expect, it } from 'vitest';
 import type { CsvDraftRow, RowData } from '@/shared/types';
-import { createCsvGridColumns, csvRenderColumns, type CsvGridColumn } from './csv-grid-model';
+import { createCsvGridColumns, csvColumnPins, csvRenderColumns, type CsvGridColumn } from './csv-grid-model';
 import { TABLE_KEYS } from '@/shared/types';
 
 function loadedRows(count: number, fill: (index: number) => RowData): CsvDraftRow[] {
@@ -28,6 +28,26 @@ describe('CSV column viewport', () => {
     expect(views.map((view) => view.column.key)).toEqual(expected);
     expect(views.map((view) => view.gridColumn)).toEqual(expected.map((key) => Number(key) + 2));
     expect(views.map((view) => view.offsetPx)).toEqual(expected.map((key) => Number(key) * 100 + 16));
+  });
+  it.each([
+    [400, '1', [16, 116]],
+    [230, '1', [16]],
+    [180, '1', []],
+    [500, null, []],
+    [500, 'unknown', []],
+    [1100, '7', [16, 116, 216, 316, 416, 516, 616]],
+  ] as const)('fits pinned columns at width %i through %s', (width, key, lefts) => {
+    const pins = csvColumnPins(columns, key, width);
+    expect([...pins.positions.values()]).toEqual(lefts);
+    expect(pins.edge).toBe(16 + 100 * lefts.length);
+  });
+  it('retains the pinned prefix, visible neighbours and the distant input in source order', () => {
+    const plain = csvRenderColumns(columns, 400, 400, '2');
+    const pinned = csvRenderColumns(columns, 400, 400, '2', plain, 216);
+    expect(pinned.map((item) => item.column.key)).toEqual(['0', '1', '2', '5', '6', '7']);
+    expect(pinned.filter((item) => item.pinned).map((item) => item.offsetPx)).toEqual([16, 116]);
+    expect(csvRenderColumns(columns, 401, 400, '2', pinned, 216)).toBe(pinned);
+    expect(csvRenderColumns(columns, 401, 400, '2', pinned)).toEqual(plain);
   });
   it('retains an active column and reuses an unchanged range', () => {
     const first = csvRenderColumns(columns, 400, 100, '0');

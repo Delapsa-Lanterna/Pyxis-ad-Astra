@@ -28,6 +28,20 @@ function mountHeader() {
 }
 
 describe('CsvGridHeader column resize', () => {
+  it('pins the first column and releases the requested prefix through the same control', async () => {
+    const mounted = mountHeader();
+    const columns = [column, { ...column, key: 'name' }];
+    await mounted.setProps({ columns });
+    const control = mounted.get('[aria-label="固定首列"]');
+    expect(control.attributes('aria-pressed')).toBe('false');
+    await control.trigger('click');
+    await mounted.setProps({ pins: new Map([['id', 16]]), pinRequested: true });
+    expect(control.attributes('aria-pressed')).toBe('true');
+    expect(mounted.get('[data-header-key="id"]').classes()).toContain('csv-column-pinned');
+    expect(mounted.get('[data-header-key="name"]').classes()).not.toContain('csv-column-pinned');
+    await control.trigger('click');
+    expect(mounted.emitted('pin')).toEqual([['id'], [null]]);
+  });
   it.each([undefined, '', 'First line\nSecond line'])('shows the column key and description %s', async (description) => {
     const mounted = mountHeader();
     await mounted.setProps({ columns: [{ ...column, schema: { key: 'id', control: 'text', label: 'Identity', description } }] });

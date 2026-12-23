@@ -31,7 +31,13 @@
         :aria-colcount="model.columns.length + 1"
         :style="tableStyle"
       >
-        <CsvGridHeader :columns="model.columns" @resize-column="forwardResizeColumn" />
+        <CsvGridHeader
+          :columns="model.columns"
+          :pins="pins.positions"
+          :pin-requested="pinThrough !== null"
+          @pin="pinThrough = $event"
+          @resize-column="forwardResizeColumn"
+        />
         <CsvGridBody
           :entries="viewport.entries.value"
           :columns="renderColumns"
@@ -87,7 +93,13 @@ import { scrollToNearest } from '@/app/components/editors/common/editor-collapse
 import { useLayoutFrame } from '@/shared/runtime/use-layout-frame';
 import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import type { CsvCellTarget, CsvRowRecord, CsvModState } from '@/shared/types';
-import { csvRenderColumns, type CsvGridColumn, type CsvGridModel, type CsvRenderColumn } from '@/domain/csv-editor/csv-grid-model';
+import {
+  csvColumnPins,
+  csvRenderColumns,
+  type CsvGridColumn,
+  type CsvGridModel,
+  type CsvRenderColumn,
+} from '@/domain/csv-editor/csv-grid-model';
 import { useRetainedList } from '@/shared/runtime/retained-list';
 import { provideCsvFloatingViewport, type CsvFloatingAnchor } from '@/app/composables/csv-editor/use-csv-floating-panel';
 import CsvGridBody from '@/app/components/csv-editor/CsvGridBody.vue';
@@ -139,9 +151,12 @@ const editorTarget = ref<CsvCellTarget | null>(props.editing ? { ...props.editin
 const editorAnchor = ref<HTMLElement | null>(null);
 const editorInitialAnchor = shallowRef<CsvFloatingAnchor | null>(null);
 const rows = computed(() => props.model.rowKeys);
+const pinThrough = ref<string | null>(null);
+const pins = computed(() => csvColumnPins(props.model.columns, pinThrough.value, viewportWidth.value));
 const range = useCsvRangeSelection({
   model: () => props.model,
   panel: panelRef,
+  pinnedEdge: () => pins.value.edge,
   inputs: context.inputs,
   current: () => (props.selectedRowKey && selectedColumn.value ? { rowKey: props.selectedRowKey, column: selectedColumn.value } : null),
   activate: selectCell,
@@ -179,6 +194,7 @@ const renderColumns = computed<CsvRenderColumn[]>((previous) =>
     viewportWidth.value,
     editorTarget.value?.column ?? selectedColumn.value ?? undefined,
     previous,
+    pins.value.edge,
   ),
 );
 provideCsvFloatingViewport(panelRef, overlayRef);
@@ -192,12 +208,12 @@ watch(
     if (index < 0 || !panel) return;
     const top = (index + 1) * 24;
     let left = panel.scrollLeft;
-    if (selectedColumn.value) {
+    if (selectedColumn.value && !pins.value.positions.has(selectedColumn.value)) {
       const columns = props.model.columns;
       const column = columns.findIndex((entry) => entry.key === selectedColumn.value);
       const start = 16 + columns.slice(0, column).reduce((sum, entry) => sum + entry.widthPx, 0);
       const right = start + columns[column]!.widthPx;
-      if (start < panel.scrollLeft + 16) left = start - 16;
+      if (start < panel.scrollLeft + pins.value.edge) left = start - pins.value.edge;
       else if (right > panel.scrollLeft + panel.clientWidth) left = right - panel.clientWidth;
     }
     scrollToNearest(panel, top - 24, top + 24 - panel.clientHeight, left);
@@ -284,7 +300,10 @@ const mediaRange = computed(() => {
     visible: rows.value.slice(start, start + count),
     near: rows.value.slice(Math.max(0, start - count), start + count * 2),
     columns: renderColumns.value.filter(
-      (view) => view.offsetPx + view.column.widthPx > scrollLeft.value + 16 && view.offsetPx < scrollLeft.value + viewportWidth.value,
+      (view) =>
+        view.pinned ||
+        (view.offsetPx + view.column.widthPx > scrollLeft.value + pins.value.edge &&
+          view.offsetPx < scrollLeft.value + viewportWidth.value),
     ),
   };
 });
@@ -353,6 +372,7 @@ defineExpose({ deleteRows, locate });
 watch(
   () => [props.model.rowKeys, props.model.columns],
   () => {
+    if (pinThrough.value && !props.model.columns.some((column) => column.key === pinThrough.value)) pinThrough.value = null;
     if (selectedColumn.value && !props.model.columns.some((column) => column.key === selectedColumn.value)) {
       selectedColumn.value = null;
       clearActiveCell();
@@ -433,6 +453,29 @@ useContextMenuScope({
   identity: () => JSON.stringify([context.range?.revision(), props.selectedRowKey, selectedColumn.value, range.bounds.value]),
   actions: (target) => {
     if (target.closest('.csv-cell-editor, .csv-cell-picker, .csv-cell-text-editor')) return [];
+    const header = target.closest<HTMLElement>('[data-header-key]');
+    if (header) {
+      const key = header.dataset.headerKey!;
+      const actions = [];
+      if (!pins.value.positions.has(key) || pinThrough.value !== key) {
+        const possible = csvColumnPins(props.model.columns, key, viewportWidth.value).positions.has(key);
+        actions.push({
+          label: '固定到此列',
+          disabled: !possible,
+          run: () => {
+            pinThrough.value = key;
+          },
+        });
+      }
+      if (pinThrough.value !== null)
+        actions.push({
+          label: '取消固定列',
+          run: () => {
+            pinThrough.value = null;
+          },
+        });
+      return actions;
+    }
     const row = target.closest<HTMLElement>('[data-row-key]');
     if (row && range.rowsMode.value) {
       const before = row.dataset.rowKey!;
