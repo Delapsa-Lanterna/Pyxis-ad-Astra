@@ -77,7 +77,7 @@ const coreContext = computed(() => {
   };
 });
 useWindowImageRuntimeLifetime();
-const coreSource = useCoreAssetsLifecycle(coreContext, () => settings.savedStarsectorRoot);
+const coreSource = useCoreAssetsLifecycle(coreContext, () => settings.savedStarsectorRoot, props.mode);
 useAppSettings(props.mode);
 const colors = computed(() => (props.appearance === 'immersive' ? IMMERSIVE_COLORS : settings.themeColors));
 const theme = computed(() => (props.appearance === 'immersive' ? ('dark' as const) : settings.theme));

@@ -8,7 +8,11 @@ import { recordWindowEventHandlerError } from '@/orchestrators/window-event-erro
 import { normalizeFsPath } from '@/shared/lib/paths';
 import { invalidatedRead } from '@/shared/runtime/read-request';
 
-export function useCoreAssetsLifecycle(context: Readonly<Ref<CoreRootPayload>>, settingsRoot: () => string | null) {
+export function useCoreAssetsLifecycle(
+  context: Readonly<Ref<CoreRootPayload>>,
+  settingsRoot: () => string | null,
+  mode: 'main' | 'child' = 'main',
+) {
   const root = ref<string | null>(null);
   const reads = useQueryReadOwner();
   let ready = Promise.resolve();
@@ -39,7 +43,7 @@ export function useCoreAssetsLifecycle(context: Readonly<Ref<CoreRootPayload>>, 
     },
     { immediate: true, flush: 'sync' },
   );
-  onScopeDispose(startCoreAssetsLoading(root));
+  onScopeDispose(startCoreAssetsLoading(root, mode));
   onScopeDispose(() => {
     disposed = true;
   });

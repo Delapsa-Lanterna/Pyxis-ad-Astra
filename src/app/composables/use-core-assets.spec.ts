@@ -65,6 +65,29 @@ afterEach(() => {
 });
 
 describe('Core asset ownership and acceptance', () => {
+  it('tracks the child root and reloads only requested products on refresh or root replacement', async () => {
+    stop();
+    stop = scope.run(() => startCoreAssetsLoading(root, 'child'))!;
+    root.value = 'D:/B';
+    await flushPromises();
+    const refresh = async () => {
+      for (const receive of mocks.coreChanged)
+        await receive('D:/B', [
+          { source: 'core', relPath: 'data/hulls' },
+          { source: 'core', relPath: 'graphics' },
+        ]);
+    };
+    await refresh();
+    expect(mocks.setSource).toHaveBeenLastCalledWith('D:/B');
+    expect(mocks.fields).not.toHaveBeenCalled();
+    expect(mocks.graphics).not.toHaveBeenCalled();
+    await Promise.all([loadCoreGraphics(), loadCoreGraphics()]);
+    await refresh();
+    root.value = 'D:/C';
+    await flushPromises();
+    expect(mocks.graphics.mock.calls).toEqual([['D:/B'], ['D:/B'], ['D:/C']]);
+    expect(mocks.fields).not.toHaveBeenCalled();
+  });
   it('shares the queued source result with concurrent window consumers', async () => {
     stop();
     const context = ref<CoreRootPayload>({ sessionId: 'sample', starsectorRoot: null });

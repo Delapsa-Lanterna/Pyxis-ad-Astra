@@ -70,7 +70,7 @@ interface CoreLoader {
 
 const loaders = new WeakMap<ReturnType<typeof useCoreAssetsStore>, CoreLoader>();
 
-export function startCoreAssetsLoading(root: Readonly<Ref<string | null>>): () => void {
+export function startCoreAssetsLoading(root: Readonly<Ref<string | null>>, mode: 'main' | 'child' = 'main'): () => void {
   const store = useCoreAssetsStore();
   const lifetime = { generation: 0, disposed: false };
   let settingSource = Promise.resolve();
@@ -97,9 +97,12 @@ export function startCoreAssetsLoading(root: Readonly<Ref<string | null>>): () =
     const affected = (directory: string) =>
       sources.some(({ relPath }) => pathBelongsToRoot(relPath, directory) || pathBelongsToRoot(directory, relPath));
     const tasks = [];
-    if (['data/world/factions', 'data/hulls', 'data/weapons', 'data/shipsystems/wpn'].some(affected))
+    if (
+      (mode === 'main' || store.fields.status !== 'idle') &&
+      ['data/world/factions', 'data/hulls', 'data/weapons', 'data/shipsystems/wpn'].some(affected)
+    )
       tasks.push(() => runtime.fields.load(true, true));
-    if (affected('graphics')) tasks.push(() => runtime.graphics.load(true, true));
+    if ((mode === 'main' || store.graphics.status !== 'idle') && affected('graphics')) tasks.push(() => runtime.graphics.load(true, true));
     return tasks;
   };
   const subscription = observeCoreContent((changedRoot, sources) => {
@@ -142,9 +145,11 @@ export function startCoreAssetsLoading(root: Readonly<Ref<string | null>>): () =
     (nextRoot) => {
       lifetime.generation++;
       registerSource(nextRoot);
+      const fields = mode === 'main' || store.fields.status !== 'idle';
+      const graphics = mode === 'main' || store.graphics.status !== 'idle';
       store.reset(nextRoot);
-      void runtime.fields.load();
-      void runtime.graphics.load();
+      if (fields) void runtime.fields.load();
+      if (graphics) void runtime.graphics.load();
     },
     { flush: 'sync' },
   );

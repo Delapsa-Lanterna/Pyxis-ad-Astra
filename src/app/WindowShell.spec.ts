@@ -100,8 +100,8 @@ describe('window Core root assembly', () => {
     finish('G:/inferred-game');
     await flushPromises();
     expect(messages.warning).not.toHaveBeenCalled();
-    expect(mocks.fields).toHaveBeenCalledExactlyOnceWith('G:/inferred-game');
-    expect(mocks.graphics).toHaveBeenCalledExactlyOnceWith('G:/inferred-game');
+    expect(mocks.fields.mock.calls).toEqual(mode === 'main' ? [['G:/inferred-game']] : []);
+    expect(mocks.graphics.mock.calls).toEqual(mode === 'main' ? [['G:/inferred-game']] : []);
     expect(mocks.root).toHaveBeenCalledOnce();
   });
   it('retains its popover for leaving and restores the previous anchor before opening the next', async () => {
@@ -168,7 +168,7 @@ describe('window Core root assembly', () => {
     const core = useCoreAssetsStore();
     await flushPromises();
     expect(core.root).toBe('D:/game-alpha');
-    expect(mocks.fields).toHaveBeenCalledWith('D:/game-alpha');
+    expect(mocks.fields.mock.calls).toEqual(mode === 'main' ? [['D:/game-alpha']] : []);
     settings.setStarsectorRoot('D:/settings');
     await flushPromises();
     expect(core.root).toBe('D:/game-alpha');
@@ -185,8 +185,9 @@ describe('window Core root assembly', () => {
     settings.confirmSavedSettings(settings.settingsSnapshot());
     await flushPromises();
     expect(core.root).toBe('D:/game-beta');
-    expect(mocks.fields).toHaveBeenLastCalledWith('D:/game-beta');
-    expect(mocks.graphics).toHaveBeenLastCalledWith('D:/game-beta');
+    const queries = mode === 'main' ? [['D:/game-alpha'], ['D:/settings'], ['D:/game-beta']] : [];
+    expect(mocks.fields.mock.calls).toEqual(queries);
+    expect(mocks.graphics.mock.calls).toEqual(queries);
     useProjectStore().removeProjectManifest('M:/beta');
     await flushPromises();
     expect(core.root).toBeNull();
