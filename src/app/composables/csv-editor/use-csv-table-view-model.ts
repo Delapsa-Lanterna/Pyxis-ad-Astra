@@ -447,6 +447,10 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost)
     const search = filtered ? view.searchText : null;
     const field = view.searchField;
     const document = state.documents[captured.table];
+    const baseline =
+      !initialCount && document.validationRows
+        ? { baseVersions: document.baseVersions, validationRows: document.validationRows }
+        : undefined;
     const order = filtered ? [...document.rowOrder] : [];
     const drafts = filtered
       ? cloneQuerySnapshot<CsvDraftRow[]>(Object.keys(document.dirty).flatMap((key) => (document.rows[key] ? [document.rows[key]!] : [])))
@@ -455,7 +459,8 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost)
     await reads.consume(
       'index',
       { ...captured, search, field, generation },
-      (signal) => trackIndexRead(queryTableIndex(captured.sessionId, captured.table, initialCount, search, field, signal), signal),
+      (signal) =>
+        trackIndexRead(queryTableIndex(captured.sessionId, captured.table, initialCount, search, field, signal, baseline), signal),
       {
         ready: (index) => {
           if (
@@ -467,7 +472,9 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost)
             return;
           tables.applyTableIndex(
             captured,
-            filtered ? { ...index, rowKeys: csvDraftSearchKeys(captured.table, order, drafts, index.rowKeys, search!, field) } : index,
+            filtered && stableDeepEqual(document.baseVersions, index.baseVersions)
+              ? { ...index, rowKeys: csvDraftSearchKeys(captured.table, order, drafts, index.rowKeys, search!, field) }
+              : index,
             filtered,
           );
           if (initialCount) widthSample.value = cloneQuerySnapshot<CsvDraftRow[]>(index.rows.slice(0, 50));
@@ -573,10 +580,11 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost)
     const state = tables.getCsvModState(captured.modRoot);
     if (!state) return Promise.resolve();
     // Selection reads must survive replacement of speculative viewport work.
+    const demand = required && rowQueue.length ? new Set(requested) : null;
     for (let index = rowQueue.length - 1; index >= 0; index--) {
       const job = rowQueue[index]!;
-      if (required) {
-        if (job.keys.some((key) => requested.includes(key))) job.required = true;
+      if (demand) {
+        if (job.keys.some((key) => demand.has(key))) job.required = true;
       } else if (!job.required) {
         rowQueue.splice(index, 1);
         job.cancel();

@@ -268,7 +268,15 @@ describe('table workspace controls', () => {
       expect(csvEditorView(target).searchField).toBe(field);
       expect(csvEditorView(target).searchText).toBe('Alpha');
       expect(wrapper.getComponent(NInput).props('placeholder')).toBe(`搜索 ${label}`);
-      expect(mocks.query).toHaveBeenLastCalledWith(target.sessionId, 'ships', 0, 'Alpha', field, expect.any(AbortSignal));
+      expect(mocks.query).toHaveBeenLastCalledWith(
+        target.sessionId,
+        'ships',
+        0,
+        'Alpha',
+        field,
+        expect.any(AbortSignal),
+        expect.objectContaining({ validationRows: expect.any(Array) }),
+      );
     }
   });
   it('offers options from the authoritative header as it loads', async () => {

@@ -108,6 +108,11 @@ describe('browser sample service', () => {
         payload: { table: 'ships', searchField, search, initialCount: 2, validationColumns: ['id'] },
       });
     expect((await query('name', ' ship 12 ')).rowKeys).toEqual(['ships:row:12']);
+    expect(
+      await invoke('query_csv_table_index', {
+        payload: { table: 'ships', searchField: 'name', search: 'ship 12', initialCount: 0, validationColumns: [] },
+      }),
+    ).toMatchObject({ rowKeys: ['ships:row:12'], rows: [], validationRows: [] });
     expect((await query('id', 'Sample')).rowKeys).toEqual([]);
     expect((await query('id-name', 'Sample')).rowKeys).toHaveLength(50);
     expect((await query('id-name', ' ')).rows).toHaveLength(2);

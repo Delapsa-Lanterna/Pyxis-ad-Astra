@@ -233,7 +233,7 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
   }));
   if (command === 'query_csv_table_index' || command === 'query_csv_table_rows') {
     const input = payload as unknown as T.CsvTableIndexPayload & T.CsvTableRowsPayload;
-    const search = input.search?.toLowerCase();
+    const search = input.search?.trim().toLowerCase();
     const owner = input.source
       ? groups.find(
           (group) =>
@@ -251,9 +251,9 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
               !search ||
               (input.searchField === 'id'
                 ? [row.data[csvIdentityColumn(input.table)]]
-                : input.searchField === 'name'
-                  ? [row.data.name]
-                  : Object.values(row.data)
+                : input.searchField === 'id-name'
+                  ? [row.data[csvIdentityColumn(input.table)], row.data.name]
+                  : [row.data[input.searchField]]
               ).some((value) =>
                 String(value ?? '')
                   .toLowerCase()
@@ -265,7 +265,7 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
       header: table.header,
       totalRows: table.rows.length,
       validationRows:
-        command === 'query_csv_table_index'
+        command === 'query_csv_table_index' && input.validationColumns.length
           ? table.rows.map((row) => ({
               rowKey: row.rowKey,
               isComment: row.isComment,

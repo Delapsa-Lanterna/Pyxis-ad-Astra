@@ -208,7 +208,15 @@ describe('CSV explicit targets and column ownership', () => {
     await flushPromises();
     expect(csvEditorView(currentCsvTarget()).searchText).toBe('Alpha');
     expect(csvEditorView(currentCsvTarget()).searchField).toBe('name');
-    expect(mocks.query).toHaveBeenLastCalledWith(a.sessionId, 'ships', 0, 'Alpha', 'name', expect.any(AbortSignal));
+    expect(mocks.query).toHaveBeenLastCalledWith(
+      a.sessionId,
+      'ships',
+      0,
+      'Alpha',
+      'name',
+      expect.any(AbortSignal),
+      expect.objectContaining({ validationRows: expect.any(Array) }),
+    );
     navigateToModTable(a.modRoot, 'weapons');
     await flushPromises();
     expect(csvEditorView(currentCsvTarget()).searchText).toBe('');

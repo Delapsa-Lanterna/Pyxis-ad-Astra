@@ -39,7 +39,7 @@ function acceptsRows(state: CsvTableState, record: DeepReadonly<CsvTableRowsRead
     const original = state.baselineRows[row.rowKey];
     return !original || (original.isComment === row.isComment && stableDeepEqual(original.data, row.data));
   });
-  if ((hasCsvTableDraftChanges(state) || pending) && (!sameVersions || !sameRows)) {
+  if ((!sameVersions || !sameRows) && (pending || hasCsvTableDraftChanges(state))) {
     state.externalUpdatePending = true;
     return false;
   }
@@ -52,29 +52,36 @@ export function applyCsvTableIndexDraft(
   pending = false,
 ): CsvDraftResult {
   if (!acceptsRows(state, record, pending)) return { changed: false, externalUpdateMarked: true };
-  if (!filtered) {
-    const known = new Map(state.baseVersions.map((version) => [version.path, version.fingerprint]));
-    const changed =
-      !stableDeepEqual(state.baselineRowOrder, record.rowKeys) ||
-      record.baseVersions.some((version) => known.has(version.path) && known.get(version.path) !== version.fingerprint);
-    if (changed && (hasCsvTableDraftChanges(state) || pending)) {
+  if (record.validationRows === state.validationRows && !record.rows.length) {
+    if (filtered) state.queryRowKeys = [...record.rowKeys];
+    else delete state.queryRowKeys;
+    updateCounts(state);
+    return { changed: true };
+  }
+  const known = new Map(state.baseVersions.map((version) => [version.path, version.fingerprint]));
+  const changedVersion = record.baseVersions.some((version) => known.has(version.path) && known.get(version.path) !== version.fingerprint);
+  const order = filtered ? (changedVersion ? record.validationRows.map((row) => row.rowKey) : state.baselineRowOrder) : record.rowKeys;
+  const changedOrder = !stableDeepEqual(state.baselineRowOrder, order);
+  if (changedVersion || changedOrder) {
+    if (pending || hasCsvTableDraftChanges(state)) {
       state.externalUpdatePending = true;
       return { changed: false, externalUpdateMarked: true };
     }
-    if (changed) {
-      const incoming = new Map(record.rows.map((row) => [row.rowKey, row]));
-      for (const [key, before] of Object.entries(state.baselineRows)) {
-        const after = incoming.get(key);
-        if (!after || before.isComment !== after.isComment || !stableDeepEqual(before.data, after.data)) {
-          delete state.rows[key];
-          delete state.baselineRows[key];
-        }
+    const incoming = new Map(record.rows.map((row) => [row.rowKey, row]));
+    for (const [key, before] of Object.entries(state.baselineRows)) {
+      const after = incoming.get(key);
+      if (!after || before.isComment !== after.isComment || !stableDeepEqual(before.data, after.data)) {
+        delete state.rows[key];
+        delete state.baselineRows[key];
       }
-      if (!stableDeepEqual(state.baselineRowOrder, record.rowKeys)) state.baselineRowOrder = [...record.rowKeys];
-      if (!stableDeepEqual(state.rowOrder, record.rowKeys)) state.rowOrder = [...record.rowKeys];
     }
-    delete state.queryRowKeys;
-  } else state.queryRowKeys = [...record.rowKeys];
+    if (changedOrder) {
+      state.baselineRowOrder = [...order];
+      state.rowOrder = [...order];
+    }
+  }
+  if (filtered) state.queryRowKeys = [...record.rowKeys];
+  else delete state.queryRowKeys;
   if (!stableDeepEqual(state.header, record.header)) state.header = [...record.header];
   state.baseVersions = cloneQuerySnapshot<CsvTableIndex['baseVersions']>(record.baseVersions);
   const previous = new Map(state.validationRows?.map((row) => [row.rowKey, row]));

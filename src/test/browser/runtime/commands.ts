@@ -22,6 +22,7 @@ import type {
   WriteResult,
   SourceRefresh,
 } from '@/shared/types';
+import { csvIdentityColumn } from '@/shared/lib/starsector';
 import { createSettingsFixture } from '../../fixtures/settings';
 import { jsonFileFixture } from '../../fixtures/json-file';
 import { projectJsonValue } from '@/domain/json-document';
@@ -186,7 +187,8 @@ export async function dispatch(command: string, args: Record<string, unknown>, m
       model.readRows();
       const payload = args.payload as CsvTableIndexPayload;
       const search = payload.search?.trim().toLowerCase() ?? '';
-      const keys = payload.searchField === 'id-name' ? ['id', 'name'] : [payload.searchField];
+      const id = csvIdentityColumn(payload.table);
+      const keys = payload.searchField === 'id-name' ? [id, 'name'] : [payload.searchField === 'id' ? id : payload.searchField];
       const rows = model.rows.filter((row) =>
         keys.some((key) =>
           String(row.data[key] ?? '')
@@ -200,11 +202,13 @@ export async function dispatch(command: string, args: Record<string, unknown>, m
         totalRows: model.rows.length,
         rowKeys: rows.map((r) => r.rowKey),
         rows: rows.slice(0, payload.initialCount),
-        validationRows: model.rows.map((row) => ({
-          rowKey: row.rowKey,
-          isComment: row.isComment,
-          data: Object.fromEntries(payload.validationColumns.map((key) => [key, row.data[key] ?? ''])),
-        })),
+        validationRows: payload.validationColumns.length
+          ? model.rows.map((row) => ({
+              rowKey: row.rowKey,
+              isComment: row.isComment,
+              data: Object.fromEntries(payload.validationColumns.map((key) => [key, row.data[key] ?? ''])),
+            }))
+          : [],
         baseVersions: [{ path: model.manifest.tableSummaries.ships.path, fingerprint: String(model.saveCount) }],
       } satisfies CsvTableIndex;
     }

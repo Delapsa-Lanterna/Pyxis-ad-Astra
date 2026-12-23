@@ -393,7 +393,15 @@ describe('CSV index and keyed content owner', () => {
     expect(document.rowOrder).toEqual(order);
     expect(document.dirty).toEqual(dirty);
     expect(mocks.choose).not.toHaveBeenCalled();
-    expect(mocks.index).toHaveBeenCalledExactlyOnceWith('session', 'ships', 0, 'local', 'id-name', expect.any(AbortSignal));
+    expect(mocks.index).toHaveBeenCalledExactlyOnceWith(
+      'session',
+      'ships',
+      0,
+      'local',
+      'id-name',
+      expect.any(AbortSignal),
+      expect.objectContaining({ validationRows: document.validationRows }),
+    );
     expect(mocks.rows).not.toHaveBeenCalled();
     await vm.setSearchText('id-');
     await flushPromises();
@@ -427,6 +435,28 @@ describe('CSV index and keyed content owner', () => {
     await vm.setSearchText('id-0');
     await flushPromises();
     expect(vm.gridModel.value.rowKeys).toEqual(['key-1']);
+  });
+  it('accepts added and removed identities if the table changed during a filtered read', async () => {
+    const vm = harness();
+    await flushPromises();
+    const document = useCsvEditorStore().getCsvModState(target.modRoot)!.documents.ships;
+    const added = csvDraftRow({ id: 'new-match' }, 'new');
+    mocks.index.mockResolvedValueOnce(
+      csvTableIndex([], {
+        header: ['id', 'name'],
+        rowKeys: ['new'],
+        totalRows: 2,
+        validationRows: [rows[1]!, added],
+        baseVersions: [{ path: 'ships.csv', fingerprint: 'updated' }],
+      }),
+    );
+    await vm.setSearchText('match');
+    await flushPromises();
+    expect(document.queryRowKeys).toEqual(['new']);
+    expect(document.rowOrder).toEqual(['key-1', 'new']);
+    expect(document.baselineRowOrder).toEqual(document.rowOrder);
+    expect(document.rows['key-0']).toBeUndefined();
+    expect(document.totalRowCount).toBe(2);
   });
   it('binds search membership to the draft captured before its query completes', async () => {
     const vm = harness();
@@ -520,7 +550,7 @@ describe('CSV index and keyed content owner', () => {
     const vm = harness();
     await flushPromises();
     const tables = useCsvEditorStore();
-    expect(mocks.index).toHaveBeenCalledExactlyOnceWith('session', 'ships', 240, null, 'id-name', expect.any(AbortSignal));
+    expect(mocks.index).toHaveBeenCalledExactlyOnceWith('session', 'ships', 240, null, 'id-name', expect.any(AbortSignal), undefined);
     expect(vm.gridModel.value.rowKeys).toHaveLength(1000);
     expect(Object.keys(vm.gridModel.value.rowsByKey)).toHaveLength(240);
     const columns = vm.effectiveColumns.value,
@@ -716,7 +746,15 @@ describe('CSV index and keyed content owner', () => {
       columns = vm.effectiveColumns.value;
     await vm.setSearchText('id-99');
     await flushPromises();
-    expect(mocks.index).toHaveBeenLastCalledWith('session', 'ships', 0, 'id-99', 'id-name', expect.any(AbortSignal));
+    expect(mocks.index).toHaveBeenLastCalledWith(
+      'session',
+      'ships',
+      0,
+      'id-99',
+      'id-name',
+      expect.any(AbortSignal),
+      expect.objectContaining({ baseVersions: versions }),
+    );
     expect(vm.gridModel.value.rowKeys).toContain('key-990');
     await vm.setSearchText('');
     await flushPromises();

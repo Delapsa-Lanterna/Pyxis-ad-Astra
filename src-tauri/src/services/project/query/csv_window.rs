@@ -117,17 +117,23 @@ pub fn query_csv_table_index(
     #[cfg(test)]
     csv_files::record_csv_row_copies(rows.len());
     Ok(CsvTableIndex {
-        validation_rows: rows_ref
-            .iter()
-            .map(|row| CsvRowRecord {
-                row_key: row.row_key.clone(),
-                is_comment: row.is_comment,
-                data: validation_columns
-                    .iter()
-                    .filter_map(|key| row.data.get(key).map(|value| (key.clone(), value.clone())))
-                    .collect(),
-            })
-            .collect(),
+        validation_rows: if validation_columns.is_empty() {
+            Vec::new()
+        } else {
+            rows_ref
+                .iter()
+                .map(|row| CsvRowRecord {
+                    row_key: row.row_key.clone(),
+                    is_comment: row.is_comment,
+                    data: validation_columns
+                        .iter()
+                        .filter_map(|key| {
+                            row.data.get(key).map(|value| (key.clone(), value.clone()))
+                        })
+                        .collect(),
+                })
+                .collect()
+        },
         base_versions,
         table,
         header: table_data.header.clone(),
@@ -368,6 +374,19 @@ mod tests {
         );
         assert_eq!(index.rows.len(), 1);
         assert_eq!(index.row_keys.len(), 4);
+        let search = query_csv_table_index(
+            &manifest.session_id,
+            CsvTableKey::Ships,
+            0,
+            Some("beta".to_owned()),
+            CsvSearchField::Name,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(search.row_keys, [index.row_keys[3].clone()]);
+        assert_eq!(search.base_versions, index.base_versions);
+        assert!(search.validation_rows.is_empty());
+        assert!(search.rows.is_empty());
         let requested = vec![
             index.row_keys[3].clone(),
             index.row_keys[1].clone(),

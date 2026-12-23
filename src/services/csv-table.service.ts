@@ -30,6 +30,7 @@ import { CachedSessionQuery, readLiveSessionQuery, type SessionQueryDefinition }
 import type { ProjectInvalidation } from '@/shared/types';
 import { queryResourceDataUrls } from '@/services/resource-media.service';
 
+import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import { csvValidationDefinitions } from '@/domain/csv-editor/csv-validation';
 import { hasCsvValidationInvalidation } from '@/domain/csv-editor/csv-rule-context';
 import { infoLog } from '@/shared/runtime/app-log-queue';
@@ -161,18 +162,28 @@ export function prepareCsvAssociatedSpecs(sessionId: string, table: CsvTableKey,
   });
 }
 
-export function queryTableIndex(
+export async function queryTableIndex(
   sessionId: string,
   table: CsvTableKey,
   initialCount: number,
   search: string | null,
   searchField: CsvSearchField,
   signal?: AbortSignal,
-  source?: EntityFileLocation,
+  origin?: EntityFileLocation | DeepReadonly<Pick<CsvTableIndex, 'baseVersions' | 'validationRows'>>,
 ): Promise<DeepReadonly<CsvTableIndex>> {
+  const parameters = { table, initialCount, search, searchField };
+  if (origin && 'validationRows' in origin) {
+    // The search cache owns only keys. A matching document lends its validation rows to this read.
+    const index = await readTableIndex.read(sessionId, { ...parameters, validationColumns: [] }, signal);
+    if (stableDeepEqual(index.baseVersions, origin.baseVersions)) return { ...index, validationRows: origin.validationRows };
+  }
   return readTableIndex.read(
     sessionId,
-    { table, initialCount, search, searchField, validationColumns: csvValidationDefinitions[table].columns, ...(source ? { source } : {}) },
+    {
+      ...parameters,
+      validationColumns: csvValidationDefinitions[table].columns,
+      ...(origin && 'source' in origin ? { source: origin } : {}),
+    },
     signal,
   );
 }
