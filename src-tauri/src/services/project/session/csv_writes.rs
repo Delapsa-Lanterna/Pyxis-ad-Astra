@@ -2,6 +2,8 @@ use super::super::model::{ProjectSession, SessionCsvRow};
 use super::super::sources::project_csv;
 use super::csv_tables;
 use crate::errors::{AppError, AppResult};
+#[cfg(test)]
+use crate::io::csv_files;
 use crate::models::CsvTableKey;
 use crate::models::file_content::{CsvContent, Record, RecordKind};
 use crate::models::file_content::{CsvSource, CsvWrite, SaveLayout};
@@ -35,6 +37,8 @@ impl CsvTableDraft {
     pub fn read_named(session: &ProjectSession, key: &str) -> AppResult<Self> {
         let state = csv_tables::session_table(session, key)?;
         let rows = csv_tables::loaded_csv_rows(state, key)?.to_vec();
+        #[cfg(test)]
+        csv_files::record_csv_row_copies(rows.len());
         let source = match &state.source {
             Some(source) => source.clone(),
             None => csv_tables::empty_csv_source(&state.header)?,
@@ -373,7 +377,9 @@ mod tests {
         for index in 0..2 {
             let before = serde_json::to_value(&session.csv_tables["ships"]).unwrap();
             let original = read_utf8_no_bom(&path).unwrap();
+            csv_files::take_csv_work();
             let mut draft = CsvTableDraft::read(&session, CsvTableKey::Ships).unwrap();
+            assert_eq!(csv_files::take_csv_work(), (0, 0, draft.rows.len()));
             let next_key = format!("ships:row:{}", draft.next_row_seq);
             draft.rows.push(SessionCsvRow {
                 source_row: None,

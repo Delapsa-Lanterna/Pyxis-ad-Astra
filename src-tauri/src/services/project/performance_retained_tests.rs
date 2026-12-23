@@ -78,7 +78,15 @@ fn retained_csv_performance() {
             );
             text.push('\n');
         }
-        io::write_utf8_no_bom(&root.join("data/hulls/ship_data.csv"), &text).unwrap();
+        let file = root.join("data/hulls/ship_data.csv");
+        io::write_utf8_no_bom(&file, &text).unwrap();
+        let mut records = text.lines();
+        let first = records.next().unwrap();
+        let reversed = iter::once(first)
+            .chain(records.rev())
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
         let mut cold = Vec::new();
         let mut opening = Vec::new();
         for _ in 0..30 {
@@ -136,7 +144,7 @@ fn retained_csv_performance() {
             query_work,
             (0, 0, 30 * (count.min(240) + count.min(160) + count.min(10)))
         );
-        for _ in 0..30 {
+        for round in 0..30 {
             let started = Instant::now();
             let result = project_save::execute_save_action(SaveAction::SaveCsvPatch(CsvSave {
                 session_id: manifest.session_id.clone(),
@@ -151,12 +159,15 @@ fn retained_csv_performance() {
             .unwrap();
             writes.push(started.elapsed().as_secs_f64() * 1000.0);
             assert_eq!(result.changes.len(), 1);
+            let expected = if round % 2 == 0 { &reversed } else { &text };
+            assert_eq!(fs::read(&file).unwrap(), expected.as_bytes());
             index.keys.reverse();
             index.versions = result.base_versions;
         }
         let save_work = csv_files::take_csv_work();
+        assert_eq!(save_work.2, count * 30);
         let mut recovery = Vec::new();
-        let file = root.join("data/hulls/ship_data.csv");
+        let original_version = io::fingerprint(text.as_bytes());
         for _ in 0..7 {
             fs::remove_file(&file).unwrap();
             let started = Instant::now();
@@ -187,12 +198,23 @@ fn retained_csv_performance() {
             )
             .unwrap();
             recovery.push(started.elapsed().as_secs_f64() * 1000.0);
+            // Verify the bytes outside timing and independently of the instrumented application reads.
+            assert_eq!(fs::read(&file).unwrap(), text.as_bytes());
+            assert!(
+                result
+                    .base_versions
+                    .iter()
+                    .any(|version| version.fingerprint.as_ref() == Some(&original_version))
+            );
             index.versions = result.base_versions;
         }
         let recovery_work = csv_files::take_csv_work();
         assert_eq!(recovery_work.0, 0);
         assert_eq!(recovery_work.1, 7);
         assert_eq!(recovery_work.2, count * 7);
+        let recovered = read_index(&manifest.session_id);
+        assert_eq!(recovered.keys, index.keys);
+        assert_eq!(recovered.versions, index.versions);
         println!(
             "RETAINED_CSV_PERF {}",
             serde_json::json!({"count":count,"columns":40,"bytes":text.len(),"openSession":summarize(opening.clone()),"coldIndex":summarize(cold.clone()),"warmIndex":summarize(warm.clone()),"rows":summarize(rows.clone()),"search":summarize(search.clone()),"saveOrder":summarize(writes.clone()),"recovery":summarize(recovery.clone()),"queryWork":query_work,"saveWork":save_work,"recoveryWork":recovery_work,"samples":{"openSession":opening,"coldIndex":cold,"warmIndex":warm,"rows":rows,"search":search,"saveOrder":writes,"recovery":recovery}})
