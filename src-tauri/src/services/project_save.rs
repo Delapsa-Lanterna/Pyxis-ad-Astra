@@ -142,7 +142,11 @@ pub(crate) fn execute_save_action(mut action: SaveAction) -> AppResult<WriteResu
             "保存编辑器规格",
         ),
         SaveAction::SaveTextFile(input) => (
-            text_file_editing::save_project_text_file(&input.mod_root, &input.path, input.text)?,
+            json_result(text_file_editing::save_text_file(
+                &input.mod_root,
+                &input.path,
+                input.text,
+            )?)?,
             "保存文本",
         ),
         SaveAction::SaveTextBatch(input) => (

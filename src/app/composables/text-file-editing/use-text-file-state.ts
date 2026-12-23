@@ -12,6 +12,7 @@ import {
   type TextContent,
   type TextDocument,
 } from '@/shared/runtime/text-document';
+import { committedFileText } from '@/domain/project-sync/committed-text';
 import { beginSavedWrite } from '@/orchestrators/project-sync.orchestrator';
 import { loadTextFile, saveTextFile } from '@/services/text-file-editing.service';
 import { waitForRead } from '@/shared/runtime/read-request';
@@ -64,7 +65,7 @@ export function useTextFileState<TTarget extends LoadTextFilePayload>(
     async save(target, draft, baseVersions, _original, request) {
       const text = writeTextContent(draft);
       const receipt = await saveTextFile(target.sessionId, target.modRoot, target.path, text, baseVersions, request);
-      const saved = receipt.content?.value?.text;
+      const saved = committedFileText(receipt, target.path);
       return {
         target,
         value: typeof saved === 'string' && saved !== text ? readTextContent(saved) : draft,

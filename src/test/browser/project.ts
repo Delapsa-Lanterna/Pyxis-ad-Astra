@@ -205,7 +205,7 @@ export function createWorkspaceProject(root: string, index: number, files = game
       };
     }
   }
-  function write<V>(value: V, target: T.WriteContentTarget, paths: string[], replay = false) {
+  function write<V>(value: V, target: T.WriteContentTarget | null, paths: string[], replay = false) {
     const changed = [...new Set([...committed.keys(), ...textFiles.keys()])].filter((path) => committed.get(path) !== textFiles.get(path));
     if (changed.length && !replay) {
       snapshots.push(committed);
@@ -215,16 +215,16 @@ export function createWorkspaceProject(root: string, index: number, files = game
         id: revision,
         timestamp: Date.now(),
         paths: changed,
-        label: target.kind === 'csv' ? target.table : target.kind,
+        label: target?.kind === 'csv' ? target.table : (target?.kind ?? 'text'),
       });
     }
     revision++;
     paths.forEach((path) => versions.set(path, String(revision)));
     reindex();
     linkVariantSprites();
-    const result = model.receipt(value, target);
+    const result = model.receipt(value, target ?? undefined);
     result.baseVersions = paths.map(version);
-    result.invalidation = { ...result.invalidation, session: target.kind !== 'text', paths, tables: [...TABLE_KEYS] };
+    result.invalidation = { ...result.invalidation, session: target !== null, paths, tables: [...TABLE_KEYS] };
     result.sessionUpdates[0]!.content.invalidation = result.invalidation;
     history.revision++;
     result.history = structuredClone(history);

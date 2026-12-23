@@ -5,7 +5,7 @@ import { projectChangeFixture, committedChangeFixture, dispatchProjectChangeFixt
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { savedWriteFixture } from '@/test/fixtures/write-result';
+import { savedTextFixture, savedWriteFixture } from '@/test/fixtures/write-result';
 import { entityTargetFixture } from '@/test/fixtures/entity-target';
 import { initializeSettingsStore, useSettingsStore } from '@/stores/settings.store';
 import { createSettingsFixture } from '@/test/fixtures/settings';
@@ -132,7 +132,7 @@ async function initializeViewModel(params: TextEditorViewModelParams) {
 
 function textApplied(event: { sessionId: string; modRoot: string; path: string; text: string; baseVersions: [] }) {
   const path = event.path.startsWith(event.modRoot) ? event.path : event.modRoot + '/' + event.path;
-  const result = savedWriteFixture({ text: event.text }, { kind: 'text', path });
+  const result = savedTextFixture(path, event.text);
   result.baseVersions = [{ path, fingerprint: 'saved' }];
   void dispatchProjectChangeFixture(committedChangeFixture(result, event.sessionId, event.modRoot));
 }
@@ -414,7 +414,7 @@ describe('useTextEditorViewModel external text', () => {
     const vm = await initializeViewModel(paramsFixture({ filePath: target.write.path }));
     mocks.loadTextFile.mockClear();
     mocks.loadTextFile.mockResolvedValue({ ...loaded, text: 'external' });
-    const result = savedWriteFixture({ text: 'external' }, { kind: 'text', path: target.write.path });
+    const result = savedTextFixture(target.write.path, 'external');
     result.baseVersions = [{ path: target.write.path, fingerprint: 'saved' }];
     result.invalidation.paths = [target.write.path];
     result.identityChanges = complete ? [{ before: target, after: target }] : [];
@@ -472,7 +472,7 @@ describe('useTextEditorViewModel external text', () => {
     );
     const reading = projectChangeFixture('s1', { ...savedWriteFixture().invalidation, ...{ paths: ['notes.txt'] } }, 'C:/mods/alpha');
     vm.updateText('saved B');
-    mocks.saveTextFile.mockResolvedValueOnce({ ...savedWriteFixture({ text: 'saved B' }), changes: [], baseVersions: [] });
+    mocks.saveTextFile.mockResolvedValueOnce(savedTextFixture('C:/mods/alpha/notes.txt', 'saved B'));
     await vm.saveFile();
     release(textFileFixture('older A'));
     await reading;

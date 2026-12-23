@@ -2,11 +2,10 @@ use crate::errors::{AppError, AppResult};
 use crate::io::{self, FileChangeSetBuilder, FsRootBoundary};
 use crate::models::{
     EntityIdentityChange, FileChangeReplayDirection, TextBatchSave, TextFileData, TextSave,
-    WriteContentTarget, WriteResult, windows_path_key,
+    WriteResult, windows_path_key,
 };
 use crate::parsers::game::text;
 use crate::services::{project, query_file_entity_target};
-use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -72,18 +71,6 @@ pub fn save_text_file(root: &str, path: &str, text: String) -> AppResult<WriteRe
     lease.apply_changes(&changes, FileChangeReplayDirection::Redo)?;
     Ok(WriteResult::from_changes(changes))
 }
-pub fn save_project_text_file(
-    root: &str,
-    path: &str,
-    text: String,
-) -> AppResult<WriteResult<Value>> {
-    let target = FsRootBoundary::new(Path::new(root), "text root")?
-        .resolve_absolute_target(Path::new(path), "text output")?;
-    let path = target.to_string_lossy().into_owned();
-    let actual = json!({"text":text});
-    Ok(save_text_file(root, &path, text)?.with_content(WriteContentTarget::Text { path }, actual))
-}
-
 pub fn save_text_batch(input: TextBatchSave) -> AppResult<WriteResult> {
     let root = FsRootBoundary::new(Path::new(&input.mod_root), "text batch root")?;
     let mut builder = FileChangeSetBuilder::new(root.root())?;

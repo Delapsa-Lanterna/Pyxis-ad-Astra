@@ -9,7 +9,7 @@ import { mountSetup } from '@/test/unit/mount-setup';
 import { initializeSettingsStore } from '@/stores/settings.store';
 import { useSaveCommandStore } from '@/stores/save-command.store';
 import { createSettingsFixture } from '@/test/fixtures/settings';
-import { savedWriteFixture } from '@/test/fixtures/write-result';
+import { savedTextFixture } from '@/test/fixtures/write-result';
 import {
   projectChangeFixture,
   projectChangeListeners,
@@ -80,7 +80,7 @@ beforeEach(() => {
   initializeSettingsStore(createSettingsFixture());
   mocks.load.mockImplementation(async (_session, _root, path) => loaded(path));
   mocks.write.mockImplementation(async (_session, _root, path, text) => ({
-    ...savedWriteFixture({ text }, { kind: 'text', path }),
+    ...savedTextFixture(path, text),
     baseVersions: [{ path, fingerprint: 'saved-version' }],
   }));
   mocks.feedback.choose.mockResolvedValue(null);
@@ -95,7 +95,7 @@ describe('code editor document host', () => {
     other.setText('local draft');
     const states = host.documents.slice(1).map((file) => file.document.state.value);
     mocks.load.mockClear();
-    const result = savedWriteFixture({ text: 'peer saved' }, { kind: 'text', path: first.path.value });
+    const result = savedTextFixture(first.path.value, 'peer saved');
     result.baseVersions = [{ path: first.path.value, fingerprint: 'peer' }];
     result.invalidation = { ...result.invalidation, paths: [first.path.value], session: false };
     await dispatchProjectChangeFixture(committedChangeFixture(result, owner.sessionId, owner.modRoot));
@@ -327,7 +327,7 @@ describe('code editor document host', () => {
     first.setText('later');
     host.active.value = host.documents[1]!;
     complete({
-      ...savedWriteFixture({ text: 'submitted' }, { kind: 'text', path: first.path.value }),
+      ...savedTextFixture(first.path.value, 'submitted'),
       baseVersions: [{ path: first.path.value, fingerprint: 'saved' }],
     });
     await Promise.all([saving, repeated]);

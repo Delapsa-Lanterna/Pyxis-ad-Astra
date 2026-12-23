@@ -53,3 +53,22 @@ export function savedWriteFixture<T = RowData>(
     content: value === null ? null : { target, value },
   };
 }
+
+export function savedTextFixture(path: string, text: string) {
+  const receipt = savedWriteFixture();
+  receipt.changes = [
+    {
+      kind: 'file',
+      beforePath: path,
+      afterPath: path,
+      beforeExists: true,
+      afterExists: true,
+      afterText: text,
+      beforeBinary: false,
+      afterBinary: false,
+      beforeFiles: [],
+      afterFiles: [],
+    },
+  ];
+  return receipt;
+}

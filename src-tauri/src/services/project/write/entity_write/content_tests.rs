@@ -291,7 +291,10 @@ fn text_save_writes_submitted_text_without_identity_changes() {
         base_versions: loaded.base_versions,
     }))
     .unwrap();
-    assert_eq!(saved.content.unwrap().value["text"], text);
+    let receipt = serde_json::to_value(&saved).unwrap();
+    assert!(receipt["content"].is_null());
+    assert_eq!(receipt["changes"][0]["afterText"], text);
+    assert_eq!(saved.changes.len(), 1);
     assert!(saved.identity_changes.is_empty());
     assert_eq!(fs::read_to_string(&old).unwrap(), text);
     assert!(!root.join("data/hulls/nested/new.ship").exists());

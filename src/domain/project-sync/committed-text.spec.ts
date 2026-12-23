@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CommittedFileChange } from '@/shared/types';
-import { savedWriteFixture, sessionUpdateFixture } from '@/test/fixtures/write-result';
+import { savedTextFixture, savedWriteFixture, sessionUpdateFixture } from '@/test/fixtures/write-result';
 import { committedFileText } from './committed-text';
 
 describe('saved text results', () => {
@@ -28,22 +28,8 @@ describe('saved text results', () => {
     expect(committedFileText(receipt, 'M:/mod/next/image.png')).toBeUndefined();
   });
   it('projects recovery writes to their actual registered text-session scope', async () => {
-    const receipt = savedWriteFixture({ text: 'recovered' });
+    const receipt = savedTextFixture('M:/mod/notes.txt', 'recovered');
     receipt.sessionUpdates = [sessionUpdateFixture('s1', 'M:/mod')];
-    receipt.changes = [
-      {
-        kind: 'file',
-        beforePath: 'M:/mod/notes.txt',
-        afterPath: 'M:/mod/notes.txt',
-        beforeExists: true,
-        afterExists: true,
-        afterText: 'recovered',
-        beforeBinary: false,
-        afterBinary: false,
-        beforeFiles: [],
-        afterFiles: [],
-      },
-    ];
     expect(committedFileText(receipt, 'M:/mod/notes.txt')).toBe('recovered');
   });
 });

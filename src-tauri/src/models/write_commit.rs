@@ -23,7 +23,6 @@ pub struct CsvRowKeyMapping {
 pub enum WriteContentTarget {
     Csv { table: CsvTableKey },
     Spec { target: Box<EntityEditTarget> },
-    Text { path: String },
     Json { origin: JsonDocumentOrigin },
     Joint { root: JointEditRoot },
     Recovery { origin: JsonDocumentOrigin },
@@ -258,14 +257,14 @@ mod tests {
 
     #[test]
     fn content_target_survives_value_conversion() {
-        let target = WriteContentTarget::Text {
-            path: "M:/mod/notes.txt".into(),
+        let target = WriteContentTarget::Csv {
+            table: CsvTableKey::Ships,
         };
-        let receipt = WriteResult::from_content(Vec::new(), target.clone(), "text");
-        let receipt = receipt.with_content(target, json!({"text":"text"}));
+        let receipt = WriteResult::from_content(Vec::new(), target.clone(), "ships");
+        let receipt = receipt.with_content(target, json!({"rows":[]}));
         assert_eq!(
             serde_json::to_value(receipt).unwrap()["content"],
-            json!({"target":{"kind":"text","path":"M:/mod/notes.txt"},"value":{"text":"text"}})
+            json!({"target":{"kind":"csv","table":"ships"},"value":{"rows":[]}})
         );
     }
 }

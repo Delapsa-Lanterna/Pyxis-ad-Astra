@@ -213,7 +213,7 @@ describe('complete browser workspace fixtures', () => {
       project = workspace.projects[1]!;
     const path = project.manifest.modRoot + '/sample-text.txt';
     project.textFiles.set(path, 'baseline');
-    project.write(null, { kind: 'text', path }, [path]);
+    project.write(null, null, [path]);
     const result = (await workspace.invoke('main', 'save_project', {
       request: {
         id: 'scope',

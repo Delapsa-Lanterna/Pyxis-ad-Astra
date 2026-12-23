@@ -18,7 +18,6 @@ export interface CsvRowKeyMapping {
 export type WriteContentTarget =
   | { kind: 'csv'; table: CsvTableKey }
   | { kind: 'spec'; target: EntityEditTarget }
-  | { kind: 'text'; path: string }
   | { kind: 'json'; origin: JsonDocumentOrigin }
   | { kind: 'joint'; root: JointEditRoot }
   | { kind: 'recovery'; origin: JsonDocumentOrigin };

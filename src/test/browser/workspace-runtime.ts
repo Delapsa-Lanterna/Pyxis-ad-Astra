@@ -800,7 +800,7 @@ export function createBrowserWorkspace(
       case 'save_text_file': {
         const path = String(payload.path);
         receiver.textFiles.set(path, String(payload.text));
-        result = receiver.write(null, { kind: 'text', path }, [path]);
+        result = receiver.write(null, null, [path]);
         break;
       }
       case 'save_text_batch': {
@@ -823,7 +823,7 @@ export function createBrowserWorkspace(
         }
         const saved = receiver.write(
           null,
-          { kind: 'text', path: input.files[0]!.target ?? input.files[0]!.path },
+          null,
           changes.map((change) => change.afterPath),
         );
         saved.changes = changes;
