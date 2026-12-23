@@ -116,8 +116,8 @@ export function variantCandidateResources(entry: ReadonlyVariantEntry, kind: 'we
   return [...weaponImageLayers(spec, entry.resourceRefs, 'turret').map((layer) => layer.resource), ...(missile ? [missile.resource] : [])];
 }
 
-export const formatVariantNumber = (value: number) =>
-  Number.isFinite(value) ? new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2, useGrouping: false }).format(value) : '来源未确定';
+const variantNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2, useGrouping: false });
+export const formatVariantNumber = (value: number) => (Number.isFinite(value) ? variantNumber.format(value) : '来源未确定');
 export function variantOpSegments(used: number, total: number): { within: number; overflow: number } {
   if (!Number.isFinite(used) || !Number.isFinite(total) || (used === 0 && total === 0)) return { within: 0, overflow: 0 };
   return used > total ? { within: total / used, overflow: (used - total) / used } : { within: used / total, overflow: 0 };

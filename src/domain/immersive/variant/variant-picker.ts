@@ -1,6 +1,9 @@
 import type { DeepReadonly, EntityFileLocation, JointVariantCatalogRead, RowData } from '@/shared/types';
 import { normalizeFsPath, pathBasename } from '@/shared/lib/paths';
 import { schemaStringValue } from '@/domain/schema/schema-values';
+import type { ImmersiveStat } from '../fields';
+import { formatVariantNumber } from './variant-panel';
+import { IMMERSIVE_COLORS } from '../appearance';
 
 const localSources = [
   { value: 'core', label: '原版 (Core)' },
@@ -34,6 +37,31 @@ export interface VariantSourceFilter {
 
 export function variantSourceAllowed(location: DeepReadonly<EntityFileLocation>, filter: VariantSourceFilter | undefined): boolean {
   return !filter?.excluded.size || !filter.excluded.has(variantSourceKey(location, filter.coreRoot));
+}
+
+const signedChange = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2, useGrouping: false, signDisplay: 'exceptZero' });
+
+export function compareEquipment(current: Readonly<Record<string, number>>, candidate: Readonly<Record<string, number>>): ImmersiveStat[] {
+  // Only metrics published by both detail panels have matching units and source rules.
+  return Object.entries(candidate).flatMap(([label, next]) => {
+    const previous = current[label];
+    if (previous === undefined || !Number.isFinite(previous) || !Number.isFinite(next)) return [];
+    const change = signedChange.format(next - previous);
+    const values = formatVariantNumber(previous) + ' → ' + formatVariantNumber(next);
+    const difference = change === '0' ? '' : ' (' + change + ')';
+    return [
+      {
+        id: label,
+        label,
+        display: values + difference,
+        fields: [],
+        displayRuns: [
+          { text: values, color: IMMERSIVE_COLORS.text },
+          { text: difference, color: IMMERSIVE_COLORS.warning },
+        ],
+      },
+    ];
+  });
 }
 
 export const VARIANT_CARD_HEIGHT = 75;

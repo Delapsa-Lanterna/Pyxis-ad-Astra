@@ -379,7 +379,6 @@
   align-self: end;
   text-align: right;
   color: var(--color-warning);
-  padding-right: var(--space-2);
 }
 .variant-module-edit {
   margin-bottom: 3px;

@@ -1073,6 +1073,23 @@ describe('complete browser workspace fixtures', () => {
     expect(workspace.locations.clients.size).toBe(0);
   });
 
+  it('uses the registered weapon role and falls back only to the matching description type', () => {
+    const workspace = createBrowserWorkspace(),
+      project = workspace.projects[1]!;
+    const row = project.tables.get('weapons')!.rows[0]!;
+    const { id } = row.data;
+    const descriptions = project.tables.get('descriptions')!;
+    descriptions.rows.unshift(
+      { rowKey: 'other', data: { id: id!, type: 'SHIP', text2: 'Other role' }, isComment: false },
+      { rowKey: 'comment', data: { id: id!, type: 'WEAPON', text2: 'Disabled role' }, isComment: true },
+      { rowKey: 'active', data: { id: id!, type: 'WEAPON', text2: 'Description role' }, isComment: false },
+    );
+    const read = () => project.model.catalog('weapons').find((entry) => entry.id === id)!.primaryRole;
+    row.data.primaryRoleStr = 'Declared role';
+    expect(read()).toBe('Declared role');
+    row.data.primaryRoleStr = '';
+    expect(read()).toBe('Description role');
+  });
   it('keeps the weapon, inherited image and loaded projectile with their own sources', async () => {
     const workspace = createBrowserWorkspace(),
       local = workspace.projects[1]!,
@@ -1214,6 +1231,7 @@ describe('complete browser workspace fixtures', () => {
       payload: { root: owner.graph('variant').root, catalog: 'wings' },
     })) as T.JointVariantCatalogResult;
     const fighter = wings.catalog.entries.find((entry) => entry.id === 'sarissa_wing')!;
+    expect(fighter.label).toBe('希腊矛 支援战斗机');
     expect(fighter).not.toHaveProperty('preview');
     expect(fighter.specSource).toMatchObject({ source: 'core', relPath: 'data/variants/fighters/sarissa_Fighter.variant' });
     expect(fighter.specVersion!.path).toBe(fighter.specSource!.path);

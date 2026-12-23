@@ -927,6 +927,47 @@ describe('variant candidate picker', () => {
     own.wrapper.unmount();
     expect(own.inputs.dirty.value).toBe(false);
   });
+  it('keeps the hovered weapon under the pointer when toggling comparison', async () => {
+    vi.stubGlobal('innerWidth', 1366);
+    const own = harness();
+    onTestFinished(() => own.wrapper.unmount());
+    await own.wrapper.get('[aria-label=实弹]').trigger('click');
+    await flushPromises();
+    const card = own.wrapper.get('[data-entry-id="incompatible"]');
+    await card.trigger('mouseenter');
+    const picker = own.wrapper.get('.variant-picker');
+    const position = picker.attributes('style');
+    await picker.trigger('keydown', { key: 'Control', ctrlKey: true });
+    await flushPromises();
+    expect(picker.attributes('style')).toBe(position);
+    expect(own.wrapper.findAll('.variant-picker-tooltip aside')).toHaveLength(2);
+    await picker.trigger('keyup', { key: 'Control', ctrlKey: false });
+    expect(picker.attributes('style')).toBe(position);
+  });
+  it('stacks both comparisons in narrow windows and keeps composing input with the search', async () => {
+    vi.stubGlobal('innerWidth', 800);
+    const own = harness('wings');
+    try {
+      await flushPromises();
+      const card = own.wrapper.get('[data-entry-id="incompatible"]');
+      await card.trigger('focus');
+      const picker = own.wrapper.get('.variant-picker');
+      await picker.trigger('keydown', { key: 'Control', ctrlKey: true, isComposing: true });
+      expect(own.wrapper.findAll('.variant-picker-tooltip aside')).toHaveLength(1);
+      await picker.trigger('keydown', { key: 'Control', ctrlKey: true });
+      await flushPromises();
+      expect(own.wrapper.findAll('.variant-picker-tooltip aside')).toHaveLength(2);
+      expect(own.wrapper.get('.variant-picker-tooltip').classes()).toContain('ui-layout-stack');
+      vi.stubGlobal('innerWidth', 1366);
+      window.dispatchEvent(new Event('resize'));
+      await flushPromises();
+      expect(own.wrapper.get('.variant-picker-tooltip').classes()).not.toContain('ui-layout-stack');
+      await picker.trigger('keyup', { key: 'Control', ctrlKey: false });
+      expect(own.wrapper.findAll('.variant-picker-tooltip aside')).toHaveLength(1);
+    } finally {
+      own.wrapper.unmount();
+    }
+  });
   it('commits clicked candidates and keeps Ctrl comparison within the picker', async () => {
     const own = harness();
     await flushPromises();

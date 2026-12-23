@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeFsPath } from '@/shared/lib/paths';
-import { variantSourceKey, variantSourceOptions, weaponFilterDefaults, weaponFilterMatches } from './variant-picker';
+import { compareEquipment, variantSourceKey, variantSourceOptions, weaponFilterDefaults, weaponFilterMatches } from './variant-picker';
+import { weaponJointFixture } from '@/test/fixtures/joint-edit/weapon-joint-edit';
+import { wingJointFixture } from '@/test/fixtures/joint-edit/wing-joint-edit';
+import { jointFixtureValues } from '@/test/fixtures/joint-edit/joint-record';
+import { jointObject } from '@/domain/joint-edit';
+import { projectWeaponPanel } from '../weapon/weapon-panel';
+import { projectWingPanel } from '../wing/wing-panel';
 import { weaponSlotCompatibility } from './variant-actions';
 
 it('assigns separate path keys to named references and recognizes Core entries from a Core project', () => {
@@ -16,6 +22,66 @@ it('assigns separate path keys to named references and recognizes Core entries f
   expect(options[2]!.value).not.toBe(options[3]!.value);
 });
 
+describe('equipment changes before installation', () => {
+  it('compares the same unrounded source metrics and keeps the two inputs intact', () => {
+    const snapshot = weaponJointFixture(),
+      values = jointFixtureValues(snapshot);
+    const current = projectWeaponPanel(snapshot, values).comparison;
+    const next = projectWeaponPanel(snapshot, {
+      ...values,
+      csv: { state: 'present', value: { ...jointObject(values.csv), OPs: '8', range: '600', 'damage/shot': '90', 'energy/shot': '50' } },
+    }).comparison;
+    const before = structuredClone([current, next]);
+    const actual = compareEquipment(current, next);
+    expect(actual.map(({ label, display }) => [label, display])).toEqual([
+      ['装配点数', '10 → 8 (-2)'],
+      ['武器射程', '450 → 600 (+150)'],
+      ['单发伤害', '75 → 90 (+15)'],
+      ['持续伤害 / 秒', '500 → 600 (+100)'],
+      ['持续幅能 / 秒', '400 → 333.33 (-66.67)'],
+    ]);
+    expect(actual.every((stat) => !stat.fields.length && stat.displayRuns!.map((run) => run.text).join('') === stat.display)).toBe(true);
+    expect([current, next]).toEqual(before);
+    expect(compareEquipment({ a: 0, b: 3, c: NaN, d: 0 }, { a: 0, b: 3.001, c: 4, d: Infinity, e: 1 }).map((stat) => stat.display)).toEqual(
+      ['0 → 0', '3 → 3'],
+    );
+  });
+  it('keeps heat, unavailable damage, hidden stats and beam output on their declared basis', () => {
+    const snapshot = weaponJointFixture(),
+      values = jointFixtureValues(snapshot);
+    const current = projectWeaponPanel(snapshot, values).comparison;
+    const weapon = (tags: string) =>
+      projectWeaponPanel(snapshot, {
+        ...values,
+        spec: { state: 'present', value: { specClass: 'beam' } },
+        csv: {
+          state: 'present',
+          value: { ...jointObject(values.csv), tags, noDPSInTooltip: true, 'damage/second': '120', 'energy/second': '80' },
+        },
+      }).comparison;
+    expect(compareEquipment(current, weapon('')).map((s) => s.label)).toEqual(['装配点数', '武器射程']);
+    expect(compareEquipment(current, weapon('no_standard_data')).map((s) => s.label)).toEqual(['装配点数']);
+  });
+  it('keeps support range, combat range and swarm availability separate', () => {
+    const snapshot = wingJointFixture(),
+      values = jointFixtureValues(snapshot);
+    const stats = (role: string, tags: string) =>
+      projectWingPanel(snapshot, {
+        ...values,
+        wing: { state: 'present', value: { ...jointObject(values.wing), range: '600', role, tags } },
+      }).comparison;
+    const current = stats('SUPPORT', '');
+    expect(current).toMatchObject({ 支援范围: 600, 战机数量: 3, 单机结构: 750 });
+    expect(compareEquipment(current, stats('FIGHTER', '')).map((stat) => stat.label)).toEqual([
+      '装配点数',
+      '战机数量',
+      '更换时间 (秒)',
+      '单机结构',
+      '最高航速',
+    ]);
+    expect(compareEquipment(current, stats('FIGHTER', 'swarm_fighter')).map((stat) => stat.label)).toEqual(['单机结构', '最高航速']);
+  });
+});
 describe('weapon selector slot defaults and independent filters', () => {
   it.each([
     ['BALLISTIC', ['BALLISTIC']],

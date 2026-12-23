@@ -26,6 +26,7 @@
 - `src/app/components/immersive/ImmersiveHullScene.vue`：船体场景的媒体、导航与绘制装配。
 - `src/app/components/immersive/ImmersiveHullThumbnail.vue`：通过正式船体绘制交付静态成品。
 - `src/app/components/immersive/ImmersivePanelRow.vue`：共同字段行及标签排布。
+- `src/app/components/immersive/ImmersiveSection.vue`：候选比较区的分组标题。
 - `src/app/components/immersive/ImmersiveText.vue`：沉浸式文本片段与字体角色展示。
 - `src/app/components/immersive/ImmersiveWeaponIcon.vue`：武器图层与已装载导弹的缓存图标展示。
 - `src/app/components/immersive/immersive-render-context.ts`：只读与编辑展示契约。
@@ -92,7 +93,7 @@
 
 - 装配候选详情只响应实际来源依赖变化，目录按所属武器、联队、插件或模块类型接纳变化；普通字段保存直接消费实际联合结果。联队目录就绪时，独立装配写入按实际战机装配 ID 及来源路径匹配，包含尚未解析的联队引用。目录读取中、来源切换、目录改名及装配身份不明确时按完整依赖范围刷新。
 - 强制装备确认必须逐项交付原装备、候选、槽位、来源和完整诊断；清空展开全部装配及共享对象，武器组冲突通过下拉选择所用分组并支持展开查看其余完整内容。
-- 候选卡直接消费目录摘要，完整详情由悬停或焦点按独立通道读取；当前装备与详情绑定实际非空 ID，Ctrl 比较使用独立只读投影。
+- 候选卡直接消费目录摘要，完整详情由悬停或焦点按独立通道读取；当前装备与详情绑定实际非空 ID，Ctrl 比较使用独立只读投影，按两侧同名、有效且单位相同的指标显示当前值、候选值及差值。窄窗口纵向排列两份详情。
 - 候选图像必须由列表管理可见与邻近集合；候选首次进入可视区及上下各一个视口的提前量时挂载，窗口图片运行态保留已接纳解码和成品，重新可见同步消费当前来源的就绪结果，选择器关闭或目录身份切换时释放所属实例、活跃引用与等待。
 - 候选目录按 Mod 优先、Core 补集读取，搜索和筛选消费排序后的完整目录；三类候选默认按 OP 降序，同成本保持相对顺序，缺失成本保留诊断并置于末尾。
 - 「居中」旁的「杂项」浮层提供 SYSTEM 槽位、SYSTEM 武器及候选来源设置。

@@ -97,6 +97,7 @@
     v-if="hovered"
     :ref="(element) => (hover.surface.value = element as HTMLElement | null)"
     class="variant-picker-tooltip ui-layout-row"
+    :class="{ 'ui-layout-stack': stacked }"
     :style="{ ...hover.position.value, '--candidate-detail-width': detailPaneWidth + 'px' }"
     tabindex="-1"
     role="dialog"
@@ -113,16 +114,17 @@
       :root="root"
       :kind="kind"
       :id="hovered"
+      :compare-with="comparing ? installed?.comparison : undefined"
       :current-variant="kind === 'variants' && hovered === currentId ? moduleContext?.variant : undefined"
       :current-snapshot="moduleContext?.snapshot"
       :current-values="moduleContext?.values"
       :current-render="moduleContext?.render"
-    /><VariantCandidateDetails v-if="compare && currentId && currentId !== hovered" :root="root" :kind="kind" :id="currentId" />
+    /><VariantCandidateDetails v-if="comparing" ref="installed" :root="root" :kind="kind" :id="currentId" />
   </div>
 </template>
 <script setup lang="ts">
 import { useLayoutFrame } from '@/shared/runtime/use-layout-frame';
-import { computed, ref, onMounted, onScopeDispose, watch, type ComputedRef } from 'vue';
+import { computed, ref, useTemplateRef, nextTick, onMounted, onScopeDispose, watch, type ComputedRef } from 'vue';
 import { debugLog } from '@/shared/runtime/app-log-queue';
 import { useFieldInputs } from '@/shared/runtime/field-inputs';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
@@ -184,18 +186,21 @@ const surface = ref<HTMLElement | null>(null),
   sizes = ref<string[]>(props.kind === 'weapons' ? weaponFilterDefaults(props.weaponSlot!).sizes : []),
   manualId = ref(''),
   compare = ref(false);
-const viewportWidth = ref(window.innerWidth);
-const comparing = computed(() => compare.value && props.currentId && props.currentId !== hover.selected.value);
+const installed = useTemplateRef<InstanceType<typeof VariantCandidateDetails>>('installed');
+const availableWidth = ref(0);
+const comparing = computed(() => Boolean(compare.value && props.currentId && props.currentId !== hover.selected.value));
+const minimumPane = 320;
+const maximumPane = computed(() => (props.kind === 'variants' ? 832 : 422));
+const stacked = computed(() => comparing.value && availableWidth.value < 2 * minimumPane + 3);
+const paired = computed(() => comparing.value && !stacked.value);
 const detailPaneWidth = computed(() =>
-  Math.min(
-    props.kind === 'variants' ? 832 : 422,
-    Math.max(240, (viewportWidth.value - 411 - (comparing.value ? 3 : 0)) / (comparing.value ? 2 : 1)),
-  ),
+  Math.min(maximumPane.value, Math.max(minimumPane, (availableWidth.value - (paired.value ? 3 : 0)) / (paired.value ? 2 : 1))),
 );
-const detailWidth = computed(() => detailPaneWidth.value * (comparing.value ? 2 : 1) + (comparing.value ? 3 : 0));
+const detailWidth = computed(() => detailPaneWidth.value * (paired.value ? 2 : 1) + (paired.value ? 3 : 0));
 const hover = useImmersiveHover<string>(
   (): number => detailWidth.value,
   () => (props.kind === 'wings' ? 'right' : 'left'),
+  () => surface.value,
 );
 const hovered = computed(() => hover.selected.value ?? '');
 function showCandidate(id: string, event: MouseEvent | FocusEvent) {
@@ -268,18 +273,20 @@ const currentEntry = computed(
 );
 const position = ref({ left: '0px', top: '0px' });
 function locate() {
-  viewportWidth.value = window.innerWidth;
   const bounds = surface.value!.getBoundingClientRect();
-  const preferred =
-    props.kind === 'wings'
-      ? Math.min(props.anchor.x, window.innerWidth - bounds.width - detailWidth.value - 14)
-      : Math.max(props.anchor.x, detailWidth.value + 10);
+  // Keep the card under the pointer when Ctrl changes the number of detail panes.
+  const right = props.kind === 'wings';
+  const reserve = Math.min(maximumPane.value, window.innerWidth - bounds.width - 2 * 7 - 3);
+  const preferred = right
+    ? Math.min(props.anchor.x, window.innerWidth - bounds.width - reserve - 10)
+    : Math.max(props.anchor.x, reserve + 10);
   const x = Math.max(7, Math.min(preferred, window.innerWidth - bounds.width - 7));
+  availableWidth.value = (right ? window.innerWidth - x - bounds.width : x) - 10;
   const y = Math.max(7, Math.min(props.anchor.y - bounds.height / 2, window.innerHeight - bounds.height - 7));
   const left = x + 'px',
     top = y + 'px';
   if (position.value.left !== left || position.value.top !== top) position.value = { left, top };
-  hover.locate();
+  if (hovered.value) void nextTick(hover.locate);
   measureList();
 }
 const filtered = computed(() => {
@@ -369,7 +376,7 @@ watch(
   },
   { flush: 'post' },
 );
-watch(compare, locate, { flush: 'post' });
+watch(comparing, locate, { flush: 'post' });
 const inputs = useFieldInputs()!,
   feedback = useAppFeedback(),
   prefix = 'variant-picker/manual';
@@ -413,6 +420,7 @@ function choose(id: string) {
   emit('select', id, 'normal');
 }
 function compareKey(event: KeyboardEvent) {
+  if (event.isComposing) return;
   compare.value = props.kind !== 'variants' && event.ctrlKey;
   const row = (event.target as HTMLElement).closest<HTMLElement>('[data-entry-id]');
   if (event.type !== 'keydown' || !row || !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;

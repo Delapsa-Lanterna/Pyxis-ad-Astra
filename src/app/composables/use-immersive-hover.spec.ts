@@ -8,7 +8,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
-function harness() {
+function harness(horizontalAnchor?: () => HTMLElement) {
   const blocked = ref(false);
   vi.useFakeTimers();
   const disconnect = vi.fn();
@@ -24,7 +24,7 @@ function harness() {
   const own = mount(
     defineComponent({
       setup() {
-        hover = useImmersiveHover(() => 400);
+        hover = useImmersiveHover(() => 400, undefined, horizontalAnchor);
         return () =>
           h('div', [
             h(
@@ -54,6 +54,22 @@ describe('immersive hover ownership', () => {
     expect(hover.selected.value).toBeNull();
     hover.show('two', entry, 'focus');
     expect(hover.selected.value).toBe('two');
+    own.unmount();
+  });
+  it.each([
+    [100, 500],
+    [600, 197],
+  ])('clears the whole picker at x=%i and keeps the focused row as its vertical anchor', async (left, expected) => {
+    vi.stubGlobal('innerWidth', 1024);
+    const picker = document.createElement('div');
+    vi.spyOn(picker, 'getBoundingClientRect').mockReturnValue(new DOMRect(left, 10, 397, 500));
+    const { own, hover } = harness(() => picker);
+    const entry = own.get('button').element;
+    vi.spyOn(entry, 'getBoundingClientRect').mockReturnValue(new DOMRect(left + 6, 123, 375, 75));
+    entry.focus();
+    await flushPromises();
+    expect(hover.position.value).toEqual({ left: expected + 'px', top: '123px' });
+    expect(hover.anchor.value).toBe(entry);
     own.unmount();
   });
   it('keeps a keyboard-owned detail while the pointer leaves its focused entry', async () => {

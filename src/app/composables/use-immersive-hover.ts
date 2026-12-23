@@ -2,7 +2,11 @@ import { inject, ref, shallowRef, watch, nextTick, onScopeDispose } from 'vue';
 import { immersiveBlockedKey } from '@/app/components/immersive/immersive-render-context';
 import { useLayoutFrame } from '@/shared/runtime/use-layout-frame';
 
-export function useImmersiveHover<T>(width: () => number, side: () => 'left' | 'right' = () => 'right') {
+export function useImmersiveHover<T>(
+  width: () => number,
+  side: () => 'left' | 'right' = () => 'right',
+  horizontalAnchor?: () => HTMLElement | null,
+) {
   const blocked = inject(immersiveBlockedKey, ref(false));
   const selected = shallowRef<T | null>(null),
     anchor = shallowRef<HTMLElement | null>(null),
@@ -19,10 +23,11 @@ export function useImmersiveHover<T>(width: () => number, side: () => 'left' | '
   function locate() {
     if (!anchor.value || !surface.value) return;
     const origin = anchor.value.getBoundingClientRect(),
+      edge = horizontalAnchor?.()?.getBoundingClientRect() ?? origin,
       bounds = surface.value.getBoundingClientRect(),
       paneWidth = width();
-    const right = origin.right + 3,
-      left = origin.left - paneWidth - 3;
+    const right = edge.right + 3,
+      left = edge.left - paneWidth - 3;
     const preferred = side() === 'left' ? (left >= 7 ? left : right) : right + paneWidth + 7 <= window.innerWidth ? right : left;
     const next = {
       left: Math.max(7, Math.min(preferred, window.innerWidth - paneWidth - 7)) + 'px',

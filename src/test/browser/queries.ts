@@ -9,7 +9,7 @@ import { createShipSpec, createSystemSpec, createSkillSpec } from '@/domain/enti
 import { createWeaponSpec } from '@/domain/entity-write/spec-construction';
 import { miscConfigDefinition } from '@/domain/misc-config';
 import { entityTargetFixture } from '../fixtures/entity-target';
-import { jointWingVariant } from '@/domain/joint-edit';
+import { jointObject, jointWingVariant } from '@/domain/joint-edit';
 import { composeJson } from '@/domain/json-composition';
 import { isRowData } from '@/shared/lib/row-data';
 import { normalizeFsPath } from '@/shared/lib/paths';
@@ -142,9 +142,16 @@ export function catalogResult(
 
 export function gameCatalog(project: WorkspaceProject, kind: T.JointVariantCatalogKind): T.JointVariantEntry[] {
   const used = new Set<string>();
-  const fighters = new Map<string, Pick<T.JointVariantEntry, 'preview' | 'specVersion' | 'specSource'>>();
+  const fighters = new Map<string, Pick<T.JointVariantEntry, 'label' | 'preview' | 'specVersion' | 'specSource'>>();
   const sources = project.sources();
   const projectiles = new Map<string, T.JointPreviewSpec | null>();
+  const weaponRoles = new Map<string, string>();
+  if (kind === 'weapons')
+    for (const source of sources)
+      for (const { data, isComment } of source.tables.get('descriptions')!.rows) {
+        const id = String(data.id);
+        if (!isComment && data.type === 'WEAPON' && !weaponRoles.has(id)) weaponRoles.set(id, String(data.text2 ?? ''));
+      }
   function catalogSpec(kind: 'weapon' | 'projectile', id: string) {
     const entity = findEntity(project, kind, id);
     if (!entity) return null;
@@ -172,7 +179,16 @@ export function gameCatalog(project: WorkspaceProject, kind: T.JointVariantCatal
           ]
         : [],
     );
-    const result = { preview: { hull: hull!, spec: hull!.spec, specs }, specVersion: variant.sourceVersion, specSource: variant.source };
+    const ship = jointObject(records.find((record) => record.key === hull!.displayBindings.csv)?.value);
+    const skin = hull!.skinKeys.length ? jointObject(records.find((record) => record.key === hull!.skinKeys[0])?.value) : null;
+    const name = skin?.hullName || ship.name || hull!.spec.hullName || hull!.spec.hullId;
+    const label = [name, jointObject(variant.value).displayName].filter(Boolean).join(' ');
+    const result = {
+      label,
+      preview: { hull: hull!, spec: hull!.spec, specs },
+      specVersion: variant.sourceVersion,
+      specSource: variant.source,
+    };
     fighters.set(id, result);
     return result;
   }
@@ -222,7 +238,7 @@ export function gameCatalog(project: WorkspaceProject, kind: T.JointVariantCatal
         }
         return {
           id,
-          label: String(data.name ?? data.displayName ?? id),
+          label: wing?.label ?? String(data.name ?? data.displayName ?? id),
           data,
           spec,
           source: location,
@@ -230,7 +246,7 @@ export function gameCatalog(project: WorkspaceProject, kind: T.JointVariantCatal
           specSource: wing?.specSource ?? weapon?.source ?? null,
           specVersion: wing?.specVersion ?? weapon?.sourceVersion ?? null,
           resourceRefs,
-          primaryRole: String(data['role desc'] ?? data.role ?? ''),
+          primaryRole: kind === 'weapons' ? String(data.primaryRoleStr ?? '') || weaponRoles.get(id) || null : null,
           moduleHull: moduleHull ? { id: String(data.hullId), name: String(moduleHull.spec.hullName), hints: moduleHull.hints } : null,
           preview: wing?.preview ?? null,
           projectile,

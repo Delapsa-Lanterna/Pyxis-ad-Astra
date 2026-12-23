@@ -49,6 +49,7 @@ export interface WeaponPanel {
   heading: ImmersiveStat[];
   description: ImmersiveStat;
   primary: ImmersiveStat[];
+  comparison: Record<string, number>;
   ancillary: ImmersiveStat[];
   primarySettings: ImmersiveStat;
   ancillarySettings: ImmersiveStat;
@@ -339,6 +340,16 @@ export function projectWeaponPanel(
     heading,
     description: desc,
     primary: visiblePrimary,
+    comparison: {
+      装配点数: n('OPs'),
+      ...(!tags.includes('no_standard_data')
+        ? {
+            武器射程: n('range', 250),
+            ...(!stats.beam && !tags.includes('damage_special') ? { 单发伤害: stats.damage } : {}),
+            ...(!noDps ? { '持续伤害 / 秒': stats.sustained, '持续幅能 / 秒': stats.sustainedFlux } : {}),
+          }
+        : {}),
+    },
     ancillary: visibleAncillary,
     primarySettings,
     ancillarySettings,

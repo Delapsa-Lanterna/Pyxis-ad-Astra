@@ -17,6 +17,7 @@ export interface WingPanel {
   heading: ImmersiveStat[];
   description: ImmersiveStat;
   technical: ImmersiveStat[];
+  comparison: Record<string, number>;
   system: ImmersiveStat;
   systemRuns: TextRun[];
   armaments: string;
@@ -265,6 +266,17 @@ export function projectWingPanel(
     heading: [name, manufacturer],
     description,
     technical,
+    comparison: {
+      ...(!swarm
+        ? {
+            装配点数: number(wing['op cost'], NaN),
+            [role === 'SUPPORT' ? '支援范围' : '交战范围']: Math.trunc(number(wing.range, 0)),
+            战机数量: Math.trunc(number(wing.num, 1)),
+            '更换时间 (秒)': Math.trunc(number(wing.refit, 10)),
+          }
+        : {}),
+      ...(hull ? { 单机结构: Math.trunc(number(hv('hitpoints'), 1)), 最高航速: Math.trunc(number(hv('max speed'), 10)) } : {}),
+    },
     system,
     systemRuns: highlightedTextParts(
       schemaStringValue(systemData.text3) || schemaStringValue(systemData.text1) || '系统说明未提供',
