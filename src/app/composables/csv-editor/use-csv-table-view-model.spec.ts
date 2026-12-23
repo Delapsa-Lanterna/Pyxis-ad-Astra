@@ -23,6 +23,7 @@ import { pauseQueryReads } from '@/app/composables/use-query-read-owner';
 import type { CsvDraftRow, CsvTableIndex, CsvTableRowsRead } from '@/shared/types';
 const mocks = vi.hoisted(() => ({
   index: vi.fn<typeof CsvTableServiceModule.queryTableIndex>(),
+  locate: vi.fn<(key: string) => void>(),
   rows: vi.fn<typeof CsvTableServiceModule.queryTableRows>(),
   error: vi.fn(),
   choose: vi.fn<AppFeedback['choose']>(),
@@ -58,7 +59,7 @@ function harness() {
   wrapper = mount({
     setup() {
       const host = useWorkspaceCsvEditorHost(() => null);
-      vm = useCsvTableViewModel(useCsvEditorModel(host.target), host);
+      vm = useCsvTableViewModel(useCsvEditorModel(host.target), host, mocks.locate);
       return () => null;
     },
   });
@@ -66,6 +67,7 @@ function harness() {
 }
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.locate.mockImplementation((key) => useCsvEditorStore().selectRowByKey(target, key));
   mocks.sources.mockResolvedValue([]);
   mocks.sourceAffected.mockReturnValue(false);
   mocks.validation.mockImplementation(async (_session: string, request: CsvValidationRequest) => ({
@@ -491,11 +493,24 @@ describe('CSV index and keyed content owner', () => {
     expect(mocks.rows).toHaveBeenCalledTimes(0);
     expect(vm.gridModel.value.rowKeys).toHaveLength(1000);
   });
+  it('repeats grid location even when the target row is already selected', async () => {
+    harness();
+    await flushPromises();
+    const workspace = useWorkspaceStore();
+    for (let count = 1; count <= 2; count++) {
+      workspace.entityLocation = { ...target, kind: 'table', id: 'id-0', rowKey: 'key-0' };
+      await flushPromises();
+      expect(mocks.locate).toHaveBeenCalledTimes(count);
+      expect(mocks.locate).toHaveBeenLastCalledWith('key-0');
+      expect(workspace.entityLocation).toBeNull();
+    }
+    expect(mocks.rows).not.toHaveBeenCalled();
+  });
   it('locates an unloaded exact row and keeps an existing draft', async () => {
     harness();
     await flushPromises();
     useCsvEditorStore().updateCellValue({ ...target, rowKey: 'key-0', column: 'name' }, 'Local');
-    useWorkspaceStore().entityLocation = { ...target, kind: 'ship', id: 'id-900', rowKey: 'key-900' };
+    useWorkspaceStore().entityLocation = { ...target, kind: 'table', id: 'id-900', rowKey: 'key-900' };
     await flushPromises();
     expect(mocks.rows).toHaveBeenCalledWith('session', 'ships', ['key-900'], expect.any(AbortSignal));
     expect(csvEditorView(target).selectedRowKey).toBe('key-900');
@@ -514,11 +529,11 @@ describe('CSV index and keyed content owner', () => {
         }),
     );
     const workspace = useWorkspaceStore();
-    workspace.entityLocation = { ...target, kind: 'ship', id: 'id-900', rowKey: 'key-900' };
+    workspace.entityLocation = { ...target, kind: 'table', id: 'id-900', rowKey: 'key-900' };
     await flushPromises();
     if (reason === 'selection') useCsvEditorStore().selectRowByKey(target, 'key-10');
     else if (reason === 'table') useCsvEditorStore().switchTab(target.modRoot, 'wings');
-    else workspace.entityLocation = { ...target, kind: 'ship', id: 'id-800', rowKey: 'key-800' };
+    else workspace.entityLocation = { ...target, kind: 'table', id: 'id-800', rowKey: 'key-800' };
     await flushPromises();
     finish(readRows(['key-900']));
     await flushPromises();
@@ -529,9 +544,9 @@ describe('CSV index and keyed content owner', () => {
     harness();
     await flushPromises();
     mocks.rows.mockRejectedValueOnce(new Error('Unreadable target'));
-    useWorkspaceStore().entityLocation = { ...target, kind: 'ship', id: 'id-900', rowKey: 'key-900' };
+    useWorkspaceStore().entityLocation = { ...target, kind: 'table', id: 'id-900', rowKey: 'key-900' };
     await flushPromises();
-    expect(mocks.error).toHaveBeenCalledWith(expect.any(Error), '加载定位船体失败');
+    expect(mocks.error).toHaveBeenCalledWith(expect.any(Error), '加载定位记录失败');
   });
   it.each(['system id', 'defense id', 'travel drive'])('loads ship-system options when %s is the only column', async (key) => {
     mocks.index.mockResolvedValue(csvTableIndex([csvDraftRow({ [key]: '' }, 'key-0')], { header: [key] }));

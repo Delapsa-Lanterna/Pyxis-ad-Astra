@@ -51,8 +51,9 @@ describe('workspace CSV host', () => {
   });
   it('acknowledges only the original ship location on the matching table', () => {
     const own = fixture();
-    own.workspace.entityLocation = { sessionId: 's1', modRoot: 'M:/one', kind: 'ship', id: 'first', rowKey: 'one' };
+    own.workspace.entityLocation = { sessionId: 's1', modRoot: 'M:/one', kind: 'table', table: 'ships', id: 'first', rowKey: 'one' };
     const first = own.host.entityLocation.value!;
+    if (first.kind !== 'table') throw new Error('table location');
     own.workspace.entityLocation = { ...first, id: 'second', rowKey: 'two' };
     const next = own.host.entityLocation.value!;
     own.host.completeEntityLocation(first);
@@ -75,7 +76,12 @@ describe('workspace CSV host', () => {
       disabled: false,
     };
     own.host.locateWingReference(origin, { kind, id: 'resolved', ...(kind === 'ship' ? { rowKey: 'ship-row' } : {}) });
-    expect(own.workspace.entityLocation).toMatchObject({ sessionId: 's1', modRoot: 'M:/one', kind, id: 'resolved' });
+    expect(own.workspace.entityLocation).toMatchObject({
+      sessionId: 's1',
+      modRoot: 'M:/one',
+      kind: kind === 'ship' ? 'table' : kind,
+      id: 'resolved',
+    });
     expect(own.workspace.currentView).toBe(kind === 'ship' ? 'table' : 'json-editor');
   });
   it.each(['page', 'session', 'released'] as const)('ends a %s host action', (boundary) => {

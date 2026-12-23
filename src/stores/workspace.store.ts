@@ -15,6 +15,7 @@ import type {
 import { gameModsDirectoryPath } from '@/shared/lib/paths';
 import { isRowData } from '@/shared/lib/row-data';
 import { useProjectStore } from '@/stores/project.store';
+import { entityPages } from '@/domain/workspace/entity-locations';
 import { isCoreProjectManifest } from '@/domain/workspace/project-kind';
 
 interface ModNavigationState {
@@ -123,9 +124,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       location &&
       (location.sessionId !== activeSessionId.value ||
         location.modRoot !== activeModRoot.value ||
-        (location.kind === 'ship'
+        (location.kind === 'table'
           ? currentView.value !== 'table'
-          : currentView.value !== 'json-editor' || jsonPage.value !== (location.kind === 'skin' ? 'skins' : 'variants')))
+          : currentView.value !== 'json-editor' || jsonPage.value !== entityPages[location.kind]))
     )
       entityLocation.value = null;
   });

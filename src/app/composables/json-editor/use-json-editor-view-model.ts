@@ -181,6 +181,7 @@ export function useJsonEditorViewModel(definition: JsonDocumentDefinition, conte
       !items.value.some((item) => item.key === location.id)
     )
       return;
+    search.text = '';
     await selection.select(location.id, () => !disposed && active.value && context.entityLocation.value === location);
     if (!disposed && active.value && selectedId.value === location.id) context.completeEntityLocation(location);
   });

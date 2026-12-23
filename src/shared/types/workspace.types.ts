@@ -1,3 +1,4 @@
+import type { EntityLocationTarget } from '@/shared/types/entity-query.types';
 import type { ErrorDiagnostic } from '@/shared/types/error.types';
 /** Metadata for one imported Mod in the workspace */
 export interface ModEntry {
@@ -22,13 +23,11 @@ export interface ModOpeningFailure {
   file: ModOpeningFailureFile | null;
 }
 
-export interface WorkspaceEntityLocation {
+export type WorkspaceEntityLocation = Exclude<EntityLocationTarget, { kind: 'projectile' }> & {
   sessionId: string;
   modRoot: string;
-  kind: 'ship' | 'skin' | 'variant';
   id: string;
-  rowKey?: string;
-}
+};
 
 /** Which main-content view is shown */
 export type WorkspaceView = 'overview' | 'table' | 'settings' | 'mod-overview' | 'file-history' | 'json-editor' | 'about' | 'file-browser';

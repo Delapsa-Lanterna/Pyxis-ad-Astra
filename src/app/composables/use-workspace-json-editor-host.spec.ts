@@ -55,7 +55,14 @@ describe('workspace JSON host', () => {
     host.locateBaseHull(origin, { id: 'hull', rowKey: 'row' });
     expect(workspace.currentView).toBe('table');
     expect(useCsvEditorStore().getCsvModState('M:/one')!.currentTab).toBe('ships');
-    expect(workspace.entityLocation).toEqual({ sessionId: 's1', modRoot: 'M:/one', kind: 'ship', id: 'hull', rowKey: 'row' });
+    expect(workspace.entityLocation).toEqual({
+      sessionId: 's1',
+      modRoot: 'M:/one',
+      kind: 'table',
+      table: 'ships',
+      id: 'hull',
+      rowKey: 'row',
+    });
   });
   it.each(['page', 'session', 'released'] as const)('ends actions from a %s host', (boundary) => {
     const { workspace, project, scope, host } = fixture();

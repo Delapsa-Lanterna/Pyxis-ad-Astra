@@ -1,4 +1,7 @@
 import * as workspaceNavigation from '@/orchestrators/workspace-navigation.orchestrator';
+import { entityPages, type WorkspaceSearchMatch } from '@/domain/workspace/entity-locations';
+import { openSpecProjectileEditorWindow } from '@/windows/spec-editor.window';
+import { useProjectStore } from '@/stores/project.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { useCsvEditorStore } from '@/stores/csv-editor.store';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
@@ -43,6 +46,34 @@ export function useWorkspaceNavigationActions() {
             .catch((error: unknown) => feedback.error(error, '打开原版失败'));
       },
       { modRoot, page: 'core' },
+    );
+  }
+
+  function locateEntity({ entry, sessionId, mod }: WorkspaceSearchMatch) {
+    const modRoot = mod.modRoot;
+    confirmNavigation(
+      () => {
+        const manifest = useProjectStore().getManifest(modRoot);
+        if (manifest?.sessionId !== sessionId) {
+          feedback.info('项目已切换，请重新查找。');
+          return;
+        }
+        const identity = { sessionId, modRoot, id: entry.id };
+        if (entry.kind === 'projectile') {
+          void openSpecProjectileEditorWindow({ ...identity, starsectorRoot: manifest.starsectorRoot }).catch((error) =>
+            feedback.error(error, '打开弹体编辑器失败'),
+          );
+          return;
+        }
+        if (entry.kind === 'table') {
+          workspaceNavigation.navigateToModTable(modRoot, entry.table);
+          workspace.entityLocation = { ...identity, kind: 'table', table: entry.table, rowKey: entry.rowKey };
+        } else {
+          workspaceNavigation.navigateToModJson(modRoot, entityPages[entry.kind]);
+          workspace.entityLocation = { ...identity, kind: entry.kind };
+        }
+      },
+      { modRoot, page: entry.kind, id: entry.id },
     );
   }
 
@@ -151,6 +182,7 @@ export function useWorkspaceNavigationActions() {
 
   return {
     coreModRoot,
+    locateEntity,
     openCore,
     openProjectCodeEditor,
     activateModTab,

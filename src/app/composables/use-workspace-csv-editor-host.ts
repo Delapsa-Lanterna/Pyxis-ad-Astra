@@ -42,14 +42,17 @@ export function useWorkspaceCsvEditorHost(getConfiguredGameRoot: () => string | 
     if (!disposed && workspace.entityLocation === location) workspace.entityLocation = null;
   };
   const completeEntityLocation: CsvEditorHost['completeEntityLocation'] = (location) => {
-    if (target.value?.table === 'ships' && location.kind === 'ship' && matches({ ...location, table: 'ships' }))
-      cancelEntityLocation(location);
+    if (location.kind === 'table' && matches(location)) cancelEntityLocation(location);
   };
   const locateWingReference: CsvEditorHost['locateWingReference'] = (origin, location) => {
     if (!matches({ ...origin, table: 'wings' }) || tables.getCsvModState(origin.modRoot)!.selectedRowKey !== origin.rowKey) return;
     if (location.kind === 'ship') navigateToModTable(origin.modRoot, 'ships');
     else navigateToModJson(origin.modRoot, location.kind === 'skin' ? 'skins' : 'variants');
-    workspace.entityLocation = { sessionId: origin.sessionId, modRoot: origin.modRoot, ...location };
+    const identity = { sessionId: origin.sessionId, modRoot: origin.modRoot, id: location.id };
+    workspace.entityLocation =
+      location.kind === 'ship'
+        ? { ...identity, kind: 'table', table: 'ships', rowKey: location.rowKey! }
+        : { ...identity, kind: location.kind };
   };
   return {
     target,

@@ -13,6 +13,6 @@ export interface CsvEditorHost {
   cancelEntityLocation: (location: Readonly<WorkspaceEntityLocation>) => void;
   locateWingReference: (
     origin: Extract<TableDetailAction, { type: 'wing-navigation' }>,
-    location: Pick<WorkspaceEntityLocation, 'kind' | 'id' | 'rowKey'>,
+    location: { kind: 'ship' | 'skin' | 'variant'; id: string; rowKey?: string },
   ) => void;
 }

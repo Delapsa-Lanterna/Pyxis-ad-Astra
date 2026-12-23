@@ -18,6 +18,7 @@
 - `src/app/composables/use-main-window-shortcuts.ts`：主窗口保存与工作区历史命令装配。
 - `src/app/composables/use-mod-navigation-panel.ts`：Mod 导航面板的宽窄布局、展开、焦点和监听释放。
 - `src/app/composables/use-workspace-csv-editor-host.ts`：当前 CSV 完整目标、有效游戏根、持久列宽与实体定位交接。
+- `src/app/composables/use-workspace-entity-search.ts`：当前项目与已载入项目的目录读取、草稿投影和失败重试。
 - `src/app/composables/use-workspace-file-history-view-model.ts`：工作区历史页的读取寿命、菜单、确认及用户动作。
 - `src/app/composables/use-workspace-json-editor-host.ts`：当前 JSON 页面目标、定位完成回执及已解析基础船体的导航交接。
 - `src/app/composables/use-workspace-mod-creation.ts`：总览创建目的地、对话框状态及创建结果的工作区接纳。
@@ -47,6 +48,7 @@
 - `src/app/composables/use-window-close-state.ts`：窗口操作锁、具名关闭请求、内容参与登记和卸载释放。
 - `src/app/composables/use-window-shortcuts.ts`：窗口键盘监听、命中路由及关闭屏蔽。
 - `src/domain/csv-editor/associated-spec-candidates.ts`：表格草稿、操作历史、关联规格及展示投影。
+- `src/domain/csv-editor/csv-rule-context.ts`：定位目录中的表格草稿消费正式业务行判定。
 - `src/domain/misc-config.ts`：按杂项配置选择解析活动 CSV 目标。
 - `src/domain/mod-creation/new-mod-template.ts`：模板与校验，拥有 ID/名称/版本规则与 mod-info 默认值。
 - `src/domain/project/load-diagnostics.ts`：加载警告与打开失败的诊断投影。
@@ -57,6 +59,7 @@
 - `src/services/code-editor.service.ts`：捕获正式项目身份并打开或聚焦独立代码窗口。
 - `src/services/core-assets.service.ts`：Core 读取与缓存清理协议。
 - `src/services/directory.service.ts`：目录识别与游戏概览扫描结果。
+- `src/services/entity-query.service.ts`：按会话读取本地实体名称、ID、表及正式行键。
 - `src/services/file-history.service.ts`：历史读取、清空与按条目回放能力包装。
 - `src/services/java-project.service.ts`：工程窗口请求主窗口 Java 设置导航。
 - `src/services/project-readiness.service.ts`：窗口内按 session 维护正式内容读取门控。
@@ -75,6 +78,7 @@
 - `src/stores/project-sync.store.ts`：当前待办、错误和项目等待状态。
 - `src/stores/project.store.ts`：按 Mod 根查询正式清单与 session，当前项目投影消费原清单引用。
 - `src/stores/save-command.store.ts`：文档保存句柄、进行中动作、等待与关闭交接登记。
+- `src/windows/spec-editor.window.ts`：定位弹体后按所属项目身份打开规格窗口。
 
 ### 关联
 
@@ -173,6 +177,7 @@
 - 来源切换与启动恢复必须将最终快照处理纳入实际关闭任务；切换任务在关闭准备完成后登记。
 - 来源切换的成功、取消及关闭错误必须各完成一次最终快照；写盘错误交付正在等待该任务的关闭。
 - 子窗口关闭取消或保存失败必须保留所属 Mod 运行态；主窗口关闭等待全部会话的窗口生命周期交接。
+- 标题栏或 Ctrl+P 按已载入项目查找名称、ID、类别和 Mod 名称，当前项目优先、精确命中优先；表格结果合入本地草稿。打开结果前等待保存、提交当前输入并复核会话。
 - 实体定位请求必须由工作区持有并消费完整 session、Mod、种类、实体 ID 和所属行键，目标页面在读取、精确选择和滚动时消费请求；导航离开或 session 变化释放请求。
 - 导航、窗口关闭、Mod 移除及工作区关闭必须先重试所属待同步结果；失败保持当前编辑面，成功后重新判定 dirty。
 - 工作区恢复必须同时核对工作区代次及窗口壳接纳权；关闭撤销所属代次，迟到快照严禁建立运行态，迟到 session 由目录打开 owner 清理。

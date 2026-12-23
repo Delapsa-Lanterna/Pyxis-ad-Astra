@@ -4,10 +4,12 @@
     :narrow="modNavigationPanel.state.narrow"
     :navigation-expanded="modNavigationPanel.state.wideExpanded"
     :data-theme="settings.theme"
-    ><template #titlebar><TitleBar @show-settings="navigation.showSettings" @show-about="navigation.showAbout" /></template
+    ><template #titlebar
+      ><TitleBar @search="showSearch" @show-settings="navigation.showSettings" @show-about="navigation.showAbout" /></template
     ><template #tabs><ModTabsBar :refresh-actions="actions" @remove-mod="actions.confirmRemoveMod" /></template
     ><template #navigation><ModNavigation /></template
     ><template #notice>
+      <WorkspaceEntitySearch v-if="searchOpen" @close="searchOpen = false" @locate="locateEntity" />
       <div v-if="actions.openingDirectory.value || actions.refreshingWorkspace.value" class="ui-notice" role="status">
         <div v-if="actions.openingDirectory.value">正在打开目录…</div>
         <div v-if="actions.refreshingWorkspace.value">正在刷新工作区…</div>
@@ -81,6 +83,7 @@ import ModNavigation from '@/app/components/ModNavigation.vue';
 import ModTabsBar from '@/app/components/ModTabsBar.vue';
 import { useSettingsStore } from '@/stores/settings.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import type { WorkspaceSearchMatch } from '@/domain/workspace/entity-locations';
 import { useCsvHistoryLimit } from '@/app/composables/use-app-lifecycle-assembly';
 import { useWorkspaceNavigationActions } from '@/app/composables/use-workspace-navigation-actions';
 import { useWorkspaceShellActions } from '@/app/composables/use-workspace-shell-actions';
@@ -95,6 +98,7 @@ import { useProjectStore } from '@/stores/project.store';
 import { debugLog } from '@/shared/runtime/app-log-queue';
 import { setRuntimeErrorContext } from '@/app/runtime-error-monitor';
 
+const WorkspaceEntitySearch = defineAsyncComponent(() => import('@/app/components/workspace/WorkspaceEntitySearch.vue'));
 const OverviewPage = defineAsyncComponent(() => import('@/app/components/OverviewPage.vue'));
 const SettingsPage = defineAsyncComponent(() => import('@/app/components/SettingsPage.vue'));
 const JavaAnalysisCard = defineAsyncComponent(() => import('@/app/components/java-analysis/JavaAnalysisCard.vue'));
@@ -121,7 +125,15 @@ const feedback = useAppFeedback();
 const actions = useWorkspaceShellActions(feedback);
 const flushWorkspace = useWorkspaceShellLifecycle(feedback, (candidates) => selectCsvAssociatedSpecs(feedback, candidates));
 const saveCommand = useSaveCommandStore();
-useMainWindowShortcuts(feedback);
+const searchOpen = ref(false);
+function showSearch() {
+  searchOpen.value = true;
+}
+function locateEntity(match: WorkspaceSearchMatch) {
+  searchOpen.value = false;
+  navigation.locateEntity(match);
+}
+useMainWindowShortcuts(feedback, showSearch);
 const hasUnsavedMainWindowChanges = computed(() => workspace.loadedModList.some((mod) => draftSessions.hasUnsavedWorkForMod(mod.modRoot)));
 const releaseRuntimeErrorContext = setRuntimeErrorContext(() => ({
   page: workspace.currentView,

@@ -17,6 +17,19 @@
     </div>
 
     <div class="titlebar-controls ui-layout-row ui-layout-center" @pointerdown.stop @dblclick.stop>
+      <button
+        v-if="!title"
+        type="button"
+        class="titlebar-button ui-button ui-control-button ui-text-soft ui-layout-grid ui-control-reset"
+        title="定位实体 (Ctrl+P)"
+        aria-label="定位实体"
+        @click="emit('search')"
+      >
+        <svg class="titlebar-button-icon ui-control-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="10" cy="10" r="6.5" />
+          <path d="m15 15 5.5 5.5" />
+        </svg>
+      </button>
       <n-popover v-if="!title" v-model:show="workspaceMenuVisible" placement="bottom-end" trigger="click">
         <template #trigger>
           <button
@@ -117,7 +130,7 @@ const props = defineProps<{ title?: string; subtitle?: string }>();
 const settings = useSettingsStore();
 const isMaximized = ref(false);
 const workspaceMenuVisible = ref(false);
-const emit = defineEmits<{ 'show-settings': []; 'show-about': [] }>();
+const emit = defineEmits<{ search: []; 'show-settings': []; 'show-about': [] }>();
 
 async function refreshMaximized() {
   isMaximized.value = await isCurrentWindowMaximized();

@@ -28,7 +28,7 @@ import { currentWindowLabel } from '@/windows/current.window';
 import { formatError } from '@/shared/lib/errors';
 import { waitForRead } from '@/shared/runtime/read-request';
 
-export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost) {
+export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost, locateRow: (rowKey: string) => void) {
   const tables = useCsvEditorStore();
   const project = useProjectStore();
   const view = model.view;
@@ -129,7 +129,7 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost)
     targetKey,
     () => {
       searchRevision++;
-      if (host.entityLocation.value?.kind === 'ship') host.cancelEntityLocation(host.entityLocation.value);
+      if (host.entityLocation.value?.kind === 'table') host.cancelEntityLocation(host.entityLocation.value);
     },
     { flush: 'sync' },
   );
@@ -137,7 +137,7 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost)
   watch(
     () => view.selectedRowKey,
     () => {
-      if (host.entityLocation.value?.kind === 'ship') {
+      if (host.entityLocation.value?.kind === 'table') {
         host.cancelEntityLocation(host.entityLocation.value);
         reads.revoke('consumer', 'location');
       }
@@ -503,19 +503,23 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost)
       captured = target.value;
     if (
       !location ||
-      location.kind !== 'ship' ||
-      captured?.table !== 'ships' ||
+      location.kind !== 'table' ||
+      captured?.table !== location.table ||
       captured.sessionId !== location.sessionId ||
       captured.modRoot !== location.modRoot ||
       !windowReady.value
     )
       return;
-    if (!view.rowKeys.includes(location.rowKey!)) return;
-    if (!view.rowsByKey[location.rowKey!]) {
+    if (!view.rowKeys.includes(location.rowKey)) {
+      if (view.searchText) await setSearchText('');
+      else host.cancelEntityLocation(location);
+      return;
+    }
+    if (!view.rowsByKey[location.rowKey]) {
       const accepted = await reads.consume(
         'location',
         location,
-        (signal) => queryTableRows(captured.sessionId, 'ships', [location.rowKey!], signal),
+        (signal) => queryTableRows(captured.sessionId, location.table, [location.rowKey], signal),
         {
           ready: (rows) => {
             if (host.entityLocation.value === location && targetKey.value === JSON.stringify(captured))
@@ -523,13 +527,13 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost)
           },
           error: (error) => {
             if (host.entityLocation.value === location && targetKey.value === JSON.stringify(captured))
-              feedback.error(error, '加载定位船体失败');
+              feedback.error(error, '加载定位记录失败');
           },
         },
       );
       if (!accepted || host.entityLocation.value !== location || targetKey.value !== JSON.stringify(captured)) return;
     }
-    tables.selectRowByKey(captured, location.rowKey!);
+    locateRow(location.rowKey);
     host.completeEntityLocation(location);
   }
   watch(

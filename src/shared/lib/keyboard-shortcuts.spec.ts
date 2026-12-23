@@ -16,6 +16,12 @@ function keyEvent(init: { key: string; ctrl?: boolean; shift?: boolean; alt?: bo
 }
 
 describe('shortcutCommandFromKeyEvent', () => {
+  it('resolves entity location from both workspace and input focus', () => {
+    expect(shortcutCommandFromKeyEvent(keyEvent({ key: 'p', ctrl: true }))).toBe('locate');
+    expect(shortcutCommandFromKeyEvent(keyEvent({ key: 'P', ctrl: true, inInput: true }))).toBe('locate');
+    expect(shortcutCommandFromKeyEvent(keyEvent({ key: 'P', ctrl: true, shift: true }))).toBeNull();
+    expect(shortcutCommandFromKeyEvent(new KeyboardEvent('keydown', { key: 'p', ctrlKey: true, isComposing: true }))).toBeNull();
+  });
   it('maps Ctrl+S to save even inside editable targets', () => {
     expect(shortcutCommandFromKeyEvent(keyEvent({ key: 's', ctrl: true }))).toBe('save');
     expect(shortcutCommandFromKeyEvent(keyEvent({ key: 's', ctrl: true, inInput: true }))).toBe('save');

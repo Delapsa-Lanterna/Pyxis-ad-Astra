@@ -106,6 +106,7 @@
 - `src/app/components/spec-editor/ship/SpecShipEditor.vue`：舰船画布、检查器与行为测试。
 - `src/app/components/spec-editor/system/SpecSystemEditor.vue`：系统表单展示与事件绑定入口。
 - `src/app/components/spec-editor/weapon/SpecWeaponEditor.vue`：武器画布、检查器与行为测试。
+- `src/app/components/workspace/WorkspaceEntitySearch.vue`：主窗口的跨项目实体定位面板。
 - `src/app/composables/csv-editor/csv-associated-spec-selection.ts`：CSV 查询、输入、动作装配与保存参与者。
 - `src/app/composables/field-editor/use-field-edit-mode.ts`：来源读取、路径选择、输入模式、行身份及选项媒体寿命。
 - `src/app/composables/immersive-editor/use-immersive-editor-runtime.ts`：联合会话、历史、字段与关联读取运行态。
@@ -154,6 +155,7 @@
 - `src/domain/spec-editor/ship/`：舰船字段、文档、几何与内置武器的纯规则。
 - `src/domain/spec-editor/system/spec-system-fields.ts`：系统结构化字段与规格归一化。
 - `src/domain/spec-editor/weapon/spec-weapon-fields.ts`：发射点动作、镜像及操作预览规则。
+- `src/domain/workspace/entity-locations.ts`：主窗口定位结果交接。
 - `src/env.d.ts`：启动诊断消费的公共构建版本声明。
 - `src/orchestrators/file-history-replay.orchestrator.ts`：明确目标的历史摘要刷新、回放计划、复核、执行及实际结果交付。
 - `src/orchestrators/mod-save.orchestrator.ts`：所属窗口的 Mod 保存协调实例与结果交付。

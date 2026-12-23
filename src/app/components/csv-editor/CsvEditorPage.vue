@@ -138,7 +138,7 @@ const tableEditor = useTemplateRef<InstanceType<typeof CsvTableEditor>>('tableEd
 async function deleteRows() {
   if (!(await tableEditor.value!.deleteRows())) await actions.deleteSelectedRow();
 }
-const csvTable = useCsvTableViewModel(model, host);
+const csvTable = useCsvTableViewModel(model, host, (rowKey) => tableEditor.value!.locate(rowKey));
 
 async function locateProblem(issue: FieldProblem) {
   const target = await csvTable.locateProblem(issue);

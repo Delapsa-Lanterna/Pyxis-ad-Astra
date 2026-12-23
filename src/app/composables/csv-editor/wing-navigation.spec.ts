@@ -73,7 +73,12 @@ describe('wing reference navigation', () => {
     mocks.resolve.mockResolvedValue({ kind, id: 'target_id', source: 'mod', rowKey: kind === 'ship' ? 'ship-row' : undefined });
     own.actions.handleDetailAction(own.request(kind === 'variant' ? 'variant' : 'hull'));
     await flushPromises();
-    expect(own.workspace.entityLocation).toMatchObject({ sessionId: 's', modRoot: 'M:/mod', kind, id: 'target_id' });
+    expect(own.workspace.entityLocation).toMatchObject({
+      sessionId: 's',
+      modRoot: 'M:/mod',
+      kind: kind === 'ship' ? 'table' : kind,
+      id: 'target_id',
+    });
     expect(own.workspace.currentView).toBe(kind === 'ship' ? 'table' : 'json-editor');
     expect(
       kind === 'ship'

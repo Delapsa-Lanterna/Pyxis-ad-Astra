@@ -72,6 +72,42 @@ describe('useWorkspaceNavigationActions', () => {
     mocks.openMod.mockResolvedValue({ type: 'mod-loaded', warnings: [] });
   });
 
+  it('rechecks a located session after the active save finishes', async () => {
+    const mod = { modRoot: 'M:/test', displayName: 'Demo', version: '1', status: 'ready' as const };
+    const manifest = sessionUpdateFixture('old', mod.modRoot).content.manifest;
+    useProjectStore().registerProjectManifest(manifest);
+    useWorkspaceStore().registerMod(mod);
+    let finish!: (ok: boolean) => void;
+    vi.spyOn(useSaveCommandStore(), 'waitForSaves').mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const navigation = useWorkspaceNavigationActions();
+    const match = {
+      mod,
+      sessionId: 'old',
+      category: '武器',
+      entry: { kind: 'table' as const, table: 'weapons' as const, rowKey: 'key', id: 'one', name: 'Sample' },
+    };
+    navigation.locateEntity(match);
+    useProjectStore().registerProjectManifest({ ...manifest, sessionId: 'new' });
+    finish(true);
+    await flushPromises();
+    expect(mocks.navigation.navigateToModTable).not.toHaveBeenCalled();
+    expect(mocks.feedback.info).toHaveBeenCalledOnce();
+    navigation.locateEntity({ ...match, sessionId: 'new' });
+    expect(mocks.navigation.navigateToModTable).toHaveBeenCalledWith(mod.modRoot, 'weapons');
+    expect(useWorkspaceStore().entityLocation).toEqual({
+      sessionId: 'new',
+      modRoot: mod.modRoot,
+      kind: 'table',
+      table: 'weapons',
+      id: 'one',
+      rowKey: 'key',
+    });
+  });
+
   it('follows the effective Core root and its release', () => {
     const core = useCoreAssetsStore();
     const actions = useWorkspaceNavigationActions();

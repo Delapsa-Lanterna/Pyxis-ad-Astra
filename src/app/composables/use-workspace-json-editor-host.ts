@@ -1,4 +1,5 @@
 import { computed, onScopeDispose } from 'vue';
+import { entityPages } from '@/domain/workspace/entity-locations';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { navigateToModTable } from '@/orchestrators/workspace-navigation.orchestrator';
 import type { JsonEditorHost, JsonEditorPageTarget } from './json-editor/json-editor-context';
@@ -23,7 +24,8 @@ export function useWorkspaceJsonEditorHost(): JsonEditorHost {
       workspace.entityLocation === location &&
       target?.sessionId === location.sessionId &&
       target.modRoot === location.modRoot &&
-      target.page === (location.kind === 'skin' ? 'skins' : 'variants')
+      location.kind !== 'table' &&
+      target.page === entityPages[location.kind]
     )
       workspace.entityLocation = null;
   };
@@ -31,7 +33,7 @@ export function useWorkspaceJsonEditorHost(): JsonEditorHost {
     const target = pageTarget.value;
     if (disposed || target?.page !== 'skins' || target.sessionId !== origin.sessionId || target.modRoot !== origin.modRoot) return;
     navigateToModTable(origin.modRoot, 'ships');
-    workspace.entityLocation = { sessionId: origin.sessionId, modRoot: origin.modRoot, kind: 'ship', ...hull };
+    workspace.entityLocation = { sessionId: origin.sessionId, modRoot: origin.modRoot, kind: 'table', table: 'ships', ...hull };
   };
   return { pageTarget, entityLocation, completeEntityLocation, locateBaseHull };
 }

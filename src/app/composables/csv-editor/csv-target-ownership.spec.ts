@@ -59,7 +59,7 @@ function harness() {
   wrapper = mount({
     setup() {
       const host = useWorkspaceCsvEditorHost(() => null);
-      vm = useCsvTableViewModel(useCsvEditorModel(host.target), host);
+      vm = useCsvTableViewModel(useCsvEditorModel(host.target), host, vi.fn());
       return () => null;
     },
   });

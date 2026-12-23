@@ -24,6 +24,10 @@ export function useWindowShortcuts(handlers: WindowShortcutHandlers) {
     }
     const command = shortcutCommandFromKeyEvent(event, { undoRedoInEditable: handlers.undoRedoInEditable });
     if (command) {
+      if (command === 'locate' && (event.repeat || document.querySelector('[aria-modal="true"]'))) {
+        if (handlers.commands?.locate) event.preventDefault();
+        return;
+      }
       if (command === 'close' && (event.isComposing || document.querySelector('[aria-modal="true"]:not([style*="display: none"])'))) return;
       if (command === 'saveMod' && event.repeat) return;
       const commandHandler = handlers.commands?.[command];

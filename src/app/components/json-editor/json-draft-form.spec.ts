@@ -889,7 +889,8 @@ describe('JSON common workspace and form', () => {
     expect(useWorkspaceStore().entityLocation).toMatchObject({
       sessionId: 's1',
       modRoot: 'M:/one',
-      kind: 'ship',
+      kind: 'table',
+      table: 'ships',
       id: 'hull',
       rowKey: 'ship-row',
     });
