@@ -38,6 +38,7 @@ export function createEditorCase(element: HTMLElement, options: RunOptions) {
     for (const [key, entry] of workspace.windows)
       if (key !== 'main' && !frames.has(key)) {
         const frame = window.document.createElement('iframe');
+        frame.classList.add('ui-layout-stretch');
         frame.dataset.window = key;
         frame.title = entry.context!.title;
         frame.src = browserBase() + '?window=' + encodeURIComponent(key);
