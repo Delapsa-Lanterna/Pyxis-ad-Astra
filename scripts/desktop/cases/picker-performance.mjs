@@ -25,12 +25,18 @@ export async function pickerPerformance({ launch, fixture, check, options, runs 
   const root = { sessionId: manifest.sessionId, modRoot: manifest.modRoot, kind: /** @type {const} */ ('variant'), id: 'sample_variant' };
   const { editor, session, viewport, firstOpen } = await openImmersiveWindow(app, root);
   const list = editor.locator(kind === 'hullmods' ? '.variant-hullmod-list' : '.variant-picker-list');
+  const variantPath = join(fixture.mod, 'data/variants/sample.variant');
+  async function saveVariant() {
+    await editor.getByRole('button', { name: '保存', exact: true }).click();
+    await editor.getByRole('status').filter({ hasText: '已保存' }).waitFor();
+    return JSON.parse(await readFile(variantPath, 'utf8'));
+  }
   const run = createTestRun({
     scenario: kind,
     parameters: { entries: options.count },
     units: { entries: 'entries' },
     execution: 'native',
-    completion: '候选绘制完成；选择后装配内容写盘并核对，窗口与目标释放',
+    completion: '候选绘制完成，核对选择和清空后的写盘内容、提交及目录查询次数，释放窗口与目标',
     environment: { ...app.environment, ...viewport },
     warmup: options.warmup,
     rounds: options.rounds,
@@ -40,11 +46,23 @@ export async function pickerPerformance({ launch, fixture, check, options, runs 
   runs.push(run);
   try {
     const query = { root, rowKey: null, values: null, newSources: [], catalog: kind };
-    const catalog = await editor.evaluate(
-      (payload) => Reflect.get(globalThis, '__TAURI_INTERNALS__').invoke('query_joint_edit', { payload }),
-      query,
-    );
-    assert.equal(catalog.catalog.entries.length, options.count);
+    const catalog = await editor.evaluate(async (payload) => {
+      const began = performance.now();
+      const result = await Reflect.get(globalThis, '__TAURI_INTERNALS__').invoke('query_joint_edit', { payload });
+      const milliseconds = performance.now() - began;
+      const calls = Reflect.get(globalThis, '__immersiveCalls').splice(0);
+      return {
+        milliseconds,
+        bytes: new TextEncoder().encode(JSON.stringify(result)).length,
+        count: result.catalog.entries.length,
+        previews: Object.keys(result.catalog.wingPreviews),
+        observed: calls.some((/** @type {{catalog?:string}} */ call) => call.catalog === payload.catalog),
+      };
+    }, query);
+    assert.ok(catalog.observed, 'Direct catalog request observed');
+    assert.equal(catalog.count, options.count);
+    assert.deepEqual(catalog.previews, kind === 'wings' ? ['sample_fighter'] : []);
+    run.resources.catalog = catalog;
     for (let iteration = 0; iteration < options.warmup + options.rounds; iteration++)
       await check(kind + ':' + iteration, async () => {
         const metrics = /** @type {Record<string,number>} */ ({});
@@ -95,9 +113,7 @@ export async function pickerPerformance({ launch, fixture, check, options, runs 
         await list.waitFor({ state: 'hidden' });
         metrics.select = performance.now() - selected;
         metrics.close = performance.now() - closed;
-        await editor.getByRole('button', { name: '保存', exact: true }).click();
-        await editor.getByRole('status').filter({ hasText: '已保存' }).waitFor();
-        const disk = JSON.parse(await readFile(join(fixture.mod, 'data/variants/sample.variant'), 'utf8'));
+        const disk = await saveVariant();
         if (kind === 'weapons')
           assert.ok(
             disk.weaponGroups.some((/** @type {{weapons:Record<string,string>}} */ group) => Object.values(group.weapons).includes(id)),
@@ -106,14 +122,27 @@ export async function pickerPerformance({ launch, fixture, check, options, runs 
         await editor.getByRole('button', { name: '清空装配', exact: true }).click();
         await editor.getByRole('dialog').getByRole('button', { name: '清空装配', exact: true }).click();
         await editor.getByRole('status').filter({ hasText: '未保存' }).waitFor();
-        await editor.getByRole('button', { name: '保存', exact: true }).click();
-        await editor.getByRole('status').filter({ hasText: '已保存' }).waitFor();
+        const cleared = await saveVariant();
+        assert.deepEqual(cleared.weaponGroups, []);
+        assert.deepEqual(cleared.wings, kind === 'wings' ? [''] : []);
+        assert.deepEqual(cleared.hullMods, []);
+        const calls = /** @type {{command:string,catalog?:string}[]} */ (
+          await editor.evaluate(() => Reflect.get(globalThis, '__immersiveCalls').splice(0))
+        );
+        const writes = calls.filter((call) => call.command === 'save_project').length;
+        const reads = calls.filter((call) => call.catalog === kind).length;
+        assert.equal(writes, 2, JSON.stringify(calls));
+        if (iteration > 0) assert.equal(reads, 0, JSON.stringify(calls));
+        metrics.saves = writes;
+        metrics.catalogReads = reads;
         run.samples.push({
           iteration,
           phase: iteration < options.warmup ? 'warmup' : 'measurement',
           metrics,
           assertions: [
-            { name: '候选数量', pass: true, actual: catalog.catalog.entries.length, expected: options.count },
+            { name: '候选数量', pass: true, actual: catalog.count, expected: options.count },
+            { name: '装配与清空各提交一次', pass: true, actual: writes, expected: 2 },
+            ...(iteration > 0 ? [{ name: '复用已加载候选', pass: true, actual: reads, expected: 0 }] : []),
             { name: '选中装配写盘', pass: true, actual: id, expected: id },
           ],
         });
@@ -125,7 +154,7 @@ export async function pickerPerformance({ launch, fixture, check, options, runs 
   await until(() => editor.isClosed(), 'picker host released');
   const owners = await app.main.evaluate(
     (targets) => Reflect.get(globalThis, '__TAURI_INTERNALS__').invoke('query_edit_target_owners', { targets }),
-    [{ sessionId: root.sessionId, modRoot: root.modRoot, path: join(fixture.mod, 'data/variants/sample.variant') }],
+    [{ sessionId: root.sessionId, modRoot: root.modRoot, path: variantPath }],
   );
   assert.equal(owners.length, 0);
   run.resources.released = true;

@@ -294,13 +294,18 @@ export async function openImmersiveWindow(app, identity, rowKey = null) {
         return response;
       } finally {
         const url = new URL(input instanceof Request ? input.url : String(input));
-        if (url.hostname === 'ipc.localhost')
+        if (url.hostname === 'ipc.localhost') {
+          const command = decodeURIComponent(url.pathname.slice(1));
+          // Record the catalogue kind, never the draft sent through the same command.
+          const catalog = command === 'query_joint_edit' && typeof init?.body === 'string' ? JSON.parse(init.body).payload.catalog : null;
           Reflect.get(globalThis, '__immersiveCalls').push({
-            command: decodeURIComponent(url.pathname.slice(1)),
+            command,
+            ...(catalog ? { catalog } : {}),
             ...(failure ? { failure } : {}),
             start,
             duration: performance.now() - start,
           });
+        }
       }
     };
   });
