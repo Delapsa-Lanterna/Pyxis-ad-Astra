@@ -40,6 +40,19 @@ describe('mod directory projections', () => {
   });
 });
 
+it('finds loaded parents and changed subtrees with Windows case and separator rules', () => {
+  const directories = new Map<string | null, FileDirectoryState>(
+    [null, 'data', 'data/ships', 'data/ships/deep', 'database', 'graphics', 'graphics/nested'].map((key) => [
+      key,
+      { entries: [], loading: false, error: '' },
+    ]),
+  );
+  expect(
+    affectedFileDirectories(directories, ['data/ships/file.wpn', 'DATA\\ships\\other.wpn', 'DATA/SHIPS', 'graphics', 'icon.png']),
+  ).toEqual([null, 'data', 'graphics', 'data/ships', 'graphics/nested', 'data/ships/deep']);
+  expect(affectedFileDirectories(directories, ['data/ships/file.wpn'])).toEqual(['data/ships']);
+});
+
 describe('file metadata and sorting', () => {
   it('formats byte units, extensions, zero size and local timestamps', () => {
     expect(fileType(entry('README'))).toBe('文件');
@@ -48,6 +61,7 @@ describe('file metadata and sorting', () => {
     expect([0, 1024, 1024 ** 2, 1024 ** 3, null].map(fileSize)).toEqual(['0 B', '1 KiB', '1 MiB', '1 GiB', '—']);
     expect(fileTime(new Date(2025, 0, 2, 3, 4, 5).getTime())).toBe('2025-01-02 03:04:05');
     expect(fileTime(null)).toBe('—');
+    expect([1000, 1075, 1536, 1024 ** 4].map(fileSize)).toEqual(['1,000 B', '1.05 KiB', '1.5 KiB', '1,024 GiB']);
   });
   it.each([true, false])('sorts siblings by size with folders first and missing values last, ascending=%s', (ascending) => {
     const files = [

@@ -1,9 +1,9 @@
 import { useContextMenuScope } from '@/app/composables/use-context-menu';
-import { computed, nextTick, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue';
+import { computed, markRaw, nextTick, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue';
 import { useFileBrowserStore } from '@/stores/file-browser.store';
 import { queryFileDirectory, queryFileSearch } from '@/services/file-browser.service';
 import { createReadOwner } from '@/shared/runtime/read-request';
-import { createFileTreeCache, fileSearchTree, visibleFiles, affectedFileDirectories } from '@/domain/file-browser/file-tree';
+import { createFileTreeCache, fileSearchTree, visibleFiles, affectedFileDirectories, inFileBranch } from '@/domain/file-browser/file-tree';
 import { listenSavedContent, sessionContentUpdate } from '@/orchestrators/project-sync.orchestrator';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import { formatError } from '@/shared/lib/errors';
@@ -35,6 +35,7 @@ export function useFileBrowser(
   const searching = computed(() => Boolean(state.value?.search.text.trim()));
   const searchResult = computed(() => (searching.value ? state.value?.search.result : null));
   const branch = computed(() => (searchResult.value ? state.value!.search : state.value));
+  const expandedKeys = computed(() => new Set(branch.value?.expanded));
   const nodes = computed(() => {
     const current = state.value;
     if (!current) return [];
@@ -56,6 +57,7 @@ export function useFileBrowser(
   let disposed = false,
     stopWrites: (() => void) | null = null,
     refreshVersion = 0,
+    refreshOnClear = false,
     searchTimer: ReturnType<typeof setTimeout> | null = null;
   function cancelSearchTimer() {
     if (searchTimer !== null) {
@@ -75,9 +77,8 @@ export function useFileBrowser(
       const removed = store.acceptDirectory(sessionId, result);
       if (removed.length) {
         tree.forget(removed);
-        directoryReads.revoke(
-          ({ directory }) => directory !== null && removed.some((path) => directory === path || directory.startsWith(path + '/')),
-        );
+        const branches = new Set(removed);
+        directoryReads.revoke(({ directory }) => directory !== null && inFileBranch(branches, directory));
       }
     },
     error: ({ sessionId, directory }, error) => {
@@ -99,7 +100,7 @@ export function useFileBrowser(
     prefetchTimer = null;
   }
   function isDisplayed(directory: string | null) {
-    return directory === base || (directory !== null && state.value!.expanded.includes(directory) && ancestorsExpanded(directory));
+    return directory === base || (directory !== null && expandedKeys.value.has(directory) && ancestorsExpanded(directory));
   }
   function afterDisplay(directory: string | null, sample?: { startedAt: number; cached: boolean }) {
     if (disposed || searching.value || !isDisplayed(directory)) return;
@@ -151,11 +152,11 @@ export function useFileBrowser(
       ready: (result) => {
         if (options.include) result = { ...result, entries: result.entries.filter(options.include) };
         const same = search.result?.query === result.query;
-        const directories = result.entries.filter((entry) => entry.kind === 'directory').map((entry) => entry.relPath);
-        search.expanded = same ? search.expanded.filter((path) => directories.includes(path)) : directories;
+        const directories = new Set(result.entries.filter((entry) => entry.kind === 'directory').map((entry) => entry.relPath));
+        search.expanded = same ? search.expanded.filter((path) => directories.has(path)) : [...directories];
         search.selected = same && result.entries.some((entry) => entry.relPath === search.selected) ? search.selected : null;
         if (!same) search.scrollTop = 0;
-        search.result = result;
+        search.result = markRaw(result);
       },
       error: (error) => {
         search.error = formatError(error);
@@ -167,6 +168,12 @@ export function useFileBrowser(
     });
   }
   function setSearch(text: string) {
+    const current = state.value!;
+    if (!searching.value)
+      refreshOnClear =
+        refreshing.value ||
+        !root.value?.entries ||
+        current.expanded.some((path) => !current.directories.get(path)?.entries && isDisplayed(path));
     cancelSearchTimer();
     reads.revoke('consumer', 'search');
     reads.revoke('consumer', 'open');
@@ -184,6 +191,11 @@ export function useFileBrowser(
       search.expanded = [];
       search.selected = null;
       search.scrollTop = 0;
+      if (refreshOnClear) {
+        refreshOnClear = false;
+        ready = refresh();
+        return;
+      }
       afterDisplay(base);
       for (const path of state.value!.expanded) afterDisplay(path);
       return;
@@ -203,7 +215,7 @@ export function useFileBrowser(
       if (!(await load(base))) return;
       for (const directory of [...state.value!.expanded].sort((a, b) => a.split('/').length - b.split('/').length)) {
         if (disposed || searching.value || version !== refreshVersion || target.value?.sessionId !== captured.sessionId) return;
-        if (state.value!.expanded.includes(directory) && ancestorsExpanded(directory)) await load(directory);
+        if (expandedKeys.value.has(directory) && ancestorsExpanded(directory)) await load(directory);
       }
     } finally {
       if (version === refreshVersion) refreshing.value = false;
@@ -214,23 +226,22 @@ export function useFileBrowser(
     while (parent.includes('/')) {
       parent = parent.slice(0, parent.lastIndexOf('/'));
       if (parent === base) break;
-      if (!state.value!.expanded.includes(parent)) return false;
+      if (!expandedKeys.value.has(parent)) return false;
     }
     return true;
   }
   function setExpanded(keys: Array<string | number>) {
     const current = branch.value!,
-      added = keys.filter((key): key is string => typeof key === 'string' && !current.expanded.includes(key));
+      previous = expandedKeys.value;
     current.expanded = keys.map(String);
     if (searchResult.value) return;
-    for (const path of added) {
-      const sample = {
-        startedAt: startPerformance(),
-        cached: Boolean(state.value!.directories.get(path)?.entries),
-      };
-      if (sample.cached) afterDisplay(path, sample);
-      if (sample.cached && options.prefetch === false) continue;
-      void reloadBranch(path, sample.cached ? undefined : sample);
+    for (const path of current.expanded) {
+      if (previous.has(path)) continue;
+      const cached = Boolean(state.value!.directories.get(path)?.entries);
+      const sample = performanceMonitorEnabled ? { startedAt: startPerformance(), cached } : undefined;
+      if (cached) afterDisplay(path, sample);
+      if (cached && options.prefetch === false) continue;
+      void reloadBranch(path, cached ? undefined : sample);
     }
   }
   async function reloadBranch(path: string, sample?: { startedAt: number; cached: boolean }) {
@@ -241,8 +252,8 @@ export function useFileBrowser(
     for (const child of state
       .value!.expanded.filter((directory) => directory.startsWith(path + '/'))
       .sort((a, b) => a.split('/').length - b.split('/').length)) {
-      if (disposed || searching.value || target.value?.sessionId !== captured || !state.value!.expanded.includes(path)) return;
-      if (state.value!.expanded.includes(child) && ancestorsExpanded(child)) await load(child);
+      if (disposed || searching.value || target.value?.sessionId !== captured || !expandedKeys.value.has(path)) return;
+      if (expandedKeys.value.has(child) && ancestorsExpanded(child)) await load(child);
     }
   }
   function select(keys: Array<string | number>) {
@@ -257,7 +268,7 @@ export function useFileBrowser(
     }
     current.selected = path;
     if (kind === 'directory') {
-      setExpanded(current.expanded.includes(path) ? current.expanded.filter((key) => key !== path) : [...current.expanded, path]);
+      setExpanded(expandedKeys.value.has(path) ? current.expanded.filter((key) => key !== path) : [...current.expanded, path]);
       return;
     }
     const request = { path };
@@ -277,10 +288,10 @@ export function useFileBrowser(
     if (key === 'ArrowDown' || key === 'ArrowUp')
       current.selected = items[Math.max(0, Math.min(items.length - 1, index + (key === 'ArrowDown' ? 1 : -1)))]!.key;
     else if (key === 'ArrowRight' && node?.kind === 'directory') {
-      if (!current.expanded.includes(node.key)) setExpanded([...current.expanded, node.key]);
+      if (!expandedKeys.value.has(node.key)) setExpanded([...current.expanded, node.key]);
       else if (items[index + 1]?.key.startsWith(node.key + '/')) current.selected = items[index + 1]!.key;
     } else if (key === 'ArrowLeft' && node) {
-      if (current.expanded.includes(node.key)) setExpanded(current.expanded.filter((path) => path !== node.key));
+      if (expandedKeys.value.has(node.key)) setExpanded(current.expanded.filter((path) => path !== node.key));
       else if (node.key.includes('/')) current.selected = node.key.slice(0, node.key.lastIndexOf('/'));
     } else if (key === 'Enter' && node) void activate(node.key, node.isLeaf ? 'file' : 'directory');
   }
@@ -306,17 +317,30 @@ export function useFileBrowser(
       refreshing.value = false;
       resetPending(previous);
       if (target.value) store.establish(target.value.sessionId, target.value.modRoot);
+      refreshOnClear = searching.value;
       await (ready = refresh());
     },
     { immediate: true, flush: 'sync' },
   );
   function scheduleUpdates(paths: readonly string[], whole: boolean) {
+    const current = state.value!;
+    if (!whole && !paths.length) return [];
     if (searching.value) {
-      return whole || paths.length ? [() => submitSearch(true)] : [];
+      refreshOnClear = true;
+      return [
+        async () => {
+          if (!disposed && state.value === current && searching.value) await submitSearch(true);
+        },
+      ];
     }
-    const affected = whole ? [...state.value!.directories.keys()] : affectedFileDirectories(state.value!.directories, paths);
-    directoryReads.revoke(({ directory }) => affected.includes(directory));
-    return affected.map((directory) => () => load(directory, true).then(() => {}));
+    const affected = whole ? [...current.directories.keys()] : affectedFileDirectories(current.directories, paths);
+    const changed = new Set(affected);
+    directoryReads.revoke(({ directory }) => changed.has(directory));
+    return affected.map((directory) => async () => {
+      if (disposed || state.value !== current || !current.directories.has(directory)) return;
+      if (searching.value) refreshOnClear = true;
+      else await load(directory, true);
+    });
   }
   void listenSavedContent(
     (change) => {

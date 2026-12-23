@@ -268,6 +268,17 @@ describe('mod file browser actions and read lifetime', () => {
     expect(mocks.error).not.toHaveBeenCalled();
     expect(mocks.open).not.toHaveBeenCalled();
   });
+  it('ends queued subtree updates when the parent listing removes a directory', async () => {
+    const { vm } = await open();
+    await vm.actions.activate('data');
+    await flushPromises();
+    mocks.directory.mockClear();
+    mocks.directory.mockResolvedValueOnce({ directory: null, entries: [entry('README')] });
+    await projectChangeFixture('s1', { paths: ['data'], tables: [], entities: [], resources: [], queryScopes: [], session: false });
+    expect(mocks.directory).toHaveBeenCalledExactlyOnceWith('s1', null);
+    expect(vm.view.directories.has('data')).toBe(false);
+    expect(vm.view.expanded).toEqual([]);
+  });
   it('refreshes related loaded directories from saved, renamed and replayed paths', async () => {
     const { vm } = await open();
     await vm.actions.activate('data');
@@ -432,6 +443,64 @@ function searchResult(query: string, entries: FileEntry[] = [entry('data', 'dire
   return { query, entries, matchedPaths: entries.filter((entry) => entry.kind === 'file').map((entry) => entry.relPath) };
 }
 describe('full Mod search state and input boundary', () => {
+  it('resumes an interrupted initial directory read after clearing search and discards the old result', async () => {
+    let finish!: (directory: FileDirectory) => void;
+    mocks.directory.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const { vm } = await open();
+    try {
+      vm.actions.setSearch('first');
+      vm.actions.clearSearch();
+      await vm.ready;
+      expect(mocks.directory.mock.calls).toEqual([
+        ['s1', null],
+        ['s1', null],
+      ]);
+      expect(vm.view.ready).toBe(true);
+    } finally {
+      finish({ directory: null, entries: [entry('stale')] });
+      await flushPromises();
+    }
+    expect(vm.view.nodes.map((node) => node.key)).toContain('data');
+    expect(vm.view.loading).toBe(false);
+  });
+  it('restores changed ordinary branches when a search ends while keeping unchanged searches local', async () => {
+    const { vm } = await open();
+    vm.actions.setExpanded(['data']);
+    await flushPromises();
+    mocks.search.mockResolvedValue(searchResult('find'));
+    mocks.directory.mockClear();
+    vm.actions.setSearch('find');
+    await vm.actions.submitSearch();
+    vm.actions.clearSearch();
+    await flushPromises();
+    expect(mocks.directory).not.toHaveBeenCalled();
+    vm.actions.setSearch('find');
+    await vm.actions.submitSearch();
+    await projectChangeFixture('s1', {
+      paths: ['data/created.txt'],
+      tables: [],
+      entities: [],
+      resources: [],
+      queryScopes: [],
+      session: false,
+    });
+    expect(mocks.directory).not.toHaveBeenCalled();
+    mocks.directory
+      .mockResolvedValueOnce({ directory: null, entries: [entry('data', 'directory')] })
+      .mockResolvedValueOnce({ directory: 'data', entries: [entry('data/created.txt')] });
+    vm.actions.clearSearch();
+    await vm.ready;
+    expect(mocks.directory.mock.calls).toEqual([
+      ['s1', null],
+      ['s1', 'data'],
+    ]);
+    expect(vm.view.nodes[0]!.children![0]!.key).toBe('data/created.txt');
+  });
   it('debounces input and lets Enter submit immediately without duplicating the pending timer', async () => {
     const { vm } = await open();
     vi.useFakeTimers();

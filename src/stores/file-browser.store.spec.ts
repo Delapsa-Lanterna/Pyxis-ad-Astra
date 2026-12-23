@@ -26,6 +26,21 @@ describe('directory cache identity', () => {
     expect(after[0]).toBe(before[0]);
     expect(after[1]).toMatchObject({ sizeBytes: 30, modifiedAt: 2000 });
   });
+  it('drops multiple nested branches together without consuming similarly named siblings', () => {
+    const store = useFileBrowserStore();
+    const state = store.establish('s1', 'M:/A');
+    store.acceptDirectory('s1', { directory: null, entries: ['a', 'ab', 'b'].map((path) => entry(path, 'directory')) });
+    for (const name of ['a', 'ab', 'b']) {
+      store.acceptDirectory('s1', { directory: name, entries: [entry(name + '/nested', 'directory')] });
+      store.acceptDirectory('s1', { directory: name + '/nested', entries: [entry(name + '/nested/test')] });
+      state.expanded.push(name, name + '/nested');
+    }
+    state.selected = 'ab/nested/test';
+    expect(store.acceptDirectory('s1', { directory: null, entries: [entry('ab', 'directory')] })).toEqual(['a', 'b']);
+    expect([...state.directories.keys()]).toEqual([null, 'ab', 'ab/nested']);
+    expect(state.expanded).toEqual(['ab', 'ab/nested']);
+    expect(state.selected).toBe('ab/nested/test');
+  });
   it('cleans removed directory state while retaining other sessions and valid browser state', () => {
     const store = useFileBrowserStore();
     const state = store.establish('s1', 'M:/A');

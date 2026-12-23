@@ -25,10 +25,8 @@ fn link(metadata: &Metadata) -> bool {
 fn link(metadata: &Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
-fn entry(root: &FsRootBoundary, path: &Path) -> AppResult<FileEntry> {
-    let metadata =
-        fs::symlink_metadata(path).map_err(|error| AppError::from(error).at_path(path))?;
-    let kind = if link(&metadata) {
+fn entry(root: &FsRootBoundary, path: &Path, metadata: &Metadata) -> FileEntry {
+    let kind = if link(metadata) {
         FileKind::Restricted
     } else if metadata.is_dir() {
         FileKind::Directory
@@ -37,7 +35,7 @@ fn entry(root: &FsRootBoundary, path: &Path) -> AppResult<FileEntry> {
     } else {
         FileKind::Restricted
     };
-    Ok(FileEntry {
+    FileEntry {
         name: path
             .file_name()
             .expect("directory child name")
@@ -50,7 +48,7 @@ fn entry(root: &FsRootBoundary, path: &Path) -> AppResult<FileEntry> {
             .modified()
             .ok()
             .map(|time| DateTime::<Utc>::from(time).timestamp_millis()),
-    })
+    }
 }
 fn read_directory(root: &FsRootBoundary, directory: Option<&str>) -> AppResult<FileDirectory> {
     let path = directory
@@ -59,7 +57,14 @@ fn read_directory(root: &FsRootBoundary, directory: Option<&str>) -> AppResult<F
         .unwrap_or_else(|| root.root().to_path_buf());
     let entries = fs::read_dir(&path)
         .map_err(|error| AppError::from(error).at_path(&path))?
-        .map(|child| entry(root, &child?.path()))
+        .map(|child| {
+            let child = child?;
+            let path = child.path();
+            let metadata = child
+                .metadata()
+                .map_err(|error| AppError::from(error).at_path(&path))?;
+            Ok(entry(root, &path, &metadata))
+        })
         .collect::<AppResult<_>>()?;
     Ok(FileDirectory {
         directory: directory.map(str::to_owned),
@@ -84,40 +89,49 @@ fn search_files(
         .min_depth(1)
         .follow_links(false)
         .into_iter();
-    let mut parents = BTreeMap::new();
+    // WalkDir visits parents first. Keep only unmatched ancestors of the current branch.
+    let mut parents = Vec::new();
     for parent in scope
         .ancestors()
         .take_while(|parent| *parent != root.root())
     {
-        let parent = entry(root, parent)?;
-        parents.insert(parent.rel_path.clone(), parent);
+        let metadata =
+            fs::symlink_metadata(parent).map_err(|error| AppError::from(error).at_path(parent))?;
+        parents.push((0, entry(root, parent, &metadata)));
     }
     let mut result = BTreeMap::new();
     let mut matches = Vec::new();
     while let Some(item) = walker.next() {
         let item = item.map_err(|error| AppError::message("io.walk_failed", error.to_string()))?;
-        let entry = entry(root, item.path())?;
-        if entry.kind == FileKind::Restricted && item.file_type().is_dir() {
-            walker.skip_current_dir();
-        }
-        if entry.kind == FileKind::Directory {
-            parents.insert(entry.rel_path.clone(), entry.clone());
-        }
-        if !entry.name.to_lowercase().contains(&needle) {
+        let matched = item
+            .file_name()
+            .to_string_lossy()
+            .to_lowercase()
+            .contains(&needle);
+        if !matched && !item.file_type().is_dir() {
             continue;
         }
-        matches.push(entry.rel_path.clone());
-        for parent in Path::new(&entry.rel_path)
-            .ancestors()
-            .skip(1)
-            .filter(|path| !path.as_os_str().is_empty())
-        {
-            let key = io::forward_slash_path(parent);
-            result
-                .entry(key.clone())
-                .or_insert_with(|| parents[&key].clone());
+        let depth = item.depth();
+        while parents.last().is_some_and(|(level, _)| *level >= depth) {
+            parents.pop();
         }
-        result.insert(entry.rel_path.clone(), entry);
+        // With link following disabled, Windows entries carry the enumeration metadata.
+        let metadata = item.metadata().map_err(|error| {
+            AppError::message("io.walk_failed", error.to_string()).at_path(item.path())
+        })?;
+        let file = entry(root, item.path(), &metadata);
+        if file.kind == FileKind::Restricted && item.file_type().is_dir() {
+            walker.skip_current_dir();
+        }
+        if matched {
+            for (_, parent) in parents.drain(..) {
+                result.insert(parent.rel_path.clone(), parent);
+            }
+            matches.push(file.rel_path.clone());
+            result.insert(file.rel_path.clone(), file);
+        } else if file.kind == FileKind::Directory {
+            parents.push((depth, file));
+        }
     }
     Ok(FileSearch {
         query,
@@ -346,6 +360,105 @@ mod tests {
                 .code(),
             "session.unknown"
         );
+        root.close().unwrap();
+    }
+
+    #[test]
+    fn scoped_search_keeps_each_matching_branch_and_its_ancestors_once() {
+        let root = project_workspace("search_sibling_directories");
+        for folder in [
+            "data/source/empty/deeper",
+            "data/source/hit-group",
+            "data/source/other/deep",
+            "data/source/nested",
+            "data/elsewhere",
+        ] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        for path in [
+            "data/source/hit-group/first.hit",
+            "data/source/other/deep/second.HIT",
+            "data/source/other/deep/third.hit",
+            "data/source/nested/hit",
+            "data/elsewhere/hit",
+        ] {
+            fs::write(root.join(path), "text").unwrap();
+        }
+        let boundary = FsRootBoundary::new(&root, "mod root").unwrap();
+        let result = search_files(&boundary, "hit", Some("data/source")).unwrap();
+        assert_eq!(result.matched_paths.len(), 5);
+        assert_eq!(
+            result
+                .entries
+                .iter()
+                .map(|item| item.rel_path.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                "data",
+                "data/source",
+                "data/source/hit-group",
+                "data/source/hit-group/first.hit",
+                "data/source/nested",
+                "data/source/nested/hit",
+                "data/source/other",
+                "data/source/other/deep",
+                "data/source/other/deep/second.HIT",
+                "data/source/other/deep/third.hit"
+            ]
+        );
+        let listing = read_directory(&boundary, Some("data/source/other/deep")).unwrap();
+        for item in listing.entries {
+            let found = result
+                .entries
+                .iter()
+                .find(|matched| matched.rel_path == item.rel_path)
+                .unwrap();
+            assert_eq!(found.kind, item.kind);
+            assert_eq!(found.modified_at, item.modified_at);
+            assert_eq!(found.size_bytes, item.size_bytes);
+        }
+        assert!(
+            search_files(&boundary, "elsewhere", Some("data/source"))
+                .unwrap()
+                .entries
+                .is_empty()
+        );
+        root.close().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn listing_and_recursive_search_show_the_junction_itself_as_restricted() {
+        let (root, outside, link) = TestWorkspace::junction("browser_junction", "data/linked");
+        fs::write(outside.join("external.txt"), "external").unwrap();
+        fs::write(root.join("data/local.txt"), "local").unwrap();
+        let boundary = FsRootBoundary::new(&root, "mod root").unwrap();
+        let listing = read_directory(&boundary, Some("data")).unwrap();
+        let linked = listing
+            .entries
+            .iter()
+            .find(|item| item.name == "linked")
+            .unwrap();
+        assert_eq!(linked.kind, FileKind::Restricted);
+        assert_eq!(linked.size_bytes, None);
+        assert!(read_directory(&boundary, Some("data/linked")).is_err());
+        assert!(
+            search_files(&boundary, "external", None)
+                .unwrap()
+                .entries
+                .is_empty()
+        );
+        assert_eq!(
+            search_files(&boundary, "txt", None).unwrap().matched_paths,
+            vec!["data/local.txt"]
+        );
+        let match_link = search_files(&boundary, "linked", None).unwrap();
+        assert_eq!(
+            match_link.entries.last().unwrap().kind,
+            FileKind::Restricted
+        );
+        assert_eq!(match_link.matched_paths, vec!["data/linked"]);
+        fs::remove_dir(link).unwrap();
         root.close().unwrap();
     }
 

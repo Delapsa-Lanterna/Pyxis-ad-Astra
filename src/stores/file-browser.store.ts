@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
-import { reactive } from 'vue';
+import { markRaw, reactive } from 'vue';
+import { inFileBranch } from '@/domain/file-browser/file-tree';
 import type { FileDirectory, FileBrowserState, FileDirectoryState } from '@/shared/types';
 export function createFileBrowserState() {
   const sessions = reactive(new Map<string, FileBrowserState>());
@@ -24,24 +25,18 @@ export function createFileBrowserState() {
   function acceptDirectory(sessionId: string, result: FileDirectory) {
     const state = sessions.get(sessionId)!;
     const previous = directoryState(sessionId, result.directory);
-    const removed: string[] = [];
     const directories = new Set(result.entries.filter((entry) => entry.kind === 'directory').map((entry) => entry.relPath));
-    for (const entry of previous.entries ?? []) {
-      if (entry.kind === 'directory' && !directories.has(entry.relPath)) {
-        removed.push(entry.relPath);
-        for (const key of [...state.directories.keys()])
-          if (key !== null && (key === entry.relPath || key.startsWith(entry.relPath + '/'))) state.directories.delete(key);
-        state.expanded = state.expanded.filter((path) => path !== entry.relPath && !path.startsWith(entry.relPath + '/'));
-        if (state.selected === entry.relPath || state.selected?.startsWith(entry.relPath + '/')) state.selected = null;
-      }
+    const removed = new Set<string>();
+    for (const entry of previous.entries ?? [])
+      if (entry.kind === 'directory' && !directories.has(entry.relPath)) removed.add(entry.relPath);
+    if (removed.size) {
+      for (const key of state.directories.keys()) if (key !== null && inFileBranch(removed, key)) state.directories.delete(key);
+      state.expanded = state.expanded.filter((path) => !inFileBranch(removed, path));
+      if (state.selected && inFileBranch(removed, state.selected)) state.selected = null;
     }
-    if (
-      state.selected &&
-      previous.entries?.some((entry) => entry.relPath === state.selected) &&
-      !result.entries.some((entry) => entry.relPath === state.selected)
-    )
-      state.selected = null;
     const oldEntries = new Map((previous.entries ?? []).map((entry) => [entry.relPath, entry]));
+    if (state.selected && oldEntries.has(state.selected) && !result.entries.some((entry) => entry.relPath === state.selected))
+      state.selected = null;
     const entries = result.entries.map((entry) => {
       const old = oldEntries.get(entry.relPath);
       return old &&
@@ -53,9 +48,9 @@ export function createFileBrowserState() {
         : entry;
     });
     if (!previous.entries || previous.entries.length !== entries.length || entries.some((entry) => oldEntries.get(entry.relPath) !== entry))
-      previous.entries = entries;
+      previous.entries = markRaw(entries);
     previous.error = '';
-    return removed;
+    return [...removed];
   }
   function releaseProjectState(root: string) {
     for (const [id, state] of sessions) if (state.root === root) sessions.delete(id);

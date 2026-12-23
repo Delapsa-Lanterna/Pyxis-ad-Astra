@@ -1,3 +1,4 @@
+import { normalizeFsPath } from '@/shared/lib/paths';
 import type { FileDirectoryState, FileEntry, FileSearch, FileSort } from '@/shared/types';
 export type FileNode = {
   key: string;
@@ -12,6 +13,7 @@ export type FileNode = {
   matched?: boolean;
 };
 const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
+const sizeFormat = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
 
 export function fileType(entry: Pick<FileEntry, 'name' | 'kind'>) {
   if (entry.kind === 'directory') return '文件夹';
@@ -22,7 +24,7 @@ export function fileType(entry: Pick<FileEntry, 'name' | 'kind'>) {
 export function fileSize(bytes: number | null) {
   if (bytes === null) return '—';
   const unit = Math.min(3, bytes === 0 ? 0 : Math.floor(Math.log(bytes) / Math.log(1024)));
-  return (bytes / 1024 ** unit).toLocaleString('zh-CN', { maximumFractionDigits: unit ? 2 : 0 }) + ' ' + ['B', 'KiB', 'MiB', 'GiB'][unit];
+  return sizeFormat.format(bytes / 1024 ** unit) + ' ' + ['B', 'KiB', 'MiB', 'GiB'][unit];
 }
 export function fileTime(time: number | null) {
   if (time === null) return '—';
@@ -50,10 +52,14 @@ export function sortFiles(entries: readonly FileEntry[], sort: FileSort = { key:
     if (folders) return folders;
     const left = value(a),
       right = value(b);
-    const tie = collator.compare(a.name, b.name) || a.name.localeCompare(b.name);
-    if (left === null || right === null) return left === right ? tie : left === null ? 1 : -1;
-    const comparison = typeof left === 'number' && typeof right === 'number' ? left - right : collator.compare(String(left), String(right));
-    return (sort.ascending ? comparison : -comparison) || tie;
+    if (left === null || right === null) {
+      if (left !== right) return left === null ? 1 : -1;
+    } else {
+      const comparison =
+        typeof left === 'number' && typeof right === 'number' ? left - right : collator.compare(String(left), String(right));
+      if (comparison) return sort.ascending ? comparison : -comparison;
+    }
+    return collator.compare(a.name, b.name) || a.name.localeCompare(b.name);
   });
 }
 export function fileTree(
@@ -101,8 +107,9 @@ export function createFileTreeCache() {
       const entries = directories.get(directory)?.entries ?? null;
       const previous = cache.get(directory);
       const sorted = previous?.entries === entries && previous.sort === sortKey ? previous.sorted : sortFiles(entries ?? [], sort);
-      const previousNodes = new Map(previous?.nodes.map((node) => [node.key, node]));
-      const nodes = sorted.map((entry) => {
+      // Sorting and entries are stable for most visible branches.
+      const previousNodes = previous && previous.sorted !== sorted ? new Map(previous.nodes.map((node) => [node.key, node])) : null;
+      const nodes = sorted.map((entry, index) => {
         let base = labels.get(entry);
         if (!base) {
           base = fileNode(entry);
@@ -110,7 +117,7 @@ export function createFileTreeCache() {
         }
         if (entry.kind !== 'directory') return base;
         const children = open.has(entry.relPath) ? visit(entry.relPath) : empty;
-        const old = previousNodes.get(entry.relPath);
+        const old = previousNodes ? previousNodes.get(entry.relPath) : previous?.nodes[index];
         return old?.children === children &&
           old.label === base.label &&
           old.modifiedText === base.modifiedText &&
@@ -132,7 +139,8 @@ export function createFileTreeCache() {
     return visit(null);
   }
   function forget(paths: readonly string[]) {
-    for (const key of cache.keys()) if (key !== null && paths.some((path) => key === path || key.startsWith(path + '/'))) cache.delete(key);
+    const removed = new Set(paths);
+    for (const key of cache.keys()) if (key !== null && inFileBranch(removed, key)) cache.delete(key);
   }
   function clear() {
     cache.clear();
@@ -152,17 +160,30 @@ export function visibleFiles(nodes: readonly FileNode[], expanded: readonly stri
   visit(nodes);
   return items;
 }
+export function inFileBranch(roots: ReadonlySet<string>, path: string) {
+  let current = path;
+  while (!roots.has(current)) {
+    const slash = current.lastIndexOf('/');
+    if (slash < 0) return false;
+    current = current.slice(0, slash);
+  }
+  return true;
+}
 export function affectedFileDirectories(
   directories: ReadonlyMap<string | null, FileDirectoryState>,
   paths: readonly string[],
 ): Array<string | null> {
+  const changed = new Set(paths.map(normalizeFsPath));
+  const parents = new Set<string | null>();
+  for (const path of changed) {
+    const slash = path.lastIndexOf('/');
+    parents.add(slash < 0 ? null : path.slice(0, slash));
+  }
   return [...directories.keys()]
-    .filter((directory) =>
-      paths.some((path) => {
-        const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : null;
-        return directory === parent || (directory !== null && (directory === path || directory.startsWith(path + '/')));
-      }),
-    )
+    .filter((directory) => {
+      const key = directory === null ? null : normalizeFsPath(directory);
+      return parents.has(key) || (key !== null && inFileBranch(changed, key));
+    })
     .sort((a, b) => (a?.split('/').length ?? 0) - (b?.split('/').length ?? 0));
 }
 
