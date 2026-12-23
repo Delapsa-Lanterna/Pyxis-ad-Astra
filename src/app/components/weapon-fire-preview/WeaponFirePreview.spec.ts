@@ -487,8 +487,14 @@ describe('preview playback and media lifecycle', () => {
     await firing.trigger('click');
     expect(firing.props('value')).toBe(false);
     tick(1375);
+    expect(scene().projectiles).toHaveLength(1);
+    tick(1390);
     expect(scene().projectiles).toHaveLength(2);
     tick(1625);
+    expect(scene().projectiles).toHaveLength(2);
+    tick(1640);
+    expect(scene().projectiles).toHaveLength(2);
+    tick(1655);
     expect(scene().projectiles).toHaveLength(3);
     tick(3500);
     expect(scene().projectiles).toHaveLength(3);

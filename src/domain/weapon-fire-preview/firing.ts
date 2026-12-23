@@ -1,7 +1,7 @@
 import type { WeaponFirePreviewDefinition } from './preview-definition';
 
 export function createFiringState() {
-  return { phase: 'idle', remaining: 0, shot: 0, barrel: 0, spread: 0 };
+  return { phase: 'idle', elapsed: 0, excess: 0, remaining: 0, shot: 0, barrel: 0, spread: 0, fired: 0 };
 }
 export type FiringState = ReturnType<typeof createFiringState>;
 export interface ShotEvent {
@@ -9,11 +9,39 @@ export interface ShotEvent {
   barrel: number;
   angle: number;
 }
-function finishBurst(state: FiringState, chargedown: number) {
-  state.shot = 0;
-  state.phase = 'cooldown';
-  state.remaining = chargedown;
+
+// The game's projectile tracker carries overshoot to the next update. Active and
+// cooldown occupy separate updates even when both configured durations are zero.
+function advanceTrigger(state: FiringState, p: WeaponFirePreviewDefinition, dt: number, firing: boolean) {
+  const amount = Math.fround(Math.fround(dt) + state.excess);
+  state.excess = 0;
+  if (state.phase === 'active') {
+    state.phase = 'cooldown';
+    state.elapsed = 0;
+  } else if (state.shot && !firing && p.interruptible) {
+    state.shot = 0;
+  }
+  if (state.phase === 'idle') {
+    if (!firing && !state.shot) return false;
+    state.phase = 'chargeup';
+    state.elapsed = 0;
+  }
+  const charging = state.phase === 'chargeup';
+  if (charging && !firing && !p.autoCharge && !state.shot) {
+    state.phase = 'idle';
+    state.remaining = 0;
+    return false;
+  }
+  const duration = charging ? (state.shot ? 0 : p.chargeup) : state.shot ? p.burstDelay : p.chargedown;
+  state.elapsed = Math.fround(state.elapsed + amount);
+  const remaining = Math.fround(Math.fround(duration) - state.elapsed);
+  state.remaining = Math.max(0, remaining);
+  if (remaining > 0) return false;
+  state.excess = -remaining;
+  state.phase = charging ? 'active' : 'idle';
+  return charging;
 }
+
 export function scheduleShots(
   state: FiringState,
   definition: WeaponFirePreviewDefinition,
@@ -22,37 +50,18 @@ export function scheduleShots(
   random: () => number,
 ): ShotEvent[] {
   const events: ShotEvent[] = [];
-  if (!firing) {
-    if (state.phase === 'burst' && definition.interruptible) finishBurst(state, definition.chargedown);
-    if (state.phase === 'chargeup' && !definition.autoCharge) {
-      state.phase = 'idle';
-      state.remaining = 0;
-    }
-  }
-  if (state.phase === 'idle') {
-    if (!firing) {
-      state.spread = Math.max(definition.minSpread, state.spread - dt * definition.spreadDecay);
-      return events;
-    }
-    state.remaining = definition.chargeup;
-    state.phase = 'chargeup';
-  }
+  // Long display frames and fast playback span multiple game updates.
+  const ticks = dt > 1 / 30 ? Math.ceil(dt * 60) : 1;
+  const step = dt / ticks;
   let elapsed = 0;
-  while (elapsed + state.remaining <= dt) {
-    state.spread = Math.max(definition.minSpread, state.spread - state.remaining * definition.spreadDecay);
-    elapsed += state.remaining;
-    if (state.phase === 'cooldown') {
-      if (!firing) {
-        state.phase = 'idle';
-        state.remaining = 0;
-        break;
-      }
-      state.phase = 'chargeup';
-      state.remaining = definition.chargeup;
-      continue;
-    }
+  for (let tick = 1; tick <= ticks; tick++) {
+    if (!advanceTrigger(state, definition, step, firing)) continue;
+    const time = Math.max(elapsed, Math.min(dt, tick * step - state.excess));
+    state.spread = Math.max(definition.minSpread, state.spread - (time - elapsed) * definition.spreadDecay);
+    elapsed = time;
     const count = definition.barrels.length,
       mode = definition.barrelMode;
+    if (definition.resetBarrel && !state.shot && definition.burstSize > 1) state.barrel = 0;
     const barrels =
       mode === 'LINKED'
         ? definition.barrels.map((_, i) => i)
@@ -61,21 +70,15 @@ export function scheduleShots(
           : [state.barrel % count];
     for (const barrel of barrels) {
       const angle = definition.barrels[barrel]!.angle + (random() - 0.5) * Math.max(definition.minSpread, state.spread);
-      events.push({ time: elapsed, barrel, angle });
+      events.push({ time, barrel, angle });
       state.spread = Math.min(definition.maxSpread, Math.max(definition.minSpread, state.spread) + definition.spreadPerShot);
     }
+    state.fired += barrels.length;
     state.shot++;
     if (mode === 'ALTERNATING' || mode === 'DUAL' || (mode === 'ALTERNATING_BURST' && state.shot === definition.burstSize))
       state.barrel = (state.barrel + barrels.length) % count;
-    if (state.shot >= definition.burstSize || (!firing && definition.interruptible)) {
-      finishBurst(state, definition.chargedown);
-      if (firing && !state.remaining && !definition.chargeup) break;
-    } else {
-      state.phase = 'burst';
-      state.remaining = definition.burstDelay;
-    }
+    if (state.shot >= definition.burstSize) state.shot = 0;
   }
   state.spread = Math.max(definition.minSpread, state.spread - (dt - elapsed) * definition.spreadDecay);
-  state.remaining = Math.max(0, state.remaining - (dt - elapsed));
   return events;
 }

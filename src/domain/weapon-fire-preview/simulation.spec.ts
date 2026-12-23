@@ -132,6 +132,33 @@ describe('preview definition and simulation', () => {
     expect(createWeaponFirePreviewDefinition({ 'burst size': 0.3 }, { specClass: 'beam' }, {}, 'turret').burstSize).toBe(0.3);
     expect(createWeaponFirePreviewDefinition({}, {}, {}, 'hardpoint').appearance.fringe).toEqual([255, 255, 255, 255]);
   });
+  it.each([
+    [30, 0, 1, 0, 75, 148],
+    [60, 0, 1, 0, 150, 298],
+    [144, 0, 1, 0, 360, 718],
+    [144, 0.1, 1, 0, 50, 706],
+    [30, 0.4, 5, 0.01, 57, 148],
+    [60, 0.4, 5, 0.1, 32, 294],
+    [144, 0.4, 5, 0.1, 32, 706],
+  ])('matches the game tracker at %i Hz with refire %f and burst %i spaced by %f', (hz, chargedown, burstSize, burstDelay, shots, last) => {
+    const p = { ...definition(), chargeup: 0, chargedown, burstSize, burstDelay };
+    const state = createFiringState();
+    const fired = [];
+    for (let tick = 0; tick < hz * 5; tick++)
+      for (const event of scheduleShots(state, p, 1 / hz, true, random)) fired.push({ tick, event });
+    expect(fired).toHaveLength(shots);
+    expect(fired.at(-1)?.tick).toBe(last);
+    expect(state.fired).toBe(shots);
+  });
+  it('restarts the barrel sequence at the first shot of every hinted burst', () => {
+    const p = createWeaponFirePreviewDefinition(
+      { chargedown: 0.2, 'burst size': 3, 'burst delay': 0.1, hints: 'PD, RESET_BARREL_INDEX_ON_BURST' },
+      { specClass: 'projectile', turretOffsets: [2, 0, 4, 1] },
+      {},
+      'turret',
+    );
+    expect(scheduleShots(createFiringState(), p, 0.75, true, random).map((event) => event.barrel)).toEqual([0, 1, 0, 0, 1, 0]);
+  });
   it('charges the first shot and accounts for multiple events within one frame', () => {
     const p = definition(),
       state = createWeaponFirePreviewState();
@@ -140,11 +167,11 @@ describe('preview definition and simulation', () => {
     expect(state.projectiles).toHaveLength(0);
     advanceWeaponFirePreview(state, p, 0.51, random);
     expect(state.projectiles.map((o) => [o.y, o.age])).toEqual([
-      [10, 0.5],
-      [-10, 0.25],
+      [10, expect.closeTo(0.5, 6)],
+      [-10, expect.closeTo(0.25, 6)],
     ]);
-    expect(state.projectiles[0]!.x).toBe(10);
-    expect(state.projectiles[1]!.x).toBe(5);
+    expect(state.projectiles[0]!.x).toBeCloseTo(10, 5);
+    expect(state.projectiles[1]!.x).toBeCloseTo(5, 5);
   });
   it.each(['LINKED', 'DUAL', 'ALTERNATING', 'ALTERNATING_BURST'])('schedules %s barrels in order', (mode) => {
     const p = definition();
@@ -301,10 +328,10 @@ describe('preview definition and simulation', () => {
       ),
       state = createFiringState();
     scheduleShots(state, p, test.release, true, random);
-    expect(scheduleShots(state, p, 2, false, random).map((event) => event.time)).toEqual(test.after);
+    expect(scheduleShots(state, p, 2, false, random).map((event) => event.time)).toEqual(test.after.map((time) => expect.closeTo(time, 6)));
     expect(state).toMatchObject({ phase: 'idle', remaining: 0, shot: 0 });
     expect(scheduleShots(state, p, 1, false, random)).toEqual([]);
-    expect(scheduleShots(state, p, 0.125, true, random).map((event) => event.time)).toEqual([0.125]);
+    expect(scheduleShots(state, p, 0.125, true, random).map((event) => event.time)).toEqual([expect.closeTo(0.125, 6)]);
   });
   it('recovers spread during a burst and after ceasefire', () => {
     const p = definition();
@@ -338,9 +365,11 @@ describe('preview definition and simulation', () => {
     advanceWeaponFirePreview(state, p, 0.25, random);
     expect(weaponGlowLevel(state, p)).toBe(1);
     advanceWeaponFirePreview(state, p, 0.75, random);
-    expect(weaponGlowLevel(state, p)).toBe(0.5);
+    expect(weaponGlowLevel(state, p)).toBeCloseTo(0.5, 6);
     stopWeaponFirePreview(state);
     advanceWeaponFirePreview(state, p, 0.5, random);
+    expect(weaponGlowLevel(state, p)).toBeCloseTo(0, 6);
+    advanceWeaponFirePreview(state, p, 1 / 60, random);
     expect(weaponGlowLevel(state, p)).toBe(0);
     p.beam = true;
     state.beam.alpha = 0.3;

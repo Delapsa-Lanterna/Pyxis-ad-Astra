@@ -70,8 +70,8 @@ export function stopWeaponFirePreview(state: WeaponFirePreviewState) {
 export function weaponGlowLevel(state: WeaponFirePreviewState, p: WeaponFirePreviewDefinition): number {
   if (p.beam) return state.beam.alpha;
   const { phase, remaining } = state.firingState;
+  if (phase === 'active' || state.firingState.shot) return 1;
   if (phase === 'idle') return 0;
-  if (phase === 'burst') return 1;
   if (phase === 'chargeup') return p.chargeup ? 1 - remaining / p.chargeup : 1;
   return p.chargedown ? remaining / p.chargedown : Number(state.firing);
 }
