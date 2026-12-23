@@ -26,13 +26,24 @@ pub(crate) fn location(root: &str, relative: &str) -> EntityFileLocation {
             .into_owned(),
     }
 }
-pub(super) fn remember_edit_target(session: &mut ProjectSession, target: &EntityEditTarget) {
-    session.loaded_edit_targets.retain(|previous| {
-        previous.kind != target.kind
-            || previous.id != target.id
-            || previous.write.rel_path != target.write.rel_path
-    });
-    session.loaded_edit_targets.push(target.clone());
+pub(super) fn remember_edit_targets<'a>(
+    session: &mut ProjectSession,
+    targets: impl DoubleEndedIterator<Item = &'a EntityEditTarget>,
+) {
+    // Recovery resolves the latest target first. Keep the last occurrence of each identity in its original order.
+    let mut keys = BTreeSet::new();
+    let mut accepted = Vec::new();
+    for target in targets.rev() {
+        if keys.insert((target.kind, &target.id, &target.write.rel_path)) {
+            accepted.push(target);
+        }
+    }
+    session
+        .loaded_edit_targets
+        .retain(|item| !keys.contains(&(item.kind, &item.id, &item.write.rel_path)));
+    session
+        .loaded_edit_targets
+        .extend(accepted.into_iter().rev().cloned());
 }
 pub fn query_entity_edit_target(
     session_id: &str,
@@ -43,7 +54,7 @@ pub fn query_entity_edit_target(
     let mut session = lock_ready_session(&handle)?;
     (entity_definition(kind)?.prepare)(&mut session)?;
     let result = describe_entity_target(&mut session, kind, id)?;
-    remember_edit_target(&mut session, &result.target);
+    remember_edit_targets(&mut session, [&result.target].into_iter());
     Ok(result)
 }
 fn require_versions(required: &[FileVersion], supplied: &[FileVersion]) -> AppResult<()> {

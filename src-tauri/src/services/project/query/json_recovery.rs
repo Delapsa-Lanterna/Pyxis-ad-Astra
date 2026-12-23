@@ -11,7 +11,8 @@ use crate::models::{
     JsonRecoveryRequest, JsonSourceIdentity,
 };
 use crate::services::project;
-use crate::services::project::query::{entity_presentation, json_layers};
+use crate::services::project::query::entity_presentation::EntityPresentation;
+use crate::services::project::query::json_layers;
 use crate::services::project::sources::project_csv;
 use crate::{io, parsers};
 use serde_json::Value;
@@ -159,7 +160,8 @@ pub fn prepare_json_source_recovery(request: JsonRecoveryRequest) -> AppResult<J
             current.get("file")
         };
         data.map(|data| {
-            entity_presentation::entity_presentation(&session, target, data, None)
+            EntityPresentation::new(&session)
+                .read(target, data, false)
                 .map(|(_, resources)| resources)
         })
         .transpose()?

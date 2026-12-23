@@ -1,6 +1,5 @@
 use super::super::model::{
     EntityListEntry, MISSION_LIST_REL_PATH, MISSION_LIST_TABLE_KEY, ProjectSession, SessionCsvRow,
-    string_from_row,
 };
 use super::super::session::csv_tables::{
     ensure_registered_table_rows, ensure_session_table_rows, loaded_csv_rows,
@@ -32,7 +31,7 @@ use crate::services::project::sources::json_documents::{
 };
 use crate::services::project::sources::{SourceReader, core, documents};
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -225,7 +224,7 @@ fn ship_detail(session: &mut ProjectSession, id: &str) -> AppResult<Option<Value
 }
 
 fn weapon_detail(session: &mut ProjectSession, id: &str) -> AppResult<Option<Value>> {
-    build_weapon_entity_data(session, id)
+    registered_spec_detail(session, EntityKind::Weapon, CsvTableKey::Weapons, id)
 }
 
 fn projectile_detail(session: &mut ProjectSession, id: &str) -> AppResult<Option<Value>> {
@@ -243,7 +242,7 @@ fn system_detail(session: &mut ProjectSession, id: &str) -> AppResult<Option<Val
 }
 
 fn skill_detail(session: &mut ProjectSession, id: &str) -> AppResult<Option<Value>> {
-    build_skill_entity_data(session, id)
+    registered_spec_detail(session, EntityKind::Skill, CsvTableKey::Skills, id)
 }
 
 fn faction_detail(session: &mut ProjectSession, id: &str) -> AppResult<Option<Value>> {
@@ -282,29 +281,7 @@ fn ship_list(session: &mut ProjectSession) -> AppResult<Vec<EntityListEntry>> {
 }
 
 fn weapon_list(session: &mut ProjectSession) -> AppResult<Vec<EntityListEntry>> {
-    let mut rows = registered_weapon_rows(session)?
-        .into_iter()
-        .map(|entry| build_weapon_list_entity(session, EntityKind::Weapon, &entry.id, entry.data))
-        .collect::<AppResult<Vec<_>>>()?;
-    #[expect(
-        clippy::needless_collect,
-        reason = "Snapshot specification IDs before mutating the session and result rows."
-    )]
-    for id in session
-        .weapon_specs
-        .keys()
-        .filter(|id| !rows.iter().any(|row| &row.id == *id))
-        .cloned()
-        .collect::<Vec<_>>()
-    {
-        rows.push(build_weapon_list_entity(
-            session,
-            EntityKind::Weapon,
-            &id,
-            Map::new(),
-        )?);
-    }
-    Ok(rows)
+    registered_spec_list(session, EntityKind::Weapon, CsvTableKey::Weapons)
 }
 
 fn projectile_list(session: &mut ProjectSession) -> AppResult<Vec<EntityListEntry>> {
@@ -324,29 +301,7 @@ fn system_list(session: &mut ProjectSession) -> AppResult<Vec<EntityListEntry>> 
 }
 
 fn skill_list(session: &mut ProjectSession) -> AppResult<Vec<EntityListEntry>> {
-    let mut rows = registered_skill_rows(session)?
-        .into_iter()
-        .map(|entry| build_skill_list_entity(session, EntityKind::Skill, &entry.id, entry.data))
-        .collect::<AppResult<Vec<_>>>()?;
-    #[expect(
-        clippy::needless_collect,
-        reason = "Snapshot specification IDs before mutating the session and result rows."
-    )]
-    for id in session
-        .skill_files
-        .keys()
-        .filter(|id| !rows.iter().any(|row| &row.id == *id))
-        .cloned()
-        .collect::<Vec<_>>()
-    {
-        rows.push(build_skill_list_entity(
-            session,
-            EntityKind::Skill,
-            &id,
-            Map::new(),
-        )?);
-    }
-    Ok(rows)
+    registered_spec_list(session, EntityKind::Skill, CsvTableKey::Skills)
 }
 
 fn faction_list(session: &mut ProjectSession) -> AppResult<Vec<EntityListEntry>> {
@@ -368,10 +323,13 @@ fn faction_core_list(session: &ProjectSession) -> AppResult<Vec<EntityListEntry>
 }
 
 fn mission_list(session: &mut ProjectSession) -> AppResult<Vec<EntityListEntry>> {
-    registered_mission_rows(session)?
+    Ok(registered_mission_rows(session)?
         .into_iter()
-        .map(|entry| build_mission_list_entity(session, EntityKind::Mission, &entry.id, entry.data))
-        .collect()
+        .map(|entry| {
+            let data = Map::from_iter([("list".into(), Value::Object(entry.data.clone()))]);
+            entity_list_entry(EntityKind::Mission, entry.id, Value::Object(data))
+        })
+        .collect())
 }
 
 fn variant_list(session: &mut ProjectSession) -> AppResult<Vec<EntityListEntry>> {
@@ -411,14 +369,14 @@ fn entity_list_entry(kind: EntityKind, id: &str, data: Value) -> EntityListEntry
 }
 
 #[derive(Debug)]
-pub(in crate::services::project) struct RegisteredCsvEntityRow {
-    id: String,
-    data: Map<String, Value>,
+pub(in crate::services::project) struct RegisteredCsvEntityRow<'a> {
+    id: &'a str,
+    data: &'a Map<String, Value>,
 }
 
 pub(in crate::services::project) fn registered_mission_rows(
     session: &ProjectSession,
-) -> AppResult<Vec<RegisteredCsvEntityRow>> {
+) -> AppResult<Vec<RegisteredCsvEntityRow<'_>>> {
     let table = session
         .csv_tables
         .get(MISSION_LIST_TABLE_KEY)
@@ -431,154 +389,103 @@ pub(in crate::services::project) fn registered_mission_rows(
     Ok(registered_entity_rows(
         loaded_csv_rows(table, MISSION_LIST_TABLE_KEY)?,
         EntityKind::Mission,
-    ))
+    )
+    .collect())
 }
 
-fn registered_weapon_rows(session: &ProjectSession) -> AppResult<Vec<RegisteredCsvEntityRow>> {
-    Ok(registered_entity_rows(
-        loaded_registered_csv_rows(session, CsvTableKey::Weapons)?,
-        EntityKind::Weapon,
-    ))
-}
-
-fn registered_skill_rows(session: &ProjectSession) -> AppResult<Vec<RegisteredCsvEntityRow>> {
-    Ok(registered_entity_rows(
-        loaded_registered_csv_rows(session, CsvTableKey::Skills)?,
-        EntityKind::Skill,
-    ))
-}
-
-fn registered_entity_rows(rows: &[SessionCsvRow], kind: EntityKind) -> Vec<RegisteredCsvEntityRow> {
+fn registered_entity_rows(
+    rows: &[SessionCsvRow],
+    kind: EntityKind,
+) -> impl Iterator<Item = RegisteredCsvEntityRow<'_>> {
+    let column = if kind == EntityKind::Mission {
+        "mission"
+    } else {
+        "id"
+    };
     rows.iter()
         .filter(|row| !row.is_comment)
-        .filter_map(|row| {
-            let id_column = if kind == EntityKind::Mission {
-                "mission"
-            } else {
-                "id"
-            };
-            let id = row.data.get(id_column)?.as_str()?;
+        .filter_map(move |row| {
+            let id = row.data.get(column)?.as_str()?;
             if !csv_id_active(kind, id) {
                 return None;
             }
-            let id = string_from_row(&row.data, id_column)?;
-            Some(RegisteredCsvEntityRow {
+            let id = id.trim();
+            (!id.is_empty()).then_some(RegisteredCsvEntityRow {
                 id,
-                data: row.data.clone(),
+                data: &row.data,
             })
         })
-        .collect()
 }
 
-fn build_weapon_list_entity(
+fn registered_spec_data(
+    spec: Option<&LoadedSpecRecord>,
+    row: Option<&Map<String, Value>>,
+) -> Value {
+    Value::Object(Map::from_iter([
+        (
+            "spec".into(),
+            spec.map(|record| record.data.clone())
+                .unwrap_or_else(|| Value::Object(Map::new())),
+        ),
+        (
+            "csvRow".into(),
+            Value::Object(row.cloned().unwrap_or_default()),
+        ),
+    ]))
+}
+
+fn registered_spec_detail(
     session: &ProjectSession,
     kind: EntityKind,
+    table: CsvTableKey,
     id: &str,
-    row: Map<String, Value>,
-) -> AppResult<EntityListEntry> {
-    let spec = session
-        .weapon_specs
-        .get(id)
-        .map(|record| record.data.clone())
-        .unwrap_or_else(|| Value::Object(Map::new()));
-    let mut data = Map::new();
-    data.insert("spec".to_string(), spec);
-    data.insert("csvRow".to_string(), Value::Object(row));
-    Ok(EntityListEntry {
-        kind,
-        id: id.to_string(),
-        data: Value::Object(data),
-    })
-}
-
-fn build_weapon_entity_data(session: &mut ProjectSession, id: &str) -> AppResult<Option<Value>> {
-    ensure_registered_table_rows(session, CsvTableKey::Weapons)?;
-    let Some(csv_row) = registered_weapon_rows(session)?
-        .into_iter()
+) -> AppResult<Option<Value>> {
+    let records = session
+        .spec_records(kind)
+        .expect("registered file-backed entity");
+    let spec = records.get(id);
+    let row = registered_entity_rows(loaded_registered_csv_rows(session, table)?, kind)
         .find(|row| row.id == id)
-        .map(|row| Value::Object(row.data))
-    else {
-        return Ok(session
-            .weapon_specs
-            .get(id)
-            .map(|record| serde_json::json!({"spec": record.data, "csvRow":{}})));
-    };
-    let spec = session
-        .weapon_specs
-        .get(id)
-        .map(|record| record.data.clone())
-        .unwrap_or_else(|| Value::Object(Map::new()));
-    let mut data = Map::new();
-    data.insert("spec".to_string(), spec);
-    data.insert("csvRow".to_string(), csv_row);
-    Ok(Some(Value::Object(data)))
+        .map(|row| row.data);
+    Ok((spec.is_some() || row.is_some()).then(|| registered_spec_data(spec, row)))
 }
 
-fn build_skill_list_entity(
+fn registered_spec_list(
     session: &ProjectSession,
     kind: EntityKind,
-    id: &str,
-    row: Map<String, Value>,
-) -> AppResult<EntityListEntry> {
-    let spec = session
-        .skill_files
-        .get(id)
-        .map(|record| record.data.clone())
-        .unwrap_or_else(|| Value::Object(Map::new()));
-    let mut data = Map::new();
-    data.insert("spec".to_string(), spec);
-    data.insert("csvRow".to_string(), Value::Object(row));
-    let data = Value::Object(data);
-    Ok(EntityListEntry {
-        kind,
-        id: id.to_string(),
-        data,
-    })
-}
-
-fn build_skill_entity_data(session: &mut ProjectSession, id: &str) -> AppResult<Option<Value>> {
-    ensure_registered_table_rows(session, CsvTableKey::Skills)?;
-    let Some(csv_row) = registered_skill_rows(session)?
-        .into_iter()
-        .find(|row| row.id == id)
-        .map(|row| Value::Object(row.data))
-    else {
-        return Ok(session
-            .skill_files
-            .get(id)
-            .map(|record| serde_json::json!({"spec":record.data,"csvRow":{}})));
-    };
-    let spec = session
-        .skill_files
-        .get(id)
-        .map(|record| record.data.clone())
-        .unwrap_or_else(|| Value::Object(Map::new()));
-    let mut data = Map::new();
-    data.insert("spec".to_string(), spec);
-    data.insert("csvRow".to_string(), csv_row);
-    Ok(Some(Value::Object(data)))
-}
-
-fn build_mission_list_entity(
-    _session: &ProjectSession,
-    kind: EntityKind,
-    id: &str,
-    row: Map<String, Value>,
-) -> AppResult<EntityListEntry> {
-    let mut data = Map::new();
-    data.insert("list".to_string(), Value::Object(row));
-    Ok(EntityListEntry {
-        kind,
-        id: id.to_string(),
-        data: Value::Object(data),
-    })
+    table: CsvTableKey,
+) -> AppResult<Vec<EntityListEntry>> {
+    let specs = session
+        .spec_records(kind)
+        .expect("registered file-backed entity");
+    let mut registered = BTreeSet::new();
+    let mut entries = Vec::new();
+    // Keep registration order and duplicates, then append physical specifications with no active registration.
+    for row in registered_entity_rows(loaded_registered_csv_rows(session, table)?, kind) {
+        registered.insert(row.id);
+        entries.push(entity_list_entry(
+            kind,
+            row.id,
+            registered_spec_data(specs.get(row.id), Some(row.data)),
+        ));
+    }
+    for (id, spec) in specs {
+        if !registered.contains(id.as_str()) {
+            entries.push(entity_list_entry(
+                kind,
+                id,
+                registered_spec_data(Some(spec), None),
+            ));
+        }
+    }
+    Ok(entries)
 }
 
 fn build_mission_entity(session: &mut ProjectSession, id: &str) -> AppResult<Option<Value>> {
     let Some(row) = registered_mission_rows(session)?
         .into_iter()
         .find(|row| row.id == id)
-        .map(|row| row.data)
+        .map(|row| row.data.clone())
     else {
         return Ok(None);
     };
@@ -807,6 +714,7 @@ pub(in crate::services::project) fn source_option_origin_scopes(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ptr;
 
     #[test]
     fn registered_rows_apply_loader_skips_without_removing_physical_rows() {
@@ -822,11 +730,12 @@ mod tests {
             source_row: None,
         });
         for kind in [EntityKind::Skill, EntityKind::Mission] {
-            let active = registered_entity_rows(&rows, kind);
+            let active = registered_entity_rows(&rows, kind).collect::<Vec<_>>();
             assert_eq!(active.len(), 1);
             assert_eq!(active[0].id, "active");
+            assert!(ptr::eq(active[0].data, &rows[1].data));
         }
-        assert_eq!(registered_entity_rows(&rows, EntityKind::Weapon).len(), 2);
+        assert_eq!(registered_entity_rows(&rows, EntityKind::Weapon).count(), 2);
         assert_eq!(rows[0].data["id"], "#archived");
     }
 

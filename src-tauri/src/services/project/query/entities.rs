@@ -1,9 +1,9 @@
 use super::super::definitions::entity_definitions::entity_definition;
 use super::super::model::{self, MISSION_LIST_TABLE_KEY, ProjectSession};
-use super::super::resources::entity_references::entity_list_resource_refs;
 use super::super::session::{csv_tables, lock_ready_session, session_handle};
+use super::entity_presentation::EntityPresentation;
+use super::entity_targets;
 use super::json_layers::JsonLayerBatch;
-use super::{entity_presentation, entity_targets};
 use crate::domain::{entity_definitions, json_composition};
 use crate::errors::{AppError, AppResult};
 use crate::models::file_content::JsonFileContent;
@@ -48,59 +48,48 @@ fn document(session: &ProjectSession, kind: EntityKind, id: &str) -> Option<Json
     })
 }
 pub fn query_entity(session_id: &str, kind: EntityKind, id: &str) -> AppResult<Option<EntityData>> {
-    query_entity_batch(session_id, kind, &[id.into()]).map(|mut records| records.remove(0))
-}
-pub(in crate::services::project) fn query_entity_batch(
-    session_id: &str,
-    kind: EntityKind,
-    ids: &[String],
-) -> AppResult<Vec<Option<EntityData>>> {
     let handle = session_handle(session_id)?;
     let mut session = lock_ready_session(&handle)?;
     let definition = entity_definition(kind)?;
     (definition.prepare)(&mut session)?;
     let targets = entity_targets::prepare_entity_targets(&mut session, kind)?;
-    ids.iter()
-        .map(|id| {
-            let target = targets.describe(&session, id);
-            let reference = target
-                .target
-                .source
-                .as_ref()
-                .filter(|source| source.source == ResourceSource::Reference)
-                .and_then(|source| source.reference.as_deref());
-            let data = if let Some(reference) = reference {
-                session
-                    .references
-                    .iter()
-                    .find(|view| view.identity == *reference)
-                    .expect("registered reference source")
-                    .read(|session| {
-                        (definition.prepare)(session)?;
-                        (definition.detail)(session, id)
-                    })?
-            } else {
-                (definition.detail)(&mut session, id)?
-            };
-            let Some(data) = data else {
-                return Ok(None);
-            };
-            let (composition, resource_refs) =
-                entity_presentation::entity_presentation(&session, &target.target, &data, None)?;
-            let document = document(&session, kind, id);
-            entity_targets::remember_edit_target(&mut session, &target.target);
-            Ok(Some(EntityData {
-                kind,
-                id: id.clone(),
-                target: target.target,
-                base_versions: target.base_versions,
-                data,
-                document,
-                composition,
-                resource_refs,
-            }))
-        })
-        .collect()
+    let target = targets.describe(&session, id);
+    let reference = target
+        .target
+        .source
+        .as_ref()
+        .filter(|source| source.source == ResourceSource::Reference)
+        .and_then(|source| source.reference.as_deref());
+    let data = if let Some(reference) = reference {
+        session
+            .references
+            .iter()
+            .find(|view| view.identity == *reference)
+            .expect("registered reference source")
+            .read(|session| {
+                (definition.prepare)(session)?;
+                (definition.detail)(session, id)
+            })?
+    } else {
+        (definition.detail)(&mut session, id)?
+    };
+    let Some(data) = data else {
+        return Ok(None);
+    };
+    let (composition, resource_refs) =
+        EntityPresentation::new(&session).read(&target.target, &data, false)?;
+    let document = document(&session, kind, id);
+    entity_targets::remember_edit_targets(&mut session, [&target.target].into_iter());
+    Ok(Some(EntityData {
+        kind,
+        id: id.to_owned(),
+        target: target.target,
+        base_versions: target.base_versions,
+        data,
+        document,
+        composition,
+        resource_refs,
+    }))
 }
 /// List lightweight local identities without resolving editor targets, documents or images.
 pub fn query_entity_locations(session_id: &str) -> AppResult<Vec<EntityLocationEntry>> {
@@ -200,32 +189,29 @@ pub fn query_entity_list(session_id: &str, kind: EntityKind) -> AppResult<Vec<En
     let entries = (definition.list)(&mut session)?;
     let targets = entity_targets::prepare_entity_targets(&mut session, kind)?;
     let mut records = Vec::with_capacity(entries.len());
+    let mut presentation = EntityPresentation::new(&session);
     for entry in entries {
         let target = targets.describe(&session, &entry.id);
-        let resources = entity_list_resource_refs(&session, kind, &entry.id, &entry.data)?;
-        let (composition, resource_refs) = entity_presentation::entity_presentation(
-            &session,
-            &target.target,
-            &entry.data,
-            Some(resources),
-        )?;
-        let document = None;
-        if matches!(
-            kind,
-            EntityKind::Variant | EntityKind::Skin | EntityKind::Faction | EntityKind::Mission
-        ) {
-            entity_targets::remember_edit_target(&mut session, &target.target);
-        }
+        let (composition, resource_refs) = presentation.read(&target.target, &entry.data, true)?;
         records.push(EntityData {
             kind,
             id: entry.id,
             target: target.target,
             base_versions: target.base_versions,
             data: entry.data,
-            document,
+            document: None,
             composition,
             resource_refs,
         });
+    }
+    if matches!(
+        kind,
+        EntityKind::Variant | EntityKind::Skin | EntityKind::Faction | EntityKind::Mission
+    ) {
+        entity_targets::remember_edit_targets(
+            &mut session,
+            records.iter().map(|entry| &entry.target),
+        );
     }
     Ok(records)
 }
@@ -368,7 +354,8 @@ mod tests {
     #[cfg(test)]
     use crate::services::project::performance::PerformanceTrace;
     use crate::services::project::test_support::project_workspace;
-    use serde_json::{Map, Value};
+    use crate::test_support::work_counts;
+    use serde_json::{Map, Value, json};
     use std::collections::BTreeMap;
     #[cfg(test)]
     use std::collections::HashMap;
@@ -420,6 +407,60 @@ mod tests {
         root.close().unwrap();
     }
 
+    #[test]
+    fn variant_listing_shares_layer_roots_and_replaces_only_matching_targets() {
+        let work = project_workspace("variant_layer_list");
+        let local = work.join("mods/local");
+        let core = work.join("starsector-core");
+        let directory = core.join("data/variants");
+        fs::create_dir_all(local.join("data/variants")).unwrap();
+        fs::create_dir_all(local.join("data/hulls")).unwrap();
+        fs::create_dir_all(&core).unwrap();
+        fs::write(
+            local.join("data/hulls/sample.ship"),
+            r#"{hullId:"sample",spriteName:"graphics/sample.png"}"#,
+        )
+        .unwrap();
+        for index in 0..48 {
+            fs::write(
+                local.join(format!("data/variants/loadout_{index}.variant")),
+                json!({"variantId":format!("loadout_{index}"),"hullId":"sample"}).to_string(),
+            )
+            .unwrap();
+        }
+        let manifest = open_project_session_traced(
+            &local,
+            Some(&work),
+            &mut PerformanceTrace::new("variant.list"),
+        )
+        .unwrap();
+        let id = &manifest.session_id;
+        let ship = query_entity(id, EntityKind::Ship, "sample")
+            .unwrap()
+            .unwrap();
+        let before = work_counts::count("layer-directory", &directory);
+        for round in 1..=2 {
+            let list = query_entity_list(id, EntityKind::Variant).unwrap();
+            assert_eq!(list.len(), 48);
+            assert_eq!(
+                work_counts::count("layer-directory", &directory) - before,
+                round
+            );
+            let handle = session_handle(id).unwrap();
+            let session = lock_ready_session(&handle).unwrap();
+            assert_eq!(session.loaded_edit_targets.len(), 49);
+            assert_eq!(session.loaded_edit_targets[0], ship.target);
+            for (record, target) in list.iter().zip(&session.loaded_edit_targets[1..]) {
+                assert_eq!(record.target, *target);
+                assert_eq!(
+                    record.resource_refs["sprite"].rel_path,
+                    "graphics/sample.png"
+                );
+            }
+        }
+        release_project_session(id).unwrap();
+        work.close().unwrap();
+    }
     #[test]
     fn faction_list_prepares_one_index_and_matches_loaded_nested_targets() {
         let root = project_workspace("faction_list_target_projection");

@@ -1,63 +1,91 @@
 use super::super::model::ProjectSession;
-use super::super::resources::entity_references::{apply_resource_origins, entity_resource_refs};
+use super::super::resources::entity_references::{
+    apply_resource_origins, entity_list_resource_refs, entity_resource_refs,
+};
 use super::super::resources::resource_identity;
-use super::json_layers;
+use super::json_layers::JsonLayerBatch;
 use crate::domain::{entity_definitions, json_composition};
 use crate::errors::AppResult;
 use crate::models::{EntityEditTarget, EntityKind, JsonComposition, ResourceRef, ResourceSource};
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 pub(in crate::services::project) fn entity_composition(
     session: &ProjectSession,
     target: &EntityEditTarget,
 ) -> AppResult<Option<JsonComposition>> {
-    if !target
-        .source
-        .as_ref()
-        .is_some_and(|source| source.source == ResourceSource::Mod)
-        || entity_definitions::entity_spec_definition(target.kind).is_none()
-    {
-        return Ok(None);
-    }
-    json_layers::json_composition(session, &target.write.rel_path).map(Some)
+    EntityPresentation::new(session).composition(target)
 }
-pub(in crate::services::project) fn entity_presentation(
-    session: &ProjectSession,
-    target: &EntityEditTarget,
-    data: &Value,
-    resources: Option<BTreeMap<String, ResourceRef>>,
-) -> AppResult<(Option<JsonComposition>, BTreeMap<String, ResourceRef>)> {
-    let composition = entity_composition(session, target)?;
-    let wrapped = matches!(target.kind, EntityKind::Weapon | EntityKind::Skill);
-    let local = if wrapped { &data["spec"] } else { data };
-    let mut resources = match (&composition, resources) {
-        (None, Some(resources)) => resources,
-        _ => {
-            let effective = composition
-                .as_ref()
-                .map(|layers| json_composition::compose_game_json(layers, local))
-                .transpose()?
-                .unwrap_or_else(|| local.clone());
-            let mut data = data.clone();
-            if wrapped {
-                data["spec"] = effective;
-            } else {
-                data = effective;
-            }
-            entity_resource_refs(session, target.kind, &target.id, &data)
+
+pub(super) struct EntityPresentation<'a> {
+    session: &'a ProjectSession,
+    layers: Option<JsonLayerBatch<'a>>,
+}
+impl<'a> EntityPresentation<'a> {
+    pub fn new(session: &'a ProjectSession) -> Self {
+        Self {
+            session,
+            layers: None,
         }
-    };
-    if target.kind != EntityKind::Variant
-        && !(target.kind == EntityKind::Skin && data.get("spriteName").is_none())
-        && let Some(source) = &target.source
-    {
-        resource_identity::apply_source_reference(source, &mut resources);
     }
-    if let Some(composition) = &composition {
-        apply_resource_origins(&mut resources, local, composition);
+    fn composition(&mut self, target: &EntityEditTarget) -> AppResult<Option<JsonComposition>> {
+        if !target
+            .source
+            .as_ref()
+            .is_some_and(|source| source.source == ResourceSource::Mod)
+            || entity_definitions::entity_spec_definition(target.kind).is_none()
+        {
+            return Ok(None);
+        }
+        let layers = match &mut self.layers {
+            Some(layers) => layers,
+            None => self.layers.insert(JsonLayerBatch::new(self.session)?),
+        };
+        layers.read(&target.write.rel_path).map(Some)
     }
-    Ok((composition, resources))
+    pub fn read(
+        &mut self,
+        target: &EntityEditTarget,
+        data: &Value,
+        list: bool,
+    ) -> AppResult<(Option<JsonComposition>, BTreeMap<String, ResourceRef>)> {
+        let composition = self.composition(target)?;
+        let wrapped = matches!(target.kind, EntityKind::Weapon | EntityKind::Skill);
+        let local = if wrapped { &data["spec"] } else { data };
+        // Compose only when a lower layer contributes. Local resource extraction borrows the original record.
+        let effective = match composition
+            .as_ref()
+            .filter(|layers| !layers.replace && !layers.layers.is_empty())
+        {
+            Some(layers) => {
+                let effective = json_composition::compose_game_json(layers, local)?;
+                if wrapped {
+                    let mut record = data.clone();
+                    record["spec"] = effective;
+                    Cow::Owned(record)
+                } else {
+                    Cow::Owned(effective)
+                }
+            }
+            None => Cow::Borrowed(data),
+        };
+        let mut resources = if list {
+            entity_list_resource_refs(self.session, target.kind, &target.id, &effective)?
+        } else {
+            entity_resource_refs(self.session, target.kind, &target.id, &effective)
+        };
+        if target.kind != EntityKind::Variant
+            && !(target.kind == EntityKind::Skin && data.get("spriteName").is_none())
+            && let Some(source) = &target.source
+        {
+            resource_identity::apply_source_reference(source, &mut resources);
+        }
+        if let Some(composition) = &composition {
+            apply_resource_origins(&mut resources, local, composition);
+        }
+        Ok((composition, resources))
+    }
 }
 
 #[cfg(test)]
