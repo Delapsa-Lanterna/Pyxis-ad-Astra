@@ -336,16 +336,26 @@ function rebaseValue(base: JointValue, local: JointValue, current: JointValue): 
     isRowData(current.value)
   ) {
     const data = deepClone(current.value);
-    for (const key of new Set([...Object.keys(base.value), ...Object.keys(local.value)])) {
-      const field = (value: RowData): JointValue =>
-        Object.hasOwn(value, key) ? { state: 'present', value: value[key]! } : { state: 'missing' };
-      const next = rebaseValue(field(base.value), field(local.value), field(current.value));
-      if (next.state === 'missing') delete data[key];
-      else Object.defineProperty(data, key, { value: next.value, enumerable: true, writable: true, configurable: true });
-    }
+    replayFields(base.value, local.value, data);
     return { state: 'present', value: data };
   }
   return deepClone(local);
+}
+
+// The accepted copy already owns its nested dictionaries. Replay only the edits in this history state.
+function replayFields(base: RowData, local: RowData, accepted: RowData) {
+  for (const key of new Set([...Object.keys(base), ...Object.keys(local)])) {
+    if (!Object.hasOwn(local, key)) {
+      delete accepted[key];
+      continue;
+    }
+    const previous = Object.hasOwn(base, key) ? base[key] : undefined;
+    const next = local[key]!;
+    if (stableDeepEqual(previous, next)) continue;
+    const current = accepted[key];
+    if (isRowData(previous) && isRowData(next) && isRowData(current)) replayFields(previous, next, current);
+    else accepted[key] = deepClone(next);
+  }
 }
 
 export function applyJointConflictChoices(prepared: JointEditPrepared, choices: JointConflictChoice[]): Record<string, JointValue> {

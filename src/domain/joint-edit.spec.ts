@@ -3,6 +3,7 @@ import {
   applyJointConflictChoices,
   conflictValueText,
   jointWriteTargets,
+  prepareJointRebase,
   rebaseJointDraft,
   jointCsvProblems,
   jointSnapshotAffected,
@@ -125,6 +126,36 @@ describe('joint edit field and physical target projection', () => {
     expect(result.csv).toMatchObject({ state: 'present', value: { name: 'Later name', hitpoints: '1900', newColumn: 'disk' } });
     if (result.csv!.state === 'present') expect(result.csv!.value).not.toHaveProperty('cargo');
     expect(result.csv).not.toBe(record.value);
+  });
+  it('replays restored fields in baseline order after the accepted file drops them', () => {
+    const before = shipJointFixture();
+    before.records[0]!.value = present({ armor: 55, id: 'ship', name: 'unit' });
+    const after = structuredClone(before);
+    after.records[0]!.value = present({ external: true });
+    const map = prepareJointRebase(before, after, [], []);
+    const values = map({ spec: present({ name: 'edited', armor: null }) });
+    expect(JSON.stringify(values.spec)).toBe(JSON.stringify(present({ external: true, armor: null, name: 'edited' })));
+  });
+  it('keeps nested history states independent of the accepted record and other replays', () => {
+    const before = shipJointFixture();
+    before.records[0]!.value = present({ nested: { keep: 1, edited: false, remove: 3 }, slots: [{ id: 'old' }] });
+    const after = structuredClone(before);
+    const disk = { nested: { keep: 5, edited: false, remove: 3 }, slots: [{ id: 'new' }] };
+    after.records[0]!.value = present(disk);
+    const map = prepareJointRebase(before, after, [], []);
+    const draft = { spec: present({ nested: { keep: 1, edited: true, ['__proto__']: 'local' }, slots: [{ id: 'old' }] }) };
+    const first = map(draft);
+    const second = map(draft);
+    const expected = { nested: { keep: 5, edited: true, ['__proto__']: 'local' }, slots: [{ id: 'new' }] };
+    expect(first.spec).toEqual(present(expected));
+    if (first.spec!.state !== 'present') throw new Error('spec fixture');
+    const result = first.spec!.value as typeof expected;
+    expect(Object.getPrototypeOf(result.nested)).toBeNull();
+    result.nested.keep = 7;
+    result.slots[0]!.id = 'later';
+    expect(second.spec).toEqual(present(expected));
+    expect(disk).toEqual({ nested: { keep: 5, edited: false, remove: 3 }, slots: [{ id: 'new' }] });
+    expect(draft.spec).toEqual(present({ nested: { keep: 1, edited: true, ['__proto__']: 'local' }, slots: [{ id: 'old' }] }));
   });
   it('rebases post-submit sparse values when a saved file starts replacing its inherited content', () => {
     const before = shipJointFixture(),
