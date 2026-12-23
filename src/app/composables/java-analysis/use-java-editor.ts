@@ -26,7 +26,7 @@ export function useJavaEditor(
 ) {
   const status = shallowRef('打开 Java 文件后启动分析'),
     problem = shallowRef(''),
-    results = shallowRef(new Map<JavaEditorFile, JavaInspection>());
+    results = shallowReactive(new Map<JavaEditorFile, JavaInspection>());
   const locations = shallowRef<JavaLocation[]>([]),
     detail = shallowRef('');
   const archives = shallowReactive(new WeakMap<JavaEditorFile, { label: string; origin: string }>());
@@ -34,6 +34,7 @@ export function useJavaEditor(
   let queue = Promise.resolve(),
     available = false,
     disposed = false,
+    generation = 0,
     timer: ReturnType<typeof setTimeout> | undefined;
   function serialize<T>(action: () => Promise<T>) {
     const work = queue.then(action);
@@ -62,18 +63,22 @@ export function useJavaEditor(
     document.path.value.endsWith('.java') &&
     (document.path.value.startsWith('jar:') || !roots || roots.value.some((root) => pathBelongsToRoot(document.path.value, root)));
   function schedule() {
+    const requested = ++generation;
     clearTimeout(timer);
     if (available && !disposed)
       timer = setTimeout(() => {
-        void serialize(refresh).catch(fail);
+        void serialize(async () => {
+          if (requested === generation) await refresh();
+        }).catch(fail);
       }, 300);
   }
   const stopDocuments = watch(
     () => host.documents.filter(java),
     (documents) => {
-      results.value = new Map([...results.value].filter(([file]) => documents.includes(file)));
+      const open = new Set(documents);
+      for (const file of results.keys()) if (!open.has(file)) results.delete(file);
       for (const document of documents) {
-        if (document.readOnly || !java(document) || tracked.has(document)) continue;
+        if (document.readOnly || tracked.has(document)) continue;
         const entry = {
           source: document.document.content.value,
           changes: ChangeSet.empty(document.document.state.value.doc.length),
@@ -88,7 +93,7 @@ export function useJavaEditor(
             if (!entry.full && transaction?.startState.doc === before.text && !transaction.changes.empty)
               entry.changes = entry.changes.compose(transaction.changes);
             else entry.full = true;
-            if (results.value.size) results.value = new Map();
+            results.clear();
             locations.value = [];
             detail.value = '';
             schedule();
@@ -98,11 +103,10 @@ export function useJavaEditor(
         tracked.set(document, entry);
       }
       for (const [document, entry] of tracked)
-        if (!documents.includes(document)) {
+        if (!open.has(document)) {
           const baseline = document.session.pendingSnapshot.value ?? document.session.baselineSnapshot.value;
           entry.stop();
           tracked.delete(document);
-          results.value = new Map([...results.value].filter(([file]) => file !== document));
           if (
             available &&
             baseline &&
@@ -129,7 +133,7 @@ export function useJavaEditor(
     const batch = [];
     for (const [document, entry] of tracked) {
       await document.document.waitForInput();
-      if (disposed || !tracked.has(document)) continue;
+      if (disposed || tracked.get(document) !== entry) continue;
       if (!entry.full && entry.changes.empty && entry.path === document.path.value) continue;
       const source = document.document.content.value,
         changes = entry.changes,
@@ -171,16 +175,23 @@ export function useJavaEditor(
   }
   async function refresh() {
     if (!available || disposed) return;
+    clearTimeout(timer);
+    const requested = ++generation;
+    const current = () => !disposed && requested === generation;
     status.value = '分析中';
     await flush();
+    if (!current()) return;
     let revision: number | undefined;
-    const documents = host.documents
-      .filter(java)
-      .sort((left, right) => Number(right === host.active.value) - Number(left === host.active.value));
-    for (const document of documents) {
+    const documents = new Set(host.documents.filter(java)),
+      order = documents.values();
+    // The active tab can change while a background request is in flight. Pull it forward exactly once.
+    while (documents.size) {
+      const active = host.active.value;
+      const document = active && documents.has(active) ? active : order.next().value!;
+      documents.delete(document);
       const entry = tracked.get(document);
       if (entry && (entry.full || !entry.changes.empty || entry.path !== document.path.value)) continue;
-      if (revision !== undefined && results.value.get(document)?.revision === revision) continue;
+      if (revision !== undefined && results.get(document)?.revision === revision) continue;
       const path = document.path.value,
         source = document.document.content.value;
       let result: JavaInspection;
@@ -188,20 +199,15 @@ export function useJavaEditor(
         result = await inspectJavaEditor(path, 0, 'document');
       } catch (error) {
         if (!document.readOnly || errorCodeOf(error) !== 'engine.source_unavailable') throw error;
-        if (!disposed && host.documents.includes(document)) await host.closeSnapshot(path);
-        continue;
+        if (current() && host.documents.includes(document)) await host.closeSnapshot(path);
+        return;
       }
       revision = result.revision;
-      if (
-        !disposed &&
-        source === document.document.content.value &&
-        host.documents.includes(document) &&
-        java(document) &&
-        document.path.value === path &&
-        [...tracked.values()].every((pending) => !pending.full && pending.changes.empty)
-      )
-        results.value = new Map(results.value).set(document, result);
-      else debugLog('java_analysis.projection_discarded', () => ({ path, revision: String(result.revision) }));
+      if (!current() || source !== document.document.content.value || document.path.value !== path) {
+        debugLog('java_analysis.projection_discarded', () => ({ path, revision: String(result.revision) }));
+        return;
+      }
+      results.set(document, result);
     }
     status.value = 'Java 分析就绪';
     problem.value = '';
@@ -215,7 +221,7 @@ export function useJavaEditor(
       problem.value = '';
       await startJavaEditor();
       available = true;
-      results.value = new Map();
+      results.clear();
       for (const entry of tracked.values()) {
         entry.full = true;
       }
@@ -278,7 +284,7 @@ export function useJavaEditor(
         if (result.archiveKind && result.origin)
           archives.set(document, { label: result.archiveKind === 'decompiled' ? '反编译，只读' : '附带源码，只读', origin: result.origin });
         const projection = await serialize(() => inspectJavaEditor(location.file, 0, 'document'));
-        if (!disposed && host.documents.includes(document)) results.value = new Map(results.value).set(document, projection);
+        if (!disposed && host.documents.includes(document)) results.set(document, projection);
       }
     }
     if (document && host.documents.includes(document)) {
@@ -346,7 +352,7 @@ export function useJavaEditor(
       ? `${binding.type ?? ''} ${binding.owner ? binding.owner + '.' : ''}${binding.name}${binding.parameters ? '(' + binding.parameters.join(', ') + ')' : ''}${result.origin ? '\n' + result.origin : ''}`
       : '';
   }
-  const current = computed(() => (host.active.value ? results.value.get(host.active.value) : undefined));
+  const current = computed(() => (host.active.value ? results.get(host.active.value) : undefined));
   function assist(
     purpose: JavaAssistPurpose,
     position?: number,
@@ -392,7 +398,7 @@ export function useJavaEditor(
         : null;
     });
   }
-  const diagnostics = computed(() => [...results.value.values()].flatMap((result) => result.diagnostics));
+  const diagnostics = computed(() => [...results.values()].flatMap((result) => result.diagnostics));
   const extensions = computed(() =>
     javaEditorExtensions({ document: host.active.value, result: current.value, inspect, navigate, travel, signature, fail }),
   );
@@ -402,7 +408,7 @@ export function useJavaEditor(
     stopDocuments();
     for (const entry of tracked.values()) entry.stop();
     tracked.clear();
-    results.value = new Map();
+    results.clear();
     if (available || preparing) void serialize(closeJavaEditor).catch(fail);
   });
   return {

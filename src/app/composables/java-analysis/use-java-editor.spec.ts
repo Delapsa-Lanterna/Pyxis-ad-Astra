@@ -233,6 +233,65 @@ it('reuses same-revision background projections and refreshes all files after a 
   await analysis.refresh();
   expect(mocks.inspect).toHaveBeenCalledTimes(50);
 });
+it('prioritizes the tab activated during a refresh without inspecting any document twice', async () => {
+  const { analysis, host, document } = await open();
+  const paths = Array.from({ length: 19 }, (_, i) => 'M:/sample/src/Other' + i + '.java');
+  await host.openFiles(paths.map((path) => ({ path })));
+  host.activate(document.path.value);
+  const inspect = mocks.inspect.getMockImplementation()!;
+  let release!: () => void;
+  mocks.inspect.mockImplementationOnce(async (...args) => {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return inspect(...args);
+  });
+  const start = analysis.start();
+  await flushPromises();
+  host.activate(paths[15]!);
+  release();
+  await start;
+  const order = mocks.inspect.mock.calls.map(([file]) => file);
+  expect(order.slice(0, 2)).toEqual([document.path.value, paths[15]]);
+  expect(order).toHaveLength(20);
+  expect(new Set(order).size).toBe(20);
+  expect(analysis.current.value?.file).toBe(paths[15]);
+});
+
+it('ends superseded background work and coalesces refreshes already waiting in the project queue', async () => {
+  const { analysis, host, document } = await open();
+  await host.openFiles(Array.from({ length: 19 }, (_, i) => ({ path: 'M:/sample/src/Other' + i + '.java' })));
+  host.activate(document.path.value);
+  vi.useFakeTimers();
+  const inspect = mocks.inspect.getMockImplementation()!;
+  let release!: () => void;
+  mocks.inspect.mockImplementationOnce(async (...args) => {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return inspect(...args);
+  });
+  const start = analysis.start();
+  await vi.advanceTimersByTimeAsync(0);
+  for (let i = 0; i < 3; i++) {
+    document.setText('class Orbit { int value = ' + i + '; }');
+    await vi.advanceTimersByTimeAsync(301);
+  }
+  release();
+  await start;
+  await analysis.settle();
+  expect(mocks.inspect).toHaveBeenCalledTimes(21);
+  expect(mocks.sync).toHaveBeenCalledTimes(2);
+  expect(analysis.current.value?.file).toBe(document.path.value);
+  expect(analysis.status.value).toBe('Java 分析就绪');
+  document.setText('class Orbit { int value = 4; }');
+  await analysis.refresh();
+  await vi.advanceTimersByTimeAsync(300);
+  await analysis.settle();
+  expect(mocks.inspect).toHaveBeenCalledTimes(41);
+  expect(mocks.sync).toHaveBeenCalledTimes(3);
+});
+
 it('keeps signature extensions stable across view configuration transactions', async () => {
   const { actions, analysis, document } = await open();
   mocks.assist.mockResolvedValue({
