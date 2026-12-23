@@ -26,7 +26,7 @@ use crate::services::project::session::{
 };
 use crate::services::project::write::entity_write::replace_paths;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -446,9 +446,12 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
                                 "联合 CSV 写入缺少修改列范围",
                             )
                         })?;
-                        let mut data = position
-                            .map(|index| draft.rows[index].data.clone())
-                            .unwrap_or_default();
+                        // A new override starts with the verified source row. Only the declared edits replace its cells.
+                        let mut data = match (position, &record.value) {
+                            (Some(index), _) => draft.rows[index].data.clone(),
+                            (None, JointValue::Present(Value::Object(source))) => source.clone(),
+                            _ => Default::default(),
+                        };
                         for key in columns {
                             data.insert(
                                 key.clone(),
@@ -575,6 +578,11 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
                 });
         }
     }
+    let changes = builder.apply()?;
+    let written = outputs.keys().copied().collect::<BTreeSet<_>>();
+    for (key, (draft, actual)) in outputs {
+        draft.accept(&mut session, key, actual)?;
+    }
     for record in &mut saved.records {
         match &mut record.target {
             JointRecordTarget::Spec { target } => {
@@ -589,54 +597,53 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
                 table,
                 row_key,
                 identity,
-                ..
+                write,
             } => {
-                if let Some((draft, _)) = outputs.get(table) {
+                if written.contains(table) {
+                    let rows = csv_tables::loaded_registered_csv_rows(&session, *table)?;
                     let key = key_map
                         .iter()
                         .find(|entry| entry.previous_key == *row_key)
                         .map(|entry| entry.next_key.as_str())
                         .unwrap_or(row_key);
-                    let row = draft
-                        .rows
-                        .iter()
-                        .find(|row| row.row_key == key)
-                        .or_else(|| {
-                            description_changes
-                                .iter()
-                                .find(|change| {
-                                    identity.get("id") == Some(&change.previous_id)
-                                        && identity.get("type").map(String::as_str)
+                    let row = rows.iter().find(|row| row.row_key == key).or_else(|| {
+                        description_changes
+                            .iter()
+                            .find(|change| {
+                                identity.get("id") == Some(&change.previous_id)
+                                    && identity.get("type").map(String::as_str)
+                                        == Some(change.description_type)
+                            })
+                            .and_then(|change| {
+                                rows.iter().find(|row| {
+                                    row.data.get("id").and_then(Value::as_str)
+                                        == Some(&change.next_id)
+                                        && row.data.get("type").and_then(Value::as_str)
                                             == Some(change.description_type)
                                 })
-                                .and_then(|change| {
-                                    draft.rows.iter().find(|row| {
-                                        row.data.get("id").and_then(Value::as_str)
-                                            == Some(&change.next_id)
-                                            && row.data.get("type").and_then(Value::as_str)
-                                                == Some(change.description_type)
-                                    })
-                                })
-                        });
-                    record.value = row
-                        .map(|row| JointValue::Present(Value::Object(row.data.clone())))
-                        .unwrap_or(JointValue::Missing);
+                            })
+                    });
+                    // A table can also contain read-only siblings. They still belong to their own source.
                     if let Some(row) = row {
+                        record.value = JointValue::Present(Value::Object(row.data.clone()));
+                        record.source = Some(write.clone());
                         *row_key = row.row_key.clone();
                         for (key, value) in identity {
                             if let Some(text) = row.data.get(key).and_then(Value::as_str) {
                                 *value = text.into();
                             }
                         }
+                    } else if record
+                        .source
+                        .as_ref()
+                        .is_some_and(|source| source.source == ResourceSource::Mod)
+                    {
+                        record.value = JointValue::Missing;
                     }
                 }
             }
             _ => {}
         }
-    }
-    let changes = builder.apply()?;
-    for (key, (draft, actual)) in outputs {
-        draft.accept(&mut session, key, actual)?;
     }
     let changed = changes
         .iter()
@@ -646,7 +653,12 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
         .map(|version| (windows_path_key(&version.path), version))
         .collect::<BTreeMap<_, _>>();
     for record in &mut saved.records {
-        if let Some(version) = changed.get(&windows_path_key(&record.target.write().path)) {
+        if let Some(version) = changed.get(&windows_path_key(&record.target.write().path))
+            && record
+                .source
+                .as_ref()
+                .is_none_or(|source| source.source == ResourceSource::Mod)
+        {
             record.source = (!matches!(record.value, JointValue::Missing))
                 .then(|| record.target.write().clone());
             record.source_version = Some(version.clone());

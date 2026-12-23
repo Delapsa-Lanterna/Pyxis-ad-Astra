@@ -149,10 +149,7 @@ pub(crate) fn joint_submission(mut request: JointEditSubmission) -> JointEditSub
                     .as_object()
                     .unwrap()
                     .iter()
-                    .filter(|(key, value)| {
-                        request.create_overrides.contains(&record.key)
-                            || original.and_then(|row| row.get(*key)) != Some(*value)
-                    })
+                    .filter(|(key, value)| original.and_then(|row| row.get(*key)) != Some(*value))
                     .map(|(key, _)| key.clone())
                     .collect::<Vec<_>>();
                 let columns = request.csv_columns.entry(record.key.clone()).or_default();

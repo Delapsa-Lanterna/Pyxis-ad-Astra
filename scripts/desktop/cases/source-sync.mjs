@@ -333,6 +333,25 @@ export async function sourceSync(app, fixture, check, artifacts) {
       'zero Core source errors',
     );
     await page.screenshot({ path: join(artifacts, 'validation-wing-core.png') });
+    const local = join(validationMod, 'data/hulls/ship_data.csv');
+    const base = join(core, 'data/hulls/ship_data.csv');
+    const rows = await readFile(base, 'utf8');
+    // Creating an override has no edited cells. The source row must be complete before the subsequent edit.
+    const verifyRow = async (/** @type {string} */ name) => {
+      const text = await readFile(local, 'utf8');
+      assert.deepEqual(
+        text
+          .trimEnd()
+          .split(/\r?\n/)
+          .map((line) => line.split(',').map((cell) => cell.replace(/^"|"$/g, ''))),
+        [
+          ['id', 'name', 'mass', 'shield type'],
+          ['probe_0', name, '1', 'NONE'],
+        ],
+      );
+      assert.equal(await readFile(base, 'utf8'), rows);
+    };
+
     await page
       .locator('.immersive-source-notice-content')
       .filter({ hasText: 'ship_data.csv' })
@@ -346,6 +365,7 @@ export async function sourceSync(app, fixture, check, artifacts) {
       });
       return (await page.locator('.immersive-title-row button.immersive-stat-value').count()) === 1;
     }, 'editable local hull CSV override');
+    await verifyRow('Probe');
     await page.locator('.immersive-title-row .immersive-stat-value').click();
     await page.locator('.immersive-field-popover input').first().fill('Validated name');
     await page.getByRole('button', { name: '提交', exact: true }).click();
@@ -358,7 +378,7 @@ export async function sourceSync(app, fixture, check, artifacts) {
       });
       return (await page.locator('.immersive-actions [role="status"]').textContent()) === '已保存';
     }, 'validated local override save');
-    assert.match(await readFile(join(validationMod, 'data/hulls/ship_data.csv'), 'utf8'), /Validated name/);
+    await verifyRow('Validated name');
     assert.equal(await page.locator('.editor-problem.error:visible').count(), 0);
     await page.screenshot({ path: join(artifacts, 'validation-wing-saved.png') });
     await page.locator('.immersive-actions').getByRole('button', { name: '关闭', exact: true }).click();

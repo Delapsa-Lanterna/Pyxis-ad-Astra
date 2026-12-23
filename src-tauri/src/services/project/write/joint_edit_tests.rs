@@ -2124,6 +2124,15 @@ fn core_override_keeps_original() {
     let copied = submit(&input).unwrap();
     assert_eq!(copied.changes.len(), 3);
     assert_eq!(copied.key_map.len(), 2);
+    let copied_ship = read_csv_data(&dir.join("data/hulls/ship_data.csv")).unwrap();
+    assert_eq!(copied_ship.rows.len(), 1);
+    assert_eq!(copied_ship.rows[0].data["id"], "base");
+    assert_eq!(copied_ship.rows[0].data["name"], "Core");
+    assert_eq!(copied_ship.rows[0].data["custom"], "007");
+    let copied_text = read_csv_data(&dir.join("data/strings/descriptions.csv")).unwrap();
+    assert_eq!(copied_text.rows[0].data["id"], "base");
+    assert_eq!(copied_text.rows[0].data["type"], "SHIP");
+    assert_eq!(copied_text.rows[0].data["text1"], "Core text");
     assert_eq!(
         file_formats::read_json_value(&dir.join("data/hulls/base.ship")).unwrap()["hullName"],
         "Core"
@@ -2150,6 +2159,12 @@ fn core_override_keeps_original() {
                 .insert(record.key.clone(), JointValue::Present(value));
         }
     }
+    let prepared = prepare_joint_edit(&JointEditDraft {
+        baseline: input.snapshot.clone(),
+        values: input.values.clone(),
+    })
+    .unwrap();
+    assert!(prepared.conflicts.is_empty());
     let result = submit(&input).unwrap();
     assert_eq!(result.changes.len(), 3);
     assert_eq!(result.key_map.len(), 0);
@@ -2170,6 +2185,90 @@ fn core_override_keeps_original() {
             .iter()
             .filter(|record| matches!(record.value, JointValue::Present(_)))
             .all(|record| record.source.as_ref().unwrap().source == ResourceSource::Mod)
+    );
+    cleanup(dir, &root);
+    game.close().unwrap();
+}
+
+#[test]
+fn partial_joint_csv_override_retains_sources_sharing_the_same_table() {
+    let dir = project_workspace("partial_joint_override");
+    let game = project_workspace("joint_override_core");
+    let core = game.join("starsector-core/data/hulls");
+    fs::create_dir_all(&core).unwrap();
+    fs::create_dir_all(dir.join("data/variants")).unwrap();
+    fs::create_dir_all(dir.join("data/hulls")).unwrap();
+    let initial = "id,name,custom\na,Core A,007\nb,Core B,002\n";
+    fs::write(core.join("ship_data.csv"), initial).unwrap();
+    for id in ["a", "b"] {
+        fs::write(
+            core.join(format!("{id}.ship")),
+            json!({"hullId":id,"hullName":"Hull"}).to_string(),
+        )
+        .unwrap();
+    }
+    fs::write(
+        dir.join("data/hulls/ship_data.csv"),
+        "id,name,extra\nx,Local,existing\n",
+    )
+    .unwrap();
+    fs::write(dir.join("data/variants/main.variant"),r#"{"variantId":"main","hullId":"a","modules":{"slot":"part"},"weaponGroups":[],"wings":[]}"#).unwrap();
+    fs::write(
+        dir.join("data/variants/part.variant"),
+        r#"{"variantId":"part","hullId":"b","weaponGroups":[],"wings":[]}"#,
+    )
+    .unwrap();
+    let manifest = project::open_project_session_traced(
+        &dir,
+        Some(&game),
+        &mut PerformanceTrace::new("partial.override"),
+    )
+    .unwrap();
+    let root = JointEditRoot {
+        session_id: manifest.session_id,
+        mod_root: manifest.mod_root,
+        kind: JointEditKind::Variant,
+        id: "main".into(),
+    };
+    let snapshot = query_joint_edit(&root).unwrap();
+    let ship_key = |id: &str| {
+        snapshot.records.iter().find(|record|matches!(&record.target, JointRecordTarget::Csv{table:CsvTableKey::Ships,identity,..} if identity["id"]==id)).unwrap().key.clone()
+    };
+    let first = ship_key("a");
+    let sibling = ship_key("b");
+    let mut input = payload(snapshot);
+    input.create_overrides = vec![first.clone()];
+    let JointValue::Present(data) = input.values.get_mut(&first).unwrap() else {
+        panic!("Core row exists")
+    };
+    data["name"] = json!("New A");
+    input.csv_columns.insert(first.clone(), vec!["name".into()]);
+    services::prepare_joint_save(&mut input, &[], &[]).unwrap();
+    assert_eq!(input.csv_columns[&first], ["name"]);
+    let saved = submit(&input).unwrap();
+    assert_eq!(saved.key_map.len(), 1);
+    let saved = saved.content.unwrap().value;
+    let local = read_csv_data(&dir.join("data/hulls/ship_data.csv")).unwrap();
+    assert_eq!(local.rows.len(), 2);
+    assert_eq!(local.rows[0].data["extra"], "existing");
+    assert_eq!(local.rows[1].data["id"], "a");
+    assert_eq!(local.rows[1].data["name"], "New A");
+    assert_eq!(local.rows[1].data["custom"], "007");
+    let current = query_joint_edit(&root).unwrap();
+    for (key, origin) in [
+        (&first, ResourceSource::Mod),
+        (&sibling, ResourceSource::Core),
+    ] {
+        let actual = saved.records.iter().find(|r| r.key == *key).unwrap();
+        let reloaded = current.records.iter().find(|r| r.key == *key).unwrap();
+        assert_eq!(actual.value, reloaded.value);
+        assert_eq!(actual.source.as_ref().unwrap().source, origin);
+        assert_eq!(actual.source_version, reloaded.source_version);
+        assert_eq!(actual.target, reloaded.target);
+    }
+    assert_eq!(
+        fs::read_to_string(core.join("ship_data.csv")).unwrap(),
+        initial
     );
     cleanup(dir, &root);
     game.close().unwrap();
