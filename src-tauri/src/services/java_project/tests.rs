@@ -43,6 +43,15 @@ fn fixture(root: &Path) -> Arc<JavaProject> {
     })
 }
 
+fn register_fixture(root: &Path, project: &Arc<JavaProject>) -> String {
+    let key = project_key(root).unwrap();
+    PROJECTS
+        .lock()
+        .unwrap()
+        .insert(key.clone(), Arc::clone(project));
+    key
+}
+
 #[test]
 fn configuration_roundtrip_isolated_paths_and_actual_target() {
     let work = TestWorkspace::new("java_project_configuration");
@@ -152,8 +161,7 @@ fn deployment_versions_binary_history_noop_and_artifact_changes() {
         inputs_changed: false,
         milliseconds: 1.,
     });
-    let key = project_key(&work).unwrap();
-    PROJECTS.lock().unwrap().insert(key, entry);
+    register_fixture(&work, &entry);
     let identity = WindowIdentity::CodeEditor {
         session_id: manifest.session_id.clone(),
         mod_root: manifest.mod_root.clone(),
@@ -417,17 +425,14 @@ fn live_build_reads_each_dependency_twice_and_reuses_its_description() {
     let mut entry = fixture(work.as_path());
     Arc::get_mut(&mut entry).unwrap().session = manifest.session_id;
     let snapshot = JavaProjectSnapshot {
-        mod_root: manifest.mod_root.clone(),
+        mod_root: manifest.mod_root,
         sources: vec![io::forward_slash_path(&root.join("src"))],
         java_path: Some(java.to_string_lossy().into()),
         target: DEFAULT_LANGUAGE.into(),
         primary_jar: Some("jars/sample.jar".into()),
         ..Default::default()
     };
-    PROJECTS
-        .lock()
-        .unwrap()
-        .insert(manifest.mod_root, Arc::clone(&entry));
+    let key = register_fixture(&root, &entry);
     let before = work_counts::count("read", &library);
     let (built, versions) = build::run(&entry, &snapshot, &[], &[], false).unwrap();
     assert_eq!(work_counts::count("read", &library) - before, 2);
@@ -440,6 +445,7 @@ fn live_build_reads_each_dependency_twice_and_reuses_its_description() {
                 == windows_path_key(&canonical_library.to_string_lossy()))
     );
     release_session(&entry.session).unwrap();
+    assert!(!PROJECTS.lock().unwrap().contains_key(&key));
     work.close().unwrap();
 }
 
@@ -448,11 +454,7 @@ fn session_release_leaves_input_registry_available_until_task_finishes() {
     let work = TestWorkspace::new("java_project_release");
     let entry = fixture(work.as_path());
     entry.state.lock().unwrap().snapshot.active = true;
-    let key = project_key(&work).unwrap();
-    PROJECTS
-        .lock()
-        .unwrap()
-        .insert(key.clone(), Arc::clone(&entry));
+    let key = register_fixture(&work, &entry);
     let closing = thread::spawn(|| release_session("fixture"));
     for _ in 0..1000 {
         if entry.cancelled.load(Ordering::Acquire) {
