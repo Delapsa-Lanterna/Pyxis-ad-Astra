@@ -46,6 +46,7 @@ export function createWeaponFirePreviewDefinition(
       angle: Array.isArray(angles) ? num(angles[i]) : 0,
     })),
     barrelMode: str(weapon.barrelMode, 'ALTERNATING'),
+    separateRecoil: weapon.separateRecoilForLinkedBarrels === true,
     resetBarrel: str(csv.hints)
       .split(',')
       .some((hint) => hint.trim() === 'RESET_BARREL_INDEX_ON_BURST'),

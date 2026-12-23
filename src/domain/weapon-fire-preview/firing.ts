@@ -1,7 +1,7 @@
 import type { WeaponFirePreviewDefinition } from './preview-definition';
 
 export function createFiringState() {
-  return { phase: 'idle', elapsed: 0, excess: 0, remaining: 0, shot: 0, barrel: 0, spread: 0, fired: 0 };
+  return { phase: 'idle', elapsed: 0, excess: 0, remaining: 0, shot: 0, barrel: 0, spread: 0, deviation: 0, fired: 0 };
 }
 export type FiringState = ReturnType<typeof createFiringState>;
 export interface ShotEvent {
@@ -55,9 +55,16 @@ export function scheduleShots(
   const step = dt / ticks;
   let elapsed = 0;
   for (let tick = 1; tick <= ticks; tick++) {
-    if (!advanceTrigger(state, definition, step, firing)) continue;
+    if (!advanceTrigger(state, definition, step, firing)) {
+      // Recoil settles on idle updates, including the update that finishes cooldown.
+      if (state.phase === 'idle') {
+        const decay = Math.fround(Math.fround(step) * Math.fround(definition.spreadDecay));
+        state.spread = Math.max(Math.fround(definition.minSpread), Math.fround(state.spread - decay));
+        if (Math.abs(state.deviation) > state.spread / 2) state.deviation = (Math.sign(state.deviation) * state.spread) / 2;
+      }
+      continue;
+    }
     const time = Math.max(elapsed, Math.min(dt, tick * step - state.excess));
-    state.spread = Math.max(definition.minSpread, state.spread - (time - elapsed) * definition.spreadDecay);
     elapsed = time;
     const count = definition.barrels.length,
       mode = definition.barrelMode;
@@ -68,10 +75,14 @@ export function scheduleShots(
         : mode === 'DUAL'
           ? [state.barrel % count, (state.barrel + 1) % count]
           : [state.barrel % count];
+    // Fire with the previous offset, then roll the next one for each barrel, even for a linked salvo.
+    const linked = mode === 'LINKED' && !definition.separateRecoil;
+    const offset = state.deviation;
     for (const barrel of barrels) {
-      const angle = definition.barrels[barrel]!.angle + (random() - 0.5) * Math.max(definition.minSpread, state.spread);
+      const angle = Math.fround(Math.fround(definition.barrels[barrel]!.angle) + (linked ? offset : state.deviation));
       events.push({ time, barrel, angle });
-      state.spread = Math.min(definition.maxSpread, Math.max(definition.minSpread, state.spread) + definition.spreadPerShot);
+      state.spread = Math.min(Math.fround(definition.maxSpread), Math.fround(state.spread + Math.fround(definition.spreadPerShot)));
+      state.deviation = Math.fround(Math.fround(Math.fround(random()) * state.spread) - state.spread / 2);
     }
     state.fired += barrels.length;
     state.shot++;
@@ -79,6 +90,5 @@ export function scheduleShots(
       state.barrel = (state.barrel + barrels.length) % count;
     if (state.shot >= definition.burstSize) state.shot = 0;
   }
-  state.spread = Math.max(definition.minSpread, state.spread - (dt - elapsed) * definition.spreadDecay);
   return events;
 }

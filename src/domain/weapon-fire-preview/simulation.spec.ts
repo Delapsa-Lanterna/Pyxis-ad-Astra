@@ -333,14 +333,75 @@ describe('preview definition and simulation', () => {
     expect(scheduleShots(state, p, 1, false, random)).toEqual([]);
     expect(scheduleShots(state, p, 0.125, true, random).map((event) => event.time)).toEqual([expect.closeTo(0.125, 6)]);
   });
-  it('recovers spread during a burst and after ceasefire', () => {
+  it('decays spread on the original idle updates within a burst and after ceasefire', () => {
     const p = definition();
     Object.assign(p, { chargeup: 0, minSpread: 0, maxSpread: 10, spreadPerShot: 4, spreadDecay: 2 });
     const state = createFiringState();
     scheduleShots(state, p, 0.3, true, random);
-    expect(state.spread).toBeCloseTo(7.4);
+    expect(state.spread).toBe(Math.fround(7.9666667));
     scheduleShots(state, p, 1, false, random);
-    expect(state.spread).toBeCloseTo(5.4);
+    expect(state.spread).toBe(Math.fround(7.866667));
+  });
+  it.each([
+    ['turret', [0.5, 1, 4.75, 8.916667, 10, 10, 9.916667]],
+    ['hardpoint', [0.25, 0.5, 1.9999996, 3.666667, 5, 5, 4.9166665]],
+  ] as const)('matches the original spread tracker for a 30-shot burst in %s mode', (mode, expected) => {
+    const p = createWeaponFirePreviewDefinition(
+      {
+        chargedown: 4.55,
+        'burst size': 30,
+        'burst delay': 0.05,
+        'min spread': 1,
+        'max spread': 10,
+        'spread/shot': 0.5,
+        'spread decay/sec': 5,
+      },
+      { specClass: 'projectile' },
+      {},
+      mode,
+    );
+    const state = createFiringState(),
+      values: number[] = [];
+    for (let tick = 1; tick <= 360; tick++) {
+      scheduleShots(state, p, 1 / 60, true, random);
+      if ([1, 3, 30, 60, 90, 300, 360].includes(tick)) values.push(state.spread);
+    }
+    expect(values).toEqual(expected.map(Math.fround));
+    expect(state.fired).toBe(30);
+  });
+  it.each([
+    ['LINKED', false, [4, -4, 1, -7]],
+    ['LINKED', true, [4, -2.5, 1, 0]],
+    ['DUAL', false, [4, -2.5, 1, 0]],
+    ['ALTERNATING', false, [4, -2.5]],
+  ] as const)('uses pre-shot deviation for %s and separate recoil=%s', (barrelMode, separate, expected) => {
+    const p = createWeaponFirePreviewDefinition(
+      { 'min spread': 2, 'max spread': 8, 'spread/shot': 3, 'spread decay/sec': 0 },
+      {
+        specClass: 'projectile',
+        turretOffsets: [1, 0, 2, 0],
+        turretAngleOffsets: [4, -4],
+        barrelMode,
+        separateRecoilForLinkedBarrels: separate,
+      },
+      {},
+      'turret',
+    );
+    const state = createFiringState();
+    let rolls = 0;
+    const events = scheduleShots(state, p, 3 / 60, true, () => (rolls++ % 2 ? 0 : 1));
+    expect(events.map((event) => event.angle)).toEqual(expected);
+    expect(rolls).toBe(events.length);
+    expect(state.deviation).toBe(-state.spread / 2);
+  });
+  it('clamps a stored offset before firing after a long idle period', () => {
+    const p = { ...definition(), chargeup: 0, chargedown: 0, burstSize: 1, minSpread: 2, maxSpread: 10, spreadPerShot: 8, spreadDecay: 10 };
+    const state = createFiringState();
+    expect(scheduleShots(state, p, 1 / 60, true, () => 0)[0]!.angle).toBe(0);
+    expect(state.deviation).toBe(-4);
+    scheduleShots(state, p, 1, false, random);
+    expect(state.deviation).toBe(-1);
+    expect(scheduleShots(state, p, 1 / 60, true, random)[0]!.angle).toBe(-1);
   });
   it('preserves the beam phase fraction when accepting changed timing', () => {
     const p = createWeaponFirePreviewDefinition({ chargeup: 1, range: 1000, 'beam speed': 100 }, { specClass: 'beam' }, {}, 'turret');
