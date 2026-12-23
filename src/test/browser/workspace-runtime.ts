@@ -17,7 +17,7 @@ import { normalizeFsPath, pathBelongsToRoot, relativePathFromRoot } from '@/shar
 import { initializeWindowsPathCase } from '@/shared/lib/paths';
 import { windowsPathCaseFixture } from '../fixtures/windows-path-case';
 import { isCsvBusinessRow } from '@/domain/csv-editor/csv-rule-context';
-import { cell, csvIdentityColumn, formatModVersion } from '@/shared/lib/starsector';
+import { cell, csvIdentityColumn, deepClone, formatModVersion } from '@/shared/lib/starsector';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import { nexerelinFactionPath } from '@/domain/json-editor/json-config-entities';
 import { miscConfigDefinition } from '@/domain/misc-config';
@@ -30,6 +30,11 @@ import type { JavaProjectAction } from '@/shared/types/java-project.types';
 import { gameFiles } from './sample-data';
 import { savedWriteFixture, sessionUpdateFixture } from '../fixtures/write-result';
 
+interface WindowDelivery {
+  context: T.ManagedWindowContext;
+  finish: (status: T.WindowRequestReceipt['status']) => void;
+  fail: (diagnostic: unknown) => void;
+}
 type Handler = (event: { event: string; id: number; payload: unknown }) => void | Promise<void>;
 type DeliveryChannel = { onmessage: (delivery: T.ProjectSyncDelivery) => void };
 export function createBrowserWorkspace(
@@ -61,7 +66,14 @@ export function createBrowserWorkspace(
   connectProjectSources();
   const windows = new Map<
     string,
-    { context: T.ManagedWindowContext | null; status: T.ManagedWindowStatus; ready: boolean; generation: number }
+    {
+      context: T.ManagedWindowContext | null;
+      status: T.ManagedWindowStatus;
+      ready: boolean;
+      generation: number;
+      active?: WindowDelivery;
+      pending?: WindowDelivery;
+    }
   >();
   const listeners = new Map<number, { label: string; event: string; handler: Handler; target?: string }>();
   const channels = new Map<string, DeliveryChannel>();
@@ -178,6 +190,11 @@ export function createBrowserWorkspace(
     }
     if (references.some((source) => source.sessionId === sessionId)) publishReferences(change);
   }
+  function releaseWindowRequests(label: string) {
+    const entry = windows.get(label)!;
+    entry.active?.finish('cancelled');
+    entry.pending?.finish('cancelled');
+  }
   function releaseSaveReceiver(label: string) {
     saveReceivers.delete(label);
     for (const [id, pending] of saveReplies) {
@@ -220,6 +237,7 @@ export function createBrowserWorkspace(
       targets.forEach((key) => {
         codeEditor.release(key);
         javaQueries.release(key);
+        releaseWindowRequests(key);
         windows.delete(key);
         locations.release(key);
         channels.delete(key);
@@ -309,9 +327,33 @@ export function createBrowserWorkspace(
       case 'get_current_window_context':
         return current.context;
       case 'get_current_window_request':
-        return null;
+        if (current.active || !current.pending) return null;
+        current.active = current.pending;
+        current.pending = undefined;
+        return current.active.context;
       case 'accept_window_request':
+      case 'fail_window_request': {
+        const delivery = current.active;
+        if (!delivery || delivery.context.requestId !== args.requestId || current.context!.receiverGeneration !== args.receiverGeneration)
+          return false;
+        current.active = undefined;
+        if (command === 'fail_window_request') {
+          delivery.fail(args.diagnostic);
+          return;
+        }
+        current.context = {
+          ...current.context!,
+          requestId: delivery.context.requestId,
+          input: delivery.context.input,
+        } as T.ManagedWindowContext;
+        delivery.finish('accepted');
         return true;
+      }
+      case 'fail_window_startup':
+        current.active?.fail(args.diagnostic);
+        current.pending?.fail(args.diagnostic);
+        current.active = current.pending = undefined;
+        return;
       case 'ready_close':
         current.ready = true;
         return;
@@ -327,8 +369,22 @@ export function createBrowserWorkspace(
         const input = args.payload as T.NativeWindowRequest;
         const existing = [...windows].find(([, entry]) => stableDeepEqual(entry.context?.identity, input.identity));
         if (existing) {
-          focus(existing[0]);
-          return { label: existing[0], requestId: existing[1].context!.requestId, status: 'accepted' };
+          const [receiver, entry] = existing,
+            requestId = ++nextId;
+          focus(receiver);
+          // A mounted editor keeps its active handoff. Only the latest unclaimed request survives.
+          entry.pending?.finish('superseded');
+          const context = entry.context!;
+          context.revision++;
+          const result = new Promise<T.WindowRequestReceipt>((resolve, reject) => {
+            entry.pending = {
+              context: deepClone({ ...context, requestId, input: input.input } as T.ManagedWindowContext),
+              finish: (status) => resolve({ label: receiver, requestId, status }),
+              fail: reject,
+            };
+          });
+          await emit('managed-window-request-available', requestId, receiver);
+          return result;
         }
         const key = 'window-' + ++nextId;
         const kind = input.input.kind === 'editor' ? 'editor' : input.input.kind === 'text-editor' ? 'text-editor' : input.input.kind;
@@ -982,6 +1038,7 @@ export function createBrowserWorkspace(
     reopen() {
       for (const label of saveReceivers.keys()) releaseSaveReceiver(label);
       editTargets.clear();
+      for (const label of windows.keys()) releaseWindowRequests(label);
       windows.clear();
       locations.clients.clear();
       channels.clear();

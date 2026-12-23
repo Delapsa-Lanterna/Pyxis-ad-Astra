@@ -5,7 +5,7 @@ import { TABLE_KEYS } from '@/shared/types';
 import { associatedSpecKind } from '@/domain/csv-editor/associated-specs';
 import { JOINT_EDIT_KINDS } from '@/shared/types';
 import { SPEC_EDITOR_KINDS } from '@/shared/types';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type * as T from '@/shared/types';
 import { gameImages } from './game-files';
 import { formatModVersion } from '@/shared/lib/starsector';
@@ -944,6 +944,65 @@ describe('complete browser workspace fixtures', () => {
     });
   });
 
+  it('delivers new preview input to the same window and retains accepted input across failures', async () => {
+    const workspace = createBrowserWorkspace();
+    const { label, requestId } = (await workspace.openSampleWindow('weapon-fire-preview')) as T.WindowRequestReceipt;
+    const editor = workspace.windows.get(label)!;
+    const initial = editor.context!;
+    const received = vi.fn();
+    const stop = workspace.listen(label, 'managed-window-request-available', received);
+    const waiting: Promise<unknown>[] = [];
+    onTestFinished(async () => {
+      stop();
+      workspace.reopen();
+      await Promise.allSettled(waiting);
+    });
+    const deliver = (source: T.WeaponFirePreviewSource) => {
+      const result = workspace.invoke('main', 'request_window', {
+        payload: { identity: initial.identity, title: initial.title, input: { kind: 'weapon-fire-preview', source } },
+      });
+      waiting.push(result);
+      return result;
+    };
+    const claim = () => workspace.invoke(label, 'get_current_window_request') as Promise<T.WindowContextFor<'weapon-fire-preview'>>;
+    const draft = { id: 'fixture', turretOffsets: [1, 2] };
+    const inFlight = deliver({ kind: 'draft', weapon: draft });
+    draft.turretOffsets[1] = 3;
+    const active = await claim();
+    expect(active.requestId).toBeGreaterThan(requestId);
+    expect(active.input.source).toEqual({ kind: 'draft', weapon: { id: 'fixture', turretOffsets: [1, 2] } });
+    expect(editor.context!.input).toMatchObject({ source: { kind: 'saved' } });
+    const skipped = deliver({ kind: 'draft', weapon: draft });
+    const next = deliver({ kind: 'saved' });
+    await expect(skipped).resolves.toMatchObject({ label, status: 'superseded' });
+    expect(await claim()).toBeNull();
+    const accept = (requestId: number, receiverGeneration: number) =>
+      workspace.invoke(label, 'accept_window_request', { requestId, receiverGeneration });
+    expect(await accept(active.requestId, 0)).toBe(false);
+    expect(await accept(active.requestId, active.receiverGeneration)).toBe(true);
+    await expect(inFlight).resolves.toEqual({ label, status: 'accepted', requestId: active.requestId });
+    expect(editor.context!.input).toEqual(active.input);
+    const saved = await claim();
+    expect(saved.input.source.kind).toBe('saved');
+    expect(await accept(active.requestId, active.receiverGeneration)).toBe(false);
+    expect(await accept(saved.requestId, saved.receiverGeneration)).toBe(true);
+    await expect(next).resolves.toEqual({ label, status: 'accepted', requestId: saved.requestId });
+    expect(editor.context!.input).toEqual(saved.input);
+    const diagnostic = { code: 'fixture.invalid', message: 'Input failed', location: null };
+    const rejected = expect(deliver({ kind: 'draft', weapon: draft })).rejects.toEqual(diagnostic);
+    const failed = await claim();
+    await workspace.invoke(label, 'fail_window_request', { ...failed, diagnostic });
+    await rejected;
+    expect(editor.context!.input).toEqual(saved.input);
+    const pending = deliver({ kind: 'draft', weapon: draft });
+    const claimed = await claim();
+    const latest = deliver({ kind: 'saved' });
+    expect(received).toHaveBeenCalledTimes(6);
+    expect(workspace.windows.size).toBe(2);
+    workspace.reopen();
+    await expect(pending).resolves.toEqual({ label, status: 'cancelled', requestId: claimed.requestId });
+    await expect(latest).resolves.toMatchObject({ label, status: 'cancelled' });
+  });
   it('routes fixture appearance requests to the main settings owner', async () => {
     const workspace = createBrowserWorkspace();
     const child = (await workspace.openSampleWindow('text-editor')) as { label: string };

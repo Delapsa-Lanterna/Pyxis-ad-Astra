@@ -88,7 +88,30 @@ export async function verifyWeaponPreview(page, artifacts) {
     const idle = await middlePixels(canvas);
     assert.equal(final === idle, finalPhase === '冷却', id + ' final beam');
     assert.ok(firing !== idle, id + ' active beam');
-    checks.push({ id, theme, finalPhase, activeFrame: 210, restored: true });
+    const before = await children.last().owner().getAttribute('data-window');
+    const saved = await page.evaluate(async (label) => {
+      const workspace = Reflect.get(globalThis, 'browserWorkspace');
+      const { identity, title } = workspace.windows.get(label).context;
+      return workspace.invoke('main', 'request_window', {
+        payload: {
+          identity,
+          title,
+          input: { kind: 'weapon-fire-preview', source: { kind: 'saved' } },
+          width: 1120,
+          height: 760,
+          minWidth: 760,
+          minHeight: 520,
+        },
+      });
+    }, before);
+    assert.equal(saved.label, before);
+    assert.equal(saved.status, 'accepted');
+    await controls.getByText('已保存的武器规格', { exact: true }).waitFor();
+    await actions.getByRole('button', { name: '开火预览', exact: true }).click();
+    await controls.getByText('武器规格草稿', { exact: true }).waitFor();
+    assert.equal(await children.last().owner().getAttribute('data-window'), before);
+    assert.equal(await page.locator('iframe[data-window^="window-"]').count(), 2);
+    checks.push({ id, theme, finalPhase, activeFrame: 210, restored: true, reused: true });
   }
   return checks;
 }
