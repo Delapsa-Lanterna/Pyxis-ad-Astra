@@ -74,6 +74,21 @@ describe('Spec schema validation', () => {
       }
     }
   });
+  it.each(['projectile', 'beam'] as const)('requires both %s sprite keys and keeps empty paths', (kind) => {
+    const weapon = createWeaponSpec('sample', kind);
+    if (kind === 'projectile') weapon.projectileSpecId = 'shot';
+    expect(weaponSpecIssues(weapon)).toEqual([]);
+    for (const key of ['turretSprite', 'hardpointSprite']) {
+      expect(weapon[key]).toBe('');
+      expect(weaponSpecIssues({ ...weapon, [key]: 'graphics/weapons/sample.png' })).toEqual([]);
+      for (const value of [false, null, 1])
+        expect(weaponSpecIssues({ ...weapon, [key]: value }).map((problem) => problem.path)).toEqual([key]);
+      const incomplete = { ...weapon };
+      delete incomplete[key];
+      expect(weaponSpecIssues(incomplete).map((problem) => problem.path)).toEqual([key]);
+      expect(weaponSpecIssues(incomplete, true)).toEqual([]);
+    }
+  });
   it('reports every weapon save rule from the shared asset', () => {
     const weapon = { ...createWeaponSpec('sample', 'projectile'), specClass: 'pulse', turretOffsets: [], hardpointOffsets: [] };
     expect(weaponSpecIssues(weapon).map((issue) => issue.code)).toEqual(

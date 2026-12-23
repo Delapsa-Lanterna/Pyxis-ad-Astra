@@ -1423,6 +1423,20 @@ describe('field deletion and complete document structure', () => {
     expect(value.value).toEqual(['', 'second_wing']);
     expect(wrapper!.findAllComponents(SchemaReferenceInput)[1]!.element).toBe(before);
   });
+  it.each(EDIT_MODES)('clears the path while retaining the required weapon sprite key in %s mode', async (mode) => {
+    useSettingsStore().setEditMode(mode);
+    const field = getSchema('spec-weapon')!
+      .sections!.flatMap((section) => section.fields)
+      .find((item) => item.key === 'hardpointSprite')!;
+    const { inputs, value } = mountBoundField(field, 'graphics/weapons/sample.png');
+    activeInputs = inputs;
+    if (mode === 'plain') await wrapper!.get('input').setValue('');
+    else wrapper!.getComponent(nSelect).vm.$emit('update:value', null);
+    await inputs.commit(undefined, true);
+    expect(value.value).toBe('');
+    expect(wrapper!.find('button[aria-label="移除字段"]').exists()).toBe(false);
+    expect(mocks.queryImages).not.toHaveBeenCalled();
+  });
   it('keeps a complete two-texture array at its declared minimum', async () => {
     const field = getSchema('spec-weapon')!
       .sections!.flatMap((section) => section.fields)

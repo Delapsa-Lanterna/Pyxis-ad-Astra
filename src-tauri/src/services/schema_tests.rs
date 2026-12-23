@@ -4,7 +4,7 @@ use crate::domain::schema::validate_field;
 use crate::domain::{entity_construction, joint_hull, value_catalogs};
 use crate::errors::AppResult;
 #[cfg(test)]
-use crate::models::{AssociatedSpecCreateParams, CsvTableKey};
+use crate::models::{AssociatedSpecCreateParams, CsvTableKey, WeaponSpecClass};
 use crate::parsers::bundled_schema;
 #[cfg(test)]
 use crate::test_support::work_counts;
@@ -210,6 +210,39 @@ fn complete_fixture(id: &str, value: &Value) -> Value {
         .unwrap()
         .extend(value.as_object().unwrap().clone());
     base
+}
+
+#[test]
+fn weapon_sprites_require_keys_and_allow_empty_paths() {
+    let schema = bundled_schema("spec-weapon");
+    for spec_class in [WeaponSpecClass::Beam, WeaponSpecClass::Projectile] {
+        let mut weapon =
+            entity_construction::create_associated_spec(&AssociatedSpecCreateParams::Weapon {
+                id: "fixture".into(),
+                spec_class,
+            });
+        if weapon["specClass"] == "projectile" {
+            weapon["projectileSpecId"] = json!("shot");
+        }
+        schema::validate_document(schema, &weapon).unwrap();
+        for key in ["turretSprite", "hardpointSprite"] {
+            assert_eq!(weapon[key], "");
+            let mut edited = weapon.clone();
+            edited[key] = json!("graphics/weapons/sample.png");
+            schema::validate_document(schema, &edited).unwrap();
+            for value in [Value::Null, json!(false), json!(1)] {
+                edited[key] = value;
+                let problems = schema::document_issues(schema, &edited, true);
+                assert_eq!(problems.len(), 1);
+                assert_eq!(problems[0].path, key);
+            }
+            edited.as_object_mut().unwrap().remove(key);
+            let problems = schema::document_issues(schema, &edited, true);
+            assert_eq!(problems.len(), 1);
+            assert_eq!(problems[0].path, key);
+            schema::validate_partial_document(schema, &edited).unwrap();
+        }
+    }
 }
 
 #[test]

@@ -73,7 +73,8 @@
             "graphics/weapons"
           ],
           "default": "",
-          "required": true
+          "required": true,
+          "allowEmptyString": true
         },
         {
           "key": "turretUnderSprite",
@@ -121,7 +122,8 @@
             "graphics/weapons"
           ],
           "default": "",
-          "required": true
+          "required": true,
+          "allowEmptyString": true
         },
         {
           "key": "hardpointUnderSprite",
