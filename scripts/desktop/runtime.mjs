@@ -287,13 +287,17 @@ export async function openImmersiveWindow(app, identity, rowKey = null) {
     Reflect.set(globalThis, '__immersiveCalls', []);
     globalThis.window.fetch = async function (input, init) {
       const start = performance.now();
+      let failure;
       try {
-        return await original.call(this, input, init);
+        const response = await original.call(this, input, init);
+        if (response.headers.get('Tauri-Response') === 'error') failure = await response.clone().text();
+        return response;
       } finally {
         const url = new URL(input instanceof Request ? input.url : String(input));
         if (url.hostname === 'ipc.localhost')
           Reflect.get(globalThis, '__immersiveCalls').push({
             command: decodeURIComponent(url.pathname.slice(1)),
+            ...(failure ? { failure } : {}),
             start,
             duration: performance.now() - start,
           });

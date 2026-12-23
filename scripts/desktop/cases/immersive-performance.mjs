@@ -6,7 +6,7 @@ import { until, openImmersiveWindow } from '../runtime.mjs';
 import { prepareImmersiveSample } from '../sample.mjs';
 import { immersiveTargets } from '../../shared/performance-scenarios.mjs';
 
-/** @typedef {{command:string,start:number,duration:number}} CommandSample */
+/** @typedef {{command:string,start:number,duration:number,failure?:string}} CommandSample */
 /** @typedef {{root:{id:string},bindings:Record<string,string>,records:{key:string,target:{kind:string,rowKey:string,write:{path:string},target:{write:{path:string}}}}[]}} JointSnapshot */
 
 /** @param {import('./registry.mjs').DesktopCase} context @param {{core?:boolean,observers?:boolean}} mode */
@@ -129,6 +129,10 @@ export async function immersivePerformance({ launch, fixture, check, options, ar
               save.click();
               for (;;) {
                 await new Promise((done) => requestAnimationFrame(done));
+                const failure = Reflect.get(globalThis, '__immersiveCalls').find(
+                  (/** @type {CommandSample} */ call) => call.command === 'save_project' && call.start >= began && call.failure,
+                );
+                if (failure) throw Error('Project save failed: ' + failure.failure);
                 const dialog = document.querySelector('[role=dialog]');
                 const confirmation =
                   dialog &&
