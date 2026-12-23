@@ -230,7 +230,7 @@ export function jointWriteTargets(snapshot: JointEditSnapshot, recordKeys?: read
 
 export interface JointIdentitySnapshot {
   bindings: Record<string, string>;
-  records: Array<Pick<JointEditRecord, 'key' | 'target' | 'value'>>;
+  records: Array<Pick<JointEditRecord, 'key' | 'target' | 'value' | 'composition'>>;
 }
 
 /** Resolve the record correspondence once for a draft and both directions of its history. */
@@ -267,9 +267,11 @@ export function prepareJointRebase(
       if (target.kind === 'csv')
         next = targets.get(JSON.stringify(['csv', target.table, rows.get(target.rowKey) ?? target.rowKey])) ?? next;
     }
+    // A newly replaced file has no inherited fields. Replay earlier sparse states as their effective content.
+    const materialize = previous.composition && !previous.composition.replace && next?.composition?.replace;
     const identity = (value: JointValue): JointValue => {
       if (value.state !== 'present' || !isRowData(value.value)) return value;
-      let data = value.value;
+      let data = materialize ? composeJson(value.value, previous.composition) : value.value;
       if (change) {
         const field = entityContentIdField(change.after.kind);
         if (data[field] === change.before.id)
@@ -312,7 +314,12 @@ export function rebaseJointDraft(
   const origin = submitted
     ? {
         bindings: before.bindings,
-        records: before.records.map(({ key, target, value }) => ({ key, target, value: submitted[key] ?? value })),
+        records: before.records.map(({ key, target, value, composition }) => ({
+          key,
+          target,
+          composition,
+          value: submitted[key] ?? value,
+        })),
       }
     : before;
   return prepareJointRebase(origin, after, changes, keyMap)(values);

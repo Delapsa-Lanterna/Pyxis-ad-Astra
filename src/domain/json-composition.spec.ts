@@ -122,6 +122,24 @@ describe('game JSON composition', () => {
     expect(composeJson(edit.value, composition)).toEqual(expected);
     expect(takeReplaceBase(edit.value)).toEqual({ value: expected, replace: true });
   });
+  it('retains every explicit member of a replaced inherited object and keeps editing existing locals', () => {
+    const composition = sources({ roles: { fallback: { extra: 5 } } });
+    const paths = [['roles', 'fallback']];
+    const before = composeJson({}, composition);
+    const edit = editComposedJson({}, before, { roles: { fallback: { extra: 5, A: 4, B: 7 } } }, composition, [], (value) => value, paths);
+    expect(takeReplaceBase(edit.value)).toEqual({ replace: true, value: { roles: { fallback: { A: 4, B: 7 } } } });
+    const local = { roles: { fallback: { A: 4 } } };
+    const next = editComposedJson(
+      local,
+      composeJson(local, composition),
+      { roles: { fallback: { extra: 5, A: 6 } } },
+      composition,
+      [],
+      (value) => value,
+      paths,
+    );
+    expect(next.value).toEqual({ roles: { fallback: { A: 6 } } });
+  });
   it('keeps nested replacement markers under the document source root', () => {
     const composition = sources({ file: { combatSmall: { fallback: { combatMedium: 0.5 } } } });
     const local = { file: {} },

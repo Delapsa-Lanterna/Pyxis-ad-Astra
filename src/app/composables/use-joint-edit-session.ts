@@ -149,7 +149,7 @@ export function useJointEditSession(
             bindings: baseline.meta.snapshot.bindings,
             records: baseline.meta.snapshot.records
               .filter(({ key }) => Object.hasOwn(values, key))
-              .map(({ key, target }) => ({ key, target, value: values[key]! })),
+              .map(({ key, target, composition }) => ({ key, target, composition, value: values[key]! })),
           },
         },
         requestId: result.requestId,

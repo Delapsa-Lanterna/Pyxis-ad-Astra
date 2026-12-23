@@ -57,24 +57,36 @@ export function immersiveEditableRecords(snapshot: JointEditSnapshot): string[] 
   return Object.values(immersiveSourceRecords(snapshot)).map((record) => record.key);
 }
 
-export function variantEditableRecords(snapshot: JointEditSnapshot): string[] {
-  const root = snapshot.bindings.variant ?? snapshot.bindings.spec!;
-  const keys = new Set([root]);
-  const pending = [root];
-  while (pending.length) {
-    const key = pending.pop()!;
-    const data = jointObject(snapshot.records.find((record) => record.key === key)?.value);
-    for (const [, id] of variantModuleEntries(data.modules)) {
-      const target = snapshot.records.find(
-        (record) => record.target.kind === 'spec' && record.target.target.kind === 'variant' && record.target.target.id === id,
-      );
-      if (target && !keys.has(target.key)) {
-        keys.add(target.key);
-        pending.push(target.key);
-      }
+/** Maps reachable physical records to their first module path, including inherited slots. */
+export function variantRecordRoles(
+  snapshot: JointEditSnapshot,
+  root = snapshot.bindings.variant ?? snapshot.bindings.spec!,
+  draft?: Readonly<Record<string, JointValue>>,
+) {
+  const roles = new Map([[root, 'variant']]);
+  const records = new Map<string, JointEditRecord>(),
+    targets = new Map<string, string>();
+  for (const record of snapshot.records) {
+    const target = record.target;
+    if (target.kind !== 'spec' || target.target.kind !== 'variant') continue;
+    records.set(record.key, record);
+    targets.set(target.target.id, record.key);
+  }
+  // Map iteration follows insertion order, so a shared module gets the shortest path once.
+  for (const [key, role] of roles) {
+    const record = records.get(key);
+    const local = jointObject(draft?.[key] ?? record?.value);
+    const data = record?.composition?.layers.length ? composeJson(local, record.composition) : local;
+    for (const [slot, id] of variantModuleEntries(data.modules)) {
+      const target = targets.get(id);
+      if (target && !roles.has(target) && (!draft || draft[target]?.state === 'present')) roles.set(target, role + '/' + slot);
     }
   }
-  return [...keys];
+  return roles;
+}
+
+export function variantEditableRecords(snapshot: JointEditSnapshot): string[] {
+  return [...variantRecordRoles(snapshot).keys()];
 }
 
 export function immersiveUsedRecords(snapshot: JointEditSnapshot): JointEditRecord[] {

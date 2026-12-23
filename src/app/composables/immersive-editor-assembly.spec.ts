@@ -10,7 +10,8 @@ import { dialogText, selectDialogOption } from '@/test/unit/dialog-text';
 import { projectChangeFixture, closeProjectChangeFixture, savedContentWorks } from '@/test/unit/project-changes';
 import { flushPromises, mount } from '@vue/test-utils';
 import { ref } from 'vue';
-import { jointObject } from '@/domain/joint-edit';
+import { jointObject, jointEffectiveObject, takeJointReplaceBase } from '@/domain/joint-edit';
+import { updateImmersiveField } from '@/domain/immersive/fields';
 import { isRowData } from '@/shared/lib/row-data';
 import { entityTargetFixture } from '@/test/fixtures/entity-target';
 import { createPinia, setActivePinia } from 'pinia';
@@ -38,6 +39,7 @@ const mocks = vi.hoisted(() => ({
   listen: vi.fn<typeof ProjectSyncOrchestratorModule.listenSavedIdentity>(),
   stop: vi.fn(),
   error: vi.fn(),
+  info: vi.fn(),
   log: vi.fn<typeof AppLogServiceModule.recordLogBestEffort>(),
   retarget: vi.fn<typeof ImmersiveEditorOrchestratorModule.retargetImmersiveWindow>(),
   media: vi.fn(),
@@ -61,7 +63,7 @@ vi.mock('./joint-editor-validation', () => ({
 }));
 vi.mock('@/app/composables/use-joint-edit-actions', () => ({ useJointEditActions: () => ({ open: mocks.query, save: mocks.save }) }));
 vi.mock('@/app/composables/use-app-feedback', () => ({
-  useAppFeedback: () => ({ error: mocks.error, success: vi.fn(), choose: mocks.choose }),
+  useAppFeedback: () => ({ error: mocks.error, info: mocks.info, success: vi.fn(), choose: mocks.choose }),
 }));
 vi.mock('@/orchestrators/project-sync.orchestrator', async () => ({
   ...(await import('@/test/unit/project-changes')),
@@ -547,6 +549,109 @@ describe('variant joint actions', () => {
     mocks.preview.mockImplementation(async (draft) => structuredClone(draft.baseline));
     return snapshot;
   }
+  function inheritedVariant(array: boolean) {
+    const base = sharedVariant(),
+      record = base.records.find((item) => item.key === 'variant')!;
+    const modules: JsonValue = array ? [{ M: 'module' }, { N: 'module' }] : { M: 'module', N: 'module' };
+    record.composition = {
+      excluded: [],
+      replace: false,
+      layers: [
+        {
+          source: { ...record.source!, source: 'core' },
+          version: record.sourceVersion!,
+          replace: false,
+          data: { modules, other: { name: 'kept' }, hullMods: ['inherited'] },
+        },
+      ],
+    };
+    const local = { ...jointObject(record.value) };
+    delete local.modules;
+    record.value = { state: 'present', value: local };
+    return { base, record, local, modules };
+  }
+  it.each([false, true])('uses one editable module and one clear history for inherited slots in array=%s', async (array) => {
+    const { base, modules } = inheritedVariant(array);
+    const { vm, wrapper } = editor('variant');
+    try {
+      await vm.initialize();
+      expect(Object.keys(vm.joint.draftValue.value)).toEqual(['variant', 'module']);
+      const panel = vm.panel.value;
+      if (panel?.kind !== 'variant') throw Error('Expected a variant');
+      expect(panel.variants.map((item) => item.role)).toEqual(['variant', 'variant/M']);
+      expect(panel.variants[0]!.modules.map((item) => item.variant.key)).toEqual(['module', 'module']);
+      expect(jointObject(vm.joint.draftValue.value.variant)).not.toHaveProperty('modules');
+      mocks.choose.mockResolvedValue('strip');
+      expect(await vm.variant!.stripVariantBranch('variant')).toBe(true);
+      expect(mocks.choose.mock.calls[0]![0].title).toBe('清空这 2 个装配？');
+      expect(jointObject(vm.joint.draftValue.value.module).fluxVents).toBe(0);
+      const submitted = takeJointReplaceBase(base, vm.joint.draftValue.value);
+      expect(submitted.replacePaths).toHaveLength(1);
+      expect(jointObject(submitted.values.variant)).toMatchObject({ modules, hullMods: [], other: { name: 'kept' } });
+      await vm.undo();
+      expect(jointObject(vm.joint.draftValue.value.variant)).not.toHaveProperty('modules');
+      expect(jointObject(vm.joint.draftValue.value.module).fluxVents).toBe(8);
+      await vm.redo();
+      mocks.save.mockImplementationOnce(async () => {
+        const next = structuredClone(base);
+        for (const record of next.records) if (submitted.values[record.key]) record.value = structuredClone(submitted.values[record.key]!);
+        next.records.find((record) => record.key === 'variant')!.composition!.replace = true;
+        return { ...savedWriteFixture(), content: { target: { kind: 'joint', root: next.root }, value: next } };
+      });
+      await vm.joint.saveDraft();
+      expect(vm.joint.dirty.value).toBe(false);
+      await vm.undo();
+      expect(jointObject(vm.joint.draftValue.value.variant)).toMatchObject({
+        modules,
+        other: { name: 'kept' },
+        hullMods: ['inherited', 'rangefinder'],
+      });
+      expect(jointObject(vm.joint.draftValue.value.module).fluxVents).toBe(8);
+      await vm.redo();
+      expect(vm.joint.dirty.value).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+  it.each([false, true])('edits, removes and appends inherited module slots in their source shape: array=%s', (array) => {
+    const { base, record, local } = inheritedVariant(array);
+    const change = (slot: string, id: string) =>
+      updateImmersiveField(
+        { variant: record.value },
+        record,
+        { id: 'module', recordKey: 'variant', schema: { key: 'modules', label: 'Module', type: 'string' }, moduleSlot: slot },
+        { kind: 'set', value: id },
+      );
+    const added = change('new', 'extra');
+    expect(jointObject(added.variant)).toEqual({ ...local, modules: array ? [{ new: 'extra' }] : { new: 'extra' } });
+    const replaced = change('M', 'replacement');
+    expect(takeJointReplaceBase(base, replaced).replacePaths).toHaveLength(array ? 1 : 0);
+    expect(jointEffectiveObject(base, replaced, 'variant').modules).toEqual(
+      array ? [{ M: 'replacement' }, { N: 'module' }] : { M: 'replacement', N: 'module' },
+    );
+    const removed = change('M', '');
+    expect(takeJointReplaceBase(base, removed).replacePaths).toHaveLength(1);
+    expect(jointEffectiveObject(base, removed, 'variant')).toMatchObject({
+      other: { name: 'kept' },
+      modules: array ? [{ N: 'module' }] : { N: 'module' },
+    });
+    expect(jointObject(record.value)).toEqual(local);
+  });
+  it('shows the inherited slot before manual replacement and restores its value on cancellation', async () => {
+    inheritedVariant(false);
+    const { vm, wrapper } = editor('variant');
+    try {
+      await vm.initialize();
+      mocks.candidate.mockResolvedValue({ ...variantJointFixture(), hull: null });
+      mocks.choose.mockResolvedValue(null);
+      expect(await vm.variant!.installVariantModule('variant', 'M', 'missing', true)).toBe(false);
+      expect(dialogText(mocks.choose.mock.calls[0]![0])).toContain('从 module 换为 missing');
+      expect(mocks.save).not.toHaveBeenCalled();
+      expect(vm.joint.dirty.value).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
+  });
   it('confirms the shared branch and records one history action for all records', async () => {
     sharedVariant();
     mocks.choose.mockResolvedValue('strip');

@@ -1,5 +1,5 @@
 import { immersiveNumber } from '../fields';
-import { variantEditableRecords } from '../source-records';
+import { variantRecordRoles } from '../source-records';
 import { immersiveCatalogScene } from '../hull-scene';
 import type {
   JointEditSnapshot,
@@ -23,7 +23,6 @@ import {
   weaponSlotCompatibility,
   type HullmodCategory,
 } from './variant-actions';
-import { variantModuleEntries } from '@/shared/lib/starsector/variant-modules';
 import { getSchema } from '@/domain/schema/config-schema-registry';
 import type { ImmersiveField, ImmersiveStat } from '../fields';
 import {
@@ -123,25 +122,6 @@ export function variantOpSegments(used: number, total: number): { within: number
   return used > total ? { within: total / used, overflow: (used - total) / used } : { within: used / total, overflow: 0 };
 }
 
-function variantRecordRoles(snapshot: JointEditSnapshot): Map<string, string> {
-  const root = snapshot.bindings.variant ?? snapshot.bindings.spec!;
-  const roles = new Map([[root, 'variant']]),
-    pending = [root];
-  while (pending.length) {
-    const key = pending.shift()!,
-      data = jointObject(snapshot.records.find((record) => record.key === key)?.value);
-    for (const [slot, id] of variantModuleEntries(data.modules)) {
-      const target = snapshot.records.find(
-        (record) => record.target.kind === 'spec' && record.target.target.kind === 'variant' && record.target.target.id === id,
-      );
-      if (target && !roles.has(target.key)) {
-        roles.set(target.key, roles.get(key) + '/' + slot);
-        pending.push(target.key);
-      }
-    }
-  }
-  return roles;
-}
 export function projectVariantPanel(
   snapshot: JointEditSnapshot,
   values: Record<string, JointValue>,
@@ -162,10 +142,9 @@ export function projectVariantPanel(
   const csv = (table: string, id: string) => rows.get(table + ':' + id);
   const specRecord = (kind: string, id: string) => specs.get(kind + ':' + id);
   const content = (record: JointEditRecord | undefined) => (record ? data.get(record.key)! : {});
-  const editableKeys = new Set(variantEditableRecords(graph)),
-    rootKey = graph.bindings.variant ?? graph.bindings.spec;
+  const rootKey = graph.bindings.variant ?? graph.bindings.spec;
   const variants = Object.values(graph.variants)
-    .filter((hull) => editableKeys.has(hull.variantKey))
+    .filter((hull) => roles.has(hull.variantKey))
     .sort((a, b) => Number(b.variantKey === rootKey) - Number(a.variantKey === rootKey))
     .map((hull): VariantPanelEntry => {
       const key = hull.variantKey,

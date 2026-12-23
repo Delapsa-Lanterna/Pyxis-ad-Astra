@@ -20,7 +20,7 @@ import type { ImmersiveFontRole } from './font-roles';
 import { parseInputNumber } from '@/shared/lib/input-number';
 import { createDefaultVariant, createDefaultSkin } from '@/domain/entity-write/spec-construction';
 import { setVariantModule, variantModuleEntries } from '@/shared/lib/starsector/variant-modules';
-import { composeJson, editComposedJson } from '@/domain/json-composition';
+import { composeJson, editComposedJson, replaceComposedRoot } from '@/domain/json-composition';
 import { AppError } from '@/shared/lib/errors';
 
 export interface ImmersivePanel {
@@ -92,22 +92,16 @@ export function updateImmersiveField(
   }
   const converted: SchemaFieldUpdate =
     record.target.kind === 'csv' ? { kind: 'set', value: update.kind === 'set' ? schemaStringValue(update.value) : '' } : update;
-  if (field.moduleSlot)
-    return {
-      ...values,
-      [record.key]: {
-        state: 'present',
-        value: setVariantModule(data, field.moduleSlot, update.kind === 'set' ? schemaStringValue(update.value) : ''),
-      },
-    };
-  if (!record.composition)
-    return {
-      ...values,
-      [record.key]: { state: 'present', value: applySchemaFieldUpdate(data, field.schema.key, converted) as Record<string, JsonValue> },
-    };
-  // Composed records edit the effective value; only the local difference enters the draft.
-  const before = composeJson(data as RowData, record.composition);
-  const edit = editComposedJson(data as RowData, before, applySchemaFieldUpdate(before, field.schema.key, converted), record.composition);
+  const before = record.composition ? composeJson(data, record.composition) : data;
+  const slot = field.moduleSlot;
+  const id = slot && update.kind === 'set' ? schemaStringValue(update.value) : '';
+  const after = slot ? setVariantModule(before, slot, id) : applySchemaFieldUpdate(before, field.schema.key, converted);
+  let edit = editComposedJson(data, before, after, record.composition);
+  // Removing a local object key can uncover an inherited module. Uninstall must leave the slot empty.
+  if (slot && !id && record.composition?.layers.length && !record.composition.replace && !Array.isArray(before.modules)) {
+    const remaining = composeJson(edit.value, record.composition).modules;
+    if (variantModuleEntries(remaining).some(([key]) => key === slot)) edit = replaceComposedRoot(data, after, record.composition);
+  }
   if (edit.rejected) throw new AppError(edit.notice!, { action: 'update-immersive-field', code: 'json.replace_unsupported' });
   return { ...values, [record.key]: { state: 'present', value: edit.value } };
 }

@@ -37,7 +37,7 @@ import { querySessionHullReferences } from '@/services/hull-reference.service';
 import { hullReferenceSourceGroups } from '@/domain/resources/hull-references';
 import { recordLogBestEffort } from '@/services/app-log.service';
 import { logFields } from '@/shared/lib/log-fields';
-import { replacesBase } from '@/domain/json-composition';
+import { replacesBase, REPLACE_NOTICE } from '@/domain/json-composition';
 import { immersiveDisplayValues } from '@/domain/immersive/source-records';
 
 function jointValueData(value: JointValue | undefined) {
@@ -292,7 +292,7 @@ export function useImmersiveEditorRuntime<TPanel extends ImmersivePanel>(
       return undefined;
     }
     if (Object.keys(after).some((key) => replacesBase(jointValueData(after[key])) && !replacesBase(jointValueData(before[key]))))
-      feedback.info('已修改继承列表中的已有项，当前文件改为整体取代基础内容；保存时会将路径写入 mod_info.json 的 replace，可撤销。');
+      feedback.info(REPLACE_NOTICE);
     joint.setDraft(after);
     history.push(before, after);
     return undefined;

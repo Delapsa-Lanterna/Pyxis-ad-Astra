@@ -8,7 +8,7 @@ import { deepClone } from '@/shared/lib/starsector';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import { AppError } from '@/shared/lib/errors';
 import { isRowData } from '@/shared/lib/row-data';
-import { jointObject, transformJointRecord } from '@/domain/joint-edit';
+import { jointEffectiveObject, transformJointRecord } from '@/domain/joint-edit';
 import {
   variantBranchKeys,
   stripVariant,
@@ -132,7 +132,7 @@ export function useImmersiveVariantEditor(runtime: ImmersiveEditorRuntime) {
               title: '仍然安装此武器？',
               content: () =>
                 dialogBody(
-                  `将装配 ${jointObject(before[key]).variantId} 的槽位 ${slotId} 中的 ${hull.weapons[slotId] || '空槽位'} 换为 ${entry?.label ?? id} (${id})。`,
+                  `将装配 ${jointEffectiveObject(captured, before, key).variantId} 的槽位 ${slotId} 中的 ${hull.weapons[slotId] || '空槽位'} 换为 ${entry?.label ?? id} (${id})。`,
                   '槽位：' + String(slot.size) + '，' + String(slot.type) + '。',
                   ...reason.split('；'),
                   '来源：',
@@ -198,11 +198,13 @@ export function useImmersiveVariantEditor(runtime: ImmersiveEditorRuntime) {
           const candidate = await readModuleCandidateIssue(target, id, signal);
           if (!current()) return false;
           if (candidate.reason) {
+            const currentVariant = jointEffectiveObject(captured!, before, key);
+            const currentId = variantModuleEntries(currentVariant.modules).find(([slot]) => slot === slotId)?.[1];
             const choice = await feedback.choose({
               title: '仍然采用此模块？',
               content: () =>
                 dialogBody(
-                  `将装配 ${jointObject(before[key]).variantId} 的模块槽位 ${slotId} 从 ${variantModuleEntries(jointObject(before[key]).modules).find(([slot]) => slot === slotId)?.[1] || '空槽位'} 换为 ${id}。`,
+                  `将装配 ${currentVariant.variantId} 的模块槽位 ${slotId} 从 ${currentId || '空槽位'} 换为 ${id}。`,
                   candidate.reason!,
                   '来源：',
                   dialogFiles([candidate.source]),
@@ -233,7 +235,9 @@ export function useImmersiveVariantEditor(runtime: ImmersiveEditorRuntime) {
           switched === true &&
           runtime.isActive() &&
           joint.currentTargetKey.value === targetKey &&
-          (variantModuleEntries(jointObject(joint.draftValue.value[key]).modules).find(([slot]) => slot === slotId)?.[1] ?? '') === id
+          (variantModuleEntries(jointEffectiveObject(snapshot.value!, joint.draftValue.value, key).modules).find(
+            ([slot]) => slot === slotId,
+          )?.[1] ?? '') === id
         );
       },
       {
@@ -289,7 +293,7 @@ export function useImmersiveVariantEditor(runtime: ImmersiveEditorRuntime) {
               ...keys.map((key) => {
                 const record = graph.records.find((record) => record.key === key)!;
                 return dialogGroup(
-                  String(jointObject(before[key]).variantId),
+                  String(jointEffectiveObject(graph, before, key).variantId),
                   dialogFiles([record.target.kind === 'spec' ? record.target.target.write.path : record.target.write.path]),
                   ...(record.referencedBy.length > 1 ? ['这个装配同时被以下对象使用：', dialogFiles(record.referencedBy)] : []),
                 );

@@ -126,6 +126,24 @@ describe('joint edit field and physical target projection', () => {
     if (result.csv!.state === 'present') expect(result.csv!.value).not.toHaveProperty('cargo');
     expect(result.csv).not.toBe(record.value);
   });
+  it('rebases post-submit sparse values when a saved file starts replacing its inherited content', () => {
+    const before = shipJointFixture(),
+      spec = before.records[0]!;
+    const inherited = { hullId: 'a', weaponSlots: [{ id: 'slot' }], cost: 42 };
+    spec.value = present({ name: 'initial' });
+    spec.composition = {
+      replace: false,
+      excluded: [],
+      layers: [{ source: { ...spec.source!, source: 'core' }, version: spec.sourceVersion!, data: inherited, replace: false }],
+    };
+    const submitted = { spec: present({ ...inherited, weaponSlots: [], name: 'initial', __replaceBase: { name: 'initial' } }) };
+    const after = structuredClone(before);
+    after.records[0]!.composition!.replace = true;
+    after.records[0]!.value = present({ ...inherited, weaponSlots: [], name: 'initial', disk: true });
+    const later = rebaseJointDraft({ spec: present({ name: 'edited' }) }, before, after, [], [], submitted);
+    expect(later.spec).toEqual(present({ ...inherited, name: 'edited', disk: true }));
+    expect(rebaseJointDraft(submitted, before, after, [], [], submitted).spec).toEqual(after.records[0]!.value);
+  });
   it('adopts the authoritative fields for an unchanged identity-follow draft', () => {
     const before = shipJointFixture();
     const after = structuredClone(before);

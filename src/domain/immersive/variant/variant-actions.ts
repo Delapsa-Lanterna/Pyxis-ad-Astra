@@ -1,8 +1,7 @@
-import { variantModuleEntries } from '@/shared/lib/starsector/variant-modules';
+import { variantRecordRoles } from '../source-records';
 import type { JsonValue, RowData, JointHull, JointEditSnapshot, JointValue } from '@/shared/types';
 import { deepClone } from '@/shared/lib/starsector';
 import { isRowData } from '@/shared/lib/row-data';
-import { jointObject } from '@/domain/joint-edit';
 import { schemaStringValue } from '@/domain/schema/schema-values';
 import { immersiveNumber } from '../fields';
 
@@ -28,20 +27,7 @@ export function weaponEquipIncompatibility(slot: Readonly<RowData>, csv: Readonl
     : compatibility;
 }
 export function variantBranchKeys(snapshot: JointEditSnapshot, values: Readonly<Record<string, JointValue>>, key: string): string[] {
-  const keys = new Set<string>(),
-    pending = [key];
-  while (pending.length) {
-    const current = pending.shift()!;
-    if (keys.has(current)) continue;
-    keys.add(current);
-    for (const [, id] of variantModuleEntries(jointObject(values[current]).modules)) {
-      const record = snapshot.records.find(
-        (item) => item.target.kind === 'spec' && item.target.target.kind === 'variant' && item.target.target.id === id,
-      );
-      if (record && values[record.key]?.state === 'present') pending.push(record.key);
-    }
-  }
-  return [...keys];
+  return [...variantRecordRoles(snapshot, key, values).keys()];
 }
 export function stripVariant(data: Readonly<RowData>, hull: JointHull, editSystemSlots = false): RowData {
   const protectedSlots = new Set(

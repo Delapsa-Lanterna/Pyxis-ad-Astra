@@ -8,7 +8,7 @@ import { isRowData } from '@/shared/lib/row-data';
 
 // Local-only marker: the object replaces its base layers and keeps the sparse draft it replaced for undo.
 export const REPLACE_BASE_KEY = '__replaceBase';
-const REPLACE_NOTICE = '已修改继承列表中的已有项，当前文件改为整体取代基础内容；保存时会将路径写入 mod_info.json 的 replace，可撤销。';
+export const REPLACE_NOTICE = '已修改继承内容，当前文件改为整体取代基础内容。保存时会将路径写入 mod_info.json 的 replace，可撤销。';
 const REPLACE_UNSUPPORTED = 'settings.json 不支持整体取代，无法修改继承列表中的已有项。';
 
 function withoutReplaceBase(value: RowData): RowData {
@@ -136,6 +136,19 @@ export function hasRestorableCompositionValue(local: RowData, composition: JsonC
   return compositionValue(restored, path) !== undefined;
 }
 
+/** Materializes one file when a requested removal or replacement cannot be encoded by merging. */
+export function replaceComposedRoot(
+  local: RowData,
+  after: RowData,
+  composition: JsonComposition,
+  root: readonly string[] = [],
+): ComposedJsonEdit {
+  if (composition.excluded.length) return { value: local, notice: REPLACE_UNSUPPORTED, rejected: true };
+  const own = compositionValue(local, root);
+  const replaced = { ...(compositionValue(after, root) as RowData), [REPLACE_BASE_KEY]: isRowData(own) ? own : {} };
+  return { value: setCompositionValue(local, root, replaced), notice: REPLACE_NOTICE, rejected: false };
+}
+
 /**
  * Converts an edit of the composed value into the local draft. Arrays can only extend inherited items;
  * any other change of inherited array items switches the file object at `root` to whole-file replacement.
@@ -159,30 +172,24 @@ export function editComposedJson(
     return { value: setCompositionValue(local, root, replaced), notice: null, rejected: false };
   }
   let result = local;
-  for (const edit of captureJsonEdits(before, after)) {
+  const edits = captureJsonEdits(before, after);
+  for (const edit of edits) {
     if (!edit.path.length) return { value: after, notice: null, rejected: false };
     let value = edit.kind === 'set' ? edit.value : undefined;
-    if (replaceInheritedPaths.some((path) => path.length < edit.path.length && path.every((part, index) => edit.path[index] === part))) {
-      if (composition.excluded.length) return { value: local, notice: REPLACE_UNSUPPORTED, rejected: true };
-      const target = replaceInheritedPaths.find(
-        (path) =>
-          path.length < edit.path.length &&
-          path.every((part, index) => edit.path[index] === part) &&
-          compositionValue(local, path) === undefined &&
-          compositionValue(composeJson(local, composition), path) !== undefined,
-      );
-      if (!target) continue;
-      const localTarget = isRowData(compositionValue(local, target)) ? deepClone(compositionValue(local, target) as RowData) : {};
-      const key = edit.path[target.length];
-      if (value === undefined) delete localTarget[key!];
-      else localTarget[key!] = value;
-      const replacedRoot = setCompositionValue(
-        compositionValue(after, root) as RowData,
-        edit.path.slice(root.length, target.length),
-        localTarget,
-      );
-      const replaced = { ...replacedRoot, [REPLACE_BASE_KEY]: isRowData(own) ? own : {} };
-      return { value: setCompositionValue(local, root, replaced), notice: REPLACE_NOTICE, rejected: false };
+    const target = replaceInheritedPaths.find(
+      (path) =>
+        path.length < edit.path.length &&
+        path.every((part, index) => edit.path[index] === part) &&
+        compositionValue(local, path) === undefined &&
+        compositionValue(before, path) !== undefined,
+    );
+    if (target) {
+      let entries: RowData = Object.create(null);
+      for (const item of edits) {
+        if (item.kind === 'set' && target.every((key, i) => item.path[i] === key))
+          entries = setCompositionValue(entries, item.path.slice(target.length), item.value);
+      }
+      return replaceComposedRoot(local, setCompositionValue(after, target, entries), composition, root);
     }
     if (Array.isArray(value)) {
       const original = compositionValue(local, edit.path);
@@ -193,11 +200,7 @@ export function editComposedJson(
       }
       const inherited = compositionValue(composeJson(setCompositionValue(local, edit.path, undefined), composition), edit.path);
       if (Array.isArray(inherited) && inherited.length && !arrayReplaces(edit.path.at(-1)!, inherited.length, value)) {
-        if (!stableDeepEqual(value.slice(0, inherited.length), inherited)) {
-          if (composition.excluded.length) return { value: local, notice: REPLACE_UNSUPPORTED, rejected: true };
-          const replaced = { ...(compositionValue(after, root) as RowData), [REPLACE_BASE_KEY]: isRowData(own) ? own : {} };
-          return { value: setCompositionValue(local, root, replaced), notice: REPLACE_NOTICE, rejected: false };
-        }
+        if (!stableDeepEqual(value.slice(0, inherited.length), inherited)) return replaceComposedRoot(local, after, composition, root);
         value = value.length > inherited.length ? value.slice(inherited.length) : undefined;
       }
     }
