@@ -1423,6 +1423,49 @@ describe('field deletion and complete document structure', () => {
     expect(wrapper!.findAll('input')[1]!.element).toBe(retained);
     expect(projectJsonValue(owner.capture('preserveStructure').request.content)).toEqual({ values: ['local_second'] });
   });
+  it('keeps the clear instruction outside the displayed list when editing, adding and deleting source rows', async () => {
+    const field: FieldSchema = {
+      key: 'file.values',
+      label: 'Values',
+      type: 'array',
+      item: { key: 'value', label: 'Value', type: 'string', default: 'added' },
+    };
+    const schema: FileSchema = { id: 'cleared-array', sections: [{ id: 'all', label: 'All', fields: [field] }] };
+    const composition: JsonComposition = {
+      layers: [
+        {
+          source: { source: 'core', root: 'M:/base', path: 'M:/base/a.json', relPath: 'a.json' },
+          version: { path: 'M:/base/a.json', fingerprint: 'base' },
+          data: { values: ['inherited'] },
+          replace: false,
+        },
+      ],
+      excluded: [],
+      replace: false,
+    };
+    const { owner, draft, inputs } = mountDocumentField(
+      field,
+      { file: { values: ['core_clearArray', 'first', 'second'] } },
+      schema,
+      composition,
+    );
+    const rows = () => wrapper!.findAll('input');
+    expect(rows().map((row) => row.element.value)).toEqual(['first', 'second']);
+    const second = rows()[1]!.element;
+    await rows()[0]!.setValue('edited');
+    await inputs.commit();
+    expect(draft.value).toEqual({ file: { values: ['core_clearArray', 'edited', 'second'] } });
+    await wrapper!
+      .findAll('button')
+      .find((button) => button.text().startsWith('+'))!
+      .trigger('click');
+    expect(draft.value).toEqual({ file: { values: ['core_clearArray', 'edited', 'second', 'added'] } });
+    await wrapper!.get('button[aria-label="删除条目"]').trigger('click');
+    expect(rows()[0]!.element).toBe(second);
+    expect(projectJsonValue(owner.capture('preserveStructure').request.content)).toEqual({
+      values: ['core_clearArray', 'second', 'added'],
+    });
+  });
   it('keeps plain composed object edits sparse', async () => {
     useSettingsStore().setEditMode('plain');
     const field: FieldSchema = {

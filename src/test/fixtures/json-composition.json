@@ -1,7 +1,23 @@
 [
   { "name": "append", "base": { "a": [1, 2] }, "local": { "a": [3] }, "expected": { "a": [1, 2, 3] } },
   { "name": "empty array", "base": { "a": [1, 2] }, "local": { "a": [] }, "expected": { "a": [1, 2] } },
-  { "name": "clear", "base": { "a": [1, 2] }, "local": { "a": ["core_clearArray", 3] }, "expected": { "a": ["core_clearArray", 3] } },
+  { "name": "clear", "base": { "a": [1, 2] }, "local": { "a": ["core_clearArray", 3] }, "expected": { "a": [3] } },
+  { "name": "clear without items", "base": { "a": [1] }, "local": { "a": ["core_clearArray"] }, "expected": { "a": [] } },
+  { "name": "clear absent array", "base": {}, "local": { "a": ["core_clearArray", 3] }, "expected": { "a": [3] } },
+  {
+    "name": "clear nested array",
+    "base": { "a": { "b": [1] } },
+    "local": { "a": { "b": ["core_clearArray", 3] } },
+    "expected": { "a": { "b": [3] } }
+  },
+  {
+    "name": "only consume first marker",
+    "base": { "a": [] },
+    "local": { "a": ["core_clearArray", "core_clearArray", "b"] },
+    "expected": { "a": ["core_clearArray", "b"] }
+  },
+  { "name": "null is not an array", "base": { "a": null }, "local": { "a": ["core_clearArray", 3] }, "error": true },
+  { "name": "null is not an object", "base": { "a": null }, "local": { "a": { "k": 1 } }, "error": true },
   {
     "name": "sentinel position",
     "base": { "a": [1] },

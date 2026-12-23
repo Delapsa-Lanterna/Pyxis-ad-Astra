@@ -41,11 +41,14 @@ function mergeJson(target: RowData, source: RowData, excluded: string[]) {
   for (const [key, value] of Object.entries(source)) {
     if (excluded.includes(key)) continue;
     if (Array.isArray(value)) {
-      const current = target[key] ?? [];
+      const current = target[key] === undefined ? [] : target[key];
       if (!Array.isArray(current)) throw new AppError(`合并字段 ${key} 需要数组`, { code: 'json.merge_type' });
-      target[key] = [...(arrayReplaces(key, current.length, value) ? [] : current), ...deepClone(value)];
+      // Only the leading instruction in a supplemental source is consumed by LoadingUtils.
+      if (arrayReplaces(key, current.length, value)) current.length = 0;
+      for (let i = arrayStart(value); i < value.length; i++) current.push(deepClone(value[i]!));
+      target[key] = current;
     } else if (isRowData(value)) {
-      const current = target[key] ?? {};
+      const current = target[key] === undefined ? {} : target[key];
       if (!isRowData(current)) throw new AppError(`合并字段 ${key} 需要对象`, { code: 'json.merge_type' });
       if (Object.hasOwn(value, REPLACE_BASE_KEY)) target[key] = withoutReplaceBase(deepClone(value));
       else {
@@ -56,9 +59,12 @@ function mergeJson(target: RowData, source: RowData, excluded: string[]) {
   }
 }
 
+function arrayStart(value: readonly JsonValue[]) {
+  return value[0] === 'core_clearArray' ? 1 : 0;
+}
 function arrayReplaces(key: string, currentLength: number, value: readonly JsonValue[]) {
   const name = key.toLowerCase();
-  return value[0] === 'core_clearArray' || (currentLength === 4 && /color|button/.test(name)) || name.startsWith('music_');
+  return arrayStart(value) === 1 || (currentLength === 4 && /color|button/.test(name)) || name.startsWith('music_');
 }
 
 export function compositionValue(value: RowData, path: readonly string[]): JsonValue | undefined {
@@ -105,15 +111,16 @@ export function compositionOrigin(local: RowData, composition: JsonComposition, 
     ];
     let length = 0,
       label: string | null = null;
-    for (const input of inputs) {
+    for (const [layer, input] of inputs.entries()) {
       const value = compositionValue(input.data, parent);
       if (!Array.isArray(value)) continue;
       if (arrayReplaces(parent.at(-1)!, length, value)) {
         length = 0;
         label = null;
       }
-      if (index >= length && index < length + value.length) label = input.label;
-      length += value.length;
+      const count = value.length - (layer ? arrayStart(value) : 0);
+      if (index >= length && index < length + count) label = input.label;
+      length += count;
     }
     return label;
   }
@@ -177,6 +184,12 @@ export function editComposedJson(
       return { value: setCompositionValue(local, root, replaced), notice: REPLACE_NOTICE, rejected: false };
     }
     if (Array.isArray(value)) {
+      const original = compositionValue(local, edit.path);
+      if (!composition.replace && composition.layers.length && Array.isArray(original) && arrayStart(original)) {
+        // Preserve the existing source instruction even when the displayed list becomes empty.
+        result = setCompositionValue(result, edit.path, [original[0]!, ...value]);
+        continue;
+      }
       const inherited = compositionValue(composeJson(setCompositionValue(local, edit.path, undefined), composition), edit.path);
       if (Array.isArray(inherited) && inherited.length && !arrayReplaces(edit.path.at(-1)!, inherited.length, value)) {
         if (!stableDeepEqual(value.slice(0, inherited.length), inherited)) {

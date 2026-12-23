@@ -38,6 +38,32 @@ describe('game JSON composition', () => {
     if (sample.error) expect(() => composeJson(requireRowData(sample.local, 'local'), composition)).toThrow();
     else expect(composeJson(requireRowData(sample.local, 'local'), composition)).toEqual(sample.expected);
   });
+  it('tracks merged row origins across a clear and writes edits to the supplemental source', () => {
+    const composition = sources({ list: ['initial', 'inherited'] });
+    const second = sources({ list: ['core_clearArray', 'retained'] }).layers[0]!;
+    second.source.root = 'M:/next';
+    composition.layers.push(second);
+    const local = { list: ['added'] };
+    const before = composeJson(local, composition);
+    expect(before).toEqual({ list: ['retained', 'added'] });
+    expect(compositionOrigin(local, composition, ['list', '0'])).toBe('next');
+    expect(compositionOrigin(local, composition, ['list', '1'])).toBeNull();
+    expect(editComposedJson(local, before, { list: ['retained', 'updated'] }, composition).value).toEqual({ list: ['updated'] });
+    expect(second.data.list).toEqual(['core_clearArray', 'retained']);
+  });
+  it('preserves a clear marker only in its own source through list edits and emptying', () => {
+    const composition = sources({ list: ['inherited'] });
+    const local = { list: ['core_clearArray', 'added'] };
+    const before = composeJson(local, composition);
+    for (const list of [[], ['updated'], ['added', 'next']]) {
+      const edit = editComposedJson(local, before, { list }, composition);
+      expect(edit).toEqual({ value: { list: ['core_clearArray', ...list] }, notice: null, rejected: false });
+      expect(composeJson(edit.value, composition)).toEqual({ list });
+    }
+    expect(composeJson(local, { ...composition, layers: [] })).toEqual(local);
+    expect(composeJson(local, { ...composition, replace: true })).toEqual(local);
+    expect(local.list).toEqual(['core_clearArray', 'added']);
+  });
   it('keeps local edits sparse while inherited fields, arrays, false and zero remain visible', () => {
     const composition = sources({ id: 'other', name: 'base', weights: { A: 10 }, ships: ['A', 'B'], enabled: true });
     const local = { ships: ['C'] },

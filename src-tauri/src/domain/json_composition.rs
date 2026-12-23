@@ -3,9 +3,8 @@ use crate::models::JsonComposition;
 use serde_json::{Map, Value};
 use std::iter;
 
-/// Mirrors LoadingUtils array and object merging. Array clearing retains the
-/// sentinel because downstream game consumers receive it; supplemental scalars
-/// keep their written type instead of the game's string form.
+/// Merges a supplemental JSON source using LoadingUtils collection rules.
+/// The source retains its clear marker and the editor retains written scalar types.
 pub fn merge_game_json(target: &mut Value, incoming: &Value, excluded: &[String]) -> AppResult<()> {
     let target = target.as_object_mut().expect("game JSON root is an object");
     for (key, value) in incoming.as_object().expect("game JSON source is an object") {
@@ -21,13 +20,14 @@ pub fn merge_game_json(target: &mut Value, incoming: &Value, excluded: &[String]
                     .as_array_mut()
                     .ok_or_else(|| merge_type_error(key, "array"))?;
                 let name = key.to_ascii_lowercase();
-                if items.first().and_then(Value::as_str) == Some("core_clearArray")
+                let clear = items.first().and_then(Value::as_str) == Some("core_clearArray");
+                if clear
                     || (current.len() == 4 && (name.contains("color") || name.contains("button")))
                     || name.starts_with("music_")
                 {
                     current.clear();
                 }
-                current.extend(items.iter().cloned());
+                current.extend(items[usize::from(clear)..].iter().cloned());
             }
             Value::Object(_) => {
                 let current = target

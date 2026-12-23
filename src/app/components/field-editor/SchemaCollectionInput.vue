@@ -28,6 +28,7 @@
           class="field-map-key-editor"
           :value="row.key"
           :options="renameOptions(row.key)"
+          @keydown.capture="keepInputComposition"
           :render-label="renderSelectLabel"
           filterable
           tag
@@ -208,6 +209,10 @@ const filePath = computed<FilePath | null>(() => {
   const path = context ? fieldDocumentPath(context, props.fieldPath) : null;
   return path && context?.document?.find(path) ? path : null;
 });
+function sourceLength() {
+  const source = filePath.value ? props.runtimeContext!.document!.find(filePath.value) : undefined;
+  return source?.content.kind === 'object' || source?.content.kind === 'array' ? source.content.value.length : entries.value.length;
+}
 const rows = computed<Row[]>((previous) => {
   const before = new Map(previous?.map((row) => [row.id, row]));
   const fixed = new Map(definitions.value.map((field) => [field.key, field]));
@@ -358,7 +363,7 @@ function updateRow(row: Row, update: SchemaFieldUpdate) {
       ? {
           kind: 'objectSplice' as const,
           path: filePath.value,
-          index: entries.value.length,
+          index: sourceLength(),
           delete: 0,
           insert: [[row.key, prepareSchemaValue(update.value, row.field)] as [string, ReturnType<typeof prepareSchemaValue>]],
         }
@@ -390,10 +395,7 @@ function remove(row: Row) {
     updateRow(row, { kind: 'set', value: schemaInitialValue(item.value) });
     return;
   }
-  const source = filePath.value ? props.runtimeContext!.document!.find(filePath.value) : undefined;
-  const ownLength =
-    source?.content.kind === 'object' || source?.content.kind === 'array' ? source.content.value.length : entries.value.length;
-  if (!props.field.required && props.field.minEntries === 1 && ownLength === 1) {
+  if (!props.field.required && props.field.minEntries === 1 && sourceLength() === 1) {
     emit('update', { kind: 'remove' });
     return;
   }
@@ -442,7 +444,7 @@ function add(choice: FieldSchema, selected?: string) {
     key = typeof initial === 'number' ? String(initial + sequence) : `${String(initial)}${sequence}`;
   const value = schemaInitialValue(choice),
     prepared = prepareSchemaValue(value, choice),
-    index = entries.value.length;
+    index = sourceLength();
   const edit = filePath.value
     ? array.value || format.value === 'array-of-entries'
       ? {
