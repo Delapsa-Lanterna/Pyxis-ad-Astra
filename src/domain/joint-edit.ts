@@ -179,7 +179,8 @@ export function conflictValueText(value: JointValue): string {
 }
 
 export function jointWriteTargets(snapshot: JointEditSnapshot, recordKeys?: readonly string[]): EditWriteTarget[] {
-  const records = recordKeys ? snapshot.records.filter((record) => recordKeys.includes(record.key)) : snapshot.records;
+  const keys = recordKeys && new Set(recordKeys);
+  const records = keys ? snapshot.records.filter((record) => keys.has(record.key)) : snapshot.records;
   const paths = new Set(
     (recordKeys ? records.flatMap((record) => record.baseVersions) : snapshot.baseVersions).map((version) => version.path),
   );
@@ -187,76 +188,77 @@ export function jointWriteTargets(snapshot: JointEditSnapshot, recordKeys?: read
   return [...paths].map((path) => ({ sessionId: snapshot.root.sessionId, modRoot: snapshot.root.modRoot, path }));
 }
 
-export function mapJointDraftIdentity(
-  values: Record<string, JointValue>,
+export interface JointIdentitySnapshot {
+  bindings: Record<string, string>;
+  records: Array<Pick<JointEditRecord, 'key' | 'target' | 'value'>>;
+}
+
+/** Resolve the record correspondence once for a draft and both directions of its history. */
+export function prepareJointRebase(
   before: JointIdentitySnapshot,
   after: JointEditSnapshot,
   changes: readonly EntityIdentityChange[],
   keyMap: readonly CsvRowKeyMapping[],
-): Record<string, JointValue> {
-  const mapped: Record<string, JointValue> = Object.create(null);
-  for (const previous of before.records) {
-    if (!Object.hasOwn(values, previous.key)) continue;
-    const target = previous.target;
-    let value = values[previous.key]!;
-    let next = after.records.find((record) => record.key === previous.key);
-    const binding = Object.entries(before.bindings).find(([, key]) => key === previous.key)?.[0];
-    if (binding) next = after.records.find((record) => record.key === after.bindings[binding]);
-    if (target.kind === 'spec') {
-      const change = changes.find((change) => change.before.kind === target.target.kind && change.before.id === target.target.id);
-      if (change) {
-        if (!binding)
-          next = after.records.find(
-            (record) =>
-              record.target.kind === 'spec' &&
-              record.target.target.kind === change.after.kind &&
-              record.target.target.id === change.after.id,
-          );
-        const field = entityContentIdField(change.after.kind);
-        const nextId = next?.target.kind === 'spec' ? next.target.target.id : change.after.id;
-        if (
-          value.state === 'present' &&
-          value.value !== null &&
-          typeof value.value === 'object' &&
-          !Array.isArray(value.value) &&
-          value.value[field] === change.before.id
-        )
-          value = { state: 'present', value: { ...value.value, [field]: nextId } };
-      }
-    } else if (target.kind === 'csv') {
-      const key = keyMap.find((mapping) => mapping.previousKey === target.rowKey)?.nextKey ?? target.rowKey;
-      next = binding
-        ? next
-        : (after.records.find(
-            (record) => record.target.kind === 'csv' && record.target.table === target.table && record.target.rowKey === key,
-          ) ?? next);
-      if (
-        next?.target.kind === 'csv' &&
-        value.state === 'present' &&
-        value.value !== null &&
-        typeof value.value === 'object' &&
-        !Array.isArray(value.value)
-      ) {
-        const data = { ...value.value };
-        for (const [field, id] of Object.entries(next.target.identity)) if (data[field] === target.identity[field]) data[field] = id;
-        value = { state: 'present', value: data };
-      }
-    }
-    if (target.kind === 'spec' && target.target.kind === 'variant' && value.state === 'present' && isRowData(value.value)) {
-      let data = value.value;
-      for (const change of changes)
-        if (change.before.kind === 'variant' && change.before.id !== change.after.id)
-          data = renameVariantModules(data, change.before.id, change.after.id);
-      value = { state: 'present', value: data };
-    }
-    mapped[next?.key ?? previous.key] = value;
+) {
+  const bindings = new Map(
+    Object.entries(before.bindings)
+      .reverse()
+      .map(([name, key]) => [key, name]),
+  );
+  const records = new Map(after.records.map((record) => [record.key, record]));
+  const rows = new Map(keyMap.map((mapping) => [mapping.previousKey, mapping.nextKey]));
+  const targets = new Map<string, JointEditRecord>();
+  for (const record of after.records) {
+    const target = record.target;
+    if (target.kind === 'csv') targets.set(JSON.stringify(['csv', target.table, target.rowKey]), record);
+    if (target.kind === 'spec') targets.set(JSON.stringify(['spec', target.target.kind, target.target.id]), record);
   }
-  return mapped;
-}
-
-export interface JointIdentitySnapshot {
-  bindings: Record<string, string>;
-  records: Array<Pick<JointEditRecord, 'key' | 'target'>>;
+  const mappings = new Map<string, { key: string; project: (value: JointValue) => JointValue }>();
+  for (const previous of before.records) {
+    const { target } = previous;
+    const binding = bindings.get(previous.key);
+    let next = records.get(binding ? after.bindings[binding]! : previous.key);
+    const change =
+      target.kind === 'spec'
+        ? changes.find((item) => item.before.kind === target.target.kind && item.before.id === target.target.id)
+        : undefined;
+    if (!binding) {
+      if (change) next = targets.get(JSON.stringify(['spec', change.after.kind, change.after.id]));
+      if (target.kind === 'csv')
+        next = targets.get(JSON.stringify(['csv', target.table, rows.get(target.rowKey) ?? target.rowKey])) ?? next;
+    }
+    const identity = (value: JointValue): JointValue => {
+      if (value.state !== 'present' || !isRowData(value.value)) return value;
+      let data = value.value;
+      if (change) {
+        const field = entityContentIdField(change.after.kind);
+        if (data[field] === change.before.id)
+          data = { ...data, [field]: next?.target.kind === 'spec' ? next.target.target.id : change.after.id };
+      } else if (target.kind === 'csv' && next?.target.kind === 'csv') {
+        for (const [field, id] of Object.entries(next.target.identity))
+          if (data[field] !== id && data[field] === target.identity[field]) data = { ...data, [field]: id };
+      }
+      if (target.kind === 'spec' && target.target.kind === 'variant') {
+        for (const rename of changes)
+          if (rename.before.kind === 'variant' && rename.before.id !== rename.after.id)
+            data = renameVariantModules(data, rename.before.id, rename.after.id);
+      }
+      return data === value.value ? value : { state: 'present', value: data };
+    };
+    const base = identity(previous.value);
+    mappings.set(previous.key, {
+      key: next?.key ?? previous.key,
+      project: (value) => (next ? rebaseValue(base, identity(value), next.value) : deepClone(identity(value))),
+    });
+  }
+  return (values: Record<string, JointValue>) => {
+    const mapped: Record<string, JointValue> = Object.create(null);
+    for (const [key, value] of Object.entries(values)) {
+      const mapping = mappings.get(key);
+      if (mapping) mapped[mapping.key] = mapping.project(value);
+    }
+    return mapped;
+  };
 }
 
 export function rebaseJointDraft(
@@ -265,14 +267,15 @@ export function rebaseJointDraft(
   after: JointEditSnapshot,
   changes: readonly EntityIdentityChange[],
   keyMap: readonly CsvRowKeyMapping[],
-  baselineValues: Record<string, JointValue> = Object.fromEntries(before.records.map((record) => [record.key, record.value])),
+  submitted?: Record<string, JointValue>,
 ): Record<string, JointValue> {
-  const mapped = mapJointDraftIdentity(values, before, after, changes, keyMap);
-  const base = mapJointDraftIdentity(baselineValues, before, after, changes, keyMap);
-  for (const record of after.records) {
-    if (Object.hasOwn(mapped, record.key)) mapped[record.key] = rebaseValue(base[record.key]!, mapped[record.key]!, record.value);
-  }
-  return mapped;
+  const origin = submitted
+    ? {
+        bindings: before.bindings,
+        records: before.records.map(({ key, target, value }) => ({ key, target, value: submitted[key] ?? value })),
+      }
+    : before;
+  return prepareJointRebase(origin, after, changes, keyMap)(values);
 }
 
 function rebaseValue(base: JointValue, local: JointValue, current: JointValue): JointValue {

@@ -22,7 +22,7 @@ import type { ImmersiveEditorDefinition, ImmersivePanel } from '@/domain/immersi
 import { immersiveFieldValue, updateImmersiveField, type ImmersiveField, type ImmersiveFieldChange } from '@/domain/immersive/fields';
 import type { SchemaFieldUpdate } from '@/domain/schema/schema.types';
 import type { FieldEditorContext } from '@/domain/field-editor/field-editor-context';
-import { jointWriteTargets, mapJointDraftIdentity, rebaseJointDraft } from '@/domain/joint-edit';
+import { jointWriteTargets, prepareJointRebase } from '@/domain/joint-edit';
 import { queryJointEdit, queryJointEditRow, queryJointEditPreview } from '@/services/joint-edit.service';
 import { querySourceOptionCatalog } from '@/services/source-catalog.service';
 
@@ -93,7 +93,13 @@ export function useImmersiveEditorRuntime<TPanel extends ImmersivePanel>(
     },
     afterBaseline: async (snapshot, receipt, previous) => {
       await retargetImmersiveWindow(snapshot);
-      history.rebase((value) => mapJointDraftIdentity(value, previous, snapshot, receipt.identityChanges, receipt.keyMap));
+      const actual = joint.valuesOf(snapshot);
+      if (
+        receipt.identityChanges.length ||
+        receipt.keyMap.length ||
+        previous.records.some(({ key, value }) => !stableDeepEqual(value, actual[key]))
+      )
+        history.rebase(prepareJointRebase(previous, snapshot, receipt.identityChanges, receipt.keyMap));
       await refreshPreview(true);
     },
   });
@@ -122,10 +128,19 @@ export function useImmersiveEditorRuntime<TPanel extends ImmersivePanel>(
       })
       .catch((error: unknown) => feedback.error(error, '展示保存检查失败'));
   });
-  const history = useSnapshotHistory<Record<string, JointValue>>(
+  const snapshots = useSnapshotHistory<Record<string, JointValue>>(
     joint.context,
     computed(() => settings.editHistoryLimit),
   );
+  const history = {
+    ...snapshots,
+    push(before: Record<string, JointValue>, after: Record<string, JointValue>) {
+      // Record only affected sources so replay leaves the rest of the accepted graph intact.
+      const changed = Object.keys(after).filter((key) => !stableDeepEqual(before[key], after[key]));
+      const capture = (values: Record<string, JointValue>) => Object.fromEntries(changed.map((key) => [key, values[key]!]));
+      snapshots.push(capture(before), capture(after));
+    },
+  };
   const snapshot = computed(() => joint.baselineSnapshot.value?.meta.snapshot ?? null);
   const displaySnapshot = computed(() => (preview.value?.baseline === snapshot.value ? preview.value.graph : snapshot.value));
   const displayValues = computed(() => {
@@ -410,7 +425,7 @@ export function useImmersiveEditorRuntime<TPanel extends ImmersivePanel>(
       if (result === false) return;
       dismissStat();
       const value = history.undo();
-      if (value) joint.setDraft(value);
+      if (value) joint.setDraft({ ...joint.draftValue.value, ...value });
     } catch (error) {
       feedback.error(error);
     }
@@ -421,7 +436,7 @@ export function useImmersiveEditorRuntime<TPanel extends ImmersivePanel>(
       if (result === false) return;
       dismissStat();
       const value = history.redo();
-      if (value) joint.setDraft(value);
+      if (value) joint.setDraft({ ...joint.draftValue.value, ...value });
     } catch (error) {
       feedback.error(error);
     }
@@ -522,10 +537,7 @@ export function useImmersiveEditorRuntime<TPanel extends ImmersivePanel>(
       await retargetImmersiveWindow(next);
       const previous = snapshot.value;
       const nextValues = joint.valuesOf(next);
-      const map = previous
-        ? (values: Record<string, JointValue>) =>
-            rebaseJointDraft(values, previous, next, event.result.identityChanges, event.result.keyMap)
-        : () => nextValues;
+      const map = previous ? prepareJointRebase(previous, next, event.result.identityChanges, event.result.keyMap) : () => nextValues;
       if (
         joint.adoptIdentity(
           target,

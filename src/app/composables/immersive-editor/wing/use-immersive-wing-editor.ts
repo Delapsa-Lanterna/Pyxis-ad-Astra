@@ -1,11 +1,11 @@
 import { ref } from 'vue';
 import { dialogBody, dialogFiles, dialogSelect } from '@/shared/ui/dialog-content';
-import type { JointEditRoot, JointEditSnapshot, JointValue } from '@/shared/types';
+import type { JointEditRoot, JointEditSnapshot } from '@/shared/types';
 import type { ImmersiveEditorRuntime } from '../use-immersive-editor-runtime';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import { queryJointEditRow } from '@/services/joint-edit.service';
 import { cloneQuerySnapshot } from '@/shared/lib/query-snapshot';
-import { jointObject, rebaseJointDraft } from '@/domain/joint-edit';
+import { jointObject, prepareJointRebase } from '@/domain/joint-edit';
 import { schemaStringValue } from '@/domain/schema/schema-values';
 import { openImmersiveEditorWindow } from '@/windows/immersive-editor.window';
 import { retargetImmersiveWindow } from '@/orchestrators/immersive-editor.orchestrator';
@@ -67,7 +67,7 @@ export function useImmersiveWingEditor(runtime: ImmersiveEditorRuntime) {
       if (choice !== 'follow' || !runtime.isActive() || !joint.isTargetCurrent(target)) return;
     }
     await retargetImmersiveWindow(next);
-    const map = (draft: Record<string, JointValue>) => rebaseJointDraft(draft, previous, next, [], []);
+    const map = prepareJointRebase(previous, next, [], []);
     if (joint.adoptIdentity(target, actual, map, 'identity')) history.rebase(map);
   }
   async function createMissingSource(key: string) {

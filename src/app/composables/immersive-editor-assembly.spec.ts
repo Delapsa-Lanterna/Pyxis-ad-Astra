@@ -1033,6 +1033,48 @@ describe('wing joint source handoff', () => {
   });
 });
 describe('immersive ship lifecycle and reference channels', () => {
+  it.each(['before save', 'during save'] as const)('keeps independently merged fields through undo and redo %s', async (timing) => {
+    const { vm, wrapper } = editor();
+    try {
+      await vm.initialize();
+      const name = shipPanel(vm).heading[0]!.fields[0]!;
+      const actual = shipJointFixture();
+      const row = actual.records.find((record) => record.key === 'csv')!;
+      row.value = { state: 'present', value: { ...jointObject(row.value), name: 'Submitted', 'armor rating': '425', extra: 'merged' } };
+      const spec = actual.records.find((record) => record.key === 'spec')!;
+      spec.value = { state: 'present', value: { ...jointObject(spec.value), other: 'retained' } };
+      await vm.updateField(name, { kind: 'set', value: 'Submitted' });
+      const editAgain = () => vm.updateField(name, { kind: 'set', value: 'Later' });
+      if (timing === 'before save') {
+        await editAgain();
+        await vm.undo();
+      }
+      mocks.save.mockImplementationOnce(async () => {
+        if (timing === 'during save') await editAgain();
+        return { ...savedWriteFixture(), content: { target: { kind: 'joint', root: actual.root }, value: actual } };
+      });
+      await vm.save();
+      await savedContentWorks.at(-1)!.content;
+      const check = (expected: string) => {
+        expect(jointObject(vm.joint.draftValue.value.csv)).toMatchObject({ name: expected, 'armor rating': '425', extra: 'merged' });
+        expect(vm.joint.draftValue.value.spec).toEqual(spec.value);
+        expect(vm.joint.dirty.value).toBe(expected !== 'Submitted');
+      };
+      if (timing === 'during save') {
+        check('Later');
+        await vm.undo();
+      }
+      check('Submitted');
+      await vm.undo();
+      check('Lasher');
+      await vm.redo();
+      check('Submitted');
+      await vm.redo();
+      check('Later');
+    } finally {
+      wrapper.unmount();
+    }
+  });
   it('retries initialization and refresh failures while preserving the current draft', async () => {
     mocks.query.mockRejectedValueOnce(new Error('Initial unavailable'));
     const { vm, wrapper } = editor();
