@@ -199,6 +199,29 @@ mod tests {
         root.close().unwrap();
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn rejects_junctions_before_opening_font_pages() {
+        let (root, outside, link) =
+            TestWorkspace::junction("font_junction", "starsector-core/graphics/fonts");
+        let page = outside.join("page.png");
+        fs::write(&page, [1, 2, 3]).unwrap();
+        write_utf8_no_bom(
+            &outside.join("victor14.fnt"),
+            r#"page id=0 file="page.png""#,
+        )
+        .unwrap();
+        assert_eq!(
+            read_original_font(&root, FontId::Victor14)
+                .unwrap_err()
+                .code(),
+            "path.link_rejected"
+        );
+        assert_eq!(work_counts::count("read", &page), 0);
+        fs::remove_dir(link).unwrap();
+        root.close().unwrap();
+    }
+
     #[test]
     fn rejects_linked_font_parent_chains() {
         let (root, outside, _linked) =

@@ -510,6 +510,25 @@ mod tests {
         root.close().unwrap();
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn changed_path_rejects_existing_and_missing_targets_inside_a_junction() {
+        let (root, outside, link) = TestWorkspace::junction("changed_path_junction", "data/link");
+        fs::write(outside.join("existing.ship"), "{}").unwrap();
+        let boundary = FsRootBoundary::new(&root, "mod root").unwrap();
+        for name in ["existing.ship", "new.ship"] {
+            let error = boundary
+                .resolve_changed_path_to_relative(
+                    &link.join(name).to_string_lossy(),
+                    "changed path",
+                )
+                .unwrap_err();
+            assert_eq!(error.code(), "path.link_rejected");
+        }
+        fs::remove_dir(link).unwrap();
+        root.close().unwrap();
+    }
+
     #[test]
     fn changed_path_rejects_link_parent_escape() {
         let (root, _outside, link) =

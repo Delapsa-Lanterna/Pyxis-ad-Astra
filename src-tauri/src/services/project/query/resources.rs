@@ -623,6 +623,17 @@ mod tests {
     fn resource_query_rejects_mod_link_parent_escape() {
         let (root, outside, _linked) =
             TestWorkspace::directory_link("resource_query_link_escape", "linked").unwrap();
+        assert_restricted_resource(root, &outside);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn resource_query_rejects_mod_junction() {
+        let (root, outside, _) = TestWorkspace::junction("resource_query_junction", "linked");
+        assert_restricted_resource(root, &outside);
+    }
+
+    fn assert_restricted_resource(root: TestWorkspace, outside: &Path) {
         let root = root.with_cleanup(test_support::release_workspace);
         fs::write(outside.join("outside.png"), [137, 80, 78, 71]).unwrap();
 

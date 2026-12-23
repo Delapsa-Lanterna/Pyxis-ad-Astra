@@ -135,6 +135,17 @@ fn directory_staging_retains_only_changed_bytes_and_hands_off_the_same_snapshot(
 fn staged_directory_rechecks_cached_parent_links_before_reading_bytes() {
     let (root, outside, _) =
         TestWorkspace::directory_link("staged_parent_link", "data/hulls").unwrap();
+    assert_restricted_staging(root, &outside);
+}
+
+#[cfg(windows)]
+#[test]
+fn staged_directory_rechecks_cached_parent_junction_before_reading_bytes() {
+    let (root, outside, _) = TestWorkspace::junction("staged_parent_junction", "data/hulls");
+    assert_restricted_staging(root, &outside);
+}
+
+fn assert_restricted_staging(root: TestWorkspace, outside: &Path) {
     let external = outside.join("sample.ship");
     fs::write(&external, r#"{"hullId":"external"}"#).unwrap();
     let mut reader = SourceReader::new(&root).unwrap();

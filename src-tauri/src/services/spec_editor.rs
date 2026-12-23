@@ -449,6 +449,22 @@ mod tests {
         root.close().unwrap();
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn imported_specs_reject_junctions_at_the_leaf_and_in_the_parent_chain() {
+        let (root, outside, link) = TestWorkspace::junction("imported_spec_junction", "demo.wpn");
+        let weapon = outside.join("sample.wpn");
+        write_utf8_no_bom(&weapon, r#"{"id":"sample","weaponType":"ENERGY"}"#).unwrap();
+        for path in [&link, &link.join("sample.wpn")] {
+            let error =
+                load_imported_editor_spec_file(SpecEditorKind::Weapon, &path.to_string_lossy())
+                    .unwrap_err();
+            assert_eq!(error.code(), "path.link_rejected");
+        }
+        fs::remove_dir(link).unwrap();
+        root.close().unwrap();
+    }
+
     #[test]
     fn load_imported_editor_spec_file_rejects_link_file() {
         let (root, outside, link) =

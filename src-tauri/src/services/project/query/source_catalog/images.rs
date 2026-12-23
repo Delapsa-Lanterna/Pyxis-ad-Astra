@@ -212,14 +212,26 @@ mod image_tests {
     fn image_directories_reject_linked_children() {
         let (root, outside, link) =
             TestWorkspace::directory_link("image_catalog_link", "graphics/icons").unwrap();
+        assert_restricted_images(root, &outside, &link);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn image_directories_reject_junction_after_session_open() {
+        let (root, outside, link) =
+            TestWorkspace::junction("image_catalog_junction", "graphics/icons");
+        assert_restricted_images(root, &outside, &link);
+    }
+
+    fn assert_restricted_images(root: TestWorkspace, outside: &Path, link: &Path) {
         let root = root.with_cleanup(test_support::release_workspace);
         let parked = root.outer().join("parked-link");
-        fs::rename(&link, &parked).unwrap();
+        fs::rename(link, &parked).unwrap();
         fs::write(outside.join("outside.png"), [1]).unwrap();
         let manifest =
             open_project_session_traced(&root, None, &mut PerformanceTrace::new("images.test"))
                 .unwrap();
-        fs::rename(&parked, &link).unwrap();
+        fs::rename(&parked, link).unwrap();
         assert!(
             query_image_source_options(&manifest.session_id, &["graphics/icons".into()], None)
                 .is_err()
