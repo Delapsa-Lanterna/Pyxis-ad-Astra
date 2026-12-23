@@ -439,6 +439,7 @@ useContextMenuScope({
           ['复制所选行  Ctrl+C', 'copy'],
           ['粘贴  Ctrl+V', 'paste'],
           ['清空  Delete', 'clear'],
+          ['批量调整数值  Ctrl+Shift+M', 'adjust'],
           ['插入复制的行', 'insert-rows'],
           ['删除所选行  Ctrl+-', 'delete-rows'],
         ] as const
@@ -457,6 +458,7 @@ useContextMenuScope({
         ['清空  Delete', 'clear'],
         ['向下填充  Ctrl+D', 'down'],
         ['向右填充  Ctrl+R', 'right'],
+        ['批量调整数值  Ctrl+Shift+M', 'adjust'],
       ] as const
     ).map(([label, action]) => ({
       label,
@@ -559,6 +561,10 @@ useWindowShortcuts({
       if (editing && key === 'enter' && rawEditing) {
         const draft = editorHost.value?.capture();
         if (draft) void bulk.run({ kind: 'fill', text: draft.text, accept: draft.accept, current: draft.current });
+        return true;
+      }
+      if (selected && event.shiftKey && key === 'm') {
+        void bulk.run({ kind: 'adjust' });
         return true;
       }
       if (selected && key === 'a') {

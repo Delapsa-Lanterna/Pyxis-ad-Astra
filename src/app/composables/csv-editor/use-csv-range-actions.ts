@@ -1,14 +1,18 @@
-import { ref, onScopeDispose, watch } from 'vue';
+import { computed, h, reactive, ref, onScopeDispose, watch } from 'vue';
+import CsvNumberAdjustmentDialog from '@/app/components/csv-editor/CsvNumberAdjustmentDialog.vue';
+import { adjustCsvNumbers, type CsvNumberAdjustment } from '@/domain/csv-editor/csv-number-adjustment';
+import { isCsvBusinessRow } from '@/domain/csv-editor/csv-rule-context';
+import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import type { CsvGridModel } from '@/domain/csv-editor/csv-grid-model';
 import { parseCsvClipboard, renderCsvClipboard } from '@/domain/csv-editor/csv-clipboard';
 import { readClipboardText, writeClipboardText } from '@/shared/runtime/clipboard.runtime';
-import { cell } from '@/shared/lib/starsector';
+import { cell, csvIdentityColumn } from '@/shared/lib/starsector';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import { useCsvTableInputs } from './use-csv-table-inputs';
 import type { useCsvRangeSelection } from './use-csv-range-selection';
 
 type RangeCommand =
-  | { kind: 'copy' | 'paste' | 'clear' | 'down' | 'right' | 'delete-rows' }
+  | { kind: 'copy' | 'paste' | 'clear' | 'down' | 'right' | 'adjust' | 'delete-rows' }
   | { kind: 'fill'; text: string; accept: () => void; current: () => boolean }
   | { kind: 'move-rows' | 'copy-rows'; keys: string[]; before: string; after: boolean }
   | { kind: 'insert-rows'; before: string };
@@ -104,7 +108,49 @@ export function useCsvRangeActions(options: {
         await writeClipboardText(renderCsvClipboard(keys.map((key) => cols.map((col) => read(key, col)))));
         return;
       }
-      if (command.kind === 'fill') values = keys.map(() => cols.map(() => command.text));
+      if (action === 'adjust') {
+        const numeric = model.columns
+          .slice(b.left, b.right + 1)
+          .flatMap(({ schema }) => (schema?.control === 'number' && !schema.readonly ? [schema] : []));
+        if (!numeric.length) {
+          feedback.info('请选中要调整的数值列。');
+          return;
+        }
+        cols = numeric.map((column) => column.key);
+        keys = keys.filter((key) => isCsvBusinessRow(options.model().rowsByKey[key]!, context.target.table));
+        const capture = () =>
+          keys.map((key) => ({
+            id: cell(options.model().rowsByKey[key]!.data[csvIdentityColumn(context.target.table)]),
+            cells: cols.map((column) => read(key, column)),
+          }));
+        const rows = capture();
+        const input = reactive<CsvNumberAdjustment>({ factor: '1', offset: '0', multiple: '', minimum: '', maximum: '' });
+        const preview = computed(() => adjustCsvNumbers(rows, numeric, input));
+        const choice = await feedback.choose({
+          title: '批量调整数值',
+          content: () =>
+            h(CsvNumberAdjustmentDialog, {
+              input,
+              preview: preview.value,
+              'onUpdate:input': (value) => Object.assign(input, value),
+            }),
+          get choices() {
+            return preview.value.changed
+              ? [{ label: '应用 ' + preview.value.changed + ' 处调整', value: 'apply', type: 'primary' as const }]
+              : [];
+          },
+          cancelText: '取消',
+        });
+        if (choice !== 'apply' || !current()) return;
+        if (
+          !stableDeepEqual(rows, capture()) ||
+          keys.some((key) => !isCsvBusinessRow(options.model().rowsByKey[key]!, context.target.table))
+        ) {
+          feedback.info('选中的数据已变化，请重新调整。');
+          return;
+        }
+        values = preview.value.values!;
+      } else if (command.kind === 'fill') values = keys.map(() => cols.map(() => command.text));
       else if (action !== 'paste') {
         if (action === 'right' && keys.length === 1 && cols.length === 1 && b.left === 0) return;
         values = keys.map((key) =>

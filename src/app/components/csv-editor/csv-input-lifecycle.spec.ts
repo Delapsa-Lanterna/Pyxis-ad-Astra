@@ -2,7 +2,7 @@ import { csvEditorView } from '@/app/composables/csv-editor/tests/csv-editor-vie
 import { csvTableIndex } from '@/test/fixtures/csv-row';
 import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
-import { computed, h, nextTick } from 'vue';
+import { computed, h, nextTick, type VNode } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import CsvGrid from './CsvGrid.vue';
 import { createCsvGridColumns } from '@/domain/csv-editor/csv-grid-model';
@@ -12,16 +12,24 @@ import { createSettingsFixture } from '@/test/fixtures/settings';
 import { useCsvEditorStore } from '@/stores/csv-editor.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { useDraftSessionsStore } from '@/stores/draft-sessions.store';
-import { TABLE_KEYS } from '@/shared/types';
+import { TABLE_KEYS, type AppFeedback } from '@/shared/types';
 import { useProjectStore } from '@/stores/project.store';
 import { sessionUpdateFixture } from '@/test/fixtures/write-result';
 import { applySavedCsvRowKeyMapDraft } from '@/domain/csv-editor/csv-table-draft';
 import { editorUiStubs } from '@/test/unit/ui-stubs';
 import type { CsvColumnControl } from '@/domain/schema/schema.types';
 
-const bulkMocks = vi.hoisted(() => ({ read: vi.fn(), write: vi.fn(), error: vi.fn(), images: vi.fn() }));
+const bulkMocks = vi.hoisted(() => ({
+  read: vi.fn(),
+  write: vi.fn(),
+  error: vi.fn(),
+  images: vi.fn(),
+  choose: vi.fn<AppFeedback['choose']>(),
+}));
 vi.mock('@/shared/runtime/clipboard.runtime', () => ({ readClipboardText: bulkMocks.read, writeClipboardText: bulkMocks.write }));
-vi.mock('@/app/composables/use-app-feedback', () => ({ useAppFeedback: () => ({ choose: vi.fn(), error: bulkMocks.error }) }));
+vi.mock('@/app/composables/use-app-feedback', () => ({
+  useAppFeedback: () => ({ choose: bulkMocks.choose, info: vi.fn(), error: bulkMocks.error }),
+}));
 vi.mock('@/services/source-catalog.service', () => ({ queryImageSourceOptions: bulkMocks.images }));
 
 afterEach(() => {
@@ -565,6 +573,46 @@ describe('CSV input, target and row lifecycle', () => {
     expect(csvEditorView({ sessionId: 'sA', modRoot: 'M:/A', table: 'ships' }).rows[1]!.data.width).toBe('2');
     expect(wrapper.findAll('.csv-cell-in-range')).toHaveLength(1);
     wrapper.unmount();
+  });
+  it.each(['apply', 'cancel', 'changed'] as const)('reviews a numeric range before %s and keeps one reversible action', async (result) => {
+    const { wrapper, tables, target, writeRange } = mountTable('number', 0, 3);
+    const document = tables.getCsvModState(target.modRoot)!.documents.ships;
+    for (const key of document.rowOrder) document.rows[key]!.data.id = key;
+    document.rows['ships:row:1']!.isComment = true;
+    try {
+      await vi.waitFor(() => expect(wrapper.find('[data-column-key="width"]').exists()).toBe(true));
+      await wrapper.get('[data-column-key="width"]').trigger('click');
+      await wrapper.get('[data-row-key="ships:row:2"] [data-column-key="width"]').trigger('click', { shiftKey: true });
+      bulkMocks.choose.mockImplementationOnce(async (options) => {
+        const dialog = mount({ render: options.content as () => VNode }, { global: { stubs: editorUiStubs } });
+        try {
+          expect(options.choices).toHaveLength(0);
+          await dialog.get('input').setValue('2');
+          expect(dialog.text()).toContain('2 个数值');
+          expect(options.choices[0]?.label).toContain('2 处');
+          if (result === 'changed') document.rows['ships:row:2']!.data.width = '7';
+          return result === 'cancel' ? null : 'apply';
+        } finally {
+          dialog.unmount();
+        }
+      });
+      await wrapper.get('.csv-cell-selection-input').trigger('keydown', { key: 'M', ctrlKey: true, shiftKey: true });
+      await flushPromises();
+      expect(bulkMocks.error).not.toHaveBeenCalled();
+      expect(bulkMocks.choose).toHaveBeenCalledOnce();
+      expect(writeRange).toHaveBeenCalledTimes(Number(result === 'apply'));
+      expect(document.history.undoStack).toHaveLength(Number(result === 'apply'));
+      const values = () => document.rowOrder.map((key) => document.rows[key]!.data.width);
+      if (result === 'apply') {
+        expect(values()).toEqual(['2.0', '2', '6.0']);
+        await tables.getTableEditor(target).undo();
+        expect(values()).toEqual(['1', '2', '3']);
+        await tables.getTableEditor(target).redo();
+        expect(values()).toEqual(['2.0', '2', '6.0']);
+      } else expect(values()).toEqual(['1', '2', result === 'changed' ? '7' : '3']);
+    } finally {
+      wrapper.unmount();
+    }
   });
   it.each(['Delete', 'd', 'r'])('applies %s to one batch and restores the original values', async (key) => {
     const { wrapper, tables, writeRange } = mountTable('number', 1, 2);
