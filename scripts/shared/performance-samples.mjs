@@ -126,7 +126,7 @@ export function immersiveFiles(defaults, unrelatedVariants, catalog, entries = 1
         tier: '1',
         rarity: '1',
         cost_frigate: '1',
-        cost_destroyer: '1',
+        cost_dest: '1',
         cost_cruiser: '1',
         cost_capital: '1',
         sprite: 'graphics/sample.png',

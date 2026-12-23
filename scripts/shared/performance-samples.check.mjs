@@ -42,6 +42,13 @@ test('immersive samples contain all five targets and the requested unrelated var
       assert.ok(csv);
       assert.equal(csv.trim().split('\n').length - 1, count);
       if (kind === 'weapons') assert.equal([...sample.keys()].filter((path) => path.endsWith('.wpn')).length, count);
+      if (kind === 'hullmods') {
+        const [header, ...records] = csv.trim().split('\n');
+        assert.ok(header);
+        const costs = header.split(',').filter((key) => key.startsWith('cost_'));
+        assert.deepEqual(costs, ['cost_frigate', 'cost_dest', 'cost_cruiser', 'cost_capital']);
+        for (const record of records) assert.deepEqual(record.split(',').slice(4, 8), ['1', '1', '1', '1']);
+      }
     }
 });
 test('Core immersive samples retain distinct identities and complete internal references', () => {
