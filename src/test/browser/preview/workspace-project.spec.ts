@@ -51,6 +51,48 @@ async function createSessionRequest(modRoot: string, caller: 'main' | 'owner' | 
 }
 
 describe('complete browser workspace fixtures', () => {
+  it('releases pending saves on replacement and ignores replies and releases from stale generations', async () => {
+    const { workspace, project, label } = await createSessionRequest(workspaceRoots[0]!, 'owner');
+    const { sessionId, modRoot } = project.manifest;
+    const target = { sessionId, modRoot };
+    const channel = { onmessage: vi.fn<(message: T.WindowSaveMessage) => void>() };
+    const register = () => workspace.invoke(label, 'register_window_save_receiver', { channel });
+    const first = await register();
+    const list = () => workspace.invoke('main', 'request_window_save', { receiver: label, request: { target, action: { kind: 'list' } } });
+    const pending = expect(list()).rejects.toThrow('保存窗口已释放');
+    const generation = await register();
+    await pending;
+    expect(generation).not.toBe(first);
+    await workspace.invoke(label, 'unregister_window_save_receiver', { generation: first });
+    const save = workspace.invoke('main', 'request_window_save', {
+      receiver: label,
+      request: {
+        target,
+        action: {
+          kind: 'save',
+          participant: {
+            handle: { receiver: label, generation: first, id: 1, targetKey: 'file' },
+            label: 'file',
+            paths: [modRoot + '/file'],
+          },
+        },
+      },
+    });
+    await expect(save).rejects.toThrow('保存窗口已变化');
+    expect(channel.onmessage).toHaveBeenCalledTimes(1);
+    const result = list();
+    const [{ requestId, receiverGeneration }] = channel.onmessage.mock.lastCall!;
+    try {
+      expect(receiverGeneration).toBe(generation);
+      await workspace.invoke(label, 'reply_window_save', { requestId, generation: first, diagnostic: new Error('stale') });
+      await workspace.invoke('main', 'reply_window_save', { requestId, generation, diagnostic: new Error('owner') });
+      await workspace.invoke(label, 'reply_window_save', { requestId, generation, result: { kind: 'participants', participants: [] } });
+      await expect(result).resolves.toEqual({ kind: 'participants', participants: [] });
+    } finally {
+      await workspace.invoke(label, 'unregister_window_save_receiver', { generation });
+      await Promise.allSettled([result]);
+    }
+  });
   it('locates local CSV rows and JSON files by the identities owned by the sample session', async () => {
     const { workspace, project } = await createSessionRequest(workspaceRoots[0]!, 'main');
     const entries = (await workspace.invoke('main', 'query_entity_locations', {

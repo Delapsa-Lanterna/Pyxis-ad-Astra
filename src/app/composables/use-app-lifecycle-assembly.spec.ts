@@ -11,7 +11,7 @@ import { useCsvEditorStore } from '@/stores/csv-editor.store';
 import { createSettingsFixture } from '@/test/fixtures/settings';
 import { sessionUpdateFixture } from '@/test/fixtures/write-result';
 import { csvDraftRow } from '@/test/fixtures/csv-row';
-import type { AppSettings, CsvTableTarget, AppFeedback, WindowFeedback } from '@/shared/types';
+import type { AppSettings, CsvTableTarget, WindowFeedback } from '@/shared/types';
 
 const api = vi.hoisted(() => ({
   read: vi.fn<typeof AppSettingsServiceModule.readSettings>(),
@@ -172,7 +172,16 @@ it('provides application phase actions and the real participant factory to windo
     if (command === 'plugin:event|listen') return 7;
     return undefined;
   });
-  const feedback = { error: vi.fn() } as unknown as AppFeedback;
+  const feedback: WindowFeedback = {
+    error: vi.fn(),
+    success: vi.fn(),
+    info: vi.fn(),
+    warning: vi.fn(),
+    fileActions: vi.fn(),
+    choose: vi.fn(),
+    confirmDanger: vi.fn(),
+    confirmWarning: vi.fn(),
+  };
   const Content = {
     setup() {
       expect(useWindowCloseState()!.value).toBe(false);
@@ -183,7 +192,7 @@ it('provides application phase actions and the real participant factory to windo
   };
   wrapper = mount({
     setup() {
-      provideAppFeedback(feedback as WindowFeedback);
+      provideAppFeedback(feedback);
       useAppLifecycleAssembly(feedback);
       return () => h(Content);
     },

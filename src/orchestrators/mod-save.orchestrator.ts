@@ -1,8 +1,8 @@
-import { dialogBody, dialogFiles, dialogGroup } from '@/shared/ui/dialog-content';
-import type { AppFeedback } from '@/shared/types';
+import { ref } from 'vue';
+import { dialogBody, dialogFiles, dialogGroup, dialogSelect } from '@/shared/ui/dialog-content';
+import type { WindowFeedback, FileReference, ChooseOptions } from '@/shared/types';
 import type {
   ModSaveTarget,
-  WindowSavePreparation,
   WindowSaveItem,
   WindowSaveMessage,
   WindowSaveParticipant,
@@ -21,11 +21,30 @@ import {
   requestWindowSave,
   replyWindowSave,
 } from '@/services/window.service';
-import { AppError, errorDiagnosticOf, formatError } from '@/shared/lib/errors';
-import { normalizeFsPath } from '@/shared/lib/paths';
+import { AppError, appendFileReferenceLocation, errorDiagnosticOf, extractFileReferenceFromError, formatError } from '@/shared/lib/errors';
+import { normalizeFsPath, pathBelongsToRoot } from '@/shared/lib/paths';
 import { stableStringify } from '@/shared/lib/stable-compare';
 
-export function createModSaveCoordinator(feedback: AppFeedback, closing: () => boolean) {
+type BatchAction = Extract<WindowSaveRequest['action'], { kind: 'batch' | 'prepare' | 'retry' }>;
+
+function failedFiles(target: ModSaveTarget, items: WindowSaveItem[]) {
+  const root = normalizeFsPath(target.modRoot);
+  const files = new Map<string, FileReference>();
+  for (const item of items) {
+    if (item.status !== 'failed') continue;
+    const error = extractFileReferenceFromError(item.diagnostic);
+    const paths = error ? [error.path] : item.retry ? item.paths : [];
+    for (const path of paths) {
+      if (!pathBelongsToRoot(path, target.modRoot) || normalizeFsPath(path) === root) continue;
+      const source = error ?? { path, message: formatError(item.diagnostic) };
+      const label = appendFileReferenceLocation(path, source);
+      files.set(label, { ...source, target: { ...target, mode: 'session', path } });
+    }
+  }
+  return files;
+}
+
+export function createModSaveCoordinator(feedback: WindowFeedback, closing: () => boolean) {
   const saveCommands = useSaveCommandStore(),
     project = useProjectStore(),
     workspace = useWorkspaceStore();
@@ -34,22 +53,25 @@ export function createModSaveCoordinator(feedback: AppFeedback, closing: () => b
   let batchTail: Promise<unknown> = Promise.resolve(),
     disposed = false;
   const captures = new Map<string, () => boolean>();
-  const participants = (target: ModSaveTarget, paths: string[] | null = null) =>
-    saveCommands
-      .participantsForSession(target.sessionId, target.modRoot)
-      .filter(
-        ({ participant }) =>
-          !paths ||
-          participant.editing!.targets.value.some((target) => paths.some((path) => normalizeFsPath(path) === normalizeFsPath(target.path))),
-      );
+  function participants(target: ModSaveTarget, paths: string[] | null = null) {
+    const members = saveCommands.participantsForSession(target.sessionId, target.modRoot);
+    if (!paths) return members;
+    const scope = new Set(paths.map(normalizeFsPath));
+    return members.filter(({ participant }) =>
+      participant.editing!.targets.value.some((target) => scope.has(normalizeFsPath(target.path))),
+    );
+  }
   const failed = (entry: Pick<WindowSaveItem, 'label' | 'paths'>, error: unknown): WindowSaveItem => ({
-    ...entry,
+    label: entry.label,
+    paths: entry.paths,
     status: 'failed',
     diagnostic: errorDiagnosticOf(error),
   });
   async function handleLocalSaveRequest(request: WindowSaveRequest): Promise<WindowSaveReply> {
     const { target, action } = request;
-    if (action.kind === 'list' || action.kind === 'capture' || action.kind === 'finish') {
+    if (action.kind === 'batch' || action.kind === 'prepare' || action.kind === 'retry') return enqueueBatch(target, action);
+    const generation = await ready;
+    if (action.kind !== 'save') {
       if (action.kind === 'finish') captures.clear();
       if (action.kind === 'capture') {
         captures.clear();
@@ -79,8 +101,7 @@ export function createModSaveCoordinator(feedback: AppFeedback, closing: () => b
               captures.set(captureKey, () => content() && input() && !editing.draftSession.inputs.dirty.value);
             }
             return {
-              id,
-              targetKey: participant.targetKey.value,
+              handle: { id, receiver: label, generation, targetKey: participant.targetKey.value },
               label: participant.editing!.label,
               paths: participant.editing!.targets.value.map((own) => own.path),
               captureKey,
@@ -88,16 +109,27 @@ export function createModSaveCoordinator(feedback: AppFeedback, closing: () => b
           }),
       };
     }
-    if (action.kind !== 'save') return enqueueBatch(target, action.kind === 'prepare' ? action.preparation : undefined);
-    const entry = action.participant;
+    const entry = action.participant,
+      handle = entry.handle;
     const item: WindowSaveItem = { label: entry.label, paths: entry.paths, status: 'cancelled', diagnostic: null };
-    const registered = () => saveCommands.participantForSession(target.sessionId, target.modRoot, entry.id);
+    const registered = () => saveCommands.participantForSession(target.sessionId, target.modRoot, handle.id);
     const participant = registered();
     const accepts = () =>
-      !disposed && !closing() && participant && participant.targetKey.value === entry.targetKey && registered() === participant;
+      !disposed &&
+      !closing() &&
+      handle.receiver === label &&
+      handle.generation === generation &&
+      participant &&
+      participant.targetKey.value === handle.targetKey &&
+      registered() === participant;
+    const samePaths = () => {
+      const targets = participant!.editing!.targets.value;
+      return targets.length === entry.paths.length && targets.every((target, index) => target.path === entry.paths[index]);
+    };
     try {
       if (!accepts() || !(await saveCommands.waitForParticipant(participant!)) || !accepts())
         throw new AppError('保存目标已变化或保存尚未完成', { action: 'save-mod' });
+      if (!samePaths()) throw new AppError('保存文件范围已变化，请重新保存', { action: 'save-mod' });
       if (entry.captureKey) {
         const current = captures.get(entry.captureKey);
         captures.delete(entry.captureKey);
@@ -105,17 +137,39 @@ export function createModSaveCoordinator(feedback: AppFeedback, closing: () => b
       }
       const committed = await participant!.editing!.draftSession.inputs.commit();
       if (committed !== false && accepts()) {
+        if (!samePaths()) throw new AppError('保存文件范围已变化，请重新保存', { action: 'save-mod' });
         item.status = participant!.editing!.dirty.value ? (await saveCommands.requestSave(participant!)).status : 'noop';
       }
     } catch (error) {
-      return { kind: 'results', items: [failed(entry, error)] };
+      const failure = failed(entry, error);
+      if (!entry.captureKey && accepts() && samePaths()) failure.retry = handle;
+      return { kind: 'results', items: [failure] };
     }
     return { kind: 'results', items: [item] };
   }
-  async function saveParticipants(target: ModSaveTarget, preparation?: WindowSavePreparation): Promise<WindowSaveReply> {
+  async function saveCaptured(target: ModSaveTarget, captured: WindowSaveParticipant[], items: WindowSaveItem[]) {
+    for (const participant of captured) {
+      try {
+        if (disposed || closing() || project.getManifest(target.modRoot)?.sessionId !== target.sessionId)
+          throw new AppError('保存项目已关闭或重新打开', { action: 'save-mod' });
+        const receiver = participant.handle.receiver;
+        const request: WindowSaveRequest = { target, action: { kind: 'save', participant } };
+        const reply = receiver === label ? await handleLocalSaveRequest(request) : await requestWindowSave(receiver, request);
+        if (reply.kind === 'results') for (const item of reply.items) items.push(item);
+      } catch (error) {
+        items.push(failed(participant, error));
+      }
+    }
+  }
+  async function saveParticipants(target: ModSaveTarget, action: BatchAction): Promise<WindowSaveReply> {
+    const items: WindowSaveItem[] = [];
+    if (action.kind === 'retry') {
+      await saveCaptured(target, action.participants, items);
+      return { kind: 'results', items };
+    }
+    const preparation = action.kind === 'prepare' ? action.preparation : undefined;
     const confirm = preparation !== undefined;
-    const items: WindowSaveItem[] = [],
-      captured: { receiver: string; participant: WindowSaveParticipant }[] = [];
+    const captured: WindowSaveParticipant[] = [];
     const receivers = await queryEditTargetOwners([{ ...target, path: target.modRoot }]);
     async function finishPreparation(check: boolean) {
       if (!confirm) return;
@@ -145,7 +199,7 @@ export function createModSaveCoordinator(feedback: AppFeedback, closing: () => b
           action: preparation ? { kind: 'capture', paths: preparation.paths } : { kind: 'list' },
         };
         const reply = receiver === label ? await handleLocalSaveRequest(request) : await requestWindowSave(receiver, request);
-        if (reply.kind === 'participants') for (const participant of reply.participants) captured.push({ receiver, participant });
+        if (reply.kind === 'participants') for (const participant of reply.participants) captured.push(participant);
       } catch (error) {
         items.push(failed({ label: receiver, paths: [target.modRoot] }, error));
       }
@@ -157,34 +211,24 @@ export function createModSaveCoordinator(feedback: AppFeedback, closing: () => b
     if (confirm && captured.length) {
       const choice = await feedback.choose({
         title: preparation?.purpose === 'sync' ? '保存构建配置后同步？' : '保存并构建？',
-        content: [...new Set(captured.flatMap((item) => item.participant.paths))].join('\n'),
+        content: [...new Set(captured.flatMap((item) => item.paths))].join('\n'),
         choices: [{ label: preparation?.purpose === 'sync' ? '保存并同步' : '保存并构建', value: 'save', type: 'primary' }],
         cancelText: '继续编辑',
       });
       if (!choice) {
         await finishPreparation(false);
-        return { kind: 'results', items: captured.map(({ participant }) => ({ ...participant, status: 'cancelled', diagnostic: null })) };
+        return { kind: 'results', items: captured.map(({ label, paths }) => ({ label, paths, status: 'cancelled', diagnostic: null })) };
       }
     }
-    for (const { receiver, participant } of captured) {
-      try {
-        if (project.getManifest(target.modRoot)?.sessionId !== target.sessionId)
-          throw new AppError('保存项目已关闭或重新打开', { action: 'save-mod' });
-        const request: WindowSaveRequest = { target, action: { kind: 'save', participant } };
-        const reply = receiver === label ? await handleLocalSaveRequest(request) : await requestWindowSave(receiver, request);
-        if (reply.kind === 'results') for (const item of reply.items) items.push(item);
-      } catch (error) {
-        items.push(failed(participant, error));
-      }
-    }
+    await saveCaptured(target, captured, items);
     await finishPreparation(items.every((item) => item.status === 'saved' || item.status === 'noop'));
     return { kind: 'results', items };
   }
-  function enqueueBatch(target: ModSaveTarget, preparation?: WindowSavePreparation): Promise<WindowSaveReply> {
-    const key = JSON.stringify([target, preparation]);
+  function enqueueBatch(target: ModSaveTarget, action: BatchAction): Promise<WindowSaveReply> {
+    const key = JSON.stringify([target, action]);
     const pending = pendingBatches.get(key);
     if (pending) return pending;
-    const result = batchTail.then(() => saveParticipants(target, preparation)).finally(() => pendingBatches.delete(key));
+    const result = batchTail.then(() => saveParticipants(target, action)).finally(() => pendingBatches.delete(key));
     pendingBatches.set(key, result);
     batchTail = result.catch(() => undefined);
     return result;
@@ -210,33 +254,64 @@ export function createModSaveCoordinator(feedback: AppFeedback, closing: () => b
     try {
       await ready;
       const reply = await requestWindowSave('main', { target, action: { kind: 'batch' } });
-      if (disposed || reply.kind !== 'results') return;
-      const saved = reply.items.filter((item) => item.status === 'saved').length;
-      const cancelled = reply.items.filter((item) => item.status === 'cancelled').length;
-      const failures = reply.items.filter((item) => item.status === 'failed').length;
-      const context = { paths: [target.modRoot, ...reply.items.flatMap((item) => item.paths)] };
-      if (cancelled + failures)
-        await feedback.choose({
+      if (reply.kind !== 'results') return;
+      const items = [...reply.items];
+      while (!disposed && !closing()) {
+        const saved = items.filter((item) => item.status === 'saved').length;
+        const cancelled = items.filter((item) => item.status === 'cancelled').length;
+        const failures = items.filter((item) => item.status === 'failed').length;
+        if (!cancelled && !failures) {
+          const context = { paths: [target.modRoot, ...items.flatMap((item) => item.paths)] };
+          if (saved) feedback.success('已保存 ' + saved + ' 项。', context);
+          else feedback.info('当前 Mod 没有需要保存的修改。', context);
+          return;
+        }
+        const retry = items.flatMap(({ retry: handle, label, paths }, index) =>
+          handle ? [{ index, participant: { handle, label, paths } }] : [],
+        );
+        const files = failedFiles(target, items);
+        const fileOptions = [...files.keys()].map((label) => ({ label, value: label }));
+        const selected = ref(fileOptions[0]?.value ?? '');
+        const choices: ChooseOptions['choices'] = [];
+        if (files.size) choices.push({ label: '打开文件', value: 'open' });
+        if (retry.length) choices.push({ label: '重试失败项 (' + retry.length + ')', value: 'retry', type: 'primary' });
+        const choice = await feedback.choose({
           title: 'Mod 保存结果',
           type: 'warning',
           content: () =>
             dialogBody(
               '已保存 ' + saved + ' 项，取消 ' + cancelled + ' 项，失败 ' + failures + ' 项。',
-              ...reply.items
+              ...items
                 .filter((item) => item.status === 'failed' || item.status === 'cancelled')
-                .map((item) =>
-                  dialogGroup(
+                .map((item) => {
+                  const reference = extractFileReferenceFromError(item.diagnostic);
+                  const paths =
+                    reference && !item.paths.some((path) => normalizeFsPath(path) === normalizeFsPath(reference.path))
+                      ? [...item.paths, reference.path]
+                      : item.paths;
+                  return dialogGroup(
                     (item.status === 'failed' ? '失败：' : '已取消：') + item.label,
-                    dialogFiles(item.paths),
-                    item.diagnostic ? formatError(item.diagnostic) : '保存已取消。',
-                  ),
-                ),
+                    dialogFiles(paths),
+                    item.diagnostic ? appendFileReferenceLocation(formatError(item.diagnostic), reference) : '保存已取消。',
+                  );
+                }),
+              files.size > 1 ? dialogSelect('定位文件', selected, fileOptions) : null,
             ),
-          choices: [],
+          choices,
           cancelText: '关闭',
         });
-      else if (saved) feedback.success('已保存 ' + saved + ' 项。', context);
-      else feedback.info('当前 Mod 没有需要保存的修改。', context);
+        if (!choice || disposed || closing()) return;
+        if (choice === 'open') {
+          await feedback.fileActions(files.get(selected.value)!, 'error', '')[0]!.run();
+          return;
+        }
+        const result = await requestWindowSave('main', {
+          target,
+          action: { kind: 'retry', participants: retry.map(({ participant }) => participant) },
+        });
+        // The main queue returns one outcome per captured handle, in request order.
+        if (result.kind === 'results') retry.forEach(({ index }, offset) => (items[index] = result.items[offset]!));
+      }
     } catch (error) {
       if (!disposed) feedback.error(error, '保存当前 Mod 失败', { paths: [target.modRoot] });
     }

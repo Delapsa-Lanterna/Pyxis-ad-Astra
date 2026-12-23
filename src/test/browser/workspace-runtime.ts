@@ -66,9 +66,13 @@ export function createBrowserWorkspace(
   >();
   const listeners = new Map<number, { label: string; event: string; handler: Handler; target?: string }>();
   const channels = new Map<string, DeliveryChannel>();
-  const saveReceivers = new Map<string, { onmessage: (message: T.WindowSaveMessage) => void }>();
+  type SaveChannel = { onmessage: (message: T.WindowSaveMessage) => void };
+  const saveReceivers = new Map<string, { channel: SaveChannel; generation: number }>();
   const editTargets = new Map<string, T.EditWriteTarget[]>();
-  const saveReplies = new Map<number, { resolve: (reply: T.WindowSaveReply) => void; reject: (error: unknown) => void }>();
+  const saveReplies = new Map<
+    number,
+    { owner: string; receiver: string; generation: number; resolve: (reply: T.WindowSaveReply) => void; reject: (error: unknown) => void }
+  >();
   let nextId = 0,
     generation = 0,
     revision = 0,
@@ -236,6 +240,14 @@ export function createBrowserWorkspace(
     }
     if (references.some((source) => source.sessionId === sessionId)) publishReferences(change);
   }
+  function releaseSaveReceiver(label: string) {
+    saveReceivers.delete(label);
+    for (const [id, pending] of saveReplies) {
+      if (pending.receiver !== label && pending.owner !== label) continue;
+      saveReplies.delete(id);
+      pending.reject(new Error('保存窗口已释放'));
+    }
+  }
   async function close(label: string, scope: T.CloseScope) {
     const targets = [...windows]
       .filter(
@@ -273,7 +285,7 @@ export function createBrowserWorkspace(
         windows.delete(key);
         locations.release(key);
         channels.delete(key);
-        saveReceivers.delete(key);
+        releaseSaveReceiver(key);
         editTargets.delete(key);
         for (const [id, listener] of listeners) if (listener.label === key) listeners.delete(id);
       });
@@ -412,22 +424,34 @@ export function createBrowserWorkspace(
         channels.set(label, args.channel as DeliveryChannel);
         channels.get(label)!.onmessage({ kind: 'references', snapshot: { revision, sources: references }, event: null });
         return;
-      case 'register_window_save_receiver':
-        saveReceivers.set(label, args.channel as { onmessage: (message: T.WindowSaveMessage) => void });
-        return ++nextId;
+      case 'register_window_save_receiver': {
+        releaseSaveReceiver(label);
+        const generation = ++nextId;
+        saveReceivers.set(label, { channel: args.channel as SaveChannel, generation });
+        return generation;
+      }
       case 'unregister_window_save_receiver':
-        saveReceivers.delete(label);
+        if (saveReceivers.get(label)?.generation === args.generation) releaseSaveReceiver(label);
         return;
-      case 'request_window_save':
+      case 'request_window_save': {
+        const recipient = String(args.receiver);
+        const registration = saveReceivers.get(recipient);
+        const request = args.request as T.WindowSaveRequest;
+        if (!registration) throw new Error('保存窗口尚未就绪');
+        const { generation, channel } = registration;
+        if (request.action.kind === 'save') {
+          const { handle } = request.action.participant;
+          if (handle.receiver !== recipient || handle.generation !== generation) throw new Error('保存窗口已变化，请重新保存');
+        }
         return new Promise<T.WindowSaveReply>((resolve, reject) => {
           const requestId = ++nextId;
-          saveReplies.set(requestId, { resolve, reject });
-          saveReceivers
-            .get(String(args.receiver))!
-            .onmessage({ requestId, receiverGeneration: 1, request: args.request as T.WindowSaveRequest });
+          saveReplies.set(requestId, { owner: label, receiver: recipient, generation, resolve, reject });
+          channel.onmessage({ requestId, receiverGeneration: generation, request });
         });
+      }
       case 'reply_window_save': {
-        const pending = saveReplies.get(Number(args.requestId))!;
+        const pending = saveReplies.get(Number(args.requestId));
+        if (!pending || pending.receiver !== label || pending.generation !== args.generation) return;
         saveReplies.delete(Number(args.requestId));
         if (args.diagnostic) pending.reject(args.diagnostic);
         else pending.resolve(args.result as T.WindowSaveReply);
@@ -1035,6 +1059,8 @@ export function createBrowserWorkspace(
       return emit('browser-appearance-request', patch, 'main');
     },
     reopen() {
+      for (const label of saveReceivers.keys()) releaseSaveReceiver(label);
+      editTargets.clear();
       windows.clear();
       locations.clients.clear();
       channels.clear();

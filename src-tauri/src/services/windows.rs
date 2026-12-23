@@ -347,7 +347,9 @@ impl WindowRegistry {
     ) -> AppResult<WindowSaveMessage> {
         let batch = matches!(
             request.action,
-            WindowSaveAction::Batch | WindowSaveAction::Prepare { .. }
+            WindowSaveAction::Batch
+                | WindowSaveAction::Prepare { .. }
+                | WindowSaveAction::Retry { .. }
         );
         if (batch && receiver != "main") || (!batch && owner != "main") {
             return Err(AppError::message(
@@ -375,6 +377,15 @@ impl WindowRegistry {
             .get(receiver)
             .ok_or_else(|| AppError::message("window.released", "保存窗口尚未就绪"))?
             .0;
+        if let WindowSaveAction::Save { participant } = &request.action
+            && (participant.handle.receiver != receiver
+                || participant.handle.generation != generation)
+        {
+            return Err(AppError::message(
+                "window.released",
+                "保存窗口已变化，请重新保存",
+            ));
+        }
         self.request_sequence += 1;
         let message = WindowSaveMessage {
             request_id: self.request_sequence,
@@ -1552,6 +1563,33 @@ mod tests {
             id: id.into(),
         }
     }
+    #[test]
+    fn save_retry_returns_to_main_and_uses_the_captured_receiver() {
+        let mut state = WindowRegistry::default();
+        let child = register(&mut state, identity("weapon", "M:/mod", "session"));
+        state.register_save_receiver("main", Channel::new(|_| Ok(())));
+        let generation = state.register_save_receiver(&child, Channel::new(|_| Ok(())));
+        let member = serde_json::json!({
+          "handle":{"receiver":child, "generation":generation, "id":7, "targetKey":"weapon"},
+          "label":"Spec", "paths":["M:/mod/spec.wpn"]
+        });
+        let target = serde_json::json!({"sessionId":"session","modRoot":"M:/mod"});
+        let retry: WindowSaveRequest = serde_json::from_value(serde_json::json!({
+            "target":target, "action":{"kind":"retry","participants":[member]}
+        }))
+        .unwrap();
+        assert!(state.receive_save(&child, "main", retry.clone()).is_ok());
+        assert!(state.receive_save("main", &child, retry).is_err());
+        let save: WindowSaveRequest = serde_json::from_value(serde_json::json!({
+            "target":target, "action":{"kind":"save","participant":member}
+        }))
+        .unwrap();
+        assert!(state.receive_save("main", &child, save.clone()).is_ok());
+        assert!(state.receive_save("main", "main", save.clone()).is_err());
+        state.register_save_receiver(&child, Channel::new(|_| Ok(())));
+        assert!(state.receive_save("main", &child, save).is_err());
+    }
+
     #[test]
     fn save_delivery_binds_owner_generation_and_release() {
         for released in ["main", "child"] {

@@ -85,6 +85,11 @@ describe('all loaded CSV save participants', () => {
     await flushPromises();
     const captured = JSON.parse(JSON.stringify(useSaveCommandStore().editTargets));
     expect(captured).toHaveLength(TABLE_KEYS.length);
+    expect(
+      useSaveCommandStore()
+        .participantsForSession('s', 'M:/mod')
+        .map(({ participant }) => participant.editing!.label),
+    ).toContain(String(manifest.modInfo?.name ?? manifest.modRoot) + ' / 舰船');
     project.removeProjectManifest('M:/mod');
     await flushPromises();
     expect(mocks.registration.mock.calls.map(([targets]) => JSON.parse(JSON.stringify(targets)))).toEqual([[], captured, []]);

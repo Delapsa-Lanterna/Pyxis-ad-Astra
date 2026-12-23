@@ -15,7 +15,7 @@ import { flushApplicationLogs } from '@/services/app-log.service';
 import { managedWindowContext } from '@/windows/window-context.window';
 import { logIdentity } from '@/shared/lib/log-fields';
 import { debugLog } from '@/shared/runtime/app-log-queue';
-import type { AppFeedback } from '@/shared/types';
+import type { AppFeedback, WindowFeedback } from '@/shared/types';
 import { createModSaveCoordinator } from '@/orchestrators/mod-save.orchestrator';
 import { useWindowShortcuts } from './use-window-shortcuts';
 
@@ -23,7 +23,7 @@ async function flushPerformance() {
   await flushPerformanceMonitor()?.catch(retainPerformanceMonitorError);
 }
 
-export function useAppLifecycleAssembly(feedback: AppFeedback) {
+export function useAppLifecycleAssembly(feedback: WindowFeedback) {
   let disposed = false;
   let stopSync: (() => void) | null = null;
   void startProjectSync(feedback)

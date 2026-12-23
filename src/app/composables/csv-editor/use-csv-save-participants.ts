@@ -4,6 +4,7 @@ import { useCsvEditorStore } from '@/stores/csv-editor.store';
 import { useSaveCommandStore, type SaveParticipant } from '@/stores/save-command.store';
 import { saveCsvChanges } from '@/orchestrators/csv-save.orchestrator';
 import { hasCsvTableDraftChanges } from '@/domain/csv-editor/csv-table-draft';
+import { MODULE_LABELS } from '@/shared/lib/starsector';
 import { TABLE_KEYS, type AppFeedback, type AssociatedSpecWrite } from '@/shared/types';
 import type { AssociatedSpecCandidate } from '@/domain/csv-editor/associated-spec-candidates';
 
@@ -41,7 +42,7 @@ export function useCsvSaveParticipants(
             waitForSave: async () => true,
             editing: {
               targets: computed(() => [writeTarget]),
-              label: String(manifest.modInfo?.name ?? modRoot) + ' / ' + table,
+              label: String(manifest.modInfo?.name ?? modRoot) + ' / ' + MODULE_LABELS[table],
               dirty: computed(() => hasCsvTableDraftChanges(state.documents[table]) || inputs.dirty.value),
               draftSession: {
                 draftValue: computed(() => ({ rows: state.documents[table].rows, order: state.documents[table].rowOrder })),

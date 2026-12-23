@@ -19,9 +19,16 @@ pub struct ModSaveTarget {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct WindowSaveParticipant {
+pub struct WindowSaveHandle {
+    pub receiver: String,
+    pub generation: u64,
     pub id: u64,
     pub target_key: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowSaveParticipant {
+    pub handle: WindowSaveHandle,
     pub label: String,
     pub paths: Vec<String>,
     pub capture_key: Option<String>,
@@ -32,6 +39,7 @@ pub struct WindowSaveItem {
     pub label: String,
     pub paths: Vec<String>,
     pub status: WindowSaveStatus,
+    pub retry: Option<WindowSaveHandle>,
     pub diagnostic: Option<ErrorDiagnostic>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -46,11 +54,22 @@ pub enum WindowSaveStatus {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum WindowSaveAction {
     Batch,
+    Retry {
+        participants: Vec<WindowSaveParticipant>,
+    },
     List,
-    Prepare { preparation: WindowSavePreparation },
-    Capture { paths: Option<Vec<String>> },
-    Finish { paths: Option<Vec<String>> },
-    Save { participant: WindowSaveParticipant },
+    Prepare {
+        preparation: WindowSavePreparation,
+    },
+    Capture {
+        paths: Option<Vec<String>>,
+    },
+    Finish {
+        paths: Option<Vec<String>>,
+    },
+    Save {
+        participant: WindowSaveParticipant,
+    },
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

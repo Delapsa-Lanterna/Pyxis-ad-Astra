@@ -1,9 +1,10 @@
-import { dialogText } from '@/test/unit/dialog-text';
+import { dialogText, selectDialogOption } from '@/test/unit/dialog-text';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { ref } from 'vue';
 import { flushPromises } from '@vue/test-utils';
-import type { AppFeedback, ManagedWindowContext, WindowSaveMessage, WindowSaveReply, WindowSaveRequest } from '@/shared/types';
+import type { WindowFeedback, ManagedWindowContext, WindowSaveMessage, WindowSaveReply, WindowSaveRequest } from '@/shared/types';
+import { AppError } from '@/shared/lib/errors';
 import { createFieldInputs } from '@/shared/runtime/field-inputs';
 import { useSaveCommandStore } from '@/stores/save-command.store';
 import { savedWriteFixture } from '@/test/fixtures/write-result';
@@ -59,8 +60,9 @@ vi.mock('@/services/window.service', () => ({
     else pending.resolve(result);
   }),
 }));
-function feedback(): AppFeedback {
+function feedback(): WindowFeedback {
   return {
+    fileActions: vi.fn(),
     success: vi.fn(),
     info: vi.fn(),
     warning: vi.fn(),
@@ -242,8 +244,128 @@ describe('Mod save coordination', () => {
     await coordinator.saveCurrentMod();
     expect(saved.save).toHaveBeenCalledOnce();
     expect(dialogText(vi.mocked(output.choose).mock.lastCall![0])).toContain('已保存 1 项，取消 1 项，失败 1 项');
-    expect(output.choose).toHaveBeenCalledWith(expect.objectContaining({ type: 'warning', cancelText: '关闭', choices: [] }));
+    expect(output.choose).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'warning',
+        cancelText: '关闭',
+        choices: [{ label: '打开文件', value: 'open' }, expect.objectContaining({ value: 'retry', label: '重试失败项 (1)' })],
+      }),
+    );
     expect(dialogText(vi.mocked(output.choose).mock.calls[0]![0])).toContain('M:/a/b');
+  });
+  it('opens the chosen diagnostic in the captured session with its source position', async () => {
+    const output = feedback(),
+      open = vi.fn(),
+      coordinator = coordinatorFixture(output, () => false);
+    editor('a').save.mockRejectedValueOnce(new Error('locked'));
+    editor('b').save.mockRejectedValueOnce(new AppError('invalid value', { location: { path: 'M:/a/data.csv', line: 21, column: 4 } }));
+    vi.mocked(output.fileActions).mockReturnValue([{ label: '打开文件', type: 'error', run: open }]);
+    let content = '';
+    vi.mocked(output.choose).mockImplementationOnce(async (options) => {
+      wire.active = 'b';
+      content = await selectDialogOption(options, '定位文件', 'M:/a/data.csv (第 21 行，第 4 列)');
+      return 'open';
+    });
+    await coordinator.saveCurrentMod();
+    expect(content).toContain('第 21 行，第 4 列');
+    expect(content).toContain('M:/a/data.csv');
+    expect(output.fileActions).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ target: { sessionId: 'a', modRoot: 'M:/a', mode: 'session', path: 'M:/a/data.csv' }, line: 21, column: 4 }),
+      'error',
+      '',
+    );
+    expect(open).toHaveBeenCalledOnce();
+    expect(output.error).not.toHaveBeenCalled();
+    expect(requestWindowSave).toHaveBeenCalledOnce();
+  });
+  it('offers only the captured retry for a diagnostic outside the project', async () => {
+    const output = feedback(),
+      coordinator = coordinatorFixture(output, () => false);
+    editor('a').save.mockRejectedValueOnce(new AppError('invalid', { location: { path: 'M:/b/file', line: 4, column: null } }));
+    await coordinator.saveCurrentMod();
+    expect(vi.mocked(output.choose).mock.lastCall![0].choices.map((choice) => choice.value)).toEqual(['retry']);
+  });
+  it('retries only failed entries, retains cancellations and merges repeated outcomes by their original positions', async () => {
+    const saved = editor('a'),
+      failed = editor('b'),
+      cancelled = editor('c'),
+      another = editor('d'),
+      later = editor('z');
+    later.dirty.value = false;
+    cancelled.save.mockResolvedValue({ status: 'cancelled' });
+    failed.save.mockRejectedValueOnce(new Error('disk')).mockRejectedValueOnce(new Error('disk again'));
+    another.save.mockRejectedValueOnce(new Error('locked'));
+    const output = feedback(),
+      coordinator = coordinatorFixture(output, () => false);
+    const summaries: string[] = [];
+    vi.mocked(output.choose).mockImplementation(async (options) => {
+      summaries.push(dialogText(options));
+      later.dirty.value = true;
+      wire.active = 'b';
+      return summaries.length < 3 ? 'retry' : null;
+    });
+    await coordinator.saveCurrentMod();
+    expect(summaries).toEqual([
+      expect.stringContaining('已保存 1 项，取消 1 项，失败 2 项'),
+      expect.stringContaining('已保存 2 项，取消 1 项，失败 1 项'),
+      expect.stringContaining('已保存 3 项，取消 1 项，失败 0 项'),
+    ]);
+    expect(summaries[1]).toContain('disk again');
+    expect(summaries[2]).toContain('M:/a/c');
+    expect(vi.mocked(output.choose).mock.calls[2]![0].choices).toEqual([]);
+    expect([saved, failed, cancelled, another, later].map((own) => own.save.mock.calls.length)).toEqual([1, 3, 1, 2, 0]);
+    expect(queryEditTargetOwners).toHaveBeenCalledOnce();
+    expect(wire.replies.size).toBe(0);
+  });
+  it.each(['registration', 'target', 'paths', 'closed'] as const)('retires a failed handle after a change of %s', async (change) => {
+    const own = editor('a'),
+      output = feedback();
+    let closing = false;
+    const coordinator = coordinatorFixture(output, () => closing);
+    own.save.mockRejectedValueOnce(new Error('save'));
+    vi.mocked(output.choose).mockImplementationOnce(async () => {
+      if (change === 'registration') {
+        own.release();
+        editor('a');
+      }
+      if (change === 'target') own.targetKey.value = 'new target';
+      if (change === 'paths') own.participant.editing.targets.value[0]!.path = 'M:/a/other';
+      if (change === 'closed') closing = true;
+      return 'retry';
+    });
+    await coordinator.saveCurrentMod();
+    expect(own.save).toHaveBeenCalledOnce();
+    expect(wire.order).toEqual([]);
+    expect(wire.replies.size).toBe(0);
+    expect(output.choose).toHaveBeenCalledTimes(change === 'closed' ? 1 : 2);
+    if (change !== 'closed') expect(vi.mocked(output.choose).mock.lastCall![0].choices).toEqual([]);
+  });
+  it.each([false, true])('uses the captured receiver across a child initiated retry with replacement=%s', async (replace) => {
+    const main = editor('main');
+    coordinatorFixture(feedback(), () => false);
+    setActivePinia(createPinia());
+    wire.label = 'child';
+    wire.context.value = { identity: { type: 'text-editor', sessionId: 'a', modRoot: 'M:/a', path: 'M:/a/child' } } as ManagedWindowContext;
+    wire.owners = ['child', 'main'];
+    const original = editor('child'),
+      output = feedback(),
+      coordinator = coordinatorFixture(output, () => false);
+    original.save.mockRejectedValueOnce(new Error('locked'));
+    vi.mocked(output.choose).mockImplementationOnce(async () => {
+      if (replace) {
+        setActivePinia(createPinia());
+        editor('child');
+        coordinatorFixture(feedback(), () => false);
+      }
+      return 'retry';
+    });
+    await coordinator.saveCurrentMod();
+    expect(main.save).toHaveBeenCalledOnce();
+    expect(original.save).toHaveBeenCalledTimes(replace ? 1 : 2);
+    expect(wire.order).toEqual(replace ? ['main'] : ['main', 'child']);
+    if (replace) expect(vi.mocked(output.choose).mock.lastCall![0].choices).toEqual([]);
+    else expect(output.success).toHaveBeenCalledWith('已保存 2 项。', expect.anything());
+    expect(wire.replies.size).toBe(0);
   });
   it('saves the triggering child Mod before its main-window documents', async () => {
     const a = editor('a', 'a'),

@@ -81,9 +81,14 @@ export interface ModSaveTarget {
   sessionId: string;
   modRoot: string;
 }
-export interface WindowSaveParticipant {
+export interface WindowSaveHandle {
+  receiver: string;
+  generation: number;
   id: number;
   targetKey: string | null;
+}
+export interface WindowSaveParticipant {
+  handle: WindowSaveHandle;
   label: string;
   paths: string[];
   captureKey?: string | null;
@@ -92,12 +97,14 @@ export interface WindowSaveItem {
   label: string;
   paths: string[];
   status: 'saved' | 'noop' | 'cancelled' | 'failed';
+  retry?: WindowSaveHandle | null;
   diagnostic: ErrorDiagnostic | null;
 }
 export interface WindowSaveRequest {
   target: ModSaveTarget;
   action:
     | { kind: 'batch' }
+    | { kind: 'retry'; participants: WindowSaveParticipant[] }
     | { kind: 'list' }
     | { kind: 'prepare'; preparation: WindowSavePreparation }
     | { kind: 'capture' | 'finish'; paths: string[] | null }

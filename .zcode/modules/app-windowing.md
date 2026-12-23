@@ -29,7 +29,7 @@
 - `src-tauri/src/services/project/session.rs`：会话打开、关闭、内容更新与内部登记及就绪访问能力交付。
 - `src/domain/spec-editor/spec-editor-definitions.ts`：规格窗口名称、初始及最小尺寸的定义入口。
 - `src/services/entity-query.service.ts`：四类查询定义、正式请求与实体失效选择。
-- `src/shared/lib/keyboard-shortcuts.ts`：四种键盘命令及可编辑目标的公共纯规则。
+- `src/shared/lib/keyboard-shortcuts.ts`：撤销、重做、文档保存、Mod 保存、定位和关闭命令及可编辑目标的公共纯规则。
 - `src/shared/runtime/event.runtime.ts`：公共事件注册、载荷和错误交接，解除由窗口运行态持有。
 - `src/shared/types/window.types.ts`：前端窗口输入、上下文与交付结果模型。
 
@@ -94,6 +94,7 @@
 - 会话关闭必须阻止新窗口登记；创建期间的关闭意图在实例构造完成后继续执行；重叠关闭等待前次完成并重新取得现存范围，全部确认先于销毁。
 - 关闭、创建失败与动作取消必须释放所属登记及占用；生命周期等待按请求身份接纳完成或取消。
 - 原生实例必须按 label 登记完整 `EditWriteTarget` 集合；目标查询核对 session、Mod 和物理路径范围，销毁及会话释放移除所属登记。
+- Mod 整体保存、失败项重试与工程保存准备由主窗口接收；文档保存交付时必须复核所属窗口及原登记代次。
 - 发起方关闭必须结束所属等待，子窗口继续拥有已登记输入；接收窗口销毁取消待交付请求并释放所属载荷。
 - 已领取请求必须完整交付；后续待处理项只保留最新一项，被替换项返回 superseded；回执绑定 requestId 和 receiverGeneration。
 - 当前上下文、请求接纳及失败报告必须由 Tauri 注入的调用窗口确定身份。
