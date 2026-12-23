@@ -14,6 +14,9 @@ import { gameQuery, gameCatalog, gameCommands } from './queries';
 import { installModelQueries } from './runtime/commands';
 import { jsonFileFixture } from '../fixtures/json-file';
 import { projectJsonValue } from '@/domain/json-document';
+import { stableDeepEqual } from '@/shared/lib/stable-compare';
+import { jointObject } from '@/domain/joint-edit';
+import { cell } from '@/shared/lib/starsector';
 
 export interface GameSource {
   manifest: T.ProjectManifest;
@@ -279,14 +282,23 @@ export function createWorkspaceProject(root: string, index: number, files = game
     return graph(kind, id || String(rowId ?? ''), input.values);
   }
   function saveJoint(payload: T.SaveJointEditPayload) {
-    const changed: string[] = [];
+    const changed = new Set<string>(),
+      created = new Map<string, string>();
     for (const record of payload.snapshot.records) {
       const value = payload.values[record.key];
       if (!value || value.state !== 'present') continue;
+      const columns = payload.csvColumns[record.key] ?? [];
+      if (
+        !payload.createOverrides.includes(record.key) &&
+        !columns.length &&
+        !payload.documents[record.key] &&
+        stableDeepEqual(value, record.value)
+      )
+        continue;
       if (record.target.kind === 'spec') {
         const path = root + '/' + record.target.target.write.relPath;
         textFiles.set(path, JSON.stringify(value.value, null, 2) + '\n');
-        changed.push(path);
+        changed.add(path);
       } else if (record.target.kind === 'csv') {
         const table = record.target.table,
           path = root + '/' + gameTablePaths[table],
@@ -294,24 +306,43 @@ export function createWorkspaceProject(root: string, index: number, files = game
         const parsed = textFiles.has(path)
           ? readGameCsv(textFiles.get(path)!)
           : {
-              header: sources()
-                .find((source) => source.tables.get(table)!.header.length)!
-                .tables.get(table)!.header,
+              header: [
+                ...sources()
+                  .find((source) => source.tables.get(table)!.header.length)!
+                  .tables.get(table)!.header,
+              ],
               rows: [] as Record<string, string>[],
             };
         const index = parsed.rows.findIndex((row) => Object.entries(target.identity).every(([key, value]) => row[key] === value));
-        if (index < 0) parsed.rows.push(value.value as Record<string, string>);
-        else parsed.rows[index] = value.value as Record<string, string>;
+        const source =
+          index < 0 ? Object.fromEntries(Object.entries(jointObject(record.value)).map(([key, v]) => [key, cell(v)])) : parsed.rows[index]!;
+        const data = jointObject(value);
+        for (const column of columns) source[column] = cell(data[column]);
+        for (const column of Object.keys(source)) if (!parsed.header.includes(column)) parsed.header.push(column);
+        if (index < 0) {
+          parsed.rows.push(source);
+          created.set(record.key, target.rowKey);
+        }
         textFiles.set(path, renderGameCsv(parsed.header, parsed.rows));
-        changed.push(path);
+        changed.add(path);
       }
     }
-    const result = write(null, { kind: 'joint', root: payload.snapshot.root }, changed);
+    const result = write(null, { kind: 'joint', root: payload.snapshot.root }, [...changed]);
+    const snapshot = graph(payload.snapshot.root.kind, payload.snapshot.root.id);
+    for (const { key, target } of snapshot.records) {
+      const previousKey = created.get(key);
+      if (previousKey && target.kind === 'csv')
+        result.keyMap.push({
+          previousKey,
+          nextKey: target.rowKey,
+          rowIndex: tables.get(target.table)!.rows.findIndex((row) => row.rowKey === target.rowKey),
+        });
+    }
     return {
       ...result,
       content: {
         target: { kind: 'joint' as const, root: payload.snapshot.root },
-        value: graph(payload.snapshot.root.kind, payload.snapshot.root.id),
+        value: snapshot,
       },
     };
   }

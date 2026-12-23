@@ -37,19 +37,25 @@ export function buildGameJoint(
         ...(source === project ? {} : { reference: { sessionId: source.manifest.sessionId, modRoot: source.manifest.modRoot } }),
       };
       const value: T.JointValue = values?.[key] ?? { state: 'present', value: { id, ...(type ? { type } : {}), ...(row?.data ?? {}) } };
+      const write = {
+        source: 'mod' as const,
+        root: project.manifest.modRoot,
+        relPath: gameTablePaths[table],
+        path: project.manifest.modRoot + '/' + gameTablePaths[table],
+      };
       records.set(key, {
         key,
         document: null,
         target: {
           kind: 'csv',
           table,
-          rowKey: row?.rowKey ?? key,
+          rowKey: source === project && row ? row.rowKey : table + ':new:joint-' + records.size,
           identity: { id, ...(type ? { type } : {}) },
-          write: { ...location, root: project.manifest.modRoot, path: project.manifest.modRoot + '/' + gameTablePaths[table] },
+          write,
         },
         source: row ? location : null,
         sourceVersion: source.version(path),
-        baseVersions: [source.version(path)],
+        baseVersions: [project.version(write.path)],
         value,
         resourceRefs: Object.fromEntries(
           Object.entries(

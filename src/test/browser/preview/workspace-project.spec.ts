@@ -790,6 +790,57 @@ describe('complete browser workspace fixtures', () => {
     expect(workspace.calls.at(-1)).toMatchObject({ sessionId: project.manifest.sessionId });
   });
 
+  it.each(['core', 'reference'] as const)('creates just the selected CSV override from a %s source and edits its saved value', (origin) => {
+    const local = workspaceRoots[0]!,
+      source = origin === 'core' ? coreRoot : workspaceRoots[1]!;
+    const csv = '/data/hulls/ship_data.csv';
+    const original = 'id,name,mass,custom\nsample,Source,1.00,007\n';
+    const files = new Map([
+      [local + '/mod_info.json', '{"id":"local"}'],
+      [source + '/mod_info.json', '{"id":"source"}'],
+      [local + csv, 'id,name,local\nother,Existing,old\n'],
+      [source + csv, original],
+      [source + '/data/hulls/sample.ship', '{"hullId":"sample","hullName":"Source","weaponSlots":[]}'],
+    ]);
+    const project = createWorkspaceProject(local, 1, files),
+      other = createWorkspaceProject(source, 2, files);
+    project.setSources(() => [project, other]);
+    const snapshot = project.graph('ship', 'sample'),
+      key = snapshot.bindings.csv!;
+    const record = snapshot.records.find((item) => item.key === key)!;
+    expect(record.source?.source).toBe(origin);
+    expect(record.target).toMatchObject({ write: { source: 'mod', path: local + csv } });
+    expect(record.baseVersions).toEqual([project.version(local + csv)]);
+    const submission = {
+      snapshot,
+      values: Object.fromEntries(snapshot.records.map((record) => [record.key, record.value])),
+      documents: {},
+      csvColumns: { [key]: [] },
+      baseVersions: snapshot.baseVersions,
+      jsonWrite: {},
+      createOverrides: [key],
+    };
+    const copied = project.saveJoint(submission);
+    expect(copied.changes.map((item) => item.afterPath)).toEqual([local + csv]);
+    expect(copied.keyMap).toHaveLength(1);
+    const saved = copied.content.value.records.find((item) => item.key === key)!;
+    expect(saved.source?.source).toBe('mod');
+    expect(saved.value).toMatchObject({ value: { id: 'sample', name: 'Source', mass: '1.00', custom: '007' } });
+    const values = { [key]: { state: 'present' as const, value: { ...jointObject(saved.value), name: 'Edited', custom: 'ignored' } } };
+    const edited = project.saveJoint({
+      ...submission,
+      snapshot: copied.content.value,
+      createOverrides: [],
+      csvColumns: { [key]: ['name'] },
+      values,
+    });
+    expect(edited.keyMap).toEqual([]);
+    expect(edited.content.value.records.find((item) => item.key === key)!.value).toMatchObject({
+      value: { id: 'sample', name: 'Edited', mass: '1.00', custom: '007' },
+    });
+    expect(project.tables.get('ships')!.rows[0]!.data.local).toBe('old');
+    expect(other.textFiles.get(source + csv)).toBe(original);
+  });
   it.each(sessionRequestCases)('saves joint edits for $modRoot from $caller', async ({ modRoot, caller }) => {
     const { workspace, project, label } = await createSessionRequest(modRoot, caller);
     const entity = [...project.entities.values()].find((entry) => entry.kind === 'ship')!,
