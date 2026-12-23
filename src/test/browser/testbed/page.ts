@@ -1,5 +1,6 @@
 import type { Benchmark } from './runner';
 import { performanceScenarios } from './scenarios';
+import { eventListenerCount } from '../runtime/events';
 import { showResults, downloadReport } from './report';
 import type { RunOptions } from '../contracts';
 import { comparePages, type Variant } from './comparison';
@@ -289,6 +290,7 @@ if (new URLSearchParams(location.search).has('worker')) {
 }
 Object.assign(globalThis, {
   testbed: {
+    eventListenerCount,
     sampleRound: async (...args: Parameters<Benchmark['sampleRound']>) => (await loadBenchmark()).sampleRound(...args),
     environment: async () => (await loadBenchmark()).environment(),
     summarizeRun: async (...args: Parameters<Benchmark['summarizeRun']>) => (await loadBenchmark()).summarizeRun(...args),
