@@ -41,18 +41,17 @@ fn apply_session_changes(
 ) -> AppResult<ProjectInvalidation> {
     let boundary = FsRootBoundary::new(Path::new(&session.manifest.mod_root), "changed sources")?;
     let mut resources = Vec::new();
+    let mut paths = BTreeSet::new();
     for change in changes {
         for path in [&change.before_path, &change.after_path] {
             if let Some(relative) =
                 boundary.resolve_changed_path_to_relative(path, "changed source")?
+                && paths.insert(relative.clone())
             {
-                let scope = InvalidatedResourceScope {
+                resources.push(InvalidatedResourceScope {
                     source: ResourceSource::Mod,
                     rel_path: relative,
-                };
-                if !resources.contains(&scope) {
-                    resources.push(scope);
-                }
+                });
             }
         }
     }
@@ -103,11 +102,12 @@ fn apply_session_changes(
         }
     }
     let mut entities = Vec::new();
+    let mut seen = BTreeSet::new();
     for (path, (before, after)) in files {
         let old = previous.get(&path).map(Arc::as_ref);
         let new = reader.csv_sources.get(&path).map(Arc::as_ref);
         for entity in changed_file_entities(&path, before, after, old, new)? {
-            if !entities.contains(&entity) {
+            if seen.insert((entity.kind, entity.id.clone())) {
                 entities.push(entity);
             }
         }
@@ -477,18 +477,24 @@ pub(super) fn query_scopes_for_invalidation(
             );
         }
     }
+    // Each changed entity owns its pair of scopes. Origin options and broader queries belong to the kind.
+    let mut kinds = BTreeSet::new();
+    let mut seen = BTreeSet::new();
     for entity in entities {
+        if !seen.insert((entity.kind, entity.id.as_deref())) {
+            continue;
+        }
         for kind in [
             InvalidatedQueryKind::EntityDetail,
             InvalidatedQueryKind::EntityList,
         ] {
-            push(
-                &mut result,
-                InvalidatedQueryScope {
-                    entity: Some(entity.clone()),
-                    ..scope(kind)
-                },
-            );
+            result.push(InvalidatedQueryScope {
+                entity: Some(entity.clone()),
+                ..scope(kind)
+            });
+        }
+        if !kinds.insert(entity.kind) {
+            continue;
         }
         let definition = entity_definitions::entity_definition(entity.kind)?;
         for source in entity_definitions::source_option_origin_scopes(definition) {
@@ -504,11 +510,7 @@ pub(super) fn query_scopes_for_invalidation(
             push(&mut result, scope(*kind));
         }
     }
-    if tables.contains(&CsvTableKey::SpecialItems)
-        || entities
-            .iter()
-            .any(|entity| entity.kind == EntityKind::Faction)
-    {
+    if tables.contains(&CsvTableKey::SpecialItems) || kinds.contains(&EntityKind::Faction) {
         for table in model::csv_table_specs() {
             for source in [
                 format!("{}.tags", table.key.as_str()),
@@ -524,7 +526,11 @@ pub(super) fn query_scopes_for_invalidation(
             }
         }
     }
+    let mut files = BTreeSet::new();
     for resource in resources {
+        if !files.insert((resource.source, &resource.rel_path)) {
+            continue;
+        }
         if resource.source == ResourceSource::Core {
             for definition in entity_definitions::entity_definitions()
                 .iter()
@@ -533,6 +539,9 @@ pub(super) fn query_scopes_for_invalidation(
                         || (definition.path_matches)(definition, &resource.rel_path)
                 })
             {
+                if !kinds.insert(definition.kind) {
+                    continue;
+                }
                 for source in entity_definitions::source_option_origin_scopes(definition) {
                     push(
                         &mut result,
@@ -544,13 +553,10 @@ pub(super) fn query_scopes_for_invalidation(
                 }
             }
         }
-        push(
-            &mut result,
-            InvalidatedQueryScope {
-                resource: Some(resource.clone()),
-                ..scope(InvalidatedQueryKind::ResourceDataUrls)
-            },
-        );
+        result.push(InvalidatedQueryScope {
+            resource: Some(resource.clone()),
+            ..scope(InvalidatedQueryKind::ResourceDataUrls)
+        });
     }
     Ok(result)
 }
@@ -751,6 +757,104 @@ mod tests {
         .unwrap();
         (definition.prepare)(&mut session).unwrap();
         assert_eq!((definition.list)(&mut session).unwrap()[0].id, "first");
+        root.close().unwrap();
+    }
+
+    #[test]
+    fn batch_scopes_keep_each_identity_in_order_and_share_catalog_dependencies() {
+        let mut entities = (0..5_000)
+            .map(|i| invalidated_entity(EntityKind::Ship, Some(format!("ship_{i}"))))
+            .collect::<Vec<_>>();
+        entities.push(entities[0].clone());
+        let resource = InvalidatedResourceScope {
+            source: ResourceSource::Mod,
+            rel_path: "data/hulls/ship_data.csv".into(),
+        };
+        let scopes = query_scopes_for_invalidation(
+            &[CsvTableKey::Ships],
+            &entities,
+            &[resource.clone(), resource],
+        )
+        .unwrap();
+        assert_eq!(scopes.len(), 10_009);
+        for kind in [
+            InvalidatedQueryKind::EntityList,
+            InvalidatedQueryKind::EntityDetail,
+        ] {
+            let delivered = scopes
+                .iter()
+                .filter(|s| s.kind == kind)
+                .map(|s| s.entity.as_ref().unwrap());
+            assert!(delivered.eq(entities[..5_000].iter()));
+        }
+        assert_eq!(
+            scopes
+                .iter()
+                .filter_map(|s| s.source.as_deref())
+                .collect::<Vec<_>>(),
+            ["ships.id", "csv:ships.id", "wings.id", "csv:wings.id"]
+        );
+        assert_eq!(
+            scopes
+                .iter()
+                .filter(|s| s.kind == InvalidatedQueryKind::HullReferences)
+                .count(),
+            1
+        );
+        assert_eq!(
+            scopes
+                .iter()
+                .filter(|s| s.kind == InvalidatedQueryKind::ResourceDataUrls)
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn committed_ship_and_table_changes_share_their_identity_but_keep_both_paths() {
+        let root = project_workspace("csv_and_spec_scopes");
+        let file = root.join("data/hulls/a.ship");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let table = root.join("data/hulls/ship_data.csv");
+        let old = r#"{"hullId":"alpha","width":12}"#;
+        let new = r#"{"hullId":"alpha","width":16}"#;
+        let before = "id,name\nalpha,Before\n";
+        let after = "id,name\nalpha,After\n";
+        fs::write(&file, old).unwrap();
+        fs::write(&table, before).unwrap();
+        let mut session =
+            session::build_project_session(&root, None, &mut PerformanceTrace::new("scopes.ship"))
+                .unwrap();
+        fs::write(&file, new).unwrap();
+        fs::write(&table, after).unwrap();
+        let result = invalidate_session_changes(
+            &mut session,
+            &[
+                file_change(&table, Some(before), Some(after)),
+                file_change(&file, Some(old), Some(new)),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            result.entities,
+            [invalidated_entity(EntityKind::Ship, Some("alpha".into()))]
+        );
+        assert_eq!(
+            result
+                .resources
+                .iter()
+                .map(|scope| scope.rel_path.as_str())
+                .collect::<Vec<_>>(),
+            ["data/hulls/ship_data.csv", "data/hulls/a.ship"]
+        );
+        assert_eq!(
+            result
+                .query_scopes
+                .iter()
+                .filter(|s| s.entity.is_some())
+                .count(),
+            2
+        );
         root.close().unwrap();
     }
 
