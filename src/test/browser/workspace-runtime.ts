@@ -10,7 +10,7 @@ import { jsonFileFixture } from '../fixtures/json-file';
 import { projectJsonValue } from '@/domain/json-document';
 import { entityTargetFixture } from '../fixtures/entity-target';
 import { buildModNavigationSections } from '@/domain/workspace/mod-navigation';
-import { gameQuery, gameCatalog, gameCatalogSources, catalogResult } from './queries';
+import { gameQuery, gameCatalog, gameCatalogSources, catalogResult, presentEntity, findEntity } from './queries';
 import { gameImages, gameAudio } from './sample-data';
 import { gameCommands } from './queries';
 import { normalizeFsPath, pathBelongsToRoot, relativePathFromRoot } from '@/shared/lib/paths';
@@ -21,7 +21,6 @@ import { cell, csvIdentityColumn, formatModVersion } from '@/shared/lib/starsect
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import { nexerelinFactionPath } from '@/domain/json-editor/json-config-entities';
 import { miscConfigDefinition } from '@/domain/misc-config';
-import { composeJson } from '@/domain/json-composition';
 import { isRowData } from '@/shared/lib/row-data';
 import { createJavaComponentPreview } from './java-analysis';
 import { createJavaQueryPreview } from './java-queries';
@@ -125,67 +124,6 @@ export function createBrowserWorkspace(
       ...references.filter((source) => source.sessionId !== receiver.manifest.sessionId).map((source) => project(source.sessionId)),
       projects[0]!,
     ].filter((entry, index, all) => all.indexOf(entry) === index);
-  }
-  function presentEntity(receiver: ReturnType<typeof project>, entity: T.EntityData): T.EntityData {
-    if (!entity.composition || !isRowData(entity.data)) return entity;
-    const composition = entity.composition,
-      data = entity.data;
-    const result = structuredClone(entity);
-    const local = entity.kind === 'mission' && isRowData(data.descriptor) ? data.descriptor : data;
-    const effective = composeJson(local, composition);
-    const resourceData: T.RowData =
-      result.kind === 'mission' ? { icon: 'data/missions/' + result.id + '/' + String(effective.icon ?? '') } : effective;
-    const references = receiver.resources(result.kind, result.id, resourceData);
-    for (const [key, resource] of Object.entries(references)) {
-      const field = key === 'sprite' && ['ship', 'skin'].includes(result.kind) ? 'spriteName' : key;
-      if (Object.hasOwn(local, field)) continue;
-      const layer = composition.layers.findLast((entry) => Object.hasOwn(entry.data, field));
-      if (!layer) {
-        delete references[key];
-        continue;
-      }
-      const source = sourceList(receiver).find((entry) => normalizeFsPath(entry.manifest.modRoot) === normalizeFsPath(layer.source.root));
-      const inherited = source?.entities.get(source.entityKey(result.kind, result.id))?.resourceRefs[key];
-      if (inherited)
-        references[key] = {
-          ...inherited,
-          source: layer.source.source,
-          ...(layer.source.reference ? { reference: layer.source.reference } : {}),
-        };
-      else
-        references[key] = {
-          ...resource,
-          source: layer.source.source,
-          ...(layer.source.reference ? { reference: layer.source.reference } : {}),
-        };
-    }
-    result.resourceRefs = references;
-    return result;
-  }
-  function findEntity(receiver: ReturnType<typeof project>, kind: T.EntityKind, id: string) {
-    for (const source of sourceList(receiver)) {
-      const entity = source.entities.get(source.entityKey(kind, id));
-      if (!entity) continue;
-      const result = structuredClone(entity);
-      if (source !== receiver) {
-        result.target = entityTargetFixture(kind, id, 'create', receiver.manifest.modRoot);
-        result.target.source = {
-          ...entity.target.write,
-          source: source === projects[0] ? 'core' : 'reference',
-          ...(source === projects[0] ? {} : { reference: { sessionId: source.manifest.sessionId, modRoot: source.manifest.modRoot } }),
-        };
-        result.resourceRefs = Object.fromEntries(
-          Object.entries(result.resourceRefs).map(([key, resource]) => [
-            key,
-            resource.source === 'core'
-              ? resource
-              : { ...resource, source: 'reference', reference: { sessionId: source.manifest.sessionId, modRoot: source.manifest.modRoot } },
-          ]),
-        );
-      }
-      return presentEntity(receiver, result);
-    }
-    return null;
   }
   function javaSources(receiver: ReturnType<typeof project>) {
     return [

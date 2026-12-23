@@ -255,14 +255,31 @@ impl ReferenceSnapshot {
     }
 }
 impl ProjectSession {
-    pub fn read_spec_value(
-        &self,
-        kind: EntityKind,
-        id: &str,
-        source: &EntityFileLocation,
-    ) -> AppResult<(FileVersion, Value)> {
-        let (version, source) = self.read_spec_source(kind, id, source)?;
-        Ok((version, source.content.to_json()?))
+    /// Returns a catalog record with the version of the exact bytes used for its value.
+    pub fn read_spec_value(&self, record: &LoadedSpecRecord) -> AppResult<(FileVersion, Value)> {
+        let source = &record.location;
+        if let Some(reference) = source.reference.as_deref() {
+            let view = self
+                .references
+                .iter()
+                .find(|view| view.identity == *reference)
+                .expect("authorized reference snapshot");
+            return Ok((
+                view.session.source_versions[&source.rel_path].clone(),
+                record.data.clone(),
+            ));
+        }
+        // A catalog can be requested before an external edit reaches the session.
+        let (version, bytes) = io::read_versioned_bytes(Path::new(&source.path))?;
+        let data = if record.document.text.as_bytes() == bytes {
+            record.data.clone()
+        } else {
+            io::parse_json_data(&version, &bytes)
+                .map_err(|error| error.at_path(Path::new(&source.path)))?
+                .content
+                .to_json()?
+        };
+        Ok((version, data))
     }
     pub fn preceding_references(&self) -> AppResult<impl Iterator<Item = &Arc<ReferenceSnapshot>>> {
         let order = state()?.order.clone();

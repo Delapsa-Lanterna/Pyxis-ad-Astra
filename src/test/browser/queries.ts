@@ -11,6 +11,10 @@ import { miscConfigDefinition } from '@/domain/misc-config';
 import { entityTargetFixture } from '../fixtures/entity-target';
 import { jointWingVariant } from '@/domain/joint-edit';
 import { composeJson } from '@/domain/json-composition';
+import { isRowData } from '@/shared/lib/row-data';
+import { normalizeFsPath } from '@/shared/lib/paths';
+import { rendersLoadedMissiles } from '@/shared/lib/starsector/weapon-render-order';
+import { WEAPON_SPRITE_FIELDS } from '@/shared/lib/starsector/weapon-sprite-fields';
 import { jsonFileFixture } from '../fixtures/json-file';
 import { projectJsonValue } from '@/domain/json-document';
 const iconFields: Partial<Record<T.CsvTableKey, string>> = {
@@ -42,6 +46,66 @@ export const gameCommands = new Set([
   'save_misc_config',
   'delete_misc_config',
 ]);
+
+export function presentEntity(receiver: WorkspaceProject, entity: T.EntityData): T.EntityData {
+  if (!entity.composition || !isRowData(entity.data)) return entity;
+  const composition = entity.composition,
+    data = entity.data;
+  const local =
+    entity.kind === 'mission' && isRowData(data.descriptor)
+      ? data.descriptor
+      : (entity.kind === 'weapon' || entity.kind === 'skill') && isRowData(data.spec)
+        ? data.spec
+        : data;
+  const effective = composeJson(local, composition);
+  const resourceData: T.RowData =
+    entity.kind === 'mission' ? { icon: 'data/missions/' + entity.id + '/' + String(effective.icon ?? '') } : effective;
+  const references = receiver.resources(entity.kind, entity.id, resourceData);
+  for (const [key, resource] of Object.entries(references)) {
+    const field = key === 'sprite' && ['ship', 'skin'].includes(entity.kind) ? 'spriteName' : key;
+    if (Object.hasOwn(local, field)) continue;
+    const layer = composition.layers.findLast((entry) => Object.hasOwn(entry.data, field));
+    if (!layer) {
+      delete references[key];
+      continue;
+    }
+    const source = receiver.sources().find((entry) => normalizeFsPath(entry.manifest.modRoot) === normalizeFsPath(layer.source.root));
+    const inherited = source?.entities.get(source.entityKey(entity.kind, entity.id))?.resourceRefs[key];
+    references[key] = {
+      ...(inherited ?? resource),
+      source: layer.source.source,
+      ...(layer.source.reference ? { reference: layer.source.reference } : {}),
+    };
+  }
+  return { ...entity, resourceRefs: references };
+}
+export function findEntity(receiver: WorkspaceProject, kind: T.EntityKind, id: string) {
+  for (const source of receiver.sources()) {
+    const entity = source.entities.get(source.entityKey(kind, id));
+    if (!entity) continue;
+    const result = structuredClone(entity);
+    if (source !== receiver) {
+      result.target = entityTargetFixture(kind, id, 'create', receiver.manifest.modRoot);
+      result.target.source = {
+        ...entity.target.write,
+        source: source.manifest.modRoot === coreRoot ? 'core' : 'reference',
+        ...(source.manifest.modRoot === coreRoot
+          ? {}
+          : { reference: { sessionId: source.manifest.sessionId, modRoot: source.manifest.modRoot } }),
+      };
+      result.resourceRefs = Object.fromEntries(
+        Object.entries(result.resourceRefs).map(([key, resource]) => [
+          key,
+          resource.source === 'core'
+            ? resource
+            : { ...resource, source: 'reference', reference: { sessionId: source.manifest.sessionId, modRoot: source.manifest.modRoot } },
+        ]),
+      );
+    }
+    return presentEntity(receiver, result);
+  }
+  return null;
+}
 
 export function gameCatalogSources(project: WorkspaceProject): Pick<T.JointVariantCatalogRead, 'coreRoot' | 'referenceMods'> {
   return {
@@ -75,6 +139,15 @@ export function gameCatalog(project: WorkspaceProject, kind: T.JointVariantCatal
   const used = new Set<string>();
   const fighters = new Map<string, Pick<T.JointVariantEntry, 'preview' | 'specVersion' | 'specSource'>>();
   const sources = project.sources();
+  const projectiles = new Map<string, T.JointPreviewSpec | null>();
+  function catalogSpec(kind: 'weapon' | 'projectile', id: string) {
+    const entity = findEntity(project, kind, id);
+    if (!entity) return null;
+    const source = entity.target.source;
+    const record = entity.data as T.RowData;
+    const data = composeJson(kind === 'weapon' ? (record.spec as T.RowData) : record, entity.composition ?? undefined);
+    return { kind, id, source, sourceVersion: entity.baseVersions[0]!, data, resourceRefs: entity.resourceRefs };
+  }
   function fighter(id: string) {
     if (fighters.has(id)) return fighters.get(id)!;
     if (!sources.some((source) => source.entities.has(source.entityKey('variant', id)))) return null;
@@ -115,9 +188,10 @@ export function gameCatalog(project: WorkspaceProject, kind: T.JointVariantCatal
         return true;
       })
       .map(({ id, data }) => {
-        const entity = source.entities.get(source.entityKey(kind === 'weapons' ? 'weapon' : 'variant', id));
-        const spec = kind === 'weapons' ? ((entity!.data as T.RowData).spec as T.RowData) : null;
-        const path = kind === 'variants' ? entity!.target.write.relPath : gameTablePaths[kind];
+        const weapon = kind === 'weapons' ? catalogSpec('weapon', id) : null;
+        const spec = weapon?.data ?? null;
+        const path =
+          kind === 'variants' ? source.entities.get(source.entityKey('variant', id))!.target.write.relPath : gameTablePaths[kind];
         const location = {
           source: origin,
           root: source.manifest.modRoot,
@@ -127,20 +201,20 @@ export function gameCatalog(project: WorkspaceProject, kind: T.JointVariantCatal
         };
         const wing = kind === 'wings' ? fighter(String(data.variant)) : null;
         const moduleHull = kind === 'variants' ? project.graph('variant', id).hull : null;
-        const resourceRefs = source.resources(kind === 'weapons' ? 'weapon' : kind === 'hullmods' ? 'hullmods' : 'ship', id, spec ?? data);
-        for (const resource of Object.values(resourceRefs))
-          Object.assign(resource, {
-            source: resource.source === 'core' ? 'core' : origin,
-            ...(origin === 'reference' ? { reference } : {}),
-          });
-        const projectileId = spec?.projectileSpecId;
-        const projectile =
-          typeof projectileId === 'string'
-            ? project
-                .sources()
-                .flatMap((source) => [...source.entities.values()])
-                .find((entity) => entity.kind === 'projectile' && entity.id === projectileId)
-            : null;
+        const resourceRefs = weapon?.resourceRefs ?? source.resources(kind === 'hullmods' ? 'hullmods' : 'ship', id, data);
+        let projectile: T.JointPreviewSpec | null = null;
+        if (spec) {
+          const icon = WEAPON_SPRITE_FIELDS.find((field) => resourceRefs[field]);
+          if (icon) resourceRefs.icon = { ...resourceRefs[icon]!, key: 'sprite' };
+          const projectileId = spec.projectileSpecId;
+          if (rendersLoadedMissiles(spec, false) && typeof projectileId === 'string') {
+            if (!projectiles.has(projectileId)) projectiles.set(projectileId, catalogSpec('projectile', projectileId));
+            projectile = projectiles.get(projectileId)!;
+          }
+        } else if (origin === 'reference') {
+          for (const resource of Object.values(resourceRefs))
+            if (resource.source !== 'core') Object.assign(resource, { source: origin, reference });
+        }
         return {
           id,
           label: String(data.name ?? data.displayName ?? id),
@@ -148,22 +222,13 @@ export function gameCatalog(project: WorkspaceProject, kind: T.JointVariantCatal
           spec,
           source: location,
           sourceVersion: source.version(location.path),
-          specSource: (kind === 'wings' ? wing?.specSource : entity?.target.source) ?? null,
-          specVersion: (kind === 'wings' ? wing?.specVersion : entity?.baseVersions[0]) ?? null,
+          specSource: wing?.specSource ?? weapon?.source ?? null,
+          specVersion: wing?.specVersion ?? weapon?.sourceVersion ?? null,
           resourceRefs,
           primaryRole: String(data['role desc'] ?? data.role ?? ''),
           moduleHull: moduleHull ? { id: String(data.hullId), name: String(moduleHull.spec.hullName), hints: moduleHull.hints } : null,
           preview: wing?.preview ?? null,
-          projectile: projectile
-            ? {
-                kind: 'projectile' as const,
-                id: projectile.id,
-                data: projectile.data,
-                source: projectile.target.source,
-                sourceVersion: projectile.baseVersions[0]!,
-                resourceRefs: projectile.resourceRefs,
-              }
-            : null,
+          projectile,
         };
       });
   });

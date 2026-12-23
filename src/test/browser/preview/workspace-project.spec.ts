@@ -976,6 +976,48 @@ describe('complete browser workspace fixtures', () => {
     expect(workspace.locations.clients.size).toBe(0);
   });
 
+  it('keeps the weapon, inherited image and loaded projectile with their own sources', async () => {
+    const workspace = createBrowserWorkspace(),
+      local = workspace.projects[1]!,
+      core = workspace.projects[0]!;
+    const rows = local.tables.get('weapons')!.rows;
+    const id = String(rows[0]!.data.id);
+    const entity = local.entities.get(local.entityKey('weapon', id))!;
+    const weapon = entity.data as T.RowData;
+    const shot = [...core.entities.values()].find((entry) => entry.kind === 'projectile')!;
+    const layer = {
+      source: { ...entity.target.write, source: 'core' as const, root: coreRoot, path: coreRoot + '/' + entity.target.write.relPath },
+      version: { path: coreRoot + '/' + entity.target.write.relPath, fingerprint: '1' },
+      data: {
+        id,
+        specClass: 'projectile',
+        type: 'MISSILE',
+        turretSprite: 'graphics/inherited.png',
+        projectileSpecId: shot.id,
+        renderHints: ['RENDER_LOADED_MISSILES'],
+      },
+      replace: false,
+    };
+    weapon.spec = { id, size: 'MEDIUM' };
+    entity.composition = { layers: [layer], excluded: [], replace: false };
+    const read = async () => {
+      const response = (await workspace.invoke('main', 'query_joint_edit', {
+        payload: { root: local.graph('variant').root, catalog: 'weapons' },
+      })) as T.JointVariantCatalogResult;
+      return response.catalog.entries.find((entry) => entry.id === id)!;
+    };
+    const current = await read();
+    expect(current.spec).toMatchObject({ id, size: 'MEDIUM', type: 'MISSILE' });
+    expect(current.resourceRefs.icon).toMatchObject({ source: 'core', relPath: 'graphics/inherited.png' });
+    expect(current.projectile).toMatchObject({ id: shot.id, source: { source: 'core' }, data: shot.data });
+    expect(current.specSource!.source).toBe('mod');
+    expect(weapon.spec).toEqual({ id, size: 'MEDIUM' });
+    entity.composition.replace = true;
+    const replaced = await read();
+    expect(replaced.spec).toEqual({ id, size: 'MEDIUM' });
+    expect(replaced.projectile).toBeNull();
+    expect(replaced.resourceRefs.icon).toBeUndefined();
+  });
   it('uses an unwrapped projectile for queries, joint references and save round trips', async () => {
     const workspace = createBrowserWorkspace();
     const project = workspace.projects.find((source) => [...source.entities.values()].some((entity) => entity.kind === 'projectile'))!;

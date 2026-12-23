@@ -1,6 +1,7 @@
-use super::super::model::{ProjectSession, csv_table_spec, string_field};
+use super::super::model::{ProjectSession, WEAPON_SPRITE_FIELDS, csv_table_spec, string_field};
 use super::super::query::entity_targets::{EntityTargetIndex, prepare_entity_targets};
 use super::super::session::{csv_tables, lock_ready_session, session_handle};
+use super::json_layers::JsonLayerBatch;
 use crate::domain::joint_hull::description_id;
 use crate::domain::{
     entity_definitions, entity_identity, joint_edit, joint_hull,
@@ -8,7 +9,7 @@ use crate::domain::{
 };
 use crate::errors::{AppError, AppResult};
 use crate::io;
-use crate::io::{FsRootBoundary, file_version};
+use crate::io::{FsRootBoundary, PathReadBatch, file_version};
 use crate::models::file_content::JsonFileContent;
 use crate::models::*;
 use crate::services::project::model::SessionCsvRow;
@@ -20,9 +21,12 @@ use crate::services::project::resources::{resource_identity, table_references};
 use crate::services::project::sources::documents::LoadedSpecRecord;
 use crate::services::project::sources::{SourceReader, core, documents, project_csv};
 use crate::services::project::{ensure_project_session_mod_root, resources, versions};
+#[cfg(test)]
+use crate::test_support::work_counts;
 use serde_json::{Map, Value};
 #[cfg(test)]
 use std::cell::Cell;
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -452,6 +456,81 @@ pub(in crate::services::project) fn query_joint_edit_values(
     })
 }
 
+fn renders_loaded_missiles(data: &Value) -> bool {
+    data.get("renderHints")
+        .and_then(Value::as_array)
+        .is_some_and(|hints| {
+            hints.iter().any(|hint| {
+                matches!(
+                    hint.as_str(),
+                    Some("RENDER_LOADED_MISSILES" | "RENDER_LOADED_MISSILES_UNLESS_HIDDEN")
+                )
+            })
+        })
+}
+
+fn catalog_spec(
+    session: &ProjectSession,
+    layers: &mut JsonLayerBatch<'_>,
+    kind: EntityKind,
+    id: &str,
+    core: Option<&BTreeMap<String, LoadedSpecRecord>>,
+) -> AppResult<Option<JointPreviewSpec>> {
+    let registered = session
+        .spec_records(kind)
+        .expect("weapon and projectile records")
+        .get(id);
+    let reference;
+    let record = if let Some(local) =
+        registered.filter(|source| source.location.source == ResourceSource::Mod)
+    {
+        local
+    } else {
+        reference = session.reference_spec(kind, id);
+        let Some(record) = reference
+            .as_ref()
+            .or(registered)
+            .or_else(|| core.and_then(|records| records.get(id)))
+        else {
+            return Ok(None);
+        };
+        record
+    };
+    #[cfg(test)]
+    work_counts::record("catalog-spec", Path::new(&record.location.path));
+    let (version, local) = session.read_spec_value(record)?;
+    let source = &record.location;
+    let composition = (source.source == ResourceSource::Mod)
+        .then(|| layers.read(&source.rel_path))
+        .transpose()?
+        .filter(|layers| !layers.replace && !layers.layers.is_empty());
+    let effective = composition
+        .as_ref()
+        .map(|layers| domain_json_composition::compose_game_json(layers, &local))
+        .transpose()?;
+    let data = effective.as_ref().unwrap_or(&local);
+    let mut resource_refs = match kind {
+        EntityKind::Weapon => entity_references::weapon_resource_refs(id, data),
+        EntityKind::Projectile => entity_references::projectile_resource_refs(id, data),
+        _ => unreachable!("only weapons and their loaded projectiles carry catalog specs"),
+    };
+    for resource in resource_refs.values_mut() {
+        resource.source = source.source;
+    }
+    resource_identity::apply_source_reference(source, &mut resource_refs);
+    if let Some(layers) = composition {
+        entity_references::apply_resource_origins(&mut resource_refs, &local, &layers);
+    }
+    Ok(Some(JointPreviewSpec {
+        kind,
+        id: id.into(),
+        source: Some(source.clone()),
+        source_version: Some(version),
+        data: effective.unwrap_or(local),
+        resource_refs,
+    }))
+}
+
 fn variant_catalog(
     session: &mut ProjectSession,
     kind: JointVariantCatalogKind,
@@ -537,7 +616,19 @@ fn variant_catalog(
     } else {
         None
     };
-    let mut entries = Vec::new();
+    let mut layers = matches!(kind, JointVariantCatalogKind::Weapons)
+        .then(|| JsonLayerBatch::new(session))
+        .transpose()?;
+    let mut core_projectiles = None;
+    let mut projectiles = BTreeMap::<String, Option<JointPreviewSpec>>::new();
+    // A Core batch has its own root. Keep parent path discovery local to this read.
+    let _core_paths = session
+        .manifest
+        .starsector_root
+        .as_ref()
+        .filter(|_| layers.is_some())
+        .map(|game| PathReadBatch::new(&Path::new(game).join("starsector-core")));
+    let mut entries = Vec::with_capacity(rows.rows.len());
     for row in rows.rows.into_values() {
         let id = row.data["id"]
             .as_str()
@@ -546,48 +637,70 @@ fn variant_catalog(
         let mut refs = BTreeMap::new();
         let mut spec_source = None;
         let mut spec_version = None;
-        let spec = if matches!(kind, JointVariantCatalogKind::Weapons) {
-            let external = session.reference_spec(EntityKind::Weapon, &id);
-            let source = session
-                .weapon_specs
-                .get(&id)
-                .filter(|record| record.location.source == ResourceSource::Mod)
-                .or(external.as_ref())
-                .or_else(|| session.weapon_specs.get(&id))
-                .or_else(|| core.as_ref().and_then(|data| data.weapon_specs.get(&id)));
-            if let Some(source) = source {
-                spec_source = Some(source.location.clone());
-                let (version, content) =
-                    session.read_spec_value(EntityKind::Weapon, &id, &source.location)?;
-                spec_version = Some(version);
-                refs = entity_references::weapon_resource_refs(&id, &content);
-                for resource in refs.values_mut() {
-                    resource.source = source.location.source;
-                }
-                resource_identity::apply_source_reference(&source.location, &mut refs);
-                Some(content)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
+        let mut spec = None;
+        let mut projectile = None;
         let wing_variant = row
             .data
             .get("variant")
             .and_then(Value::as_str)
             .and_then(|id| wing_variants.get(id));
-        if let Some((hull, ..)) = wing_variant
+        if let Some(layers) = layers.as_mut() {
+            if let Some(weapon) = catalog_spec(
+                session,
+                layers,
+                EntityKind::Weapon,
+                &id,
+                core.as_ref().map(|data| data.weapon_specs.as_ref()),
+            )? {
+                spec_source = weapon.source;
+                spec_version = weapon.source_version;
+                refs = weapon.resource_refs;
+                // The icon must use the same effective sprite and owner as the displayed weapon.
+                if let Some(sprite) = WEAPON_SPRITE_FIELDS
+                    .iter()
+                    .find_map(|field| refs.get(*field))
+                {
+                    refs.insert(
+                        "icon".into(),
+                        ResourceRef {
+                            key: "sprite".into(),
+                            ..sprite.clone()
+                        },
+                    );
+                }
+                if renders_loaded_missiles(&weapon.data)
+                    && let Some(shot) = string_field(&weapon.data, "projectileSpecId")
+                {
+                    let current = match projectiles.entry(shot) {
+                        Entry::Occupied(found) => found.into_mut(),
+                        Entry::Vacant(slot) => {
+                            if core_projectiles.is_none()
+                                && let Some(game) = &session.manifest.starsector_root
+                            {
+                                core_projectiles = Some(core::load_core_projectile_specs(game)?);
+                            }
+                            let data = catalog_spec(
+                                session,
+                                layers,
+                                EntityKind::Projectile,
+                                slot.key(),
+                                core_projectiles.as_deref(),
+                            )?;
+                            slot.insert(data)
+                        }
+                    };
+                    projectile.clone_from(current);
+                }
+                spec = Some(weapon.data);
+            }
+        } else if let Some((hull, ..)) = wing_variant
             && let Some(resource) = wing_hulls
                 .as_ref()
                 .and_then(|hulls| hulls.sprites.get(hull))
         {
             refs.insert("icon".into(), resource.clone());
         } else if let Some(resource) = table_references::csv_source_resource_ref(
-            spec_source
-                .as_ref()
-                .map(|location| location.source)
-                .unwrap_or(row.source.source),
+            row.source.source,
             table,
             &id,
             &row.data,
@@ -595,60 +708,8 @@ fn variant_catalog(
             session,
         )? {
             refs.insert("icon".into(), resource);
+            resource_identity::apply_source_reference(&row.source, &mut refs);
         }
-        let mut projectile = if let Some(data) = &spec
-            && data
-                .get("renderHints")
-                .and_then(Value::as_array)
-                .is_some_and(|hints| {
-                    hints.iter().any(|hint| {
-                        matches!(
-                            hint.as_str(),
-                            Some("RENDER_LOADED_MISSILES" | "RENDER_LOADED_MISSILES_UNLESS_HIDDEN")
-                        )
-                    })
-                })
-            && let Some(id) = string_field(data, "projectileSpecId")
-        {
-            let core_projectiles = session
-                .manifest
-                .starsector_root
-                .as_ref()
-                .map(|root| core::load_core_projectile_specs(root))
-                .transpose()?;
-            session
-                .projectile_specs
-                .get(&id)
-                .filter(|record| record.location.source == ResourceSource::Mod)
-                .cloned()
-                .or_else(|| session.reference_spec(EntityKind::Projectile, &id))
-                .or_else(|| session.projectile_specs.get(&id).cloned())
-                .or_else(|| {
-                    core_projectiles
-                        .as_ref()
-                        .and_then(|specs| specs.get(&id))
-                        .cloned()
-                })
-                .map(|source| -> AppResult<JointPreviewSpec> {
-                    let (version, data) =
-                        session.read_spec_value(EntityKind::Projectile, &id, &source.location)?;
-                    let mut resource_refs = entity_references::projectile_resource_refs(&id, &data);
-                    for resource in resource_refs.values_mut() {
-                        resource.source = source.location.source;
-                    }
-                    Ok(JointPreviewSpec {
-                        kind: EntityKind::Projectile,
-                        id,
-                        data,
-                        resource_refs,
-                        source: Some(source.location),
-                        source_version: Some(version),
-                    })
-                })
-                .transpose()?
-        } else {
-            None
-        };
         let label = if let (Some((hull, name, location, version)), Some(hulls)) =
             (wing_variant, &wing_hulls)
         {
@@ -695,12 +756,6 @@ fn variant_catalog(
                     .and_then(Value::as_str)
                     .map(str::to_owned)
             });
-        resource_identity::apply_source_reference(&row.source, &mut refs);
-        if let Some(projectile) = &mut projectile
-            && let Some(source) = &projectile.source
-        {
-            resource_identity::apply_source_reference(source, &mut projectile.resource_refs);
-        }
         entries.push(JointVariantEntry {
             module_hull: None,
             id,
@@ -1635,21 +1690,7 @@ impl JointGraph<'_> {
             }
         }
         if kind == EntityKind::Weapon
-            && (self.scope == JointGraphScope::Editing
-                || data
-                    .get("renderHints")
-                    .and_then(Value::as_array)
-                    .is_some_and(|hints| {
-                        hints.iter().any(|hint| {
-                            matches!(
-                                hint.as_str(),
-                                Some(
-                                    "RENDER_LOADED_MISSILES"
-                                        | "RENDER_LOADED_MISSILES_UNLESS_HIDDEN"
-                                )
-                            )
-                        })
-                    }))
+            && (self.scope == JointGraphScope::Editing || renders_loaded_missiles(&data))
             && let Some(projectile) = string_field(&data, "projectileSpecId")
         {
             if parent == "root" {

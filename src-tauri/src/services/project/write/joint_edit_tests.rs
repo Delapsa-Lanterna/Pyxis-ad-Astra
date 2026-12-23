@@ -1145,6 +1145,141 @@ fn variant_weapon_catalog_sources() {
 }
 
 #[test]
+fn weapon_catalog_keeps_current_disk_values_and_versions_together() {
+    let (dir, mut root) = fixture();
+    root.kind = JointEditKind::Variant;
+    root.id = "var".into();
+    let path = dir.join("data/weapons/weapon.wpn");
+    let parses = work_counts::count("parse", &path);
+    let reads = work_counts::count("read", &path);
+    let read = || services::query_variant_catalog(&root, JointVariantCatalogKind::Weapons, None);
+    for _ in 0..2 {
+        assert_eq!(
+            read().unwrap().catalog.entries[0].spec.as_ref().unwrap()["size"],
+            "SMALL"
+        );
+    }
+    thread::scope(|scope| {
+        let first = scope.spawn(read);
+        let second = scope.spawn(read);
+        assert_eq!(first.join().unwrap().unwrap().catalog.entries.len(), 1);
+        assert_eq!(second.join().unwrap().unwrap().catalog.entries.len(), 1);
+    });
+    assert_eq!(work_counts::count("read", &path), reads + 4);
+    assert_eq!(work_counts::count("parse", &path), parses);
+    write_utf8_no_bom(
+        &path,
+        r#"{"id":"weapon","size":"MEDIUM","turretSprite":"graphics/new.png","specClass":"beam"}"#,
+    )
+    .unwrap();
+    let current = read().unwrap();
+    let entry = &current.catalog.entries[0];
+    assert_eq!(entry.spec.as_ref().unwrap()["size"], "MEDIUM");
+    assert_eq!(
+        entry.spec_version.as_ref().unwrap(),
+        &io::file_version(&path).unwrap()
+    );
+    for name in ["turretSprite", "icon"] {
+        let sprite = &entry.resource_refs[name];
+        assert_eq!(sprite.rel_path, "graphics/new.png");
+        assert_eq!(sprite.owner_id, "weapon");
+    }
+    assert_eq!(work_counts::count("parse", &path), parses + 1);
+    write_utf8_no_bom(&path, "{invalid").unwrap();
+    let error = read().unwrap_err();
+    assert_eq!(
+        error.location().unwrap().path.as_deref(),
+        Some(entry.spec_source.as_ref().unwrap().path.as_str())
+    );
+    cleanup(dir, &root);
+}
+
+#[test]
+fn weapon_catalog_combines_layers_and_reads_each_loaded_projectile_once() {
+    let (dir, mut root) = fixture();
+    release_project_session(&root.session_id).unwrap();
+    let game = project_workspace("weapon_catalog_layers");
+    let core = game.join("starsector-core");
+    let shot = dir.join("data/weapons/proj/salvo.proj");
+    fs::create_dir_all(shot.parent().unwrap()).unwrap();
+    fs::create_dir_all(core.join("data/weapons/proj")).unwrap();
+    write_utf8_no_bom(
+        &dir.join("data/weapons/weapon_data.csv"),
+        "id,name\nweapon,First\ntwin,Second\nhidden,Third\n",
+    )
+    .unwrap();
+    for (id, hint) in [
+        ("weapon", "RENDER_LOADED_MISSILES"),
+        ("twin", "RENDER_LOADED_MISSILES_UNLESS_HIDDEN"),
+        ("hidden", "OTHER"),
+    ] {
+        let relative = format!("data/weapons/{id}.wpn");
+        fs::write(core.join(&relative), json!({"id":id,"specClass":"projectile","size":"SMALL","type":"MISSILE","projectileSpecId":"salvo","renderHints":[hint],"turretSprite":"graphics/core.png"}).to_string()).unwrap();
+        fs::write(
+            dir.join(&relative),
+            json!({"id":id,"size":"MEDIUM","hardpointSprite":"graphics/mod.png"}).to_string(),
+        )
+        .unwrap();
+    }
+    write_utf8_no_bom(
+        &core.join("data/weapons/proj/salvo.proj"),
+        r#"{"id":"salvo","sprite":"graphics/missile.png","length":8}"#,
+    )
+    .unwrap();
+    write_utf8_no_bom(&shot, r#"{"id":"salvo","length":10}"#).unwrap();
+    root.kind = JointEditKind::Variant;
+    root.id = "var".into();
+    root.session_id = project::open_project_session_traced(
+        &dir,
+        Some(&game),
+        &mut PerformanceTrace::new("catalog.layers"),
+    )
+    .unwrap()
+    .session_id;
+    let before = work_counts::count("catalog-spec", &shot);
+    let reads = work_counts::count("read", &shot);
+    let parses = work_counts::count("parse", &shot);
+    let catalog = services::query_variant_catalog(&root, JointVariantCatalogKind::Weapons, None)
+        .unwrap()
+        .catalog;
+    assert_eq!(catalog.entries.len(), 3);
+    for weapon in &catalog.entries {
+        let spec = weapon.spec.as_ref().unwrap();
+        assert_eq!(spec["type"], "MISSILE");
+        assert_eq!(spec["size"], "MEDIUM");
+        assert_eq!(weapon.resource_refs["icon"].source, ResourceSource::Core);
+        assert_eq!(
+            weapon.resource_refs["turretSprite"].source,
+            ResourceSource::Core
+        );
+        assert_eq!(
+            weapon.resource_refs["hardpointSprite"].source,
+            ResourceSource::Mod
+        );
+        if weapon.id == "hidden" {
+            assert!(weapon.projectile.is_none());
+        } else {
+            let projectile = weapon.projectile.as_ref().unwrap();
+            assert_eq!(projectile.id, "salvo");
+            assert_eq!(projectile.data["length"], 10);
+            assert_eq!(
+                projectile.source.as_ref().unwrap().source,
+                ResourceSource::Mod
+            );
+            assert_eq!(
+                projectile.resource_refs["sprite"].source,
+                ResourceSource::Core
+            );
+        }
+    }
+    assert_eq!(work_counts::count("catalog-spec", &shot), before + 1);
+    assert_eq!(work_counts::count("read", &shot), reads + 1);
+    assert_eq!(work_counts::count("parse", &shot), parses);
+    cleanup(dir, &root);
+    game.close().unwrap();
+}
+
+#[test]
 fn weapon_render_hints_skin_chain() {
     let (dir, mut root) = fixture();
     release_project_session(&root.session_id).unwrap();
