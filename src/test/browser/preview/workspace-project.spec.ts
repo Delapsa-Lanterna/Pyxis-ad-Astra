@@ -93,6 +93,27 @@ describe('complete browser workspace fixtures', () => {
       await Promise.allSettled([result]);
     }
   });
+  it('matches directory and scoped search metadata using the current UTF-8 text bytes', async () => {
+    const { workspace, project } = await createSessionRequest(workspaceRoots[0]!, 'main');
+    const { sessionId, modRoot } = project.manifest;
+    const directory = 'fixture/inside',
+      relPath = directory + '/船.txt';
+    project.textFiles.set(modRoot + '/' + relPath, '中文\r\n');
+    project.textFiles.set(modRoot + '/fixture/船.txt', 'outside');
+    const list = async () =>
+      (await workspace.invoke('main', 'query_file_directory', { payload: { sessionId, directory } })) as T.FileDirectory;
+    const search = async (query: string) =>
+      (await workspace.invoke('main', 'query_file_search', { payload: { sessionId, directory, query } })) as T.FileSearch;
+    const result = await search('船');
+    expect(result.matchedPaths).toEqual([relPath]);
+    expect(result.entries.map((entry) => entry.relPath).sort()).toEqual(['fixture', directory, relPath]);
+    expect(result.entries.find((entry) => entry.relPath === relPath)).toEqual((await list()).entries[0]);
+    expect((await list()).entries[0]!.sizeBytes).toBe(8);
+    expect((await search('fixture')).matchedPaths).toEqual([]);
+    expect((await search('inside')).matchedPaths).toEqual([]);
+    project.textFiles.set(modRoot + '/' + relPath, 'edited');
+    expect((await search('TXT')).entries.find((entry) => entry.relPath === relPath)!.sizeBytes).toBe(6);
+  });
   it('locates local CSV rows and JSON files by the identities owned by the sample session', async () => {
     const { workspace, project } = await createSessionRequest(workspaceRoots[0]!, 'main');
     const entries = (await workspace.invoke('main', 'query_entity_locations', {

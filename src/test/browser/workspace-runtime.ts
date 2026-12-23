@@ -767,70 +767,56 @@ export function createBrowserWorkspace(
           ),
         );
         break;
+      case 'query_file_directory':
       case 'query_file_search': {
-        const query = String(payload.query).trim();
-        const files = [...new Set([...receiver.textFiles.keys(), ...gameImages.keys(), ...gameAudio.keys()])]
-          .filter(
-            (path) =>
-              path.startsWith(receiver.manifest.modRoot + '/') &&
-              (!payload.directory || path.startsWith(receiver.manifest.modRoot + '/' + String(payload.directory) + '/')),
-          )
-          .map((path) => path.slice(receiver.manifest.modRoot.length + 1));
-        const paths = new Set<string>(),
-          matchedPaths: string[] = [];
-        for (const file of files) {
-          const parts = file.split('/');
-          for (let i = 1; i <= parts.length; i++) paths.add(parts.slice(0, i).join('/'));
-        }
-        const entries = new Map<string, T.FileEntry>();
-        for (const path of paths)
-          if (path.split('/').at(-1)!.toLowerCase().includes(query.toLowerCase())) {
-            matchedPaths.push(path);
-            const parts = path.split('/');
-            for (let i = 1; i <= parts.length; i++) {
-              const relPath = parts.slice(0, i).join('/');
-              entries.set(relPath, {
-                name: parts[i - 1]!,
-                relPath,
-                kind: files.includes(relPath) ? 'file' : 'directory',
-                sizeBytes: null,
-                modifiedAt: null,
-              });
-            }
-          }
-        return { query, entries: [...entries.values()], matchedPaths };
-      }
-      case 'query_file_directory': {
         const directory = payload.directory as string | null;
         const prefix = directory ? directory + '/' : '';
-        const assets = [...gameImages.keys(), ...gameAudio.keys()]
-          .filter((path) => path.startsWith(receiver.manifest.modRoot + '/'))
-          .map((path) => [path, null] as const);
-        const files = [...new Map([...[...receiver.textFiles].map(([path, text]) => [path, text.length] as const), ...assets]).entries()];
-        return {
-          directory,
-          entries: [
-            ...new Map(
-              files
-                .map(([path, sizeBytes]) => [path.slice(receiver.manifest.modRoot.length + 1), sizeBytes] as const)
-                .filter(([path]) => path.startsWith(prefix))
-                .map(([path, sizeBytes]) => {
-                  const name = path.slice(prefix.length).split('/')[0]!;
-                  const relPath = prefix + name;
-                  return [
-                    name,
-                    {
-                      name,
-                      relPath,
-                      kind: path === relPath ? 'file' : 'directory',
-                      sizeBytes: path === relPath ? sizeBytes : null,
-                      modifiedAt: null,
-                    },
-                  ];
-                }),
-            ).values(),
-          ],
-        };
+        const root = receiver.manifest.modRoot + '/';
+        const files = new Set([...receiver.textFiles.keys(), ...gameImages.keys(), ...gameAudio.keys()]);
+        const query = command === 'query_file_search' ? String(payload.query).trim() : null;
+        const needle = query?.toLowerCase();
+        const candidates = new Set<string>();
+        for (const file of files) {
+          if (!file.startsWith(root + prefix)) continue;
+          const path = file.slice(root.length);
+          let end = path.indexOf('/', prefix.length);
+          while (end >= 0) {
+            candidates.add(path.slice(0, end));
+            if (query === null) break;
+            end = path.indexOf('/', end + 1);
+          }
+          if (end < 0) candidates.add(path);
+        }
+        const entries = new Map<string, T.FileEntry>(),
+          matchedPaths: string[] = [];
+        const encoder = new TextEncoder();
+        for (const candidate of candidates) {
+          if (
+            needle &&
+            !candidate
+              .slice(candidate.lastIndexOf('/') + 1)
+              .toLowerCase()
+              .includes(needle)
+          )
+            continue;
+          if (query !== null) matchedPaths.push(candidate);
+          let relPath = candidate;
+          while (!entries.has(relPath)) {
+            const path = root + relPath,
+              text = receiver.textFiles.get(path),
+              slash = relPath.lastIndexOf('/');
+            entries.set(relPath, {
+              relPath,
+              name: relPath.slice(slash + 1),
+              kind: files.has(path) ? 'file' : 'directory',
+              sizeBytes: text === undefined ? null : encoder.encode(text).byteLength,
+              modifiedAt: null,
+            });
+            if (query === null || slash < 0) break;
+            relPath = relPath.slice(0, slash);
+          }
+        }
+        return query === null ? { directory, entries: [...entries.values()] } : { query, entries: [...entries.values()], matchedPaths };
       }
       case 'query_file_text_target':
         return receiver.textFiles.has(receiver.manifest.modRoot + '/' + payload.relPath)
