@@ -1,6 +1,6 @@
-use super::super::model::ProjectSession;
+use super::super::model::{ProjectSession, ReferenceSnapshot};
 use super::super::session::{lock_ready_session, session_handle};
-use super::super::sources::core;
+use super::super::sources::core::CoreJsonLayers;
 use crate::errors::{AppError, AppResult};
 use crate::io::{self, FsRootBoundary};
 use crate::models::JsonDocumentFile;
@@ -8,9 +8,11 @@ use crate::models::file_content::JsonFileContent;
 use crate::models::{
     EntityFileLocation, JsonComposition, JsonSourceLayer, ResourceSource, windows_path_key,
 };
+#[cfg(test)]
+use crate::test_support::work_counts;
 use serde_json::Value;
-use std::collections::BTreeSet;
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 pub(crate) fn read_json_document(
     session_id: &str,
@@ -51,33 +53,108 @@ pub(in crate::services::project) fn json_composition(
     session: &ProjectSession,
     relative: &str,
 ) -> AppResult<JsonComposition> {
-    let mut roots = BTreeSet::from([windows_path_key(&session.manifest.mod_root)]);
-    let mut layers = Vec::new();
-    if let Some(game) = &session.manifest.starsector_root
-        && let Some(layer) = core::read_core_json_layer(game, relative)?
-        && roots.insert(windows_path_key(&layer.source.root))
-    {
-        layers.push(layer);
+    JsonLayerBatch::new(session)?.read(relative)
+}
+
+// One batch shares authorized directory discovery, never file contents across source revisions.
+struct LayerDirectory {
+    root: FsRootBoundary,
+    directories: BTreeMap<PathBuf, bool>,
+}
+
+impl LayerDirectory {
+    fn new(root: &Path) -> AppResult<Self> {
+        Ok(Self {
+            root: FsRootBoundary::new(root, "JSON layer")?,
+            directories: BTreeMap::new(),
+        })
     }
-    for source in session.preceding_references()? {
-        if roots.insert(windows_path_key(&source.identity.mod_root))
-            && let Some(mut layer) = source_layer(&source.session, relative)?
+
+    fn has_candidate(&mut self, relative: &str) -> AppResult<bool> {
+        let relative = io::validate_safe_relative_path(Path::new(relative), "JSON layer")?;
+        let path = self.root.root().join(relative);
+        let directory = path
+            .parent()
+            .expect("relative JSON path has an authorized parent");
+        let present = match self.directories.get(directory) {
+            Some(value) => *value,
+            None => {
+                let parent = self.root.resolve_absolute(directory, "JSON layer parent")?;
+                #[cfg(test)]
+                work_counts::record("layer-directory", &parent);
+                let present = parent.is_dir();
+                self.directories.insert(directory.to_path_buf(), present);
+                present
+            }
+        };
+        // Existing candidates still pass through the full source authorization, including leaf links.
+        Ok(present
+            && path
+                .try_exists()
+                .map_err(|error| AppError::from(error).at_path(&path))?)
+    }
+}
+
+pub(in crate::services::project) struct JsonLayerBatch<'a> {
+    session: &'a ProjectSession,
+    core: Option<(CoreJsonLayers, LayerDirectory)>,
+    references: Vec<(&'a ReferenceSnapshot, LayerDirectory)>,
+}
+
+impl<'a> JsonLayerBatch<'a> {
+    pub fn new(session: &'a ProjectSession) -> AppResult<Self> {
+        let mut roots = BTreeSet::from([windows_path_key(&session.manifest.mod_root)]);
+        let mut core = None;
+        if let Some(game) = &session.manifest.starsector_root {
+            let reader = CoreJsonLayers::new(game)?;
+            if roots.insert(windows_path_key(&reader.root.to_string_lossy())) {
+                let directory = LayerDirectory::new(&reader.root)?;
+                core = Some((reader, directory));
+            }
+        }
+        let mut references = Vec::new();
+        for source in session.preceding_references()? {
+            if roots.insert(windows_path_key(&source.identity.mod_root)) {
+                references.push((
+                    source.as_ref(),
+                    LayerDirectory::new(Path::new(&source.identity.mod_root))?,
+                ));
+            }
+        }
+        Ok(Self {
+            session,
+            core,
+            references,
+        })
+    }
+    pub fn read(&mut self, relative: &str) -> AppResult<JsonComposition> {
+        let mut layers = Vec::new();
+        if let Some((core, directory)) = &mut self.core
+            && directory.has_candidate(relative)?
+            && let Some(layer) = core.read(relative)?
         {
-            layer.source.reference = Some(Box::new(source.identity.clone()));
-            layer.source.source = ResourceSource::Reference;
             layers.push(layer);
         }
+        for (source, directory) in &mut self.references {
+            if directory.has_candidate(relative)?
+                && let Some(mut layer) = source_layer(&source.session, relative, &directory.root)?
+            {
+                layer.source.reference = Some(Box::new(source.identity.clone()));
+                layer.source.source = ResourceSource::Reference;
+                layers.push(layer);
+            }
+        }
+        let excluded = if relative == "data/config/settings.json" {
+            "vsync refreshRate fps devMode godMode playtestingMode colorblindMode resolutionOverride forceAspectRatio autoturnMode showEnemyWaypoints windowLocationX windowLocationY undecoratedWindow enableSoundFilters allowAnyJavaVersion allowForceQuitInIronMode useDefaultMouseCursor queryMaxAASamples maxAASamples aaSamplesOverride screenScaleOverride refreshRateOverride baseMemoryRequired maxMemoryFractionOfTotal minMemoryMB maxMemoryMB allowJVMRestartFromLauncher allowJVMRestartFromLauncherInDevMode requireTypingDeleteToDeleteSave".split_whitespace().map(str::to_owned).collect()
+        } else {
+            Vec::new()
+        };
+        Ok(JsonComposition {
+            layers,
+            excluded,
+            replace: replaces(self.session.manifest.mod_info.as_ref(), relative),
+        })
     }
-    let excluded = if relative == "data/config/settings.json" {
-        "vsync refreshRate fps devMode godMode playtestingMode colorblindMode resolutionOverride forceAspectRatio autoturnMode showEnemyWaypoints windowLocationX windowLocationY undecoratedWindow enableSoundFilters allowAnyJavaVersion allowForceQuitInIronMode useDefaultMouseCursor queryMaxAASamples maxAASamples aaSamplesOverride screenScaleOverride refreshRateOverride baseMemoryRequired maxMemoryFractionOfTotal minMemoryMB maxMemoryMB allowJVMRestartFromLauncher allowJVMRestartFromLauncherInDevMode requireTypingDeleteToDeleteSave".split_whitespace().map(str::to_owned).collect()
-    } else {
-        Vec::new()
-    };
-    Ok(JsonComposition {
-        layers,
-        excluded,
-        replace: replaces(session.manifest.mod_info.as_ref(), relative),
-    })
 }
 fn replaces(info: Option<&Value>, relative: &str) -> bool {
     relative != "data/config/settings.json"
@@ -91,8 +168,11 @@ fn replaces(info: Option<&Value>, relative: &str) -> bool {
                 })
             })
 }
-fn source_layer(session: &ProjectSession, relative: &str) -> AppResult<Option<JsonSourceLayer>> {
-    let boundary = FsRootBoundary::new(Path::new(&session.manifest.mod_root), "JSON layer")?;
+fn source_layer(
+    session: &ProjectSession,
+    relative: &str,
+    boundary: &FsRootBoundary,
+) -> AppResult<Option<JsonSourceLayer>> {
     let path = boundary.resolve_relative(relative, "JSON layer")?;
     if !path.is_file() {
         return Ok(None);
@@ -131,6 +211,10 @@ fn source_layer(session: &ProjectSession, relative: &str) -> AppResult<Option<Js
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    use super::LayerDirectory;
+    #[cfg(windows)]
+    use crate::test_support::TestWorkspace;
     use crate::test_support::file_formats;
 
     use crate::domain::json_composition;
@@ -149,6 +233,31 @@ mod tests {
     use crate::test_support::work_counts::count;
     use serde_json::json;
     use std::fs;
+    #[cfg(windows)]
+    #[test]
+    fn batch_checks_existing_layers_after_directory_replacement() {
+        let (work, outside, link) = TestWorkspace::junction("layer_replaced_directory", "linked");
+        let parent = work.join("data");
+        fs::create_dir(&parent).unwrap();
+        let mut scope = LayerDirectory::new(&work).unwrap();
+        assert!(!scope.has_candidate("data/missing.ship").unwrap());
+        fs::remove_dir(&parent).unwrap();
+        fs::rename(&link, &parent).unwrap();
+        let external = outside.join("target.ship");
+        fs::write(&external, "{}").unwrap();
+        assert!(scope.has_candidate("data/target.ship").unwrap());
+        assert_eq!(
+            scope
+                .root
+                .resolve_relative("data/target.ship", "JSON layer")
+                .unwrap_err()
+                .code(),
+            "path.link_rejected"
+        );
+        assert!(scope.has_candidate("../outside/target.ship").is_err());
+        fs::remove_dir(parent).unwrap();
+        work.close().unwrap();
+    }
     #[test]
     fn physical_sources_contribute_once_through_save_and_reopen() {
         if source_test_support::isolated_test() {

@@ -418,6 +418,70 @@ mod tests {
     }
 
     #[test]
+    fn batch_validation_checks_each_missing_layer_directory_once() {
+        let work = project_workspace("validation_layer_batch");
+        let root = work.join("mods/local");
+        let core = work.join("starsector-core");
+        fs::create_dir_all(root.join("data/hulls")).unwrap();
+        fs::create_dir_all(&core).unwrap();
+        let mut ids = Vec::new();
+        for index in 0..64 {
+            let id = format!("sample_{index}");
+            fs::write(
+                root.join(format!("data/hulls/{id}.ship")),
+                json!({"hullId":id,"width":index}).to_string(),
+            )
+            .unwrap();
+            ids.push(id);
+        }
+        let manifest = open_project_session_traced(
+            &root,
+            Some(&work),
+            &mut PerformanceTrace::new("validation.layers"),
+        )
+        .unwrap();
+        let read = || {
+            query_csv_validation(
+                &manifest.session_id,
+                ids.iter()
+                    .map(|id| CsvValidationEntity {
+                        kind: EntityKind::Ship,
+                        id: id.clone(),
+                    })
+                    .collect(),
+                vec![],
+                vec![],
+                vec![],
+            )
+            .unwrap()
+        };
+        let directory = core.join("data/hulls");
+        let before = work_counts::count("layer-directory", &directory);
+        let result = read();
+        assert_eq!(result.entities.len(), 64);
+        assert_eq!(result.entities["ship:sample_63"]["width"], 63);
+        assert_eq!(
+            work_counts::count("layer-directory", &directory) - before,
+            1
+        );
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(
+            directory.join("sample_0.ship"),
+            r#"{hullId:"sample_0",inherited:true}"#,
+        )
+        .unwrap();
+        let next = read();
+        assert_eq!(next.entities["ship:sample_0"]["inherited"], true);
+        assert_eq!(next.entities["ship:sample_0"]["width"], 0);
+        assert_eq!(
+            work_counts::count("layer-directory", &directory) - before,
+            2
+        );
+        release_project_session(&manifest.session_id).unwrap();
+        work.close().unwrap();
+    }
+
+    #[test]
     fn csv_validation_resolves_specs_images_sources_and_script_entries() {
         let root = project_workspace("csv_validation_sources");
         for directory in ["graphics/icons", "data/hulls", "data/scripts"] {

@@ -221,29 +221,38 @@ fn lock_core_cache(handle: &Mutex<CoreCacheEntry>) -> AppResult<MutexGuard<'_, C
         .map_err(|_| AppError::message("cache.lock_poisoned", "core cache lock poisoned"))
 }
 
-pub(in crate::services::project) fn read_core_json_layer(
-    game: &str,
-    relative: &str,
-) -> AppResult<Option<JsonSourceLayer>> {
-    let handle = core_cache_handle(game)?;
-    let mut entry = lock_core_cache(&handle)?;
-    let path = entry.sources.path(relative)?;
-    if !path.is_file() {
-        return Ok(None);
+pub(in crate::services::project) struct CoreJsonLayers {
+    handle: Arc<Mutex<CoreCacheEntry>>,
+    pub root: PathBuf,
+}
+impl CoreJsonLayers {
+    pub fn new(game: &str) -> AppResult<Self> {
+        let handle = core_cache_handle(game)?;
+        let root = lock_core_cache(&handle)?.sources.root().to_path_buf();
+        Ok(Self { handle, root })
     }
-    let data = entry.sources.json(&path)?;
-    Ok(Some(JsonSourceLayer {
-        source: EntityFileLocation {
-            reference: None,
-            source: ResourceSource::Core,
-            root: core_dir(game)?.to_string_lossy().into(),
-            rel_path: relative.into(),
-            path: path.to_string_lossy().into(),
-        },
-        version: entry.sources.versions[relative].clone(),
-        data,
-        replace: false,
-    }))
+
+    pub fn read(&self, relative: &str) -> AppResult<Option<JsonSourceLayer>> {
+        let mut entry = lock_core_cache(&self.handle)?;
+        let path = entry.sources.path(relative)?;
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let data = entry.sources.json(&path)?;
+        let key = entry.sources.key(&path);
+        Ok(Some(JsonSourceLayer {
+            source: EntityFileLocation {
+                reference: None,
+                source: ResourceSource::Core,
+                root: self.root.to_string_lossy().into(),
+                rel_path: relative.into(),
+                path: path.to_string_lossy().into(),
+            },
+            version: entry.sources.versions[&key].clone(),
+            data,
+            replace: false,
+        }))
+    }
 }
 
 fn begin_core_flight(key: String, product: &'static str) -> AppResult<(Arc<CoreFlight>, bool)> {
@@ -1746,14 +1755,21 @@ mod tests {
         let path = path.canonicalize().unwrap();
         let root = work.to_string_lossy().into_owned();
         for _ in 0..2 {
-            read_core_json_layer(&root, "data/config/settings.json").unwrap();
+            CoreJsonLayers::new(&root)
+                .unwrap()
+                .read("data/config/settings.json")
+                .unwrap();
         }
         assert_eq!(work_counts::count("read", &path), 1);
         thread::scope(|scope| {
             let tasks = (0..4)
                 .map(|_| {
-                    scope
-                        .spawn(|| read_core_json_layer(&root, "data/config/settings.json").unwrap())
+                    scope.spawn(|| {
+                        CoreJsonLayers::new(&root)
+                            .unwrap()
+                            .read("data/config/settings.json")
+                            .unwrap()
+                    })
                 })
                 .collect::<Vec<_>>();
             for task in tasks {
@@ -1763,7 +1779,9 @@ mod tests {
         assert_eq!(work_counts::count("read", &path), 1);
         fs::write(&path, "{sample:2}").unwrap();
         invalidate_core_cache(&root).unwrap();
-        let updated = read_core_json_layer(&root, "data/config/settings.json")
+        let updated = CoreJsonLayers::new(&root)
+            .unwrap()
+            .read("data/config/settings.json")
             .unwrap()
             .unwrap();
         assert_eq!(updated.data["sample"], 2);

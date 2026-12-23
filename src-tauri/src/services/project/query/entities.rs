@@ -2,9 +2,10 @@ use super::super::definitions::entity_definitions::entity_definition;
 use super::super::model::{self, MISSION_LIST_TABLE_KEY, ProjectSession};
 use super::super::resources::entity_references::entity_list_resource_refs;
 use super::super::session::{csv_tables, lock_ready_session, session_handle};
-use super::{entity_presentation, entity_targets, json_layers};
+use super::json_layers::JsonLayerBatch;
+use super::{entity_presentation, entity_targets};
 use crate::domain::{entity_definitions, json_composition};
-use crate::errors::AppResult;
+use crate::errors::{AppError, AppResult};
 use crate::models::file_content::JsonFileContent;
 use crate::models::{
     CsvTableKey, EntityData, EntityKind, EntityLocationEntry, EntityLocationTarget, ResourceSource,
@@ -299,52 +300,60 @@ pub(in crate::services::project) fn query_entity_specs(
     ids: &[String],
 ) -> AppResult<Vec<Option<Value>>> {
     let handle = session_handle(session_id)?;
-    let session = lock_ready_session(&handle)?;
+    // Project data and source records are shared immutable snapshots. Keep navigation free while composing a large table.
+    let session = lock_ready_session(&handle)?.clone();
     let available = entity_spec_paths(&session, kind)?;
-    ids.iter()
+    let mut layers = JsonLayerBatch::new(&session)?;
+    let indexed = match kind {
+        EntityKind::Variant => session
+            .variant_files
+            .iter()
+            .map(|file| (&file.variant_id, &file.data))
+            .collect::<BTreeMap<_, _>>(),
+        EntityKind::Skin => session
+            .skin_files
+            .iter()
+            .map(|file| (&file.skin_hull_id, &file.data))
+            .collect(),
+        _ => BTreeMap::new(),
+    };
+    let empty = Value::Object(Default::default());
+    let result = ids
+        .iter()
         .map(|id| {
+            // Only physical records establish existence; CSV registration supplies no spec content.
+            let Some(relative) = available.get(id) else {
+                return Ok(None);
+            };
             let local = session
                 .spec_records(kind)
                 .and_then(|records| records.get(id))
                 .filter(|record| record.location.source == ResourceSource::Mod)
-                .map(|record| (record.location.rel_path.clone(), record.data.clone()))
-                .or_else(|| match kind {
-                    EntityKind::Variant => session
-                        .variant_files
-                        .iter()
-                        .find(|file| &file.variant_id == id)
-                        .map(|file| (file.rel_path.clone(), file.data.clone())),
-                    EntityKind::Skin => session
-                        .skin_files
-                        .iter()
-                        .find(|file| &file.skin_hull_id == id)
-                        .map(|file| (file.rel_path.clone(), file.data.clone())),
-                    _ => None,
-                });
-            // Only physical records establish existence; CSV registration supplies no spec content.
-            let owns_file = local.is_some();
-            let record = available.get(id).map(|relative| {
-                (
-                    relative.clone(),
-                    local
-                        .map(|(_, data)| data)
-                        .unwrap_or_else(|| Value::Object(Default::default())),
-                )
-            });
-            record
-                .map(|(relative, local)| {
-                    let mut composition = json_layers::json_composition(&session, &relative)?;
-                    composition.replace &= owns_file;
-                    json_composition::compose_game_json(&composition, &local)
-                })
-                .transpose()
+                .map(|record| &record.data)
+                .or_else(|| indexed.get(id).copied());
+            let mut composition = layers.read(relative)?;
+            composition.replace &= local.is_some();
+            json_composition::compose_game_json(&composition, local.unwrap_or(&empty)).map(Some)
         })
-        .collect()
+        .collect::<AppResult<Vec<_>>>()?;
+    let active = session_handle(session_id)?;
+    let current = lock_ready_session(&active)?;
+    if (!session.references.is_empty() || !current.references.is_empty())
+        && session.reference_revision != current.reference_revision
+        || session.source_versions != current.source_versions
+    {
+        return Err(AppError::message(
+            "reference.changed",
+            "引用来源已变化，请刷新来源",
+        ));
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
 mod tests {
     use crate::services::project_sync::release_project_session;
+    use std::sync::Arc;
 
     use super::super::super::definitions::entity_definitions::registered_mission_rows;
     use super::super::super::session::open_project_session_traced;
@@ -365,8 +374,6 @@ mod tests {
     use std::collections::HashMap;
     #[cfg(test)]
     use std::fs;
-    #[cfg(test)]
-    use std::sync::Arc;
 
     #[test]
     fn location_catalog_resolves_only_local_business_identities() {
