@@ -243,6 +243,7 @@ export function useCsvRangeSelection(options: {
     bounds,
     revision,
     rowsMode,
+    selectedKeys,
     selectedRows,
     selectRow,
     setRows,

@@ -96,6 +96,11 @@ describe('CSV range pointer lifecycle', () => {
     expect(range.bounds.value).toEqual({ top: 0, bottom: 1999, left: 0, right: 1 });
     expect(lookup.mock.calls.length).toBeLessThanOrEqual(2);
     expect(range.rowRange(1000)).toBe('0:1');
+    expect(range.selectedKeys.value.size).toBe(2000);
+    range.selectRow('row-1000', true);
+    expect(range.selectedKeys.value.has('row-1000')).toBe(false);
+    expect(range.rowRange(1000)).toBe('');
+    expect(range.selectedRows.value).toHaveLength(1999);
   });
   it('leaves short clicks without capture, input submission or activation', async () => {
     const { range, event, inputs, activate, release, frames } = fixture();

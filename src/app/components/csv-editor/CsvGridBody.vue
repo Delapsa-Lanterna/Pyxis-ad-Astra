@@ -8,7 +8,7 @@
       :columns="columns"
       :source-index="sourceIndex"
       :selected="selectedRowKey === entry.item.rowKey"
-      :row-selected="selectedRows?.includes(entry.item.rowKey) ?? false"
+      :row-selected="selectedRows.has(entry.item.rowKey)"
       :selected-column="selectedRowKey === entry.item.rowKey ? selectedColumn : null"
       :range-columns="rangeForRow?.(entry.index) ?? ''"
       :is-dirty="isDirty"
@@ -31,7 +31,7 @@ const props = defineProps<{
   columns: CsvRenderColumn[];
   sourceIndex: CsvSourceIndex;
   selectedRowKey: string | null;
-  selectedRows?: string[];
+  selectedRows: ReadonlySet<string>;
   selectedColumn?: string | null;
   rangeForRow?: (index: number) => string;
   isDirty: (rowKey: string, column: string) => boolean;

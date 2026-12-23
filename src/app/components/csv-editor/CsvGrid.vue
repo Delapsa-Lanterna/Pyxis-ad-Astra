@@ -37,7 +37,7 @@
           :columns="renderColumns"
           :is-dirty="isDirty"
           :selected-row-key="selectedRowKey"
-          :selected-rows="range.selectedRows.value"
+          :selected-rows="range.selectedKeys.value"
           :selected-column="selectedColumn"
           :range-for-row="range.rowRange"
           :source-index="model.sourceIndex"
@@ -162,7 +162,10 @@ const viewport = useRetainedList(
   24,
   4,
   () => ({ ...context.target, kind: 'csv' }),
-  () => (editorTarget.value ? [editorTarget.value.rowKey] : []),
+  () => {
+    const key = editorTarget.value?.rowKey ?? (selectedColumn.value && props.selectedRowKey);
+    return key ? [key] : [];
+  },
 );
 const overlayRef = useTemplateRef<HTMLDivElement>('overlayRef');
 const scrollTop = ref(0),
@@ -219,10 +222,17 @@ function cellAnchor(rowKey: string, column: string) {
     ) ?? null
   );
 }
+const selectedRowMounted = computed(() =>
+  Boolean(
+    selectedColumn.value && viewport.entries.value.some((entry) => entry.kind === 'item' && entry.item.rowKey === props.selectedRowKey),
+  ),
+);
 watch(
-  () => [props.selectedRowKey, selectedColumn.value, props.model.rowsByKey[props.selectedRowKey!], renderColumns.value],
+  [() => props.selectedRowKey, selectedColumn, selectedRowMounted, renderColumns],
   () => {
-    selectionAnchor.value = selectedColumn.value && props.selectedRowKey ? cellAnchor(props.selectedRowKey, selectedColumn.value) : null;
+    const focused = selectionInput.value === document.activeElement;
+    selectionAnchor.value = selectedRowMounted.value ? cellAnchor(props.selectedRowKey!, selectedColumn.value!) : null;
+    if (focused) void focusSelection();
   },
   { flush: 'post' },
 );
@@ -358,15 +368,7 @@ onMounted(() => {
 });
 onScopeDispose(() => resizeObserver.disconnect());
 
-let scrollFrame = 0;
-function handleScroll() {
-  if (!scrollFrame)
-    scrollFrame = requestAnimationFrame(() => {
-      scrollFrame = 0;
-      syncViewportMetrics();
-    });
-}
-onScopeDispose(() => cancelAnimationFrame(scrollFrame));
+const handleScroll = useLayoutFrame(() => syncViewportMetrics(false));
 
 function activateCell(row: CsvRowRecord, column: CsvGridColumn, event: MouseEvent) {
   if (range.consumeClick()) return;
@@ -411,7 +413,7 @@ function prepareMenu(event: MouseEvent) {
   const rowElement = target.closest<HTMLElement>('[data-row-key]');
   if (rowElement && (range.rowsMode.value || target.closest('[role=rowheader]'))) {
     const key = rowElement.dataset.rowKey!;
-    if (!range.selectedRows.value.includes(key)) range.selectRow(key);
+    if (!range.selectedKeys.value.has(key)) range.selectRow(key);
     return;
   }
   const cell = target.closest<HTMLElement>('[data-column-key]');
@@ -612,14 +614,17 @@ useWindowShortcuts({
 });
 
 // Read viewport geometry at scroll/resize boundaries to keep layout work out of the mount loop.
-function syncViewportMetrics() {
+function syncViewportMetrics(refresh = true) {
   const panel = panelRef.value;
+  const start = viewport.startIndex.value,
+    end = viewport.endIndex.value;
   scrollTop.value = panel?.scrollTop ?? 0;
   scrollLeft.value = panel?.scrollLeft ?? 0;
   viewportWidth.value = panel?.clientWidth ?? 0;
   viewportHeight.value = panel?.clientHeight ?? 0;
   viewport.setViewportMetrics({ clientHeight: viewportHeight.value, scrollTop: scrollTop.value });
-  emit('request-window', viewport.startIndex.value, Math.max(0, viewport.endIndex.value - viewport.startIndex.value));
+  if (refresh || start !== viewport.startIndex.value || end !== viewport.endIndex.value)
+    emit('request-window', viewport.startIndex.value, viewport.endIndex.value - viewport.startIndex.value);
 }
 
 function clearActiveCell() {

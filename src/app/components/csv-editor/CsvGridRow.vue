@@ -122,10 +122,10 @@ const emit = defineEmits<{
   'activate-cell': [row: CsvRowRecord, column: CsvGridColumn, event: MouseEvent];
   'select-row': [key: string];
 }>();
+const range = computed(() => (props.rangeColumns ? props.rangeColumns.split(':').map(Number) : null));
 function inRange(index: number) {
-  if (!props.rangeColumns) return false;
-  const [left, right] = props.rangeColumns.split(':').map(Number);
-  return index >= left! && index <= right!;
+  const bounds = range.value;
+  return bounds !== null && index >= bounds[0]! && index <= bounds[1]!;
 }
 function handleClick(event: MouseEvent) {
   const cell = (event.target as Element).closest<HTMLElement>('[data-column-key]');

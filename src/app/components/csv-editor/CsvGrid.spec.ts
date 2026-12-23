@@ -124,13 +124,63 @@ function mountGrid(model = modelFixture(), smart = false, anchored = false, real
   return fixture.surface;
 }
 
+function gridFrames() {
+  const frames = new Map<number, FrameRequestCallback>();
+  let sequence = 0;
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    frames.set(++sequence, callback);
+    return sequence;
+  });
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
+  async function paint() {
+    await flushPromises();
+    while (frames.size) {
+      const batch = [...frames.values()];
+      frames.clear();
+      for (const callback of batch) callback(performance.now());
+      await flushPromises();
+    }
+  }
+  return { frames, paint };
+}
+
 describe('CsvGrid', () => {
+  it.each([
+    [0, 0, 0, 0],
+    [20, 240, 0, 20],
+    [1000, 480, 10, 30],
+    [1000, 23760, 980, 20],
+  ])('requests a bounded window for %i rows at %i pixels and shares horizontal scroll work', async (total, top, start, count) => {
+    const { paint, frames } = gridFrames();
+    const model = modelFixture();
+    model.rowKeys = Array.from({ length: total }, (_, index) => 'key-' + index);
+    model.rowsByKey = Object.fromEntries(model.rowKeys.map((key) => [key, csvDraftRow({ id: key }, key)]));
+    const grid = mountGrid(model);
+    await paint();
+    const panel = grid.get('.table-panel');
+    panel.element.scrollTop = top;
+    await panel.trigger('scroll');
+    await paint();
+    const requests = grid.emitted('request-window')!;
+    expect(requests.at(-1)).toEqual([start, count]);
+    expect(grid.findAll('.row-slot').map((row) => row.text())).toEqual(model.rowKeys.slice(start, start + count));
+    const previous = requests.length;
+    for (const left of [1, 50, 100]) {
+      panel.element.scrollLeft = left;
+      await panel.trigger('scroll');
+    }
+    expect(frames.size).toBe(1);
+    await paint();
+    expect(grid.emitted('request-window')).toHaveLength(previous);
+  });
   it('retains only the active input anchor while distant rows release', async () => {
+    const { paint } = gridFrames();
     const model = modelFixture();
     model.rowKeys = Array.from({ length: 200 }, (_, index) => 'key-' + index);
     model.rowsByKey = Object.fromEntries(model.rowKeys.map((key) => [key, csvDraftRow({ id: key }, key)]));
     const grid = mountGrid(model, false, true);
-    await vi.waitFor(() => expect(grid.find('.row-slot').exists()).toBe(true));
+    await paint();
+    const first = grid.get('[data-row-key="key-0"]').element;
     await grid.get('.csv-cell-frame').trigger('dblclick');
     await flushPromises();
     const input = grid.get<HTMLTextAreaElement>('textarea');
@@ -138,7 +188,8 @@ describe('CsvGrid', () => {
     const panel = grid.get('.table-panel');
     panel.element.scrollTop = 2400;
     await panel.trigger('scroll');
-    await vi.waitFor(() => expect(grid.find('[data-row-key="key-100"]').exists()).toBe(true));
+    await paint();
+    expect(grid.find('[data-row-key="key-100"]').exists()).toBe(true);
     expect(input.element.isConnected).toBe(true);
     expect(input.element.value).toBe('pending draft');
     expect(fixture.inputs.dirty.value).toBe(true);
@@ -146,7 +197,21 @@ describe('CsvGrid', () => {
     await input.trigger('keydown', { key: 'Enter' });
     await flushPromises();
     expect(fixture.updates.at(-1)).toMatchObject({ value: 'pending draft' });
+    // Enter releases the old editor, scrolls to row two and schedules a fresh viewport for the next frame.
     expect(grid.find('[data-row-key="key-0"]').exists()).toBe(false);
+    expect(input.element.isConnected).toBe(false);
+    expect(fixture.props.value.selectedRowKey).toBe('key-1');
+    expect(panel.element.scrollTop).toBe(24);
+    await paint();
+    expect(grid.get('[data-row-key="key-0"]').element).not.toBe(first);
+    const selection = grid.get('[data-row-key="key-1"] .csv-cell-selection-input').element;
+    expect(document.activeElement).toBe(selection);
+    panel.element.scrollTop = 2400;
+    await panel.trigger('scroll');
+    await paint();
+    expect(grid.find('[data-row-key="key-0"]').exists()).toBe(false);
+    expect(document.activeElement).toBe(selection);
+    expect(grid.findAll('.row-slot').length).toBeLessThanOrEqual(31);
   });
   it('locates cells and repeats row-only location without changing content', async () => {
     const model = modelFixture();
