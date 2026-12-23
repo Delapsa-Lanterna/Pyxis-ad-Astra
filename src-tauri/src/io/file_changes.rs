@@ -620,21 +620,32 @@ fn apply_transaction_changes(
                 after_files: change.before_files.clone(),
             };
             if change.before_path == change.after_path {
-                return Ok(vec![original]);
+                return vec![original];
             }
             if same_physical_path(
                 Path::new(&change.before_path),
                 Path::new(&change.after_path),
             ) {
                 original.before_path.clone_from(&change.after_path);
-                return Ok(vec![original]);
+                return vec![original];
             }
-            Ok(vec![
-                original,
-                build_current_state(Path::new(&change.after_path))?,
-            ])
+            // A distinct rename can only claim a vacant destination. Its inverse removes the same kind.
+            let destination = FileChangeRecord {
+                kind: change.kind,
+                before_path: change.after_path.clone(),
+                after_path: change.after_path.clone(),
+                before_exists: true,
+                before_text: None,
+                before_data_base64: None,
+                before_files: Vec::new(),
+                after_exists: false,
+                after_text: None,
+                after_data_base64: None,
+                after_files: Vec::new(),
+            };
+            vec![original, destination]
         })
-        .collect::<AppResult<Vec<_>>>()?;
+        .collect::<Vec<_>>();
     for (index, change) in changes.iter().enumerate() {
         let mut started = false;
         let applied = (|| {
@@ -648,15 +659,7 @@ fn apply_transaction_changes(
             // A conflict observed before applying a step belongs to the external writer.
             lease.paths.clear();
             validate_change_boundary(&lease.root, change)?;
-            apply_one(change, || {
-                lease.paths.clear();
-                lease.files.lock().expect("owned source capture").clear();
-                validate_change_boundary(&lease.root, change)?;
-                require_change_source(change)?;
-                // Same-name creation uses a non-replacing publish. A collision is never our output.
-                started = change.before_exists || matches!(change.kind, FileChangeKind::Directory);
-                Ok(change.before_exists)
-            })
+            apply_one(change, &mut started, || verify_step(lease, change, change))
         })();
         if let Err(error) = applied {
             lease.files.lock().expect("owned source capture").clear();
@@ -695,7 +698,9 @@ fn apply_transaction_changes(
                                 return Err(version_conflict(&original.after_path));
                             }
                         }
-                        apply_one(original, || Ok(current.after_exists))
+                        apply_one(original, &mut false, || {
+                            verify_step(lease, original, &current)
+                        })
                     })();
                     match restored {
                         Ok(()) => break,
@@ -745,6 +750,18 @@ fn apply_transaction_changes(
     lease.files.lock().expect("owned source capture").clear();
     lease.paths.clear();
     Ok(())
+}
+
+fn verify_step(
+    lease: &RootWriteLease,
+    change: &FileChangeRecord,
+    expected: &FileChangeRecord,
+) -> AppResult<bool> {
+    lease.paths.clear();
+    lease.files.lock().expect("owned source capture").clear();
+    validate_change_boundary(&lease.root, change)?;
+    require_change_source(expected)?;
+    Ok(expected.before_exists)
 }
 
 fn matches_output(current: &FileChangeRecord, expected: &FileChangeRecord) -> bool {
@@ -827,14 +844,26 @@ fn validate_relative_path(path: &str) -> AppResult<&Path> {
     validate_safe_relative_path(Path::new(path), "relative file")
 }
 
-fn apply_one(change: &FileChangeRecord, verify: impl FnOnce() -> AppResult<bool>) -> AppResult<()> {
+fn apply_one(
+    change: &FileChangeRecord,
+    started: &mut bool,
+    verify: impl FnOnce() -> AppResult<bool>,
+) -> AppResult<()> {
     match change.kind {
-        FileChangeKind::File => apply_file_change(change, verify),
-        FileChangeKind::Directory => {
-            verify()?;
-            apply_directory_change(change)
-        }
+        FileChangeKind::File => apply_file_change(change, started, verify),
+        FileChangeKind::Directory => apply_directory_change(change, started, verify()?),
     }
+}
+
+fn rename_source(source: &Path, target: &Path) -> AppResult<()> {
+    require_rename_target(source, target)?;
+    // A name claimed after verification belongs to the other writer. Case-only moves retain the source identity.
+    #[cfg(windows)]
+    if !same_physical_path(source, target) {
+        return publish_file(source, target, false)
+            .map_err(|error| AppError::from(error).at_path(target));
+    }
+    fs::rename(source, target).map_err(|error| AppError::from(error).at_path(target))
 }
 
 #[cfg(windows)]
@@ -921,6 +950,7 @@ fn publish_bytes(
 
 fn apply_file_change(
     change: &FileChangeRecord,
+    started: &mut bool,
     verify: impl FnOnce() -> AppResult<bool>,
 ) -> AppResult<()> {
     let source = Path::new(&change.before_path);
@@ -955,25 +985,34 @@ fn apply_file_change(
     publish_bytes(path, &bytes, || {
         let exists = verify()?;
         if source != path && exists {
-            require_rename_target(source, path)?;
-            fs::rename(source, path)?;
+            rename_source(source, path)?;
         }
+        *started = exists;
         Ok(exists)
     })
 }
 
-fn apply_directory_change(change: &FileChangeRecord) -> AppResult<()> {
+fn apply_directory_change(
+    change: &FileChangeRecord,
+    started: &mut bool,
+    exists: bool,
+) -> AppResult<()> {
     let path = Path::new(&change.after_path);
-    if change.before_path != change.after_path && Path::new(&change.before_path).exists() {
-        require_rename_target(Path::new(&change.before_path), path)?;
-        fs::rename(&change.before_path, path)?;
-    }
-    if path.exists() {
+    if exists {
+        if change.before_path != change.after_path {
+            rename_source(Path::new(&change.before_path), path)?;
+            *started = true;
+        }
         validate_walk_entry(path, "directory change")?;
+        *started = true;
         fs::remove_dir_all(path)?;
     }
     if change.after_exists {
-        fs::create_dir_all(path)?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::create_dir(path)?;
+        *started = true;
         for file in &change.after_files {
             let rel = validate_relative_path(&file.rel_path)?;
             let target = path.join(rel);
@@ -1166,6 +1205,68 @@ mod tests {
     #[cfg(test)]
     use std::time::Instant;
     use std::{fs, thread};
+
+    #[test]
+    fn renamed_directory_is_removed_and_original_tree_restored_after_later_failure() {
+        let root = project_workspace("restore_directory_rename");
+        let before = root.join("old");
+        fs::create_dir_all(before.join("nested/empty")).unwrap();
+        fs::write(before.join("nested/a.bin"), [0, 255, 7]).unwrap();
+        fs::write(before.join("data.txt"), "original\r\n").unwrap();
+        let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+        let mut files = builder.directory_files("old").unwrap();
+        files
+            .iter_mut()
+            .find(|entry| entry.rel_path == "data.txt")
+            .unwrap()
+            .text = Some("submitted".into());
+        builder.rename_directory("old", "new", files).unwrap();
+        builder
+            .text_file("other.txt", Some("submitted".into()))
+            .unwrap();
+        fs::write(root.join("other.txt"), "external").unwrap();
+        let error = builder.apply().unwrap_err();
+        assert_eq!(error.code(), "write.version_conflict");
+        assert!(!root.join("new").exists());
+        assert_eq!(fs::read(root.join("other.txt")).unwrap(), b"external");
+        assert_eq!(fs::read(before.join("data.txt")).unwrap(), b"original\r\n");
+        assert_eq!(fs::read(before.join("nested/a.bin")).unwrap(), [0, 255, 7]);
+        assert!(before.join("nested/empty").is_dir());
+        root.close().unwrap();
+    }
+
+    #[test]
+    fn rename_collision_after_verification_does_not_start_a_restore() {
+        for directory in [false, true] {
+            let root = project_workspace("rename_claimed");
+            let before = root.join("old");
+            let after = root.join("new");
+            let mut change = if directory {
+                fs::create_dir(&before).unwrap();
+                build_directory_replace_change(&before, Vec::new()).unwrap()
+            } else {
+                fs::write(&before, "original").unwrap();
+                build_text_change(&before, Some("submitted".into())).unwrap()
+            };
+            change.after_path = after.to_string_lossy().into_owned();
+            let mut started = false;
+            let error = apply_one(&change, &mut started, || {
+                require_change_source(&change)?;
+                fs::write(&after, "external")?;
+                Ok(true)
+            })
+            .unwrap_err();
+            assert_eq!(error.code(), "spec.target_exists");
+            assert!(!started);
+            assert_eq!(fs::read(&after).unwrap(), b"external");
+            if directory {
+                assert!(before.is_dir())
+            } else {
+                assert_eq!(fs::read(&before).unwrap(), b"original")
+            }
+            root.close().unwrap();
+        }
+    }
 
     #[test]
     fn creation_does_not_replace_an_externally_claimed_name() {
@@ -2042,6 +2143,46 @@ mod tests {
         );
 
         assert!(result.is_err());
+        root.close().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn replay_rejects_junction_parent_and_directory_delete() {
+        let (root, outside, link) = TestWorkspace::junction("replay_junction", "linked");
+        let external = outside.join("outside.txt");
+        fs::write(&external, "external").unwrap();
+        for (kind, path) in [
+            (FileChangeKind::File, link.join("added.txt")),
+            (FileChangeKind::Directory, link.clone()),
+        ] {
+            let file = matches!(kind, FileChangeKind::File);
+            let target = path.to_string_lossy().into_owned();
+            let change = FileChangeRecord {
+                kind,
+                before_path: target.clone(),
+                after_path: target,
+                before_exists: !file,
+                before_text: None,
+                before_data_base64: None,
+                before_files: Vec::new(),
+                after_exists: file,
+                after_text: file.then(|| "added".into()),
+                after_data_base64: None,
+                after_files: Vec::new(),
+            };
+            let error = apply_file_change_set(
+                &root.to_string_lossy(),
+                FileChangeReplayDirection::Redo,
+                vec![change],
+            )
+            .unwrap_err();
+            assert_eq!(error.code(), "path.link_rejected");
+            assert_eq!(fs::read(&external).unwrap(), b"external");
+            assert!(!outside.join("added.txt").exists());
+            assert!(link.is_dir());
+        }
+        fs::remove_dir(link).unwrap();
         root.close().unwrap();
     }
 
