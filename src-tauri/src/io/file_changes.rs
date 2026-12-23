@@ -1,8 +1,5 @@
 use crate::errors::{AppError, AppResult};
-use crate::io::{
-    FsRootBoundary, PathReadBatch, validate_safe_relative_path, validate_walk_entry,
-    write_utf8_no_bom,
-};
+use crate::io::{FsRootBoundary, PathReadBatch, validate_safe_relative_path, validate_walk_entry};
 use crate::models::file_content::{CsvSource, JsonSource};
 use crate::models::{
     FileChangeKind, FileChangeRecord, FileChangeReplayDirection, FileSnapshot, FileVersion,
@@ -15,9 +12,18 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::{Error, ErrorKind, Write};
+#[cfg(windows)]
+use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::process;
+#[cfg(windows)]
+use std::ptr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, Weak};
 use walkdir::WalkDir;
+#[cfg(windows)]
+use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW, ReplaceFileW};
 
 static ROOT_WRITE_COORDINATORS: LazyLock<Mutex<BTreeMap<String, Weak<RootWriteCoordinator>>>> =
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
@@ -641,11 +647,16 @@ fn apply_transaction_changes(
             })?;
             // A conflict observed before applying a step belongs to the external writer.
             lease.paths.clear();
-            lease.files.lock().expect("owned source capture").clear();
             validate_change_boundary(&lease.root, change)?;
-            require_change_source(change)?;
-            started = true;
-            apply_one(change)
+            apply_one(change, || {
+                lease.paths.clear();
+                lease.files.lock().expect("owned source capture").clear();
+                validate_change_boundary(&lease.root, change)?;
+                require_change_source(change)?;
+                // Same-name creation uses a non-replacing publish. A collision is never our output.
+                started = change.before_exists || matches!(change.kind, FileChangeKind::Directory);
+                Ok(change.before_exists)
+            })
         })();
         if let Err(error) = applied {
             lease.files.lock().expect("owned source capture").clear();
@@ -684,7 +695,7 @@ fn apply_transaction_changes(
                                 return Err(version_conflict(&original.after_path));
                             }
                         }
-                        apply_one(original)
+                        apply_one(original, || Ok(current.after_exists))
                     })();
                     match restored {
                         Ok(()) => break,
@@ -816,48 +827,139 @@ fn validate_relative_path(path: &str) -> AppResult<&Path> {
     validate_safe_relative_path(Path::new(path), "relative file")
 }
 
-fn apply_one(change: &FileChangeRecord) -> AppResult<()> {
+fn apply_one(change: &FileChangeRecord, verify: impl FnOnce() -> AppResult<bool>) -> AppResult<()> {
     match change.kind {
-        FileChangeKind::File => apply_file_change(change),
-        FileChangeKind::Directory => apply_directory_change(change),
+        FileChangeKind::File => apply_file_change(change, verify),
+        FileChangeKind::Directory => {
+            verify()?;
+            apply_directory_change(change)
+        }
     }
 }
 
-fn apply_file_change(change: &FileChangeRecord) -> AppResult<()> {
-    let source = &change.before_path;
-    let target = &change.after_path;
-    let path = Path::new(target);
+#[cfg(windows)]
+fn publish_file(temporary: &Path, target: &Path, replace: bool) -> Result<(), Error> {
+    let wide = |path: &Path| {
+        path.as_os_str()
+            .encode_wide()
+            .chain([0])
+            .collect::<Vec<_>>()
+    };
+    let output = wide(target);
+    let prepared = wide(temporary);
+    // Both paths are absolute, NUL-terminated and backed by live storage for the synchronous call.
+    // ReplaceFile preserves target metadata, while MoveFileEx refuses a concurrent creation.
+    let success = unsafe {
+        if replace {
+            ReplaceFileW(
+                output.as_ptr(),
+                prepared.as_ptr(),
+                ptr::null(),
+                0,
+                ptr::null(),
+                ptr::null(),
+            )
+        } else {
+            MoveFileExW(prepared.as_ptr(), output.as_ptr(), MOVEFILE_WRITE_THROUGH)
+        }
+    };
+    if success == 0 {
+        Err(Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+fn publish_file(temporary: &Path, target: &Path, replace: bool) -> Result<(), Error> {
+    if replace {
+        fs::rename(temporary, target)
+    } else {
+        fs::hard_link(temporary, target)?;
+        fs::remove_file(temporary)
+    }
+}
+
+fn publish_bytes(
+    path: &Path,
+    bytes: &[u8],
+    prepare: impl FnOnce() -> AppResult<bool>,
+) -> AppResult<()> {
+    static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
+    let (temporary, mut file) = loop {
+        let sequence = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
+        let temporary = path.with_file_name(format!(".pyxis-{}-{sequence}.tmp", process::id()));
+        match fs::File::create_new(&temporary) {
+            Ok(file) => break (temporary, file),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(AppError::from(error).at_path(path)),
+        }
+    };
+    let prepared = file.write_all(bytes).and_then(|_| file.sync_all());
+    drop(file);
+    let published = prepared
+        .map_err(|error| AppError::from(error).at_path(path))
+        .and_then(|_| prepare())
+        .and_then(|replace| {
+            publish_file(&temporary, path, replace)
+                .map_err(|error| AppError::from(error).at_path(path))
+        });
+    if let Err(failure) = published {
+        if let Err(cleanup) = fs::remove_file(&temporary)
+            && cleanup.kind() != ErrorKind::NotFound
+        {
+            return Err(AppError::context(
+                format!("清理写入临时文件失败 ({}): {cleanup}", temporary.display()),
+                failure,
+            )
+            .at_path(path));
+        }
+        return Err(failure);
+    }
+    Ok(())
+}
+
+fn apply_file_change(
+    change: &FileChangeRecord,
+    verify: impl FnOnce() -> AppResult<bool>,
+) -> AppResult<()> {
+    let source = Path::new(&change.before_path);
+    let path = Path::new(&change.after_path);
     if path.exists() {
         validate_walk_entry(path, "file change")?;
     }
-    if source != target && Path::new(source).exists() {
-        require_rename_target(Path::new(source), path)?;
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
+    if !change.after_exists {
+        if verify()? {
+            fs::remove_file(source)?;
         }
-        fs::rename(source, path)?;
+        return Ok(());
     }
-    if change.after_exists {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        if let Some(text) = &change.after_text {
-            write_utf8_no_bom(path, text)?;
-        } else if let Some(data) = &change.after_data_base64 {
-            let bytes = STANDARD.decode(data).map_err(|e| {
-                AppError::context(format!("解码文件数据失败 ({})", path.display()), e.into())
-            })?;
-            fs::write(path, &bytes)?;
-        } else {
-            return Err(AppError::message(
-                "changeset.missing_content",
-                "changeset missing file content",
-            ));
-        }
-    } else if path.exists() {
-        fs::remove_file(path)?;
+    let bytes = if let Some(text) = &change.after_text {
+        Cow::Borrowed(text.as_bytes())
+    } else if let Some(data) = &change.after_data_base64 {
+        Cow::Owned(STANDARD.decode(data).map_err(|error| {
+            AppError::context(
+                format!("解码文件数据失败 ({})", path.display()),
+                error.into(),
+            )
+        })?)
+    } else {
+        return Err(AppError::message(
+            "changeset.missing_content",
+            "changeset missing file content",
+        ));
+    };
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
     }
-    Ok(())
+    publish_bytes(path, &bytes, || {
+        let exists = verify()?;
+        if source != path && exists {
+            require_rename_target(source, path)?;
+            fs::rename(source, path)?;
+        }
+        Ok(exists)
+    })
 }
 
 fn apply_directory_change(change: &FileChangeRecord) -> AppResult<()> {
@@ -998,7 +1100,7 @@ fn restore_snapshot_file(path: &Path, file: &FileSnapshot) -> AppResult<()> {
         return Ok(());
     }
     if let Some(text) = &file.text {
-        write_utf8_no_bom(path, text)?;
+        publish_bytes(path, text.as_bytes(), || Ok(false))?;
         return Ok(());
     }
     let data = file.data_base64.as_deref().ok_or_else(|| {
@@ -1010,7 +1112,7 @@ fn restore_snapshot_file(path: &Path, file: &FileSnapshot) -> AppResult<()> {
     let bytes = STANDARD.decode(data).map_err(|e| {
         AppError::context(format!("解码文件数据失败 ({})", path.display()), e.into())
     })?;
-    fs::write(path, bytes)?;
+    publish_bytes(path, &bytes, || Ok(false))?;
     Ok(())
 }
 
@@ -1033,7 +1135,7 @@ mod tests {
     #[cfg(windows)]
     #[cfg(test)]
     use crate::io::file_changes::resolve_change_paths;
-    use crate::io::read_utf8_no_bom;
+    use crate::io::{read_utf8_no_bom, write_utf8_no_bom};
     #[cfg(test)]
     use crate::models::{EntityKind, SaveAction, SpecSave};
     #[cfg(test)]
@@ -1053,7 +1155,7 @@ mod tests {
     #[cfg(test)]
     use std::fs::OpenOptions;
     #[cfg(test)]
-    use std::io::{Error, ErrorKind};
+    use std::io::{Error, ErrorKind, Read};
     #[cfg(windows)]
     #[cfg(test)]
     use std::os::windows::fs::OpenOptionsExt;
@@ -1064,6 +1166,115 @@ mod tests {
     #[cfg(test)]
     use std::time::Instant;
     use std::{fs, thread};
+
+    #[test]
+    fn creation_does_not_replace_an_externally_claimed_name() {
+        let root = project_workspace("publish_create_conflict");
+        let target = root.join("created.txt");
+        let result = publish_bytes(&target, b"submitted", || {
+            fs::write(&target, "external")?;
+            Ok(false)
+        });
+        assert!(result.is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"external");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        root.close().unwrap();
+    }
+
+    #[test]
+    fn file_replacement_keeps_open_readers_on_their_original_bytes() {
+        let root = project_workspace("publish_on_close");
+        let path = root.join("settings.json");
+        fs::write(&path, b"original").unwrap();
+        let mut reader = fs::File::open(&path).unwrap();
+        let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+        builder
+            .text_file("settings.json", Some("new".into()))
+            .unwrap();
+        let changes = builder.apply().unwrap();
+        let mut previous = Vec::new();
+        reader.read_to_end(&mut previous).unwrap();
+        drop(reader);
+        assert_eq!(previous, b"original");
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        apply_file_change_set(
+            &root.to_string_lossy(),
+            FileChangeReplayDirection::Undo,
+            changes,
+        )
+        .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"original");
+        root.close().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_publish_preserves_open_file_and_removes_own_temporary() {
+        let root = project_workspace("publish_locked");
+        let path = root.join("data.txt");
+        fs::write(&path, "old").unwrap();
+        let reader = OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&path)
+            .unwrap();
+        let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+        builder.text_file("data.txt", Some("new".into())).unwrap();
+        let result = builder.apply();
+        drop(reader);
+        assert!(result.is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"old");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        root.close().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn case_only_rename_rolls_back_the_spelling_even_with_equal_content() {
+        let root = project_workspace("rollback_case");
+        let path = root.join("Sample.txt");
+        fs::write(&path, "same").unwrap();
+        let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+        builder
+            .rename_text_file("Sample.txt", "sample.txt", "same".into())
+            .unwrap();
+        builder
+            .text_file("later.txt", Some("later".into()))
+            .unwrap();
+        fs::write(root.join("later.txt"), "external").unwrap();
+        let error = builder.apply().unwrap_err();
+        assert_eq!(error.code(), "write.version_conflict");
+        assert!(
+            fs::read_dir(&root)
+                .unwrap()
+                .any(|entry| entry.unwrap().file_name() == "Sample.txt")
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"same");
+        root.close().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn junction_substitution_before_publish_preserves_the_external_file() {
+        let (root, outside, linked) = TestWorkspace::junction("step_changed_junction", "linked");
+        let actual = root.join("data");
+        fs::create_dir(&actual).unwrap();
+        fs::write(actual.join("file.txt"), "original").unwrap();
+        fs::write(outside.join("file.txt"), "external").unwrap();
+        let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+        builder
+            .text_file("data/file.txt", Some("updated".into()))
+            .unwrap();
+        fs::rename(&actual, root.join("held")).unwrap();
+        fs::rename(&linked, &actual).unwrap();
+        let result = builder.apply();
+        fs::rename(&actual, &linked).unwrap();
+        assert!(result.is_err());
+        assert_eq!(fs::read(outside.join("file.txt")).unwrap(), b"external");
+        assert_eq!(fs::read(root.join("held/file.txt")).unwrap(), b"original");
+        root.close().unwrap();
+    }
 
     #[test]
     fn creating_a_file_rechecks_the_root_after_preparation() {
