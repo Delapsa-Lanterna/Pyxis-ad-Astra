@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { parseArgs } from 'node:util';
-import { runBrowser } from './runtime.mjs';
+import { checkLocation, runBrowser } from './runtime.mjs';
 import { demoBase } from './build.mjs';
 import { serve } from './serve.mjs';
 
@@ -18,20 +18,27 @@ const server = values.production
 const url = server ? server.url + demoBase : values.url;
 const base = new URL(url.endsWith('/') ? url : url + '/');
 await runBrowser('preview', values, async ({ newPage, artifacts }) => {
-  const { page } = await newPage(base.href);
+  const initial = await newPage(base.href);
+  let page = initial.page;
   const checks = /** @type {import('../shared/test-report.mjs').TestCheck[]} */ ([]);
   const errors = /** @type {string[]} */ ([]);
   /** @param {string} name @param {() => Promise<void>} work */
   async function check(name, work) {
+    // Each independent location gets a fresh renderer. Reload and history checks retain their page.
+    await checkLocation(
+      { checks, errors },
+      name,
+      async () => {
+        page = await initial.context.newPage();
+        await work();
+      },
+      () => page.screenshot({ path: artifacts + '/failure-' + checks.length + '.png' }),
+    );
+    console.log((checks.at(-1)?.pass ? '' : 'FAILED: ') + name);
     try {
-      await work();
-      checks.push({ name, pass: true });
-      console.log(name);
+      await page.close();
     } catch (error) {
-      checks.push({ name, pass: false });
-      errors.push(name + ': ' + (error instanceof Error ? (error.stack ?? error.message) : String(error)));
-      console.log('FAILED: ' + name);
-      await page.screenshot({ path: artifacts + '/failure-' + checks.length + '.png' });
+      errors.push(name + ' page release: ' + String(error));
     }
   }
   /** @param {Record<string, string>} parameters */
@@ -49,17 +56,6 @@ await runBrowser('preview', values, async ({ newPage, artifacts }) => {
     );
   }
   await page.waitForFunction(() => globalThis.document.body.dataset.locationReady === 'true');
-  for (const view of ['settings', 'about', 'workspace'])
-    await check('global ' + view, async () => {
-      await open({ view });
-      if (view === 'workspace')
-        await page.frameLocator('iframe[data-window="main"]').getByRole('button', { name: '进入编辑' }).first().waitFor();
-      else
-        await page
-          .frameLocator('iframe[data-window="main"]')
-          .getByRole('heading', { name: view === 'settings' ? '设置' : '关于', exact: true })
-          .waitFor();
-    });
   const tablePages = await page.evaluate(() => {
     const entries = /** @type {{id: string}[]} */ (Reflect.get(globalThis, 'browserWorkspaceEntries'));
     return entries.filter(({ id }) => id.startsWith('navigation-table:')).map(({ id }) => id.slice('navigation-table:'.length));
@@ -81,12 +77,24 @@ await runBrowser('preview', values, async ({ newPage, artifacts }) => {
       }),
     );
   });
-  const main = page.frameLocator('iframe[data-window="main"]');
+  await page.close();
+  for (const view of ['settings', 'about', 'workspace'])
+    await check('global ' + view, async () => {
+      await open({ view });
+      if (view === 'workspace')
+        await page.frameLocator('iframe[data-window="main"]').getByRole('button', { name: '进入编辑' }).first().waitFor();
+      else
+        await page
+          .frameLocator('iframe[data-window="main"]')
+          .getByRole('heading', { name: view === 'settings' ? '设置' : '关于', exact: true })
+          .waitFor();
+    });
+  const main = () => page.frameLocator('iframe[data-window="main"]');
   if (values.section === 'all')
     for (const project of inventory) {
       await check(project.id + ' misc file corvusSpawnpoints', async () => {
         await open({ view: 'json', mod: project.id, page: 'misc-config', id: 'corvusSpawnpoints' });
-        await main.locator('[data-entity-id="corvusSpawnpoints"].active').waitFor();
+        await main().locator('[data-entity-id="corvusSpawnpoints"].active').waitFor();
       });
       for (const target of [
         { view: 'mod-overview' },
@@ -104,7 +112,7 @@ await runBrowser('preview', values, async ({ newPage, artifacts }) => {
           else {
             const state = await page.locator('iframe[data-window="main"]').evaluate((frame) => {
               const document = /** @type {HTMLIFrameElement} */ (frame).contentDocument;
-              return document?.querySelector('.page-title, .json-entity-list-header-title, [role=grid], .file-browser-page') !== null;
+              return Boolean(document?.querySelector('.page-title, .json-entity-list-header-title, [role=grid], .file-browser-page'));
             });
             assert.equal(state, true);
           }
@@ -119,11 +127,13 @@ await runBrowser('preview', values, async ({ newPage, artifacts }) => {
     const column = table.header.at(-1);
     assert.ok(column);
     await open({ view: 'table', mod: polaris.id, table: 'ships', id: 'PLSP_blazar', column });
-    await main.locator('[data-row-key="' + row.key + '"] [data-column-key="' + column + '"]').waitFor();
-    assert.equal(await main.locator('.csv-grid-record.selected').getAttribute('data-row-key'), row.key);
+    await main()
+      .locator('[data-row-key="' + row.key + '"] [data-column-key="' + column + '"]')
+      .waitFor();
+    assert.equal(await main().locator('.csv-grid-record.selected').getAttribute('data-row-key'), row.key);
     await page.reload();
     await page.waitForFunction(() => globalThis.document.body.dataset.locationReady === 'true');
-    assert.equal(await main.locator('.csv-grid-record.selected').getAttribute('data-row-key'), row.key);
+    assert.equal(await main().locator('.csv-grid-record.selected').getAttribute('data-row-key'), row.key);
   });
   for (const [kind, destination] of /** @type {[string,string][]} */ ([
     ['skin', 'skins'],
@@ -134,13 +144,17 @@ await runBrowser('preview', values, async ({ newPage, artifacts }) => {
     const entity = polaris.entities.find((/** @type {{kind:string}} */ entry) => entry.kind === kind);
     await check('JSON selection ' + kind, async () => {
       await open({ view: 'json', mod: polaris.id, page: destination, id: entity.id });
-      await main.locator('[data-entity-id="' + entity.id + '"].active').waitFor();
+      await main()
+        .locator('[data-entity-id="' + entity.id + '"].active')
+        .waitFor();
     });
   }
   for (const id of ['strings', 'engineStyles', 'hullStyles', 'sounds', 'settings'])
     await check('misc file ' + id, async () => {
       await open({ view: 'json', mod: polaris.id, page: 'misc-config', id });
-      await main.locator('[data-entity-id="' + id + '"].active').waitFor();
+      await main()
+        .locator('[data-entity-id="' + id + '"].active')
+        .waitFor();
     });
   for (const kind of ['ship', 'weapon', 'projectile', 'system'])
     await check('spec ' + kind, async () => {
@@ -203,7 +217,7 @@ await runBrowser('preview', values, async ({ newPage, artifacts }) => {
     });
   await check('file browser selected path', async () => {
     await open({ view: 'files', mod: polaris.id, path: 'data/hulls/ship_data.csv' });
-    await main.locator('[title="data/hulls/ship_data.csv"]').waitFor();
+    await main().locator('[title="data/hulls/ship_data.csv"]').waitFor();
   });
   await check('sample code window refresh', async () => {
     await page.goto(new URL('?sampleWindow=code-window', base).href);
@@ -216,13 +230,13 @@ await runBrowser('preview', values, async ({ newPage, artifacts }) => {
   });
   await check('history synchronization', async () => {
     await open({ view: 'mod-overview', mod: polaris.id });
-    await main.getByRole('button', { name: '工作区菜单', exact: true }).click();
-    await main.getByRole('button', { name: '关于', exact: true }).click();
+    await main().getByRole('button', { name: '工作区菜单', exact: true }).click();
+    await main().getByRole('button', { name: '关于', exact: true }).click();
     await page.waitForURL(/view=about/);
     await page.goBack();
-    await main.getByRole('heading', { name: '北极星之首 [Polaris Prime]', exact: true }).waitFor();
+    await main().getByRole('heading', { name: '北极星之首 [Polaris Prime]', exact: true }).waitFor();
     await page.goForward();
-    await main.getByRole('heading', { name: '关于', exact: true }).waitFor();
+    await main().getByRole('heading', { name: '关于', exact: true }).waitFor();
   });
   const sceneSamples = /** @type {[string,string][]} */ ([
     ['csv', 'csv'],

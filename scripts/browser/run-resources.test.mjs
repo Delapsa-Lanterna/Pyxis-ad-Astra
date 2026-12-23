@@ -4,9 +4,41 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { readFile, access } from 'node:fs/promises';
+import { checkLocation } from './runtime.mjs';
 import { TestWorkspace } from '../shared/test-workspace.mjs';
 
 const execute = promisify(execFile);
+
+test('location failure retains prior checks and both diagnostics when a screenshot fails', async () => {
+  const report = { checks: /** @type {import('../shared/test-report.mjs').TestCheck[]} */ ([]), errors: /** @type {string[]} */ ([]) };
+  const success = async () => {};
+  const artifact = async () => {
+    throw Error('capture timed out');
+  };
+  await checkLocation(report, 'first', success, artifact);
+  await checkLocation(
+    report,
+    'failed',
+    async () => {
+      throw Error('location failed');
+    },
+    artifact,
+  );
+  await checkLocation(report, 'last', success, artifact);
+  assert.deepEqual(
+    report.checks.map(({ name, pass }) => [name, pass]),
+    [
+      ['first', true],
+      ['failed', false],
+      ['last', true],
+    ],
+  );
+  assert.equal(report.errors.length, 2);
+  assert.deepEqual(
+    report.errors.map((message) => message.split('\n')[0]),
+    ['failed: Error: location failed', 'failed screenshot: Error: capture timed out'],
+  );
+});
 
 test('an unmatched performance selection fails with an explicit report', async () => {
   const root = await TestWorkspace.create(tmpdir(), 'pyxis-browser-empty');

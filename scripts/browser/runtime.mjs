@@ -1,6 +1,28 @@
 import { chromium } from 'playwright';
 import { reserveReport, scriptFingerprints } from '../shared/test-output.mjs';
 
+/**
+ * @param {{checks:import('../shared/test-report.mjs').TestCheck[],errors:string[]}} report
+ * @param {string} name
+ * @param {()=>Promise<void>} work
+ * @param {()=>Promise<unknown>} screenshot
+ */
+export async function checkLocation(report, name, work, screenshot) {
+  const start = performance.now();
+  try {
+    await work();
+    report.checks.push({ name, pass: true, milliseconds: performance.now() - start });
+  } catch (error) {
+    report.checks.push({ name, pass: false, milliseconds: performance.now() - start });
+    report.errors.push(name + ': ' + (error instanceof Error ? (error.stack ?? error.message) : String(error)));
+    try {
+      await screenshot();
+    } catch (failure) {
+      report.errors.push(name + ' screenshot: ' + String(failure));
+    }
+  }
+}
+
 /** @typedef {{page:import('playwright').Page,context:import('playwright').BrowserContext,environment:Record<string,unknown>}} BrowserEntry */
 /** @typedef {{browser:import('playwright').Browser,artifacts:string,newPage:(url?:string)=>Promise<BrowserEntry>}} BrowserExecution */
 /** @param {'preview'|'testbed'} kind @param {{output?:string,url?:string}} options @param {(context:BrowserExecution)=>Promise<{runs:import('../shared/test-report.mjs').TestRun[],checks:import('../shared/test-report.mjs').TestCheck[],[key:string]:unknown}>} operation */
@@ -27,14 +49,17 @@ export async function runBrowser(kind, options, operation) {
       const context = await active.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1.5 });
       contexts.add(context);
       context.once('close', () => contexts.delete(context));
+      context.on('page', (page) => {
+        page.on('pageerror', (error) => errors.push(error.stack ?? error.message));
+        page.on('crash', () => errors.push('Page crashed: ' + page.url()));
+        page.on('console', (message) => {
+          if (['warning', 'error'].includes(message.type())) errors.push(message.type() + ': ' + message.text());
+        });
+        page.on('response', (response) => {
+          if (response.status() >= 400) errors.push(response.status() + ': ' + response.url());
+        });
+      });
       const page = await context.newPage();
-      page.on('pageerror', (error) => errors.push(error.stack ?? error.message));
-      page.on('console', (message) => {
-        if (['warning', 'error'].includes(message.type())) errors.push(message.type() + ': ' + message.text());
-      });
-      page.on('response', (response) => {
-        if (response.status() >= 400) errors.push(response.status() + ': ' + response.url());
-      });
       await page.goto(url);
       await page.waitForFunction((owner) => owner in globalThis, kind === 'preview' ? 'browserWorkspace' : 'testbed');
       const response = await page.request.get(new URL('environment', url).href);
