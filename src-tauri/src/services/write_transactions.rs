@@ -1,9 +1,9 @@
 use super::{app_settings, file_history, project};
-use crate::errors::{AppError, AppResult};
+use crate::errors::AppResult;
 use crate::io::{self, FsRootBoundary, RootWriteLock};
 use crate::models::windows_path_key;
 use crate::models::{
-    EntityIdentityChange, FileChangeKind, FileChangeRecord, FileChangeReplayDirection, FileVersion,
+    EntityIdentityChange, FileChangeRecord, FileChangeReplayDirection, FileVersion,
     SessionModScope, WriteResult,
 };
 use crate::services;
@@ -124,32 +124,6 @@ fn identity_versions(
     }
     Ok(versions.into_values().collect())
 }
-fn require_replay_source(change: &FileChangeRecord) -> AppResult<()> {
-    if change.before_path != change.after_path {
-        io::require_rename_target(
-            Path::new(&change.before_path),
-            Path::new(&change.after_path),
-        )?;
-    }
-    let current = match change.kind {
-        FileChangeKind::File => io::build_text_change(Path::new(&change.before_path), None)?,
-        FileChangeKind::Directory => {
-            io::build_directory_delete_change(Path::new(&change.before_path))?
-        }
-    };
-    if current.before_exists != change.before_exists
-        || current.before_text != change.before_text
-        || current.before_data_base64 != change.before_data_base64
-        || current.before_files != change.before_files
-    {
-        return Err(AppError::message(
-            "write.version_conflict",
-            format!("回放来源已经改变：{}", change.before_path),
-        )
-        .at_path(&change.before_path));
-    }
-    Ok(())
-}
 pub fn replay(
     session: &str,
     root: &str,
@@ -170,7 +144,7 @@ pub fn replay(
             .collect(),
     };
     for change in &changes {
-        require_replay_source(change)?;
+        io::require_change_source(change)?;
     }
     let changes = io::resolve_change_paths(root, changes, FileChangeReplayDirection::Redo)?;
     transaction

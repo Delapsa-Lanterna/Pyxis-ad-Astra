@@ -15,7 +15,6 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, Weak};
 use walkdir::WalkDir;
@@ -631,39 +630,34 @@ fn apply_transaction_changes(
         })
         .collect::<AppResult<Vec<_>>>()?;
     for (index, change) in changes.iter().enumerate() {
+        let mut started = false;
         let applied = (|| {
             #[cfg(test)]
             FILE_STEP.with(|step| {
                 if let Some(step) = &mut *step.borrow_mut() {
-                    step(index, change)?;
+                    step(index, change).inspect_err(|_| started = true)?;
                 }
                 Ok::<(), AppError>(())
             })?;
-            // Each actual file step rechecks links after all business preparation.
+            // A conflict observed before applying a step belongs to the external writer.
             lease.paths.clear();
+            lease.files.lock().expect("owned source capture").clear();
             validate_change_boundary(&lease.root, change)?;
-            if change.before_exists
-                && !Path::new(&change.before_path)
-                    .try_exists()
-                    .map_err(|error| AppError::from(error).at_path(&change.before_path))?
-            {
-                return Err(AppError::context(
-                    "保存来源在写入前消失",
-                    Error::from(ErrorKind::NotFound).into(),
-                )
-                .at_path(&change.before_path));
-            }
+            require_change_source(change)?;
+            started = true;
             apply_one(change)
         })();
         if let Err(error) = applied {
             lease.files.lock().expect("owned source capture").clear();
             lease.paths.clear();
-            let total = rollback[..=index].iter().map(Vec::len).sum::<usize>();
+            let rollback = &rollback[..index + usize::from(started)];
+            let total = rollback.iter().map(Vec::len).sum::<usize>();
             let mut restore_errors = Vec::new();
-            for (completed_steps, original) in rollback[..=index]
+            for (completed_steps, (original, applied_index)) in rollback
                 .iter()
+                .enumerate()
                 .rev()
-                .flat_map(|steps| steps.iter().rev())
+                .flat_map(|(index, steps)| steps.iter().rev().map(move |step| (step, index)))
                 .enumerate()
             {
                 loop {
@@ -672,12 +666,23 @@ fn apply_transaction_changes(
                         lease.paths.clear();
                         validate_change_boundary(&lease.root, original)?;
                         let current = build_current_state(Path::new(&original.after_path))?;
-                        if current.after_exists == original.after_exists
-                            && current.after_text == original.after_text
-                            && current.after_data_base64 == original.after_data_base64
-                            && current.after_files == original.after_files
+                        if matches_output(&current, original)
+                            && original.before_path == original.after_path
                         {
                             return Ok(());
+                        }
+                        // Only the failed step may have left partial bytes. Earlier steps own their exact output.
+                        if applied_index != index {
+                            let written = &changes[applied_index];
+                            let destination = same_physical_path(
+                                Path::new(&original.after_path),
+                                Path::new(&written.after_path),
+                            );
+                            if (destination && !matches_output(&current, written))
+                                || (!destination && current.after_exists)
+                            {
+                                return Err(version_conflict(&original.after_path));
+                            }
                         }
                         apply_one(original)
                     })();
@@ -685,7 +690,7 @@ fn apply_transaction_changes(
                         Ok(()) => break,
                         Err(restore_error) => match &lease.retry {
                             Some(retry) => {
-                                let pending = rollback[..=index]
+                                let pending = rollback
                                     .iter()
                                     .rev()
                                     .flat_map(|steps| steps.iter().rev())
@@ -693,7 +698,7 @@ fn apply_transaction_changes(
                                     .map(|step| step.after_path.as_str())
                                     .collect::<Vec<_>>()
                                     .join("\n");
-                                let completed = rollback[..=index]
+                                let completed = rollback
                                     .iter()
                                     .rev()
                                     .flat_map(|steps| steps.iter().rev())
@@ -728,6 +733,41 @@ fn apply_transaction_changes(
     }
     lease.files.lock().expect("owned source capture").clear();
     lease.paths.clear();
+    Ok(())
+}
+
+fn matches_output(current: &FileChangeRecord, expected: &FileChangeRecord) -> bool {
+    current.after_exists == expected.after_exists
+        && current.after_text == expected.after_text
+        && current.after_data_base64 == expected.after_data_base64
+        && current.after_files == expected.after_files
+}
+
+fn version_conflict(path: &str) -> AppError {
+    AppError::message(
+        "write.version_conflict",
+        format!("文件已被修改，请载入外部版本后重新保存: {path}"),
+    )
+    .at_path(path)
+}
+
+/// Verify the physical source and destination against the exact change before applying it.
+pub fn require_change_source(change: &FileChangeRecord) -> AppResult<()> {
+    let source = Path::new(&change.before_path);
+    if change.before_path != change.after_path {
+        require_rename_target(source, Path::new(&change.after_path))?;
+    }
+    let current = match change.kind {
+        FileChangeKind::File => build_text_change(source, None)?,
+        FileChangeKind::Directory => build_directory_delete_change(source)?,
+    };
+    if current.before_exists != change.before_exists
+        || current.before_text != change.before_text
+        || current.before_data_base64 != change.before_data_base64
+        || current.before_files != change.before_files
+    {
+        return Err(version_conflict(&change.before_path));
+    }
     Ok(())
 }
 
@@ -1048,6 +1088,68 @@ mod tests {
         assert!(held.is_dir());
         fs::rename(&held, &root).unwrap();
         assert!(!root.join("created.txt").exists());
+        root.close().unwrap();
+    }
+
+    #[test]
+    fn external_changes_between_steps_preserve_foreign_bytes_and_restore_prior_writes() {
+        for initial in [None, Some("captured")] {
+            let root = project_workspace("source_step_conflict");
+            let first = root.join("first.txt");
+            let second = root.join("second.txt");
+            fs::write(&first, "before").unwrap();
+            if let Some(text) = initial {
+                fs::write(&second, text).unwrap();
+            }
+            let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+            builder
+                .text_file("first.txt", Some("first".into()))
+                .unwrap();
+            builder
+                .text_file("second.txt", Some("second".into()))
+                .unwrap();
+            FILE_STEP.with(|step| {
+                *step.borrow_mut() = Some(Box::new(|index, change| {
+                    if index == 1 {
+                        fs::write(&change.before_path, "external")?;
+                    }
+                    Ok(())
+                }))
+            });
+            let error = builder.apply().unwrap_err();
+            FILE_STEP.with(|step| *step.borrow_mut() = None);
+            assert_eq!(error.code(), "write.version_conflict");
+            assert_eq!(fs::read(&first).unwrap(), b"before");
+            assert_eq!(fs::read(&second).unwrap(), b"external");
+            root.close().unwrap();
+        }
+    }
+
+    #[test]
+    fn concurrent_changes_to_completed_steps_are_preserved_during_rollback() {
+        let root = project_workspace("restore_step_conflict");
+        let first = root.join("first.txt");
+        fs::write(&first, "before").unwrap();
+        let moved = first.clone();
+        let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+        builder
+            .text_file("first.txt", Some("updated".into()))
+            .unwrap();
+        builder.text_file("next.txt", Some("next".into())).unwrap();
+        FILE_STEP.with(|step| {
+            *step.borrow_mut() = Some(Box::new(move |index, _| {
+                if index == 1 {
+                    fs::write(&moved, "external")?;
+                    return Err(Error::from(ErrorKind::WriteZero).into());
+                }
+                Ok(())
+            }))
+        });
+        let error = builder.apply().unwrap_err();
+        FILE_STEP.with(|step| *step.borrow_mut() = None);
+        assert!(error.to_string().contains("first.txt"));
+        assert_eq!(fs::read(&first).unwrap(), b"external");
+        assert!(!root.join("next.txt").exists());
         root.close().unwrap();
     }
 
@@ -1528,27 +1630,21 @@ mod tests {
     #[test]
     fn root_write_reports_apply_and_restore_errors() {
         let root = project_workspace("rollback_reports_restore_errors");
-        fs::create_dir_all(&root).unwrap();
-        let change = FileChangeRecord {
-            kind: FileChangeKind::File,
-            before_path: root.to_string_lossy().to_string(),
-            after_path: root.to_string_lossy().to_string(),
-            before_exists: true,
-            before_text: Some("before".to_string()),
-            before_data_base64: None,
-            before_files: vec![],
-            after_exists: true,
-            after_text: Some("before".to_string()),
-            after_data_base64: None,
-            after_files: vec![],
-        };
-
-        let error = acquire_root_write_lock(&root)
-            .unwrap()
-            .apply_changes(&[change], FileChangeReplayDirection::Redo)
-            .unwrap_err()
-            .to_string();
-
+        let file = root.join("blocked.txt");
+        fs::write(&file, "before").unwrap();
+        let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+        builder
+            .text_file("blocked.txt", Some("after".into()))
+            .unwrap();
+        FILE_STEP.with(|step| {
+            *step.borrow_mut() = Some(Box::new(|_, change| {
+                fs::remove_file(&change.after_path)?;
+                fs::create_dir(&change.after_path)?;
+                Err(Error::from(ErrorKind::WriteZero).into())
+            }));
+        });
+        let error = builder.apply().unwrap_err().to_string();
+        FILE_STEP.with(|step| *step.borrow_mut() = None);
         assert!(error.contains("changeset apply failed and rollback failed"));
         assert!(error.contains("rollback_reports_restore_errors"));
         root.close().unwrap();
