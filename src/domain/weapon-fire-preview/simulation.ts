@@ -18,6 +18,7 @@ export function createWeaponFirePreviewState(mode: WeaponViewMode = 'turret', sp
     mode,
     speed,
     time: 0,
+    trial: null as { tick: number; seed: number } | null,
     weaponFrame: 0,
     firingState: createFiringState(),
     projectiles: [] as WeaponFirePreviewProjectileState[],
@@ -37,6 +38,7 @@ export type WeaponFirePreviewState = ReturnType<typeof createWeaponFirePreviewSt
 export function cloneWeaponFirePreviewState(state: WeaponFirePreviewState): WeaponFirePreviewState {
   return {
     ...state,
+    trial: state.trial && { ...state.trial },
     firingState: { ...state.firingState },
     beam: { ...state.beam },
     projectiles: state.projectiles.map((projectile) => ({
@@ -60,11 +62,29 @@ export interface PreviewExplosion extends Point {
   particles: { x: number; y: number; size: number }[];
 }
 type EngineSlot = ProjectileAppearance['engines'][number];
+// A controlled run uses java.util.Random(0).nextDouble(), retaining the stream position in each frame.
+export function startWeaponFireTrial(mode: WeaponViewMode, speed: number) {
+  const state = createWeaponFirePreviewState(mode, speed);
+  state.firing = true;
+  state.trial = { tick: 0, seed: 0x5deece66d };
+  return state;
+}
+
+export function trialRandom(trial: NonNullable<WeaponFirePreviewState['trial']>) {
+  const next = (bits: bigint) => {
+    const value = BigInt.asUintN(48, BigInt(trial.seed) * 0x5deece66dn + 11n);
+    trial.seed = Number(value);
+    return Number(value >> (48n - bits));
+  };
+  return (next(26n) * 2 ** 27 + next(27n)) / 2 ** 53;
+}
+
 export function startWeaponFirePreview(state: WeaponFirePreviewState) {
   state.firing = true;
   state.running = true;
 }
 export function stopWeaponFirePreview(state: WeaponFirePreviewState) {
+  state.trial = null;
   state.firing = false;
 }
 export function weaponGlowLevel(state: WeaponFirePreviewState, p: WeaponFirePreviewDefinition): number {

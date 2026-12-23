@@ -70,6 +70,14 @@
               <n-button @click="actions.step(1)">下一帧</n-button>
             </div>
             <span class="ui-text-small ui-text-soft">{{ view.playbackLabel }}</span>
+            <span class="ui-text-small ui-text-muted">{{ view.phaseLabel }}</span>
+            <n-button
+              secondary
+              :disabled="!view.hasWeaponSpec"
+              title="从头开火，每秒固定推进 60 步，使用相同随机序列，5 秒后暂停"
+              @click="actions.runTrial"
+              >{{ view.trial ? '重新试射 5 秒' : '试射 5 秒' }}</n-button
+            >
             <div class="preview-speed-control ui-layout-grid">
               <div class="preview-speed-header ui-text-small ui-layout-grid ui-layout-center">
                 <span class="preview-speed-header-label ui-text-muted">播放速度</span>

@@ -171,6 +171,61 @@ describe('preview playback and media lifecycle', () => {
     expect(editor.text()).toContain('CSV 参数取自已保存版本');
     expect(editor.text()).not.toContain('已发射');
   });
+  it('repeats a 300-step salvo at different display rates and playback speeds', async () => {
+    const scene = observeScene(),
+      editor = open();
+    await editor.setProps({ weaponCsvRow: { 'min spread': 2, 'max spread': 10, 'spread/shot': 1, range: 1000, 'proj speed': 100 } });
+    await wheel(-1);
+    const camera = scene().base;
+    let positions: number[][] = [];
+    for (const [hz, speed] of [
+      [30, 1],
+      [144, 2.5],
+      [60, 5],
+    ] as const) {
+      await editor.get('.n-slider-stub').setValue(String(speed));
+      await button('试射 5 秒').trigger('click');
+      const tick = vi.mocked(requestAnimationFrame).mock.calls.at(-1)![0];
+      for (let i = 0; i <= Math.ceil((5 * hz) / speed) + 1; i++) tick(1000 + (i * 1000) / hz);
+      await editor.vm.$nextTick();
+      expect(button('播放').exists()).toBe(true);
+      expect(editor.getComponent(nSwitch).props('value')).toBe(false);
+      expect(editor.text()).toContain('5.00 秒 · 已发射 150 枚');
+      const current = scene().projectiles.map((p) => [p.x, p.y, p.angle]);
+      expect(current).toHaveLength(150);
+      expect(current[0]![2]).toBe(0);
+      expect(current[1]![2]).not.toBe(0);
+      if (positions.length) expect(current).toEqual(positions);
+      else positions = current;
+      expect(scene().base.center).toEqual(camera.center);
+      expect(scene().base.scale).toBe(camera.scale);
+    }
+    await button('上一帧').trigger('click');
+    expect(editor.text()).toContain('4.98 秒');
+    await button('播放').trigger('click');
+    const branch = vi.mocked(requestAnimationFrame).mock.calls.at(-1)![0];
+    branch(10000);
+    branch(10030);
+    await editor.vm.$nextTick();
+    expect(scene().projectiles.map((p) => [p.x, p.y, p.angle])).toEqual(positions);
+    expect(editor.text()).toContain('5.00 秒 · 已发射 150 枚');
+  });
+  it('keeps the firing definition live after stopping a trial or changing the source', async () => {
+    const scene = observeScene(),
+      editor = open();
+    await button('试射 5 秒').trigger('click');
+    await button('下一帧').trigger('click');
+    expect(editor.text()).toContain('重新试射 5 秒');
+    const born = scene().projectiles[0]!;
+    await editor.setProps({ weaponCsvRow: { range: 200, 'proj speed': 200 } });
+    expect(button('试射 5 秒').exists()).toBe(true);
+    expect(scene().projectiles[0]).toBe(born);
+    expect(button('上一帧').attributes('disabled')).toBeDefined();
+    await button('试射 5 秒').trigger('click');
+    await editor.getComponent(nSwitch).trigger('click');
+    expect(button('试射 5 秒').exists()).toBe(true);
+    expect(editor.getComponent(nSwitch).props('value')).toBe(false);
+  });
   it('pauses on either step and restores recorded frames without rerolling shots', async () => {
     const scene = observeScene(),
       editor = open();

@@ -8,6 +8,8 @@ import {
   cloneWeaponFirePreviewState,
   type WeaponFirePreviewState,
   startWeaponFirePreview,
+  startWeaponFireTrial,
+  trialRandom,
   stopWeaponFirePreview,
   advanceWeaponFirePreview,
   weaponGlowLevel,
@@ -48,16 +50,18 @@ export function useWeaponFirePreviewViewModel(
   );
   const sources = shallowRef<WeaponFirePreviewDefinition[]>([definition.value]);
   function stateSources(value: WeaponFirePreviewState) {
-    return [
-      ...new Set([
-        ...value.projectiles.map((item) => item.definition),
-        ...value.effects.map((item) => item.definition),
-        ...(value.beam.definition ? [value.beam.definition] : []),
-      ]),
-    ];
+    const used = new Set<WeaponFirePreviewDefinition>();
+    for (const item of value.projectiles) used.add(item.definition);
+    for (const item of value.effects) used.add(item.definition);
+    if (value.beam.definition) used.add(value.beam.definition);
+    return [...used];
   }
   function synchronize() {
-    const next = [...new Set([definition.value, ...stateSources(state.value), ...history.flatMap((item) => item.sources)])];
+    // The current frame is in history. Revisit older media only while definitions overlap.
+    if (sources.value.length === 1 && sources.value[0] === definition.value) return;
+    const used = new Set([definition.value]);
+    for (const frame of history) for (const source of frame.sources) used.add(source);
+    const next = [...used];
     if (next.length !== sources.value.length || next.some((item, i) => item !== sources.value[i])) sources.value = next;
   }
   const resources = computed(() =>
@@ -80,6 +84,7 @@ export function useWeaponFirePreviewViewModel(
   let inside = false,
     fitScale = 1,
     last = 0,
+    trialSteps = 0,
     stopDpi: (() => void) | null = null;
   function redraw() {
     if (!state.value.running) draw();
@@ -99,6 +104,7 @@ export function useWeaponFirePreviewViewModel(
     synchronize();
     frames.stop();
     last = 0;
+    trialSteps = 0;
     frames.start();
   }
   function reset() {
@@ -107,9 +113,21 @@ export function useWeaponFirePreviewViewModel(
     restart();
     draw();
   }
-  const playback = shallowRef({ time: 0, fired: 0 });
+  function runTrial() {
+    state.value = startWeaponFireTrial(state.value.mode, state.value.speed);
+    resetHistory();
+    restart();
+    draw();
+  }
+  const playback = shallowRef({ time: 0, fired: 0, phase: 'idle', spread: 0 });
   function showPlayback() {
-    playback.value = { time: state.value.time, fired: state.value.firingState.fired };
+    const { time, firingState, beam } = state.value;
+    playback.value = {
+      time,
+      fired: firingState.fired,
+      phase: definition.value.beam ? beam.phase : firingState.phase,
+      spread: firingState.spread,
+    };
   }
   function toggle() {
     state.value = { ...state.value, running: !state.value.running };
@@ -121,7 +139,7 @@ export function useWeaponFirePreviewViewModel(
   }
   function setView(mode: WeaponViewMode) {
     if (hasWeaponSpec.value) {
-      state.value = { ...state.value, mode, firingState: { ...state.value.firingState, barrel: 0 } };
+      state.value = { ...state.value, mode, trial: null, firingState: { ...state.value.firingState, barrel: 0 } };
       resetHistory();
       draw();
     }
@@ -151,7 +169,14 @@ export function useWeaponFirePreviewViewModel(
     showPlayback();
   }
   function advance(dt: number) {
-    advanceWeaponFirePreview(state.value, definition.value, dt, Math.random, engines.style);
+    const trial = state.value.trial;
+    advanceWeaponFirePreview(state.value, definition.value, dt, trial ? () => trialRandom(trial) : Math.random, engines.style);
+    if (trial && ++trial.tick === 300) {
+      stopWeaponFirePreview(state.value);
+      state.value = { ...state.value, running: false, time: 5 };
+      frames.stop();
+      showPlayback();
+    }
     record(dt === 0);
   }
   function step(direction: -1 | 1) {
@@ -173,7 +198,15 @@ export function useWeaponFirePreviewViewModel(
     if (!last) last = time;
     const dt = ((time - last) / 1000) * state.value.speed;
     last = time;
-    advance(dt);
+    if (state.value.trial) {
+      // Keep display rate and playback speed independent from the 300 simulated updates.
+      trialSteps += dt * 60;
+      if (trialSteps < 1) return;
+      while (trialSteps >= 1 && state.value.trial) {
+        trialSteps--;
+        advance(1 / 60);
+      }
+    } else advance(dt);
     if (state.value.time - playback.value.time >= 0.1) showPlayback();
     draw();
   }
@@ -261,6 +294,7 @@ export function useWeaponFirePreviewViewModel(
   watch(
     definition,
     () => {
+      if (state.value.trial) state.value = { ...state.value, trial: null };
       resetHistory();
       refreshView();
     },
@@ -271,6 +305,19 @@ export function useWeaponFirePreviewViewModel(
     view: reactive({
       running: computed(() => state.value.running),
       firing: computed(() => state.value.firing),
+      trial: computed(() => Boolean(state.value.trial)),
+      phaseLabel: computed(() => {
+        const labels: Record<string, string> = {
+          idle: '待机',
+          chargeup: '充能',
+          active: '发射',
+          burst: '持续发射',
+          chargedown: '收束',
+          cooldown: '冷却',
+        };
+        const phase = labels[playback.value.phase];
+        return definition.value.beam ? phase : phase + ' · 散布 ' + playback.value.spread.toFixed(2) + '°';
+      }),
       speed: computed(() => state.value.speed),
       viewMode,
       canStepBack: computed(() => position.value > 0),
@@ -285,6 +332,7 @@ export function useWeaponFirePreviewViewModel(
       ),
     }),
     actions: {
+      runTrial,
       step,
       fitView,
       onDown: navigation.start,

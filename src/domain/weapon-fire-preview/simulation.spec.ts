@@ -4,6 +4,8 @@ import {
   createWeaponFirePreviewState,
   cloneWeaponFirePreviewState,
   startWeaponFirePreview,
+  startWeaponFireTrial,
+  trialRandom,
   stopWeaponFirePreview,
   advanceWeaponFirePreview,
   weaponGlowLevel,
@@ -19,6 +21,19 @@ const definition = () =>
   );
 
 describe('preview definition and simulation', () => {
+  it('preserves the Java double sequence across independent trial frames', () => {
+    const state = startWeaponFireTrial('hardpoint', 2);
+    expect(trialRandom(state.trial!)).toBe(0.730967787376657);
+    const copy = cloneWeaponFirePreviewState(state);
+    for (const record of [copy, state]) {
+      expect(trialRandom(record.trial!)).toBe(0.24053641567148587);
+      expect(trialRandom(record.trial!)).toBe(0.6374174253501083);
+      expect(trialRandom(record.trial!)).toBe(0.5504370051176339);
+    }
+    stopWeaponFirePreview(state);
+    expect(state.trial).toBeNull();
+    expect(copy.trial).not.toBeNull();
+  });
   it.each(['projectile', 'beam'])('loops %s body frames while firing and finishes its turn after release', (specClass) => {
     const p = createWeaponFirePreviewDefinition({ range: 1000, chargeup: 1 }, { specClass, numFrames: 4, frameRate: 20 }, {}, 'turret'),
       state = createWeaponFirePreviewState();
