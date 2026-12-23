@@ -44,6 +44,8 @@
         <div class="preview-control-panel ui-layout-grid">
           <section class="preview-control-section ui-layout-shrink ui-control-border ui-content-surface ui-layout-grid">
             <h3 class="preview-control-section-title ui-text-soft ui-text-reset ui-text-small">武器状态</h3>
+            <span class="ui-text-small ui-text-soft">{{ view.sourceLabel }}</span>
+            <span class="ui-text-small ui-text-muted">{{ projectile ? 'CSV 参数与弹体取自已保存版本' : 'CSV 参数取自已保存版本' }}</span>
             <div class="preview-fire-status ui-text-small ui-layout-grid ui-layout-center">
               <span class="preview-fire-status-label ui-text-muted">开火状态</span>
               <n-switch
@@ -67,6 +69,7 @@
               <n-button :disabled="!view.canStepBack" @click="actions.step(-1)">上一帧</n-button>
               <n-button @click="actions.step(1)">下一帧</n-button>
             </div>
+            <span class="ui-text-small ui-text-soft">{{ view.playbackLabel }}</span>
             <div class="preview-speed-control ui-layout-grid">
               <div class="preview-speed-header ui-text-small ui-layout-grid ui-layout-center">
                 <span class="preview-speed-header-label ui-text-muted">播放速度</span>

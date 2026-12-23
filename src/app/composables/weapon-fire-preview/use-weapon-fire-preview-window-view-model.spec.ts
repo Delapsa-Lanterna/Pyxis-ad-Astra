@@ -93,6 +93,7 @@ describe('weapon fire preview source and read lifetime', () => {
     await flushPromises();
     expect(vm.source.value).toEqual({ kind: 'draft', weapon: { ...draft, glowColor: [12, 34, 56, 128] } });
     expect(mocks.query.mock.lastCall![2]).toEqual(vm.source.value);
+    expect(vm.data.value?.sourceKind).toBe('draft');
     mocks.request!(request({ kind: 'saved' }));
     await flushPromises();
     expect(vm.source.value).toEqual({ kind: 'saved' });
@@ -118,6 +119,7 @@ describe('weapon fire preview source and read lifetime', () => {
     mocks.request!(request({ kind: 'draft', weapon: { id: 'w', value: 1 } }));
     await flushPromises();
     const signal = mocks.query.mock.lastCall![3] as AbortSignal;
+    expect(vm.data.value?.sourceKind).toBe('saved');
     mocks.request!(request({ kind: 'saved' }));
     expect(signal.aborted).toBe(true);
     await flushPromises();

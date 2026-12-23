@@ -24,7 +24,7 @@ export function useWeaponFirePreviewWindowViewModel() {
   const initial = useWindowContext('weapon-fire-preview').value;
   const target = shallowRef(cloneQuerySnapshot<WindowContextFor<'weapon-fire-preview'>['identity']>(initial.identity));
   const source = shallowRef(cloneQuerySnapshot<WeaponFirePreviewSource>(initial.input.source));
-  const data = shallowRef<WeaponFirePreviewData | null>(null),
+  const data = shallowRef<(WeaponFirePreviewData & { weaponId: string; sourceKind: WeaponFirePreviewSource['kind'] }) | null>(null),
     loading = ref(false),
     errorText = ref('');
   const resourceRefs = computed(() => (data.value ? Object.values(data.value.resources).flatMap((group) => Object.values(group)) : []));
@@ -35,16 +35,17 @@ export function useWeaponFirePreviewWindowViewModel() {
     identityPending = false;
   async function refresh(required = false) {
     if (disposed || identityPending) return;
-    const captured = target.value;
+    const captured = target.value,
+      input = source.value;
     loading.value = true;
     errorText.value = '';
     await reads.consume(
       'data',
-      { ...captured, source: source.value },
-      (signal) => queryWeaponFirePreviewData(captured.sessionId, captured.id, source.value, signal),
+      { ...captured, source: input },
+      (signal) => queryWeaponFirePreviewData(captured.sessionId, captured.id, input, signal),
       {
         ready: (next) => {
-          data.value = next;
+          data.value = { ...next, weaponId: captured.id, sourceKind: input.kind };
         },
         error: (error) => {
           if (data.value) feedback.error(error, '刷新开火预览失败');

@@ -46,6 +46,7 @@ function open() {
     props: {
       sessionId: 'preview',
       weaponId: 'fixture',
+      sourceKind: 'saved',
       weaponCsvRow: { range: 600, 'proj speed': 100 },
       weaponSpec: { id: 'fixture', specClass: 'projectile', projectileSpecId: 'shot' },
       projectile: { id: 'shot', specClass: 'projectile', length: 30, width: 5, fadeTime: 0.3 },
@@ -152,6 +153,23 @@ describe('preview playback and media lifecycle', () => {
     await editor.setProps({ resources: { weapon: {}, projectile: {} } });
     await flushPromises();
     expect(resourceMediaStats().activeEntries).toBe(0);
+  });
+  it('shows accepted inputs and restores the shot counter and time when stepping', async () => {
+    const editor = open();
+    expect(editor.text()).toContain('已保存的武器规格');
+    expect(editor.text()).toContain('CSV 参数与弹体取自已保存版本');
+    await editor.setProps({ sourceKind: 'draft', weaponCsvRow: { chargedown: 0.5 } });
+    expect(editor.text()).toContain('武器规格草稿');
+    await editor.getComponent(nSwitch).trigger('click');
+    await button('下一帧').trigger('click');
+    expect(editor.text()).toContain('0.02 秒 · 已发射 1 枚');
+    await button('上一帧').trigger('click');
+    expect(editor.text()).toContain('0.00 秒 · 已发射 0 枚');
+    await button('下一帧').trigger('click');
+    expect(editor.text()).toContain('0.02 秒 · 已发射 1 枚');
+    await editor.setProps({ projectile: null, weaponSpec: { specClass: 'beam' } });
+    expect(editor.text()).toContain('CSV 参数取自已保存版本');
+    expect(editor.text()).not.toContain('已发射');
   });
   it('pauses on either step and restores recorded frames without rerolling shots', async () => {
     const scene = observeScene(),

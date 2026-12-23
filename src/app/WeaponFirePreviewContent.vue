@@ -17,7 +17,8 @@
     <WeaponFirePreview
       v-else-if="data"
       :session-id="data.sessionId"
-      :weapon-id="target.id"
+      :weapon-id="data.weaponId"
+      :source-kind="data.sourceKind"
       :weapon-csv-row="data.weaponCsvRow"
       :weapon-spec="data.weapon"
       :projectile="data.projectile"

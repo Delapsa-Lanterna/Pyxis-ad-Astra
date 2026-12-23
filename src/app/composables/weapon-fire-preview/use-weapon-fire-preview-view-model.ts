@@ -1,5 +1,5 @@
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch, type ShallowRef } from 'vue';
-import type { DeepReadonly, RowData, WeaponFirePreviewData } from '@/shared/types';
+import type { DeepReadonly, RowData, WeaponFirePreviewData, WeaponFirePreviewSource } from '@/shared/types';
 import { arr, str } from '@/shared/lib/starsector';
 import { WEAPON_SPRITE_DRAW_ORDER, type WeaponViewMode } from '@/shared/lib/starsector/weapon-sprite-fields';
 import { createWeaponFirePreviewDefinition, type WeaponFirePreviewDefinition } from '@/domain/weapon-fire-preview/preview-definition';
@@ -26,6 +26,7 @@ import { renderWeaponFirePreviewScene } from '@/app/renderers/weapon-fire-previe
 export interface WeaponFirePreviewProps {
   sessionId: string;
   weaponId: string;
+  sourceKind: WeaponFirePreviewSource['kind'];
   weaponCsvRow: DeepReadonly<RowData>;
   weaponSpec: DeepReadonly<RowData>;
   projectile: DeepReadonly<RowData> | null;
@@ -106,10 +107,17 @@ export function useWeaponFirePreviewViewModel(
     restart();
     draw();
   }
+  const playback = shallowRef({ time: 0, fired: 0 });
+  function showPlayback() {
+    playback.value = { time: state.value.time, fired: state.value.firingState.fired };
+  }
   function toggle() {
     state.value = { ...state.value, running: !state.value.running };
     if (state.value.running) restart();
-    else frames.stop();
+    else {
+      frames.stop();
+      showPlayback();
+    }
   }
   function setView(mode: WeaponViewMode) {
     if (hasWeaponSpec.value) {
@@ -140,6 +148,7 @@ export function useWeaponFirePreviewViewModel(
   function resetHistory() {
     history.length = 0;
     record();
+    showPlayback();
   }
   function advance(dt: number) {
     advanceWeaponFirePreview(state.value, definition.value, dt, Math.random, engines.style);
@@ -156,6 +165,7 @@ export function useWeaponFirePreviewViewModel(
       state.value = { ...cloneWeaponFirePreviewState(history[next]!.state), speed: state.value.speed };
     }
     state.value = { ...state.value, running: false };
+    showPlayback();
     synchronize();
     draw();
   }
@@ -164,6 +174,7 @@ export function useWeaponFirePreviewViewModel(
     const dt = ((time - last) / 1000) * state.value.speed;
     last = time;
     advance(dt);
+    if (state.value.time - playback.value.time >= 0.1) showPlayback();
     draw();
   }
   function draw() {
@@ -268,6 +279,10 @@ export function useWeaponFirePreviewViewModel(
       mediaReady: images.ready,
       previewSubtitle: computed(() => '武器 ' + props.weaponId + ' · 弹体 ' + (str(props.weaponSpec.projectileSpecId) || '-')),
       speedLabel: computed(() => state.value.speed.toFixed(1) + 'x'),
+      sourceLabel: computed(() => (props.sourceKind === 'draft' ? '武器规格草稿' : '已保存的武器规格')),
+      playbackLabel: computed(
+        () => playback.value.time.toFixed(2) + ' 秒' + (definition.value.beam ? '' : ' · 已发射 ' + playback.value.fired + ' 枚'),
+      ),
     }),
     actions: {
       step,
