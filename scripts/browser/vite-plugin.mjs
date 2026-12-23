@@ -11,7 +11,11 @@ export function browserTestPlugin(mode = 'preview') {
   /** @type {Record<string, string>} */
   let metadata;
   let base = '/';
-  /** @type {import('vite').Plugin} */
+  /** @type {Map<string, string | null>} */
+  const textVersions = new Map();
+  /** @param {string} text */
+  const version = (text) => createHash('sha256').update(text).digest('hex');
+  /** @satisfies {import('vite').Plugin} */
   const plugin = {
     name: 'browser-simulation',
     configResolved(config) {
@@ -30,6 +34,10 @@ export function browserTestPlugin(mode = 'preview') {
       paths.sort();
       const sources = await Promise.all(paths.map((path) => readFile(root + path, 'utf8')));
       const hash = createHash('sha256');
+      if (environment.command === 'serve')
+        paths.forEach((path, index) =>
+          textVersions.set(root.replaceAll('\\', '/') + path, version(/** @type {string} */ (sources[index]))),
+        );
       paths.forEach((path, index) =>
         hash
           .update(path)
@@ -62,6 +70,7 @@ export function browserTestPlugin(mode = 'preview') {
       ].join('');
       return {
         cacheDir: root + 'node_modules/.cache/browser/vite-' + mode,
+        server: { watch: { ignored: ['**/src-tauri/target/**'] } },
         define: { __BROWSER_FONT_CHARS__: JSON.stringify(characters) },
         resolve: {
           alias: [
@@ -77,6 +86,22 @@ export function browserTestPlugin(mode = 'preview') {
           })),
         },
       };
+    },
+    hotUpdate: {
+      order: 'pre',
+      // Windows can report an access-time change as an update. Only suppress an identical source, never creation or deletion.
+      /** @param {Pick<import('vite').HotUpdateOptions,'type'|'file'|'read'>} change */
+      async handler({ type, file, read }) {
+        if (!textVersions.has(file)) return;
+        if (type === 'delete') {
+          textVersions.set(file, null);
+          return;
+        }
+        const next = version(await read());
+        if (type === 'update' && textVersions.get(file) === next) return [];
+        textVersions.set(file, next);
+        return undefined;
+      },
     },
     configureServer(server) {
       server.middlewares.use((request, response, next) => {
