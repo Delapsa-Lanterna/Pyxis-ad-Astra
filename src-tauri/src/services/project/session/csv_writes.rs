@@ -5,7 +5,7 @@ use crate::errors::{AppError, AppResult};
 use crate::models::CsvTableKey;
 use crate::models::file_content::{CsvContent, Record, RecordKind};
 use crate::models::file_content::{CsvSource, CsvWrite, SaveLayout};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 #[cfg(test)]
 use std::mem;
 use std::path::Path;
@@ -68,34 +68,18 @@ impl CsvTableDraft {
                 source
             })
             .collect::<Vec<_>>();
-        // Duplicate headers expose their last cell as the business value.
-        let target_columns = self
-            .header
-            .iter()
-            .enumerate()
-            .map(|(index, key)| (key.as_str(), index))
-            .collect::<HashMap<_, _>>();
-        // Each business field writes to the last occurrence; comments retain the original column positions.
-        let fields = |header: &[String], comments: bool| {
+        // Write right to left: changing a later field can extend a short row across a duplicate column.
+        let fields = |header: &[String]| {
+            let mut seen = HashSet::new();
             header
                 .iter()
                 .enumerate()
-                .filter_map(|(index, key)| {
-                    let prior = source_columns
-                        .get(key.as_str())
-                        .and_then(|indices| indices.last())
-                        .copied();
-                    let last = if comments {
-                        prior.expect("source header occurrence")
-                    } else {
-                        target_columns[key.as_str()]
-                    };
-                    (last == index).then_some((index, prior))
-                })
+                .rev()
+                .filter_map(|(i, key)| seen.insert(key).then_some(i))
                 .collect::<Vec<_>>()
         };
-        let targets = fields(&self.header, false);
-        let comments = fields(&previous.header, true);
+        let targets = fields(&self.header);
+        let comments = fields(&previous.header);
         let header_changed = self.header != previous.header;
         let mut records = Vec::with_capacity(self.rows.len());
         for row in &self.rows {
@@ -135,7 +119,7 @@ impl CsvTableDraft {
             } else {
                 vec![String::new(); self.header.len()]
             };
-            for &(index, source) in fields {
+            for &index in fields {
                 let key = &header[index];
                 if let Some(value) = row.data.get(key) {
                     let value = value.as_str().ok_or_else(|| {
@@ -144,9 +128,16 @@ impl CsvTableDraft {
                             format!("CSV 字段 {key} 必须交付目标文字"),
                         )
                     })?;
-                    let prior =
-                        source.and_then(|index| before.and_then(|row| row.cells.get(index)));
-                    if prior.map(String::as_str) != Some(value) || before.is_none() {
+                    // The game only overwrites a duplicate key for cells physically present in this record.
+                    let index = if index < cells.len() {
+                        index
+                    } else {
+                        header[..cells.len()]
+                            .iter()
+                            .rposition(|column| column == key)
+                            .unwrap_or(index)
+                    };
+                    if cells.get(index).map(String::as_str) != Some(value) {
                         cells.resize(cells.len().max(index + 1), String::new());
                         cells[index] = value.into();
                     }
@@ -246,6 +237,70 @@ mod tests {
     #[cfg(windows)]
     #[cfg(test)]
     use std::os::windows::fs::OpenOptionsExt;
+
+    #[test]
+    fn duplicate_fields_follow_the_last_physical_cell_of_each_short_record() {
+        let original = "id,field,field,notes\r\none,first\r\ntwo,first,second\r\nthree,first,,end\r\nfour,first,\"\"\r\n#off,original\r\n\r\n,,,\r\n";
+        let source = Arc::new(game::read_csv(original.as_bytes()).unwrap());
+        let projected = project_csv(&source, Path::new("fixture.csv"));
+        assert_eq!(projected.rows[0].data["field"], "first");
+        assert_eq!(projected.rows[1].data["field"], "second");
+        assert_eq!(projected.rows[2].data["field"], "");
+        assert_eq!(projected.rows[3].data["field"], "\"");
+        let mut draft = CsvTableDraft {
+            header: projected.header,
+            rows: projected
+                .rows
+                .into_iter()
+                .enumerate()
+                .map(|(index, row)| SessionCsvRow {
+                    row_key: format!("row:{index}"),
+                    data: row.data,
+                    is_comment: row.is_comment,
+                    source_row: Some(index),
+                })
+                .collect(),
+            next_row_seq: 7,
+            source,
+            table: None,
+        };
+        assert_eq!(
+            &*draft
+                .output(SaveLayout::PreserveStructure)
+                .unwrap()
+                .document
+                .source,
+            original
+        );
+        draft.rows[1].data.insert("notes".into(), "changed".into());
+        assert_eq!(
+            &*draft
+                .output(SaveLayout::PreserveStructure)
+                .unwrap()
+                .document
+                .source,
+            original.replace("two,first,second", "two,first,second,changed")
+        );
+        draft.rows[0].data.insert("field".into(), "edited".into());
+        draft.rows[4].data.insert("field".into(), "comment".into());
+        for layout in [SaveLayout::PreserveStructure, SaveLayout::Expanded] {
+            let actual = draft.output(layout).unwrap();
+            let records = &actual.document.content.records;
+            assert_eq!(records[0].cells, ["one", "edited"]);
+            assert_eq!(records[4].cells, ["#off", "comment"]);
+            assert_eq!(records[4].kind, RecordKind::Comment);
+            assert_eq!(records[5].kind, RecordKind::Blank);
+            assert_eq!(records[6].cells, ["", "", "", ""]);
+        }
+        draft.rows[0].data.insert("notes".into(), "end".into());
+        let actual = draft.output(SaveLayout::PreserveStructure).unwrap();
+        assert_eq!(
+            actual.document.content.records[0].cells,
+            ["one", "first", "edited", "end"]
+        );
+        let reopened = project_csv(&actual, Path::new("fixture.csv"));
+        assert_eq!(reopened.rows[0].data, draft.rows[0].data);
+    }
 
     #[test]
     fn duplicate_columns_follow_occurrences_and_keep_extra_cells_across_saves() {
