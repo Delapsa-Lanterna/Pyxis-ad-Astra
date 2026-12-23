@@ -1,11 +1,11 @@
 use crate::diagnostics;
 use crate::errors::{AppError, AppResult, ErrorDiagnostic};
 use crate::models::{AppSettings, CloseIntent, ClosePhase, CloseResult, CloseScope, CloseStatus};
-use crate::services::configure_media_cache;
 use crate::services::{
     app_lifecycle, app_log, file_history, java_analysis, java_project, performance_monitor,
     project, project_sync, windows, workspace_persistence,
 };
+use crate::services::{configure_media_cache, media_cache_usage};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -66,7 +66,7 @@ pub fn apply_settings_runtime(value: &AppSettings) -> Result<bool, AppError> {
     configure_media_cache(&value.cache_limits.backend_media)?;
     file_history::set_history_limit(value.file_history_limit as usize)?;
     project_sync::configure_source_watch(value.watch_file_changes)?;
-    performance_monitor::initialize(value.performance_monitor_enabled);
+    performance_monitor::initialize(value.performance_monitor_enabled, media_cache_usage);
     Ok(performance_monitor::enabled())
 }
 struct CloseTask {

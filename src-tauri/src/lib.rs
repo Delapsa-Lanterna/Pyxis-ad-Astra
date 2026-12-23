@@ -43,6 +43,7 @@ pub fn run() {
             }
             if matches!(event, WindowEvent::Destroyed) {
                 diagnostics::debug("window.destroyed", || format!("window={}", window.label()));
+                performance_monitor::release_window(window.label());
             }
             if matches!(event, WindowEvent::CloseRequested { .. }) {
                 diagnostics::debug("window.close_requested", || {

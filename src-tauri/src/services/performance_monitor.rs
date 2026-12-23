@@ -25,8 +25,11 @@ mod tests;
 mod webview_trace;
 
 const RECORD_LIMIT: usize = 50_000;
-static ENABLED: OnceLock<bool> = OnceLock::new();
-static RECORDS: OnceLock<Mutex<Monitor>> = OnceLock::new();
+static COLLECTOR: OnceLock<Option<Collector>> = OnceLock::new();
+struct Collector {
+    monitor: Mutex<Monitor>,
+    media_usage: fn() -> AppResult<(usize, usize)>,
+}
 #[derive(Default)]
 struct Monitor {
     records: VecDeque<(String, PerformanceSample)>,
@@ -43,28 +46,27 @@ pub fn now() -> f64 {
         * 1000.0
 }
 pub fn enabled() -> bool {
-    ENABLED.get().copied().unwrap_or(false)
+    COLLECTOR.get().is_some_and(Option::is_some)
 }
-pub fn initialize(requested: bool) {
-    ENABLED.get_or_init(|| {
-        let enabled = requested && cfg!(feature = "performance-monitor");
-        if enabled {
-            RECORDS.get_or_init(|| {
-                Mutex::new(Monitor {
-                    started_at: now(),
-                    ..Default::default()
-                })
-            });
-        }
-        enabled
+pub fn initialize(requested: bool, media_usage: fn() -> AppResult<(usize, usize)>) {
+    COLLECTOR.get_or_init(|| {
+        (requested && cfg!(feature = "performance-monitor")).then(|| Collector {
+            monitor: Mutex::new(Monitor {
+                started_at: now(),
+                ..Default::default()
+            }),
+            media_usage,
+        })
     });
 }
-fn state() -> MutexGuard<'static, Monitor> {
-    RECORDS
+fn collector() -> &'static Collector {
+    COLLECTOR
         .get()
-        .expect("monitor initialized")
-        .lock()
-        .expect("monitor state lock")
+        .and_then(Option::as_ref)
+        .expect("monitor enabled")
+}
+fn state() -> MutexGuard<'static, Monitor> {
+    collector().monitor.lock().expect("monitor state lock")
 }
 pub fn record(window: String, sample: PerformanceSample) {
     state().push(window, sample);
@@ -75,7 +77,32 @@ pub fn deliver(window: &str, batch: PerformanceBatch) {
     }
     state().deliver(window, batch, now());
 }
+pub fn release_window(window: &str) {
+    if enabled() {
+        state().release_window(window, now());
+    }
+}
+
 impl Monitor {
+    fn release_window(&mut self, window: &str, time: f64) {
+        if let Some(record) = self.windows.get_mut(window) {
+            record.closed_at = Some(time);
+            record.media.clear();
+        }
+    }
+
+    fn reset(&mut self, time: f64) {
+        self.records.clear();
+        self.overwritten = 0;
+        self.path.clear();
+        self.started_at = time;
+        // A quiet window only sends changed cache snapshots. Keep its latest counters across a reset.
+        self.windows.retain(|_, window| {
+            window.cache_peaks.clone_from(&window.environment.caches);
+            window.closed_at.is_none()
+        });
+    }
+
     fn deliver(&mut self, window: &str, batch: PerformanceBatch, delivered_at: f64) {
         self.overwritten += batch.overwritten;
         for sample in batch.samples {
@@ -85,9 +112,11 @@ impl Monitor {
         let previous = self.windows.remove(window);
         let mut cache_peaks = BTreeMap::new();
         let mut previous_caches = BTreeMap::new();
+        let mut media = batch.media;
         if let Some(last) = previous
             && last.environment.instance == environment.instance
         {
+            media = media.or(Some(last.media));
             cache_peaks = last.cache_peaks;
             previous_caches = last.environment.caches;
         }
@@ -134,6 +163,8 @@ impl Monitor {
         self.windows.insert(
             window.into(),
             PerformanceWindow {
+                closed_at: None,
+                media: media.unwrap_or_default(),
                 environment,
                 delivered_at,
                 cache_peaks,
@@ -156,6 +187,47 @@ impl Monitor {
             self.overwritten += 1;
         }
         self.records.push_back((window, sample));
+    }
+    fn cache_totals(&self) -> Value {
+        let mut active = 0;
+        let mut idle = 0;
+        let mut closed = BTreeMap::new();
+        let mut copies = BTreeMap::new();
+        let mut duplicates = BTreeMap::<&str, (usize, u64)>::new();
+        for (name, window) in &self.windows {
+            let mut released = 0;
+            for fields in window.environment.caches.values() {
+                let used = fields.get("activeBytes").copied().unwrap_or(0);
+                let retained = fields.get("idleBytes").copied().unwrap_or(0);
+                if window.closed_at.is_some() {
+                    released += used + retained;
+                } else {
+                    active += used;
+                    idle += retained;
+                }
+            }
+            if window.closed_at.is_some() {
+                closed.insert(name, released);
+                continue;
+            }
+            // Count a content allocation at most once per window and product kind.
+            for (kind, assets) in &window.media {
+                let total = duplicates.entry(kind).or_default();
+                for (identity, bytes) in assets {
+                    if let Some(other) = copies.insert((kind, identity), name)
+                        && other != name
+                    {
+                        total.0 += 1;
+                        total.1 += bytes;
+                    }
+                }
+            }
+        }
+        let media = duplicates
+            .into_iter()
+            .map(|(name, (copies, bytes))| (name, json!({"copies":copies,"bytes":bytes})))
+            .collect::<BTreeMap<_, _>>();
+        json!({"activeBytes":active,"idleBytes":idle,"crossWindowDuplicates":media,"bytesAtClose":closed})
     }
     fn export(&self) -> Value {
         let threads = self
@@ -202,7 +274,7 @@ impl Monitor {
         let query_outcomes=outcomes.into_iter().map(|((window,name,cache,status),(n,total_ms))|json!({
              "window":window,"name":name,"cache":cache,"status":status,"n":n,"totalMs":total_ms
         })).collect::<Vec<_>>();
-        json!({"traceEvents":events,"displayTimeUnit":"ms","statistics":statistics,"queryOutcomes":query_outcomes,"windows":self.windows,"startedAt":self.started_at,
+        json!({"traceEvents":events,"displayTimeUnit":"ms","statistics":statistics,"queryOutcomes":query_outcomes,"windows":self.windows,"windowCaches":self.cache_totals(),"startedAt":self.started_at,
             "overwritten":self.overwritten,"version":env!("CARGO_PKG_VERSION"),"platform":OS,"architecture":ARCH})
     }
 }
@@ -228,16 +300,12 @@ pub fn report(
         result.trace_available = false;
         return Ok(result);
     }
-    let mut monitor = state();
     match action {
         PerformanceMonitorAction::Status => {}
         PerformanceMonitorAction::Reset => {
             #[cfg(windows)]
             webview_trace::reset()?;
-            *monitor = Monitor {
-                started_at: now(),
-                ..Default::default()
-            };
+            state().reset(now());
         }
         PerformanceMonitorAction::Export => {
             #[cfg(windows)]
@@ -246,8 +314,11 @@ pub fn report(
             fs::create_dir_all(&folder)?;
             let timestamp = now() as u64;
             let path = folder.join(format!("{timestamp}.json"));
-            write_utf8_no_bom(&path, &serde_json::to_string(&monitor.export())?)?;
-            monitor.path = path.to_string_lossy().into_owned();
+            let (entries, bytes) = (collector().media_usage)()?;
+            let mut report = state().export();
+            report["backendMedia"] = json!({"entries":entries,"bytes":bytes});
+            write_utf8_no_bom(&path, &serde_json::to_string(&report)?)?;
+            state().path = path.to_string_lossy().into_owned();
             #[cfg(windows)]
             if let Some(source) = webview_trace::snapshot().path {
                 fs::copy(
@@ -265,6 +336,7 @@ pub fn report(
             webview_trace::stop(window)?;
         }
     }
+    let monitor = state();
     result.records = monitor.records.len();
     result.overwritten = monitor.overwritten;
     result.started_at = monitor.started_at;

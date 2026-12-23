@@ -3,6 +3,7 @@ import {
   acquireResourceMedia,
   queryResourceDataUrls,
   mediaResourceKey,
+  resourceMediaFingerprint,
   resourceMediaStats,
   resourceMediaDataUrl,
   resourceMediaError,
@@ -50,6 +51,26 @@ beforeEach(() => {
 afterEach(() => {
   invalidateResourceMediaForSession(session);
   vi.useRealTimers();
+});
+it('exposes the delivered fingerprint only for its current data URL and releases it with the source', async () => {
+  const item = resource(),
+    token = mediaResourceKey(session, item),
+    stop = installPerformanceMonitor(vi.fn());
+  mock.load.mockResolvedValueOnce({ entries: [{ ...item, dataUrl: 'data:one', mediaFingerprint: 'sample' }] });
+  const lease = acquireResourceMedia(session, item);
+  try {
+    await vi.advanceTimersByTimeAsync(25);
+    await lease.ready;
+    expect(resourceMediaFingerprint(token, 'data:wrong')).toBeUndefined();
+    expect(resourceMediaFingerprint(token, 'data:one')).toBe('sample');
+    lease.release();
+    expect(resourceMediaFingerprint(token, 'data:one')).toBe('sample');
+    invalidateResourceMediaForSession(session);
+    expect(resourceMediaFingerprint(token, 'data:one')).toBeUndefined();
+  } finally {
+    lease.release();
+    stop();
+  }
 });
 it('observes media readiness, cache hits and failures only when enabled', async () => {
   const clock = vi.spyOn(performance, 'now');

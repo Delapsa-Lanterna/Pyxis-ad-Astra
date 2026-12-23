@@ -33,7 +33,8 @@
 ### 装配
 
 - `src-tauri/src/commands/app_lifecycle.rs`：正式设置接纳与运行开关固定。
-- `src-tauri/src/lib.rs`：统一命令登记与计时调用装配。
+- `src-tauri/src/lib.rs`：统一命令登记与计时调用装配、窗口销毁通知。
+- `src-tauri/src/services/app_lifecycle.rs`：接纳正式运行开关并交付原生媒体用量读取能力。
 - `src/app/components/SettingsPage.vue`：日志分组下方的性能调试入口。
 - `src/app/composables/use-app-lifecycle-assembly.ts`：正常关闭时交付所属尾批。
 - `src/main.ts`：业务挂载前的监视装配。
@@ -62,6 +63,7 @@
 2. 后端生成已收集数据的时间线与统计，写入 JSON 文件并返回实际路径。
 3. `queryOutcomes` 按窗口、查询、命中方式和结束状态列出次数及累计毫秒数。`windows` 按窗口实例维护 `environment.caches` 的当前用量及 `cachePeaks` 的逐项采样峰值。
 4. 缓存变化作为独立计数器进入有界时间线，实例释放时交付归零记录。查询缓存计量条目和在途数，驻留缓存计量活跃与闲置条目、预算字节和逐出次数。
+5. `backendMedia` 记录导出时的后端媒体占用。`windowCaches` 汇总仍打开的窗口，`crossWindowDuplicates` 按 data URL 和解码图像分别统计同内容跨窗口的额外副本与字节，每种内容在每个窗口计一次；`bytesAtClose` 记录销毁时最后交付的预算字节。
 
 ### 外部 CPU 采样
 
@@ -75,6 +77,6 @@
 - 子窗口销毁前必须经关闭握手完成性能尾批交付；交付失败保留监视错误并继续关闭。
 - 性能监视必须默认关闭；关闭时严禁建立采集设施、读取采样时钟或组装采样字段。
 - 性能记录严禁写入应用日志，请求与响应正文严禁进入基础采样。
-- 批量交付必须保持单次在途；采集设施随所属窗口释放。
+- 批量交付必须保持单次在途；采集设施随所属窗口释放。媒体内容指纹只在采集时随成员变化交付，报告只保留汇总统计，销毁移除窗口指纹。重置从仍打开窗口的最近用量开始计量。
 - 观测严禁改变业务、查询或展示语义；新增 command、查询与 action 必须由共同入口自动采集。
 - 项目命令必须使用共同 command 声明与 generate_handler 登记；原函数保留业务签名，异步计时覆盖实际等待，运行时严禁启用 tauri/tracing。

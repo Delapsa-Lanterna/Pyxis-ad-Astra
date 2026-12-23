@@ -13,13 +13,19 @@ pub(in crate::services::project) fn media_capacity_for_test() -> usize {
     CacheLimits::default().backend_media.entries as usize
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::services::project) struct SpriteData {
+    pub url: Arc<String>,
+    pub path: PathBuf,
+    pub fingerprint: Option<String>,
+}
+
 #[derive(Clone)]
 struct CachedSpriteMedia {
     accessed: u64,
-    resolved_path: PathBuf,
     modified: SystemTime,
     length: u64,
-    data_url: Arc<String>,
+    data: SpriteData,
 }
 
 struct SpriteMediaCacheState {
@@ -52,7 +58,7 @@ impl SpriteMediaCacheState {
 
     fn remove(&mut self, key: &(String, String)) {
         if let Some(entry) = self.entries.remove(key) {
-            self.bytes -= entry.data_url.len();
+            self.bytes -= entry.data.url.len();
             self.order.remove(&entry.accessed);
         }
     }
@@ -61,7 +67,7 @@ impl SpriteMediaCacheState {
         self.remove(&key);
         self.clock += 1;
         entry.accessed = self.clock;
-        self.bytes += entry.data_url.len();
+        self.bytes += entry.data.url.len();
         self.order.insert(self.clock, key.clone());
         self.entries.insert(key, entry);
         self.trim();
@@ -77,7 +83,7 @@ impl SpriteMediaCacheState {
         if !self
             .entries
             .get(key)
-            .is_some_and(|entry| Arc::ptr_eq(&captured.data_url, &entry.data_url))
+            .is_some_and(|entry| Arc::ptr_eq(&captured.data.url, &entry.data.url))
         {
             return false;
         }
@@ -126,6 +132,13 @@ fn sprite_media_cache() -> &'static Mutex<SpriteMediaCacheState> {
     &CACHE
 }
 
+pub(crate) fn media_cache_usage() -> AppResult<(usize, usize)> {
+    let cache = sprite_media_cache()
+        .lock()
+        .map_err(|_| AppError::message("resource.media_lock", "媒体缓存不可用"))?;
+    Ok((cache.entries.len(), cache.bytes))
+}
+
 pub(crate) fn configure_media_cache(limits: &CacheSize) -> AppResult<()> {
     let mut cache = sprite_media_cache()
         .lock()
@@ -155,39 +168,33 @@ fn lookup_cache(
 pub(in crate::services::project) fn lookup_data_url(
     session_id: &str,
     resource_key: &str,
-) -> Option<(Arc<String>, String)> {
+) -> Option<SpriteData> {
     let cache_key = (session_id.to_string(), resource_key.to_string());
     let entry = lookup_cache(session_id, resource_key)?
         .entries
         .get(&cache_key)?
         .clone();
-    let current = fs::metadata(&entry.resolved_path)
-        .ok()
-        .is_some_and(|metadata| {
-            metadata.modified().ok() == Some(entry.modified) && metadata.len() == entry.length
-        });
+    let current = fs::metadata(&entry.data.path).ok().is_some_and(|metadata| {
+        metadata.modified().ok() == Some(entry.modified) && metadata.len() == entry.length
+    });
     if !lookup_cache(session_id, resource_key)?.accept_lookup(&cache_key, &entry, current) {
         return None;
     }
-    Some((
-        entry.data_url,
-        entry.resolved_path.to_string_lossy().into_owned(),
-    ))
+    Some(entry.data)
 }
 
 pub(in crate::services::project) fn insert_entry(
     session_id: &str,
     resource_key: &str,
-    resolved_path: PathBuf,
     modified: SystemTime,
     length: u64,
-    data_url: Arc<String>,
+    data: SpriteData,
 ) {
     let Ok(mut cache) = sprite_media_cache().lock() else {
         diagnostics::failure(
             "cache.media_insert_failed",
             AppError::message("cache.lock_poisoned", "sprite media cache lock poisoned"),
-            json!({"sessionId":session_id,"resource":resource_key,"path":resolved_path}),
+            json!({"sessionId":session_id,"resource":resource_key,"path":data.path}),
         );
         return;
     };
@@ -196,10 +203,9 @@ pub(in crate::services::project) fn insert_entry(
         cache_key,
         CachedSpriteMedia {
             accessed: 0,
-            resolved_path,
             modified,
             length,
-            data_url,
+            data,
         },
     );
 }
@@ -216,7 +222,7 @@ pub(crate) fn invalidate_source_media(root: &str, paths: &[String]) -> AppResult
         .entries
         .iter()
         .filter(|(_, entry)| {
-            let path = windows_path_key(&entry.resolved_path.to_string_lossy());
+            let path = windows_path_key(&entry.data.path.to_string_lossy());
             scopes
                 .iter()
                 .any(|scope| Path::new(&path).starts_with(scope))
@@ -292,10 +298,13 @@ mod tests {
     fn entry(bytes: usize) -> CachedSpriteMedia {
         CachedSpriteMedia {
             accessed: 0,
-            resolved_path: PathBuf::new(),
             modified: SystemTime::UNIX_EPOCH,
             length: bytes as u64,
-            data_url: Arc::new("a".repeat(bytes)),
+            data: SpriteData {
+                url: Arc::new("a".repeat(bytes)),
+                path: PathBuf::new(),
+                fingerprint: None,
+            },
         }
     }
 
@@ -320,7 +329,7 @@ mod tests {
             Some(&key(2))
         );
         assert_eq!(cache.bytes, capacity + 1);
-        let delivered = cache.entries[&key(2)].data_url.clone();
+        let delivered = cache.entries[&key(2)].data.url.clone();
         cache.configure(&CacheSize { entries: 1, mib: 1 });
         assert_eq!(cache.entries.len(), 1);
         assert!(cache.entries.contains_key(&key(2)));

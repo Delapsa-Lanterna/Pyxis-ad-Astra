@@ -2,7 +2,7 @@ import type { Pinia } from 'pinia';
 import { shallowRef } from 'vue';
 import { windowCacheUsage } from '@/shared/runtime/cache-limits';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
-import type { WindowCacheUsage } from '@/shared/types';
+import type { WindowCacheUsage, WindowMedia } from '@/shared/types';
 import {
   beginPerformance,
   installPerformanceMonitor,
@@ -32,7 +32,8 @@ export function startPerformanceMonitor(pinia: Pinia, enabled: boolean): (() => 
     active = true,
     overwritten = 0,
     pending: Promise<void> | null = null;
-  let deliveredCaches: WindowCacheUsage = {};
+  let deliveredCaches: WindowCacheUsage = {},
+    deliveredMedia: WindowMedia = {};
   const environment = {
     instance: crypto.randomUUID(),
     version: __APP_VERSION__,
@@ -87,18 +88,23 @@ export function startPerformanceMonitor(pinia: Pinia, enabled: boolean): (() => 
   flush = () => {
     if (pending) return pending;
     pending = (async () => {
-      const caches = windowCacheUsage();
-      while (samples.length || overwritten || !stableDeepEqual(deliveredCaches, caches)) {
+      const media: WindowMedia = {};
+      const caches = windowCacheUsage(media);
+      let changed = !stableDeepEqual(deliveredMedia, media);
+      while (samples.length || overwritten || changed || !stableDeepEqual(deliveredCaches, caches)) {
         const batch = samples.splice(0, 512),
           dropped = overwritten;
         overwritten = 0;
         try {
           await deliverPerformanceBatch({
             samples: batch,
+            ...(changed ? { media } : {}),
             overwritten: dropped,
             environment: { ...environment, caches, width: innerWidth, height: innerHeight, dpr: devicePixelRatio },
           });
           deliveredCaches = caches;
+          deliveredMedia = media;
+          changed = false;
         } catch (error) {
           samples = [...batch, ...samples];
           overwritten += dropped;

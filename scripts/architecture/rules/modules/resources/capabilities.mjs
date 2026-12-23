@@ -19,6 +19,7 @@ export const resourcesCapabilities = [
         'resourceMediaContext',
         'mediaIdleByteLimit',
         'resourceMediaStats',
+        'resourceMediaFingerprint',
         'disposeResourceMedia',
         'RESOURCE_MEDIA_FLUSH_DELAY_MS',
       ],

@@ -1,9 +1,9 @@
-import type { CacheLimits, WindowCacheUsage } from '@/shared/types';
+import type { CacheLimits, WindowCacheUsage, WindowMedia } from '@/shared/types';
 import { debugLog } from './app-log-queue';
 
 export interface WindowCache {
   trim(): void;
-  usage(): { name: string; fields: Record<string, number> };
+  usage(media?: WindowMedia): { name: string; fields: Record<string, number> };
 }
 
 let limits: CacheLimits;
@@ -29,11 +29,11 @@ function* currentCaches() {
   }
 }
 
-export function windowCacheUsage(): WindowCacheUsage {
+export function windowCacheUsage(media?: WindowMedia): WindowCacheUsage {
   // Multiple owners (notably font pages) share a budget category.
   const result: WindowCacheUsage = Object.create(null);
   for (const cache of currentCaches()) {
-    const { name, fields } = cache.usage();
+    const { name, fields } = cache.usage(media);
     const total = (result[name] ??= { instances: 0 });
     total.instances!++;
     for (const key in fields) total[key] = (total[key] ?? 0) + fields[key]!;

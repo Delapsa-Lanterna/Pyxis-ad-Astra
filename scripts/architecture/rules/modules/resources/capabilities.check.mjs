@@ -31,6 +31,12 @@ const cases = [
     'resolveModImageReference',
   ],
   ['resource-observe', 'src/app/composables/use-sample.ts', 'src/services/resource-media.service.ts', 'hasResourceInvalidation'],
+  [
+    'resource-fingerprint',
+    'src/app/composables/use-window-image-runtime.ts',
+    'src/services/resource-media.service.ts',
+    'resourceMediaFingerprint',
+  ],
   ['resource-key', 'src/app/composables/use-sample.ts', 'src/services/resource-media.service.ts', 'mediaResourceKey'],
   ['resource-error', 'src/app/composables/use-sample.ts', 'src/services/resource-media.service.ts', 'resourceMediaError'],
   ['resource-context', 'src/app/composables/use-sample.ts', 'src/services/resource-media.service.ts', 'resourceMediaContext'],

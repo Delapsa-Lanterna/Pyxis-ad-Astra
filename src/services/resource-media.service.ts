@@ -39,6 +39,7 @@ interface MediaEntry {
   key: string;
   value: ShallowRef<string | null | undefined>;
   resolvedPath?: string;
+  fingerprint?: string;
   references: number;
   request: ReadTicket<string | null> | null;
 }
@@ -82,7 +83,7 @@ function request(entry: MediaEntry): Promise<string | null> {
         ...logIdentity(entry.resource),
         available: String(value !== null),
       }));
-      retained.put(entry.key, entry, value?.length ?? 0, entry.references);
+      retained.put(entry.key, entry, value?.length ?? 0, entry.references, entry.fingerprint);
       return value;
     }),
   );
@@ -140,12 +141,17 @@ function dispatch(items: QueuedMedia[]) {
         batch.forEach((item, index) => {
           const entry = result.entries[index]!;
           item.entry.resolvedPath = entry.resolvedPath;
+          if (performanceMonitorEnabled) item.entry.fingerprint = entry.mediaFingerprint;
           if (entry.error) item.reject(error);
           else item.resolve(entry.dataUrl);
         });
       })
       .catch((error) => batch.forEach((item) => item.reject(error)));
   }
+}
+export function resourceMediaFingerprint(key: string, url: string) {
+  const entry = working.get(key) ?? retained.peek(key);
+  return entry?.value.value === url ? entry.fingerprint : undefined;
 }
 export function acquireResourceMedia(sessionId: string, resource: ResourceRef): ResourceMediaLease {
   requireSessionReady(sessionId);

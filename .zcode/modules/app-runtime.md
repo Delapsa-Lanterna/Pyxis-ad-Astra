@@ -79,7 +79,7 @@
 - `src-tauri/src/services/java_analysis/editor.rs`：代码窗口销毁后的分析项目释放。
 - `src-tauri/src/services/java_project.rs`：工程运行态初始化及退出前任务等待。
 - `src-tauri/src/services/performance_monitor.rs`：命令计时、环形缓冲与报告导出。
-- `src-tauri/src/services/project/resources/media_cache.rs`：正式设置接纳时配置后端媒体预算。
+- `src-tauri/src/services/project/resources/media_cache.rs`：正式设置接纳时配置后端媒体预算，向性能监视交付导出时的用量读取能力。
 - `src-tauri/src/services/project/session.rs`：会话打开、关闭、内容更新与内部登记及就绪访问能力交付。
 - `src-tauri/src/services/project_sync.rs`：项目保存队列、完整会话释放、结果发布和未完成工作寿命。
 - `src-tauri/src/services/project_sync/source_changes.rs`：根订阅角色与寿命、来源状态、合并批次、后台排队及 Core 分发。

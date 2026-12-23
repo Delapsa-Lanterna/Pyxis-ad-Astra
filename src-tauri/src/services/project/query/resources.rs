@@ -89,12 +89,17 @@ pub fn query_resource_data_urls(
     let mut outcomes = BTreeMap::new();
     for resource in resources {
         let key = resources::media_resource_key(&resource);
-        let (data_url, resolved_path, error) = outcomes
+        let (data_url, resolved_path, media_fingerprint, error) = outcomes
             .entry(key)
             .or_insert_with_key(|key| match batch.data_url(&resource, key) {
-                Ok(Some((url, path))) => (Some(url), Some(path), None),
-                Ok(None) => (None, None, None),
-                Err(error) => (None, None, Some(error.diagnostic())),
+                Ok(Some(data)) => (
+                    Some(data.url),
+                    Some(data.path.to_string_lossy().into_owned()),
+                    data.fingerprint,
+                    None,
+                ),
+                Ok(None) => (None, None, None, None),
+                Err(error) => (None, None, None, Some(error.diagnostic())),
             })
             .clone();
         entries.push(ResourceDataUrlBatchEntry {
@@ -105,6 +110,7 @@ pub fn query_resource_data_urls(
             owner_kind: resource.owner_kind,
             owner_id: resource.owner_id,
             data_url,
+            media_fingerprint,
             resolved_path,
             error,
         });
@@ -190,9 +196,10 @@ mod tests {
     use super::super::super::session::open_project_session_traced;
     use super::*;
     use crate::models::{ResourceOwnerKind, ResourceRef, ResourceSource};
+    use crate::services::performance_monitor;
     use crate::services::project::resources::media_cache::cached_sprite_media_contains;
     use crate::services::project::test_support::project_workspace;
-    use crate::test_support::TestWorkspace;
+    use crate::test_support::{TestWorkspace, isolated_test};
     use base64::engine::general_purpose::STANDARD;
     use std::sync::Arc;
 
@@ -359,6 +366,24 @@ mod tests {
 
     #[test]
     fn batch_resource_query_reads_shared_physical_media_once() {
+        if isolated_test() {
+            return;
+        }
+        performance_monitor::initialize(false, media::media_cache_usage);
+        check_shared_media(false);
+    }
+
+    #[test]
+    #[cfg(feature = "performance-monitor")]
+    fn batch_resource_query_reports_shared_identity_only_while_monitored() {
+        if isolated_test() {
+            return;
+        }
+        performance_monitor::initialize(true, media::media_cache_usage);
+        check_shared_media(true);
+    }
+
+    fn check_shared_media(monitored: bool) {
         let root = project_workspace("batch_resource_query_physical_key");
         let sprite = root.join("graphics/shared/icon.png");
         fs::create_dir_all(sprite.parent().unwrap()).unwrap();
@@ -406,6 +431,13 @@ mod tests {
             result.entries[1].data_url.as_ref().unwrap()
         ));
         let wire = serde_json::to_value(&result).unwrap();
+        if monitored {
+            let fingerprint = io::fingerprint(shared.as_bytes());
+            assert_eq!(wire["entries"][0]["mediaFingerprint"], fingerprint);
+            assert_eq!(wire["entries"][1]["mediaFingerprint"], fingerprint);
+        } else {
+            assert!(wire["entries"][0].get("mediaFingerprint").is_none());
+        }
         assert_eq!(
             wire["entries"][0]["dataUrl"].as_str(),
             Some(shared.as_str())
@@ -436,6 +468,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(cached.entries[0].data_url, result.entries[0].data_url);
+        assert_eq!(
+            cached.entries[0].media_fingerprint,
+            result.entries[0].media_fingerprint
+        );
         assert!(Arc::ptr_eq(
             shared,
             cached.entries[0].data_url.as_ref().unwrap()

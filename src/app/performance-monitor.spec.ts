@@ -85,6 +85,37 @@ describe('window performance collection', () => {
       release();
     }
   });
+  it('reports only fingerprint and size on membership changes including same-size replacements and failed delivery', async () => {
+    const cache = createResidentCache<string>(() => ({ entries: 2, bytes: 128 }), 'media-data');
+    const stop = subscribeCacheLimits(cache);
+    try {
+      boot();
+      cache.put('private-path', 'private-body', 16, 0, 'one');
+      for (let i = 0; i < 520; i++) recordPerformance('action', 1);
+      await flushPerformanceMonitor();
+      const first = api.deliver.mock.calls[0]![0];
+      expect(first.media).toEqual({ 'media-data': [['one', 16]] });
+      expect(JSON.stringify(first)).not.toContain('private');
+      expect(api.deliver.mock.calls[1]![0].media).toBeUndefined();
+      const release = cache.retain('private-path');
+      await flushPerformanceMonitor();
+      expect(api.deliver.mock.calls[2]![0].media).toBeUndefined();
+      release();
+      cache.put('private-path', 'new', 16, 0, 'two');
+      api.deliver.mockRejectedValueOnce(new Error('interrupted'));
+      await expect(flushPerformanceMonitor()).rejects.toThrow('interrupted');
+      await flushPerformanceMonitor();
+      expect(api.deliver.mock.calls[4]![0].media).toEqual({ 'media-data': [['two', 16]] });
+      cache.put('private-path', 'other', 16, 0, 'three');
+      await flushPerformanceMonitor();
+      expect(api.deliver.mock.calls[5]![0].media).toEqual({ 'media-data': [['three', 16]] });
+      expect(first.media).toEqual({ 'media-data': [['one', 16]] });
+    } finally {
+      stop();
+    }
+    await flushPerformanceMonitor();
+    expect(api.deliver.mock.calls.at(-1)![0].media).toEqual({});
+  });
   it('combines active and idle budgets once per window flush without touching LRU order or exposing cache keys', async () => {
     const query = createRuntimeCache<string, string, number>({ name: 'fixture-query', capacity: 2 });
     const page = () => createResidentCache<string>(() => ({ entries: 2, bytes: 64 }), 'font-glyphs');

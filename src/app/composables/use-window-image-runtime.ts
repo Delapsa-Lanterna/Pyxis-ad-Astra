@@ -1,6 +1,7 @@
 import { onScopeDispose, ref } from 'vue';
 import type { ResourceRef } from '@/shared/types';
-import { mediaResourceKey, resourceMediaError } from '@/services/resource-media.service';
+import { performanceMonitorEnabled } from '@/shared/runtime/performance';
+import { mediaResourceKey, resourceMediaError, resourceMediaFingerprint } from '@/services/resource-media.service';
 import { subscribeResourceInvalidations } from '@/services/resource-media.service';
 import { acquireResourceMedia, disposeResourceMedia } from '@/services/resource-media.service';
 import { createResidentCache } from '@/shared/runtime/resident-cache';
@@ -175,6 +176,7 @@ export function createWindowImageRuntime() {
       const image = new Image();
       decodeCount++;
       const entry = { sessionId, resource, url, image };
+      const fingerprint = performanceMonitorEnabled ? resourceMediaFingerprint(physicalKey, url) : undefined;
       const request = createReadTicket(
         { sessionId, resource, revision: revision(sessionId, resource) },
         () =>
@@ -201,7 +203,7 @@ export function createWindowImageRuntime() {
         .then((value) => {
           request.requireCurrent();
           if (pending.get(physicalKey) !== captured) return;
-          decoded.put(physicalKey, entry, value.width * value.height * 4, captured.consumers);
+          decoded.put(physicalKey, entry, value.width * value.height * 4, captured.consumers, fingerprint);
           pending.delete(physicalKey);
         })
         .catch(() => {

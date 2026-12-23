@@ -1,10 +1,11 @@
 use super::super::session::{lock_ready_session, lock_registry, session_handle};
-use super::media_cache as media;
+use super::media_cache::{self as media, SpriteData};
 #[cfg(test)]
 use super::resource_identity::media_resource_key;
 use crate::errors::{AppError, AppResult};
-use crate::io::FsRootBoundary;
+use crate::io::{self, FsRootBoundary};
 use crate::models::{ReferenceSource, ResourceRef, ResourceSource};
+use crate::services::performance_monitor;
 use crate::services::project::session::references::reference_revision;
 
 use base64::Engine as _;
@@ -90,7 +91,7 @@ impl SpriteReadBatch {
         &mut self,
         resource: &ResourceRef,
         resource_key: &str,
-    ) -> AppResult<Option<(Arc<String>, String)>> {
+    ) -> AppResult<Option<SpriteData>> {
         if self.revision != reference_revision() {
             return Err(AppError::message(
                 "reference.changed",
@@ -125,20 +126,23 @@ impl SpriteReadBatch {
                 self.load(resource.source, rel_path.trim().trim_end_matches('/'))?
             };
             if let Some(loaded) = loaded {
-                let resolved_path = loaded.resolved_path.to_string_lossy().into_owned();
-                let data_url = Arc::new(loaded.data_url);
+                let data = SpriteData {
+                    path: loaded.resolved_path,
+                    fingerprint: performance_monitor::enabled()
+                        .then(|| io::fingerprint(loaded.data_url.as_bytes())),
+                    url: Arc::new(loaded.data_url),
+                };
                 let registry = lock_registry()?;
                 if registry.contains_key(&self.session_id) {
                     media::insert_entry(
                         &self.session_id,
                         resource_key,
-                        loaded.resolved_path,
                         loaded.modified,
                         loaded.length,
-                        Arc::clone(&data_url),
+                        data.clone(),
                     );
                 }
-                Some((data_url, resolved_path))
+                Some(data)
             } else {
                 None
             }
@@ -468,7 +472,7 @@ mod tests {
             .data_url(&resource, &media_resource_key(&resource))
             .unwrap();
         assert_eq!(
-            expected.as_ref().unwrap().1,
+            expected.as_ref().unwrap().path.to_string_lossy(),
             root.join("cached.png")
                 .canonicalize()
                 .unwrap()

@@ -1,3 +1,4 @@
+import type { WindowMedia } from '@/shared/types';
 import { logIdentity } from '@/shared/lib/log-fields';
 import { debugLog, shouldQueueLog } from './app-log-queue';
 let nextCacheId = 0;
@@ -8,6 +9,7 @@ export interface ResidentCacheLimits {
 }
 interface Entry<T> {
   value: T;
+  fingerprint?: string;
   bytes: number;
   active: number;
 }
@@ -20,6 +22,7 @@ export function createResidentCache<T>(limits: () => ResidentCacheLimits, name =
     activeBytes = 0,
     activeEntries = 0;
   let evictions = 0;
+  let media: WindowMedia[string] | null | undefined;
   function trim() {
     const budget = limits();
     while (idle.size && (!budget.entries || !budget.bytes || idle.size > budget.entries || idleBytes > budget.bytes)) {
@@ -47,9 +50,13 @@ export function createResidentCache<T>(limits: () => ResidentCacheLimits, name =
     }
     return entry.value;
   }
-  function put(key: string, value: T, bytes: number, active = 0) {
+  function put(key: string, value: T, bytes: number, active = 0, fingerprint?: string) {
     remove(key);
-    const entry = { value, bytes, active };
+    const entry: Entry<T> = { value, bytes, active };
+    if (fingerprint) {
+      entry.fingerprint = fingerprint;
+      media = null;
+    }
     entries.set(key, entry);
     if (active) {
       activeBytes += bytes;
@@ -90,6 +97,7 @@ export function createResidentCache<T>(limits: () => ResidentCacheLimits, name =
     const entry = entries.get(key);
     if (!entry) return;
     entries.delete(key);
+    if (entry.fingerprint) media = null;
     if (entry.active) {
       activeBytes -= entry.bytes;
       activeEntries--;
@@ -109,6 +117,7 @@ export function createResidentCache<T>(limits: () => ResidentCacheLimits, name =
       reason: 'owner-release',
     }));
     entries.clear();
+    media = undefined;
     idle.clear();
     idleBytes = 0;
     activeBytes = 0;
@@ -117,8 +126,29 @@ export function createResidentCache<T>(limits: () => ResidentCacheLimits, name =
   function stats() {
     return { activeBytes, idleBytes, activeEntries, idleEntries: entries.size - activeEntries, evictions };
   }
-  function usage() {
+  function usage(snapshot?: WindowMedia) {
+    // Only membership changes invalidate the immutable inventory. Retaining a value changes its budget class only.
+    if (snapshot && media !== undefined) {
+      if (media === null) {
+        const current: [string, number][] = [];
+        for (const entry of entries.values()) if (entry.fingerprint) current.push([entry.fingerprint, entry.bytes]);
+        media = current;
+      }
+      if (media.length) snapshot[name] = snapshot[name] ? [...snapshot[name], ...media] : media;
+    }
     return { name, fields: { ...stats(), ...counters?.() } };
   }
-  return { get, put, retain, release, remove, clear, trim, stats, usage, keys: () => entries.keys() };
+  return {
+    get,
+    peek: (key: string) => entries.get(key)?.value,
+    put,
+    retain,
+    release,
+    remove,
+    clear,
+    trim,
+    stats,
+    usage,
+    keys: () => entries.keys(),
+  };
 }

@@ -60,7 +60,7 @@ pub(crate) use project::resources::core_assets::{
 };
 pub(crate) use project::resources::fonts::query_original_font;
 pub(crate) use project::resources::media_cache::{
-    clear_session_media, configure_media_cache, invalidate_source_media,
+    clear_session_media, configure_media_cache, invalidate_source_media, media_cache_usage,
 };
 pub(crate) use project::resources::sprites::resolve_mod_relative_path;
 #[cfg(test)]

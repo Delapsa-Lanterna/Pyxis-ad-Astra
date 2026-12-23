@@ -1,5 +1,5 @@
 use super::*;
-use std::sync::MutexGuard;
+use crate::test_support;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::Waker;
 #[cfg(test)]
@@ -9,7 +9,6 @@ use tauri::test::{INVOKE_KEY, MockRuntime};
 use tauri::webview::InvokeRequest;
 use tauri::{App, Manager, WebviewWindow, WebviewWindowBuilder, test};
 
-static TEST_LOCK: Mutex<()> = Mutex::new(());
 #[derive(Default)]
 struct Gate {
     entered: AtomicBool,
@@ -57,14 +56,6 @@ mod commands {
     pub fn performance_monitor_fixture() -> bool {
         true
     }
-}
-fn reset() -> MutexGuard<'static, ()> {
-    let lock = TEST_LOCK.lock().unwrap();
-    initialize(true);
-    state()
-        .records
-        .retain(|(_, sample)| !sample.name.starts_with("timing_"));
-    lock
 }
 fn records() -> Vec<(String, PerformanceSample)> {
     state()
@@ -115,7 +106,10 @@ fn call(
 }
 #[test]
 fn synchronous_command_identity() {
-    let _lock = reset();
+    if test_support::isolated_test() {
+        return;
+    }
+    initialize(true, || Ok((0, 0)));
     let app = app();
     let window = window(&app, "main");
     assert_eq!(
@@ -132,7 +126,10 @@ fn synchronous_command_identity() {
 }
 #[test]
 fn threadpool_command_completion() {
-    let _lock = reset();
+    if test_support::isolated_test() {
+        return;
+    }
+    initialize(true, || Ok((0, 0)));
     let app = app();
     let window = window(&app, "main");
     assert_eq!(
@@ -143,7 +140,10 @@ fn threadpool_command_completion() {
 }
 #[test]
 fn early_error_finishes_once() {
-    let _lock = reset();
+    if test_support::isolated_test() {
+        return;
+    }
+    initialize(true, || Ok((0, 0)));
     let app = app();
     let window = window(&app, "main");
     assert_eq!(
@@ -154,7 +154,10 @@ fn early_error_finishes_once() {
 }
 #[test]
 fn renamed_command_and_arguments() {
-    let _lock = reset();
+    if test_support::isolated_test() {
+        return;
+    }
+    initialize(true, || Ok((0, 0)));
     let app = app();
     let window = window(&app, "main");
     assert_eq!(
@@ -170,7 +173,10 @@ fn renamed_command_and_arguments() {
 }
 #[test]
 fn async_timer_covers_waiting() {
-    let _lock = reset();
+    if test_support::isolated_test() {
+        return;
+    }
+    initialize(true, || Ok((0, 0)));
     let app = app();
     let window = window(&app, "child");
     let task =
@@ -190,7 +196,10 @@ fn async_timer_covers_waiting() {
 }
 #[test]
 fn concurrent_windows_keep_identity() {
-    let _lock = reset();
+    if test_support::isolated_test() {
+        return;
+    }
+    initialize(true, || Ok((0, 0)));
     let app = app();
     let a = window(&app, "main");
     let b = window(&app, "child");
@@ -213,7 +222,10 @@ fn concurrent_windows_keep_identity() {
 }
 #[test]
 fn disabled_and_monitor_calls_are_excluded() {
-    let _lock = reset();
+    if test_support::isolated_test() {
+        return;
+    }
+    initialize(true, || Ok((0, 0)));
     let app = app();
     let window = window(&app, "main");
     assert!(
@@ -234,7 +246,10 @@ fn disabled_and_monitor_calls_are_excluded() {
 }
 #[test]
 fn direct_calls_keep_business_signatures() {
-    let _lock = reset();
+    if test_support::isolated_test() {
+        return;
+    }
+    initialize(true, || Ok((0, 0)));
     assert_eq!(commands::timing_sync(5), 6);
     assert_eq!(commands::timing_renamed(2, 4), 6);
     assert_eq!(commands::timing_error(0), Err("rejected".into()));

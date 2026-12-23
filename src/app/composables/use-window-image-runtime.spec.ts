@@ -2,6 +2,8 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { flushPromises } from '@vue/test-utils';
 import { createWindowImageRuntime } from './use-window-image-runtime';
 import { initializeCacheLimits, windowCacheUsage } from '@/shared/runtime/cache-limits';
+import type { WindowMedia } from '@/shared/types';
+import { installPerformanceMonitor } from '@/shared/runtime/performance';
 import { createSettingsFixture } from '@/test/fixtures/settings';
 import type { ResourceRef, ProjectInvalidation } from '@/shared/types';
 import type { ResourceMediaInvalidationEvent } from '@/services/resource-media.service';
@@ -9,10 +11,12 @@ import { watchEffect } from 'vue';
 import type * as MediaServiceModule from '@/services/resource-media.service';
 
 const mocks = vi.hoisted(() => ({
+  fingerprint: vi.fn<typeof MediaServiceModule.resourceMediaFingerprint>(),
   listener: null as ((event: ResourceMediaInvalidationEvent) => void) | null,
 }));
 vi.mock('@/services/resource-media.service', async (original) => ({
   ...(await original<typeof MediaServiceModule>()),
+  resourceMediaFingerprint: mocks.fingerprint,
   mediaResourceKey: (session: string, resource: ResourceRef) => JSON.stringify([session, resource.source, resource.relPath]),
   subscribeResourceInvalidations: (callback: typeof mocks.listener) => {
     mocks.listener = callback;
@@ -204,6 +208,27 @@ describe('window image residence', () => {
     await ended;
     expect(started).toEqual([0, 1, 2, 3]);
     cache.dispose();
+  });
+  it('accounts for a decoded product under its delivered fingerprint through release', async () => {
+    const { cache, images } = fixture();
+    const stop = installPerformanceMonitor(vi.fn());
+    mocks.fingerprint.mockReturnValueOnce('shared');
+    const first = cache.acquire('s', resource, 'data:test');
+    try {
+      images[0]!.onload!(new Event('load'));
+      await first.promise;
+      const media: WindowMedia = {};
+      windowCacheUsage(media);
+      expect(media['decoded-images']).toEqual([['shared', 64]]);
+      expect(mocks.fingerprint).toHaveBeenCalledOnce();
+    } finally {
+      first.release();
+      cache.dispose();
+      stop();
+    }
+    const current: WindowMedia = {};
+    windowCacheUsage(current);
+    expect(current['decoded-images']).toBeUndefined();
   });
   it('shares one decode, holds active references and synchronously reuses the accepted result', async () => {
     const { cache, images } = fixture();

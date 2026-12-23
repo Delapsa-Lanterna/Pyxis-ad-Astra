@@ -59,7 +59,14 @@ export type {
 export type { FontId, OriginalFontPage, OriginalFontResult, QueryOriginalFontPayload } from '@/shared/types/font.types';
 export type { EditContext } from '@/shared/types/edit-context.types';
 export type { SessionQueryIdentity } from '@/shared/types/query-cache.types';
-export type { CacheLimits, CacheSize, FontCacheLimits, QueryCacheKey, WindowCacheUsage } from '@/shared/types/cache-limits.types';
+export type {
+  CacheLimits,
+  CacheSize,
+  FontCacheLimits,
+  QueryCacheKey,
+  WindowCacheUsage,
+  WindowMedia,
+} from '@/shared/types/cache-limits.types';
 export { QUERY_CACHE_KEYS } from '@/shared/types/cache-limits.types';
 export type {
   ErrorDiagnostic,

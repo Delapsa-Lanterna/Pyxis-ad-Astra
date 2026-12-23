@@ -37,8 +37,10 @@
 
 - `src-tauri/src/domain/entity_identity.rs`：跨编辑器实体 ID、路径与来源范围纯规则。
 - `src-tauri/src/domain/json_composition.rs`：引擎样式的游戏 JSON 合并纯运算。
+- `src-tauri/src/io/mod.rs`：监测开启时交付的媒体内容指纹。
 - `src-tauri/src/models/project_identity.rs`：资源来源与所属身份。
 - `src-tauri/src/models/resources.rs`：草稿资源、批量图片、路径及船体引用请求与结果。
+- `src-tauri/src/services/performance_monitor.rs`：本次运行的媒体内容指纹采集开关。
 - `src-tauri/src/services/project/model.rs`：资源读取消费的已加载来源记录。
 - `src-tauri/src/services/project/query/json_layers.rs`：正式有序 JSON 来源层及其版本。
 - `src-tauri/src/services/project/resources/fonts.rs`：session 来源补充、安装根授权及 FNT 图集读取。
@@ -52,6 +54,7 @@
 - `src/shared/lib/resource-ref.ts`：资源身份键、相等与集合纯规则。
 - `src/shared/runtime/app-log-queue.ts`：媒体请求、解码、成品接纳和释放的详细记录。
 - `src/shared/runtime/cache.ts`：资源缓存消费的 LRU 及 `pending` 原语。
+- `src/shared/runtime/performance.ts`：监测期间媒体内容指纹与解码成品计量开关。
 - `src/shared/runtime/resident-cache.ts`：活跃与闲置分离的预算缓存原语。
 - `src/shared/runtime/use-layout-frame.ts`：媒体视口尺寸更新的帧合并及作用域释放。
 - `src/shared/types/resources.types.ts`：草稿资源、批量图片、路径及船体引用请求与结果。
@@ -129,7 +132,7 @@
 - 媒体批次的失败资源必须按物理资源键建立一次结果索引，再按键交付可见消费者；错误后的下一次活跃集合请求释放已失败票据并重试。
 - 媒体根边界必须按实际访问在批次内准备并复用，每次实际读取复核根目录状态，目标逐次消费正式路径与已有父链授权。
 - 媒体缓存命中必须先于根边界准备，全部命中时根准备次数为零；关闭 session 后的迟到结果严禁写入媒体缓存。
-- 媒体缓存以访问序号维护逐出顺序，文件元数据在锁外交付，接纳或移除时复核原条目身份。一次编码的 data URL 由缓存、批次及各条响应共享，窗口接收字符串。
+- 媒体缓存以访问序号维护逐出顺序，文件元数据在锁外交付，接纳或移除时复核原条目身份。一次编码的 data URL 由缓存、批次及各条响应共享，窗口接收字符串。采集开启时，data URL 及其解码成品按实际内容指纹交付跨窗口计量。
 - 编辑器按每个槽位的有效样式选择引擎图片，原版按首槽位选择整舰图片。
 - 引擎样式必须消费原版、前序可引用 Mod、当前 Mod 的游戏 JSON 合并结果；默认与逐槽位自定义图片按实际资源来源解析。
 - 引用解析只接受 Mod 根内安全相对路径；绝对路径、`..` 与链接逃逸必须拒绝。

@@ -27,13 +27,19 @@ pub struct PerformanceEnvironment {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PerformanceWindow {
+    #[serde(skip)]
+    pub media: WindowMedia,
+    pub closed_at: Option<f64>,
     pub environment: PerformanceEnvironment,
     pub delivered_at: f64,
     pub cache_peaks: WindowCacheUsage,
 }
 
+pub type WindowMedia = BTreeMap<String, Vec<(String, u64)>>;
+
 #[derive(Deserialize)]
 pub struct PerformanceBatch {
+    pub media: Option<WindowMedia>,
     pub samples: Vec<PerformanceSample>,
     pub overwritten: u64,
     pub environment: PerformanceEnvironment,

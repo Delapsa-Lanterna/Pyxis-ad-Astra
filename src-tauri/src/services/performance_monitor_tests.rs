@@ -70,6 +70,77 @@ fn window_counters_are_numeric_and_distinct_from_intervals() {
     );
 }
 #[test]
+fn cross_window_media_deduplicates_per_window_and_drops_closed_measurements() {
+    let mut monitor = Monitor::default();
+    for (window, n) in [("main", 2), ("first", 1), ("second", 1)] {
+        let mut sample = batch(
+            window,
+            &json!({"media-data":{"activeBytes":n*30,"idleBytes":2},"decoded-images":{"activeBytes":64}}),
+        );
+        sample.media = Some(BTreeMap::from([
+            (
+                "media-data".into(),
+                vec![("private-fingerprint".into(), 30); n],
+            ),
+            (
+                "decoded-images".into(),
+                vec![(
+                    if window == "second" {
+                        "other"
+                    } else {
+                        "private-fingerprint"
+                    }
+                    .into(),
+                    64,
+                )],
+            ),
+        ]));
+        monitor.deliver(window, sample, 10.0);
+    }
+    let report = monitor.export();
+    assert!(!report.to_string().contains("private-fingerprint"));
+    assert_eq!(
+        report["windowCaches"],
+        json!({
+         "activeBytes":312,"idleBytes":6,"bytesAtClose":{},
+         "crossWindowDuplicates":{"media-data":{"copies":2,"bytes":60},"decoded-images":{"copies":1,"bytes":64}}
+        })
+    );
+    monitor.deliver(
+        "first",
+        batch(
+            "first",
+            &json!({"media-data":{"idleBytes":30},"decoded-images":{"activeBytes":64}}),
+        ),
+        12.0,
+    );
+    assert_eq!(
+        monitor.cache_totals()["crossWindowDuplicates"]["media-data"]["bytes"],
+        60
+    );
+    monitor.release_window("first", 15.0);
+    let closed = monitor.cache_totals();
+    assert_eq!(closed["activeBytes"], 218);
+    assert_eq!(closed["bytesAtClose"]["first"], 94);
+    assert_eq!(closed["crossWindowDuplicates"]["media-data"]["bytes"], 30);
+    assert_eq!(
+        closed["crossWindowDuplicates"]["decoded-images"]["bytes"],
+        0
+    );
+    monitor.reset(18.0);
+    assert!(monitor.records.is_empty());
+    assert_eq!(monitor.cache_totals()["bytesAtClose"], json!({}));
+    assert_eq!(monitor.cache_totals()["activeBytes"], 218);
+    let mut changed = batch("main", &json!({}));
+    changed.media = Some(BTreeMap::new());
+    monitor.deliver("main", changed, 20.0);
+    assert_eq!(
+        monitor.cache_totals()["crossWindowDuplicates"]["media-data"]["copies"],
+        0
+    );
+}
+
+#[test]
 fn query_outcomes_keep_their_window_and_cache_status() {
     let mut monitor = Monitor::default();
     for (window, cache, status, duration) in [

@@ -1,7 +1,8 @@
-import type { WindowCacheUsage } from './cache-limits.types';
+import type { WindowCacheUsage, WindowMedia } from './cache-limits.types';
 import type { PerformanceSample } from '@/shared/runtime/performance';
 
 export interface PerformanceBatch {
+  media?: WindowMedia;
   samples: PerformanceSample[];
   overwritten: number;
   environment: {
