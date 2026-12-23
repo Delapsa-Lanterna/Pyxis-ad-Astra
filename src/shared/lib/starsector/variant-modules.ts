@@ -14,6 +14,21 @@ export function variantModuleEntries(value: JsonValue | undefined): Array<[strin
   return [...slots];
 }
 
+/** Order displayed by the game. File operations keep the original entry order. */
+export function variantModuleSlots(value: JsonValue | undefined): Array<[string, string]> {
+  const entries = variantModuleEntries(value);
+  if (!isRowData(value)) return entries;
+  // JSONObject.getNames visits Java HashMap buckets. String.hashCode consumes UTF-16 units.
+  let capacity = 16;
+  while (entries.length > capacity * 0.75) capacity *= 2;
+  function bucket(slot: string) {
+    let hash = 0;
+    for (let i = 0; i < slot.length; i++) hash = (Math.imul(hash, 31) + slot.charCodeAt(i)) | 0;
+    return (hash ^ (hash >>> 16)) & (capacity - 1);
+  }
+  return entries.sort(([left], [right]) => bucket(left) - bucket(right));
+}
+
 export function setVariantModule(data: Readonly<RowData>, slotId: string, id: string): RowData {
   const modules = data.modules;
   if (Array.isArray(modules)) {

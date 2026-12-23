@@ -21,7 +21,21 @@ pub fn module_entries(value: Option<&Value>) -> Vec<(String, String)> {
 /// Physical references remain available to file rename and version tracking.
 pub fn active_modules(value: Option<&Value>) -> Vec<(String, String)> {
     let Some(Value::Array(items)) = value else {
-        return module_entries(value);
+        let mut slots = module_entries(value);
+        // JSONObject.getNames follows HashMap bucket order for objects. The stored document stays in file order.
+        if slots.len() > 1 {
+            let mut capacity = 16usize;
+            while slots.len() > capacity * 3 / 4 {
+                capacity *= 2;
+            }
+            slots.sort_by_cached_key(|(slot, _)| {
+                let hash = slot.encode_utf16().fold(0u32, |hash, unit| {
+                    hash.wrapping_mul(31).wrapping_add(u32::from(unit))
+                });
+                (hash ^ (hash >> 16)) as usize & (capacity - 1)
+            });
+        }
+        return slots;
     };
     let mut order = Vec::new();
     let mut slots = BTreeMap::new();
@@ -55,6 +69,32 @@ mod tests {
         );
         assert_eq!(module_entries(Some(&data)).len(), 3);
         let map = json!({"B":"first","A":"second"});
-        assert_eq!(active_modules(Some(&map)), module_entries(Some(&map)));
+        assert_eq!(
+            module_entries(Some(&map)),
+            [("B".into(), "first".into()), ("A".into(), "second".into())]
+        );
+        assert_eq!(
+            active_modules(Some(&map)),
+            [("A".into(), "second".into()), ("B".into(), "first".into())]
+        );
+    }
+    #[test]
+    fn object_slots_follow_game_buckets_through_resize() {
+        for (size, order) in [
+            (4, vec![4, 2, 3, 1]),
+            (6, vec![6, 4, 5, 2, 3, 1]),
+            (13, vec![8, 9, 6, 7, 4, 5, 2, 13, 3, 11, 1, 12, 10]),
+        ] {
+            let mut data = json!({});
+            for i in 1..=size {
+                data[format!("WS {i:03}")] = json!(i.to_string());
+            }
+            let keys = active_modules(Some(&data))
+                .into_iter()
+                .map(|(_, id)| id.parse::<usize>().unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(keys, order);
+            assert_eq!(module_entries(Some(&data))[0].0, "WS 001");
+        }
     }
 }

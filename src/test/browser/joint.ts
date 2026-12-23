@@ -3,7 +3,7 @@ import type { WorkspaceProject } from './project';
 import { gameTablePaths } from './sample-data';
 import { entityTargetFixture } from '../fixtures/entity-target';
 import { jointObject } from '@/domain/joint-edit';
-import { variantModuleEntries } from '@/shared/lib/starsector/variant-modules';
+import { variantModuleSlots } from '@/shared/lib/starsector/variant-modules';
 import skinFields from '../../../schemas/skin-hull-fields.json';
 
 export function buildGameJoint(
@@ -219,7 +219,7 @@ export function buildGameJoint(
       modules: [],
     };
     variants[variantKey] = result;
-    for (const [slotId, moduleId] of variantModuleEntries(variant.modules)) {
+    for (const [slotId, moduleId] of variantModuleSlots(variant.modules)) {
       const child = spec('variant', moduleId);
       hull(String(data(child).hullId), child);
       result.modules.push({ slotId, variantKey: child });

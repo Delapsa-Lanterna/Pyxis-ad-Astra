@@ -30,7 +30,7 @@ import { jointObject } from '@/domain/joint-edit';
 import { entityContentIdField } from '@/domain/project/entity-definitions';
 import { variantEditableRecords } from '@/domain/immersive/source-records';
 import { resourceImage } from '../fixtures/resources';
-import { variantModuleEntries } from '@/shared/lib/starsector/variant-modules';
+import { variantModuleSlots } from '@/shared/lib/starsector/variant-modules';
 import type { OriginalFontResult, FontId } from '@/shared/types';
 import type { ScenarioOptions } from './contracts';
 import { csvSample } from '../../../scripts/shared/performance-samples.mjs';
@@ -295,7 +295,7 @@ export function createBrowserModel(
       snapshot.hull = snapshot.variants[snapshot.bindings.variant!]!;
       const parent = snapshot.hull;
       parent.modules = [];
-      for (const [slotId, id] of variantModuleEntries(data(parent.variantKey).modules)) {
+      for (const [slotId, id] of variantModuleSlots(data(parent.variantKey).modules)) {
         const child = graph('variant', id),
           prefix = 'module:' + id + ':';
         if (!snapshot.variants[prefix + child.hull!.variantKey]) {

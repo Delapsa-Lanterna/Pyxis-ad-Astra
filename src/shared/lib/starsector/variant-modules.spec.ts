@@ -1,8 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { renameVariantModules, setVariantModule, variantModuleEntries } from './variant-modules';
+import { renameVariantModules, setVariantModule, variantModuleEntries, variantModuleSlots } from './variant-modules';
 import type { JsonValue } from '@/shared/types';
 
 describe('variant module identity', () => {
+  it.each([
+    [4, [4, 2, 3, 1]],
+    [6, [6, 4, 5, 2, 3, 1]],
+    [13, [8, 9, 6, 7, 4, 5, 2, 13, 3, 11, 1, 12, 10]],
+  ] as const)('matches the object-slot enumeration for %i keys without reordering the source', (count, order) => {
+    const slots = Array.from({ length: count }, (_, i) => ['WS ' + String(i + 1).padStart(3, '0'), String(i + 1)] as const);
+    const object = Object.fromEntries(slots);
+    expect(variantModuleSlots(object).map(([, id]) => Number(id))).toEqual(order);
+    expect(Object.entries(object)).toEqual(slots);
+    expect(variantModuleSlots(slots.map(([key, id]) => ({ [key]: id })))).toEqual(slots);
+  });
   it('uses the last ID at the first slot position and preserves physical entries on changes', () => {
     const modules: JsonValue[] = [{ B: 'first' }, { A: 'second' }, { B: 'last' }];
     const source = { modules, extra: 'kept' };

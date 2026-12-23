@@ -3,7 +3,7 @@ import { composeJson, REPLACE_BASE_KEY } from '@/domain/json-composition';
 import { hullFieldValue } from './hull-fields';
 import { isRowData } from '@/shared/lib/row-data';
 import { normalizeFsPath } from '@/shared/lib/paths';
-import { variantModuleEntries } from '@/shared/lib/starsector/variant-modules';
+import { variantModuleSlots } from '@/shared/lib/starsector/variant-modules';
 import { jointObject } from '@/domain/joint-edit';
 
 /** Compose accepted associations and local inputs for display without extending the editable draft. */
@@ -77,7 +77,7 @@ export function variantRecordRoles(
     const record = records.get(key);
     const local = jointObject(draft?.[key] ?? record?.value);
     const data = record?.composition?.layers.length ? composeJson(local, record.composition) : local;
-    for (const [slot, id] of variantModuleEntries(data.modules)) {
+    for (const [slot, id] of variantModuleSlots(data.modules)) {
       const target = targets.get(id);
       if (target && !roles.has(target) && (!draft || draft[target]?.state === 'present')) roles.set(target, role + '/' + slot);
     }
