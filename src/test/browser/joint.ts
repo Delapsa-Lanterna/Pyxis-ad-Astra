@@ -1,5 +1,6 @@
 import type * as T from '@/shared/types';
 import type { WorkspaceProject } from './project';
+import { browserVariantWeapons } from './model';
 import { gameTablePaths } from './sample-data';
 import { entityTargetFixture } from '../fixtures/entity-target';
 import { jointObject } from '@/domain/joint-edit';
@@ -174,7 +175,9 @@ export function buildGameJoint(
     const builtin = {
       ...Object.fromEntries(
         Object.entries((base.builtInWeapons as Record<string, string>) ?? {}).filter(
-          ([slot]) => !((overlay.removeBuiltInWeapons as string[]) ?? []).includes(slot),
+          ([slot]) =>
+            !((overlay.removeBuiltInWeapons as string[]) ?? []).includes(slot) &&
+            !((overlay.removeWeaponSlots as string[]) ?? []).includes(slot),
         ),
       ),
       ...(overlay.builtInWeapons as Record<string, string> | undefined),
@@ -184,8 +187,8 @@ export function buildGameJoint(
       ...((overlay.builtInMods as string[]) ?? []),
     ];
     const variant = data(variantKey);
-    const weapons = { ...builtin, ...Object.assign({}, ...((variant.weaponGroups as T.RowData[]) ?? []).map((group) => group.weapons)) };
-    for (const value of Object.values(weapons)) weapon(String(value));
+    const { weapons, ids } = browserVariantWeapons(variant, slots, builtin);
+    for (const id of ids) weapon(id);
     for (const value of [
       ...mods,
       ...((variant.hullMods as string[]) ?? []),
@@ -220,7 +223,7 @@ export function buildGameJoint(
     variants[variantKey] = result;
     for (const [slotId, moduleId] of variantModuleSlots(variant.modules)) {
       const child = spec('variant', moduleId);
-      hull(String(data(child).hullId), child);
+      if (!variants[child]) hull(String(data(child).hullId), child);
       result.modules.push({ slotId, variantKey: child });
     }
     for (const wingId of [...result.builtInWings, ...((variant.wings as string[]) ?? [])].filter(Boolean)) wing(wingId);

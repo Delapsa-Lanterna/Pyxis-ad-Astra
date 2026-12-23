@@ -2,7 +2,9 @@ import type {
   AppSettings,
   CsvRowRecord,
   JointEditKind,
+  JointHull,
   JointEditRoot,
+  JointEditRecord,
   JointEditSnapshot,
   JointValue,
   JointVariantCatalogKind,
@@ -30,6 +32,8 @@ import { retargetJointFixture, fixtureLocation, fixtureSpecTarget } from '../fix
 import { jointObject } from '@/domain/joint-edit';
 import { entityContentIdField } from '@/domain/project/entity-definitions';
 import { variantEditableRecords } from '@/domain/immersive/source-records';
+import { variantWeaponAssignments } from '@/domain/immersive/variant/variant-actions';
+import { isRowData } from '@/shared/lib/row-data';
 import { resourceImage } from '../fixtures/resources';
 import { variantModuleSlots } from '@/shared/lib/starsector/variant-modules';
 import type { OriginalFontResult, FontId } from '@/shared/types';
@@ -50,6 +54,20 @@ export const sampleImage =
   encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="48"><path fill="#8db5ce" d="M16 1 28 38 23 45H9L4 38Z"/><path fill="#edf6fc" d="M16 8 19 34H13Z"/></svg>',
   );
+
+// The joint graph loads referenced weapons even when a skin removed their mount.
+export function browserVariantWeapons(data: Readonly<RowData>, slots: JointHull['slots'], builtIn: JointHull['builtInWeapons']) {
+  const assignments = variantWeaponAssignments(Array.isArray(data.weaponGroups) ? data.weaponGroups : []);
+  const ids = new Set(Object.values(builtIn));
+  for (const { id } of assignments.values()) if (id) ids.add(id);
+  const weapons = new Map(Object.entries(builtIn));
+  for (const slot of slots) {
+    if (!isRowData(slot) || typeof slot.id !== 'string' || weapons.has(slot.id)) continue;
+    const assigned = assignments.get(slot.id);
+    if (assigned) weapons.set(slot.id, assigned.id);
+  }
+  return { weapons: Object.fromEntries(weapons), ids: [...ids] };
+}
 
 export function createBrowserModel(
   scene: BrowserScenario,
@@ -254,68 +272,75 @@ export function createBrowserModel(
       reference(snapshot.hull!.fields.name![0]!.recordKey, id);
     }
     if (root.kind === 'variant') {
+      // The same physical record can enter through a wing, several modules and the parent loadout.
+      const rowId = (table: string, id: string, type?: string) => JSON.stringify([table, id, type]);
+      const identity = ({ target }: JointEditRecord) =>
+        target.kind === 'csv'
+          ? rowId(target.table, target.identity.id!, target.identity.type)
+          : target.kind === 'spec'
+            ? JSON.stringify([target.target.kind, target.target.id])
+            : target.write.path;
+      const records = new Map(snapshot.records.map((item) => [identity(item), item.key]));
+      const attach = (source: JointEditSnapshot, prefix: string) => {
+        const keys = new Map<string, string>();
+        for (const item of source.records) {
+          const id = identity(item);
+          let key = records.get(id);
+          if (!key) {
+            const added = structuredClone(item);
+            key = prefix + item.key;
+            added.key = key;
+            if (added.target.kind === 'csv') added.target.rowKey = prefix + added.target.rowKey;
+            if (values?.[key]) added.value = structuredClone(values[key]!);
+            snapshot.records.push(added);
+            records.set(id, key);
+          }
+          keys.set(item.key, key);
+        }
+        if (!source.hull) return undefined;
+        const variantKey = keys.get(source.hull.variantKey)!;
+        if (!snapshot.variants[variantKey]) {
+          const hull = structuredClone(source.hull);
+          hull.variantKey = variantKey;
+          hull.hullKey = keys.get(hull.hullKey)!;
+          hull.skinKeys = hull.skinKeys.map((key) => keys.get(key)!);
+          for (const fields of Object.values(hull.fields)) for (const input of fields) input.recordKey = keys.get(input.recordKey)!;
+          for (const [name, key] of Object.entries(hull.displayBindings)) hull.displayBindings[name] = keys.get(key)!;
+          snapshot.variants[variantKey] = hull;
+        }
+        return variantKey;
+      };
+      const parent = snapshot.variants[snapshot.bindings.variant!]!;
+      snapshot.hull = parent;
+      parent.modules = variantModuleSlots(data(parent.variantKey).modules).map(([slotId, id]) => ({
+        slotId,
+        variantKey: records.get(JSON.stringify(['variant', id])) ?? attach(graph('variant', id), 'module:' + id + ':')!,
+      }));
       for (const key of variantEditableRecords(snapshot)) {
         const hull = snapshot.variants[key]!;
-        const data = jointObject(snapshot.records.find((r) => r.key === key)!.value);
-        hull.weapons = { ...hull.builtInWeapons, ...Object.assign({}, ...(data.weaponGroups as RowData[]).map((group) => group.weapons)) };
+        const variant = data(key);
+        const equipment = browserVariantWeapons(variant, hull.slots, hull.builtInWeapons);
+        hull.weapons = equipment.weapons;
         for (const [kind, ids] of [
-          ['weapons', Object.values(hull.weapons)],
-          ['wings', data.wings],
-          ['hullmods', [...(data.hullMods as string[]), ...(data.permaMods as string[]), ...(data.sMods as string[])]],
+          ['weapons', equipment.ids],
+          ['wings', variant.wings],
+          ['hullmods', [...(variant.hullMods as string[]), ...(variant.permaMods as string[]), ...(variant.sMods as string[])]],
         ] as const) {
           for (const id of ids as string[]) {
-            if (!id || snapshot.records.some((r) => r.target.kind === 'csv' && r.target.table === kind && r.target.identity.id === id))
-              continue;
-            const entry = catalog(kind).find((entry) => entry.id === id)!;
-            const graphSource = kind === 'weapons' ? graph('weapon', id) : kind === 'wings' ? graph('wing', id) : graph('variant');
+            if (!id || records.has(rowId(kind, id))) continue;
             const prefix = `${kind}:${id}:`;
-            for (const source of structuredClone(graphSource.records.filter((r) => (kind === 'hullmods' ? r.key === 'mod' : true)))) {
+            if (kind === 'hullmods') {
+              const entry = catalog(kind).find((entry) => entry.id === id)!;
+              const source = structuredClone(graph('variant').records.find((r) => r.key === 'mod')!);
               source.key = prefix + source.key;
-              if (kind === 'hullmods') {
-                source.target = { kind: 'csv', table: kind, rowKey: id, identity: { id }, write: entry.source };
-                source.value = { state: 'present', value: entry.data };
-              }
+              source.target = { kind: 'csv', table: kind, rowKey: id, identity: { id }, write: entry.source };
+              source.value = { state: 'present', value: entry.data };
+              records.set(identity(source), source.key);
               snapshot.records.push(source);
-            }
-            if (kind === 'wings') {
-              const hull = structuredClone(graphSource.hull!);
-              hull.variantKey = prefix + hull.variantKey;
-              hull.hullKey = prefix + hull.hullKey;
-              hull.fields = Object.fromEntries(
-                Object.entries(hull.fields).map(([key, binding]) => [
-                  key,
-                  binding.map((input) => ({ ...input, recordKey: prefix + input.recordKey })),
-                ]),
-              );
-              hull.displayBindings = Object.fromEntries(Object.entries(hull.displayBindings).map(([key, value]) => [key, prefix + value]));
-              snapshot.variants[hull.variantKey] = hull;
-            }
+            } else attach(graph(kind === 'weapons' ? 'weapon' : 'wing', id), prefix);
           }
         }
       }
-      snapshot.hull = snapshot.variants[snapshot.bindings.variant!]!;
-      const parent = snapshot.hull;
-      parent.modules = [];
-      for (const [slotId, id] of variantModuleSlots(data(parent.variantKey).modules)) {
-        const child = graph('variant', id),
-          prefix = 'module:' + id + ':';
-        if (!snapshot.variants[prefix + child.hull!.variantKey]) {
-          snapshot.records.push(...structuredClone(child.records).map((record) => ({ ...record, key: prefix + record.key })));
-          const hull = structuredClone(child.hull!);
-          hull.variantKey = prefix + hull.variantKey;
-          hull.hullKey = prefix + hull.hullKey;
-          hull.fields = Object.fromEntries(
-            Object.entries(hull.fields).map(([key, field]) => [
-              key,
-              field.map((input) => ({ ...input, recordKey: prefix + input.recordKey })),
-            ]),
-          );
-          hull.displayBindings = Object.fromEntries(Object.entries(hull.displayBindings).map(([key, value]) => [key, prefix + value]));
-          snapshot.variants[hull.variantKey] = hull;
-        }
-        parent.modules.push({ slotId, variantKey: prefix + child.hull!.variantKey });
-      }
-      for (const record of snapshot.records) if (values?.[record.key]) record.value = structuredClone(values[record.key]!);
     }
     return snapshot;
   }

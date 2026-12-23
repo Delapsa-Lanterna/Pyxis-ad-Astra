@@ -8,7 +8,7 @@ import { jointObject } from '@/domain/joint-edit';
 import { createSettingsFixture } from '../fixtures/settings';
 import { jsonWriteFixture } from '../fixtures/json-file';
 import { projectJsonValue } from '@/domain/json-document';
-import type { JsonRecoveryPlan, JointVariantCatalogResult } from '@/shared/types';
+import type { JsonRecoveryPlan, JointVariantCatalogResult, RowData } from '@/shared/types';
 import type { CsvTableIndex, CsvSave, SettingsSnapshot, PerformanceMonitorStatus } from '@/shared/types';
 
 describe('browser sample service', () => {
@@ -280,6 +280,57 @@ describe('browser sample service', () => {
     const next = model.project(baseline.root, values);
     expect(next.hull!.modules).toEqual([{ slotId: 'MODULE', variantKey: 'module:module_2:variant' }]);
     expect(next.records.some((record) => record.key === 'module:module_2:variant')).toBe(true);
+  });
+  it('shares module sources, fighter previews and projectile records across the sample graph', () => {
+    const model = createBrowserModel('variant');
+    const base = model.graph('variant');
+    const variant = {
+      ...jointObject(base.records.find((r) => r.key === 'variant')!.value),
+      modules: { MODULE: 'module_0', EMPTY_MODULE: 'module_0' },
+      wings: ['wing_1', 'wing_2'],
+    };
+    const withChild = model.project(base.root, { variant: { state: 'present', value: variant } });
+    const key = withChild.hull!.modules[0]!.variantKey;
+    expect(withChild.hull!.modules.map((m) => m.variantKey)).toEqual([key, key]);
+    const child = jointObject(withChild.records.find((r) => r.key === key)!.value);
+    const values = {
+      variant: { state: 'present' as const, value: { ...variant, weaponGroups: [{ weapons: { WS2: 'weapon_1' } }] } },
+      [key]: { state: 'present' as const, value: { ...child, weaponGroups: [{ weapons: { WS2: 'weapon_2' } }] } },
+    };
+    const preview = model.project(base.root, values);
+    const part = preview.variants[key]!;
+    expect(part.weapons.WS2).toBe('weapon_2');
+    expect(preview.hull!.weapons.WS2).toBe('weapon_1');
+    expect(part.hullKey).toBe(preview.hull!.hullKey);
+    expect(part.displayBindings).toEqual(preview.hull!.displayBindings);
+    expect(part.fields).toEqual(preview.hull!.fields);
+    expect(Object.keys(preview.variants)).toHaveLength(3);
+    expect(preview.records.filter((r) => r.target.kind === 'spec' && r.target.target.kind === 'projectile')).toHaveLength(1);
+    const rows = preview.records.flatMap((r) => (r.target.kind === 'csv' && r.target.table === 'weapons' ? [r.target.rowKey] : []));
+    expect(rows).toHaveLength(4);
+    expect(new Set(rows).size).toBe(rows.length);
+    expect(model.saveCount).toBe(0);
+    expect(base.hull!.weapons.WS2).toBe('chaingun');
+  });
+  it('separates the visible mounts from referenced weapons and keeps the hull built-in', () => {
+    const model = createBrowserModel('variant'),
+      base = model.graph('variant');
+    const variant: RowData = {
+      ...jointObject(base.records.find((r) => r.key === 'variant')!.value),
+      weaponGroups: [
+        { mode: 'LINKED', weapons: { WS2: 'chaingun', WS1: 'weapon_3', ABSENT: 'weapon_2' } },
+        { mode: 'ALTERNATING', weapons: { WS2: 'weapon_1' } },
+      ],
+    };
+    const graph = model.project(base.root, { variant: { state: 'present', value: variant } });
+    expect(graph.hull!.weapons).toEqual({ WS1: 'chaingun', WS2: 'weapon_1' });
+    for (const id of ['chaingun', 'weapon_1', 'weapon_2', 'weapon_3'])
+      expect(
+        graph.records.filter((r) => r.target.kind === 'csv' && r.target.table === 'weapons' && r.target.identity.id === id),
+      ).toHaveLength(1);
+    expect(jointObject(graph.records.find((r) => r.key === 'variant')!.value)).toEqual(variant);
+    expect(base.hull!.weapons).toEqual({ WS1: 'chaingun', WS2: 'chaingun' });
+    expect(model.saveCount).toBe(0);
   });
   it('projects changed references and adds sources for all three equipment kinds', () => {
     const weapon = createBrowserModel('weapon'),
