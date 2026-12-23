@@ -2,6 +2,7 @@ import { SPEC_EDITOR_KINDS } from '@/shared/types';
 import { ref } from 'vue';
 import { queryJointEdit, queryJointEditRow, queryJointEditPreview, prepareJointEdit, saveJointEdit } from '@/services/joint-edit.service';
 import { useSettingsStore } from '@/stores/settings.store';
+import { replacesBase } from '@/domain/json-composition';
 import { createJsonDocument } from '@/domain/json-document';
 import { prepareValue } from '@/domain/schema/game-number';
 import { prepareSchemaAtPath } from '@/domain/schema/schema-values';
@@ -74,15 +75,14 @@ export async function submitJointEdit(
   ) => Promise<FieldProblem[]>,
   previewInputs?: (snapshot: JointEditSnapshot, values: Record<string, JointValue>) => JsonValue,
 ): Promise<JointEditWriteResult | null> {
-  const replacement = takeJointReplaceBase(draft.baseline, draft.values);
-  const prepared = cloneQuerySnapshot<JointEditPrepared>(await prepareJointEdit({ ...draft, values: replacement.values }));
+  const prepared = cloneQuerySnapshot<JointEditPrepared>(await prepareJointEdit(draft));
   const choices = prepared.conflicts.length ? await chooseConflicts(prepared) : [];
   if (choices === null) return null;
-  const values = applyJointConflictChoices(prepared, choices),
+  const candidate = applyJointConflictChoices(prepared, choices),
     snapshot = prepared.snapshot;
   const changes = snapshot.records
     .flatMap((record) => {
-      const value = values[record.key];
+      const value = candidate[record.key];
       return record.target.kind === 'spec' && record.value.state === 'present' && value?.state === 'present'
         ? [
             {
@@ -95,23 +95,27 @@ export async function submitJointEdit(
         : [];
     })
     .filter(entityIdPresenceChanged);
-  const changed = snapshot.records.filter(
-    (record) => Object.hasOwn(values, record.key) && !stableDeepEqual(record.value, values[record.key]),
+  const changed = new Set(
+    snapshot.records.filter((record) => Object.hasOwn(candidate, record.key) && !stableDeepEqual(record.value, candidate[record.key])),
+  );
+  const replaced = new Set(
+    snapshot.records.filter((record) => record.target.kind === 'spec' && replacesBase(jointObject(candidate[record.key]))),
   );
   const overrides = snapshot.records.filter(
-    (record) => record.source && record.source.source !== 'mod' && (changed.includes(record) || createOverrides.includes(record.key)),
+    (record) => record.source && record.source.source !== 'mod' && (changed.has(record) || createOverrides.includes(record.key)),
   );
   const affected = snapshot.records.filter(
     (record) =>
       overrides.includes(record) ||
-      (changed.includes(record) && record.referencedBy.length > 1) ||
+      replaced.has(record) ||
+      (changed.has(record) && record.referencedBy.length > 1) ||
       (record.target.kind === 'spec' &&
         changes.some((change) => change.target.write.path === (record.target.kind === 'spec' ? record.target.target.write.path : ''))),
   );
   const branches = overrides
     .filter(
       (record) =>
-        record.target.kind === 'spec' && record.target.target.kind === 'weapon' && jointObject(values[record.key]).specClass === 'pulse',
+        record.target.kind === 'spec' && record.target.target.kind === 'weapon' && jointObject(candidate[record.key]).specClass === 'pulse',
     )
     .map((record) => ({ record, selected: ref<WeaponSpecClass>('projectile') }));
   const confirmed = await confirmEntityIdChanges(
@@ -124,6 +128,7 @@ export async function submitJointEdit(
       return dialogBody(
         ...(change ? [entityChangeContent(change)] : []),
         ...(overrides.includes(record) ? ['将来源内容保存到当前 Mod：', dialogFiles([record.source!.path, path])] : [dialogFiles([path])]),
+        ...(replaced.has(record) ? ['这份文件将整体取代基础内容。保存时会把它的路径写入 mod_info.json 的 replace 列表。'] : []),
         ...(record.referencedBy.length > 1 ? ['保存后会影响以下对象：', dialogFiles(record.referencedBy)] : []),
         ...(branch
           ? [
@@ -140,28 +145,29 @@ export async function submitJointEdit(
   infoLog('joint.targets_decided', () => ({ ...snapshot.root, status: confirmed ? 'confirmed' : 'cancelled' }));
   if (!confirmed) return null;
   for (const branch of branches)
-    values[branch.record.key] = {
+    candidate[branch.record.key] = {
       state: 'present',
-      value: changeWeaponSpecClass(jointObject(values[branch.record.key]), branch.selected.value),
+      value: changeWeaponSpecClass(jointObject(candidate[branch.record.key]), branch.selected.value),
     };
   let preview: JointEditSnapshot | undefined;
   if (validate) {
     const original = Object.fromEntries(snapshot.records.map((record) => [record.key, record.value]));
     preview =
-      previewInputs && stableDeepEqual(previewInputs(snapshot, values), previewInputs(snapshot, original))
+      !replaced.size && previewInputs && stableDeepEqual(previewInputs(snapshot, candidate), previewInputs(snapshot, original))
         ? snapshot
-        : cloneQuerySnapshot<JointEditSnapshot>(await queryJointEditPreview({ baseline: snapshot, values }));
-    for (const record of preview.records)
-      if (!snapshot.records.some((current) => current.key === record.key))
-        snapshot.records.push(cloneQuerySnapshot<JointEditRecord>(record));
-    for (const version of preview.baseVersions)
-      if (!snapshot.baseVersions.some((current) => current.path === version.path)) snapshot.baseVersions.push({ ...version });
+        : cloneQuerySnapshot<JointEditSnapshot>(await queryJointEditPreview({ baseline: snapshot, values: candidate }));
+    if (preview !== snapshot) {
+      const keys = new Set(snapshot.records.map((item) => item.key));
+      const paths = new Set(snapshot.baseVersions.map((item) => item.path));
+      for (const record of preview.records) if (!keys.has(record.key)) snapshot.records.push(cloneQuerySnapshot<JointEditRecord>(record));
+      for (const version of preview.baseVersions) if (!paths.has(version.path)) snapshot.baseVersions.push({ ...version });
+    }
   }
   const issues = validate
-    ? (await validate(snapshot, values, undefined, createOverrides, preview)).filter((issue) =>
-        jointProblemBlocks(snapshot, values, issue, createOverrides),
+    ? (await validate(snapshot, candidate, undefined, createOverrides, preview)).filter((issue) =>
+        jointProblemBlocks(snapshot, candidate, issue, createOverrides),
       )
-    : jointCsvProblems(snapshot, values);
+    : jointCsvProblems(snapshot, candidate);
   if (issues.some((issue) => issue.severity === 'error'))
     throw new AppError('请先解决联合文件中的错误', { action: 'joint-validation', issues });
   const warnings = issues.filter((issue) => issue.severity === 'warning');
@@ -176,6 +182,8 @@ export async function submitJointEdit(
     })) !== 'save'
   )
     return null;
+  // Keep replacement intent through conflict resolution and validation. Only file payloads contain unmarked data.
+  const { values, replacePaths } = takeJointReplaceBase(snapshot, candidate);
   const documents: Record<string, JsonFileWrite> = {},
     csvColumns: Record<string, string[]> = {};
   const edits: DocumentEdit[] = [];
@@ -184,7 +192,7 @@ export async function submitJointEdit(
     const next = values[record.key];
     if (!next || next.state === 'missing') continue;
     if (record.target.kind === 'spec') {
-      if (stableDeepEqual(next, record.value) && !createOverrides.includes(record.key)) continue;
+      if (!replaced.has(record) && stableDeepEqual(next, record.value) && !createOverrides.includes(record.key)) continue;
       const schema = getSchema(
         (SPEC_EDITOR_KINDS as readonly string[]).includes(record.target.target.kind)
           ? 'spec-' + record.target.target.kind
@@ -230,7 +238,7 @@ export async function submitJointEdit(
       csvColumns,
       baseVersions: snapshot.baseVersions,
       createOverrides,
-      jsonWrite: { preserveStructure: layout === 'preserveStructure', replacePaths: replacement.replacePaths },
+      jsonWrite: { preserveStructure: layout === 'preserveStructure', replacePaths },
     },
     edits,
     request,
