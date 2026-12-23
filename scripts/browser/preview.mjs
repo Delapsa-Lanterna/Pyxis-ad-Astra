@@ -2,6 +2,7 @@ import { parseArgs } from 'node:util';
 import { runBrowser } from './runtime.mjs';
 import { verifyBrowserUI } from './preview/cases/ui.mjs';
 import { verifyEditors } from './preview/cases/editors.mjs';
+import { verifyWeaponPreview } from './preview/cases/weapon-preview.mjs';
 import { verifyJavaAnalysis } from './preview/cases/java-analysis.mjs';
 import { verifyJavaQueries } from './preview/cases/java-queries.mjs';
 import { verifySourceActions } from './preview/cases/source-actions.mjs';
@@ -19,6 +20,7 @@ await runBrowser('preview', values, async ({ browser, newPage, artifacts }) => {
       { id: 'code-workspace', run: async () => verifyCodeWorkspace((await newPage()).page, artifacts) },
       { id: 'workspace', run: async () => verifyBrowserUI(browser, values.url ?? 'http://127.0.0.1:1461', artifacts + '/workspace') },
       { id: 'editors', run: async () => verifyEditors((await newPage()).page, artifacts) },
+      { id: 'weapon-preview', run: async () => verifyWeaponPreview((await newPage()).page, artifacts) },
       { id: 'java-analysis', run: async () => verifyJavaAnalysis((await newPage()).page, artifacts) },
       { id: 'java-queries', run: async () => verifyJavaQueries((await newPage()).page, artifacts) },
       { id: 'source-actions', run: async () => verifySourceActions((await newPage()).page, artifacts) },

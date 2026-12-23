@@ -62,7 +62,12 @@ export function presentEntity(receiver: WorkspaceProject, entity: T.EntityData):
     entity.kind === 'mission' ? { icon: 'data/missions/' + entity.id + '/' + String(effective.icon ?? '') } : effective;
   const references = receiver.resources(entity.kind, entity.id, resourceData);
   for (const [key, resource] of Object.entries(references)) {
-    const field = key === 'sprite' && ['ship', 'skin'].includes(entity.kind) ? 'spriteName' : key;
+    const field =
+      key === 'fringeTexture' || key === 'coreTexture' || key.startsWith('textureType[')
+        ? 'textureType'
+        : key === 'sprite' && ['ship', 'skin'].includes(entity.kind)
+          ? 'spriteName'
+          : key;
     if (Object.hasOwn(local, field)) continue;
     const layer = composition.layers.findLast((entry) => Object.hasOwn(entry.data, field));
     if (!layer) {

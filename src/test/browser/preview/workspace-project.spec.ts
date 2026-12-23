@@ -556,6 +556,44 @@ describe('complete browser workspace fixtures', () => {
     expect(reloaded[0]!.data).toEqual(original[0]!.data);
     expect(reloaded[1]!.data.name).toBe('Independent copy');
   });
+  it('delivers both field and render keys for every explicit beam texture pair', async () => {
+    const workspace = createBrowserWorkspace();
+    const tested = new Set<string>();
+    for (const project of workspace.projects) {
+      const sessionId = project.manifest.sessionId;
+      for (const entity of project.entities.values()) {
+        if (entity.kind !== 'weapon') continue;
+        const draft = (entity.data as T.RowData).spec as T.RowData;
+        if (!Array.isArray(draft.textureType)) continue;
+        tested.add(entity.id);
+        const query = async (kind: 'weapon' | 'projectile', draft: T.RowData) =>
+          (await workspace.invoke('main', 'query_draft_resources', { payload: { sessionId, kind, id: entity.id, draft } })) as Record<
+            string,
+            T.ResourceRef
+          >;
+        for (const resources of [
+          entity.resourceRefs,
+          await query('weapon', draft),
+          await query('projectile', { textureType: draft.textureType, spawnType: 'BALLISTIC_AS_BEAM' }),
+        ]) {
+          for (const [index, key] of ['fringeTexture', 'coreTexture'].entries()) {
+            const ref = resources[key]!;
+            expect(ref).toMatchObject({ ownerId: entity.id, source: 'mod', relPath: draft.textureType[index], key });
+            const field = 'textureType[' + index + ']';
+            expect(resources[field]).toEqual({ ...ref, key: field });
+          }
+          const result = (await workspace.invoke('main', 'query_resource_data_urls', {
+            payload: { sessionId, resources: [resources.fringeTexture, resources.coreTexture] },
+          })) as T.ResourceDataUrlBatchResult;
+          expect(result.entries.map((entry) => entry.dataUrl)).toEqual(
+            draft.textureType.map((item) => gameImages.get(project.manifest.modRoot + '/' + String(item))),
+          );
+          expect(result.entries.every((entry) => entry.dataUrl)).toBe(true);
+        }
+      }
+    }
+    expect(tested.size).toBe(4);
+  });
   it('delivers preview-only weapon frame references with stable numbering', async () => {
     const workspace = createBrowserWorkspace(),
       project = workspace.projects[0]!,

@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+
+/** @param {import('playwright').Locator} canvas */
+async function middlePixels(canvas) {
+  return canvas.evaluate((element) => {
+    const source = /** @type {HTMLCanvasElement} */ (element);
+    const copy = source.ownerDocument.createElement('canvas');
+    copy.width = Math.floor(source.width / 2);
+    copy.height = Math.floor(source.height / 3);
+    const context = copy.getContext('2d', { willReadFrequently: true });
+    if (!context) throw Error('Missing canvas context');
+    // Keep the muzzle, range marker and control panel outside the measured strip.
+    context.drawImage(source, -Math.floor(source.width / 4), -Math.floor(source.height / 3));
+    return copy.toDataURL();
+  });
+}
+
+/** @param {import('playwright').Page} page @param {string} artifacts */
+export async function verifyWeaponPreview(page, artifacts) {
+  const checks = [];
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  for (const { mod, id, theme, finalPhase } of [
+    { mod: 'Kratogen_TA', id: 'Kratogen_capacitor_l', theme: 'dark', finalPhase: '持续发射' },
+    { mod: 'Kratogen_TA', id: 'Kratogen_capacitor_m', theme: 'light', finalPhase: '持续发射' },
+    { mod: 'Kratogen_TA', id: 'Kratogen_capacitor_s', theme: 'dark', finalPhase: '冷却' },
+    { mod: 'Polaris_Prime', id: 'PLSP_stream_s', theme: 'light', finalPhase: '冷却' },
+  ]) {
+    const query = new URLSearchParams({ view: 'immersive', kind: 'weapon', mod, id });
+    await page.goto(new URL('?' + query.toString(), page.url()).href);
+    await page.locator('body[data-location-ready="true"]').waitFor();
+    const children = page.frameLocator('iframe[data-window^="window-"]');
+    const actions = children.first().locator('.weapon-immersive-sources');
+    await actions.getByRole('button', { name: '开火预览', exact: true }).waitFor();
+    await page.evaluate((theme) => Reflect.get(globalThis, 'browserWorkspace').setAppearance({ theme }), theme);
+    assert.equal(await actions.getByRole('button', { name: '弹体编辑器', exact: true }).count(), 0);
+    await actions.getByRole('button', { name: '开火预览', exact: true }).click();
+    const preview = children.last(),
+      controls = preview.locator('.preview-control-panel'),
+      canvas = preview.locator('.preview-canvas');
+    const heading = preview.locator('.editor-inspector-heading');
+    await preview.locator('html[data-theme="' + theme + '"]').waitFor();
+    await preview.locator('.preview-canvas-stage[aria-busy="false"]').waitFor();
+    await controls.getByRole('button', { name: '暂停', exact: true }).click();
+    assert.equal(await preview.locator('h1.page-title').innerText(), '武器 ' + id + ' · 光束');
+    await controls.getByRole('button', { name: '试射 5 秒', exact: true }).click();
+    await controls.getByRole('button', { name: '重新试射 5 秒', exact: true }).waitFor();
+    // Republish the same reference set while the trial is running. A new snapshot must not restart an unchanged simulation.
+    const previous = await page.evaluate(async () => {
+      const workspace = Reflect.get(globalThis, 'browserWorkspace');
+      const index = workspace.calls.length;
+      await workspace.invoke('main', 'set_reference_sources', { sessionIds: [] });
+      return index;
+    });
+    await page.waitForFunction(
+      (offset) =>
+        Reflect.get(globalThis, 'browserWorkspace')
+          .calls.slice(offset)
+          .some((/** @type {{command:string}} */ entry) => entry.command === 'query_draft_resources'),
+      previous,
+    );
+    await controls.getByRole('button', { name: '重新试射 5 秒', exact: true }).waitFor({ state: 'hidden' });
+    assert.ok(
+      await controls.getByRole('button', { name: '播放', exact: true }).isVisible(),
+      id + ' trial stopped: ' + (await heading.innerText()),
+    );
+    assert.match(await heading.innerText(), /5\.00 秒/);
+    assert.ok(await controls.getByText(finalPhase, { exact: true }).isVisible(), id + ' final phase');
+    const final = await middlePixels(canvas);
+    // Frame 210 is in the firing interval of all four sources. Their final phases differ.
+    const back = controls.getByRole('button', { name: '上一帧', exact: true });
+    await back.evaluate((button) => {
+      for (let step = 0; step < 90; step++) /** @type {HTMLButtonElement} */ (button).click();
+    });
+    assert.match(await heading.innerText(), /3\.50 秒/);
+    assert.ok(await controls.getByText('持续发射', { exact: true }).isVisible());
+    const firing = await middlePixels(canvas);
+    await canvas.screenshot({ path: join(artifacts, 'beam-' + id + '.png') });
+    await back.click();
+    assert.match(await heading.innerText(), /3\.48 秒/);
+    await controls.getByRole('button', { name: '下一帧', exact: true }).click();
+    assert.match(await heading.innerText(), /3\.50 秒/);
+    assert.ok((await middlePixels(canvas)) === firing, id + ' restored beam');
+    // Compare the same rasterized grid after the first textured draw, including the complete cooldown image.
+    await controls.getByRole('button', { name: '重置', exact: true }).click();
+    await controls.getByRole('button', { name: '暂停', exact: true }).click();
+    await controls.getByText('待机', { exact: true }).waitFor();
+    const idle = await middlePixels(canvas);
+    assert.equal(final === idle, finalPhase === '冷却', id + ' final beam');
+    assert.ok(firing !== idle, id + ' active beam');
+    checks.push({ id, theme, finalPhase, activeFrame: 210, restored: true });
+  }
+  return checks;
+}

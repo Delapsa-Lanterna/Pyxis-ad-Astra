@@ -1,6 +1,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch, type ShallowRef } from 'vue';
 import type { DeepReadonly, RowData, WeaponFirePreviewData, WeaponFirePreviewSource } from '@/shared/types';
 import { arr, str } from '@/shared/lib/starsector';
+import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import { WEAPON_SPRITE_DRAW_ORDER, type WeaponViewMode } from '@/shared/lib/starsector/weapon-sprite-fields';
 import { createWeaponFirePreviewDefinition, type WeaponFirePreviewDefinition } from '@/domain/weapon-fire-preview/preview-definition';
 import {
@@ -45,9 +46,17 @@ export function useWeaponFirePreviewViewModel(
     viewMode = computed(() => state.value.mode);
   const history: { state: WeaponFirePreviewState; sources: WeaponFirePreviewDefinition[] }[] = [],
     position = ref(0);
-  const definition = computed(() =>
-    createWeaponFirePreviewDefinition(props.weaponCsvRow, props.weaponSpec, props.projectile ?? {}, viewMode.value, props.resources),
-  );
+  const definition = computed<WeaponFirePreviewDefinition>((previous) => {
+    const next = createWeaponFirePreviewDefinition(
+      props.weaponCsvRow,
+      props.weaponSpec,
+      props.projectile ?? {},
+      viewMode.value,
+      props.resources,
+    );
+    // Revalidating identical sources must keep the trial clock, rewind history and the definitions held by live projectiles.
+    return previous && stableDeepEqual(previous, next) ? previous : next;
+  });
   const sources = shallowRef<WeaponFirePreviewDefinition[]>([definition.value]);
   function stateSources(value: WeaponFirePreviewState) {
     const used = new Set<WeaponFirePreviewDefinition>();

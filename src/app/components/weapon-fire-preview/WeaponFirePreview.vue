@@ -27,6 +27,7 @@
     <div class="editor-body ui-content-contained ui-layout-grid ui-layout-clip">
       <div
         ref="previewStageRef"
+        :aria-busy="!view.mediaReady"
         class="canvas-stage preview-canvas-stage ui-content-contained ui-content-surface-muted ui-layout-contained"
       >
         <canvas

@@ -50,16 +50,28 @@ export function createWorkspaceProject(root: string, index: number, files = game
   const version = (path: string) => ({ path, fingerprint: textFiles.has(path) ? (versions.get(path) ?? '1') : null });
   function resources(kind: T.EntityKind | T.ResourceOwnerKind, id: string, data: T.RowData) {
     const result: Record<string, T.ResourceRef> = {};
-    for (const [key, value] of Object.entries(data))
-      if (typeof value === 'string' && /\.(png|svg|jpg)$/.test(value)) {
-        result[kind === 'hullmods' && key === 'sprite' ? 'icon' : key === 'spriteName' ? 'sprite' : key] = {
-          source: root === coreRoot || !gameImages.has(root + '/' + value) ? 'core' : 'mod',
-          relPath: value,
-          ownerKind: kind === 'projectile' ? 'weapon' : kind === 'system' ? 'shipSystems' : kind === 'skill' ? 'skills' : kind,
-          ownerId: id,
-          key,
-        };
+    function image(key: string, value: T.JsonValue | undefined) {
+      if (typeof value !== 'string' || !/\.(png|svg|jpg)$/.test(value)) return;
+      result[kind === 'hullmods' && key === 'sprite' ? 'icon' : key === 'spriteName' ? 'sprite' : key] = {
+        source: root === coreRoot || !gameImages.has(root + '/' + value) ? 'core' : 'mod',
+        relPath: value,
+        ownerKind: kind === 'projectile' ? 'weapon' : kind === 'system' ? 'shipSystems' : kind === 'skill' ? 'skills' : kind,
+        ownerId: id,
+        key,
+      };
+    }
+    for (const [key, value] of Object.entries(data)) image(key, value);
+    if (
+      (kind === 'weapon' || kind === 'projectile') &&
+      Array.isArray(data.textureType) &&
+      (data.specClass === 'beam' || data.spawnType === 'BEAM' || data.spawnType === 'BALLISTIC_AS_BEAM')
+    ) {
+      // The field inspector and ribbon renderer address the same textures by different keys.
+      for (const [index, key] of ['fringeTexture', 'coreTexture'].entries()) {
+        image('textureType[' + index + ']', data.textureType[index]);
+        image(key, data.textureType[index]);
       }
+    }
     return result;
   }
   function reindex() {

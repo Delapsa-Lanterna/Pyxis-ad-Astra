@@ -354,6 +354,7 @@ pub(in crate::services::project) fn apply_resource_origins(
             {
                 "spriteName"
             }
+            "fringeTexture" | "coreTexture" => "textureType",
             _ => key.split('[').next().expect("resource field"),
         };
         if local.get(field).is_some() || composition.replace {

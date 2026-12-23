@@ -857,6 +857,76 @@ mod tests {
     }
 
     #[test]
+    fn inherited_beam_fields_and_render_keys_resolve_to_the_same_images() {
+        let work = project_workspace("inherited_beam_images");
+        let local = work.join("mods/sample");
+        let core = work.join("starsector-core");
+        for folder in [&local, &core] {
+            fs::create_dir_all(folder.join("data/weapons")).unwrap();
+            fs::create_dir_all(folder.join("graphics")).unwrap();
+        }
+        let spec = "data/weapons/beam.wpn";
+        let images = ["graphics/glow.png", "graphics/line.png"];
+        fs::write(
+            core.join(spec),
+            serde_json::json!({"id":"beam","specClass":"beam","textureType":images}).to_string(),
+        )
+        .unwrap();
+        fs::write(local.join(spec), r#"{"id":"beam","width":20}"#).unwrap();
+        for (index, path) in images.iter().enumerate() {
+            fs::write(core.join(path), [index as u8]).unwrap();
+            fs::write(local.join(path), [9]).unwrap();
+        }
+        let manifest = open_project_session_traced(
+            &local,
+            Some(&work),
+            &mut PerformanceTrace::new("beam.open"),
+        )
+        .unwrap();
+        let draft =
+            serde_json::json!({"id":"beam","specClass":"beam","width":20,"textureType":images});
+        let resources = query_draft_resources(
+            &manifest.session_id,
+            DraftResourceEntityKind::Weapon,
+            "beam",
+            &draft,
+            false,
+        )
+        .unwrap();
+        for (index, key) in ["fringeTexture", "coreTexture"].into_iter().enumerate() {
+            let field = format!("textureType[{index}]");
+            let rendered = &resources[key];
+            let property = &resources[&field];
+            assert_eq!(rendered.source, ResourceSource::Core);
+            assert_eq!(rendered.source, property.source);
+            assert_eq!(rendered.rel_path, images[index]);
+            assert_eq!(property.rel_path, rendered.rel_path);
+            let batch = query_resource_data_urls(
+                &manifest.session_id,
+                vec![property.clone(), rendered.clone()],
+            )
+            .unwrap();
+            let expected = STANDARD.encode([index as u8]);
+            for entry in &batch.entries {
+                assert!(entry.data_url.as_deref().unwrap().ends_with(&expected));
+            }
+            assert_eq!(sprite_read_count(&core.join(images[index])), 1);
+            assert_eq!(sprite_read_count(&local.join(images[index])), 0);
+        }
+        let changed=query_draft_resources(&manifest.session_id,DraftResourceEntityKind::Weapon,"beam",&serde_json::json!({"id":"beam","specClass":"beam","textureType":["graphics/local.png","graphics/line.png"]}),false).unwrap();
+        for key in [
+            "fringeTexture",
+            "coreTexture",
+            "textureType[0]",
+            "textureType[1]",
+        ] {
+            assert_eq!(changed[key].source, ResourceSource::Mod);
+        }
+        release_project_session(&manifest.session_id).unwrap();
+        work.close().unwrap();
+    }
+
+    #[test]
     fn weapon_animation_resources_keep_mount_numbering_and_source_layers() {
         let root = project_workspace("weapon_animation_resources");
         let local = root.join("mod");

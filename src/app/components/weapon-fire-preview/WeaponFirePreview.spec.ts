@@ -213,6 +213,32 @@ describe('preview playback and media lifecycle', () => {
     expect(scene().projectiles.map((p) => [p.x, p.y, p.angle])).toEqual(positions);
     expect(editor.text()).toContain('5.00 秒 · 已发射 150 枚');
   });
+  it('finishes a running trial when equivalent input snapshots arrive after the first shot', async () => {
+    const scene = observeScene(),
+      editor = open();
+    await button('试射 5 秒').trigger('click');
+    const tick = vi.mocked(requestAnimationFrame).mock.calls.at(-1)![0];
+    tick(1000);
+    tick(1100);
+    await editor.vm.$nextTick();
+    const first = scene().definition;
+    expect(scene().projectiles.length).toBeGreaterThan(0);
+    await editor.setProps({
+      weaponCsvRow: { range: 600, 'proj speed': 100 },
+      weaponSpec: { id: 'fixture', specClass: 'projectile', projectileSpecId: 'shot' },
+      projectile: { id: 'shot', specClass: 'projectile', length: 30, width: 5, fadeTime: 0.3 },
+      resources: { weapon: {}, projectile: {} },
+    });
+    expect(editor.text()).toContain('重新试射 5 秒');
+    expect(button('上一帧').attributes('disabled')).toBeUndefined();
+    for (let index = 2; index <= 51; index++) tick(1000 + index * 100);
+    await editor.vm.$nextTick();
+    expect(scene().definition).toBe(first);
+    expect(button('播放').exists()).toBe(true);
+    expect(editor.text()).toContain('5.00 秒 · 已发射 150 枚');
+    await button('上一帧').trigger('click');
+    expect(editor.text()).toContain('4.98 秒');
+  });
   it('keeps the firing definition live after stopping a trial or changing the source', async () => {
     const scene = observeScene(),
       editor = open();
