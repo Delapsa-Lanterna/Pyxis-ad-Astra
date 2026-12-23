@@ -59,6 +59,7 @@
 - `src/services/joint-edit.service.ts`：三个 command 的类型化协议装配。
 - `src/shared/lib/starsector/variant-modules.ts`：Variant 模块字段的对象/数组读取与写回。
 - `src/shared/runtime/app-log-queue.ts`：候选实际挂载、隐藏、恢复及释放的详细记录。
+- `src/shared/runtime/retained-list.ts`：候选视口按身份分帧挂载，键盘定位先接纳目标再移交焦点。
 - `src/shared/runtime/use-layout-frame.ts`：候选尺寸与位置测量的帧合并及作用域释放。
 - `src/test/fixtures/joint-edit/variant-joint-edit.ts`：装配、模块与装备来源的测试构造。
 

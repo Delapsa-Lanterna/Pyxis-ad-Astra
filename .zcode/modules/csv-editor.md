@@ -70,6 +70,7 @@ CSV 文档编辑模块管理整表文件的领域规则、运行态、展示、�
 - `src/shared/lib/starsector/tables.ts`：游戏表格名称。
 - `src/shared/runtime/app-log-queue.ts`：行实际挂载、输入提交及驻留生命周期的详细记录。
 - `src/shared/runtime/editor-problems.ts`：文档问题聚合、原文错误优先、保存失败及问题区展示请求。
+- `src/shared/runtime/retained-list.ts`：按行键同步交接挂载身份，同批到达的窗口行统一解析，输入锚点独立保留。
 - `src/shared/runtime/use-layout-frame.ts`：网格视口与输入锚点更新的帧合并及作用域释放。
 - `src/shared/types/csv-table-history.types.ts`：CSV 草稿操作及历史条目协议。
 - `src/shared/types/table-save.types.ts`：CSV 保存请求、行修改、关联规格动作及正式写入目标契约。

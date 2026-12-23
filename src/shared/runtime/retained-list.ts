@@ -22,13 +22,16 @@ export function useRetainedList<T>(
   pinned: () => readonly string[] = () => [],
 ) {
   const listId = String(++nextListId);
+  const order = computed(() => [...keys()]);
   const mounted = shallowReactive(new Map<string, RetainedListItem<T>>());
   const scrollTop = ref(0),
     viewportHeight = ref(0);
   const firstVisibleIndex = computed(() => Math.max(0, Math.floor(scrollTop.value / rowHeight)));
-  const lastVisibleIndex = computed(() => Math.min(keys().length, Math.ceil((scrollTop.value + viewportHeight.value) / rowHeight)));
-  const startIndex = computed(() => Math.max(0, firstVisibleIndex.value - Math.ceil(viewportHeight.value / rowHeight)));
-  const endIndex = computed(() => Math.min(keys().length, lastVisibleIndex.value + Math.ceil(viewportHeight.value / rowHeight)));
+  const lastVisibleIndex = computed(() => Math.min(order.value.length, Math.ceil((scrollTop.value + viewportHeight.value) / rowHeight)));
+  const startIndex = computed(() =>
+    Math.min(order.value.length, Math.max(0, firstVisibleIndex.value - Math.ceil(viewportHeight.value / rowHeight))),
+  );
+  const endIndex = computed(() => Math.min(order.value.length, lastVisibleIndex.value + Math.ceil(viewportHeight.value / rowHeight)));
   let positions = new Map<string, number>(),
     queue: string[] = [],
     frame = 0,
@@ -46,7 +49,7 @@ export function useRetainedList<T>(
       result.push(view);
       index = view.index + 1;
     }
-    if (index < keys().length) result.push({ kind: 'gap', key: 'gap:' + index, height: (keys().length - index) * rowHeight });
+    if (index < order.value.length) result.push({ kind: 'gap', key: 'gap:' + index, height: (order.value.length - index) * rowHeight });
     return result;
   });
   function mount(key: string) {
@@ -81,41 +84,39 @@ export function useRetainedList<T>(
         void flush();
       });
   }
-  function schedule() {
+  function schedule(items: (T | undefined)[]) {
     generation++;
     const held = new Set(pinned());
-    for (const view of mounted.values()) {
-      if (view.hidden || view.index < startIndex.value || view.index >= endIndex.value) {
+    const start = startIndex.value;
+    for (const [key, view] of mounted) {
+      if (view.hidden || !items[view.index - start]) {
         view.active = false;
         active.delete(view);
-        if (!held.has(identity(view.item))) mounted.delete(identity(view.item));
+        if (!held.has(key)) mounted.delete(key);
       }
     }
-    const near = keys().slice(startIndex.value, endIndex.value);
-    queue = [];
-    for (const key of near) {
-      const view = mounted.get(key),
-        item = resolve(key);
-      if (view && item) {
+    const visible: string[] = [],
+      near: string[] = [];
+    for (const [offset, item] of items.entries()) {
+      if (!item) continue;
+      const index = start + offset;
+      const key = order.value[index]!;
+      const view = mounted.get(key);
+      if (view) {
         view.item = item;
         view.active = true;
         active.add(view);
-      } else if (item) queue.push(key);
+      } else if (index >= firstVisibleIndex.value && index < lastVisibleIndex.value) visible.push(key);
+      else near.push(key);
     }
-    queue.sort((left, right) => {
-      const rank = (key: string) => {
-        const index = positions.get(key)!;
-        return index >= firstVisibleIndex.value && index < lastVisibleIndex.value ? 0 : 1;
-      };
-      return rank(left) - rank(right);
-    });
+    queue = visible.concat(near);
     if (queue.length && !frame)
       frame = requestAnimationFrame(() => {
         void flush();
       });
   }
   watch(
-    () => [...keys()],
+    order,
     (next) => {
       positions = new Map(next.map((key, index) => [key, index]));
       for (const [key, view] of [...mounted]) {
@@ -129,24 +130,21 @@ export function useRetainedList<T>(
         if (hidden !== view.hidden)
           debugLog(hidden ? 'list.item_hidden' : 'list.item_restored', () => ({ ...context(), listId, key: current }));
         view.hidden = hidden;
-        const item = resolve(current);
-        if (item) view.item = item;
       }
-      schedule();
     },
     { immediate: true, flush: 'sync' },
   );
-  watch(() => keys().slice(startIndex.value, endIndex.value).map(resolve), schedule, { flush: 'sync' });
-  watch(pinned, schedule, { flush: 'sync' });
+  // Keep key handoff synchronous, but resolve the final window only once for a batch of arriving records.
+  watch([() => order.value.slice(startIndex.value, endIndex.value).map(resolve), pinned], ([items]) => schedule(items));
   function setViewportMetrics(metrics: { clientHeight: number; scrollTop: number }) {
     viewportHeight.value = metrics.clientHeight;
     scrollTop.value = metrics.scrollTop;
   }
   async function ensure(index: number) {
-    const key = keys()[index]!;
+    const key = order.value[index]!;
     mount(key);
     await nextTick();
-    return !disposed && positions.get(key) === index;
+    return !disposed && positions.get(key) === index && mounted.has(key);
   }
   function reset() {
     debugLog('list.released', () => ({ ...context(), listId, reason: 'reset', mounted: String(mounted.size) }));
@@ -167,7 +165,13 @@ export function useRetainedList<T>(
     queue = [];
   });
   watch([startIndex, endIndex], ([start, end]) =>
-    debugLog('list.range_changed', () => ({ ...context(), listId, start: String(start), end: String(end), total: String(keys().length) })),
+    debugLog('list.range_changed', () => ({
+      ...context(),
+      listId,
+      start: String(start),
+      end: String(end),
+      total: String(order.value.length),
+    })),
   );
   return { entries, activeItems, startIndex, endIndex, firstVisibleIndex, lastVisibleIndex, setViewportMetrics, ensure, reset };
 }

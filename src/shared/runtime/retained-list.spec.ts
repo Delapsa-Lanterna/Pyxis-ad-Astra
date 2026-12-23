@@ -27,6 +27,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 async function flush() {
+  await nextTick();
   while (frames.size) {
     const pending = [...frames];
     frames.clear();
@@ -35,18 +36,19 @@ async function flush() {
   }
   await nextTick();
 }
-function fixture(maxBatchSize = Infinity) {
+function fixture(maxBatchSize = Infinity, rowHeight = 24) {
   const keys = ref(Array.from({ length: 200 }, (_, index) => String(index)));
   const records = shallowReactive(new Map(keys.value.map((id) => [id, shallowReactive({ id, value: id })])));
+  const resolve = vi.fn((key: string) => records.get(key));
   let list!: ReturnType<typeof useRetainedList<Item>>;
   wrapper = mount(
     {
       setup() {
         list = useRetainedList(
           () => keys.value,
-          (key) => records.get(key),
+          resolve,
           (item) => item.id,
-          24,
+          rowHeight,
           maxBatchSize,
         );
         return () =>
@@ -74,7 +76,7 @@ function fixture(maxBatchSize = Infinity) {
     { attachTo: document.body },
   );
   const scroll = (index: number) => list.setViewportMetrics({ clientHeight: 120, scrollTop: index * 24 });
-  return { keys, records, list, scroll };
+  return { keys, records, list, scroll, resolve };
 }
 describe('retained list lifecycle', () => {
   it('records range changes, hiding and owner release while releasing filtered nodes', async () => {
@@ -103,10 +105,49 @@ describe('retained list lifecycle', () => {
       appLogQueue.setLevel('info');
     }
   });
+  it('keeps unloaded space before measurement and respects custom row heights and partial rows', async () => {
+    const own = fixture(Infinity, 10);
+    await flush();
+    expect(own.list.entries.value).toEqual([{ kind: 'gap', key: 'gap:0', height: 2000 }]);
+    own.list.setViewportMetrics({ clientHeight: 50, scrollTop: 123 });
+    await flush();
+    expect([own.list.firstVisibleIndex.value, own.list.lastVisibleIndex.value]).toEqual([12, 18]);
+    expect([own.list.startIndex.value, own.list.endIndex.value]).toEqual([7, 23]);
+    expect(own.list.entries.value.at(0)).toMatchObject({ kind: 'gap', height: 70 });
+    expect(own.list.entries.value.at(-1)).toMatchObject({ kind: 'gap', height: 1770 });
+    expect(wrapper.findAll('input')).toHaveLength(16);
+  });
+  it('resolves a full window once per delivery and drops removed records', async () => {
+    const own = fixture();
+    own.records.clear();
+    own.list.setViewportMetrics({ clientHeight: 720, scrollTop: 2400 });
+    await flush();
+    expect(await own.list.ensure(100)).toBe(false);
+    own.resolve.mockClear();
+    for (let index = 70; index < 160; index++) {
+      const id = String(index);
+      own.records.set(id, { id, value: 'item-' + id });
+    }
+    await nextTick();
+    expect(own.resolve).toHaveBeenCalledTimes(90);
+    expect(frames.size).toBe(1);
+    await flush();
+    expect(wrapper.findAll('input')).toHaveLength(90);
+    expect(wrapper.get<HTMLInputElement>('[data-id="100"]').element.value).toBe('item-100');
+    own.records.delete('100');
+    await flush();
+    expect(wrapper.find('[data-id="100"]').exists()).toBe(false);
+    expect(own.list.activeItems.value).toHaveLength(89);
+    own.keys.value = [];
+    await flush();
+    expect([own.list.startIndex.value, own.list.endIndex.value]).toEqual([0, 0]);
+    expect(own.list.entries.value).toEqual([]);
+  });
   it('yields between bounded updates and completes its requested viewport', async () => {
     vi.spyOn(performance, 'now').mockImplementation(() => time);
     const own = fixture(4);
     own.list.setViewportMetrics({ clientHeight: 720, scrollTop: 0 });
+    await nextTick();
     const [id, callback] = [...frames][0]!;
     frames.delete(id);
     callback((time += 16));
