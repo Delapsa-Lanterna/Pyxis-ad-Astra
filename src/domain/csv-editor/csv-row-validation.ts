@@ -1,4 +1,4 @@
-import type { CsvDraftRow, CsvTableKey, CsvValidationContext, FieldProblem } from '@/shared/types';
+import type { CsvDraftRow, CsvTableKey, CsvValidationContext, DeepReadonly, FieldProblem } from '@/shared/types';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { csvValueError } from '@/domain/schema/csv-value-validation';
 import { cell } from '@/shared/lib/starsector';
@@ -9,7 +9,7 @@ export function csvRowProblems(
   table: CsvTableKey,
   rows: readonly CsvDraftRow[],
   header: readonly string[],
-  context: CsvValidationContext | null,
+  context: DeepReadonly<CsvValidationContext> | null,
   deferredSpecs: ReadonlySet<string> = new Set(),
 ): FieldProblem[] {
   const issues: FieldProblem[] = [],

@@ -79,6 +79,33 @@ function fixture() {
   return { tables, manifest, target, document, edit, save, context, choose };
 }
 describe('CSV schema checks in the actual save entry', () => {
+  it('shares each row projection across validation and save until a row or its order changes', async () => {
+    const f = fixture();
+    const problems = f.tables.getTableProblems(f.target);
+    const original = problems.validation.value!;
+    f.edit('mass', '110');
+    const edited = problems.validation.value!;
+    expect(edited).not.toBe(original);
+    expect(edited.key).toBe(original.key);
+    expect(edited.rows[0]!.data.mass).toBe('110');
+    expect(problems.issues.value).toEqual([]);
+    f.tables.acceptTableValidation(f.target, edited.key, f.context);
+    expect(f.document.validationContext!.entities).toBe(f.context.entities);
+    expect(problems.validation.value).toBe(edited);
+    mocks.read.mockResolvedValueOnce(f.context);
+    await expect(f.save()).resolves.toMatchObject({ status: 'saved' });
+    await savedContentWorks.at(-1)!.content;
+    expect(mocks.read.mock.calls[0]![1]).toBe(edited.request);
+    expect(problems.validation.value!.rows[0]!.data.mass).toBe('110');
+    f.edit('id', 'renamed');
+    expect(problems.validation.value!.key).not.toBe(edited.key);
+    expect(problems.validation.value!.request.entities).toEqual([{ kind: 'ship', id: 'renamed' }]);
+    expect(edited.request.entities).toEqual([{ kind: 'ship', id: 'sample' }]);
+    const created = f.tables.addNewRow(f.target)!;
+    expect(problems.validation.value!.rows.map((row) => row.rowKey)).toEqual(['row', created.rowKey]);
+    f.tables.moveRows(f.target, [created.rowKey], 0);
+    expect(problems.validation.value!.rows.map((row) => row.rowKey)).toEqual([created.rowKey, 'row']);
+  });
   it('refreshes retained dependency errors before deciding the captured save', async () => {
     const f = fixture();
     f.edit('name', 'Edited');
@@ -154,6 +181,26 @@ describe('CSV schema checks in the actual save entry', () => {
     );
     expect(mocks.read).not.toHaveBeenCalled();
     expect(mocks.write).not.toHaveBeenCalled();
+  });
+  it('tracks another edited column, its removal and a new reference on the same dirty record', () => {
+    const f = fixture(),
+      problems = f.tables.getTableProblems(f.target);
+    f.edit('name', 'Edited');
+    expect(problems.issues.value).toEqual([]);
+    const original = problems.validation.value!;
+    f.edit('mass', 'invalid');
+    expect(problems.issues.value).toMatchObject([{ code: 'csv.value_invalid', path: 'row/mass' }]);
+    expect(problems.validation.value!.rows[0]!.data.mass).toBe('invalid');
+    f.edit('mass', '100');
+    expect(problems.issues.value).toEqual([]);
+    expect(problems.validation.value!.rows[0]!.data.mass).toBe('100');
+    f.edit('id', '#disabled');
+    expect(problems.validation.value!.request.entities).toEqual([]);
+    f.edit('id', 'second');
+    expect(problems.validation.value!.request.entities).toEqual([{ kind: 'ship', id: 'second' }]);
+    f.edit('id', 'sample');
+    expect(problems.validation.value!.key).toBe(original.key);
+    expect(problems.validation.value!.rows[0]!.data.name).toBe('Edited');
   });
   it('rechecks types after dependency reads complete', async () => {
     const f = fixture();

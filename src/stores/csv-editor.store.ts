@@ -71,16 +71,20 @@ import {
 } from '@/domain/csv-editor/csv-table-draft';
 
 import { createEditorProblems } from '@/shared/runtime/editor-problems';
-import { csvTableIssues } from '@/domain/csv-editor/csv-validation';
-import { cloneQuerySnapshot } from '@/shared/lib/query-snapshot';
+import { csvTableIssues, csvValidationSnapshot } from '@/domain/csv-editor/csv-validation';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
 
 interface CsvTableActions extends DocumentEditorActions<CsvTableTarget> {
   undoTitle: ComputedRef<string>;
   redoTitle: ComputedRef<string>;
 }
+function createTableProblems(document: CsvTableState, inputs: FieldInputs) {
+  // Display, source requests and save validation must use the same projection for a document revision.
+  const validation = computed(() => csvValidationSnapshot(document));
+  return markRaw({ ...createEditorProblems(inputs, () => csvTableIssues(document, validation.value)), validation });
+}
 interface CsvTableRuntime extends CsvTableState {
-  problems: Raw<ReturnType<typeof createEditorProblems>> | null;
+  problems: ReturnType<typeof createTableProblems> | null;
   inputs: Raw<FieldInputs>;
   history: UndoStackState<CsvTableHistoryEntry>;
   readGeneration: number;
@@ -539,12 +543,12 @@ export const useCsvEditorStore = defineStore('csv-editor', () => {
 
   function getTableProblems(target: CsvTableTarget) {
     const document = stateMap.get(target.modRoot)!.documents[target.table];
-    return (document.problems ??= markRaw(createEditorProblems(document.inputs, () => csvTableIssues(document))));
+    return (document.problems ??= createTableProblems(document, document.inputs));
   }
   function acceptTableValidation(target: CsvTableTarget, key: string, context: DeepReadonly<CsvValidationContext>) {
     const document = stateMap.get(target.modRoot)!.documents[target.table];
     document.validationKey = key;
-    document.validationContext = markRaw(cloneQuerySnapshot<CsvValidationContext>(context));
+    document.validationContext = markRaw({ ...context });
   }
 
   function getTableEditor(target: CsvTableTarget): CsvTableActions {

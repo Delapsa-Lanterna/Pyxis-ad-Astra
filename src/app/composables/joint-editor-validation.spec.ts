@@ -35,6 +35,20 @@ beforeEach(() => {
   );
 });
 describe('joint file validation', () => {
+  it('uses the readonly source graph without copying unrelated spec contents', async () => {
+    const graph = context();
+    const nested = vi.fn(() => 'unused');
+    graph.entities['weapon:two'] = Object.defineProperty({}, 'unrelated', { enumerable: true, get: nested });
+    Object.freeze(graph.entities);
+    reads.context.mockResolvedValue(graph);
+    const snapshot = fixture();
+    const issues = await validateJointFiles(snapshot, {});
+    expect(issues).toContainEqual(
+      expect.objectContaining({ code: 'csv.value_invalid', location: expect.objectContaining({ rowKey: 'other' }) }),
+    );
+    expect(nested).not.toHaveBeenCalled();
+    expect(Object.keys(graph.entities)).toEqual(['weapon:one', 'weapon:two']);
+  });
   it('maps a used duplicate identity even when the first duplicate is another row', async () => {
     reads.index.mockResolvedValue(
       csvTableIndex(

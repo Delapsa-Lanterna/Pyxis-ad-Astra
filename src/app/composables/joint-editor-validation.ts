@@ -242,7 +242,7 @@ export async function validateJointFiles(
       readFailure(path, error);
     }
   }
-  let context: CsvValidationContext | null = null;
+  let context: DeepReadonly<CsvValidationContext> | null = null;
   if (prepared.length) {
     // All physical tables share one reference read while retaining their complete row checks.
     const requests = prepared.map((file) => file.request);
@@ -256,7 +256,7 @@ export async function validateJointFiles(
     };
     referencesRead?.(request);
     try {
-      context = cloneQuerySnapshot<CsvValidationContext>(await queryCsvValidation(snapshot.root.sessionId, request, signal));
+      context = await queryCsvValidation(snapshot.root.sessionId, request, signal);
     } catch (error) {
       if (signal?.aborted) throw error;
       for (const { path } of prepared) readFailure(path, error);

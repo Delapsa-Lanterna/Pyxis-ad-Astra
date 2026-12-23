@@ -6,13 +6,13 @@ import type {
   EntityKind,
   EntityFileLocation,
 } from '@/shared/types/project-identity.types';
-import type { RowData } from '@/shared/types/json.types';
+import type { DeepReadonly, RowData } from '@/shared/types/json.types';
 
 export interface CsvTableState {
   table: CsvTableKey;
   nextRowKey: number;
   validationRows: CsvRowRecord[] | null;
-  validationContext: CsvValidationContext | null;
+  validationContext: DeepReadonly<CsvValidationContext> | null;
   validationKey: string;
   rowOrder: string[];
   baselineRowOrder: string[];

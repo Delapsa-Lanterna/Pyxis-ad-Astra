@@ -1,4 +1,4 @@
-import type { CsvDraftRow, CsvTableKey, CsvTableState, CsvValidationContext, FieldProblem } from '@/shared/types';
+import type { CsvDraftRow, CsvTableKey, CsvTableState, CsvValidationContext, DeepReadonly, FieldProblem } from '@/shared/types';
 import { cell } from '@/shared/lib/starsector';
 import { csvDirtyCells } from './csv-dirty';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
@@ -73,35 +73,45 @@ export function csvValidationRows(state: CsvTableState): CsvDraftRow[] {
     const original = baseline.get(key)!;
     const edits = csvDirtyCells(state.dirty[key]);
     if (!edits) return original;
+    // Membership in the null-prototype edit map must track later changes to other columns on this row.
     const current = state.rows[key]!;
     return {
       rowKey: key,
-      isComment: original && !Object.hasOwn(edits, state.header[0]!) ? original.isComment : current.isComment,
+      isComment: original && !(state.header[0]! in edits) ? original.isComment : current.isComment,
       data: Object.fromEntries(
         csvValidationDefinitions[state.table].columns.map((column) => [
           column,
-          cell(original && !Object.hasOwn(edits, column) ? original.data[column] : current.data[column]),
+          cell(original && !(column in edits) ? original.data[column] : current.data[column]),
         ]),
       ),
     };
   });
 }
-export function csvTableIssues(state: CsvTableState): FieldProblem[] {
-  if (state.validationRows === null) return [];
+export function csvValidationSnapshot(state: CsvTableState) {
+  if (state.validationRows === null) return null;
   const rows = csvValidationRows(state);
-  const context = state.validationKey === JSON.stringify(csvValidationRequest(state.table, rows)) ? state.validationContext : null;
+  const request = csvValidationRequest(state.table, rows);
+  return { rows, request, key: JSON.stringify(request) };
+}
+export function csvTableIssues(
+  state: CsvTableState,
+  snapshot = csvValidationSnapshot(state),
+  context = state.validationContext,
+): FieldProblem[] {
+  if (!snapshot) return [];
+  const { rows, key } = snapshot;
   const deferred = new Set(
     rows
       .filter((row) => state.dirty[row.rowKey]?.action === 'upsert' && cell(row.data.id) !== cell(state.baselineRows[row.rowKey]?.data.id))
       .map((row) => cell(row.data.id)),
   );
-  return csvTableProblems(state.table, rows, state.header, context, deferred);
+  return csvTableProblems(state.table, rows, state.header, state.validationKey === key ? context : null, deferred);
 }
 export function csvTableProblems(
   table: CsvTableKey,
   rows: readonly CsvDraftRow[],
   header: readonly string[],
-  context: CsvValidationContext | null,
+  context: DeepReadonly<CsvValidationContext> | null,
   deferred?: ReadonlySet<string>,
 ): FieldProblem[] {
   return [...csvValidationDefinitions[table].validate(rows), ...csvRowProblems(table, rows, header, context, deferred)];

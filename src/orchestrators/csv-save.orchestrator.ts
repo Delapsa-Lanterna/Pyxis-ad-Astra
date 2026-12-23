@@ -5,8 +5,7 @@ import { createCsvTable, saveCsvPatch, prepareCsvAssociatedSpecs, queryTableInde
 import { reserveNativeWindowTargets, releaseNativeWindowTargets } from '@/services/window.service';
 import { getAssociatedSpecCandidates, type AssociatedSpecCandidate } from '@/domain/csv-editor/associated-spec-candidates';
 import { hasCsvTableDraftChanges, hasCsvRowOrderChanges } from '@/domain/csv-editor/csv-table-draft';
-import { csvTableIssues, csvValidationRows } from '@/domain/csv-editor/csv-validation';
-import { csvValidationRequest } from '@/domain/csv-editor/csv-rule-context';
+import { csvTableIssues } from '@/domain/csv-editor/csv-validation';
 import { retainLaterDraft } from '@/domain/edit-session';
 import { beginSavedWrite } from './project-sync.orchestrator';
 import { AppError } from '@/shared/lib/errors';
@@ -87,12 +86,12 @@ export async function saveCsvChanges(options: TableSaveOptions): Promise<CsvSave
     const refuse = () => {
       throw new AppError(`${MODULE_LABELS[table]}存在校验错误`, { action: 'csv-validation' });
     };
-    if (csvTableIssues({ ...document, validationContext: null }).some((issue) => issue.severity === 'error')) refuse();
-    const validation = csvValidationRequest(table, csvValidationRows(document)),
-      key = JSON.stringify(validation);
-    const context = await queryCsvValidation(sessionId, validation);
+    const snapshot = problems.validation.value!;
+    if (csvTableIssues(document, snapshot, null).some((issue) => issue.severity === 'error')) refuse();
+    const { key, request } = snapshot;
+    const context = await queryCsvValidation(sessionId, request);
     if (!current()) return { status: 'noop' };
-    if (JSON.stringify(csvValidationRequest(table, csvValidationRows(document))) !== key) return await saveCsvChanges(options);
+    if (problems.validation.value?.key !== key) return await saveCsvChanges(options);
     tables.acceptTableValidation(identity, key, context);
     const issues = [...problems.issues.value];
     if (issues.some((issue) => issue.severity === 'error')) refuse();

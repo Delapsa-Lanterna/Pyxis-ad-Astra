@@ -22,8 +22,7 @@ import { hasResourceInvalidation } from '@/services/resource-media.service';
 import type { FieldProblem, CsvRowPreviewTarget, ResourceRef, CsvSearchField, CsvDraftRow, SaveAcceptanceTask } from '@/shared/types';
 import { useFieldInputActions } from '@/app/composables/use-field-input-actions';
 import { queryCsvValidation } from '@/services/csv-table.service';
-import { csvValidationRows } from '@/domain/csv-editor/csv-validation';
-import { csvValidationRequest, hasCsvValidationInvalidation } from '@/domain/csv-editor/csv-rule-context';
+import { hasCsvValidationInvalidation } from '@/domain/csv-editor/csv-rule-context';
 import { currentWindowLabel } from '@/windows/current.window';
 import { formatError } from '@/shared/lib/errors';
 import { waitForRead } from '@/shared/runtime/read-request';
@@ -73,22 +72,15 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost,
   let searchRevision = 0;
   const target = model.target;
   const targetKey = computed(() => (target.value ? JSON.stringify(target.value) : ''));
-  const validationRequest = computed(() => {
-    const current = target.value,
-      document = current && model.state.value?.documents[current.table];
-    return document?.validationRows ? csvValidationRequest(current!.table, csvValidationRows(document)) : null;
+  const validation = computed(() => (model.state.value ? tables.getTableProblems(target.value!).validation.value : null));
+  watch([targetKey, () => validation.value?.key], () => {
+    if (!view.saving) void loadValidation();
   });
-  watch(
-    () => JSON.stringify([targetKey.value, validationRequest.value]),
-    () => {
-      if (!view.saving) void loadValidation();
-    },
-  );
   async function loadValidation(required = false) {
     const captured = target.value,
-      request = validationRequest.value;
-    if (!captured || !request) return;
-    const key = JSON.stringify(request),
+      snapshot = validation.value;
+    if (!captured || !snapshot) return;
+    const { request, key } = snapshot,
       state = tables.getCsvModState(captured.modRoot)!;
     const document = state.documents[captured.table];
     if (!required && document.validationKey === key && document.validationContext) return;
@@ -345,7 +337,7 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost,
             }),
           ),
         );
-      const request = validationRequest.value;
+      const request = validation.value?.request;
       if (
         request &&
         (!state?.documents[captured.table].validationContext ||
