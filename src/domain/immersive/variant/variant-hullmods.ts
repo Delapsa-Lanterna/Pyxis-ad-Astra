@@ -45,6 +45,10 @@ export function hullmodColumns(width: number): number[] {
     [2, 60],
     [1, 120],
     [0, 150],
+    [3, 92],
+    [1, 108],
+    [0, 124],
+    [2, 52],
   ]) {
     const change = Math.min(deficit, result[index!]! - minimum!);
     result[index!]! -= change;
@@ -87,16 +91,23 @@ export function sortHullmods(
   hullSize: string,
   installed: (id: string) => VariantHullmod | undefined,
 ): ReadonlyVariantEntry[] {
-  return entries.sort((a, b) => {
-    if (key === 'cost') {
-      const left = hullmodCost(a, hullSize),
-        right = hullmodCost(b, hullSize);
+  if (key === 'cost') {
+    const costs = new Map(entries.map((entry) => [entry, hullmodCost(entry, hullSize)]));
+    return entries.sort((a, b) => {
+      const left = costs.get(a)!,
+        right = costs.get(b)!;
       if (Number.isNaN(left) || Number.isNaN(right)) return Number.isNaN(left) === Number.isNaN(right) ? 0 : Number.isNaN(left) ? 1 : -1;
       return ascending ? left - right : right - left;
-    }
-    const value = (entry: ReadonlyVariantEntry) =>
-      key === 'design' ? hullmodDesign(entry) : key === 'installed' ? (installed(entry.id)?.category ?? '') : entry.label;
-    const comparison = value(a).localeCompare(value(b));
+    });
+  }
+  const values = new Map(
+    entries.map((entry) => [
+      entry,
+      key === 'design' ? hullmodDesign(entry) : key === 'installed' ? (installed(entry.id)?.category ?? '') : entry.label,
+    ]),
+  );
+  return entries.sort((a, b) => {
+    const comparison = values.get(a)!.localeCompare(values.get(b)!);
     return ascending ? comparison : -comparison;
   });
 }

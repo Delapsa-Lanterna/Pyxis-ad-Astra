@@ -1,7 +1,8 @@
 <template>
   <div
     ref="surface"
-    class="variant-hullmod-dialog ui-text-reset"
+    class="variant-hullmod-dialog ui-text-reset ui-content-scroll"
+    @scroll.self="positionDetails"
     role="dialog"
     aria-modal="true"
     aria-label="调整插件"
@@ -13,7 +14,7 @@
   >
     <section
       ref="table"
-      class="variant-hullmod-table ui-layout-row ui-layout-stack"
+      class="variant-hullmod-table ui-content-column"
       :style="{ '--hullmod-columns': columnWidths.map((value) => value + 'px').join(' ') }"
     >
       <header class="variant-hullmod-columns ui-layout-grid ui-layout-center">
@@ -39,7 +40,7 @@
         <ImmersiveText v-if="loading" text="正在读取插件目录" />
         <div v-else-if="errorText"><ImmersiveText :text="errorText" block /><n-button @click="load()">重试</n-button></div>
         <template v-else>
-          <template v-for="view in viewport.entries.value" :key="view.key">
+          <template v-for="view in rows" :key="view.key">
             <div v-if="view.kind === 'gap'" :style="{ height: view.height + 'px' }" data-retained-gap aria-hidden="true" />
             <button
               v-else
@@ -48,11 +49,11 @@
               :data-entry-id="view.item.id"
               class="variant-hullmod-row ui-button ui-control-button ui-layout-grid ui-layout-center ui-layout-stretch ui-control-reset"
               :class="{
-                installed: Boolean(installed(view.item.id)),
-                unavailable: installed(view.item.id)?.category === 'builtin' || Boolean(state(view.item).diagnostic),
+                installed: view.installed,
+                unavailable: view.builtin || Boolean(view.state.diagnostic),
               }"
-              :aria-disabled="installed(view.item.id)?.category === 'builtin'"
-              :title="state(view.item).label + (state(view.item).diagnostic ? '\n' + state(view.item).diagnostic : '')"
+              :aria-disabled="view.builtin"
+              :title="view.state.label + (view.state.diagnostic ? '\n' + view.state.diagnostic : '')"
               @mouseenter="showDetails(view.item)"
               @mouseleave="leaveRow"
               @focus="showDetails(view.item)"
@@ -61,7 +62,7 @@
               <span
                 class="variant-hullmod-name variant-hullmod-row-label ui-control-row ui-layout-clip"
                 :title="view.item.label"
-                :style="{ color: state(view.item).color }"
+                :style="{ color: view.state.color }"
                 ><span :ref="visible.mediaRef('icon/' + view.item.id, view.item.resourceRefs.icon)" class="variant-hullmod-icon"
                   ><ImmersiveHullmodIcon
                     :session-id="root.sessionId"
@@ -76,17 +77,17 @@
                 :style="{ color: designTypeColor(reference, hullmodDesign(view.item)) }"
                 ><ImmersiveText :active="view.active" :text="rowText(view.item).design" ink-aligned outlined
               /></span>
-              <span class="variant-hullmod-row-label ui-control-row ui-layout-clip" :style="{ color: state(view.item).costColor }"
-                ><ImmersiveText :active="view.active" :text="state(view.item).costText" ink-aligned outlined
+              <span class="variant-hullmod-row-label ui-control-row ui-layout-clip" :style="{ color: view.state.costColor }"
+                ><ImmersiveText :active="view.active" :text="view.state.costText" ink-aligned outlined
               /></span>
               <span class="variant-hullmod-row-label ui-control-row ui-layout-clip"
                 ><ImmersiveResourceIcon
-                  v-if="installed(view.item.id)"
-                  :source="uiImages[state(view.item).iconKey] || ''"
-                  :fallback="state(view.item).iconKey"
-                  :color="state(view.item).iconColor"
+                  v-if="view.installed"
+                  :source="uiImages[view.state.iconKey] || ''"
+                  :fallback="view.state.iconKey"
+                  :color="view.state.iconColor"
                   :size="20"
-                  :label="state(view.item).label"
+                  :label="view.state.label"
               /></span>
             </button>
           </template>
@@ -117,7 +118,6 @@
         </details>
       </div>
     </section>
-    <slot name="stats" :close="cancel" />
     <div v-if="selected" ref="tooltip" class="variant-hullmod-tooltip" :style="tooltipPosition" @mouseleave="leaveDetails">
       <VariantHullmodDetails :key="selected.id" :entry="selected" :reference="reference" :images="uiImages" />
     </div>
@@ -160,6 +160,7 @@ import VariantHullmodDetails from './VariantHullmodDetails.vue';
 const props = defineProps<{
   root: JointEditRoot;
   variant: VariantPanelEntry;
+  catalog?: ReturnType<typeof useVariantCatalog>;
   sourceFilter?: VariantSourceFilter;
 }>();
 const emit = defineEmits<{
@@ -183,20 +184,22 @@ const width = ref(867),
   hovered = ref('');
 const sortKey = ref<HullmodSort>('cost'),
   ascending = ref(false),
-  tooltipPosition = ref({ left: '0px', top: '0px' });
-const { entries, snapshot, loading, errorText, load } = useVariantCatalog(
-  () => props.root,
-  () => 'hullmods',
-);
+  tooltipPosition = ref({ left: '0px', top: '0px', maxHeight: '' });
+const { entries, snapshot, loading, errorText, load } =
+  props.catalog ??
+  useVariantCatalog(
+    () => props.root,
+    () => 'hullmods',
+  );
 const reference = computed(() => ({ referenceSettings: snapshot.value?.referenceSettings ?? { resources: {}, values: {}, versions: [] } }));
 const availableEntries = computed(() =>
   entries.value.filter((entry) => variantSourceAllowed(entry.source, props.sourceFilter) && visibleHullmod(entry)),
 );
 const designOptions = computed(() => hullmodFilterOptions(availableEntries.value, 'design')),
   tagOptions = computed(() => hullmodFilterOptions(availableEntries.value, 'tags'));
-const installed = (id: string) => props.variant.mods.find((mod) => mod.id === id);
-const state = (entry: ReadonlyVariantEntry) =>
-  hullmodRowState(entry, installed(entry.id), String(props.variant.spec.hullSize), props.variant.opTotal - props.variant.opUsed);
+const installedById = computed(() => new Map(props.variant.mods.map((mod) => [mod.id, mod])));
+const installed = (id: string) => installedById.value.get(id);
+const hullSize = computed(() => String(props.variant.spec.hullSize));
 const columnWidths = computed(() => hullmodColumns(width.value));
 const columns: Array<{ key: HullmodSort; label: string }> = [
   { key: 'name', label: '插件' },
@@ -214,11 +217,11 @@ const filtered = computed(() => {
     ),
     sortKey.value,
     ascending.value,
-    String(props.variant.spec.hullSize),
+    hullSize.value,
     installed,
   );
 });
-const entryById = computed(() => new Map(entries.value.map((entry) => [entry.id, entry])));
+const entryById = computed(() => new Map(availableEntries.value.map((entry) => [entry.id, entry])));
 const viewport = useRetainedList(
   () => filtered.value.map((entry) => entry.id),
   (key) => entryById.value.get(key),
@@ -228,6 +231,19 @@ const viewport = useRetainedList(
   () => ({ ...props.root, kind: 'hullmods' }),
 );
 watch(() => JSON.stringify([props.root.sessionId, props.root.modRoot]), viewport.reset, { flush: 'sync' });
+const rows = computed(() => {
+  const available = props.variant.opTotal - props.variant.opUsed;
+  return viewport.entries.value.map((view) => {
+    if (view.kind === 'gap') return view;
+    const mod = installed(view.item.id);
+    return {
+      ...view,
+      installed: Boolean(mod),
+      builtin: mod?.category === 'builtin',
+      state: hullmodRowState(view.item, mod, hullSize.value, available),
+    };
+  });
+});
 const visible = useVisibleResourceMedia({
   sessionId: () => props.root.sessionId,
   surface: '插件选择列表',
@@ -269,7 +285,7 @@ watch(
   },
   { immediate: true },
 );
-const selected = computed(() => (hovered.value ? availableEntries.value.find((entry) => entry.id === hovered.value) : undefined));
+const selected = computed(() => (hovered.value ? entryById.value.get(hovered.value) : undefined));
 const measureText = useFontMeasurement(immersiveFontIds.body);
 const rowLabels = new WeakMap<ReadonlyVariantEntry, ComputedRef<{ name: string; design: string }>>();
 function rowText(entry: ReadonlyVariantEntry) {
@@ -315,6 +331,7 @@ function cancel() {
   inputs.cancel(prefix);
   emit('close');
 }
+defineExpose({ surface, cancel });
 function showDetails(entry: ReadonlyVariantEntry) {
   hovered.value = entry.id;
   void nextTick(positionDetails);
@@ -340,9 +357,26 @@ function positionDetails() {
   }
   const bounds = row.getBoundingClientRect(),
     detail = tooltip.value.getBoundingClientRect();
-  const left = bounds.right + detail.width <= window.innerWidth - 7 ? bounds.right : Math.max(7, bounds.left - detail.width);
-  const next = { left: left + 'px', top: Math.max(7, Math.min(bounds.top, window.innerHeight - detail.height - 7)) + 'px' };
-  if (next.left !== tooltipPosition.value.left || next.top !== tooltipPosition.value.top) tooltipPosition.value = next;
+  const viewport = list.value!.getBoundingClientRect();
+  if (bounds.bottom < Math.max(0, viewport.top) || bounds.top > Math.min(window.innerHeight, viewport.bottom)) {
+    hovered.value = '';
+    return;
+  }
+  const right = bounds.right + detail.width <= window.innerWidth - 7;
+  let left = right ? bounds.right : bounds.left - detail.width;
+  let top = Math.max(7, Math.min(bounds.top, window.innerHeight - detail.height - 7));
+  let maxHeight = '';
+  if (left < 7) {
+    // A full-width row needs its details above or below it so the active control remains clickable.
+    const below = window.innerHeight - bounds.bottom - 7,
+      above = bounds.top - 7;
+    left = Math.max(7, window.innerWidth - detail.width - 7);
+    maxHeight = Math.max(below, above) + 'px';
+    top = below >= above ? bounds.bottom : Math.max(7, bounds.top - detail.height);
+  }
+  const next = { left: left + 'px', top: top + 'px', maxHeight };
+  const current = tooltipPosition.value;
+  if (next.left !== current.left || next.top !== current.top || next.maxHeight !== current.maxHeight) tooltipPosition.value = next;
 }
 function scroll() {
   viewport.setViewportMetrics({ scrollTop: list.value!.scrollTop, clientHeight: list.value!.clientHeight });
@@ -351,7 +385,7 @@ function scroll() {
 watch(
   filtered,
   () => {
-    if (!filtered.value.some((entry) => entry.id === hovered.value)) hovered.value = '';
+    if (hovered.value && !filtered.value.some((entry) => entry.id === hovered.value)) hovered.value = '';
     list.value!.scrollTop = 0;
     measure();
   },

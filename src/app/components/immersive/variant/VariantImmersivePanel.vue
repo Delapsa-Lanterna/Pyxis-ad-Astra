@@ -108,21 +108,24 @@
         </button>
       </div>
     </aside>
-    <VariantRefitStats
-      v-if="picker?.kind !== 'hullmods'"
-      ref="refitStats"
-      :variant="current"
-      :vm="vm"
-      :render="render"
-      :picker-open="false"
-      :on-step="step"
-      @mod="changeMod"
-      @picker="picker ? closePicker() : openPicker('hullmods', 0)"
-    />
+    <Teleport :to="hullmodPicker?.surface ?? 'body'" :disabled="!hullmodPicker?.surface">
+      <VariantRefitStats
+        :catalog="catalogs.hullmods.snapshot.value"
+        ref="refitStats"
+        :variant="current"
+        :vm="vm"
+        :render="render"
+        :dialog="hullmodPicker?.surface"
+        :on-step="step"
+        @mod="changeMod"
+        @picker="toggleHullmods"
+    /></Teleport>
     <Teleport to="body"
       ><VariantPicker
         v-if="picker && picker.kind !== 'hullmods'"
         ref="candidatePicker"
+        :key="picker.kind"
+        :catalog="picker.kind === 'variants' ? undefined : catalogs[picker.kind]"
         :suspended="blocked"
         :root="vm.joint.currentTarget.value!"
         :kind="picker.kind"
@@ -147,24 +150,15 @@
       @update:show="closePicker"
     >
       <VariantHullmodPicker
+        ref="hullmodPicker"
+        :catalog="catalogs.hullmods"
         :root="vm.joint.currentTarget.value!"
         :variant="current"
         :source-filter="sourceFilter"
         @select="applySelection"
         @manual-commit="applyManualSelection"
         @close="closeHullmods"
-      >
-        <template #stats="{ close }"
-          ><VariantRefitStats
-            :variant="current"
-            :vm="vm"
-            :render="render"
-            :picker-open="true"
-            :on-step="step"
-            @mod="changeMod"
-            @picker="close"
-        /></template>
-      </VariantHullmodPicker>
+      />
     </n-modal>
     <n-modal v-if="inspectedWeapon" :show="true" @update:show="!$event && (inspectedWeapon = '')">
       <div role="dialog" aria-modal="true" aria-label="内置武器详情" tabindex="-1">
@@ -197,7 +191,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, inject, ref, shallowRef, watch, nextTick, onScopeDispose } from 'vue';
+import { computed, inject, ref, shallowRef, watch, nextTick, onScopeDispose, useTemplateRef } from 'vue';
 import { immersiveBlockedKey } from '../immersive-render-context';
 import type { VariantPanel } from '@/domain/immersive/variant/variant-panel';
 import { formatVariantNumber } from '@/domain/immersive/variant/variant-panel';
@@ -240,8 +234,9 @@ const catalogRoot = () => props.vm.joint.currentTarget.value!,
 const catalogs = {
   weapons: useVariantCatalog(catalogRoot, () => 'weapons', catalogEnabled),
   wings: useVariantCatalog(catalogRoot, () => 'wings', catalogEnabled),
+  hullmods: useVariantCatalog(catalogRoot, () => 'hullmods', catalogEnabled),
 };
-useVariantCatalog(catalogRoot, () => 'hullmods', catalogEnabled);
+const hullmodPicker = useTemplateRef<InstanceType<typeof VariantHullmodPicker>>('hullmodPicker');
 const excludedSources = shallowRef(new Set<string>());
 const sourceOptions = computed(() => variantSourceOptions(catalogs.weapons.snapshot.value?.referenceMods ?? []));
 const coreRoot = computed(() => {
@@ -460,6 +455,11 @@ function setSystemSlotEditing(checked: boolean) {
     candidatePicker.value?.cancel();
     if (picker.value === request) closePicker();
   }
+}
+function toggleHullmods() {
+  if (hullmodPicker.value) hullmodPicker.value.cancel();
+  else if (picker.value) closePicker();
+  else void openPicker('hullmods', 0);
 }
 async function closeHullmods() {
   if (!(await props.vm.commitVariantInputs())) return false;

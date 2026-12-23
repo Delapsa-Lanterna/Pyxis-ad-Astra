@@ -1,4 +1,3 @@
-vi.mock('@/orchestrators/project-sync.orchestrator', async () => ({ ...(await import('@/test/unit/project-changes')) }));
 import { mount, flushPromises } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { shallowRef } from 'vue';
@@ -9,8 +8,7 @@ import { editorUiStubs } from '@/test/unit/ui-stubs';
 import type { useImmersiveVariantEditor } from '@/app/composables/immersive-editor/variant/use-immersive-variant-editor';
 import VariantRefitStats from './VariantRefitStats.vue';
 import { immersiveBlockedKey } from '../immersive-render-context';
-const mocks = vi.hoisted(() => ({ query: vi.fn(), replace: vi.fn(async () => {}) }));
-vi.mock('@/services/joint-edit.service', () => ({ queryJointVariantCatalog: mocks.query }));
+const mocks = vi.hoisted(() => ({ replace: vi.fn(async () => {}) }));
 vi.mock('@/app/composables/use-app-feedback', () => ({ useAppFeedback: () => ({ error: vi.fn() }) }));
 vi.mock('@/app/composables/use-resource-media-registry', () => ({
   useResourceMediaRegistry: () => ({ replaceCollection: mocks.replace, dataUrl: () => '' }),
@@ -44,7 +42,7 @@ function stepperHarness(onStep = vi.fn<NonNullable<InstanceType<typeof VariantRe
           displaySnapshot: shallowRef(snapshot),
           displayValues: shallowRef(values),
         } as ReturnType<typeof useImmersiveVariantEditor>,
-        pickerOpen: false,
+        catalog: null,
         onStep,
         render: { mode: 'readonly', root: snapshot.root, records: snapshot.records, mediaUrl: () => '' },
       },
@@ -79,11 +77,19 @@ describe('installed hullmod details', () => {
       variant.mods[0]!.category = category;
       const record = snapshot.records.find((record) => record.key === 'mod')!;
       const entry = {
+        source: record.source!,
+        sourceVersion: record.sourceVersion!,
+        resourceRefs: record.resourceRefs,
+        spec: null,
+        specSource: null,
+        specVersion: null,
+        preview: null,
+        projectile: null,
+        primaryRole: null,
         id: variant.mods[0]!.id,
         label: 'Sample hullmod',
         data: { ...jointObject(record.value), short: 'Short description', sModDesc: 'Strengthened description' },
       };
-      mocks.query.mockResolvedValue({ root: snapshot.root, catalog: { entries: [entry] }, referenceSettings: snapshot.referenceSettings });
       const vm = {
         joint: { currentTarget: shallowRef(snapshot.root) },
         displaySnapshot: shallowRef(snapshot),
@@ -94,7 +100,13 @@ describe('installed hullmod details', () => {
         props: {
           variant,
           vm,
-          pickerOpen: false,
+          catalog: {
+            root: snapshot.root,
+            catalog: { kind: 'hullmods', entries: [entry] },
+            referenceSettings: snapshot.referenceSettings,
+            coreRoot: null,
+            referenceMods: [],
+          },
           onStep: vi.fn(async () => true),
           render: { mode: 'readonly', root: snapshot.root, records: snapshot.records, mediaUrl: () => '' },
         },
@@ -151,6 +163,30 @@ describe('installed hullmod details', () => {
       }
     },
   );
+  it('restores the panel scroll position when the same controls return from the dialog', async () => {
+    const own = stepperHarness();
+    const panel = own.wrapper.get<HTMLElement>('.variant-refit-stats').element;
+    const trigger = own.wrapper.get<HTMLButtonElement>('.variant-add-mod');
+    const scroll = vi.fn();
+    trigger.element.scrollIntoView = scroll;
+    const focus = vi.spyOn(trigger.element, 'focus');
+    try {
+      panel.scrollTop = 38;
+      await trigger.trigger('click');
+      await own.wrapper.setProps({ dialog: document.createElement('div') });
+      panel.scrollTop = 0;
+      await trigger.trigger('click');
+      await own.wrapper.setProps({ dialog: null });
+      own.wrapper.vm.focusPicker();
+      expect(panel.scrollTop).toBe(38);
+      expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+      expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: 'nearest' });
+      expect(own.wrapper.emitted('picker')).toHaveLength(2);
+    } finally {
+      focus.mockRestore();
+      own.wrapper.unmount();
+    }
+  });
   it.each(['ordinary', 'shift', 'ctrl', 'alt'])('repeats a held step with %s', async (modifier) => {
     const own = stepperHarness();
     const accelerated = modifier === 'shift';

@@ -171,6 +171,47 @@ describe('variant joint actions', () => {
       wrapper.unmount();
     }
   });
+  it('releases the panel catalog before an absent target receives project updates', async () => {
+    const baseline = variantJointFixture();
+    const target = ref<typeof baseline.root | null>(baseline.root);
+    mocks.catalog.mockResolvedValue({
+      root: baseline.root,
+      coreRoot: null,
+      referenceMods: [],
+      referenceSettings: baseline.referenceSettings,
+      catalog: { kind: 'hullmods', entries: [] },
+    });
+    let catalog!: ReturnType<typeof useVariantCatalog>;
+    const wrapper = mount({
+      setup() {
+        catalog = useVariantCatalog(
+          () => target.value!,
+          () => 'hullmods',
+          () => Boolean(target.value),
+        );
+        return () => null;
+      },
+    });
+    try {
+      await flushPromises();
+      expect(catalog.snapshot.value?.catalog.kind).toBe('hullmods');
+      const change = sessionUpdateFixture('s', 'M:/mod').content.invalidation;
+      change.tables = ['hullmods'];
+      target.value = null;
+      await projectChangeFixture('s', change);
+      closeProjectChangeFixture('s');
+      await flushPromises();
+      expect(catalog.snapshot.value).toBeNull();
+      expect(catalog.entries.value).toEqual([]);
+      expect(mocks.catalog).toHaveBeenCalledOnce();
+      target.value = { ...baseline.root };
+      await flushPromises();
+      expect(mocks.catalog).toHaveBeenCalledTimes(2);
+      expect(catalog.snapshot.value?.catalog.kind).toBe('hullmods');
+    } finally {
+      wrapper.unmount();
+    }
+  });
   it('keeps mounted wing candidates for carrier saves and requests the changed fighter once', async () => {
     const { snapshot, entry } = weaponCatalog();
     const fighter = wingJointFixture();

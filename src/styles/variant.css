@@ -268,12 +268,6 @@
   width: 34px;
   height: 34px;
 }
-.variant-mod-icon > .variant-mod-icon-image {
-  width: 34px;
-  height: 34px;
-  object-fit: contain;
-  image-rendering: pixelated;
-}
 .variant-mod-edit {
   width: 300px;
 }
@@ -441,15 +435,29 @@
   outline: 1px solid var(--color-border);
 }
 .variant-hullmod-dialog .variant-add-mod {
-  width: 150px;
   height: 24px;
   margin-left: auto;
 }
 .variant-hullmod-table {
-  --hullmod-columns: 353px 251px 117px 137px;
   width: calc(100% - 400px);
   height: 100%;
-  min-height: 0;
+}
+@media (max-width: 878px) {
+  .variant-hullmod-table {
+    width: 100%;
+  }
+  .variant-hullmod-table .variant-hullmod-list {
+    padding-left: 0;
+    border-inline: 0;
+  }
+  .variant-hullmod-table:has(~ .variant-refit-stats) {
+    height: max(414px, 75%);
+  }
+  .variant-hullmod-dialog .variant-refit-stats {
+    position: static;
+    margin: 3px 0 0 auto;
+    max-height: none;
+  }
 }
 .variant-hullmod-table .variant-hullmod-columns,
 .variant-hullmod-table .variant-hullmod-row {
@@ -510,14 +518,10 @@
   gap: 10px;
   padding-left: 2px;
 }
-.variant-hullmod-icon,
-.variant-hullmod-icon > .variant-hullmod-icon-image,
-.variant-hullmod-image-placeholder {
+.variant-hullmod-icon {
   width: 32px;
   height: 32px;
-  object-fit: contain;
   flex: none;
-  image-rendering: pixelated;
 }
 .variant-hullmod-name > .immersive-text,
 .variant-group-weapon-name > .immersive-text,

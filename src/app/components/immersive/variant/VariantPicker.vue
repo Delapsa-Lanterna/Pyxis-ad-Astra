@@ -162,6 +162,7 @@ import { variantCandidateThumbnail } from '@/app/composables/immersive-editor/va
 const props = defineProps<{
   root: JointEditRoot;
   suspended?: boolean;
+  catalog?: ReturnType<typeof useVariantCatalog>;
   kind: 'weapons' | 'wings' | 'variants';
   moduleContext?: {
     entry?: ReadonlyVariantEntry;
@@ -209,31 +210,37 @@ const hovered = computed(() => hover.selected.value ?? '');
 function showCandidate(id: string, event: MouseEvent | FocusEvent) {
   hover.show(id, event.currentTarget as HTMLElement, event.type === 'focus' ? 'focus' : 'hover');
 }
-const mainCatalog = useVariantCatalog(
-  () => props.root,
-  () => props.kind,
-  () => true,
-  () => (props.kind === 'variants' ? 'mod' : undefined),
-);
-const coreCatalog = useVariantCatalog(
-  () => props.root,
-  () => 'variants',
-  () => props.kind === 'variants',
-  () => 'core',
-);
-const entries = computed(() =>
+// Equipment belongs to the panel. Standalone pickers and split module sources own their reads.
+const mainCatalog =
+  props.catalog ??
+  useVariantCatalog(
+    () => props.root,
+    () => props.kind,
+    () => true,
+    () => (props.kind === 'variants' ? 'mod' : undefined),
+  );
+const coreCatalog =
   props.kind === 'variants'
+    ? useVariantCatalog(
+        () => props.root,
+        () => 'variants',
+        () => true,
+        () => 'core',
+      )
+    : null;
+const entries = computed(() =>
+  coreCatalog
     ? [
         ...mainCatalog.entries.value.filter((entry) => entry.source.source !== 'core'),
         ...coreCatalog.entries.value.filter((entry) => entry.source.source === 'core'),
       ]
     : mainCatalog.entries.value,
 );
-const loading = computed(() => mainCatalog.loading.value || coreCatalog.loading.value);
-const errorText = computed(() => mainCatalog.errorText.value || coreCatalog.errorText.value);
+const loading = computed(() => mainCatalog.loading.value || coreCatalog?.loading.value);
+const errorText = computed(() => mainCatalog.errorText.value || coreCatalog?.errorText.value);
 function load() {
   void mainCatalog.load();
-  if (props.kind === 'variants') void coreCatalog.load();
+  void coreCatalog?.load();
 }
 const data = (entry: ReadonlyVariantEntry) => (isRowData(entry.data) ? entry.data : {});
 const string = (entry: ReadonlyVariantEntry, key: string) => schemaStringValue(data(entry)[key]);

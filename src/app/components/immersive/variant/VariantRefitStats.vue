@@ -96,7 +96,7 @@
             placement="bottom-end"
             :disabled="blocked || !variant.editable"
             :show-arrow="false"
-            :to="surface?.closest<HTMLElement>('[role=dialog]') ?? undefined"
+            :to="dialog ?? undefined"
           >
             <template #trigger
               ><button
@@ -155,13 +155,13 @@
         ref="pickerButton"
         class="variant-add-mod ui-button ui-layout-inline ui-layout-center ui-control-pointer ui-content-surface-muted ui-control-reset"
         :disabled="!variant.editable"
-        @click="$emit('picker')"
+        @click="togglePicker"
       >
-        <ImmersiveText :text="pickerOpen ? '返回' : '添加'" font="picker-title" ink-aligned />
+        <ImmersiveText :text="dialog ? '返回' : '添加'" font="picker-title" ink-aligned />
       </button>
     </section>
   </aside>
-  <Teleport :to="surface?.closest<HTMLElement>('[role=dialog]') ?? 'body'">
+  <Teleport :to="dialog ?? 'body'">
     <div
       v-if="selected && catalog"
       :ref="(element) => (hover.surface.value = element as HTMLElement | null)"
@@ -192,14 +192,15 @@ import VariantShipInfo from './VariantShipInfo.vue';
 import ImmersiveHullmodIcon from './ImmersiveHullmodIcon.vue';
 import VariantHullmodDetails from './VariantHullmodDetails.vue';
 import { useImmersiveHover } from '@/app/composables/use-immersive-hover';
-import { useVariantCatalog } from '@/app/composables/immersive-editor/variant/use-variant-catalog';
+import type { DeepReadonly, JointVariantCatalogRead } from '@/shared/types';
 import { useResourceMediaRegistry } from '@/app/composables/use-resource-media-registry';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 const props = defineProps<{
   variant: VariantPanelEntry;
   render: ImmersiveRenderContext;
   vm: ReturnType<typeof useImmersiveVariantEditor>;
-  pickerOpen: boolean;
+  catalog: DeepReadonly<JointVariantCatalogRead> | null;
+  dialog?: HTMLElement | null;
   onStep: (field: string, delta: number) => Promise<boolean>;
 }>();
 const pickerButton = ref<HTMLButtonElement | null>(null);
@@ -271,26 +272,24 @@ function clickStep(field: string, delta: number, event: MouseEvent) {
   if (event.detail === 0 && !blocked.value) void props.onStep(field, delta);
 }
 onScopeDispose(() => finishStepRepeat());
-watch([() => props.variant.key, () => props.vm.joint.currentTarget.value, blocked], cancelStepRepeat);
+watch([() => props.variant.key, () => props.vm.joint.currentTarget.value, () => props.dialog, blocked], cancelStepRepeat);
 const surface = ref<HTMLElement | null>(null);
 const hover = useImmersiveHover<string>(
   () => 393,
   () => 'left',
 );
-const { entries, snapshot: catalog } = useVariantCatalog(
-  () => props.vm.joint.currentTarget.value!,
-  () => 'hullmods',
+const selected = computed(() =>
+  hover.selected.value ? props.catalog?.catalog.entries.find((entry) => entry.id === hover.selected.value) : undefined,
 );
-const selected = computed(() => entries.value.find((entry) => entry.id === hover.selected.value));
 const feedback = useAppFeedback();
 const detailsMedia = useResourceMediaRegistry({
   onError: (error, context) => feedback.error(error, undefined, context),
   onFailures: () => undefined,
 });
 const detailResources = computed(() =>
-  selected.value && catalog.value
+  selected.value && props.catalog
     ? ['e', 'e_bot', 'e_top', 'w', 'w_bot', 'w_top'].flatMap((edge) => {
-        const resource = catalog.value!.referenceSettings.resources['ui_border1b_' + edge];
+        const resource = props.catalog!.referenceSettings.resources['ui_border1b_' + edge];
         return resource ? [resource] : [];
       })
     : [],
@@ -310,7 +309,7 @@ const detailImages = computed(() =>
     ]),
   ),
 );
-watch([() => props.variant.key, () => props.vm.joint.currentTarget.value], () => hover.close());
+watch([() => props.variant.key, () => props.vm.joint.currentTarget.value, () => props.dialog], () => hover.close());
 watch(
   () => props.variant.mods,
   (mods) => {
@@ -320,12 +319,23 @@ watch(
 function showDetails(id: string, event: MouseEvent | FocusEvent) {
   hover.show(id, event.currentTarget as HTMLElement, event.type === 'focus' ? 'focus' : 'hover');
 }
-defineExpose({ focusPicker: () => pickerButton.value!.focus({ preventScroll: true }) });
+let panelScroll = 0;
+function togglePicker() {
+  // Moving the stats into a stacked dialog expands the scroller and resets its native offset.
+  if (!props.dialog) panelScroll = surface.value!.scrollTop;
+  emit('picker');
+}
+function focusPicker() {
+  surface.value!.scrollTop = panelScroll;
+  pickerButton.value!.focus({ preventScroll: true });
+  pickerButton.value!.scrollIntoView({ block: 'nearest' });
+}
+defineExpose({ focusPicker });
 const opSegments = computed(() => variantOpSegments(props.variant.opUsed, props.variant.opTotal));
 const usedOpLabel = computed(() =>
   props.variant.weapons.some((weapon) => Number.isNaN(weapon.cost)) ? '数值无效' : formatVariantNumber(props.variant.opUsed),
 );
-defineEmits<{ picker: []; mod: [id: string, category: HullmodCategory | null] }>();
+const emit = defineEmits<{ picker: []; mod: [id: string, category: HullmodCategory | null] }>();
 const media = useVisibleResourceMedia({
   thumbnailSize: 34,
   sessionId: () => props.vm.joint.currentTarget.value?.sessionId,

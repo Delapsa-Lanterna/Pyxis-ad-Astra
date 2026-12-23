@@ -38,6 +38,8 @@ describe('original hullmod selector projection', () => {
     [729, [300, 200, 100, 120]],
     [867, [353, 251, 117, 137]],
     [547, [238, 120, 60, 120]],
+    [459, [150, 120, 60, 120]],
+    [417, [148, 108, 60, 92]],
     [1187, [473, 371, 157, 177]],
   ])('distributes the original four columns in %s pixels', (width, expected) => {
     expect(hullmodColumns(width as number)).toEqual(expected);
@@ -82,6 +84,27 @@ describe('original hullmod selector projection', () => {
     expect(sortHullmods([...rows], 'cost', false, 'CRUISER', () => undefined).map((value) => value.id)).toEqual(['b', 'd', 'c', 'a', 'e']);
     expect(sortHullmods([...rows], 'cost', true, 'CRUISER', () => undefined).map((value) => value.id)).toEqual(['a', 'c', 'b', 'd', 'e']);
     expect(sortHullmods([...rows], 'name', false, 'CRUISER', () => undefined).map((value) => value.id)).toEqual(['e', 'd', 'c', 'b', 'a']);
+  });
+  it('reads the selected sort field once per entry and keeps installed ties stable', () => {
+    const reads: string[] = [];
+    const rows = ['first', 'second', 'third', 'fourth'].map((id) =>
+      entry(id, {
+        get cost_frigate() {
+          reads.push(id);
+          return id === 'third' ? '17' : '8';
+        },
+      }),
+    );
+    const sorted = sortHullmods([...rows], 'cost', false, 'FRIGATE', () => undefined);
+    expect(sorted.map((entry) => entry.id)).toEqual(['third', 'first', 'second', 'fourth']);
+    expect(reads).toEqual(['first', 'second', 'third', 'fourth']);
+    reads.length = 0;
+    const byStatus = sortHullmods([...rows], 'installed', false, 'FRIGATE', (id) => {
+      reads.push(id);
+      return id === 'fourth' ? { id, name: id, design: 'Common', cost: 0, category: 'normal', strengthened: false, icon: null } : undefined;
+    });
+    expect(byStatus.map((entry) => entry.id)).toEqual(['fourth', 'first', 'second', 'third']);
+    expect(reads).toEqual(['first', 'second', 'third', 'fourth']);
   });
   it('projects typed installation status, zero-cost membership and editable budget diagnostics', () => {
     const row = entry('a', { cost_cruiser: '20' });

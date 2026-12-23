@@ -16,6 +16,7 @@ const appFeedback = vi.hoisted(() => ({ error: vi.fn(), info: vi.fn(), choose: v
 vi.mock('@/app/composables/use-resource-media-registry', () => ({ useResourceMediaRegistry: () => deckMedia }));
 const mocks = vi.hoisted(() => ({
   entries: [] as JointVariantEntry[],
+  catalog: vi.fn(),
   referenceMods: [] as JointVariantCatalogRead['referenceMods'],
 }));
 vi.mock('@/app/composables/use-thumbnail-preload', () => ({ useThumbnailPreload: () => ({ prepare: vi.fn(), url: () => '' }) }));
@@ -25,6 +26,7 @@ beforeEach(() => {
     { modRoot: 'M:/ref-b', name: 'Reference' },
     { modRoot: 'M:/empty', name: 'Empty reference' },
   ]);
+  mocks.catalog.mockClear();
   appFeedback.error.mockClear();
   appFeedback.info.mockClear();
   appFeedback.choose.mockReset();
@@ -40,16 +42,29 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 vi.mock('@/app/composables/immersive-editor/variant/use-variant-catalog', () => ({
-  useVariantCatalog: (_root: unknown, _kind: unknown, enabled: () => boolean, scope?: () => ResourceSource | undefined) => ({
-    entries: computed(() =>
-      enabled() ? mocks.entries.filter((entry) => !scope?.() || (scope() === 'core') === (entry.source.source === 'core')) : [],
-    ),
-    snapshot: shallowRef({ coreRoot: 'M:/game/starsector-core', referenceMods: mocks.referenceMods }),
-    loading: ref(false),
-    errorText: ref(''),
-    load: vi.fn(),
-  }),
+  useVariantCatalog: (
+    _root: unknown,
+    kind: () => string,
+    enabled: () => boolean = () => true,
+    scope?: () => ResourceSource | undefined,
+  ) => {
+    mocks.catalog(kind(), scope?.());
+    return {
+      entries: computed(() =>
+        enabled() ? mocks.entries.filter((entry) => !scope?.() || (scope() === 'core') === (entry.source.source === 'core')) : [],
+      ),
+      snapshot: shallowRef({
+        coreRoot: 'M:/game/starsector-core',
+        referenceMods: mocks.referenceMods,
+        referenceSettings: { values: {}, resources: {}, versions: [] },
+      }),
+      loading: ref(false),
+      errorText: ref(''),
+      load: vi.fn(),
+    };
+  },
 }));
+vi.mock('@/app/composables/use-original-fonts', () => ({ useFontMeasurement: () => () => 60 }));
 vi.mock('@/app/composables/use-visible-resource-media', () => ({
   useVisibleResourceMedia: () => ({ setMediaRoot: () => {}, mediaRef: () => () => {}, mediaSrc: () => '' }),
 }));
@@ -211,9 +226,14 @@ function harness(
           VariantWingIcon: true,
           VariantRefitStats: {
             name: 'VariantRefitStats',
-            props: ['onStep'],
+            props: ['onStep', 'catalog', 'dialog'],
+            emits: ['picker', 'mod'],
+            setup() {
+              const picker = ref<HTMLButtonElement | null>(null);
+              return { picker, focusPicker: () => picker.value!.focus() };
+            },
             template:
-              '<div class="test-refit-stats"><button class="test-capacitor-step" @click="onStep(\'fluxCapacitors\', 1)">+</button><button class="test-vent-step" @click="onStep(\'fluxVents\', 1)">+</button></div>',
+              '<div class="test-refit-stats"><button ref="picker" class="test-hullmods" @click="$emit(\'picker\')">插件</button><button class="test-capacitor-step" @click="onStep(\'fluxCapacitors\', 1)">+</button><button class="test-vent-step" @click="onStep(\'fluxVents\', 1)">+</button></div>',
           },
           ImmersiveHullScene: {
             methods: { pan },
@@ -522,6 +542,55 @@ describe('variant candidate picker', () => {
     await flushPromises();
     expect(own.wrapper.find('.variant-picker').exists()).toBe(false);
     own.wrapper.unmount();
+  });
+  it.each(['weapons', 'wings'] as const)('reuses the panel catalog across repeated %s picker slots', async (kind) => {
+    const own = harness(kind, 2, false, [], '', 'teleport');
+    onTestFinished(() => own.wrapper.unmount());
+    const trigger = own.wrapper.get(kind === 'weapons' ? '.test-slot' : '.variant-wing-tile');
+    for (let n = 0; n < 2; n++) {
+      await trigger.trigger('click');
+      await flushPromises();
+      const picker = own.wrapper.getComponent(VariantPicker);
+      expect(picker.get('.variant-picker-list .variant-candidate-card').text()).toBe(kind === 'weapons' ? '实弹炮' : '能量炮');
+      picker.vm.cancel();
+      await flushPromises();
+      expect(own.wrapper.findComponent(VariantPicker).exists()).toBe(false);
+    }
+    expect(mocks.catalog.mock.calls).toEqual([
+      ['weapons', undefined],
+      ['wings', undefined],
+      ['hullmods', undefined],
+    ]);
+  });
+  it('moves the existing refit controls into the dialog and restores the same focus target on return', async () => {
+    const own = harness('weapons', 2, false, [], '', 'teleport');
+    onTestFinished(() => own.wrapper.unmount());
+    const button = own.wrapper.get('.test-hullmods');
+    for (const action of ['return', 'escape']) {
+      await button.trigger('click');
+      await flushPromises();
+      const dialog = document.querySelector<HTMLElement>('.variant-hullmod-dialog')!;
+      expect(dialog.querySelector('.test-hullmods')).toBe(button.element);
+      expect(dialog.querySelectorAll('.variant-hullmod-row').length).toBeGreaterThan(0);
+      const input = dialog.querySelector<HTMLInputElement>('details input')!;
+      input.value = 'cancelled';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await flushPromises();
+      expect(own.inputs.dirty.value).toBe(true);
+      if (action === 'return') await button.trigger('click');
+      else input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
+      await flushPromises();
+      expect(own.inputs.dirty.value).toBe(false);
+      expect(own.vm.applyVariantAction).not.toHaveBeenCalled();
+      expect(own.wrapper.get('.test-hullmods').element).toBe(button.element);
+      expect(document.activeElement).toBe(button.element);
+      expect(dialog.isConnected).toBe(false);
+    }
+    expect(mocks.catalog.mock.calls).toEqual([
+      ['weapons', undefined],
+      ['wings', undefined],
+      ['hullmods', undefined],
+    ]);
   });
   it.each([true, false])('retains the selector and manual input until its own module save settles: %s', async (accepted) => {
     // A stub Teleport is recreated on parent rerenders. The real one must retain the registered input.
