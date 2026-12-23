@@ -357,6 +357,17 @@ describe('CsvGrid', () => {
     expect(prepare.mock.calls.at(-1)!.slice(1)).toEqual([[], []]);
   });
 
+  it('leaves thumbnail demand unchanged for edits in columns without images or sources', async () => {
+    const { paint } = gridFrames();
+    const grid = mountGrid(modelFixture(), true, false, true);
+    await paint();
+    const calls = prepare.mock.calls.length;
+    const row = (fixture.props.value.model as CsvGridModel).rowsByKey['key-0']!;
+    row.data.name = 'changed text';
+    await flushPromises();
+    expect(grid.get('[data-column-key="name"] .csv-cell-value').text()).toBe('changed text');
+    expect(prepare).toHaveBeenCalledTimes(calls);
+  });
   it('refreshes the requested window and releases observation', async () => {
     const grid = mountGrid();
     await vi.waitFor(() => expect(grid.find('.row-slot').exists()).toBe(true));

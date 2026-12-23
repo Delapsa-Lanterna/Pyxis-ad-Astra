@@ -316,21 +316,23 @@ const image = useCsvGridImages(
 provideCsvGridMedia({ url: (resource) => preload.url(context.target.sessionId, resource), image });
 // Keep media demand independent of row mounting; per-batch rescans consume the 4 ms mount budget.
 const mediaRequests = computed(() => {
-  const resources = (keys: string[], columns: CsvRenderColumn[]) =>
-    mode.value === 'smart'
-      ? keys.flatMap((key) => {
-          const row = props.model.rowsByKey[key];
-          return row
-            ? columns.flatMap(({ column }) => {
-                const resource =
-                  column.schema?.control === 'path-image'
-                    ? image(row, column)
-                    : sourceValue(props.model.sourceIndex, column.schema?.source, String(row.data[column.key] ?? ''))?.option.resourceRef;
-                return resource ? [resourceThumbnailRequest(context.target.sessionId, resource, 16, 16)] : [];
-              })
-            : [];
-        })
-      : [];
+  // Plain columns cannot resolve media. Keep their cells out of the thumbnail subscription.
+  const resources = (keys: string[], columns: CsvRenderColumn[]) => {
+    const sources = columns.filter(({ column }) => column.schema?.control === 'path-image' || column.schema?.source);
+    if (!sources.length) return [];
+    return keys.flatMap((key) => {
+      const row = props.model.rowsByKey[key];
+      if (!row) return [];
+      return sources.flatMap(({ column }) => {
+        const resource =
+          column.schema?.control === 'path-image'
+            ? image(row, column)
+            : sourceValue(props.model.sourceIndex, column.schema?.source, String(row.data[column.key] ?? ''))?.option.resourceRef;
+        return resource ? [resourceThumbnailRequest(context.target.sessionId, resource, 16, 16)] : [];
+      });
+    });
+  };
+  if (mode.value !== 'smart') return { visible: [], near: [] };
   return {
     visible: resources(mediaRange.value.visible, mediaRange.value.columns),
     near: resources(mediaRange.value.near, renderColumns.value),
@@ -388,7 +390,7 @@ onMounted(() => {
 });
 onScopeDispose(() => resizeObserver.disconnect());
 
-const handleScroll = useLayoutFrame(() => syncViewportMetrics(false));
+const handleScroll = () => viewport.scheduleViewport(() => syncViewportMetrics(false));
 
 function activateCell(row: CsvRowRecord, column: CsvGridColumn, event: MouseEvent) {
   if (range.consumeClick()) return;

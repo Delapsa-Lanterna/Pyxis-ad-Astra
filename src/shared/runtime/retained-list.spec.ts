@@ -143,6 +143,44 @@ describe('retained list lifecycle', () => {
     expect([own.list.startIndex.value, own.list.endIndex.value]).toEqual([0, 0]);
     expect(own.list.entries.value).toEqual([]);
   });
+  it('applies only the latest viewport before the pending batch in the same frame', async () => {
+    vi.spyOn(performance, 'now').mockImplementation(() => time);
+    const own = fixture(4);
+    own.scroll(0);
+    await nextTick();
+    const skipped = vi.fn(() => own.scroll(45));
+    const latest = vi.fn(() => own.scroll(100));
+    own.list.scheduleViewport(skipped);
+    own.list.scheduleViewport(latest);
+    expect(frames.size).toBe(1);
+    const [id, callback] = [...frames][0]!;
+    frames.delete(id);
+    callback((time += 16));
+    await flushPromises();
+    expect(skipped).not.toHaveBeenCalled();
+    expect(latest).toHaveBeenCalledOnce();
+    expect(own.list.activeItems.value.map((item) => item.id)).toEqual(['100', '101', '102', '103']);
+    expect(wrapper.find('[data-id="0"]').exists()).toBe(false);
+    await flush();
+    expect(wrapper.findAll('input')).toHaveLength(15);
+  });
+  it('ends scheduled viewport reads on reset and disposal', async () => {
+    const own = fixture(4);
+    const update = vi.fn(() => own.scroll(45));
+    own.list.scheduleViewport(update);
+    own.list.reset();
+    await flush();
+    expect(update).not.toHaveBeenCalled();
+    expect(own.list.activeItems.value).toEqual([]);
+    own.list.scheduleViewport(() => own.scroll(20));
+    await flush();
+    expect(wrapper.find('[data-id="20"]').exists()).toBe(true);
+    own.list.scheduleViewport(update);
+    wrapper.unmount();
+    await flush();
+    expect(update).not.toHaveBeenCalled();
+    expect(frames.size).toBe(0);
+  });
   it('yields between bounded updates and completes its requested viewport', async () => {
     vi.spyOn(performance, 'now').mockImplementation(() => time);
     const own = fixture(4);

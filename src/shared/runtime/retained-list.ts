@@ -38,6 +38,17 @@ export function useRetainedList<T>(
     generation = 0,
     disposed = false;
   let costPerItem = 0.25;
+  let pendingViewport: (() => void) | undefined;
+  function requestFrame() {
+    if (!frame)
+      frame = requestAnimationFrame(() => {
+        void flush();
+      });
+  }
+  function scheduleViewport(update: () => void) {
+    pendingViewport = update;
+    requestFrame();
+  }
   const active = shallowReactive(new Set<RetainedListItem<T>>());
   const activeItems = computed(() => [...active].map((view) => view.item));
   const entries = computed<RetainedListEntry<T>[]>(() => {
@@ -66,6 +77,13 @@ export function useRetainedList<T>(
     active.add(view);
   }
   async function flush() {
+    // Apply the latest scroll before spending this frame on rows from the previous viewport.
+    if (pendingViewport) {
+      const update = pendingViewport;
+      pendingViewport = undefined;
+      update();
+      await nextTick();
+    }
     frame = 0;
     const token = generation,
       started = performance.now();
@@ -79,10 +97,7 @@ export function useRetainedList<T>(
       await nextTick();
       costPerItem = Math.max(0.05, (performance.now() - before) / batch.length);
     }
-    if (queue.length && !disposed && !frame)
-      frame = requestAnimationFrame(() => {
-        void flush();
-      });
+    if ((pendingViewport || queue.length) && !disposed) requestFrame();
   }
   function schedule(items: (T | undefined)[]) {
     generation++;
@@ -110,10 +125,7 @@ export function useRetainedList<T>(
       else near.push(key);
     }
     queue = visible.concat(near);
-    if (queue.length && !frame)
-      frame = requestAnimationFrame(() => {
-        void flush();
-      });
+    if (queue.length) requestFrame();
   }
   watch(
     order,
@@ -146,23 +158,22 @@ export function useRetainedList<T>(
     await nextTick();
     return !disposed && positions.get(key) === index && mounted.has(key);
   }
-  function reset() {
-    debugLog('list.released', () => ({ ...context(), listId, reason: 'reset', mounted: String(mounted.size) }));
+  function release(reason: 'reset' | 'dispose') {
+    debugLog('list.released', () => ({ ...context(), listId, reason, mounted: String(mounted.size) }));
     generation++;
     cancelAnimationFrame(frame);
+    pendingViewport = undefined;
     frame = 0;
     mounted.clear();
     active.clear();
     queue = [];
   }
+  function reset() {
+    release('reset');
+  }
   onScopeDispose(() => {
-    debugLog('list.released', () => ({ ...context(), listId, reason: 'dispose', mounted: String(mounted.size) }));
     disposed = true;
-    generation++;
-    cancelAnimationFrame(frame);
-    mounted.clear();
-    active.clear();
-    queue = [];
+    release('dispose');
   });
   watch([startIndex, endIndex], ([start, end]) =>
     debugLog('list.range_changed', () => ({
@@ -173,5 +184,16 @@ export function useRetainedList<T>(
       total: String(order.value.length),
     })),
   );
-  return { entries, activeItems, startIndex, endIndex, firstVisibleIndex, lastVisibleIndex, setViewportMetrics, ensure, reset };
+  return {
+    entries,
+    activeItems,
+    startIndex,
+    endIndex,
+    firstVisibleIndex,
+    lastVisibleIndex,
+    setViewportMetrics,
+    scheduleViewport,
+    ensure,
+    reset,
+  };
 }
