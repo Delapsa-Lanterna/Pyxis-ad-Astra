@@ -717,7 +717,7 @@ describe('SchemaFieldRenderer smart mode', () => {
       }),
       initial,
     );
-    const controls = () => wrapper!.findAll('input:not(.field-map-key-editor)');
+    const controls = () => wrapper!.findAll<HTMLInputElement>('input:not(.field-map-key-editor)');
     expect(controls().map((input) => input.element.value)).toEqual(['first', 'second']);
     const retained = controls()[0]!.element;
     await controls()[1]!.setValue('edited');

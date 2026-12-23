@@ -4,7 +4,8 @@ import type { JsonValue } from '@/shared/types';
 
 describe('variant module identity', () => {
   it('uses the last ID at the first slot position and preserves physical entries on changes', () => {
-    const source = { modules: [{ B: 'first' }, { A: 'second' }, { B: 'last' }], extra: 'kept' };
+    const modules: JsonValue[] = [{ B: 'first' }, { A: 'second' }, { B: 'last' }];
+    const source = { modules, extra: 'kept' };
     expect(variantModuleEntries(source.modules)).toEqual([
       ['B', 'last'],
       ['A', 'second'],
@@ -15,7 +16,8 @@ describe('variant module identity', () => {
     expect(source.modules[0]).toEqual({ B: 'first' });
   });
   it('preserves source instructions and unknown content across a module identity change', () => {
-    const source = { modules: ['core_clearArray', { A: 'old' }, { B: 'old' }] };
+    const modules: JsonValue[] = ['core_clearArray', { A: 'old' }, { B: 'old' }];
+    const source = { modules };
     expect(renameVariantModules(source, 'old', 'new').modules).toEqual(['core_clearArray', { A: 'new' }, { B: 'new' }]);
     expect(setVariantModule(source, 'N', 'more').modules).toEqual([...source.modules, { N: 'more' }]);
   });
