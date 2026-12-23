@@ -13,7 +13,7 @@ export function installCsvAudit() {
     if (url.hostname !== 'ipc.localhost') return fetch.call(this, input, init);
     const command = decodeURIComponent(url.pathname.slice(1));
     const record: (typeof calls)[number] = { command, start: performance.now(), end: null };
-    if (/^query_csv_|^query_resource_/.test(command)) calls.push(record);
+    if (/^query_csv_|^query_resource_|^save_project$/.test(command)) calls.push(record);
     return fetch.call(this, input, init).finally(() => {
       record.end = performance.now();
     });
@@ -145,7 +145,11 @@ export function installCsvAudit() {
     throw Error('Reference names incomplete: ' + label);
   }
   async function measure(label: string, operation: string, round: number) {
-    if (operation === 'switch') current = undefined;
+    if (operation === 'switch') {
+      if (document.querySelector('.page-title')?.textContent === label) throw Error('CSV switch starts on the requested table: ' + label);
+      current = undefined;
+    }
+    const firstCall = calls.length;
     const panel = document.querySelector<HTMLElement>('.table-panel')!;
     let start = performance.now();
     let operationMilliseconds = 0;
@@ -186,7 +190,15 @@ export function installCsvAudit() {
     }
     const fields = (await complete(label, start))!;
     const extra = (await auxiliary(label, start))!;
-    return { ...fields, ...extra, operationMilliseconds };
+    const commands = calls.slice(firstCall);
+    return {
+      ...fields,
+      ...extra,
+      operationMilliseconds,
+      queries: commands.length,
+      rowQueries: commands.filter((call) => call.command === 'query_csv_table_rows').length,
+      validationQueries: commands.filter((call) => call.command === 'query_csv_validation').length,
+    };
   }
   function activateMod(mod: string) {
     const normalize = (path: string) =>

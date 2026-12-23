@@ -58,7 +58,7 @@ export async function csvPerformance({ launch, close, fixture, check, options, a
       run = createTestRun({
         scenario: 'csv',
         parameters: { operation: name, rows: result.totalRows, columns: result.totalColumns },
-        units: { rows: 'rows', columns: 'columns' },
+        units: { rows: 'rows', columns: 'columns', queries: 'calls', rowQueries: 'calls', validationQueries: 'calls' },
         execution: 'native',
         completion: '可视字段与引用名称就绪，并完成所属绘制帧',
         environment,
@@ -76,6 +76,9 @@ export async function csvPerformance({ launch, close, fixture, check, options, a
         visibleFields: result.ms,
         names: result.namesMs,
         images: result.imagesMs,
+        queries: result.queries,
+        rowQueries: result.rowQueries,
+        validationQueries: result.validationQueries,
         ...(operation === 'roundTrip' || operation === 'traverse' ? { [operation]: result.operationMilliseconds } : {}),
       },
       assertions: [],
@@ -97,8 +100,9 @@ export async function csvPerformance({ launch, close, fixture, check, options, a
     try {
       await prepare(app);
       await app.main.evaluate('__csvBench.measure("舰船","switch",0)');
-      await app.main.evaluate('__csvBench.measure("武器","switch",0)');
       for (let round = -options.warmup; round < options.rounds; round++) {
+        // Reopening the saved row ends each round on ships. Begin every timed switch from weapons.
+        await app.main.evaluate('__csvBench.measure("武器","switch",0)');
         for (const [name, label, operation] of /** @type {[string,string,string][]} */ ([
           ['switch-ships', '舰船', 'switch'],
           ...['tail', 'top', 'right', 'left', 'vertical', 'horizontal', 'continuous', 'roundTrip', 'traverse'].map((operation) => [
@@ -134,9 +138,12 @@ export async function csvPerformance({ launch, close, fixture, check, options, a
               '__vue_app__',
             ).config.globalProperties.$pinia._s.get('csv-editor');
             const target = Reflect.get(window, '__desktopTarget');
+            const calls = /** @type {{command:string,start:number,end:number|null}[]} */ (Reflect.get(window, '__csvBench').calls);
+            const first = calls.length;
             await csv.getTableEditor({ sessionId: target.sessionId, modRoot: target.modRoot, table: 'ships' }).save();
+            return calls.slice(first);
           });
-          await Promise.all([
+          const [calls] = await Promise.all([
             saving,
             until(async () => {
               const confirm = app.main.getByRole('dialog').getByRole('button', { name: '仍然保存', exact: true });
@@ -155,6 +162,13 @@ export async function csvPerformance({ launch, close, fixture, check, options, a
             }, 'CSV save accepted'),
           ]);
           metrics.save = performance.now() - began;
+          const writes = calls.filter((call) => call.command === 'save_project');
+          assert.equal(writes.length, 1, 'One project save command: ' + JSON.stringify(calls));
+          const [write] = writes;
+          assert.ok(write && write.end !== null);
+          metrics.writeResponse = write.end - write.start;
+          metrics.saveCommands = writes.length;
+          metrics.validationQueries = calls.filter((call) => call.command === 'query_csv_validation').length;
           const disk = await readFile(join(fixture.mod, 'data/hulls/ship_data.csv'), 'utf8');
           assert.ok(disk.includes(value));
           began = performance.now();
@@ -169,7 +183,7 @@ export async function csvPerformance({ launch, close, fixture, check, options, a
             run = createTestRun({
               scenario: 'csv',
               parameters: { operation: 'edit-save-reopen-close', rows: fixture.count, columns: 40 },
-              units: { rows: 'rows', columns: 'columns' },
+              units: { rows: 'rows', columns: 'columns', writeResponse: 'ms', saveCommands: 'calls', validationQueries: 'calls' },
               execution: 'native',
               completion: '提交输入、保存回执接纳及磁盘内容核对；重新打开显示保存值',
               environment,

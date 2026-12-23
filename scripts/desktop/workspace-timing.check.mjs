@@ -4,12 +4,32 @@ import { readFile } from 'node:fs/promises';
 import ts from 'typescript';
 import { installWorkspaceTiming, summarizeWorkspaceTiming } from './workspace-timing.mjs';
 
-test('CSV readiness observes real IPC requests with a frozen Tauri invoke', async () => {
+async function csvAudit() {
   const source = await readFile(new URL('../../src/test/desktop/csv-audit.ts', import.meta.url), 'utf8');
   const compiled = ts.transpileModule(source, {
     compilerOptions: { target: ts.ScriptTarget.ES2023, module: ts.ModuleKind.ESNext },
   }).outputText;
   const { installCsvAudit } = await import('data:text/javascript;base64,' + Buffer.from(compiled).toString('base64'));
+  return installCsvAudit;
+}
+
+test('CSV switches require a different starting table', async () => {
+  const install = await csvAudit();
+  const previous = new Map(['window', 'document'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  try {
+    Object.defineProperty(globalThis, 'document', { value: { querySelector: () => ({ textContent: '舰船' }) }, configurable: true });
+    Object.defineProperty(globalThis, 'window', { value: { fetch }, configurable: true });
+    await assert.rejects(install().measure('舰船', 'switch', 1), /CSV switch starts on the requested table: 舰船/);
+  } finally {
+    for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});
+
+test('CSV readiness observes real IPC requests with a frozen Tauri invoke', async () => {
+  const installCsvAudit = await csvAudit();
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
   const response = new Response('{}');
   const invoke = Object.freeze({
