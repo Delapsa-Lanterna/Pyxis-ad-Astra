@@ -164,6 +164,9 @@ describe('immersive raw field popover', () => {
     const own = harness('name');
     await flushPromises();
     await own.wrapper.find('input').setValue('中文舰船');
+    await own.wrapper.find('input').trigger('keydown', { key: 'Escape', isComposing: true });
+    expect(own.inputs.dirty.value).toBe(true);
+    expect(own.active.value).toBe(true);
     await own.wrapper.find('input').trigger('keydown', { key: 'Enter', isComposing: true });
     await flushPromises();
     expect(own.active.value).toBe(true);

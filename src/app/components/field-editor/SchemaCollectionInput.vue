@@ -71,6 +71,7 @@
         :render-label="renderSelectLabel"
         @update:value="add(adding!, $event)"
         @update:show="!$event && closeSlotSelect()"
+        @keydown.capture="keepInputComposition"
         @keydown.esc="adding = null"
       />
       <template v-else>
@@ -96,7 +97,7 @@ import EditorCollapseItem from '@/app/components/editors/common/EditorCollapseIt
 import SchemaFieldRow from './SchemaFieldRow.vue';
 import SchemaScalarInput from './SchemaScalarInput.vue';
 import { fieldCompositionOrigin, fieldDocumentPath, type FieldEditorContext } from '@/domain/field-editor/field-editor-context';
-import { useFieldInputs } from '@/shared/runtime/field-inputs';
+import { keepInputComposition, useFieldInputs } from '@/shared/runtime/field-inputs';
 import { useFieldEditMode } from '@/app/composables/field-editor/use-field-edit-mode';
 import {
   schemaCollection,

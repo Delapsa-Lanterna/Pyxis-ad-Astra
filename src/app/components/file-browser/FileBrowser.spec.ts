@@ -181,6 +181,8 @@ describe('file information toolbar', () => {
     expect(actions.setSort).toHaveBeenCalledWith('size');
     await wrapper.get('input[aria-label="搜索文件名"]').setValue('file');
     expect(actions.setSearch.mock.lastCall?.[0]).toBe('file');
+    await wrapper.get('input').trigger('keydown', { key: 'Enter', isComposing: true });
+    expect(actions.submitSearch).not.toHaveBeenCalled();
     await wrapper.get('input').trigger('keydown', { key: 'Enter' });
     expect(actions.submitSearch).toHaveBeenCalledOnce();
     expect(actions.submitSearch).toHaveBeenCalledWith();

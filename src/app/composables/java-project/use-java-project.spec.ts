@@ -1,5 +1,7 @@
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
-import { enableAutoUnmount, flushPromises } from '@vue/test-utils';
+import { NInput } from 'naive-ui/es/input';
+import JavaProjectSettings from '@/app/components/java-project/JavaProjectSettings.vue';
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { mountSetup } from '@/test/unit/mount-setup';
 import { initializeSettingsStore } from '@/stores/settings.store';
@@ -63,6 +65,29 @@ beforeEach(() => {
   initializeSettingsStore(createSettingsFixture());
   vi.clearAllMocks();
   mocks.run.mockResolvedValue(result);
+});
+it('waits for the confirmed primary jar path before saving with Enter', async () => {
+  const manual: JavaProjectSnapshot = { ...result, mode: 'manual', settings: { ...result.settings, buildMode: 'manual' } };
+  mocks.run.mockResolvedValue(manual);
+  const { value: project } = mountSetup(() =>
+    useJavaProject({ changed: async () => {}, open: async () => {}, prepare: async () => true, deploy: async () => {} }),
+  );
+  await project.ready;
+  const wrapper = mount(JavaProjectSettings, { props: { project }, global: { components: { NInput }, stubs: { NSelect: true } } });
+  const input = wrapper.get<HTMLInputElement>('input[aria-label="工程主 JAR"]');
+  input.element.value = 'jars/样';
+  await input.trigger('input');
+  await input.trigger('keydown', { key: 'Enter', isComposing: true });
+  await flushPromises();
+  expect(mocks.run.mock.calls.map(([action]) => action.kind)).toEqual(['read']);
+  const settings = { ...manual.settings, primaryJar: 'jars/样本.jar' };
+  mocks.run.mockResolvedValue({ ...manual, settings, primaryJar: settings.primaryJar });
+  input.element.value = settings.primaryJar;
+  await input.trigger('input');
+  await input.trigger('keydown', { key: 'Enter' });
+  await project.settle();
+  expect(mocks.run.mock.calls.map(([action]) => action.kind)).toEqual(['read', 'save']);
+  expect(project.snapshot.value!.settings.primaryJar).toBe(settings.primaryJar);
 });
 it('serializes automatic settings saves, skips unchanged values and waits on close', async () => {
   let complete!: (snapshot: JavaProjectSnapshot) => void;

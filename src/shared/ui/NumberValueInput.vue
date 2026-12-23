@@ -18,6 +18,7 @@
     :status="invalid ? 'error' : undefined"
     @update:value="controlUpdated"
     @blur="commit"
+    @keydown.capture="keepInputComposition"
     @keydown.enter="commit"
   >
     <template v-if="showButton || sourceOrigin" #suffix>
@@ -48,6 +49,7 @@
 
 <script setup lang="ts">
 import { computed, getCurrentInstance, ref } from 'vue';
+import { keepInputComposition } from '@/shared/runtime/field-inputs';
 import { useRawFieldInput, type InputConversion } from '@/shared/runtime/raw-field-input';
 import { parseInputNumber } from '@/shared/lib/input-number';
 import { focusFieldInput } from '@/shared/runtime/focus-field-input';
@@ -136,6 +138,7 @@ function parse(text: string) {
   return converted.kind === 'error' ? Number.NaN : converted.kind === 'remove' ? null : converted.value;
 }
 function captureRaw(event: Event) {
+  if (event instanceof InputEvent && event.isComposing) return;
   const text = (event.target as HTMLInputElement).value;
   update(text);
   const converted = convert(text);

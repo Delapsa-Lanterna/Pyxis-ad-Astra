@@ -895,6 +895,27 @@ describe('variant candidate picker', () => {
     expect(own.wrapper.find('.variant-picker-list .variant-candidate-card').text()).toContain('能量炮');
     own.wrapper.unmount();
   });
+  it('leaves composing Enter and Escape with the IME before committing one manual ID', async () => {
+    const own = harness();
+    onTestFinished(() => own.wrapper.unmount());
+    await flushPromises();
+    const input = own.wrapper.get('input[placeholder="手动填写 ID"]');
+    await input.setValue('pending_id');
+    for (const key of ['Enter', 'Escape']) {
+      const event = new KeyboardEvent('keydown', { key, isComposing: true, bubbles: true, cancelable: true });
+      input.element.dispatchEvent(event);
+      await flushPromises();
+      expect(event.defaultPrevented).toBe(false);
+      expect(own.inputs.dirty.value).toBe(true);
+      expect(own.picker.emitted('close')).toBeUndefined();
+      expect(own.commitManual).not.toHaveBeenCalled();
+    }
+    await input.setValue('confirmed_id');
+    await input.trigger('keydown', { key: 'Enter' });
+    await flushPromises();
+    expect(own.commitManual).toHaveBeenCalledExactlyOnceWith('confirmed_id');
+    expect(own.inputs.dirty.value).toBe(false);
+  });
   it('registers unfinished manual input and cancels it through the owner', async () => {
     const own = harness();
     await flushPromises();

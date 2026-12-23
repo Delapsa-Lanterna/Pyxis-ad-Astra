@@ -370,6 +370,9 @@ describe('SchemaFieldRenderer smart mode', () => {
         .props('options')!
         .map((option) => option.value),
     ).toEqual(['A']);
+    const choosing = pending().element;
+    await pending().trigger('keydown', { key: 'Escape', isComposing: true });
+    expect(pending().element).toBe(choosing);
     await pending().trigger('keydown', { key: 'Escape' });
     expect(value.value).toEqual({ B: 'gun' });
     await wrapper
@@ -633,6 +636,12 @@ describe('SchemaFieldRenderer smart mode', () => {
       await input.trigger('keydown', { key: 'Enter' });
       expect(value.value).toEqual(initial);
     }
+    for (const key of ['Enter', 'Escape']) {
+      await input.trigger('keydown', { key, ctrlKey: key === 'Enter' && type !== 'string', isComposing: true });
+      expect(value.value).toEqual(initial);
+      expect(input.element.value).toBe(raw);
+      expect(inputs.dirty.value).toBe(true);
+    }
     await input.trigger('keydown', { key: 'Enter', ctrlKey: type !== 'string' });
     expect(value.value).toEqual(expected);
     await input.trigger('blur');
@@ -884,6 +893,20 @@ describe('SchemaFieldRenderer smart mode', () => {
     expect(field.emitted('update')?.at(-1)).toEqual([{ kind: 'set', value: options }]);
   });
 
+  it('keeps a typed reference active while Escape dismisses an IME candidate', async () => {
+    const { inputs, value } = mountBoundField(fieldFixture('string-array', { source: 'csv:weapons.tags' }), []);
+    const select = wrapper!.getComponent(nSelect);
+    select.vm.$emit('search', '手填标签');
+    await select.trigger('keydown', { key: 'Escape', isComposing: true });
+    expect(inputs.dirty.value).toBe(true);
+    await inputs.commit();
+    expect(value.value).toEqual(['手填标签']);
+    select.vm.$emit('search', '取消标签');
+    await select.trigger('keydown', { key: 'Escape' });
+    expect(inputs.dirty.value).toBe(false);
+    await inputs.commit();
+    expect(value.value).toEqual(['手填标签']);
+  });
   it('routes a numeric tag template to the field custom input and commits the edited value', async () => {
     const inputs = createFieldInputs();
     const value = ref<string[]>([]);

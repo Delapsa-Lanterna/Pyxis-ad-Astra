@@ -1,5 +1,5 @@
 <template>
-  <div class="field-json-input">
+  <div class="field-json-input" @keydown.capture="keepInputComposition">
     <n-input
       class="ui-field-autosize"
       ref="input"
@@ -18,6 +18,7 @@
 
 <script setup lang="ts" generic="T extends JsonInputShape">
 import { ref } from 'vue';
+import { keepInputComposition } from '@/shared/runtime/field-inputs';
 import { useRawFieldInput, type InputConversion } from '@/shared/runtime/raw-field-input';
 import { focusFieldInput } from '@/shared/runtime/focus-field-input';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';

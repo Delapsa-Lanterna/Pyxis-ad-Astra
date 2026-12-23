@@ -14,7 +14,7 @@ describe('editor committed snapshots', () => {
     const wrapper = mount({
       setup() {
         editor = useEditorDocument({ source: () => source.value, normalize: deepClone, context, historyLimit: ref(20), publish: vi.fn() });
-        return () => h('input', { value: editor.value.value.text });
+        return () => h('input', { value: editor.value.value.text, onKeyup: editor.fieldKey });
       },
     });
     try {
@@ -23,6 +23,7 @@ describe('editor committed snapshots', () => {
       editor.change((value) => {
         value.text = 'AB';
       });
+      await wrapper.get('input').trigger('keyup', { key: 'Enter', isComposing: true });
       editor.change((value) => {
         value.text = 'ABC';
       });

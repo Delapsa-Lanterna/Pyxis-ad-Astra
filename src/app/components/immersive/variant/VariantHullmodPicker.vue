@@ -6,6 +6,7 @@
     aria-modal="true"
     aria-label="调整插件"
     tabindex="-1"
+    @keydown.capture="keepInputComposition"
     @keydown.esc.stop.prevent="cancel"
     @keydown="navigate"
     @focusout="blurDetails"
@@ -147,7 +148,7 @@ import { useVisibleResourceMedia } from '@/app/composables/use-visible-resource-
 import { useResourceMediaRegistry } from '@/app/composables/use-resource-media-registry';
 import { useRetainedList } from '@/shared/runtime/retained-list';
 import ImmersiveHullmodIcon from './ImmersiveHullmodIcon.vue';
-import { useFieldInputs } from '@/shared/runtime/field-inputs';
+import { keepInputComposition, useFieldInputs } from '@/shared/runtime/field-inputs';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import { useFontMeasurement } from '@/app/composables/use-original-fonts';
 import { textGraphemes } from '@/domain/fonts/text-layout';
@@ -388,8 +389,7 @@ onScopeDispose(
     }
   }, prefix),
 );
-async function manual(event?: Event) {
-  if (event instanceof KeyboardEvent && event.isComposing) return;
+async function manual() {
   try {
     await inputs.commit(prefix);
   } catch (error) {

@@ -23,6 +23,7 @@
     @update:show="handleSelectShowUpdate"
     @search="$event ? reference?.update($event) : reference?.cancel()"
     @blur="reference?.commit()"
+    @keydown.capture="keepInputComposition"
     @keydown.esc="reference?.cancel()"
     @update:value="reference ? (reference.update($event ?? ''), reference.commit()) : emitValue($event ?? '')"
   />
@@ -44,6 +45,7 @@
       @update:show="handleSelectShowUpdate"
       @search="$event ? reference?.update($event) : reference?.cancel()"
       @blur="reference?.commit()"
+      @keydown.capture="keepInputComposition"
       @keydown.esc="reference?.cancel()"
       @update:value="reference && (reference.update($event ?? ''), reference.commit())"
     />
@@ -85,6 +87,7 @@
       @update:show="handleSelectShowUpdate"
       @search="$event ? reference?.update($event) : reference?.cancel()"
       @blur="reference?.commit()"
+      @keydown.capture="keepInputComposition"
       @keydown.esc="reference?.cancel()"
       @update:value="updateTagSelection"
     />
@@ -133,6 +136,7 @@ import {
 import type { FieldSchema, SchemaFieldUpdate } from '@/domain/schema/schema.types';
 import type { FieldEditorContext } from '@/domain/field-editor/field-editor-context';
 import type { ResourceRef } from '@/shared/types';
+import { keepInputComposition } from '@/shared/runtime/field-inputs';
 import { useRawFieldInput } from '@/shared/runtime/raw-field-input';
 const props = defineProps<{
   field: FieldSchema;

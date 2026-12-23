@@ -1,6 +1,6 @@
 <template>
   <aside ref="tree" class="code-project-tree" aria-label="项目文件" @scroll="recordScroll">
-    <div class="code-project-tools ui-layout-grid">
+    <div class="code-project-tools ui-layout-grid" @keydown.capture="keepInputComposition">
       <n-input
         :value="project.searchText.value"
         clearable
@@ -72,6 +72,7 @@
   </aside>
 </template>
 <script setup lang="ts">
+import { keepInputComposition } from '@/shared/runtime/field-inputs';
 import type { useCodeProject, CodeProjectBranch } from '@/app/composables/code-editor/use-code-project';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import { nextTick, useTemplateRef, watch } from 'vue';

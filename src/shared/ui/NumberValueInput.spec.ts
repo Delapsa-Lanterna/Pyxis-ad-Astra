@@ -53,6 +53,25 @@ async function harness(
 }
 
 describe('Smart numeric input with real Naive UI', () => {
+  it('preserves the value while choosing an IME candidate and accepts the completed number', async () => {
+    const { session } = await harness();
+    const input = wrapper.get<HTMLInputElement>('input');
+    await input.trigger('compositionstart');
+    input.element.value = '8';
+    input.element.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }));
+    for (const key of ['ArrowUp', 'ArrowDown', 'Enter']) {
+      const event = new KeyboardEvent('keydown', { key, isComposing: true, bubbles: true, cancelable: true });
+      input.element.dispatchEvent(event);
+      await flushPromises();
+      expect(event.defaultPrevented).toBe(false);
+      expect(session.draftValue.value.count).toBe(4);
+    }
+    input.element.value = '82';
+    await input.trigger('compositionend');
+    await input.trigger('input');
+    await input.trigger('keydown', { key: 'Enter' });
+    expect(session.draftValue.value.count).toBe(82);
+  });
   it('keeps disabled and hidden button states', async () => {
     const { session } = await harness('remove', false, { disabled: true });
     expect(wrapper.findAll('button').every((button) => button.attributes('disabled') !== undefined)).toBe(true);

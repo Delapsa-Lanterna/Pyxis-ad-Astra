@@ -86,7 +86,7 @@ export function useEditorDocument(options: {
     });
   }
   function fieldKey(event: KeyboardEvent) {
-    if (event.key === 'Enter' && ((event.target as HTMLElement).tagName !== 'TEXTAREA' || event.ctrlKey)) endField();
+    if (!event.isComposing && event.key === 'Enter' && ((event.target as HTMLElement).tagName !== 'TEXTAREA' || event.ctrlKey)) endField();
   }
   function replay(direction: 'undo' | 'redo') {
     return run(() => {

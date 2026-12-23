@@ -4,6 +4,7 @@
     class="variant-picker ui-layout-row ui-layout-stack ui-content-surface"
     :style="position"
     tabindex="-1"
+    @keydown.capture="keepInputComposition"
     @keydown.esc.stop.prevent="hovered ? hover.close(true) : cancel()"
     @keydown="compareKey"
     @keyup="compareKey"
@@ -126,7 +127,7 @@
 import { useLayoutFrame } from '@/shared/runtime/use-layout-frame';
 import { computed, ref, useTemplateRef, nextTick, onMounted, onScopeDispose, watch, type ComputedRef } from 'vue';
 import { debugLog } from '@/shared/runtime/app-log-queue';
-import { useFieldInputs } from '@/shared/runtime/field-inputs';
+import { keepInputComposition, useFieldInputs } from '@/shared/runtime/field-inputs';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import type { ReadonlyVariantEntry, JointEditRoot, RowData, JointEditSnapshot, JointValue, ResourceRef } from '@/shared/types';
 import type { VariantPanelEntry } from '@/domain/immersive/variant/variant-panel';

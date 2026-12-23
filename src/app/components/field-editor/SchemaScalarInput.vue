@@ -13,6 +13,7 @@
     @update:value="update"
     @blur="commit"
     @change="commit"
+    @keydown.capture="keepInputComposition"
     @keydown="keydown"
   >
     <template v-if="sourceOrigin" #suffix
@@ -22,7 +23,7 @@
 </template>
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref } from 'vue';
-import { useFieldInputs } from '@/shared/runtime/field-inputs';
+import { keepInputComposition, useFieldInputs } from '@/shared/runtime/field-inputs';
 import { AppError } from '@/shared/lib/errors';
 import type { FieldSchema, SchemaFieldUpdate } from '@/domain/schema/schema.types';
 import type { FieldEditorContext } from '@/domain/field-editor/field-editor-context';

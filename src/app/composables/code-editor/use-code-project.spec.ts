@@ -1,5 +1,7 @@
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
-import { enableAutoUnmount, flushPromises } from '@vue/test-utils';
+import { NInput } from 'naive-ui/es/input';
+import CodeProjectTree from '@/app/components/code-editor/CodeProjectTree.vue';
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { mountSetup } from '@/test/unit/mount-setup';
 import { initializeSettingsStore } from '@/stores/settings.store';
@@ -73,6 +75,19 @@ async function setup() {
   await mounted.value.project.ready;
   return { ...mounted, ...mounted.value };
 }
+it('leaves a composing Enter in the project query and searches once on confirmation', async () => {
+  const { project } = await setup();
+  const search = vi.spyOn(project, 'search');
+  const wrapper = mount(CodeProjectTree, { props: { project }, global: { components: { NInput }, stubs: { NButton: true, NTree: true } } });
+  const input = wrapper.get('input[aria-label="搜索项目文件"]');
+  await input.setValue('Entry');
+  await input.trigger('keydown', { key: 'Enter', isComposing: true });
+  expect(search).not.toHaveBeenCalled();
+  await input.trigger('keydown', { key: 'Enter' });
+  await flushPromises();
+  expect(search).toHaveBeenCalledOnce();
+  expect(project.branches[0]!.browser.view.showingSearch).toBe(true);
+});
 it('loads only the current root and merges repeated expansions while preserving loaded nodes', async () => {
   const { project } = await setup();
   expect(mocks.directory.mock.calls).toEqual([['sample', null]]);

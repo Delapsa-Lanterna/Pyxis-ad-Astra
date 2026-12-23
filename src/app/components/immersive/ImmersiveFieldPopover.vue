@@ -1,5 +1,10 @@
 <template>
-  <div class="immersive-field-popover ui-content-grid" @keydown.esc.stop.prevent="cancel" @keydown.enter="enter">
+  <div
+    class="immersive-field-popover ui-content-grid"
+    @keydown.capture="keepInputComposition"
+    @keydown.esc.stop.prevent="cancel"
+    @keydown.enter="enter"
+  >
     <strong><ImmersiveText :text="stat.label" font="heading" /></strong>
     <p v-if="stat.formula" class="immersive-source-note ui-text-muted ui-text-wrap ui-text-reset">
       <ImmersiveText :text="stat.formula" block />
@@ -32,7 +37,7 @@ import { immersiveFieldValue } from '@/domain/immersive/fields';
 import type { JointValue, JointEditSnapshot, RowData } from '@/shared/types';
 import type { SchemaFieldUpdate } from '@/domain/schema/schema.types';
 import type { FieldEditorContext } from '@/domain/field-editor/field-editor-context';
-import { useFieldInputs } from '@/shared/runtime/field-inputs';
+import { keepInputComposition, useFieldInputs } from '@/shared/runtime/field-inputs';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import ImmersiveFieldInput from './ImmersiveFieldInput.vue';
 import ImmersiveText from './ImmersiveText.vue';
@@ -110,7 +115,6 @@ function cancel() {
   emit('close');
 }
 function enter(event: KeyboardEvent) {
-  if (event.isComposing) return;
   if ((event.target as HTMLElement).tagName === 'TEXTAREA' && !event.ctrlKey) return;
   event.preventDefault();
   event.stopPropagation();

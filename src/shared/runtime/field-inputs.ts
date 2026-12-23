@@ -28,6 +28,11 @@ export interface FieldInput {
 export type FieldInputs = ReturnType<typeof createFieldInputs>;
 const fieldInputsKey: InjectionKey<FieldInputs> = Symbol('field-inputs');
 
+// Capture before select and number controls consume the IME's candidate keys. Native composition stays enabled.
+export function keepInputComposition(event: KeyboardEvent) {
+  if (event.isComposing) event.stopPropagation();
+}
+
 export function createFieldInputs(targetKey: Readonly<Ref<string | null>> = ref(null)) {
   const fields = shallowReactive(new Set<FieldInput>());
   const validators = shallowReactive(new Map<() => FieldProblem[], boolean>());

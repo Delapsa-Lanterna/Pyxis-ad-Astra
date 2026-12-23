@@ -50,6 +50,24 @@ describe('JSON field save boundary', () => {
     wrapper.unmount();
   });
 
+  it('keeps the JSON buffer until Ctrl+Enter ends the field after composing', async () => {
+    const wrapper = mount(JsonValueInput<'object'>, {
+      props: { value: {}, shape: 'object', label: '规格' },
+      global: { stubs: editorUiStubs },
+    });
+    try {
+      const input = wrapper.get('textarea');
+      input.element.value = '{"name":"样本"}';
+      await input.trigger('input');
+      await input.trigger('keydown', { key: 'Enter', ctrlKey: true, isComposing: true });
+      expect(wrapper.emitted('update')).toBeUndefined();
+      await input.trigger('keydown', { key: 'Enter', ctrlKey: true });
+      expect(wrapper.emitted('update')).toEqual([[{ name: '样本' }]]);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it('normalizes a validated object at its domain boundary', async () => {
     const normalized = vi.fn((value: RowData) => ({ ...value, normalized: true }));
     const wrapper = mount(JsonValueInput<'object'>, {

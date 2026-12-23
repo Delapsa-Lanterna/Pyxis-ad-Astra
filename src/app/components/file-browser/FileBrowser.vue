@@ -11,7 +11,7 @@
         </p>
       </div>
     </header>
-    <div class="file-browser-toolbar ui-layout-row ui-layout-center">
+    <div class="file-browser-toolbar ui-layout-row ui-layout-center" @keydown.capture="keepInputComposition">
       <n-input
         :value="view.searchText"
         :loading="view.searching && view.loading"
@@ -94,6 +94,7 @@
   </section>
 </template>
 <script setup lang="ts">
+import { keepInputComposition } from '@/shared/runtime/field-inputs';
 import { h, nextTick, onMounted, onScopeDispose, useTemplateRef, watch } from 'vue';
 import type { TreeInst, TreeProps } from 'naive-ui/es/tree';
 import type { FileSortKey } from '@/shared/types';

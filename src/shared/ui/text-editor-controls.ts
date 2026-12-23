@@ -48,7 +48,10 @@ export function createTextSearchPanel(view: EditorView): Panel {
     input.name = name;
     input.className = 'cm-textfield';
     input.placeholder = input.ariaLabel = view.state.phrase(label);
-    input.oninput = commit;
+    input.oninput = (event) => {
+      if (!(event instanceof InputEvent && event.isComposing)) commit();
+    };
+    input.addEventListener('compositionend', commit);
     return input;
   };
   const search = field('search', 'Find'),
@@ -118,6 +121,7 @@ export function createTextSearchPanel(view: EditorView): Panel {
     replaceRow.hidden = view.state.readOnly;
   }
   dom.onkeydown = (event) => {
+    if (event.isComposing) return;
     if (runScopeHandlers(view, event, 'search-panel')) event.preventDefault();
     else if (event.key === 'Enter' && (event.target === search || event.target === replace)) {
       event.preventDefault();

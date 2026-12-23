@@ -38,7 +38,7 @@
           class="ui-code"
           v-model:value="primary"
           @change="save"
-          @keydown.enter="save"
+          @keydown.enter="!$event.isComposing && save()"
           size="small"
           placeholder="相对于项目根目录的 JAR 路径"
           :input-props="{ 'aria-label': '工程主 JAR' }" /><n-select
