@@ -357,21 +357,6 @@ export function createBrowserModel(
     result.baseVersions = snapshot.baseVersions;
     return result;
   }
-  function windowContext(kind: JointEditKind) {
-    const snapshot = graph(kind);
-    graphs.set(kind + ':' + snapshot.root.id, snapshot);
-    context = {
-      label: 'browser-' + kind,
-      revision: ++windowRevision,
-      requestId: 1,
-      receiverGeneration: 1,
-      title: '浏览器验证',
-      kind: 'immersive-editor',
-      identity: { type: 'immersive', ...snapshot.root },
-      input: { kind: 'immersive-editor', rowKey: kind === 'wing' ? 'wing-row' : null },
-    };
-    return context;
-  }
   return {
     scene,
     fieldHullId: undefined as string | undefined,
@@ -392,7 +377,23 @@ export function createBrowserModel(
     receipt,
     saveCsv,
     saveJoint,
-    windowContext,
+    windowContext(kind: JointEditKind): ManagedWindowContext {
+      const snapshot = this.graph(kind);
+      const row = snapshot.records.find((record) => record.key === snapshot.bindings.csv);
+      graphs.set(kind + ':' + snapshot.root.id, snapshot);
+      // Retargeting a saved editor advances the page revision even when the next scene owns a new model.
+      context = {
+        label: 'browser-' + kind,
+        revision: ++windowRevision,
+        requestId: 1,
+        receiverGeneration: 1,
+        title: String(manifest.modInfo!.name),
+        kind: 'immersive-editor',
+        identity: { type: 'immersive', ...snapshot.root },
+        input: { kind: 'immersive-editor', rowKey: kind === 'wing' && row?.target.kind === 'csv' ? row.target.rowKey : null },
+      };
+      return context;
+    },
     logEntries: 0,
     resourceSize,
     resourceDataUrl: (path: string) =>

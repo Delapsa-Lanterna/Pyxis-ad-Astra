@@ -7,6 +7,7 @@ import { recordAssertion } from './operations';
 import type { JointEditQuery, JointEditSnapshot } from '@/shared/types';
 import type { RoundResult, RunOptions } from '../../contracts';
 import { jointObject } from '@/domain/joint-edit';
+import { stableStringify } from '@/shared/lib/stable-compare';
 
 export function createImmersiveCase(element: HTMLElement, options: RunOptions) {
   const host = createBrowserHost(element);
@@ -28,10 +29,19 @@ export function createImmersiveCase(element: HTMLElement, options: RunOptions) {
     firstRead = performance.now() - read;
     const first = performance.now();
     await host.open(model, options.monitor);
-    await until(() => Boolean(element.querySelector('.immersive-actions button')), '沉浸式编辑器就绪');
+    await until(
+      () => Boolean(element.querySelector('.immersive-actions button:not([disabled])')) && Boolean(fieldButton()),
+      '沉浸式编辑器就绪',
+    );
     await settled();
     opened = true;
     return performance.now() - first;
+  }
+  function fieldButton() {
+    const row = [...element.querySelectorAll<HTMLElement>('.immersive-stat-row')].find(
+      (row) => row.querySelector('.immersive-stat-row-label')?.textContent === target.label,
+    );
+    return row?.querySelector<HTMLButtonElement>('button:not([disabled])');
   }
   async function sample(iteration: number, phase: RoundResult['phase']): Promise<RoundResult> {
     const result: RoundResult = { iteration, phase, metrics: {}, assertions: [] };
@@ -43,12 +53,9 @@ export function createImmersiveCase(element: HTMLElement, options: RunOptions) {
     const snapshot = await invoke<JointEditSnapshot>('query_joint_edit', { payload: query });
     result.metrics.read = performance.now() - began;
     recordAssertion(result.assertions, '联合读取身份', snapshot.root.id, target.id);
-    const row = [...element.querySelectorAll<HTMLElement>('.immersive-stat-row')].find(
-      (row) => row.querySelector('.immersive-stat-row-label')?.textContent === target.label,
-    )!;
-    await until(() => Boolean(row.querySelector('button:not([disabled])')), '沉浸式字段就绪');
+    await until(() => Boolean(fieldButton()), '沉浸式字段就绪');
     const inputBegan = performance.now();
-    row.querySelector<HTMLButtonElement>('button')!.click();
+    fieldButton()!.click();
     await until(() => Boolean(document.querySelector('.immersive-field-popover input:not([disabled])')), '沉浸式字段输入');
     const input = [...document.querySelectorAll<HTMLInputElement>('.immersive-field-popover input:not([disabled])')].at(-1)!;
     const next = 'Measurement_' + target.kind + '_' + iteration;
@@ -72,6 +79,12 @@ export function createImmersiveCase(element: HTMLElement, options: RunOptions) {
     result.metrics.save = performance.now() - saved;
     const record = model.graph(target.kind, target.id).records.find((record) => record.source?.path.endsWith(target.file))!;
     recordAssertion(result.assertions, '保存字段值', String(jointObject(record.value)[target.field]), next);
+    recordAssertion(
+      result.assertions,
+      '保存窗口身份',
+      stableStringify(model.context.identity),
+      stableStringify({ type: 'immersive', ...snapshot.root }),
+    );
     recordAssertion(result.assertions, '一次项目保存', model.saveCount - before, 1);
     return result;
   }

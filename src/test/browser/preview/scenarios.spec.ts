@@ -4,6 +4,8 @@ import { performanceScenarios, createScenario, releaseScenario } from '../testbe
 import { cases } from '../testbed/cases/registry';
 import { galleryFields, fieldValues } from './fields';
 import { FIELD_TYPES } from '@/domain/schema/schema.types';
+import { JOINT_EDIT_KINDS } from '@/shared/types';
+import { installBrowserModel, invoke } from '../runtime/commands';
 
 it('registers functional destinations, real window shortcuts and independently runnable performance samples', () => {
   expect(scenarios.map(({ id }) => id)).toEqual(['workspace', 'csv', 'immersive', 'fields', 'pickers', 'resources', 'feedback']);
@@ -30,6 +32,31 @@ it('registers functional destinations, real window shortcuts and independently r
   const values = fieldValues();
   expect(values.modulesObject).toEqual({});
   expect(values.modulesArray).toEqual([]);
+});
+
+it('advances window identity across every scene after a retargeted save', async () => {
+  let revision = 5;
+  for (const kind of JOINT_EDIT_KINDS) {
+    const model = createScenario({ scene: kind, count: 2, resourceSize: 0, monitor: false, theme: 'light' });
+    try {
+      installBrowserModel(model);
+      model.rebase(1, revision);
+      const snapshot = model.graph(kind);
+      const row = snapshot.records.find((record) => record.key === snapshot.bindings.csv);
+      const current = model.windowContext(kind);
+      expect(current.revision).toBe(++revision);
+      expect(current.identity).toEqual({ type: 'immersive', ...snapshot.root });
+      expect(current.input).toEqual({
+        kind: 'immersive-editor',
+        rowKey: kind === 'wing' && row?.target.kind === 'csv' ? row.target.rowKey : null,
+      });
+      const retargeted = await invoke('retarget_managed_window', { identity: current.identity, title: 'Saved ' + kind, input: null });
+      expect(retargeted).toEqual({ ...current, title: 'Saved ' + kind, revision: ++revision });
+      expect(model.context).toEqual(retargeted);
+    } finally {
+      releaseScenario(model);
+    }
+  }
 });
 
 it('creates a shared picker sample with the selected source scope and appearance', () => {

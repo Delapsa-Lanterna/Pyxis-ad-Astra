@@ -582,31 +582,6 @@ export function createWorkspaceProject(root: string, index: number, files = game
         .find(Boolean) ?? ''
     );
   };
-  model.windowContext = (kind) => {
-    const snapshot = graph(kind);
-    model.context = {
-      label: 'browser-' + kind,
-      revision: 1,
-      requestId: 1,
-      receiverGeneration: 1,
-      title: String(manifest.modInfo!.name),
-      kind: 'immersive-editor',
-      identity: { type: 'immersive', ...snapshot.root },
-      input: {
-        kind: 'immersive-editor',
-        rowKey:
-          kind === 'wing'
-            ? (
-                snapshot.records.find((record) => record.key === snapshot.bindings.csv)!.target as Extract<
-                  T.JointRecordTarget,
-                  { kind: 'csv' }
-                >
-              ).rowKey
-            : null,
-      },
-    };
-    return model.context;
-  };
   return project;
 }
 export type WorkspaceProject = ReturnType<typeof createWorkspaceProject>;

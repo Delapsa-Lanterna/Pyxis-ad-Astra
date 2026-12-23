@@ -382,7 +382,8 @@ export async function dispatch(command: string, args: Record<string, unknown>, m
       model.context = {
         ...model.context,
         identity: args.identity,
-        input: args.input,
+        title: args.title,
+        input: args.input ?? model.context.input,
         revision: model.context.revision + 1,
       } as ManagedWindowContext;
       return model.context;

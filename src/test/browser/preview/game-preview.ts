@@ -24,17 +24,6 @@ export function createGamePreview(options: ScenarioOptions, mod?: string, id?: s
   if (id) {
     const graph = model.graph;
     model.graph = (kind, targetId) => graph(kind, targetId ?? id);
-    const context = model.windowContext;
-    model.windowContext = (kind) => {
-      const result = context(kind),
-        snapshot = graph(kind, id);
-      result.identity = { type: 'immersive', ...snapshot.root };
-      result.input = {
-        kind: 'immersive-editor',
-        rowKey: kind === 'wing' ? project.tables.get('wings')!.rows.find((row) => !row.isComment && row.data.id === id)!.rowKey : null,
-      };
-      return result;
-    };
   }
   if (options.scene === 'fields') model.fieldHullId = 'Idoneus_flashghast';
   model.scene = options.scene;
