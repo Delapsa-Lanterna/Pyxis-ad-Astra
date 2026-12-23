@@ -133,6 +133,22 @@ describe('exact file document ownership', () => {
     expect(owner.node(['[55296]']).id).toBe(textId);
     expect(owner.node([[0xd800]]).id).toBe(unitsId);
   });
+  it('uses the accepted spelling only for a matching numeric node across late edits and undo', () => {
+    const owner = createJsonDocument(jsonFileFixture({ width: 10 }));
+    expect(owner.raw(['width'], 10)).toBe('10');
+    expect(owner.raw(['width'], 10.5)).toBeNull();
+    owner.replace(['width'], prepareValue(11));
+    const capture = owner.capture('preserveStructure');
+    owner.replace(['width'], prepareValue(12));
+    owner.accept(capture, jsonFileFixture({ width: 11 }));
+    expect(owner.raw(['width'], 12)).toBeNull();
+    owner.undo();
+    expect(owner.raw(['width'], 11)).toBe('11');
+    owner.undo();
+    expect(owner.raw(['width'], 10)).toBeNull();
+    owner.redo();
+    expect(owner.raw(['width'], 11)).toBe('11');
+  });
   it('reads UTF-8 source spelling from each accepted and reloaded baseline', () => {
     const owner = createJsonDocument(document(prepareValue('星').value, "'星'"));
     expect(owner.raw([])).toBe("'星'");

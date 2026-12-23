@@ -65,7 +65,7 @@ function display(): string {
   if (props.field.type === 'tag-select') return formatSchemaCommaList(schemaTagValues(props.value));
   if (props.field.type === 'string-array') return formatSchemaCommaList(schemaArrayStringValues(props.value));
   if (numeric.value && typeof props.value === 'number')
-    return fieldOriginalText(props.runtimeContext, props.fieldPath ?? props.field.key) ?? String(props.value);
+    return fieldOriginalText(props.runtimeContext, props.fieldPath ?? props.field.key, props.value) ?? String(props.value);
   return schemaStringValue(props.value);
 }
 const { raw, invalid, update, commit, cancel } = useRawFieldInput<unknown>({

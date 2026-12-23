@@ -53,7 +53,7 @@
   <NumberValueInput
     v-else-if="mode !== 'plain' && ['integer', 'float'].includes(active.type)"
     :value="inherited ? undefined : value"
-    :source-text="inherited ? null : fieldOriginalText(runtimeContext, fieldPath ?? field.key)"
+    :source-text="inherited ? null : fieldOriginalText(runtimeContext, fieldPath ?? field.key, value)"
     :parse-value="(text) => parseSchemaPlainNumber(text, active.type === 'integer')"
     :inherited-value="inherited ? Number(value) : undefined"
     :placeholder="inherited ? String(value ?? '') : undefined"

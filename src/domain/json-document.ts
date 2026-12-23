@@ -333,11 +333,13 @@ export function createJsonDocument(initial: JsonFileContent | null, options: Jso
           : value;
     return { id: previous?.id ?? ++sequence, source: format.source, output: format.output, content: data };
   }
-  function raw(path: FilePath): string | null {
+  function raw(path: FilePath, displayed?: number): string | null {
     const node = findNode(path);
     const key = path[0];
     const file = typeof key === 'string' && Object.hasOwn(companions, key) ? companions[key] : source;
-    if (!node?.source || !file) return null;
+    // A canvas gesture can update the displayed number before its document commit.
+    if (!node?.source || !file || baselineNodes.get(node.id) !== node) return null;
+    if (displayed !== undefined && projectValue(node) !== displayed) return null;
     let id = file.original.root;
     for (const part of node.source) {
       const kind = file.original.nodes[id]!.kind;

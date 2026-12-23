@@ -10,6 +10,9 @@ import { createFieldInputs, provideFieldInputs } from '@/shared/runtime/field-in
 import { initializeSettingsStore, useSettingsStore } from '@/stores/settings.store';
 import { createSettingsFixture } from '@/test/fixtures/settings';
 import type { FieldSchema } from '@/domain/schema/schema.types';
+import { createJsonDocument } from '@/domain/json-document';
+import { jsonFileFixture } from '@/test/fixtures/json-file';
+import { prepareValue } from '@/domain/schema/game-number';
 import SchemaValueInput from './SchemaValueInput.vue';
 import { composeJson, setCompositionValue } from '@/domain/json-composition';
 import type { JsonComposition, RowData } from '@/shared/types';
@@ -45,6 +48,42 @@ function harness(field: Partial<FieldSchema> = {}, initial: unknown = 4) {
 }
 
 describe('Schema numeric controls with real Naive UI', () => {
+  it.each(['plain', 'smart'] as const)('shows %s gesture values during and after a delayed document update', async (mode) => {
+    useSettingsStore().setEditMode(mode);
+    const owner = createJsonDocument(jsonFileFixture({ points: [-141, -18] }));
+    const value = ref(-141),
+      revision = ref(0),
+      inputs = createFieldInputs();
+    wrapper = mount(
+      {
+        setup() {
+          provideFieldInputs(inputs);
+          return () =>
+            h(SchemaValueInput, {
+              field: { key: 'points[0]', label: 'Point X', type: 'float' },
+              value: value.value,
+              runtimeContext: { sessionId: 's1', modRoot: 'M:/test', document: owner, sourceContextKey: String(revision.value) },
+            });
+        },
+      },
+      { global: { components: { NInputNumber, NInput, NButton, NSwitch } }, attachTo: document.body },
+    );
+    const input = wrapper.get<HTMLInputElement>('input').element;
+    expect(input.value).toBe('-141');
+    for (const next of [-140.5, -140]) {
+      value.value = next;
+      await flushPromises();
+      expect(input.value).toBe(String(next));
+      expect(inputs.dirty.value).toBe(false);
+    }
+    owner.replace(['points', '0'], prepareValue(value.value));
+    revision.value++;
+    await flushPromises();
+    expect(input.value).toBe('-140');
+    expect(wrapper.get('input').element).toBe(input);
+    await inputs.commit();
+    expect(wrapper.getComponent(SchemaValueInput).emitted('update')).toBeUndefined();
+  });
   it.each(['string', 'float', 'boolean'] as const)('shows inherited %s and saves only local input', async (type) => {
     const base = type === 'string' ? 'inherited name' : type === 'float' ? 10 : true;
     const composition: JsonComposition = {

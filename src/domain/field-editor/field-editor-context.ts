@@ -50,8 +50,8 @@ export function fieldDocumentPath(context: FieldEditorContext, path: string): Fi
   }
   return mapped.slice(root.length);
 }
-export function fieldOriginalText(context: FieldEditorContext | null | undefined, path: string): string | null {
-  if (!context?.document) return null;
+export function fieldOriginalText(context: FieldEditorContext | null | undefined, path: string, value: unknown): string | null {
+  if (!context?.document || typeof value !== 'number') return null;
   const target = fieldDocumentPath(context, path);
-  return target ? context.document.raw(target) : null;
+  return target ? context.document.raw(target, value) : null;
 }
