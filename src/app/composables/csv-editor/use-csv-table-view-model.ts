@@ -659,22 +659,23 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost,
   }
 
   let problemRevision = 0;
-  async function locateProblem(issue: FieldProblem) {
-    const captured = target.value!,
-      key = targetKey.value,
-      revision = ++problemRevision;
-    const document = model.state.value!.documents[captured.table],
-      path = issue.path;
+  function locateProblem({ path }: FieldProblem) {
+    const document = model.state.value!.documents[view.currentTab];
     const rowKey =
       document.rowOrder.find((row) => path === row || path.startsWith(row + '/')) ?? view.selectedRowKey ?? document.rowOrder[0];
+    return locateCell(rowKey, rowKey && path.startsWith(rowKey + '/') ? path.slice(rowKey.length + 1) : undefined);
+  }
+  async function locateCell(rowKey: string | undefined, column?: string) {
+    const key = targetKey.value,
+      revision = ++problemRevision;
     const current = () => !disposed && key === targetKey.value && revision === problemRevision && !view.currentTableLocked;
     try {
       if (!rowKey || !(await commitTableInput()) || !current()) return;
       if (!view.rowKeys.includes(rowKey)) await setSearchText('');
       if (!(await ensureTableRows([rowKey])) || !current()) return;
-      return { rowKey, column: path.startsWith(rowKey + '/') ? path.slice(rowKey.length + 1) : undefined };
+      return { rowKey, column };
     } catch (error) {
-      if (current()) feedback.error(error, '定位 CSV 提示失败');
+      if (current()) feedback.error(error, '定位 CSV 单元格失败');
     }
     return undefined;
   }
@@ -753,6 +754,7 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost,
     loadTableWindow,
     ensureTableRows,
     locateProblem,
+    locateCell,
     querySelectedRowPreview,
     setColumnWidth,
   };

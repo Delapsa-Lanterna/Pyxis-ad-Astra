@@ -21,6 +21,7 @@ import {
   deleteCsvRowDraft,
   replaceCsvTableDraft,
 } from './csv-table-draft';
+import { csvChanges } from './csv-changes';
 import { getAssociatedSpecCandidates } from './associated-spec-candidates';
 import { appLogQueue } from '@/shared/runtime/app-log-queue';
 import { ref, watch } from 'vue';
@@ -319,6 +320,37 @@ describe('CSV keyed baseline, order and draft acceptance', () => {
     expect(document.history.undoStack.map((entry) => entry.edit.rowKey)).toEqual([key(8), key(9)]);
     expect(document.baselineRows[key(8)]).toMatchObject({ data: { id: 'row-1', name: 'Name 1' }, isComment: true });
     expect(hasCsvTableDraftChanges(document)).toBe(false);
+  });
+  it('reviews ordered changes across hidden rows without reporting shifts from insertions or deletions', () => {
+    const document = fixture(6).state.documents.ships;
+    document.queryRowKeys = [key(3)];
+    const edit = setCsvCellValueDraft(document, key(4), 'name', '  value\nnew  ').historyEdit!;
+    const removed = deleteCsvRowDraft(document, key(0)).historyEdit!;
+    const added = insertCsvRowsDraft(document, [csvDraftRow({ id: 'new', name: 'Added' }, 'template')], 3).result.historyEdit!;
+    const current = csvChanges(document);
+    expect(current.map((item) => [item.kind, item.position, item.rowKey])).toEqual([
+      ['新增', 4, added.rowKey],
+      ['修改', 5, key(4)],
+      ['删除', 1, key(0)],
+    ]);
+    expect(current[0]!.after).toContain('name = "Added"');
+    expect(current[1]).toMatchObject({ identity: 'row-4', column: 'name', before: 'Name 4', after: '  value\nnew  ' });
+    expect(current[2]!.before).toContain('id = "row-0"');
+    for (const action of [added, removed, edit]) applyCsvDraftEdit(document, action, 'undo');
+    expect(csvChanges(document)).toEqual([]);
+  });
+  it('shows comment transitions and reorders without loading neighbouring rows', () => {
+    const document = fixture(5, [1]).state.documents.ships;
+    setCsvCellValueDraft(document, key(1), 'id', 'active');
+    moveCsvRowDraft(document, key(1), 3);
+    const changes = csvChanges(document);
+    expect(changes.filter((item) => item.kind === '行序').map((item) => [item.rowKey, item.before, item.after])).toEqual([
+      [key(2), '3', '2'],
+      [key(3), '4', '3'],
+      [key(1), '2', '4'],
+    ]);
+    expect(changes.at(-1)).toMatchObject({ kind: '修改', column: 'id', before: '注释行 · row-1', after: '数据行 · active' });
+    expect(Object.keys(document.rows)).toEqual([key(1)]);
   });
   it('limits a save receipt to submitted records and preserves independent edits and unloaded rows', () => {
     const { state } = fixture(1000, [0, 1, 2, 3, 4, 5, 999]);

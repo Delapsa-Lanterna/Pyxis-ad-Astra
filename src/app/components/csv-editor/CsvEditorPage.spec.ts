@@ -75,12 +75,67 @@ async function mountWorkspace(transitions = false, details: Component | boolean 
     }),
     {
       attachTo: document.body,
-      global: { stubs: { ...editorUiStubs, transition: !transitions, 'n-input': NInput, CsvTableEditor: true, CsvRowDetails: details } },
+      global: {
+        stubs: {
+          ...editorUiStubs,
+          'n-modal': { template: '<div><slot /></div>' },
+          transition: !transitions,
+          'n-input': NInput,
+          CsvTableEditor: true,
+          CsvRowDetails: details,
+        },
+      },
     },
   );
   await flushPromises();
 }
 describe('table workspace controls', () => {
+  it('reviews pending input, finds the previous value and closes without changing history', async () => {
+    await mountWorkspace();
+    const tables = useCsvEditorStore(),
+      pending = ref(false);
+    const commit = vi.fn(() => {
+      tables.updateCellValue({ ...target, rowKey: 'row', column: 'name' }, 'New name');
+      pending.value = false;
+      return null;
+    });
+    const release = tables
+      .getTableInputs(target.modRoot, target.table)
+      .register({ key: 'row/name', label: 'Name', dirty: pending, commit, cancel: vi.fn(), focus: vi.fn() });
+    const previous = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { value: vi.fn(), configurable: true });
+    try {
+      const review = wrapper.findAll('button').find((button) => button.text() === '查看修改')!;
+      expect(review.element.disabled).toBe(true);
+      pending.value = true;
+      await wrapper.vm.$nextTick();
+      expect(review.element.disabled).toBe(false);
+      await review.trigger('click');
+      await flushPromises();
+      expect(commit).toHaveBeenCalledOnce();
+      expect(wrapper.get('[role="option"]').text()).toContain('银河 → New name');
+      const input = wrapper.get('[aria-label="查找表格修改"]');
+      await input.setValue('银河 name');
+      expect(wrapper.findAll('[role="option"]')).toHaveLength(1);
+      await input.setValue('unknown');
+      expect(wrapper.findAll('[role="option"]')).toHaveLength(0);
+      await input.setValue('');
+      await wrapper
+        .findAll('button')
+        .find((button) => button.text() === '新增')!
+        .trigger('click');
+      expect(wrapper.findAll('[role="option"]')).toHaveLength(0);
+      wrapper.getComponent({ name: 'LocationDialog' }).vm.$emit('close');
+      await flushPromises();
+      expect(wrapper.find('[aria-label="查找表格修改"]').exists()).toBe(false);
+      expect(tables.getCsvModState(target.modRoot)!.documents.ships.history.undoStack).toHaveLength(1);
+      expect(mocks.error).not.toHaveBeenCalled();
+    } finally {
+      release();
+      if (previous) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', previous);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    }
+  });
   it('describes the next history operation, its direction and the save scope', async () => {
     await mountWorkspace();
     const tables = useCsvEditorStore();

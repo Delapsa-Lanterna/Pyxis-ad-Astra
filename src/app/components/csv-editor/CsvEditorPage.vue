@@ -45,6 +45,12 @@
         </div>
         <div class="top-action-group action-group">
           <n-button
+            :disabled="view.currentTableLocked || view.saving || !model.document.value?.dirty.value"
+            @pointerdown.left.prevent
+            @click="reviewChanges"
+            >查看修改</n-button
+          >
+          <n-button
             :disabled="view.currentTableLocked || !model.document.value?.canUndo.value"
             :title="model.document.value?.undoTitle.value"
             @click="actions.undoCurrentTableEdit"
@@ -69,6 +75,12 @@
         </div>
       </div>
     </header>
+    <CsvChangesDialog
+      v-if="review && model.state.value"
+      :state="model.state.value.documents[view.currentTab]"
+      @close="review = false"
+      @locate="locateChange"
+    />
     <section
       class="content-grid ui-content-contained ui-layout-grid ui-layout-stretch"
       :class="{ 'csv-details-collapsed': !detailPaneExpanded }"
@@ -111,7 +123,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, h, useTemplateRef, watch } from 'vue';
+import { computed, h, ref, useTemplateRef, watch } from 'vue';
+import CsvChangesDialog from './CsvChangesDialog.vue';
+import { useFieldInputActions } from '@/app/composables/use-field-input-actions';
 import { NDropdown } from 'naive-ui/es/dropdown';
 import CsvTableEditor from '@/app/components/csv-editor/CsvTableEditor.vue';
 import EditorProblems from '@/shared/ui/EditorProblems.vue';
@@ -147,6 +161,18 @@ async function deleteRows() {
 }
 const csvTable = useCsvTableViewModel(model, host, (rowKey) => tableEditor.value!.locate(rowKey));
 
+const review = ref(false);
+const { commitBefore } = useFieldInputActions(problems.inputs, feedback);
+function reviewChanges() {
+  return commitBefore(() => {
+    review.value = true;
+  });
+}
+async function locateChange(rowKey: string, column?: string) {
+  review.value = false;
+  const target = await csvTable.locateCell(rowKey, column);
+  if (target) tableEditor.value!.locate(target.rowKey, target.column);
+}
 async function locateProblem(issue: FieldProblem) {
   const target = await csvTable.locateProblem(issue);
   if (target) tableEditor.value!.locate(target.rowKey, target.column);

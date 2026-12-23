@@ -40,6 +40,7 @@ CSV 文档编辑模块管理整表文件的领域规则、运行态、展示、�
 - `src-tauri/src/services/project/versions.rs`：会话已接纳来源的路径凭据投影。
 - `src-tauri/src/services/project/write/entity_write.rs`：实体关联规格与描述的实际文件写入。
 - `src-tauri/src/services/project/write/entity_write/`：实体内容构造、关联规格、描述、索引及父引用的写入准备。
+- `src/app/components/editors/common/LocationDialog.vue`：表格修改定位、分页、键盘选择和当前项对照。
 - `src/app/components/media/ResourceThumbnail.vue`：授权图片与配置选项消费的缩略图展示。
 - `src/app/composables/csv-editor/csv-editor-context.ts`：表格目标、清单、列宽及实体定位的宿主契约。
 - `src/app/composables/field-editor/`：字段输入模式、来源候选与选项媒体生命周期。
@@ -200,6 +201,11 @@ CSV 文档编辑模块管理整表文件的领域规则、运行态、展示、�
 2. 实际写盘后，表格领域接纳提交基线并应用后端行键映射。
 3. 表格历史同步行键，清理捕获条目并保留保存期间的新操作。
 4. 设置更新同步容量，所属 Mod 释放清理全部表格历史。
+
+### 查看表格修改
+
+1. 查看修改先提交当前输入，按全表行键比较草稿与正式基线；支持按修改、新增、删除及行序筛选，也可搜索身份、列键、名称和前后值。
+2. 新增与删除按整行展示，行序只比较两侧共同存在的记录。现有记录复用问题定位流程，按需清除搜索并交付行和列，已删除记录展示原行内容。
 
 ### 捕获保存目标
 

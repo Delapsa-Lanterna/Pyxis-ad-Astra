@@ -27,7 +27,7 @@
       <slot name="filters" />
       <div class="ui-control-between ui-text-small ui-text-muted">
         <span role="status">{{ status }}</span>
-        <slot name="action"><span>方向键选择，Enter 打开</span></slot>
+        <slot name="action" :match="shown[selected]"><span>方向键选择，Enter 打开</span></slot>
       </div>
       <div ref="results" :id="listId" class="ui-content-scroll" role="listbox" aria-label="定位结果">
         <div class="dialog-group">
@@ -42,12 +42,16 @@
             role="option"
             :title="matchTitle(match)"
             block
-            @click="emit('locate', match)"
+            @click="
+              selected = index;
+              emit('locate', match);
+            "
           >
             <span class="ui-text-truncate"><slot :match="match" /></span>
           </n-button>
         </div>
       </div>
+      <slot v-if="shown[selected]" name="details" :match="shown[selected]!" />
       <div v-if="matches.length > pageSize" class="ui-control-between">
         <n-button size="small" :disabled="page === 0" @click="turn(-1)">上一页</n-button>
         <span class="ui-text-muted ui-text-small">{{ page + 1 }} / {{ Math.ceil(matches.length / pageSize) }}</span>
