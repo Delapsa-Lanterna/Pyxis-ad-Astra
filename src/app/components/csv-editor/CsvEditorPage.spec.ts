@@ -80,7 +80,33 @@ async function mountWorkspace(transitions = false, details: Component | boolean 
   );
   await flushPromises();
 }
-describe('table workspace search controls', () => {
+describe('table workspace controls', () => {
+  it('keeps focus on press and saves once per completed button activation', async () => {
+    await mountWorkspace();
+    const tables = useCsvEditorStore();
+    const save = vi.spyOn(tables.getTableEditor(target), 'save').mockResolvedValue({ status: 'cancelled' });
+    tables.addNewRow(target);
+    await flushPromises();
+    const button = wrapper.findAll('button').find((item) => item.text() === '保存')!;
+    const input = wrapper.get<HTMLInputElement>('input').element;
+    input.focus();
+    for (const key of [2, 1, 0]) {
+      const down = new PointerEvent('pointerdown', { button: key, bubbles: true, cancelable: true });
+      button.element.dispatchEvent(down);
+      expect(down.defaultPrevented).toBe(key === 0);
+      button.element.dispatchEvent(new PointerEvent(key === 0 ? 'pointercancel' : 'pointerup', { button: key, bubbles: true }));
+    }
+    expect(document.activeElement).toBe(input);
+    expect(save).not.toHaveBeenCalled();
+    button.element.click();
+    expect(save).toHaveBeenCalledOnce();
+    await button.trigger('pointerdown');
+    await button.trigger('pointerup');
+    expect(save).toHaveBeenCalledOnce();
+    await button.trigger('click');
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+
   it.each(['undo', 'redo'] as const)(
     'continues selection %s into file history only after draft history is exhausted',
     async (direction) => {

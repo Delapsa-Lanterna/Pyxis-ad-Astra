@@ -54,8 +54,8 @@
             type="primary"
             :loading="view.saving"
             :disabled="view.currentTableLocked || !view.canSaveCurrentTable"
-            @pointerdown.prevent="actions.save()"
-            @click.prevent
+            @pointerdown.left.prevent
+            @click="actions.save()"
           >
             保存
           </n-button>
