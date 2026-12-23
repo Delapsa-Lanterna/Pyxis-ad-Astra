@@ -3,6 +3,22 @@ import { renameVariantModules, setVariantModule, variantModuleEntries } from './
 import type { JsonValue } from '@/shared/types';
 
 describe('variant module identity', () => {
+  it('uses the last ID at the first slot position and preserves physical entries on changes', () => {
+    const source = { modules: [{ B: 'first' }, { A: 'second' }, { B: 'last' }], extra: 'kept' };
+    expect(variantModuleEntries(source.modules)).toEqual([
+      ['B', 'last'],
+      ['A', 'second'],
+    ]);
+    expect(setVariantModule(source, 'B', 'next').modules).toEqual([{ B: 'first' }, { A: 'second' }, { B: 'next' }]);
+    expect(setVariantModule(source, 'B', '').modules).toEqual([{ A: 'second' }]);
+    expect(renameVariantModules(source, 'first', 'old').modules).toEqual([{ B: 'old' }, { A: 'second' }, { B: 'last' }]);
+    expect(source.modules[0]).toEqual({ B: 'first' });
+  });
+  it('preserves source instructions and unknown content across a module identity change', () => {
+    const source = { modules: ['core_clearArray', { A: 'old' }, { B: 'old' }] };
+    expect(renameVariantModules(source, 'old', 'new').modules).toEqual(['core_clearArray', { A: 'new' }, { B: 'new' }]);
+    expect(setVariantModule(source, 'N', 'more').modules).toEqual([...source.modules, { N: 'more' }]);
+  });
   it.each([false, true])('preserves module order and unknown content during identity changes', (array) => {
     const modules: JsonValue = array ? [{ B: 'old' }, { A: 'other' }] : { B: 'old', A: 'other' };
     const source = { variantId: 'root', modules, custom: { value: 3 } };

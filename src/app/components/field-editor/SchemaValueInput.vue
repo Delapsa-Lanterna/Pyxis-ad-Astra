@@ -78,7 +78,7 @@
     :runtime-context="runtimeContext"
     :value="value"
     :input-key="fieldInputKey"
-    :shape="schemaCollection(active) || active.type.startsWith('color-') ? schemaJsonInputShape(active) : 'json'"
+    :shape="schemaCollection(active) || active.type.startsWith('color-') ? schemaJsonInputShape(active, value) : 'json'"
     @update="publish($event)"
   />
 </template>

@@ -328,7 +328,7 @@ fn project_hull(
         built_in_wings: wings,
         modules: value(variant)
             .map(|data| {
-                variant_modules::module_entries(data.get("modules"))
+                variant_modules::active_modules(data.get("modules"))
                     .into_iter()
                     .map(|(slot_id, id)| JointModuleBinding {
                         slot_id,

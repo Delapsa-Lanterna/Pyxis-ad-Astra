@@ -223,20 +223,27 @@ const rows = computed<Row[]>((previous) => {
       : sourceNode?.content.kind === 'object'
         ? sourceNode.content.value.map(([, node]) => String(node.id))
         : [];
+  const ordered = array.value || format.value === 'array-of-entries';
+  const indices = new Map(entries.value.map((entry, index) => [entry.key, index]));
+  const sourceIndices =
+    sourceNode?.content.kind === 'object' ? new Map(sourceNode.content.value.map(([key], index) => [key, index])) : null;
+  const fieldValue = (key: string) => entries.value[indices.get(key) ?? -1]?.val;
+  const content = props.runtimeContext?.readValue?.() ?? (props.value as RowData);
   const values = array.value
     ? entries.value
     : [
-        ...definitions.value.map((field) => ({ key: field.key, val: entries.value.find((entry) => entry.key === field.key)?.val })),
+        ...definitions.value.map((field) => ({ key: field.key, val: fieldValue(field.key) })),
         ...entries.value.filter((entry) => !fixed.has(entry.key) && (mode.value === 'plain' || props.field.allowExtraFields === true)),
       ];
   const all = values
     .map((entry, displayIndex): Row => {
-      const index = entries.value.findIndex((value) => value.key === entry.key),
+      // Ordered dictionaries can contain multiple assignments to the same slot.
+      const index = ordered ? displayIndex : (indices.get(entry.key) ?? -1),
         definition = fixed.get(entry.key) ?? item.value;
       const selected = definition.variants ? schemaFieldVariant(definition, entry.val) : definition;
       const field: FieldSchema = {
         ...selected,
-        required: schemaFieldRequired(selected, (key) => entries.value.find((entry) => entry.key === key)?.val),
+        required: schemaFieldRequired(selected, fieldValue),
         ...(array.value ? { key: '', label: `${selected.label} ${displayIndex + 1}` } : {}),
         ...(props.field.partial || props.runtimeContext?.partial ? { partial: true, required: false, requiredWhen: undefined } : {}),
       };
@@ -246,16 +253,16 @@ const rows = computed<Row[]>((previous) => {
           ? `${props.fieldPath}[${index}][${JSON.stringify(entry.key)}]`
           : `${props.fieldPath}[${array.value ? entry.key : JSON.stringify(entry.key)}]`;
       const documentPath = props.runtimeContext ? fieldDocumentPath(props.runtimeContext, path) : null;
-      const sourceIndex =
-        sourceNode?.content.kind === 'object'
-          ? sourceNode.content.value.findIndex(([key]) => key === entry.key)
-          : sourceNode?.content.kind === 'array'
-            ? documentPath
-              ? Number(documentPath[filePath.value!.length])
-              : -1
-            : index;
+      const sourceIndex = sourceIndices
+        ? (sourceIndices.get(entry.key) ?? -1)
+        : sourceNode?.content.kind === 'array'
+          ? documentPath
+            ? Number(documentPath[filePath.value!.length])
+            : -1
+          : index;
       const group = props.field.presentation === 'groups' ? !dynamic || field.type === 'object' : dynamic && schemaCollection(field);
-      const id = dynamic ? (ids[sourceIndex] ?? `${props.inputKey}:${array.value ? index : entry.key}`) : `field:${entry.key}`;
+      const id = dynamic ? (ids[sourceIndex] ?? `${props.inputKey}:${ordered ? index : entry.key}`) : `field:${entry.key}`;
+      const origin = fieldCompositionOrigin(props.runtimeContext, path);
       const current: Row = {
         id,
         key: entry.key,
@@ -268,16 +275,16 @@ const rows = computed<Row[]>((previous) => {
         path,
         inputKey: `${props.inputKey}/${id}`,
         field,
-        origin: fieldCompositionOrigin(props.runtimeContext, path),
+        origin,
         group,
         remove:
-          fieldCompositionOrigin(props.runtimeContext, path) === null &&
+          origin === null &&
           props.field.editable !== false &&
           props.field.operations?.remove !== false &&
           index >= 0 &&
           (entries.value.length > (props.field.minEntries ?? 0) || (props.field.minEntries === 1 && !props.field.required)) &&
           (dynamic || (!field.required && props.field.presentation !== 'groups')),
-        visible: schemaFieldVisible(field.visibleWhen, props.runtimeContext?.readValue?.() ?? (props.value as RowData)),
+        visible: schemaFieldVisible(field.visibleWhen, content),
       };
       const old = before.get(id);
       return old && stableDeepEqual(old, current, true) ? old : current;
@@ -371,7 +378,7 @@ function updateRow(row: Row, update: SchemaFieldUpdate) {
     publish(next, removesExclusive ? undefined : edit);
     return;
   }
-  const index = next.findIndex((entry) => entry.key === row.key);
+  const index = removesExclusive ? next.findIndex((entry) => entry.key === row.key) : row.index;
   next[index] = { key: row.key, val: update.value };
   const edit =
     update.fileEdit ??

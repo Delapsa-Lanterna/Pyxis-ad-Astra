@@ -191,7 +191,8 @@ export const parseSchemaCommaList = (raw: string) =>
     .map((part) => part.trim())
     .filter(Boolean);
 export const schemaPathDisplayLabel = pathBasename;
-export function schemaJsonInputShape(field: Pick<FieldSchema, 'type' | 'format'>): JsonInputShape {
+export function schemaJsonInputShape(field: Pick<FieldSchema, 'type' | 'format'>, value?: unknown): JsonInputShape {
+  if (field.format === 'array-of-entries' && value !== null && typeof value === 'object' && !Array.isArray(value)) return 'object';
   return field.type === 'array' || field.type.startsWith('color-') || field.format === 'array-of-entries' ? 'array' : 'object';
 }
 export function schemaKeyValueEntries(value: unknown, format: FieldSchema['format']): SchemaKeyValueEntry[] {

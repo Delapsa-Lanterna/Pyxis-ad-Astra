@@ -1632,7 +1632,7 @@ impl JointGraph<'_> {
         }
         if kind == EntityKind::Variant {
             if self.scope == JointGraphScope::Editing {
-                for (_, module) in variant_modules::module_entries(data.get("modules")) {
+                for (_, module) in variant_modules::active_modules(data.get("modules")) {
                     self.spec(EntityKind::Variant, &module, id)?;
                 }
             }
@@ -1981,7 +1981,7 @@ fn reference_catalog(
                     }
                 }
             }
-            for (_, module) in variant_modules::module_entries(data.get("modules")) {
+            for (_, module) in variant_modules::active_modules(data.get("modules")) {
                 add(
                     serde_json::to_string(&("spec", EntityKind::Variant, &module))?,
                     owner.clone(),

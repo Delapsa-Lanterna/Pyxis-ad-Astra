@@ -90,6 +90,11 @@ describe('schema scalar commit contract', () => {
 });
 
 describe('declared JSON input shape', () => {
+  it('follows both declared representations of a module dictionary', () => {
+    const field = { type: 'object', format: 'array-of-entries' } as const;
+    expect(schemaJsonInputShape(field, {})).toBe('object');
+    expect(schemaJsonInputShape(field, [])).toBe('array');
+  });
   it.each([
     [{ type: 'object' as const }, 'object'],
     [{ type: 'array' as const }, 'array'],

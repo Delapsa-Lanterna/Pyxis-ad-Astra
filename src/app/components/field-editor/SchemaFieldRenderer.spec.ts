@@ -707,6 +707,42 @@ describe('SchemaFieldRenderer smart mode', () => {
     },
   );
 
+  it('updates the second occurrence of a repeated module slot at its own document index', async () => {
+    const initial = [{ slot: 'first' }, { slot: 'second' }];
+    const { value, inputs } = mountBoundField(
+      fieldFixture('object', {
+        allowExtraFields: true,
+        format: 'array-of-entries',
+        valueSchema: { key: 'value', type: 'string', label: 'Value' },
+      }),
+      initial,
+    );
+    const controls = () => wrapper!.findAll('input:not(.field-map-key-editor)');
+    expect(controls().map((input) => input.element.value)).toEqual(['first', 'second']);
+    const retained = controls()[0]!.element;
+    await controls()[1]!.setValue('edited');
+    await inputs.commit();
+    expect(value.value).toEqual([{ slot: 'first' }, { slot: 'edited' }]);
+    await wrapper!.findAll('button[aria-label="删除条目"]')[1]!.trigger('click');
+    expect(value.value).toEqual([{ slot: 'first' }]);
+    expect(controls()[0]!.element).toBe(retained);
+  });
+
+  it.each([{ modules: { first: 'module' } }, { modules: [{ first: 'module' }] }])(
+    'retains the $modules format in plain mode',
+    async ({ modules }) => {
+      useSettingsStore().setEditMode('plain');
+      const field = getSchema('variant')!
+        .sections!.flatMap((section) => section.fields)
+        .find((item) => item.key === 'modules')!;
+      const { value, inputs } = mountBoundField(field, modules);
+      const next = Array.isArray(modules) ? [{ first: 'other' }] : { first: 'other' };
+      await wrapper!.get('textarea').setValue(JSON.stringify(next));
+      await inputs.commit();
+      expect(value.value).toEqual(next);
+    },
+  );
+
   it('expands descriptions without replacing focused input and keeps notices visible', async () => {
     const field = mountField(
       fieldFixture('string', { description: 'Detailed explanation', warning: 'Caution text', danger: 'Risk text' }),

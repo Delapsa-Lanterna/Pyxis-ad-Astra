@@ -680,6 +680,61 @@ fn confirmed_joint_save_recreates_spec_and_full_csv_from_loaded_content() {
 }
 
 #[test]
+fn variant_module_layers_follow_last_slot_and_keep_sparse_local_content() {
+    let (dir, mut root) = fixture();
+    release_project_session(&root.session_id).unwrap();
+    let game = project_workspace("module_sources");
+    let core = game.join("starsector-core/data/variants");
+    fs::create_dir_all(&core).unwrap();
+    write_utf8_no_bom(&core.join("var.variant"),r#"{"variantId":"var","hullId":"a","modules":[{"B":"retired"},{"A":"module"}],"unknown":"keep"}"#).unwrap();
+    let local = dir.join("data/variants/var.variant");
+    write_utf8_no_bom(&local,r#"{"variantId":"var","hullId":"a","modules":[{"B":"module"}],"fluxVents":2,"weaponGroups":[]}"#).unwrap();
+    write_utf8_no_bom(
+        &dir.join("data/variants/module.variant"),
+        r#"{"variantId":"module","hullId":"a","weaponGroups":[]}"#,
+    )
+    .unwrap();
+    let mut trace = PerformanceTrace::new("module.sources");
+    root.session_id = project::open_project_session_traced(&dir, Some(&game), &mut trace)
+        .unwrap()
+        .session_id;
+    root.kind = JointEditKind::Variant;
+    root.id = "var".into();
+    let snapshot = query_joint_edit(&root).unwrap();
+    let key = snapshot.bindings["variant"].clone();
+    let bindings = &snapshot.variants[&key].modules;
+    assert_eq!(
+        bindings
+            .iter()
+            .map(|item| item.slot_id.as_str())
+            .collect::<Vec<_>>(),
+        ["B", "A"]
+    );
+    assert_eq!(bindings[0].variant_key, bindings[1].variant_key);
+    assert_eq!(snapshot.variants.len(), 2);
+    assert!(!snapshot.records.iter().any(
+        |record| matches!(&record.target,JointRecordTarget::Spec{target} if target.id=="retired")
+    ));
+    let mut write = payload(snapshot);
+    write.values.retain(|k, _| k == &key);
+    let JointValue::Present(data) = write.values.get_mut(&key).unwrap() else {
+        panic!("variant is present")
+    };
+    assert_eq!(data["modules"], json!([{"B":"module"}]));
+    data["fluxVents"] = json!(5);
+    let result = submit(&write).unwrap();
+    assert_eq!(result.changes.len(), 1);
+    let written = file_formats::read_json_value(&local).unwrap();
+    assert_eq!(written["fluxVents"], 5);
+    assert_eq!(written["modules"], json!([{"B":"module"}]));
+    assert!(written.get("unknown").is_none());
+    let loaded = query_joint_edit(&root).unwrap();
+    assert_eq!(loaded.variants[&key].modules.len(), 2);
+    cleanup(dir, &root);
+    game.close().unwrap();
+}
+
+#[test]
 fn variant_modules_atomic_history() {
     let (dir, mut root) = fixture();
     write_utf8_no_bom(&dir.join("data/hulls/a.ship"), r#"{"hullId":"a","weaponSlots":[{"id":"M1","type":"STATION_MODULE"},{"id":"M2","type":"STATION_MODULE"}]}"#).unwrap();
