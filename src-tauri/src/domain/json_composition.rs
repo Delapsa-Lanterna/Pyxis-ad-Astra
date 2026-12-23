@@ -4,7 +4,8 @@ use serde_json::{Map, Value};
 use std::iter;
 
 /// Merges a supplemental JSON source using LoadingUtils collection rules.
-/// The source retains its clear marker and the editor retains written scalar types.
+/// Never stringify supplemental scalars to mimic LoadingUtils. The editor must preserve the written
+/// JSON types for validation, value controls and lossless saves, including false, zero and null.
 pub fn merge_game_json(target: &mut Value, incoming: &Value, excluded: &[String]) -> AppResult<()> {
     let target = target.as_object_mut().expect("game JSON root is an object");
     for (key, value) in incoming.as_object().expect("game JSON source is an object") {

@@ -29,6 +29,12 @@
   { "name": "music", "base": { "music_test": [1] }, "local": { "music_test": [2] }, "expected": { "music_test": [2] } },
   { "name": "object", "base": { "o": { "a": 1, "b": 2 } }, "local": { "o": { "b": 3 } }, "expected": { "o": { "a": 1, "b": 3 } } },
   { "name": "null", "base": { "o": { "a": 1 } }, "local": { "o": null }, "expected": { "o": null } },
+  {
+    "name": "preserve written scalar types across nested overrides",
+    "base": { "amount": 8, "nested": { "enabled": true, "empty": "before", "text": 4 } },
+    "local": { "amount": 0, "nested": { "enabled": false, "empty": null, "text": "004" } },
+    "expected": { "amount": 0, "nested": { "enabled": false, "empty": null, "text": "004" } }
+  },
   { "name": "number", "base": { "a": 1 }, "local": { "a": 2 }, "expected": { "a": 2 } },
   { "name": "boolean", "base": { "a": true }, "local": { "a": false }, "expected": { "a": false } },
   { "name": "array type", "base": { "a": 1 }, "local": { "a": [2] }, "error": true },

@@ -36,7 +36,8 @@ export function composeJson(local: RowData, composition?: JsonComposition): RowD
   return result;
 }
 
-// Mirrors LoadingUtils array and object merging; supplemental scalars keep their written type.
+// Never stringify supplemental scalars to mimic LoadingUtils. The editor must preserve the written
+// JSON types for validation, value controls and lossless saves, including false, zero and null.
 function mergeJson(target: RowData, source: RowData, excluded: string[]) {
   for (const [key, value] of Object.entries(source)) {
     if (excluded.includes(key)) continue;
