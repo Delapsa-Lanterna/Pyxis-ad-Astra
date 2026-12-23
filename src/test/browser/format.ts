@@ -1,36 +1,126 @@
-export function readGameCsv(text: string): { header: string[]; rows: Record<string, string>[] } {
-  const records: string[][] = [];
-  let row: string[] = [],
-    cell = '',
-    quoted = false;
-  const input = text.replaceAll('\r\n', '\n');
-  for (let i = 0; i < input.length; i++) {
-    const char = input[i]!;
-    if (char === '"') {
-      if (quoted && input[i + 1] === '"') {
-        cell += '"';
-        i++;
-      } else quoted = !quoted;
-    } else if (!quoted && (char === ',' || char === '\n')) {
-      row.push(cell);
-      cell = '';
-      if (char === '\n') {
-        records.push(row);
-        row = [];
-      }
-    } else cell += char;
-  }
-  if (cell || row.length) records.push([...row, cell]);
-  const header = records.shift()!;
-  return {
-    header,
-    rows: records
-      .filter((values) => values.some(Boolean) && !values[0]!.startsWith('#'))
-      .map((values) => Object.fromEntries(header.map((key, i) => [key, values[i] ?? '']))),
-  };
+import type { CsvRow, CsvRowRecord } from '@/shared/types';
+import { cell } from '@/shared/lib/starsector';
+
+interface RowLayout {
+  values: string[];
+  raw: string[];
+  ending: string;
+  isComment: boolean;
 }
 
-export function renderGameCsv(header: string[], rows: Record<string, string>[]) {
-  const cell = (value: string) => (/[",\r\n]/.test(value) ? '"' + value.replaceAll('"', '""') + '"' : value);
-  return [header, ...rows.map((row) => header.map((key) => row[key] ?? ''))].map((values) => values.map(cell).join(',')).join('\n') + '\n';
+// The game splits the header separately. Doubled quotes in a record denote one literal quote even outside quoted text.
+export function readGameCsv(text: string, previous?: readonly CsvRowRecord[]) {
+  const end = text.indexOf('\n');
+  const first = end < 0 ? text : text.slice(0, end);
+  const fields = first
+    .replace(/^\uFEFF/, '')
+    .replaceAll('\r', '')
+    .split(',');
+  if (fields.length > 1) while (fields.at(-1) === '') fields.pop();
+  const header = fields.map((field) => {
+    let a = 0,
+      b = field.length;
+    while (a < b && field.charCodeAt(a) <= 32) a++;
+    while (b > a && field.charCodeAt(b - 1) <= 32) b--;
+    return field.slice(a, b).replace(/^"|"$/g, '').replaceAll('""', '"');
+  });
+  const rows: CsvRow[] = [];
+  const layouts = new Map<CsvRow | string, RowLayout>();
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  let start = end < 0 ? text.length : end + 1,
+    column = start,
+    value = '',
+    quoted = false;
+  let values: string[] = [],
+    raw: string[] = [];
+  for (let i = start; i <= text.length && start < text.length; i++) {
+    const char = text[i];
+    if (char === '\r') continue;
+    if (char === '"') {
+      let next = i + 1;
+      while (text[next] === '\r') next++;
+      if (text[next] === '"') {
+        value += '"';
+        i = next;
+      } else quoted = !quoted;
+    } else if (char === undefined || (!quoted && (char === ',' || char === '\n'))) {
+      let stop = i;
+      if (char !== ',') while (stop > start && text[stop - 1] === '\r') stop--;
+      if (char === undefined && start === stop) break;
+      if (start !== stop || char === ',') {
+        values.push(value);
+        raw.push(text.slice(column, stop));
+      }
+      value = '';
+      column = i + 1;
+      if (char === ',') continue;
+      // Only a physical leading hash starts a comment. A quoted leading hash remains business data.
+      const isComment = raw[0]?.replace(/^\r+/, '').startsWith('#') ?? false;
+      const data = Object.fromEntries(header.slice(0, values.length).map((key, index) => [key, values[index]!]));
+      const row = { data, isComment };
+      layouts.set(previous?.[rows.length]?.rowKey ?? row, { values, raw, isComment, ending: text.slice(stop, i + 1) });
+      rows.push(row);
+      values = [];
+      raw = [];
+      start = column;
+    } else value += char;
+  }
+  const table = { header: [...header], rows, render };
+  function render(next: readonly (CsvRow | CsvRowRecord)[] = table.rows): string {
+    const changed = table.header.length !== header.length;
+    // A later field can extend a short row across a duplicate column. Resolve the final width from right to left.
+    const positions = (keys: string[]) => new Map(keys.map((key, i) => [key, i]));
+    const source = positions(header);
+    const fields = (map: Map<string, number>) => [...map].sort((a, b) => b[1] - a[1]);
+    const comments = fields(source);
+    const targets = changed ? fields(positions(table.header)) : comments;
+    const lines = [changed ? renderHeader(table.header) + eol : text.slice(0, end < 0 ? text.length : end + 1)];
+    for (const row of next) {
+      if (!lines.at(-1)!.endsWith('\n')) lines.push(eol);
+      const before = layouts.get('rowKey' in row ? row.rowKey : row);
+      const fixed = row.isComment && before?.isComment;
+      const cells = before ? [...before.raw] : Array<string>(table.header.length).fill('');
+      // Existing duplicate columns expose the last value. Comments keep their physical columns as the header grows.
+      if (changed && before?.values.length && !fixed) {
+        const prior = [...cells];
+        cells.length = 0;
+        let old = 0;
+        for (const key of table.header) cells.push(key === header[old] ? (prior[old++] ?? '') : '');
+        for (let i = header.length; i < prior.length; i++) cells.push(prior[i]!);
+      }
+      const columns = fixed ? header : table.header;
+      for (const [key, last] of fixed ? comments : targets) {
+        const value = row.data[key];
+        if (value === undefined) continue;
+        const contents = cell(value);
+        const present = last < cells.length ? last : cells.length ? columns.lastIndexOf(key, cells.length - 1) : -1;
+        const i = present < 0 ? last : present;
+        const origin = changed && !fixed ? source.get(key) : i;
+        if (before && origin !== undefined && before.isComment === row.isComment && before.values[origin] === contents) continue;
+        cells[i] = renderCell(contents, i === 0, row.isComment);
+      }
+      lines.push(cells.join(',') + (before?.ending ?? eol));
+    }
+    return lines.join('');
+  }
+  return table;
+}
+
+function renderCell(value: string, first: boolean, comment: boolean) {
+  if (value.includes('\r')) throw Error('CSV 单元格无法保留回车字符');
+  const prefix = first && comment ? '#' : '';
+  const content = prefix ? value.replace(/^#/, '') : value;
+  const escaped = content.replaceAll('"', '""');
+  return (
+    prefix +
+    (!/^"+$/.test(content) && (/[",\n]/.test(content) || (first && !comment && content.startsWith('#'))) ? '"' + escaped + '"' : escaped)
+  );
+}
+
+export function createGameCsv(header: string[]) {
+  return readGameCsv(renderHeader(header) + '\n');
+}
+
+function renderHeader(header: string[]) {
+  return header.map((key) => '"' + key.replaceAll('"', '""') + '"').join(',');
 }

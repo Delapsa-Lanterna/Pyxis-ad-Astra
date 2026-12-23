@@ -1,9 +1,11 @@
 import type * as T from '@/shared/types';
 import type { WorkspaceProject, GameSource } from './project';
 import { coreRoot, gameImages, gameTablePaths } from './sample-data';
-import { renderGameCsv, readGameCsv } from './format';
+import { createGameCsv, readGameCsv } from './format';
+import { applyGameCsvPatches, gameCsvIndex, gameCsvRows, savedGameCsv } from './csv';
+import { isCsvBusinessRow } from '@/domain/csv-editor/csv-rule-context';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
-import { csvIdentityColumn } from '@/shared/lib/starsector';
+import { cell } from '@/shared/lib/starsector';
 import { CONFIG_FIELD_SOURCES, isConfigFieldSource, parseCsvFieldSource } from '@/domain/schema/schema-source-definitions';
 import { createShipSpec, createSystemSpec, createSkillSpec } from '@/domain/entity-write/spec-construction';
 import { createWeaponSpec } from '@/domain/entity-write/spec-construction';
@@ -198,7 +200,10 @@ export function gameCatalog(project: WorkspaceProject, kind: T.JointVariantCatal
         ? [...source.entities.values()]
             .filter((entity) => entity.kind === 'variant')
             .map((entity) => ({ id: entity.id, data: entity.data as T.RowData }))
-        : source.tables.get(kind)!.rows.map((row) => ({ id: String(row.data.id), data: row.data }));
+        : source.tables
+            .get(kind)!
+            .rows.filter((row) => isCsvBusinessRow(row, kind))
+            .map((row) => ({ id: String(row.data.id), data: row.data }));
     return rows
       .filter(({ id }) => {
         if (used.has(id)) return false;
@@ -321,7 +326,9 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
     if (request.entities.some((entity) => entity.kind === 'skill'))
       for (const source of sources) {
         const text = source.textFiles.get(source.manifest.modRoot + '/data/characters/skills/aptitude_data.csv');
-        if (text) for (const row of readGameCsv(text).rows) context.sources[`aptitudeEffect:${row.id}`] ??= [row.effect_skill_id!];
+        if (text)
+          for (const { data, isComment } of readGameCsv(text).rows)
+            if (!isComment && data.id) context.sources[`aptitudeEffect:${data.id}`] ??= [cell(data.effect_skill_id)];
       }
     for (const name of request.classes)
       context.classes[name] =
@@ -334,9 +341,16 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
     origin: source.manifest.modRoot === coreRoot ? ('core' as const) : source === project ? ('mod' as const) : ('reference' as const),
     reference: { sessionId: source.manifest.sessionId, modRoot: source.manifest.modRoot },
   }));
-  if (command === 'query_csv_table_index' || command === 'query_csv_table_rows') {
-    const input = payload as unknown as T.CsvTableIndexPayload & T.CsvTableRowsPayload;
-    const search = input.search?.trim().toLowerCase();
+  if (command === 'query_csv_table_rows') {
+    const input = payload as unknown as T.CsvTableRowsPayload;
+    return gameCsvRows(
+      project.tables.get(input.table)!.rows,
+      input,
+      project.version(project.manifest.modRoot + '/' + gameTablePaths[input.table]),
+    );
+  }
+  if (command === 'query_csv_table_index') {
+    const input = payload as unknown as T.CsvTableIndexPayload;
     const owner = input.source
       ? groups.find(
           (group) =>
@@ -346,39 +360,7 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
       : project;
     const table = owner.tables.get(input.table)!,
       path = owner.manifest.modRoot + '/' + gameTablePaths[input.table];
-    const rows =
-      command === 'query_csv_table_rows'
-        ? input.rowKeys.map((key) => table.rows.find((row) => row.rowKey === key)!)
-        : table.rows.filter(
-            (row) =>
-              !search ||
-              (input.searchField === 'id'
-                ? [row.data[csvIdentityColumn(input.table)]]
-                : input.searchField === 'id-name'
-                  ? [row.data[csvIdentityColumn(input.table)], row.data.name]
-                  : [row.data[input.searchField]]
-              ).some((value) =>
-                String(value ?? '')
-                  .toLowerCase()
-                  .includes(search),
-              ),
-          );
-    return {
-      table: input.table,
-      header: table.header,
-      totalRows: table.rows.length,
-      validationRows:
-        command === 'query_csv_table_index' && input.validationColumns.length
-          ? table.rows.map((row) => ({
-              rowKey: row.rowKey,
-              isComment: row.isComment,
-              data: Object.fromEntries(input.validationColumns.map((key) => [key, row.data[key] ?? ''])),
-            }))
-          : [],
-      rowKeys: rows.map((row) => row.rowKey),
-      rows: command === 'query_csv_table_rows' ? rows : rows.slice(0, input.initialCount),
-      baseVersions: [owner.version(path)],
-    };
+    return gameCsvIndex(table.rows, table.header, input, owner.version(path));
   }
   if (command === 'prepare_csv_associated_specs') {
     const table = payload.table as T.CsvTableKey;
@@ -457,13 +439,7 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
     const table = payload.table as T.CsvTableKey,
       path = project.manifest.modRoot + '/' + gameTablePaths[table];
     if (project.textFiles.has(path)) throw new Error('配置文件已存在');
-    project.textFiles.set(
-      path,
-      renderGameCsv(
-        getCsvColumnSchemas(table).map((column) => column.key),
-        [],
-      ),
-    );
+    project.textFiles.set(path, createGameCsv(getCsvColumnSchemas(table).map((column) => column.key)).render());
     return project.write(null, { kind: 'csv', table }, [path]);
   }
   if (command === 'save_csv_patch') {
@@ -476,7 +452,8 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
         const owner = project.sources().find((source) => source.manifest.modRoot === file.location.root)!;
         if ((owner.textFiles.get(file.location.path) ?? null) !== file.version.fingerprint) throw new Error('关联文件已变化，请重新保存');
       }
-    const descriptions = structuredClone(project.tables.get('descriptions')!);
+    const descriptionPath = project.manifest.modRoot + '/' + gameTablePaths.descriptions;
+    let descriptions: ReturnType<typeof readGameCsv> | undefined;
     let renamedDescription = false;
     for (const { change, resolution } of input.associatedSpecs)
       if (change.action === 'rename' && resolution?.mode === 'overwrite' && ['ships', 'weapons'].includes(input.table)) {
@@ -497,36 +474,37 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
             .sources()
             .find((owner) => owner.manifest.modRoot === coreRoot)
             ?.tables.get('descriptions')?.rows ?? [];
-        let row = descriptions.rows.find((row) => row.data.id === change.previousId && row.data.type === type);
+        descriptions ??= project.textFiles.has(descriptionPath)
+          ? readGameCsv(project.textFiles.get(descriptionPath)!)
+          : createGameCsv(getCsvColumnSchemas('descriptions').map((column) => column.key));
+        const matches = (row: T.CsvRow) => !row.isComment && row.data.id === change.previousId && row.data.type === type;
+        let row = descriptions.rows.find(matches);
         if (!row) {
-          const inherited = coreRows.find((row) => row.data.id === change.previousId && row.data.type === type);
+          const inherited = coreRows.find(matches);
           if (inherited) {
-            row = structuredClone(inherited);
+            row = { data: structuredClone(inherited.data), isComment: false };
             descriptions.rows.push(row);
           }
         }
         if (!row) continue;
-        if ([...descriptions.rows, ...coreRows].some((row) => row.data.id === change.create.id && row.data.type === type))
+        if ([...descriptions.rows, ...coreRows].some((row) => !row.isComment && row.data.id === change.create.id && row.data.type === type))
           throw new Error('描述 ID 已存在');
         row.data.id = change.create.id;
         renamedDescription = true;
       }
-    for (const patch of input.patches) {
-      const index = table.rows.findIndex((row) => row.rowKey === patch.rowKey);
-      if (patch.action === 'delete') table.rows.splice(index, 1);
-      else if (index >= 0) table.rows[index] = { rowKey: patch.rowKey, data: patch.row, isComment: patch.isComment };
-      else table.rows.splice(patch.insertAt ?? table.rows.length, 0, { rowKey: patch.rowKey, data: patch.row, isComment: patch.isComment });
-    }
-    const rows = input.rowOrder ? input.rowOrder.map((key) => table.rows.find((row) => row.rowKey === key)!) : table.rows;
-    const keyMap: T.CsvRowKeyMapping[] = [];
-    rows.forEach((row, rowIndex) => {
-      if (row.rowKey.startsWith(input.table + ':new:')) {
-        const previousKey = row.rowKey;
-        row.rowKey = project.nextCsvRowKey(input.table);
-        keyMap.push({ previousKey, nextKey: row.rowKey, rowIndex });
-      }
-    });
     const path = project.manifest.modRoot + '/' + gameTablePaths[input.table];
+    const { rows, keyMap, saved } = applyGameCsvPatches(table.rows, input, () => project.nextCsvRowKey(input.table));
+    const file = project.textFiles.has(path) ? readGameCsv(project.textFiles.get(path)!, table.rows) : createGameCsv(table.header);
+    const standard = getCsvColumnSchemas(input.table).map((column) => column.key);
+    for (const patch of input.patches)
+      for (const key of patch.columns) {
+        if (file.header.includes(key)) continue;
+        const position = standard.indexOf(key);
+        const next = position < 0 ? undefined : standard.slice(position + 1).find((column) => file.header.includes(column));
+        file.header.splice(next === undefined ? file.header.length : file.header.indexOf(next), 0, key);
+      }
+    const text = file.render(rows);
+    const descriptionText = renamedDescription ? descriptions!.render() : null;
     for (const { change, target, resolution } of input.associatedSpecs ?? []) {
       if (change.action === 'delete') project.textFiles.delete(target.write.path);
       if (change.action !== 'delete') {
@@ -553,37 +531,29 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
           project.textFiles.delete(plan.original.location.path);
       }
     }
-    project.textFiles.set(
-      path,
-      renderGameCsv(
-        table.header,
-        rows.map((row) => Object.fromEntries(Object.entries(row.data).map(([key, value]) => [key, String(value ?? '')]))),
-      ),
-    );
-    table.rows = rows;
-    if (renamedDescription)
-      project.textFiles.set(
-        project.manifest.modRoot + '/' + gameTablePaths.descriptions,
-        renderGameCsv(
-          descriptions.header,
-          descriptions.rows.map((row) => Object.fromEntries(Object.entries(row.data).map(([key, value]) => [key, String(value ?? '')]))),
+    project.textFiles.set(path, text);
+    if (descriptionText !== null) project.textFiles.set(descriptionPath, descriptionText);
+    const result = project.write<T.CsvTableRowsRead | null>(
+      null,
+      { kind: 'csv', table: input.table },
+      [
+        path,
+        ...(renamedDescription ? [descriptionPath] : []),
+        ...(input.associatedSpecs ?? []).flatMap(({ target, resolution }) =>
+          resolution
+            ? [
+                resolution.destination.location.path,
+                ...(resolution.original?.location.source === 'mod' ? [resolution.original.location.path] : []),
+              ]
+            : [target.write.path],
         ),
-      );
-    const result = project.write<T.CsvTableRowsRead | null>(null, { kind: 'csv', table: input.table }, [
-      path,
-      ...(input.associatedSpecs ?? []).flatMap(({ target, resolution }) =>
-        resolution
-          ? [
-              resolution.destination.location.path,
-              ...(resolution.original?.location.source === 'mod' ? [resolution.original.location.path] : []),
-            ]
-          : [target.write.path],
-      ),
-    ]);
+      ],
+      { submitted: rows },
+    );
     result.keyMap = keyMap;
     result.content = {
       target: { kind: 'csv', table: input.table },
-      value: { table: input.table, rows: structuredClone(project.tables.get(input.table)!.rows), baseVersions: result.baseVersions },
+      value: savedGameCsv(input, project.tables.get(input.table)!.rows, saved, project.version(path)),
     };
     return result;
   }
@@ -680,11 +650,11 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
   if (command === 'query_csv_row_resources') {
     const table = payload.table as T.CsvTableKey,
       field = iconFields[table];
+    const byKey = new Map(project.tables.get(table)!.rows.map((row) => [row.rowKey, row]));
+    for (const row of payload.drafts as T.CsvRowRecord[]) byKey.set(row.rowKey, row);
     return Object.fromEntries(
       (payload.rowKeys as string[]).map((key) => {
-        const row =
-          (payload.drafts as T.CsvRowRecord[]).find((row) => row.rowKey === key) ??
-          project.tables.get(table)!.rows.find((row) => row.rowKey === key)!;
+        const row = byKey.get(key)!;
         const id = String(row.data.id ?? '');
         const data = { ...row.data, [field!]: row.data[field!] || (table === 'hullmods' ? 'graphics/hullmods/generic_mod.png' : '') };
         const resource = project.resources(table as T.ResourceOwnerKind, id, data)[table === 'hullmods' ? 'icon' : field!];
@@ -694,7 +664,7 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
   }
   if (command === 'query_csv_row_preview') {
     const row = project.tables.get(payload.table as T.CsvTableKey)!.rows.find((row) => row.rowKey === payload.rowKey);
-    if (!row || row.isComment) return { resourceRef: null };
+    if (!row || !isCsvBusinessRow(row, payload.table as T.CsvTableKey)) return { resourceRef: null };
     const id = String(row.data.id);
     if (payload.table === 'wings') return { resourceRef: project.graph('wing', id).hull!.sprite };
     if (payload.table === 'simOpponents') return { resourceRef: project.graph('variant', String(row.data['variant id'])).hull!.sprite };
@@ -740,7 +710,7 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
         : parsed
           ? source.tables
               .get(parsed.table)!
-              .rows.filter(({ data }) => data[parsed.column] !== undefined && data[parsed.column] !== '')
+              .rows.filter(({ data, isComment }) => !isComment && data[parsed.column] !== undefined && data[parsed.column] !== '')
               .map(({ data }) => ({
                 value: String(data[parsed.column]),
                 label: String(
@@ -757,7 +727,7 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
         options: [...new Map(entries.filter(({ value }) => value !== 'music').map((entry) => [entry.value, entry])).values()].map(
           (entry) => {
             const table = parsed?.table,
-              row = table && source.tables.get(table)!.rows.find(({ data }) => data.id === entry.value);
+              row = table && source.tables.get(table)!.rows.find(({ data, isComment }) => !isComment && data.id === entry.value);
             const field = table && iconFields[table];
             let resource =
               row && field

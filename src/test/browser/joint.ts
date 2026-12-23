@@ -17,10 +17,9 @@ export function buildGameJoint(
   const sources = project.sources();
   const data = (key: string) => jointObject(records.get(key)!.value);
   function csv(table: T.CsvTableKey, id: string, type?: string) {
-    const source =
-      sources.find((source) => source.tables.get(table)!.rows.some((row) => row.data.id === id && (!type || row.data.type === type))) ??
-      project;
-    const row = source.tables.get(table)!.rows.find((row) => row.data.id === id && (!type || row.data.type === type));
+    const matches = (row: T.CsvRow) => !row.isComment && row.data.id === id && (!type || row.data.type === type);
+    const source = sources.find((source) => source.tables.get(table)!.rows.some(matches)) ?? project;
+    const row = source.tables.get(table)!.rows.find(matches);
     const path = source.manifest.modRoot + '/' + gameTablePaths[table];
     const key = table + ':' + id + ':' + (type ?? '');
     if (!records.has(key)) {

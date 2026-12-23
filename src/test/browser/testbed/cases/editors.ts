@@ -26,7 +26,7 @@ export function createEditorCase(element: HTMLElement, options: RunOptions) {
   for (const [index, file] of files.entries())
     project.textFiles.set(file.path, textSample(fileBytes, options.textShape ?? 'multiline', index));
   const original = project.textFiles.get(files.at(-1)!.path)!;
-  project.write(null, null, [], true);
+  project.write(null, null, [], { replay: true });
   const owner = { sessionId: project.manifest.sessionId, modRoot: root };
   let label = '',
     opened = 0,

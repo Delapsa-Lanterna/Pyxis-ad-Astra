@@ -166,6 +166,10 @@ describe('browser sample service', () => {
     expect(reopened.rowKeys).toEqual(['ships:row:4', 'ships:row:3', 'ships:row:0', 'ships:row:1']);
     expect(reopened.rows[0]).toMatchObject({ data: {}, isComment: true });
     expect(reopened.rows[3]!.data.name).toBe('Saved');
+    expect(saved.content).toEqual({
+      target: { kind: 'csv', table: 'ships' },
+      value: { table: 'ships', rows: [reopened.rows[0], reopened.rows[3]], baseVersions: reopened.baseVersions },
+    });
     expect(reopened.baseVersions).toEqual(saved.baseVersions);
   });
 
@@ -227,7 +231,45 @@ describe('browser sample service', () => {
     expect(model.rows[1]!.data.id).toBe('ship_1');
     const result = model.saveCsv(payload);
     expect(result.sessionUpdates[0]?.content.manifest).toEqual(model.manifest);
+    expect(result.content!.value.rows).toEqual([model.rows[1]]);
+    expect(model.rows[1]!.data).toMatchObject({ id: 'saved', name: 'Sample ship 1', mass: '100' });
     expect(model.saveCount).toBe(1);
+  });
+
+  it('applies insert positions and rejects stale row keys or invalid order before committing', async () => {
+    const model = createBrowserModel('csv', 3);
+    installBrowserModel(model);
+    const input: CsvSave = {
+      sessionId: model.sessionId,
+      modRoot: sampleRoot,
+      table: 'ships',
+      associatedSpecs: [],
+      baseVersions: [],
+      rowOrder: null,
+      patches: [],
+    };
+    const original = structuredClone(model.rows);
+    const drop = { action: 'delete' as const, rowKey: 'ships:row:2', row: {}, columns: [], isComment: false, commentChanged: false };
+    const add = {
+      action: 'upsert' as const,
+      rowKey: 'ships:new:1',
+      row: { id: 'third' },
+      columns: ['id'],
+      insertAt: 1,
+      isComment: false,
+      commentChanged: true,
+    };
+    expect(() => model.saveCsv({ ...input, patches: [drop, { ...drop, rowKey: 'ships:row:7' }] })).toThrow('删除的 CSV 行已经变化');
+    expect(() => model.saveCsv({ ...input, patches: [{ ...add, rowKey: 'ships:row:7' }] })).toThrow('新增的 CSV 行标识无效');
+    expect(() => model.saveCsv({ ...input, patches: [{ ...add, insertAt: 4 }] })).toThrow('CSV 插入位置超出当前表格');
+    for (const rowOrder of [['ships:row:1'], ['ships:row:0', 'ships:row:0', 'ships:row:1'], ['ships:row:0', 'ships:row:1', 'ships:row:8']])
+      expect(() => model.saveCsv({ ...input, rowOrder })).toThrow('CSV 行序与当前保存的记录不一致');
+    expect(model.rows).toEqual(original);
+    expect(model.saveCount).toBe(0);
+    const saved = model.saveCsv({ ...input, patches: [drop, add, { ...add, rowKey: 'ships:new:2', insertAt: null }] });
+    expect(saved.keyMap.map((entry) => entry.rowIndex)).toEqual([1, 3]);
+    expect(model.rows.map((row) => row.rowKey)).toEqual(['ships:row:0', 'ships:row:3', 'ships:row:1', 'ships:row:4']);
+    await expect(invoke('query_csv_table_rows', { payload: { table: 'ships', rowKeys: ['ships:row:2'] } })).rejects.toThrow('CSV 行已变化');
   });
 
   it('replaces a sample module while accepting drafts belonging to the previous module', () => {

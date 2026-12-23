@@ -6,8 +6,6 @@ import type {
   SaveJointEditPayload,
   CsvSave,
   AppSettings,
-  CsvTableIndex,
-  CsvTableRowsRead,
   CsvTableIndexPayload,
   CsvTableRowsPayload,
   CsvValidationRequest,
@@ -23,7 +21,7 @@ import type {
   WriteResult,
   SourceRefresh,
 } from '@/shared/types';
-import { csvIdentityColumn } from '@/shared/lib/starsector';
+import { gameCsvIndex, gameCsvRows } from '../csv';
 import { createSettingsFixture } from '../../fixtures/settings';
 import { jsonFileFixture } from '../../fixtures/json-file';
 import { projectJsonValue } from '@/domain/json-document';
@@ -184,44 +182,13 @@ export async function dispatch(command: string, args: Record<string, unknown>, m
         classes: Object.fromEntries(request.classes.map((name) => [name, true])),
       };
     }
-    case 'query_csv_table_index': {
-      model.readRows();
-      const payload = args.payload as CsvTableIndexPayload;
-      const search = payload.search?.trim().toLowerCase() ?? '';
-      const id = csvIdentityColumn(payload.table);
-      const keys = payload.searchField === 'id-name' ? [id, 'name'] : [payload.searchField === 'id' ? id : payload.searchField];
-      const rows = model.rows.filter((row) =>
-        keys.some((key) =>
-          String(row.data[key] ?? '')
-            .toLowerCase()
-            .includes(search),
-        ),
-      );
-      return {
-        table: payload.table,
-        header: model.header,
-        totalRows: model.rows.length,
-        rowKeys: rows.map((r) => r.rowKey),
-        rows: rows.slice(0, payload.initialCount),
-        validationRows: payload.validationColumns.length
-          ? model.rows.map((row) => ({
-              rowKey: row.rowKey,
-              isComment: row.isComment,
-              data: Object.fromEntries(payload.validationColumns.map((key) => [key, row.data[key] ?? ''])),
-            }))
-          : [],
-        baseVersions: [{ path: model.manifest.tableSummaries.ships.path, fingerprint: String(model.saveCount) }],
-      } satisfies CsvTableIndex;
-    }
+    case 'query_csv_table_index':
     case 'query_csv_table_rows': {
       model.readRows();
-      const payload = args.payload as CsvTableRowsPayload;
-      const byKey = new Map(model.rows.map((row) => [row.rowKey, row]));
-      return {
-        table: payload.table,
-        rows: payload.rowKeys.map((key) => byKey.get(key)!),
-        baseVersions: [{ path: model.manifest.tableSummaries.ships.path, fingerprint: String(model.saveCount) }],
-      } satisfies CsvTableRowsRead;
+      const version = { path: model.manifest.tableSummaries.ships.path, fingerprint: String(model.saveCount) };
+      return command === 'query_csv_table_index'
+        ? gameCsvIndex(model.rows, model.header, args.payload as CsvTableIndexPayload, version)
+        : gameCsvRows(model.rows, args.payload as CsvTableRowsPayload, version);
     }
     case 'save_csv_patch':
       return model.saveCsv(args.payload as CsvSave);

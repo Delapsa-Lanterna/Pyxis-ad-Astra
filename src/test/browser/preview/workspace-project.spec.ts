@@ -7,7 +7,7 @@ import { JOINT_EDIT_KINDS } from '@/shared/types';
 import { SPEC_EDITOR_KINDS } from '@/shared/types';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type * as T from '@/shared/types';
-import { gameImages } from './game-files';
+import { gameImages, readGameCsv } from './game-files';
 import { formatModVersion } from '@/shared/lib/starsector';
 import { buildModNavigationSections } from '@/domain/workspace/mod-navigation';
 import { createBrowserWorkspace } from '../workspace-runtime';
@@ -435,7 +435,16 @@ describe('complete browser workspace fixtures', () => {
       const input = {
         sessionId: project.manifest.sessionId,
         table: 'ships',
-        patches: [{ rowKey: 'ships:new:0', action: 'upsert', row: { id: 'next', name: 'CSV name' }, isComment: false }],
+        patches: [
+          {
+            rowKey: 'ships:new:0',
+            action: 'upsert',
+            row: { id: 'next', name: 'CSV name' },
+            isComment: false,
+            columns: ['id', 'name'],
+            commentChanged: true,
+          },
+        ],
         associatedSpecs: mode === 'csv' ? [] : [{ change, target: plan.target, resolution }],
       };
       const before = project.history.undoStack.length;
@@ -489,14 +498,23 @@ describe('complete browser workspace fixtures', () => {
       payload: {
         sessionId: project.manifest.sessionId,
         table,
-        patches: [{ rowKey: table + ':new:0', action: 'upsert', row: { id: 'prepared', name: 'CSV name' }, isComment: false }],
+        patches: [
+          {
+            rowKey: table + ':new:0',
+            action: 'upsert',
+            row: { id: 'prepared', name: 'CSV name' },
+            isComment: false,
+            columns: ['id', 'name'],
+            commentChanged: true,
+          },
+        ],
         associatedSpecs: [{ change, target: plan.target, resolution: { mode, original: plan.original, destination: plan.destination } }],
       },
     })) as T.WriteResult;
     expect(saved.history.undoStack).toHaveLength(beforeHistory + 1);
     expect(saved.content).toMatchObject({
       target: { kind: 'csv', table },
-      value: { table, baseVersions: saved.baseVersions, rows: project.tables.get(table)!.rows },
+      value: { table, baseVersions: [saved.baseVersions[0]], rows: [project.tables.get(table)!.rows.at(-1)] },
     });
     if (mode === 'read') expect(project.textFiles.get(destination)).toBe(targetText);
     else expect(JSON.parse(project.textFiles.get(destination)!)[field]).toBe('prepared');
@@ -507,6 +525,237 @@ describe('complete browser workspace fixtures', () => {
     if (rename) expect(project.textFiles.has(old)).toBe(true);
     project.undo('redo');
     if (rename) expect(project.textFiles.has(old)).toBe(false);
+  });
+  it('round trips the physical CSV records and returns only submitted rows in saved order', async () => {
+    const { workspace, project } = await createSessionRequest(workspaceRoots[0]!, 'main');
+    const { sessionId, modRoot } = project.manifest;
+    const path = modRoot + '/data/weapons/weapon_data.csv';
+    const id = String(project.tables.get('weapons')!.rows[0]!.data.id);
+    const original =
+      'name,id,notes\r\n#"disabled, name",' +
+      id +
+      ',hold\r\n\r\n,,\r\n"#literal",literal,"with\r\n\r\nlines"\r\nActive,' +
+      id +
+      ',before\r\n';
+    project.textFiles.set(path, original);
+    project.write(null, { kind: 'csv', table: 'weapons' }, [path]);
+    const read = async () =>
+      workspace.invoke('main', 'query_csv_table_index', {
+        payload: { sessionId, table: 'weapons', validationColumns: ['name', 'id'], initialCount: 15, search: null, searchField: 'id-name' },
+      }) as Promise<T.CsvTableIndex>;
+    const before = await read();
+    expect(before.totalRows).toBe(5);
+    expect(before.rows.map(({ data, isComment }) => [data, isComment])).toEqual([
+      [{ name: '#disabled, name', id, notes: 'hold' }, true],
+      [{}, false],
+      [{ name: '', id: '', notes: '' }, false],
+      [{ name: '#literal', id: 'literal', notes: 'with\n\nlines' }, false],
+      [{ name: 'Active', id, notes: 'before' }, false],
+    ]);
+    expect(before.validationRows[1]!.data).toEqual({});
+    expect(project.manifest.tableEntitySummaries.weapons).toBe(project.manifest.entitySummaries.weapons);
+    const active = before.rows[4]!;
+    const input: T.CsvSave = {
+      sessionId,
+      modRoot,
+      table: 'weapons',
+      baseVersions: before.baseVersions,
+      associatedSpecs: [],
+      patches: [
+        {
+          action: 'upsert',
+          rowKey: active.rowKey,
+          columns: ['notes'],
+          row: { name: 'stale', notes: 'after' },
+          commentChanged: false,
+          isComment: false,
+        },
+        {
+          action: 'upsert',
+          rowKey: 'weapons:new:0',
+          columns: ['name', 'id', 'notes'],
+          row: { name: '#disabled', id: 'off', notes: 'side' },
+          commentChanged: true,
+          isComment: true,
+        },
+        { action: 'upsert', rowKey: 'weapons:new:1', columns: [], row: {}, commentChanged: true, isComment: false },
+      ],
+      rowOrder: ['weapons:new:0', ...before.rowKeys, 'weapons:new:1'],
+    };
+    const saved = (await workspace.invoke('main', 'save_project', {
+      request: { id: 'physical-rows', edits: [], action: { kind: 'save_csv_patch', input } },
+    })) as T.WriteResult<T.CsvTableRowsRead>;
+    const expected = original.replace('\r\n', '\r\n#disabled,off,side\r\n').replace('before\r\n', 'after\r\n,,\r\n');
+    expect(project.textFiles.get(path)).toBe(expected);
+    const current = await read();
+    expect(current.totalRows).toBe(7);
+    expect(current.rowKeys.slice(1, -1)).toEqual(before.rowKeys);
+    expect(saved.keyMap).toEqual([
+      { previousKey: 'weapons:new:0', nextKey: current.rowKeys[0], rowIndex: 0 },
+      { previousKey: 'weapons:new:1', nextKey: current.rowKeys[6], rowIndex: 6 },
+    ]);
+    expect(saved.content!.value).toEqual({
+      table: 'weapons',
+      rows: [current.rows[0], current.rows[5], current.rows[6]],
+      baseVersions: [project.version(path)],
+    });
+    expect(current.rows[0]!.isComment).toBe(true);
+    expect(current.rows[5]!.data).toEqual({ name: 'Active', id, notes: 'after' });
+    expect(current.rows[6]!.data).toEqual({ name: '', id: '', notes: '' });
+    const catalog = project.model.catalog('weapons').filter((entry) => entry.source.root === modRoot);
+    expect(catalog.map((item) => item.id)).toEqual(['literal', id]);
+    const options = (await workspace.invoke('main', 'query_csv_source_options', {
+      payload: { sessionId, source: 'csv:weapons.id' },
+    })) as T.SourceOptionGroup[];
+    expect(options.find((group) => group.origin === 'mod')!.options.map((option) => option.value)).toEqual(['literal', id]);
+    const snapshot = project.graph('weapon', id);
+    const key = snapshot.bindings.csv!;
+    const record = snapshot.records.find((row) => row.key === key)!;
+    expect(jointObject(record.value)).toEqual(current.rows[5]!.data);
+    expect(record.target).toMatchObject({ rowKey: active.rowKey });
+    expect(project.entities.get(project.entityKey('weapon', id))!.target.linkedRecord).toMatchObject({ rowKey: active.rowKey });
+    project.saveJoint({
+      snapshot,
+      values: { [key]: { state: 'present', value: { id, notes: 'joint' } } },
+      documents: {},
+      csvColumns: { [key]: ['notes'] },
+      baseVersions: snapshot.baseVersions,
+      jsonWrite: {},
+      createOverrides: [],
+    });
+    expect(project.textFiles.get(path)).toBe(expected.replace('after', 'joint'));
+    project.undo();
+    expect(project.textFiles.get(path)).toBe(expected);
+    project.undo();
+    expect(project.textFiles.get(path)).toBe(original);
+    project.undo('redo');
+    expect(project.textFiles.get(path)).toBe(expected);
+    expect((await read()).rows.map(({ data, isComment }) => [data, isComment])).toEqual(
+      current.rows.map(({ data, isComment }) => [data, isComment]),
+    );
+  });
+  it('keeps duplicate headers, short records and extra cells while changing comment state', async () => {
+    const { workspace, project } = await createSessionRequest(workspaceRoots[0]!, 'main');
+    const { sessionId, modRoot } = project.manifest;
+    const path = modRoot + '/data/hulls/wing_data.csv';
+    const original = 'name,"id",value,value,,\n"#entry",first,001,2.0,extra\n#short\n #spaced,second,""\nplain,third,3.0,4.0';
+    project.textFiles.set(path, original);
+    project.write(null, { kind: 'csv', table: 'wings' }, [path]);
+    const { header, rows } = project.tables.get('wings')!;
+    expect(header).toEqual(['name', 'id', 'value', 'value']);
+    expect(rows.map(({ data, isComment }) => [data, isComment])).toEqual([
+      [{ name: '#entry', id: 'first', value: '2.0' }, false],
+      [{ name: '#short' }, true],
+      [{ name: ' #spaced', id: 'second', value: '"' }, false],
+      [{ name: 'plain', id: 'third', value: '4.0' }, false],
+    ]);
+    expect(project.manifest.tableEntitySummaries.wings).toBe(3);
+    const input: T.CsvSave = {
+      sessionId,
+      modRoot,
+      table: 'wings',
+      baseVersions: [project.version(path)],
+      rowOrder: null,
+      associatedSpecs: [],
+      patches: [
+        { action: 'upsert', rowKey: rows[0]!.rowKey, columns: ['value'], row: { value: '7.0' }, commentChanged: false, isComment: false },
+        {
+          action: 'upsert',
+          rowKey: rows[3]!.rowKey,
+          columns: ['name'],
+          row: { name: '#disabled, third' },
+          commentChanged: true,
+          isComment: true,
+        },
+      ],
+    };
+    await workspace.invoke('main', 'save_csv_patch', { payload: input });
+    expect(project.textFiles.get(path)).toBe(original.replace('2.0', '7.0').replace('plain', '#"disabled, third"'));
+    expect(project.manifest.tableEntitySummaries.wings).toBe(2);
+    const next = project.tables.get('wings')!.rows;
+    expect(next[3]).toMatchObject({ rowKey: rows[3]!.rowKey, isComment: true, data: { name: '#disabled, third' } });
+    await workspace.invoke('main', 'save_csv_patch', {
+      payload: {
+        ...input,
+        patches: [
+          {
+            action: 'upsert',
+            rowKey: next[3]!.rowKey,
+            columns: ['name'],
+            row: { name: '#literal' },
+            commentChanged: true,
+            isComment: false,
+          },
+        ],
+      },
+    });
+    expect(project.textFiles.get(path)).toBe(original.replace('2.0', '7.0').replace('plain', '"#literal"'));
+    expect(project.manifest.tableEntitySummaries.wings).toBe(3);
+  });
+  it('edits the last present duplicate and retains its value when a later column extends the row', () => {
+    const text =
+      'id,field,field,notes\r\none,first\r\ntwo,first,second\r\nthree,first,,end\r\nfour,first,""\r\n#off,original\r\n\r\n,,,\r\n';
+    const file = readGameCsv(text);
+    expect(file.render()).toBe(text);
+    expect(file.rows.map((row) => row.data.field)).toEqual(['first', 'second', '', '"', 'original', undefined, '']);
+    file.rows[0]!.data.field = 'edited';
+    file.rows[4]!.data.field = 'comment';
+    const changed = text.replace('#off,original', '#off,comment');
+    expect(file.render()).toBe(changed.replace('one,first', 'one,edited'));
+    file.rows[0]!.data.notes = 'end';
+    expect(file.render()).toBe(changed.replace('one,first', 'one,first,edited,end'));
+    expect(readGameCsv(file.render()).rows).toEqual(file.rows);
+    file.rows[0]!.data.notes = 'with\rcarriage';
+    expect(() => file.render()).toThrow('CSV 单元格无法保留回车字符');
+  });
+  it('restores the missing table header and keeps source keys separate from local rows', async () => {
+    const { workspace, project } = await createSessionRequest(workspaceRoots[0]!, 'main');
+    const table = 'weapons';
+    const { sessionId, modRoot } = project.manifest;
+    const core = workspace.projects[0]!;
+    const relative = core.manifest.tableSummaries.weapons.path;
+    const path = modRoot + '/' + relative;
+    project.textFiles.delete(path);
+    project.write(null, { kind: 'csv', table }, [path]);
+    expect(project.manifest.associatedSpecTables).toContain(table);
+    const options = { sessionId, table, initialCount: 1, validationColumns: ['id'], search: null, searchField: 'id' };
+    const local = (await workspace.invoke('main', 'query_csv_table_index', { payload: options })) as T.CsvTableIndex;
+    expect(local.rows).toEqual([]);
+    expect(local.header).toEqual(core.tables.get(table)!.header);
+    const source = (await workspace.invoke('main', 'query_csv_table_index', {
+      payload: { ...options, source: { source: 'core', root: coreRoot, path: coreRoot + '/' + relative, relPath: relative } },
+    })) as T.CsvTableIndex;
+    expect(source.rows).toEqual([]);
+    expect(source.rowKeys[0]).toBe('weapons:source:0');
+    expect(source.validationRows[0]).toEqual({
+      rowKey: 'weapons:source:0',
+      isComment: false,
+      data: { id: core.tables.get(table)!.rows[0]!.data.id },
+    });
+    const payload: T.CsvSave = {
+      sessionId,
+      modRoot,
+      table,
+      baseVersions: local.baseVersions,
+      associatedSpecs: [],
+      rowOrder: null,
+      patches: [
+        {
+          action: 'upsert',
+          rowKey: 'weapons:new:0',
+          columns: ['name', 'id'],
+          row: { name: 'First', id: 'first' },
+          isComment: false,
+          commentChanged: true,
+        },
+      ],
+    };
+    const result = (await workspace.invoke('main', 'save_csv_patch', { payload })) as T.WriteResult<T.CsvTableRowsRead>;
+    const created = (await workspace.invoke('main', 'query_csv_table_index', { payload: options })) as T.CsvTableIndex;
+    expect(created.rows[0]).toMatchObject({ data: { id: 'first', name: 'First' }, rowKey: result.keyMap[0]!.nextKey });
+    expect(created.rows).toEqual(result.content!.value.rows);
+    project.undo();
+    expect(project.textFiles.has(path)).toBe(false);
   });
   it('returns an empty preview for draft and comment rows', async () => {
     const workspace = createBrowserWorkspace(),
@@ -530,7 +779,7 @@ describe('complete browser workspace fixtures', () => {
         payload: {
           sessionId: project.manifest.sessionId,
           table: 'ships',
-          patches: [{ rowKey, action: 'upsert', row: data, isComment: false }],
+          patches: [{ rowKey, action: 'upsert', row: data, isComment: false, columns: Object.keys(data), commentChanged: true }],
           rowOrder: order,
           associatedSpecs: [],
         },
@@ -555,6 +804,17 @@ describe('complete browser workspace fixtures', () => {
     expect(reloaded.map((row) => row.rowKey)).toEqual(saved.map((row) => row.rowKey));
     expect(reloaded[0]!.data).toEqual(original[0]!.data);
     expect(reloaded[1]!.data.name).toBe('Independent copy');
+  });
+  it('preserves the exact source of every unedited sample CSV', () => {
+    const workspace = createBrowserWorkspace();
+    const paths: string[] = [];
+    for (const project of workspace.projects)
+      for (const [path, text] of project.textFiles)
+        if (path.endsWith('.csv')) {
+          expect(readGameCsv(text).render(), path).toBe(text);
+          paths.push(path);
+        }
+    expect(paths).toHaveLength(56);
   });
   it('registers every image in the sample directories', () => {
     const paths = Object.keys(import.meta.glob('../game/**/*.{png,jpg,jpeg}'));

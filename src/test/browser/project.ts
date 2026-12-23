@@ -7,8 +7,9 @@ import { entityTargetFixture } from '../fixtures/entity-target';
 import { MISC_CONFIG_DEFINITIONS } from '@/domain/misc-config';
 import { entityContentId, entityContentIdField } from '@/domain/project/entity-definitions';
 import { gameFiles, gameImages, gameRoot, coreRoot, gameTablePaths } from './sample-data';
-import { readGameCsv } from './format';
-import { renderGameCsv } from './format';
+import { createGameCsv, readGameCsv } from './format';
+import { isCsvBusinessRow } from '@/domain/csv-editor/csv-rule-context';
+import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { buildGameJoint } from './joint';
 import { gameQuery, gameCatalog, gameCatalogSources, catalogResult, gameCommands } from './queries';
 import { installModelQueries } from './runtime/commands';
@@ -16,7 +17,7 @@ import { jsonFileFixture } from '../fixtures/json-file';
 import { projectJsonValue } from '@/domain/json-document';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import { jointObject } from '@/domain/joint-edit';
-import { cell } from '@/shared/lib/starsector';
+import { cell, csvIdentityColumn } from '@/shared/lib/starsector';
 
 const beamTextures: Record<string, [string, string]> = {
   SMOOTH: ['beamfringeb', 'beamcoreb'],
@@ -91,7 +92,8 @@ export function createWorkspaceProject(root: string, index: number, files = game
     }
     return result;
   }
-  function reindex() {
+  function reindex(submitted?: { table: T.CsvTableKey; rows: T.CsvRowRecord[] }) {
+    const linked = new Map<T.CsvTableKey, Map<string, T.CsvRowRecord>>();
     manifest.modRoot = root;
     manifest.starsectorRoot = gameRoot;
     manifest.coreAvailable = true;
@@ -103,14 +105,29 @@ export function createWorkspaceProject(root: string, index: number, files = game
     for (const table of TABLE_KEYS) {
       const path = root + '/' + gameTablePaths[table],
         text = textFiles.get(path);
-      const parsed = text === undefined ? { header: [], rows: [] } : readGameCsv(text);
-      const old = [...(tables.get(table)?.rows ?? [])];
-      const rows = parsed.rows.map((data) => {
-        const index = old.findIndex(
-          (row) => row.data.id === data.id && row.data['variant id'] === data['variant id'] && row.data.type === data.type,
-        );
-        return { rowKey: index >= 0 ? old.splice(index, 1)[0]!.rowKey : nextCsvRowKey(table), data, isComment: false };
-      });
+      const previous = tables.get(table);
+      const accepted = submitted?.table === table ? submitted.rows : null;
+      const core = text === undefined ? files.get(coreRoot + '/' + gameTablePaths[table]) : undefined;
+      const parsed =
+        text !== undefined
+          ? readGameCsv(text)
+          : { header: core ? readGameCsv(core).header : getCsvColumnSchemas(table).map((column) => column.key), rows: [] };
+      const identity = csvIdentityColumn(table);
+      const signature = (row: T.CsvRow) => JSON.stringify([row.isComment, row.data[identity], row.data.type]);
+      // Refreshes consume duplicate identities in source order. A table save has already arranged the submitted keys.
+      const known = new Map<string, string[]>();
+      if (!accepted && previous)
+        for (let i = previous.rows.length - 1; i >= 0; i--) {
+          const row = previous.rows[i]!,
+            key = signature(row);
+          const keys = known.get(key);
+          if (keys) keys.push(row.rowKey);
+          else known.set(key, [row.rowKey]);
+        }
+      const rows = parsed.rows.map((row, i) => ({
+        ...row,
+        rowKey: accepted ? accepted[i]!.rowKey : (known.get(signature(row))?.pop() ?? nextCsvRowKey(table)),
+      }));
       tables.set(table, { header: parsed.header, rows });
       manifest.tableSummaries[table] = {
         path: gameTablePaths[table],
@@ -118,7 +135,14 @@ export function createWorkspaceProject(root: string, index: number, files = game
         totalRows: rows.length,
         available: text !== undefined,
       };
-      manifest.tableEntitySummaries[table] = rows.length;
+      if (associatedSpecKind(table)) {
+        const byId = new Map<string, T.CsvRowRecord>();
+        for (const row of rows) {
+          const id = cell(row.data.id);
+          if (isCsvBusinessRow(row, table) && !byId.has(id)) byId.set(id, row);
+        }
+        linked.set(table, byId);
+      } else manifest.tableEntitySummaries[table] = rows.filter((row) => !row.isComment && cell(row.data[identity]).trim()).length;
     }
     entities.clear();
     const kinds: Record<string, T.EntityKind> = {
@@ -154,7 +178,7 @@ export function createWorkspaceProject(root: string, index: number, files = game
       target.source = { ...target.write, source: root === coreRoot ? 'core' : 'mod' };
       const table =
         kind === 'ship' ? 'ships' : kind === 'weapon' ? 'weapons' : kind === 'system' ? 'shipSystems' : kind === 'skill' ? 'skills' : null;
-      const row = table ? tables.get(table)!.rows.find((row) => row.data.id === id) : undefined;
+      const row = table ? linked.get(table)!.get(id) : undefined;
       if (row) target.linkedRecord = { kind: 'csv', table: table!, rowKey: row.rowKey };
       const data = kind === 'weapon' || kind === 'skill' ? { spec, csvRow: row?.data ?? {} } : spec;
       entities.set(entityKey(kind, id), {
@@ -174,7 +198,10 @@ export function createWorkspaceProject(root: string, index: number, files = game
           directory = path.slice(0, -'descriptor.json'.length);
         const target = entityTargetFixture('mission', id, 'existing', root);
         const descriptor = JSON.parse(text) as T.RowData;
-        const list = readGameCsv(textFiles.get(root + '/data/missions/mission_list.csv')!).rows.find((row) => row.mission === id)!;
+        const list = readGameCsv(textFiles.get(root + '/data/missions/mission_list.csv') ?? 'mission\n').rows.find(
+          (row) => !row.isComment && row.data.mission === id,
+        )?.data;
+        if (!list || id.startsWith('#')) continue;
         entities.set(entityKey('mission', id), {
           kind: 'mission',
           id,
@@ -199,9 +226,9 @@ export function createWorkspaceProject(root: string, index: number, files = game
     };
     for (const key of Object.values(names)) manifest.entitySummaries[key] = 0;
     for (const entity of entities.values()) manifest.entitySummaries[names[entity.kind]]++;
-    manifest.associatedSpecTables = TABLE_KEYS.filter((table) => associatedSpecKind(table)).filter(
-      (key) => tables.get(key)!.rows.length > 0,
-    );
+    manifest.associatedSpecTables = [...linked.keys()];
+    for (const table of manifest.associatedSpecTables)
+      manifest.tableEntitySummaries[table] = manifest.entitySummaries[names[associatedSpecKind(table)!]];
     model.miscFiles.splice(
       0,
       model.miscFiles.length,
@@ -237,7 +264,12 @@ export function createWorkspaceProject(root: string, index: number, files = game
       };
     }
   }
-  function write<V>(value: V, target: T.WriteContentTarget | null, paths: string[], replay = false) {
+  function write<V>(
+    value: V,
+    target: T.WriteContentTarget | null,
+    paths: string[],
+    { replay, submitted }: { replay?: boolean; submitted?: T.CsvRowRecord[] } = {},
+  ) {
     const changed = [...new Set([...committed.keys(), ...textFiles.keys()])].filter((path) => committed.get(path) !== textFiles.get(path));
     if (changed.length && !replay) {
       snapshots.push(committed);
@@ -252,7 +284,7 @@ export function createWorkspaceProject(root: string, index: number, files = game
     }
     revision++;
     paths.forEach((path) => versions.set(path, String(revision)));
-    reindex();
+    reindex(target?.kind === 'csv' && submitted ? { table: target.table, rows: submitted } : undefined);
     linkVariantSprites();
     const result = model.receipt(value, target ?? undefined);
     result.baseVersions = paths.map(version);
@@ -292,13 +324,13 @@ export function createWorkspaceProject(root: string, index: number, files = game
     (direction === 'undo' ? history.redoStack : history.undoStack).push(stack.pop()!);
     textFiles.clear();
     previous.forEach((text, path) => textFiles.set(path, text));
-    return write(null, { kind: 'json', origin: { kind: 'modInfo' } }, [...previous.keys()], true);
+    return write(null, { kind: 'json', origin: { kind: 'modInfo' } }, [...previous.keys()], { replay: true });
   }
   const graph = (kind: T.JointEditKind, id?: string, values: Record<string, T.JointValue> | null = null): T.JointEditSnapshot => {
     const targetId =
       id ??
       (kind === 'wing'
-        ? tables.get('wings')!.rows[0]!.data.id!
+        ? tables.get('wings')!.rows.find((row) => isCsvBusinessRow(row, 'wings'))!.data.id!
         : sources()
             .flatMap((source) => [...source.entities.values()])
             .find((entity) => entity.kind === kind)!.id);
@@ -307,7 +339,8 @@ export function createWorkspaceProject(root: string, index: number, files = game
   function queryJoint(input: T.JointEditQuery) {
     const { kind, id } = input.root;
     const table = kind === 'ship' ? 'ships' : kind === 'weapon' ? 'weapons' : kind === 'wing' ? 'wings' : null;
-    const rowId = !id && input.rowKey && table ? tables.get(table)!.rows.find((row) => row.rowKey === input.rowKey)?.data.id : null;
+    const rowId =
+      !id && input.rowKey && table ? tables.get(table)!.rows.find((row) => !row.isComment && row.rowKey === input.rowKey)?.data.id : null;
     return graph(kind, id || String(rowId ?? ''), input.values);
   }
   function saveJoint(payload: T.SaveJointEditPayload) {
@@ -334,25 +367,23 @@ export function createWorkspaceProject(root: string, index: number, files = game
           target = record.target;
         const parsed = textFiles.has(path)
           ? readGameCsv(textFiles.get(path)!)
-          : {
-              header: [
-                ...sources()
-                  .find((source) => source.tables.get(table)!.header.length)!
-                  .tables.get(table)!.header,
-              ],
-              rows: [] as Record<string, string>[],
-            };
-        const index = parsed.rows.findIndex((row) => Object.entries(target.identity).every(([key, value]) => row[key] === value));
-        const source =
-          index < 0 ? Object.fromEntries(Object.entries(jointObject(record.value)).map(([key, v]) => [key, cell(v)])) : parsed.rows[index]!;
+          : createGameCsv(
+              sources()
+                .find((source) => source.tables.get(table)!.header.length)!
+                .tables.get(table)!.header,
+            );
+        const current = parsed.rows.find(
+          (row) => !row.isComment && Object.entries(target.identity).every(([key, value]) => row.data[key] === value),
+        );
+        const source = current?.data ?? Object.fromEntries(Object.entries(jointObject(record.value)).map(([key, v]) => [key, cell(v)]));
         const data = jointObject(value);
         for (const column of columns) source[column] = cell(data[column]);
         for (const column of Object.keys(source)) if (!parsed.header.includes(column)) parsed.header.push(column);
-        if (index < 0) {
-          parsed.rows.push(source);
+        if (!current) {
+          parsed.rows.push({ data: source, isComment: false });
           created.set(record.key, target.rowKey);
         }
-        textFiles.set(path, renderGameCsv(parsed.header, parsed.rows));
+        textFiles.set(path, parsed.render());
         changed.add(path);
       }
     }
@@ -431,7 +462,7 @@ export function createWorkspaceProject(root: string, index: number, files = game
       if (edit || (prior !== undefined && (previous !== id || remove))) {
         const index = root + '/data/config/exerelinFactionConfig/mod_factions.csv';
         const csv = readGameCsv(textFiles.get(index) ?? 'faction\n');
-        const row = csv.rows.find((row) => row.faction === previous);
+        const row = csv.rows.find((row) => !row.isComment && row.data.faction === previous);
         if (remove || previous !== id) {
           textFiles.delete(source);
           touched.push(source);
@@ -442,10 +473,10 @@ export function createWorkspaceProject(root: string, index: number, files = game
           nexerelin = jsonFileFixture(value);
           textFiles.set(destination, nexerelin.source);
           touched.push(destination);
-          if (row) row.faction = id;
-          else csv.rows.push({ faction: id });
+          if (row) row.data.faction = id;
+          else csv.rows.push({ data: { faction: id }, isComment: false });
         }
-        const text = renderGameCsv(csv.header, csv.rows);
+        const text = csv.render();
         if (text !== textFiles.get(index)) {
           textFiles.set(index, text);
           touched.push(index);
@@ -455,16 +486,22 @@ export function createWorkspaceProject(root: string, index: number, files = game
     const indexPath = root + (kind === 'faction' ? '/data/world/factions/factions.csv' : '/data/missions/mission_list.csv');
     const index = indexed ? readGameCsv(textFiles.get(indexPath) ?? (kind === 'faction' ? 'faction\n' : 'mission\n')) : null;
     if (index) {
-      index.rows = index.rows.filter((row) =>
-        kind === 'faction' ? row.faction !== existing?.target.write.relPath : row.mission !== previous,
-      );
-      if (!deleting)
-        index.rows.push(
+      const row =
+        existing &&
+        index.rows.find(
+          ({ data, isComment }) =>
+            !isComment && (kind === 'faction' ? data.faction === existing.target.write.relPath : data.mission === previous),
+        );
+      if (deleting) index.rows = index.rows.filter((entry) => entry !== row);
+      else {
+        const values =
           kind === 'faction'
             ? { faction: next.write.relPath }
-            : Object.fromEntries(Object.entries(input.indexRow).map(([key, value]) => [key, String(value ?? '')])),
-        );
-      textFiles.set(indexPath, renderGameCsv(index.header, index.rows));
+            : Object.fromEntries(Object.entries(input.indexRow).map(([key, value]) => [key, cell(value)]));
+        if (row) Object.assign(row.data, values);
+        else index.rows.push({ data: values, isComment: false });
+      }
+      textFiles.set(indexPath, index.render());
       touched.push(indexPath);
     }
     const origin: T.JsonDocumentOrigin = { kind: 'entity', target: { kind, id, relPath: next.write.relPath } };
@@ -474,7 +511,7 @@ export function createWorkspaceProject(root: string, index: number, files = game
           indexPath,
           indexHeader: index!.header,
           nexerelin,
-          indexRows: index!.rows.map((data) => ({ data, isComment: false })),
+          indexRows: index!.rows,
           entityData: deleting ? null : kind === 'faction' ? { file: data } : data,
           document: deleting ? null : jsonFileFixture(kind === 'mission' ? data.descriptor! : data),
         }

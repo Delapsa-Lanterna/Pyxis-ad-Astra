@@ -19,6 +19,7 @@ import type {
   WriteContentTarget,
 } from '@/shared/types';
 import { createSettingsFixture } from '../fixtures/settings';
+import { applyGameCsvPatches, savedGameCsv } from './csv';
 import { sessionUpdateFixture, savedWriteFixture } from '../fixtures/write-result';
 import { shipJointFixture } from '../fixtures/joint-edit/ship-joint-edit';
 import { weaponJointFixture } from '../fixtures/joint-edit/weapon-joint-edit';
@@ -330,35 +331,16 @@ export function createBrowserModel(
     return result;
   }
   function saveCsv(payload: CsvSave) {
-    const result = receipt(null);
-    for (const patch of payload.patches) {
-      const index = rows.findIndex((row) => row.rowKey === patch.rowKey);
-      if (patch.action === 'delete') rows.splice(index, 1);
-      else if (index >= 0) rows[index] = { rowKey: patch.rowKey, data: structuredClone(patch.row), isComment: patch.isComment };
-      else
-        rows.splice(patch.insertAt ?? rows.length, 0, {
-          rowKey: patch.rowKey,
-          data: structuredClone(patch.row),
-          isComment: patch.isComment,
-        });
-    }
-    if (payload.rowOrder) {
-      const byKey = new Map(rows.map((row) => [row.rowKey, row]));
-      rows.splice(0, rows.length, ...payload.rowOrder.map((key) => byKey.get(key)!));
-    }
-    rows.forEach((row, rowIndex) => {
-      if (row.rowKey.includes(':new:')) {
-        const previousKey = row.rowKey;
-        row.rowKey = 'ships:row:' + nextRow++;
-        result.keyMap.push({ previousKey, nextKey: row.rowKey, rowIndex });
-      }
-    });
+    const applied = applyGameCsvPatches(rows, payload, () => payload.table + ':row:' + nextRow++);
+    rows.length = 0;
+    for (const row of applied.rows) rows.push(row);
     manifest.tableSummaries.ships.totalRows = rows.length;
-    result.baseVersions = [{ path: manifest.tableSummaries.ships.path, fingerprint: String(saveCount) }];
+    const version = { path: manifest.tableSummaries.ships.path, fingerprint: String(saveCount + 1) };
+    const result = receipt(savedGameCsv(payload, rows, applied.saved, version), { kind: 'csv', table: payload.table });
+    result.keyMap = applied.keyMap;
+    result.baseVersions = [version];
     result.invalidation.queryScopes = [{ kind: 'csv-table-window', table: 'ships', source: null, entity: null, resource: null }];
-    result.sessionUpdates[0] = sessionUpdateFixture(sessionId, modRoot);
-    result.sessionUpdates[0].content.manifest = structuredClone(manifest);
-    result.sessionUpdates[0].content.invalidation = result.invalidation;
+    result.sessionUpdates[0]!.content.invalidation = result.invalidation;
     return result;
   }
   function saveJoint(payload: SaveJointEditPayload) {

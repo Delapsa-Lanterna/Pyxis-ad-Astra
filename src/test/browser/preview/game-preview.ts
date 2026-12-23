@@ -31,15 +31,16 @@ export function createGamePreview(options: ScenarioOptions, mod?: string, id?: s
       result.identity = { type: 'immersive', ...snapshot.root };
       result.input = {
         kind: 'immersive-editor',
-        rowKey: kind === 'wing' ? project.tables.get('wings')!.rows.find((row) => row.data.id === id)!.rowKey : null,
+        rowKey: kind === 'wing' ? project.tables.get('wings')!.rows.find((row) => !row.isComment && row.data.id === id)!.rowKey : null,
       };
       return result;
     };
   }
   if (options.scene === 'fields') model.fieldHullId = 'Idoneus_flashghast';
   model.scene = options.scene;
-  model.rows.push(...project.tables.get('ships')!.rows);
-  model.header.splice(0, model.header.length, ...project.tables.get('ships')!.header);
+  for (const row of project.tables.get('ships')!.rows) model.rows.push(row);
+  model.header.length = 0;
+  for (const key of project.tables.get('ships')!.header) model.header.push(key);
   model.catalogSources = () => gameCatalogSources(project);
   model.catalog = (kind) =>
     gameCatalog(project, kind).filter((entry) => !options.source || options.source === 'all' || entry.source.source === options.source);
