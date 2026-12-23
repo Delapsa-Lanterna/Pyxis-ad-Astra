@@ -32,15 +32,14 @@ export interface EditParticipant {
 
 export const useSaveCommandStore = defineStore('save-command', () => {
   const activeHandler = ref<SaveHandler | null>(null);
-  const participants = shallowReactive(new Set<SaveParticipant>());
-  const participantIds = new WeakMap<SaveParticipant, number>();
+  const participants = shallowReactive(new Map<number, SaveParticipant>());
   let participantSequence = 0;
-  const editTargets = computed(() => [...participants].flatMap((participant) => participant.editing?.targets.value ?? []));
+  const editTargets = computed(() => [...participants.values()].flatMap((participant) => participant.editing?.targets.value ?? []));
   const requests = shallowReactive(new Map<SaveParticipant, Promise<DocumentSaveResult>>());
   let transitionSequence = 0;
   const closePrepared = ref(false);
   const closePreparations = computed(() =>
-    [...participants].flatMap((participant) =>
+    [...participants.values()].flatMap((participant) =>
       participant.editing?.draftSession.prepareClose ? [participant.editing.draftSession.prepareClose] : [],
     ),
   );
@@ -55,24 +54,29 @@ export const useSaveCommandStore = defineStore('save-command', () => {
   }
 
   function registerSaveParticipant(participant: SaveParticipant) {
-    participantIds.set(participant, ++participantSequence);
-    participants.add(participant);
+    const id = ++participantSequence;
+    participants.set(id, participant);
     return () => {
-      participants.delete(participant);
+      participants.delete(id);
     };
+  }
+  function belongsToSession(participant: SaveParticipant, sessionId: string, modRoot: string) {
+    return participant.editing?.targets.value.some(
+      (target) => target.sessionId === sessionId && normalizeFsPath(target.modRoot) === normalizeFsPath(modRoot),
+    );
+  }
+  function participantForSession(sessionId: string, modRoot: string, id: number) {
+    const participant = participants.get(id);
+    return participant && belongsToSession(participant, sessionId, modRoot) ? participant : undefined;
   }
   function participantsForSession(sessionId: string, modRoot: string) {
     return [...participants]
-      .filter((participant) =>
-        participant.editing?.targets.value.some(
-          (target) => target.sessionId === sessionId && normalizeFsPath(target.modRoot) === normalizeFsPath(modRoot),
-        ),
-      )
-      .map((participant) => ({ id: participantIds.get(participant)!, participant }))
+      .filter(([, participant]) => belongsToSession(participant, sessionId, modRoot))
+      .map(([id, participant]) => ({ id, participant }))
       .sort((left, right) => String(left.participant.targetKey.value).localeCompare(String(right.participant.targetKey.value)));
   }
   function participantsForTargets(targets: readonly EditWriteTarget[]) {
-    return [...participants]
+    return [...participants.values()]
       .filter((participant) => participant.editing?.targets.value.some((own) => targets.some((target) => editTargetsOverlap(own, target))))
       .sort((left, right) => JSON.stringify(left.editing!.targets.value).localeCompare(JSON.stringify(right.editing!.targets.value)));
   }
@@ -129,13 +133,13 @@ export const useSaveCommandStore = defineStore('save-command', () => {
     });
   }
   function hasPendingSave(modRoot?: string | null) {
-    return [...participants].some(
+    return [...participants.values()].some(
       (participant) =>
         (requests.has(participant) || participant.saving.value) && (modRoot == null || participant.modRoot.value === modRoot),
     );
   }
   function waitForSaves(modRoot?: string | null, targetKey?: string | null): Promise<boolean> | undefined {
-    const pending = [...participants].filter(
+    const pending = [...participants.values()].filter(
       (participant) =>
         (requests.has(participant) || participant.saving.value) &&
         (modRoot == null || participant.modRoot.value === modRoot) &&
@@ -156,19 +160,20 @@ export const useSaveCommandStore = defineStore('save-command', () => {
         participant.editing?.dirty.value,
       ];
     };
-    const capturedParticipants = [...participants].map((participant) => ({
+    const capturedParticipants = [...participants].map(([id, participant]) => ({
+      id,
       participant,
       snapshot: capture(participant),
       content: participant.editing?.captureContent?.(),
     }));
-    const accepts = [...participants].flatMap((participant) =>
+    const accepts = [...participants.values()].flatMap((participant) =>
       participant.editing ? [participant.editing.draftSession.inputs.captureContext()] : [],
     );
     return () =>
       capturedParticipants.length === participants.size &&
       capturedParticipants.every(
-        ({ participant, snapshot, content }) =>
-          participants.has(participant) &&
+        ({ id, participant, snapshot, content }) =>
+          participants.get(id) === participant &&
           capture(participant).every((value, index) => value === snapshot[index]) &&
           (!content || content()),
       ) &&
@@ -208,6 +213,7 @@ export const useSaveCommandStore = defineStore('save-command', () => {
     captureCloseState,
     editTargets,
     participantsForTargets,
+    participantForSession,
     participantsForSession,
     registerActiveSaveHandler,
     unregisterActiveSaveHandler,

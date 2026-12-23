@@ -167,6 +167,28 @@ function participant(id: string, run: () => Promise<DocumentSaveResult>, root = 
 }
 describe('document save queue', () => {
   beforeEach(() => setActivePinia(createPinia()));
+  it('addresses the exact registration within a session and rejects replaced or released registrations', () => {
+    const commands = useSaveCommandStore();
+    const own = participant('A', async () => ({ status: 'noop' }));
+    const targets = ref([{ sessionId: 's', modRoot: 'M:/one', path: 'M:/one/file' }]);
+    own.participant.editing!.targets = targets;
+    const { id } = commands.participantsForSession('s', 'm:/ONE')[0]!;
+    expect(commands.participantForSession('s', 'M:/one', id)).toBe(own.participant);
+    expect(commands.participantForSession('other', 'M:/one', id)).toBeUndefined();
+    expect(commands.participantForSession('s', 'M:/two', id)).toBeUndefined();
+    targets.value = [];
+    expect(commands.participantForSession('s', 'M:/one', id)).toBeUndefined();
+    targets.value = [{ sessionId: 's', modRoot: 'M:/one', path: 'M:/one/file' }];
+    const accepts = commands.captureCloseState();
+    own.release();
+    const release = commands.registerSaveParticipant(own.participant);
+    own.release();
+    expect(accepts()).toBe(false);
+    expect(commands.participantForSession('s', 'M:/one', id)).toBeUndefined();
+    expect(commands.participantsForSession('s', 'M:/one')).toHaveLength(1);
+    release();
+    expect(commands.participantsForSession('s', 'M:/one')).toHaveLength(0);
+  });
   it('records queue and completion state at debug level without input values', async () => {
     const entries: string[] = [];
     appLogQueue.install(async (batch) => {

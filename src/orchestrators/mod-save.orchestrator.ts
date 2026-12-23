@@ -91,13 +91,10 @@ export function createModSaveCoordinator(feedback: AppFeedback, closing: () => b
     if (action.kind !== 'save') return enqueueBatch(target, action.kind === 'prepare' ? action.preparation : undefined);
     const entry = action.participant;
     const item: WindowSaveItem = { label: entry.label, paths: entry.paths, status: 'cancelled', diagnostic: null };
-    const participant = participants(target).find(({ id }) => id === entry.id)?.participant;
+    const registered = () => saveCommands.participantForSession(target.sessionId, target.modRoot, entry.id);
+    const participant = registered();
     const accepts = () =>
-      !disposed &&
-      !closing() &&
-      participant &&
-      participant.targetKey.value === entry.targetKey &&
-      participants(target).some((own) => own.id === entry.id && own.participant === participant);
+      !disposed && !closing() && participant && participant.targetKey.value === entry.targetKey && registered() === participant;
     try {
       if (!accepts() || !(await saveCommands.waitForParticipant(participant!)) || !accepts())
         throw new AppError('保存目标已变化或保存尚未完成', { action: 'save-mod' });
