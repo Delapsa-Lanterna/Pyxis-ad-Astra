@@ -81,6 +81,29 @@ async function mountWorkspace(transitions = false, details: Component | boolean 
   await flushPromises();
 }
 describe('table workspace controls', () => {
+  it('describes the next history operation, its direction and the save scope', async () => {
+    await mountWorkspace();
+    const tables = useCsvEditorStore();
+    const hint = (text: string) =>
+      wrapper
+        .findAll('button')
+        .find((node) => node.text() === text)!
+        .attributes('title');
+    expect(hint('保存')).toContain('保存当前舰船表格 (Ctrl+S)');
+    tables.updateCellValue({ ...target, rowKey: 'row', column: 'name' }, 'Next');
+    await flushPromises();
+    expect(hint('撤销')).toContain('Next → 银河');
+    await tables.getTableEditor(target).undo();
+    await flushPromises();
+    expect(hint('重做')).toContain('银河 → Next');
+    tables.updateRange(target, ['row'], ['name'], [['updated'], ['created']]);
+    await flushPromises();
+    expect(hint('撤销')).toBe('撤销新增 1 行，修改 2 个单元格');
+    expect(hint('重做')).toBe('重做当前表格的编辑');
+    tables.deleteRows(target, tables.getCsvModState(target.modRoot)!.documents.ships.rowOrder);
+    await flushPromises();
+    expect(hint('撤销')).toBe('撤销删除 2 行');
+  });
   it('keeps focus on press and saves once per completed button activation', async () => {
     await mountWorkspace();
     const tables = useCsvEditorStore();

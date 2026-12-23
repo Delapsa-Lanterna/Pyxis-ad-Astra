@@ -88,13 +88,32 @@ export function detailActionLabel(action: TableDetailAction): string {
   return specEditorWindowLabel(action.kind);
 }
 
+export function detailActionHint(action: TableDetailAction): string {
+  if (action.type === 'wing-navigation') {
+    if (action.disabled) return '请先为战机联队指定装配';
+    return action.destination === 'hull' ? '定位这套装配使用的船体或皮肤' : '定位战机联队使用的装配';
+  }
+  if (action.type === 'text-editor') return '查看或编辑原始规格文件';
+  if (action.type === 'weapon-fire-preview') return '用已保存的武器与弹体参数查看射击节奏、散布和弹道';
+  if (action.type === 'immersive-editor')
+    return {
+      ship: '编辑舰船战斗属性、后勤参数和关联配置',
+      weapon: '编辑武器参数、规格和描述',
+      wing: '编辑联队参数和关联战机配置',
+    }[action.kind];
+  return {
+    ship: '编辑武器槽、引擎、护盾和碰撞边界',
+    weapon: '编辑武器贴图、射击点和规格参数',
+    projectile: '编辑弹体规格和飞行参数',
+    system: '编辑战术系统规格和效果参数',
+  }[action.kind];
+}
+
 export function detailActionKey(action: TableDetailAction): string {
   if (action.type === 'wing-navigation')
     return JSON.stringify([action.type, action.destination, action.modRoot, action.sessionId, action.rowKey]);
   if (action.type === 'weapon-fire-preview') return JSON.stringify([action.type, action.modRoot, action.sessionId, action.id]);
-  return action.type === 'text-editor'
-    ? JSON.stringify([action.type, action.kind, action.modRoot, action.sessionId, action.id])
-    : JSON.stringify([action.type, action.kind, action.modRoot, action.sessionId, action.id]);
+  return JSON.stringify([action.type, action.kind, action.modRoot, action.sessionId, action.id]);
 }
 
 function specTextEditorAction(context: TableDetailActionContext, kind: EntityKind, id: string): TableDetailAction {

@@ -121,7 +121,7 @@ export const nButton = defineComponent({
   emits: {
     click: (_event: MouseEvent) => true,
   },
-  template: `<button type="button" :disabled="disabled || loading" @click="$emit('click', $event)"><slot /></button>`,
+  template: `<button type="button" :title="title" :disabled="disabled || loading" @click="$emit('click', $event)"><slot /></button>`,
 });
 
 export const nCheckbox = defineComponent({

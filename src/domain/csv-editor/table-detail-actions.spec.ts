@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CsvRowRecord } from '@/shared/types';
-import { detailActionKey, detailActionLabel, detailActionsForRow } from './table-detail-actions';
+import { detailActionHint, detailActionKey, detailActionLabel, detailActionsForRow } from './table-detail-actions';
 
 const context = { modRoot: 'C:/mods/alpha', sessionId: 's1', starsectorRoot: null };
 
@@ -77,6 +77,20 @@ describe('detail action labels and keys', () => {
     expect(detailActionLabel(actions[0]!)).toBe('舰船编辑器');
     expect(detailActionLabel(actions[1]!)).toBe('沉浸式编辑器');
     expect(detailActionLabel(actions[2]!)).toBe('文本编辑器');
+  });
+
+  it('distinguishes the purpose of each editor and indicates the required wing reference', () => {
+    expect(actions.map(detailActionHint)).toEqual([
+      '编辑武器槽、引擎、护盾和碰撞边界',
+      '编辑舰船战斗属性、后勤参数和关联配置',
+      '查看或编辑原始规格文件',
+    ]);
+    const row = { rowKey: 'key', data: { id: 'demo' }, isComment: false };
+    expect(detailActionsForRow(context, 'weapons', row).map(detailActionHint)[1]).toContain('已保存');
+    expect(detailActionsForRow(context, 'wings', row).map(detailActionHint)[1]).toBe('请先为战机联队指定装配');
+    expect(detailActionsForRow(context, 'wings', { ...row, data: { id: 'demo', variant: 'demo_v' } }).map(detailActionHint)[1]).toContain(
+      '船体或皮肤',
+    );
   });
 
   it('builds distinct stable keys from the action identity', () => {

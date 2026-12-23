@@ -32,6 +32,8 @@
           <n-button
             v-for="action in detailActions"
             :key="detailActionKey(action)"
+            :title="detailActionHint(action)"
+            :aria-description="detailActionHint(action)"
             :disabled="'disabled' in action && action.disabled"
             block
             secondary
@@ -102,7 +104,13 @@ import type { CsvEditorModel } from '@/app/composables/csv-editor/use-csv-editor
 import { useSettingsStore } from '@/stores/settings.store';
 import { useFieldOptionMedia } from '@/app/composables/field-editor/use-field-option-media';
 import { cell, MODULE_LABELS, rowDisplayId } from '@/shared/lib/starsector';
-import { detailActionKey, detailActionLabel, detailActionsForRow, type TableDetailAction } from '@/domain/csv-editor/table-detail-actions';
+import {
+  detailActionHint,
+  detailActionKey,
+  detailActionLabel,
+  detailActionsForRow,
+  type TableDetailAction,
+} from '@/domain/csv-editor/table-detail-actions';
 import { isCsvCommentRow } from '@/domain/csv-editor/csv-comment-row';
 import {
   csvBooleanDisplayValue,
@@ -146,7 +154,10 @@ const selectedDisplayId = computed(() => (view.selectedRow ? rowDisplayId(view.s
 const isCommentRow = computed(() => isCsvCommentRow(view.selectedRowRecord));
 const hasActions = computed(() => detailActions.value.length > 0);
 const schemaColumns = computed(() => csvColumnSchemasForTable(view.currentTab));
-const summaryColumns = computed(() => schemaColumns.value.filter((column) => column.summary && view.visibleColumns.includes(column.key)));
+const summaryColumns = computed(() => {
+  const columns = new Set(view.visibleColumns);
+  return schemaColumns.value.filter((column) => column.summary && columns.has(column.key));
+});
 const previewSrc = useCsvRowPreview({
   target: () =>
     props.model.target.value?.sessionId && view.selectedRowKey && view.selectedRow && !isCommentRow.value

@@ -1,5 +1,6 @@
 import type {
   CsvDraftEdit,
+  CsvTableHistoryEntry,
   CsvSingleEdit,
   CsvRowKeyMapping,
   CsvRowPatch,
@@ -16,6 +17,7 @@ import { createTableRowKey } from '@/domain/csv-editor/table-row-key';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import { cloneQuerySnapshot } from '@/shared/lib/query-snapshot';
 import { csvValidationDefinitions } from '@/domain/csv-editor/csv-validation';
+import { csvColumnSchemaFor } from './csv-column-schema';
 import { retainLaterDraft } from '@/domain/edit-session';
 
 export interface CsvDraftResult {
@@ -24,6 +26,19 @@ export interface CsvDraftResult {
   historyLabel?: string;
   historyEdit?: CsvDraftEdit;
 }
+export function csvHistoryTitle(entry: CsvTableHistoryEntry | undefined, direction: 'undo' | 'redo') {
+  const undo = direction === 'undo';
+  const action = undo ? '撤销' : '重做';
+  if (!entry) return action + '当前表格的编辑';
+  const edit = entry.edit;
+  if (edit.type !== 'cell-value-set') return action + entry.label;
+  const format = (value: string) => (value ? (value.length > 64 ? value.slice(0, 64) + '…' : value) : '空白');
+  const field = csvColumnSchemaFor(edit.tab, edit.col)?.label ?? edit.col;
+  const from = undo ? edit.newValue : edit.previousValue,
+    to = undo ? edit.previousValue : edit.newValue;
+  return action + '修改 ' + field + ' (' + format(from) + ' → ' + format(to) + ')';
+}
+
 export interface CsvRowTarget {
   rowKey: string;
   rowIndex: number;
@@ -175,7 +190,7 @@ export function moveCsvRowDraft(state: CsvTableState, rowKey: string, nextIndex:
   applyRowEdits(state, [historyEdit], 'redo');
   return {
     changed: true,
-    historyLabel: '移动 ' + tab + ' 行',
+    historyLabel: '移动第 ' + (previousIndex + 1) + ' 行到第 ' + (nextIndex + 1) + ' 行',
     historyEdit,
   };
 }
@@ -201,7 +216,7 @@ export function setCsvCellValueDraft(state: CsvTableState, rowKey: string, col: 
     ? { changed: true }
     : {
         changed: true,
-        historyLabel: '编辑 ' + tab + ' [' + col + ']',
+        historyLabel: col,
         historyEdit: {
           type: 'cell-value-set',
           tab,
@@ -237,7 +252,7 @@ export function createCsvRowDraft(state: CsvTableState, selectedRowKey: string |
   updateCounts(state);
   return {
     changed: true,
-    historyLabel: '新建 ' + tab + ' 行: ' + id,
+    historyLabel: '新建第 ' + (rowIndex + 1) + ' 行',
     historyEdit: { type: 'row-created', tab, rowKey: row.rowKey, rowIndex, row: deepClone(row) },
   };
 }
@@ -248,7 +263,7 @@ export function deleteCsvRowDraft(state: CsvTableState, rowKey: string): CsvDraf
   if (!row || rowIndex < 0) return { changed: false };
   const result = {
     changed: true,
-    historyLabel: '删除 ' + tab + ' 行: ' + (rowDisplayId(row.data) || '第 ' + (rowIndex + 1) + ' 行'),
+    historyLabel: '删除 ' + (rowDisplayId(row.data) || '第 ' + (rowIndex + 1) + ' 行'),
     historyEdit: { type: 'row-deleted' as const, tab, rowKey, rowIndex, row: deepClone(row) },
   };
   applyRowEdits(state, [result.historyEdit], 'redo');
@@ -256,7 +271,8 @@ export function deleteCsvRowDraft(state: CsvTableState, rowKey: string): CsvDraf
 }
 export function writeCsvRangeDraft(state: CsvTableState, rowKeys: string[], columns: string[], values: string[][]): CsvDraftResult {
   const edits: CsvSingleEdit[] = [];
-  if (values.length > rowKeys.length) {
+  const appended = Math.max(0, values.length - rowKeys.length);
+  if (appended) {
     const blank = Object.fromEntries(state.header.map((key) => [key, '']));
     const added = values.slice(rowKeys.length).map(() => ({ data: blank, isComment: false }));
     for (const edit of insertRowEdits(state, added, state.rowOrder.length)) {
@@ -273,7 +289,12 @@ export function writeCsvRangeDraft(state: CsvTableState, rowKeys: string[], colu
   return edits.length
     ? {
         changed: true,
-        historyLabel: '批量编辑 ' + state.table,
+        historyLabel: [
+          appended ? '新增 ' + appended + ' 行' : '',
+          edits.length > appended ? '修改 ' + (edits.length - appended) + ' 个单元格' : '',
+        ]
+          .filter(Boolean)
+          .join('，'),
         historyEdit: { type: 'batch', tab: state.table, rowKey: rowKeys[0]!, edits },
       }
     : { changed: false };
@@ -282,7 +303,7 @@ function csvRowBatch(state: CsvTableState, edits: CsvSingleEdit[], label: string
   return edits.length
     ? {
         changed: true,
-        historyLabel: label + ' ' + state.table + ' 行',
+        historyLabel: label + ' ' + edits.length + ' 行',
         historyEdit: { type: 'batch', tab: state.table, rowKey: edits[0]!.rowKey, edits },
       }
     : { changed: false };

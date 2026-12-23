@@ -44,14 +44,21 @@
           <n-button type="error" ghost :disabled="view.currentTableLocked || !view.selectedRowKey" @click="deleteRows">删除</n-button>
         </div>
         <div class="top-action-group action-group">
-          <n-button :disabled="view.currentTableLocked || !model.document.value?.canUndo.value" @click="actions.undoCurrentTableEdit"
+          <n-button
+            :disabled="view.currentTableLocked || !model.document.value?.canUndo.value"
+            :title="view.undoTitle"
+            @click="actions.undoCurrentTableEdit"
             >撤销</n-button
           >
-          <n-button :disabled="view.currentTableLocked || !model.document.value?.canRedo.value" @click="actions.redoCurrentTableEdit"
+          <n-button
+            :disabled="view.currentTableLocked || !model.document.value?.canRedo.value"
+            :title="view.redoTitle"
+            @click="actions.redoCurrentTableEdit"
             >重做</n-button
           >
           <n-button
             type="primary"
+            :title="'保存当前' + MODULE_LABELS[view.currentTab] + '表格 (Ctrl+S)，保存整个 Mod (Ctrl+Shift+S)'"
             :loading="view.saving"
             :disabled="view.currentTableLocked || !view.canSaveCurrentTable"
             @pointerdown.left.prevent
