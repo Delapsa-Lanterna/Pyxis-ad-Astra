@@ -209,6 +209,10 @@ describe('variant base configuration projection', () => {
     [200, 165, 0.825, 0.175],
     [330, 165, 0.5, 0.5],
     [10, 0, 0, 1],
+    [-8, 160, 0, 0],
+    [0, -2, 0, 0],
+    [10, -2, 0, 1],
+    [-1, -2, 0, 0],
     [0, 0, 0, 0],
     [NaN, 165, 0, 0],
   ])('projects the original OP bar segments for %s/%s', (used, total, within, overflow) => {

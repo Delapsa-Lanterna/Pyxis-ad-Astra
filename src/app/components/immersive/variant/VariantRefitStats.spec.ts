@@ -52,7 +52,7 @@ function stepperHarness(onStep = vi.fn<NonNullable<InstanceType<typeof VariantRe
           VariantShipInfo: true,
           ImmersivePanelRow: true,
           ImmersiveHullmodIcon: true,
-          ImmersiveText: true,
+          ImmersiveText: { props: ['text'], template: '<span>{{ text }}</span>' },
         },
       },
     });
@@ -163,6 +163,26 @@ describe('installed hullmod details', () => {
       }
     },
   );
+  it('clears the previous bar after a negative cost without losing the signed budget', async () => {
+    const { wrapper } = stepperHarness();
+    try {
+      const entry = wrapper.props('variant');
+      const parts = wrapper.findAll<HTMLElement>('.variant-op-fill > span');
+      for (const [opUsed, within, overflow] of [
+        [140, '87.5%', '0%'],
+        [-8, '0%', '0%'],
+        [200, '80%', '20%'],
+        [-1, '0%', '0%'],
+        [80, '50%', '0%'],
+      ] as const) {
+        await wrapper.setProps({ variant: { ...entry, opUsed, opTotal: 160 } });
+        expect(wrapper.get('.variant-op-budget').text()).toBe(opUsed + ' / 160');
+        expect(parts.map((part) => part.element.style.width)).toEqual([within, overflow]);
+      }
+    } finally {
+      wrapper.unmount();
+    }
+  });
   it('restores the panel scroll position when the same controls return from the dialog', async () => {
     const own = stepperHarness();
     const panel = own.wrapper.get<HTMLElement>('.variant-refit-stats').element;

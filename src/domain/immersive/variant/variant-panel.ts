@@ -120,7 +120,9 @@ export function variantCandidateResources(entry: ReadonlyVariantEntry, kind: 'we
 const variantNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2, useGrouping: false });
 export const formatVariantNumber = (value: number) => (Number.isFinite(value) ? variantNumber.format(value) : '来源未确定');
 export function variantOpSegments(used: number, total: number): { within: number; overflow: number } {
-  if (!Number.isFinite(used) || !Number.isFinite(total) || (used === 0 && total === 0)) return { within: 0, overflow: 0 };
+  // The refit bar starts at zero even when a negative cost reduces the signed total below it.
+  if (!Number.isFinite(used) || !Number.isFinite(total) || used <= 0) return { within: 0, overflow: 0 };
+  if (total <= 0) return { within: 0, overflow: 1 };
   return used > total ? { within: total / used, overflow: (used - total) / used } : { within: used / total, overflow: 0 };
 }
 
