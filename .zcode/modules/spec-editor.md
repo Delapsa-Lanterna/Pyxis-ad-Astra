@@ -11,6 +11,7 @@ Spec 编辑器基础模块提供规格窗口宿主、共同输入契约和业务
 - `src-tauri/src/commands/spec_editor.rs`：规格保存及外部规格导入 command。
 - `src-tauri/src/services/spec_editor.rs`：正式外部规格导入及保存链路的测试适配。
 - `src/app/components/spec-editor/SpecFieldList.vue`：同构字段、默认值展示和辅助动作事件。
+- `src/app/components/spec-editor/SpecFieldSearch.vue`：规格检查器的字段检索、范围选择及定位。
 - `src/app/components/spec-editor/SpecProblems.vue`：固定顶部红黄框及全部问题计数。
 - `src/app/composables/spec-editor/spec-editor.types.ts`：目标、响应式输入及规格定义契约。
 - `src/app/composables/spec-editor/spec-schema-context.ts`：所属规格目标的字段来源上下文交付。
@@ -38,11 +39,13 @@ Spec 编辑器基础模块提供规格窗口宿主、共同输入契约和业务
 - `src/app/components/editors/common/EditorFooter.vue`：编辑与预览共用的说明及操作插槽。
 - `src/app/components/editors/common/EditorHeader.vue`：编辑与预览共用的标题、dirty、外部基线及动作插槽。
 - `src/app/components/editors/common/EditorInspector.vue`：编辑与预览共用的属性区标题及独立滚动容器。
+- `src/app/components/editors/common/LocationDialog.vue`：定位结果分页、键盘选择与滚动。
 - `src/app/components/field-editor/SchemaValueInput.vue`：声明来源的规格引用字段控件。
 - `src/app/composables/editors/use-editor-document.ts`：工作值、动作起点、提交快照、字段与手势边界及历史交接。
 - `src/app/composables/use-app-feedback.ts`：窗口反馈的提供与消费入口。
 - `src/app/composables/use-edit-target-draft-session.ts`：完整目标快照、读取票据、保存 Promise 与接纳上下文。
 - `src/app/composables/use-field-input-actions.ts`：所属输入集合登记、活动输入提交与释放。
+- `src/app/composables/use-window-shortcuts.ts`：规格窗口按键监听和弹窗命令调度。
 - `src/domain/edit-session.ts`：编辑会话与撤销栈原语，拥有 base/draft/dirty/revision/pending external 状态机与双栈状态工厂。
 - `src/domain/editors/lib/editor-constants.ts`：吸附步长与选项常量。
 - `src/domain/entity-write/spec-construction.ts`：规格与嵌套对象初始内容。
@@ -115,6 +118,7 @@ Spec 编辑器基础模块提供规格窗口宿主、共同输入契约和业务
 - 保存必须在共同会话入口检查全部错误；按钮保持可点击，内容错误拒绝保存并提示解决顶部错误；编辑警告确认由当前设置控制，确认目标、内容与问题变化重新检查。
 - 可选字段的展示默认值必须保持读取性质；恢复默认删除所属键，嵌套更新保留其它业务字段。
 - 四类实现消费共同目标、保存及外部接纳协议；内容变化只经所属保存事件消费过程交付，目标与凭据匹配的规格回执直接接纳或暂存。
+- 规格窗口查找字段或 Ctrl+F 按当前分支、分组、字段键、名称和说明检索，筛选修改、本地定义及可见问题时消费本地草稿、正式基线、活动输入及问题集合。定位经文档动作提交活动输入，复核当前上下文并展开所属分组和画布目标。
 - 四类编辑器经 SpecProblems 消费公共问题展示并经公共问题聚合消费各自规则；红框先于按当前设置显示的黄框固定在检查器顶部，问题区至多占用检查器高度的百分之四十，两个框各自通过内部问题列表滚动，阻断问题与建议问题分别完整列出。
 - 字段声明来源时消费字段模式的查询与控件，直属与嵌套引用共同取得所属目标及文档上下文，刷新覆盖引用目录的 Mod 与 Core 路径。
 - 字段必填标签与缺失阻断必须以游戏加载实现中缺失即失败的读取为依据；条件必读字段按当前内容决定标签与检查，共同消费所属 schema 声明。

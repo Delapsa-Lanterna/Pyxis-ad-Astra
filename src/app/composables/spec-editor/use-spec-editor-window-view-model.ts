@@ -32,7 +32,7 @@ import { normalizeFsPath } from '@/shared/lib/paths';
 import { AppError, formatError } from '@/shared/lib/errors';
 import { requireRowData } from '@/shared/lib/row-data';
 import { dialogBody, dialogFiles, dialogSelect } from '@/shared/ui/dialog-content';
-import type { FieldEditorContext } from '@/domain/field-editor/field-editor-context';
+import type { SpecFieldContext } from './spec-schema-context';
 import type { SpecEditorDefinition, SpecEditorTarget } from './spec-editor.types';
 import type {
   EditContext,
@@ -131,7 +131,7 @@ export function useSpecEditorWindowViewModel(
   const releaseSourceProblems = problems.register(() =>
     Object.entries(sourceNotices.value).map(([path, message]) => ({ severity: 'warning', code: 'spec.source_read', path, message })),
   );
-  const schemaRuntimeContext = computed<FieldEditorContext | null>(() => {
+  const schemaRuntimeContext = computed<SpecFieldContext | null>(() => {
     void revision.value;
     const target = currentTarget.value;
     if (!target || !document.value) return null;
@@ -139,6 +139,7 @@ export function useSpecEditorWindowViewModel(
       sessionId: target.sessionId,
       modRoot: target.modRoot,
       document: document.value,
+      baseline: baseline.value!.spec,
       partial: partial.value,
       applyDocumentEdit(edit: DocumentEdit) {
         document.value!.apply(edit);

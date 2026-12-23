@@ -44,6 +44,7 @@ export async function scrollEditorTarget(root: HTMLElement, selectors: string[],
     const offset = scroll.scrollTop - scroll.getBoundingClientRect().top - scroll.clientTop;
     scrollToNearest(scroll, offset + bounds.top - 12, offset + bounds.bottom - scroll.clientHeight + 12);
   }
+  return target;
 }
 
 export function waitForEditorCollapse(root: Element) {

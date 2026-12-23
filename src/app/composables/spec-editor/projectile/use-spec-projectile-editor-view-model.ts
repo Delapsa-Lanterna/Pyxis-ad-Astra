@@ -2,7 +2,7 @@ import { computed, reactive, ref, watch, onMounted, onScopeDispose, type EmitFn,
 import { useEditorDocument } from '../../editors/use-editor-document';
 import { createSpecObject } from '@/domain/entity-write/spec-construction';
 import { updateSpecField } from '@/domain/spec-editor/spec-fields';
-import { projectileSections, projectileSpecIssues } from '@/domain/spec-editor/projectile/spec-projectile-fields';
+import { projectileFieldLocations, projectileSections, projectileSpecIssues } from '@/domain/spec-editor/projectile/spec-projectile-fields';
 import { useSpecProblems } from '../use-spec-problems';
 import { useSpecProblemNavigation } from '../use-spec-problem-navigation';
 import { useSettingsStore } from '@/stores/settings.store';
@@ -118,6 +118,7 @@ export function useSpecProjectileEditorViewModel(
     document,
     expanded: expandedSections,
     sections: () => sections.value,
+    custom: () => projectileFieldLocations(localProjectile.value, engineSlots.value),
     prepare: (path) => {
       if (path === props.spriteError || path === decodeError.value)
         return geometry.value.spriteField === 'sprite' ? 'missileVisual' : 'visual';

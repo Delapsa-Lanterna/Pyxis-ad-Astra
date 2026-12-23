@@ -8,7 +8,7 @@ import { normalizeWeaponSpec } from '@/domain/editors/weapon-spec';
 import { changeWeaponSpecClass } from '@/domain/entity-write/spec-construction';
 import { createSpecObject } from '@/domain/entity-write/spec-construction';
 import { updateSpecField } from '@/domain/spec-editor/spec-fields';
-import { weaponSections, weaponSpecIssues } from '@/domain/spec-editor/weapon/spec-weapon-fields';
+import { weaponFieldLocations, weaponSections, weaponSpecIssues } from '@/domain/spec-editor/weapon/spec-weapon-fields';
 import { useSpecProblems } from '../use-spec-problems';
 import { useSpecProblemNavigation } from '../use-spec-problem-navigation';
 
@@ -242,6 +242,7 @@ export function useSpecWeaponEditorViewModel(
     document,
     expanded: expandedSections,
     sections: () => sections.value,
+    custom: () => weaponFieldLocations(localWeapon.value),
     prepare: (path) => {
       canvas.cancelInspectorReveal();
       const barrel = /^(turret|hardpoint)(Offsets|AngleOffsets)\[(\d+)\]/.exec(path);

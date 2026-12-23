@@ -9,7 +9,7 @@
       @load-external="$emit('load-external')"
     >
       <template #actions
-        ><n-button @click="$emit('close')">关闭</n-button
+        ><SpecFieldSearch /><n-button @click="$emit('close')">关闭</n-button
         ><n-button :disabled="!dirty || saving" @click="$emit('reset-requested')">重置</n-button
         ><n-button type="primary" :disabled="!canSave" :loading="saving" @click="$emit('save-requested')">保存</n-button></template
       >
@@ -122,6 +122,7 @@ import NCollapse from '@/app/components/editors/common/EditorCollapse.vue';
 import NCollapseItem from '@/app/components/editors/common/EditorCollapseItem.vue';
 import SpecFieldList from '../SpecFieldList.vue';
 import SpecProblems from '../SpecProblems.vue';
+import SpecFieldSearch from '../SpecFieldSearch.vue';
 import FieldRow from '@/shared/ui/FieldRow.vue';
 import FieldHints from '@/shared/ui/FieldHints.vue';
 import EditorFooter from '@/app/components/editors/common/EditorFooter.vue';

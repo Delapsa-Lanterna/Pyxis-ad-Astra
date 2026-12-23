@@ -9,7 +9,7 @@
       @load-external="$emit('load-external')"
     >
       <template #actions
-        ><n-button @click="$emit('close')">关闭</n-button
+        ><SpecFieldSearch /><n-button @click="$emit('close')">关闭</n-button
         ><n-button :disabled="!dirty || saving" @click="$emit('reset-requested')">重置</n-button
         ><n-button type="primary" :disabled="!canSave" :loading="saving" @click="$emit('save-requested')">保存</n-button></template
       >
@@ -291,6 +291,7 @@ import SchemaValueInput from '@/app/components/field-editor/SchemaValueInput.vue
 import SchemaScalarInput from '@/app/components/field-editor/SchemaScalarInput.vue';
 import SpecFieldList from '../SpecFieldList.vue';
 import SpecProblems from '../SpecProblems.vue';
+import SpecFieldSearch from '../SpecFieldSearch.vue';
 import EditorFooter from '@/app/components/editors/common/EditorFooter.vue';
 import EditorHeader from '@/app/components/editors/common/EditorHeader.vue';
 import EditorInspector from '@/app/components/editors/common/EditorInspector.vue';

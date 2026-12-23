@@ -1,7 +1,9 @@
+import { NModal } from 'naive-ui/es/modal';
+import { NInput } from 'naive-ui/es/input';
 import SchemaReferenceInput from '@/app/components/field-editor/SchemaReferenceInput.vue';
 import { mount, flushPromises } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 import { initializeSettingsStore } from '@/stores/settings.store';
 import { createSettingsFixture } from '@/test/fixtures/settings';
 import { installCanvas2DStub } from '@/test/unit/canvas-stub';
@@ -46,7 +48,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-function openShip(overrides: Partial<SpecShipEditorProps> = {}, inputs?: FieldInputs) {
+function openShip(overrides: Partial<SpecShipEditorProps> = {}, inputs?: FieldInputs, find = false) {
   const props: SpecShipEditorProps = {
     modRoot: 'M:/mod',
     sessionId: 's1',
@@ -60,7 +62,7 @@ function openShip(overrides: Partial<SpecShipEditorProps> = {}, inputs?: FieldIn
     ...overrides,
   };
   const options = {
-    global: { stubs: editorUiStubs },
+    global: { stubs: find ? { ...editorUiStubs, 'n-input': NInput } : editorUiStubs, components: { NModal } },
     attachTo: document.body,
   };
   if (inputs) {
@@ -94,6 +96,48 @@ function observeReveal(editor: Pick<ReturnType<typeof mount>, 'get'>) {
   return vi.spyOn(scroll, 'querySelector');
 }
 describe('ship pointer and inspector actions', () => {
+  it.each([
+    ['engineSlots[0].width', 'engines'],
+    ['weaponSlots[1].id', 'weapons'],
+    ['weaponSlots[0].locations[3]', 'launchBays'],
+    ['bounds[1]', 'bounds'],
+  ])('finds the precise field %s without an edit', async (path, section) => {
+    const editor = openShip(
+      {
+        ship: {
+          hullId: 'ship',
+          bounds: [1, 2, 3, 4],
+          weaponSlots: [
+            { id: 'B1', type: 'LAUNCH_BAY', locations: [1, 2, 3, 4] },
+            { id: 'W1', type: 'ENERGY' },
+          ],
+          engineSlots: [{ angle: 0, width: 3, length: 1, location: [0, 0] }],
+        },
+      },
+      undefined,
+      true,
+    );
+    observeReveal(editor);
+    const previous = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { value: vi.fn(), configurable: true });
+    onTestFinished(() => {
+      if (previous) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', previous);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    });
+    await shortcut(editor, 'f', true);
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="查找规格字段"]')!;
+    input.value = path;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await flushPromises();
+    const results = document.querySelectorAll('.app-dialog [role="option"]');
+    expect(results).toHaveLength(1);
+    expect(results[0]!.textContent).toContain(path);
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await flushPromises();
+    expect(editor.getComponent(EditorCollapse).props('expandedNames')).toEqual([section]);
+    expect(editor.find('[data-field-path="' + path + '"]').exists()).toBe(true);
+    expect(editor.emitted('draft-changed')).toBeUndefined();
+  });
   it('locates a resource warning containing brackets', async () => {
     const message = 'Image graphics/missing[asset.png';
     const editor = openShip({ spriteError: message });

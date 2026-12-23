@@ -4,7 +4,7 @@ import type { CanvasInput, ShipEditorMode, ShipHoverPreview } from '@/domain/edi
 import { num, str } from '@/shared/lib/starsector/index';
 import { createSpecObject } from '@/domain/entity-write/spec-construction';
 import { specFieldParent, updateSpecField } from '@/domain/spec-editor/spec-fields';
-import { SHIP_SECTIONS, shipBuiltInWeaponsSchema, shipSpecIssues } from '@/domain/spec-editor/ship/spec-ship-fields';
+import { SHIP_SECTIONS, shipBuiltInWeaponsSchema, shipFieldLocations, shipSpecIssues } from '@/domain/spec-editor/ship/spec-ship-fields';
 import { useSpecProblems } from '../use-spec-problems';
 import { useSpecProblemNavigation } from '../use-spec-problem-navigation';
 import {
@@ -212,17 +212,29 @@ export function useSpecShipEditorViewModel(
     document,
     expanded: expandedSections,
     sections: () => SHIP_SECTIONS,
+    custom: () => shipFieldLocations(localShip.value),
     prepare: (path) => {
       canvas.cancelInspectorReveal();
       if (path === props.spriteError) return 'sprite';
       if (builtins.diagnostics.value.includes(path)) return 'builtins';
       if (engines.notices?.value.includes(path)) return 'engines';
+      const bound = /^bounds\[(\d+)\]/.exec(path);
+      if (bound) {
+        mode.value = 'bounds';
+        state.select({ kind: 'bound', i: Math.floor(Number(bound[1]) / 2) }, true);
+        draw();
+        return 'bounds';
+      }
       const slot = /^(weaponSlots|engineSlots)\[(\d+)\]/.exec(path);
       if (slot) {
         const i = Number(slot[2]),
           engine = slot[1] === 'engineSlots';
         mode.value = engine ? 'engine' : (localShip.value.weaponSlots as RowData[])[i]!.type === 'LAUNCH_BAY' ? 'launchBay' : 'weapon';
-        state.select({ kind: engine ? 'engine' : 'weapon', i }, true);
+        const port = mode.value === 'launchBay' && /\.locations\[(\d+)\]/.exec(path);
+        state.select(
+          port ? { kind: 'launchBayPort', i, port: Math.floor(Number(port[1]) / 2) } : { kind: engine ? 'engine' : 'weapon', i },
+          true,
+        );
         draw();
         return modeToSection[mode.value]!;
       }
