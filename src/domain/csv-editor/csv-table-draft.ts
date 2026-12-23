@@ -164,12 +164,12 @@ export function moveCsvRowDraft(state: CsvTableState, rowKey: string, nextIndex:
   const order = state.rowOrder,
     previousIndex = order.indexOf(rowKey);
   if (previousIndex < 0 || previousIndex === nextIndex) return { changed: false };
-  order.splice(previousIndex, 1);
-  order.splice(nextIndex, 0, rowKey);
+  const historyEdit = { type: 'row-moved' as const, tab, rowKey, previousIndex, nextIndex };
+  applyRowEdits(state, [historyEdit], 'redo');
   return {
     changed: true,
     historyLabel: '移动 ' + tab + ' 行',
-    historyEdit: { type: 'row-moved', tab, rowKey, previousIndex, nextIndex },
+    historyEdit,
   };
 }
 export function markCsvTableExternalUpdateDraft(state: CsvTableState): void {
@@ -244,29 +244,20 @@ export function deleteCsvRowDraft(state: CsvTableState, rowKey: string): CsvDraf
     historyLabel: '删除 ' + tab + ' 行: ' + (rowDisplayId(row.data) || '第 ' + (rowIndex + 1) + ' 行'),
     historyEdit: { type: 'row-deleted' as const, tab, rowKey, rowIndex, row: deepClone(row) },
   };
-  removeRow(state, rowKey);
+  applyRowEdits(state, [result.historyEdit], 'redo');
   return result;
 }
 export function writeCsvRangeDraft(state: CsvTableState, rowKeys: string[], columns: string[], values: string[][]): CsvDraftResult {
   const edits: CsvSingleEdit[] = [];
-  for (let index = 0; index < values.length; index++) {
-    if (!rowKeys[index]) {
-      const row: CsvDraftRow = {
-        rowKey: createTableRowKey(state.table, state.nextRowKey++),
-        data: Object.fromEntries(state.header.map((key) => [key, ''])),
-        isComment: false,
-      };
-      const edit: CsvSingleEdit = {
-        type: 'row-created',
-        tab: state.table,
-        rowKey: row.rowKey,
-        rowIndex: state.rowOrder.length,
-        row: deepClone(row),
-      };
-      applyCsvDraftEdit(state, edit, 'redo');
+  if (values.length > rowKeys.length) {
+    const blank = Object.fromEntries(state.header.map((key) => [key, '']));
+    const added = values.slice(rowKeys.length).map(() => ({ data: blank, isComment: false }));
+    for (const edit of insertRowEdits(state, added, state.rowOrder.length)) {
+      rowKeys.push(edit.rowKey);
       edits.push(edit);
-      rowKeys.push(row.rowKey);
     }
+  }
+  for (let index = 0; index < values.length; index++) {
     for (let col = 0; col < columns.length; col++) {
       const result = setCsvCellValueDraft(state, rowKeys[index]!, columns[col]!, values[index]![col]!);
       if (result.historyEdit?.type === 'cell-value-set') edits.push(result.historyEdit);
@@ -290,90 +281,104 @@ function csvRowBatch(state: CsvTableState, edits: CsvSingleEdit[], label: string
     : { changed: false };
 }
 export function moveCsvRowsDraft(state: CsvTableState, keys: string[], boundary: number): CsvDraftResult {
-  const selected = new Set(keys),
-    order = state.rowOrder;
-  const moving = order.filter((key) => selected.has(key));
-  const remaining = order.filter((key) => !selected.has(key));
-  const position = boundary - order.slice(0, boundary).filter((key) => selected.has(key)).length;
-  const next = [...remaining.slice(0, position), ...moving, ...remaining.slice(position)];
-  if (next.every((key, index) => key === order[index])) return { changed: false };
-  const edits: CsvSingleEdit[] = [];
-  const move = (key: string, index: number) => {
-    const result = moveCsvRowDraft(state, key, index);
-    if (result.historyEdit?.type === 'row-moved') edits.push(result.historyEdit);
-  };
-  // Vacate the selected records before placing the group; history grows with the group size.
-  moving.forEach((key) => move(key, order.length - 1));
-  moving.forEach((key, offset) => move(key, position + offset));
+  const selected = new Set(keys);
+  let position = 0;
+  const edits: Extract<CsvSingleEdit, { type: 'row-moved' }>[] = [];
+  state.rowOrder.forEach((rowKey, previousIndex) => {
+    if (selected.has(rowKey)) edits.push({ type: 'row-moved', tab: state.table, rowKey, previousIndex, nextIndex: 0 });
+    else if (previousIndex < boundary) position++;
+  });
+  let changed = false;
+  for (const edit of edits) {
+    edit.nextIndex = position++;
+    if (edit.previousIndex !== edit.nextIndex) changed = true;
+  }
+  if (!changed) return { changed: false };
+  applyRowEdits(state, edits, 'redo');
   return csvRowBatch(state, edits, '移动');
 }
 export function insertCsvRowsDraft(
   state: CsvTableState,
-  rows: CsvDraftRow[],
+  rows: Pick<CsvDraftRow, 'data' | 'isComment'>[],
   boundary: number,
 ): { result: CsvDraftResult; keys: string[] } {
-  const edits: CsvSingleEdit[] = [],
-    keys: string[] = [];
-  rows.forEach((source, offset) => {
+  const edits = insertRowEdits(state, rows, boundary);
+  return { result: csvRowBatch(state, edits, '插入'), keys: edits.map((edit) => edit.rowKey) };
+}
+function insertRowEdits(state: CsvTableState, rows: Pick<CsvDraftRow, 'data' | 'isComment'>[], boundary: number) {
+  const edits = rows.map((source, offset) => {
     const row = { rowKey: createTableRowKey(state.table, state.nextRowKey++), data: deepClone(source.data), isComment: source.isComment };
-    const edit: CsvSingleEdit = { type: 'row-created', tab: state.table, rowKey: row.rowKey, rowIndex: boundary + offset, row };
-    applyCsvDraftEdit(state, edit, 'redo');
-    edits.push(edit);
-    keys.push(row.rowKey);
+    return { type: 'row-created' as const, tab: state.table, rowKey: row.rowKey, rowIndex: boundary + offset, row };
   });
-  return { result: csvRowBatch(state, edits, '插入'), keys };
+  applyRowEdits(state, edits, 'redo');
+  return edits;
 }
 export function deleteCsvRowsDraft(state: CsvTableState, keys: string[]): CsvDraftResult {
-  const edits: CsvSingleEdit[] = [];
-  for (const key of keys) {
-    const result = deleteCsvRowDraft(state, key);
-    if (result.historyEdit?.type === 'row-deleted') edits.push(result.historyEdit);
-  }
+  const selected = new Set(keys);
+  const edits: CsvRowEdit[] = [];
+  state.rowOrder.forEach((rowKey, rowIndex) => {
+    if (selected.has(rowKey)) edits.push({ type: 'row-deleted', tab: state.table, rowKey, rowIndex, row: deepClone(state.rows[rowKey]!) });
+  });
+  applyRowEdits(state, edits, 'redo');
   return csvRowBatch(state, edits, '删除');
 }
-export function applyCsvDraftEdit(state: CsvTableState, edit: CsvDraftEdit, direction: 'undo' | 'redo'): boolean {
-  if (edit.type === 'batch') {
-    // Undo cell edits before removing rows created by the same edit.
-    const edits = direction === 'undo' ? [...edit.edits].reverse() : edit.edits;
-    return edits.every((entry) => applyCsvDraftEdit(state, entry, direction));
+type CsvRowEdit = Exclude<CsvSingleEdit, { type: 'cell-value-set' }>;
+
+function applyRowEdits(state: CsvTableState, edits: CsvRowEdit[], direction: 'undo' | 'redo') {
+  if (!edits.length) return;
+  // Positions refer to the complete order on each side of the action. Publish only the final permutation.
+  const removed = new Set<string>(),
+    placed = new Map<number, string>(),
+    visible = state.queryRowKeys && new Set(state.queryRowKeys);
+  let baseline: Set<string> | undefined;
+  for (const edit of edits) {
+    const { rowKey } = edit;
+    if (edit.type === 'row-moved') {
+      removed.add(rowKey);
+      placed.set(direction === 'undo' ? edit.previousIndex : edit.nextIndex, rowKey);
+    } else if ((edit.type === 'row-created') === (direction === 'undo')) {
+      removed.add(rowKey);
+      delete state.rows[rowKey];
+      baseline ??= new Set(state.baselineRowOrder);
+      if (baseline.has(rowKey)) state.dirty[rowKey] = createCsvDeletedRow();
+      else delete state.dirty[rowKey];
+    } else {
+      const row = deepClone(edit.row);
+      state.rows[rowKey] = row;
+      markRowDirty(state, row);
+      placed.set(edit.rowIndex, rowKey);
+      visible?.add(rowKey);
+    }
   }
-  const { rowKey } = edit;
-  if (edit.type === 'row-moved') return moveCsvRowDraft(state, rowKey, direction === 'undo' ? edit.previousIndex : edit.nextIndex).changed;
-  if (edit.type === 'cell-value-set') {
-    const row = state.rows[rowKey];
-    if (!row) return false;
-    row.data[edit.col] = direction === 'undo' ? edit.previousValue : edit.newValue;
-    if (edit.col === state.header[0]) row.isComment = direction === 'undo' ? edit.previousIsComment : edit.newIsComment;
-    refreshCellDirty(state, row, edit.col);
-    return true;
+  const next: string[] = [];
+  const place = () => {
+    while (placed.has(next.length)) next.push(placed.get(next.length)!);
+  };
+  for (const key of state.rowOrder) {
+    if (removed.has(key)) continue;
+    place();
+    next.push(key);
   }
-  if ((edit.type === 'row-created') === (direction === 'undo')) return removeRow(state, rowKey);
-  if (state.rowOrder.includes(rowKey)) return true;
-  const row = deepClone(edit.row);
-  row.rowKey = rowKey;
-  state.rows[rowKey] = row;
-  state.rowOrder.splice(edit.rowIndex, 0, rowKey);
-  if (state.queryRowKeys) {
-    const next = state.rowOrder.slice(edit.rowIndex + 1).find((key) => state.queryRowKeys!.includes(key));
-    state.queryRowKeys.splice(next ? state.queryRowKeys.indexOf(next) : state.queryRowKeys.length, 0, rowKey);
-  }
-  markRowDirty(state, row);
+  place();
+  state.rowOrder = next;
+  if (visible) state.queryRowKeys = next.filter((key) => visible.has(key));
   updateCounts(state);
-  return true;
 }
-function removeRow(state: CsvTableState, rowKey: string) {
-  const index = state.rowOrder.indexOf(rowKey);
-  if (index < 0) return false;
-  state.rowOrder.splice(index, 1);
-  const query = state.queryRowKeys;
-  if (query) {
-    const index = query.indexOf(rowKey);
-    if (index >= 0) query.splice(index, 1);
+
+export function applyCsvDraftEdit(state: CsvTableState, edit: CsvDraftEdit, direction: 'undo' | 'redo'): boolean {
+  const edits = edit.type === 'batch' ? edit.edits : [edit];
+  const rows = edits.filter((step) => step.type !== 'cell-value-set');
+  // A paste can append rows. Restore their identities before replaying values and remove them after undoing values.
+  if (direction === 'redo') applyRowEdits(state, rows, direction);
+  for (const step of direction === 'undo' ? [...edits].reverse() : edits) {
+    if (step.type !== 'cell-value-set') continue;
+    const row = state.rows[step.rowKey];
+    if (!row) return false;
+    row.data[step.col] = direction === 'undo' ? step.previousValue : step.newValue;
+    if (step.col === state.header[0]) row.isComment = direction === 'undo' ? step.previousIsComment : step.newIsComment;
+    refreshCellDirty(state, row, step.col);
   }
-  delete state.rows[rowKey];
-  if (state.baselineRowOrder.includes(rowKey)) state.dirty[rowKey] = createCsvDeletedRow();
-  else delete state.dirty[rowKey];
-  updateCounts(state);
+  if (direction === 'undo') applyRowEdits(state, rows, direction);
   return true;
 }
 export function discardCsvTableWindowForReloadDraft(state: CsvTableState): void {
@@ -398,6 +403,7 @@ export function replaceCsvTableDraft(state: CsvTableState, rows: CsvDraftRow[]):
   updateCounts(state);
 }
 export function applySavedCsvRowKeyMapDraft(state: CsvTableState, keyMap: CsvRowKeyMapping[]): void {
+  if (!keyMap.length) return;
   const mapped = new Map(keyMap.map((entry) => [entry.previousKey, entry.nextKey]));
   for (const row of state.validationRows ?? []) row.rowKey = mapped.get(row.rowKey) ?? row.rowKey;
   for (const rows of [state.rows, state.baselineRows]) {
@@ -409,8 +415,9 @@ export function applySavedCsvRowKeyMapDraft(state: CsvTableState, keyMap: CsvRow
       rows[nextKey] = row;
     }
   }
-  for (const order of [state.rowOrder, state.baselineRowOrder, state.queryRowKeys]) {
-    if (order) for (let index = 0; index < order.length; index++) order[index] = mapped.get(order[index]!) ?? order[index]!;
+  for (const field of ['rowOrder', 'baselineRowOrder', 'queryRowKeys'] as const) {
+    const order = state[field];
+    if (order?.some((key) => mapped.has(key))) state[field] = order.map((key) => mapped.get(key) ?? key);
   }
   for (const { previousKey, nextKey } of keyMap) {
     const dirty = state.dirty[previousKey];

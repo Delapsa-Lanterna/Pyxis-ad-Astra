@@ -23,7 +23,7 @@ import {
 } from './csv-table-draft';
 import { getAssociatedSpecCandidates } from './associated-spec-candidates';
 import { appLogQueue } from '@/shared/runtime/app-log-queue';
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 import type { AppLogEntry, CsvRowKeyMapping } from '@/shared/types';
 beforeEach(() => setActivePinia(createPinia()));
 const key = (index: number) => 'ships:row:' + index;
@@ -118,6 +118,42 @@ describe('CSV keyed baseline, order and draft acceptance', () => {
     expect(hasCsvTableDraftChanges(document)).toBe(false);
     applyCsvDraftEdit(document, result.historyEdit!, 'redo');
     expect(document.rowOrder.slice(at, at + 2)).toEqual(selected);
+  });
+  it('publishes one complete order for each bulk action and replay', () => {
+    const { state } = fixture(6);
+    const document = state.documents.ships;
+    const orders: string[][] = [];
+    const stop = watch(
+      () => [...document.rowOrder],
+      (order) => orders.push(order),
+      { flush: 'sync' },
+    );
+    try {
+      const group = [key(0), key(2), key(5)];
+      const actions = [
+        () => moveCsvRowsDraft(document, group, 3),
+        () => deleteCsvRowsDraft(document, group),
+        () =>
+          insertCsvRowsDraft(
+            document,
+            group.map((id) => document.rows[id]!),
+            2,
+          ).result,
+        () => writeCsvRangeDraft(document, [key(5)], ['name'], [['a'], ['b'], ['c']]),
+      ];
+      for (const action of actions) {
+        const original = [...document.rowOrder];
+        const edit = action().historyEdit!;
+        const changed = [...document.rowOrder];
+        expect(applyCsvDraftEdit(document, edit, 'undo')).toBe(true);
+        expect(applyCsvDraftEdit(document, edit, 'redo')).toBe(true);
+        expect(applyCsvDraftEdit(document, edit, 'undo')).toBe(true);
+        expect(orders.splice(0)).toEqual([changed, original, changed, original]);
+        expect(document.dirty).toEqual({});
+      }
+    } finally {
+      stop();
+    }
   });
   it('treats an unchanged group position as no history edit', () => {
     const { state } = fixture(4);

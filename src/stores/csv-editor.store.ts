@@ -20,7 +20,6 @@ import {
   type CsvTableState,
   type CsvTableHistoryEntry,
   type CsvDraftEdit,
-  type CsvSingleEdit,
   type CsvCellTarget,
   type CsvTableTarget,
   TABLE_KEYS,
@@ -370,26 +369,17 @@ export const useCsvEditorStore = defineStore('csv-editor', () => {
 
   function recordCsvEdit(modRoot: string, table: CsvTableKey, entry: CsvTableHistoryEntry, direction: string) {
     const document = stateMap.get(modRoot)!.documents[table];
-    const steps = (entry.edit.type === 'batch' ? entry.edit.edits : [entry.edit]).filter((step) =>
+    const edits = (entry.edit.type === 'batch' ? entry.edit.edits : [entry.edit]).filter((step) =>
       shouldQueueLog(direction === 'edit' && (step.type === 'cell-value-set' || step.type === 'row-moved') ? 'debug' : 'info'),
     );
-    const movements = new Map<string, Extract<CsvSingleEdit, { type: 'row-moved' }>>();
-    for (const step of steps)
-      if (step.type === 'row-moved')
-        movements.set(step.rowKey, { ...step, previousIndex: movements.get(step.rowKey)?.previousIndex ?? step.previousIndex });
-    if (movements.size) {
-      const otherOrder = [...document.rowOrder];
-      for (const step of direction === 'undo' ? steps : [...steps].reverse())
-        if (step.type === 'row-moved') {
-          otherOrder.splice(otherOrder.indexOf(step.rowKey), 1);
-          otherOrder.splice(direction === 'undo' ? step.nextIndex : step.previousIndex, 0, step.rowKey);
-        }
-      for (const move of movements.values()) {
-        move.previousIndex = (direction === 'undo' ? document.rowOrder : otherOrder).indexOf(move.rowKey);
-        move.nextIndex = (direction === 'undo' ? otherOrder : document.rowOrder).indexOf(move.rowKey);
-      }
-    }
-    const edits: CsvSingleEdit[] = [...steps.filter((step) => step.type !== 'row-moved'), ...movements.values()];
+    if (!edits.length) return;
+    const position = (order: string[]) => {
+      if (edits.length === 1) return (key: string) => order.indexOf(key);
+      const positions = new Map(order.map((key, index) => [key, index]));
+      return (key: string) => positions.get(key) ?? -1;
+    };
+    const source = position(document.baselineRowOrder),
+      current = position(document.rowOrder);
     for (const [index, edit] of edits.entries()) {
       const level = direction === 'edit' && (edit.type === 'cell-value-set' || edit.type === 'row-moved') ? 'debug' : 'info';
       if (!shouldQueueLog(level)) continue;
@@ -418,8 +408,8 @@ export const useCsvEditorStore = defineStore('csv-editor', () => {
           idField,
           id: typeof id === 'string' ? id : null,
           isComment: row ? String(row.isComment) : null,
-          sourceRowIndex: document.baselineRowOrder.indexOf(edit.rowKey),
-          rowIndex: 'rowIndex' in edit ? edit.rowIndex : document.rowOrder.indexOf(edit.rowKey),
+          sourceRowIndex: source(edit.rowKey),
+          rowIndex: 'rowIndex' in edit ? edit.rowIndex : current(edit.rowKey),
           column: 'col' in edit ? edit.col : null,
           previousId: ids[0],
           nextId: ids[1],
