@@ -569,8 +569,8 @@
           "key": "file.factionDoctrine",
           "type": "object",
           "label": "舰队学说",
-          "description": "势力舰队生成的学说参数，决定舰队组成偏好",
-          "required": true,
+          "description": "省略整个舰队学说时，原版采用常规战舰、航母、相位舰权重 4、2、1，军官质量 2，舰船质量 3，舰船数量 2，自动装配随机化概率 0。",
+          "required": false,
           "editable": true,
           "nested": [
             {
@@ -580,7 +580,7 @@
               "description": "舰队中常规战舰的配比权重",
               "required": true,
               "editable": true,
-              "default": 5,
+              "default": 4,
               "min": 0,
               "max": 7
             },
@@ -602,7 +602,7 @@
               "description": "舰队中相位舰的配比权重",
               "required": true,
               "editable": true,
-              "default": 0,
+              "default": 1,
               "min": 0,
               "max": 7
             },
@@ -613,7 +613,7 @@
               "description": "军官技能等级和数量的质量系数 (1-5)",
               "required": true,
               "editable": true,
-              "default": 3,
+              "default": 2,
               "min": 1,
               "max": 5
             },
@@ -635,7 +635,7 @@
               "description": "舰队规模倾向 (越高舰队越大)",
               "required": true,
               "editable": true,
-              "default": 3,
+              "default": 2,
               "min": 1,
               "max": 5
             },
@@ -644,7 +644,7 @@
               "type": "integer",
               "label": "舰船规模",
               "description": "控制舰队组建时的舰船尺寸配比；数值越高，小型舰船占比越低",
-              "required": true,
+              "required": false,
               "editable": true,
               "default": 3,
               "min": 1,
@@ -655,11 +655,29 @@
               "type": "integer",
               "label": "侵略性",
               "description": "按此势力生成的舰队军官与舰船指挥官倾向 (1=谨慎，2=沉着，3=激进，4=激进或鲁莽，5=鲁莽)",
-              "required": true,
+              "required": false,
               "editable": true,
               "default": 3,
               "min": 1,
               "max": 5
+            },
+            {
+              "key": "fleets",
+              "type": "integer",
+              "label": "舰队数量",
+              "description": "舰队学说的舰队数量参数，默认值为 3",
+              "required": false,
+              "editable": true,
+              "default": 3
+            },
+            {
+              "key": "strictComposition",
+              "type": "boolean",
+              "label": "严格舰队构成",
+              "description": "使用舰队学说的严格构成规则",
+              "required": false,
+              "editable": true,
+              "default": false
             },
             {
               "key": "combatFreighterProbability",
@@ -701,7 +719,7 @@
               "description": "舰船自动装配时偏离最佳配置的概率",
               "required": false,
               "editable": true,
-              "default": 0.1,
+              "default": 0.25,
               "min": 0,
               "max": 1
             },
@@ -712,7 +730,7 @@
               "description": "军官从 officerSkills 列表以外选择技能的概率",
               "required": false,
               "editable": true,
-              "default": 1,
+              "default": 0,
               "min": 0,
               "max": 1
             },
@@ -733,7 +751,7 @@
               "description": "指挥官从 commanderSkills 列表以外选择技能的概率",
               "required": false,
               "editable": true,
-              "default": 1,
+              "default": 0,
               "min": 0,
               "max": 1
             },

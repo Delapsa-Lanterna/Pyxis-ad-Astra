@@ -82,6 +82,7 @@
 - 同一字段必须使用唯一的解析方式和类型规则，输入、校验与保存共同消费所属正式声明和解析入口。
 - 已提供的 null 必须按字段实际类型检查，局部内容只允许省略所属必填字段。
 - 完整文档必须按正式字段路径检查适用声明中的缺失必填值，局部覆盖只检查已提供值，数值项与数组下标沿同一字段规则定位。
+- 完整势力允许省略整个舰队学说；提供学说时必读 warships、carriers、phaseShips、officerQuality、shipQuality 和 numShips，显式对象的可选值采用原版读取默认值。
 - CSV 标准列及顺序必须唯一来自各表 schema 的 columns 声明，严禁新增独立列序资产或第二份手工列清单；正式表头回退和展示排序消费该声明。
 - CSV 列键必须在表内唯一；validation 的各项声明引用本表列键，integer、warningMin 和 warningMax 引用 number 控件列。
 - CSV 字段说明在对应列填写 `description` 字符串，换行作为正文保留；进入字段速览在对应列填写 `summary: true`，展示顺序消费列定义顺序。

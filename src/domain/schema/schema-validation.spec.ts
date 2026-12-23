@@ -143,6 +143,29 @@ it.each(['object', 'array'] as const)('checks complete %s cardinality while allo
   expect(schemaFieldIssues(root, empty, 'file', true)).toEqual([]);
   expect(schemaFieldIssues(root, type === 'object' ? { sample: [] } : [1])).toEqual([]);
 });
+it('accepts an omitted faction doctrine and requires the six game-read integers when supplied', () => {
+  const field = getSchema('faction')!
+    .sections!.flatMap((section) => section.fields)
+    .find((field) => field.key === 'file.factionDoctrine')!;
+  expect(schemaFieldIssues(field, undefined)).toEqual([]);
+  const required = ['warships', 'carriers', 'phaseShips', 'officerQuality', 'shipQuality', 'numShips'];
+  const doctrine = Object.fromEntries(required.map((key) => [key, 1]));
+  expect(schemaFieldIssues(field, doctrine)).toEqual([]);
+  for (const missing of required) {
+    const values = { ...doctrine };
+    delete values[missing];
+    expect(schemaFieldIssues(field, values).map((issue) => issue.path)).toEqual([field.key + '[' + JSON.stringify(missing) + ']']);
+  }
+  expect(Object.fromEntries(field.nested!.map((child) => [child.key, child.default]))).toMatchObject({
+    shipSize: 3,
+    aggression: 3,
+    fleets: 3,
+    strictComposition: false,
+    autofitRandomizeProbability: 0.25,
+    officerSkillsShuffleProbability: 0,
+    commanderSkillsShuffleProbability: 0,
+  });
+});
 it('checks game-read keys and empty collections in complete bundled definitions', () => {
   const faction = getSchema('faction')!.sections!.flatMap((section) => section.fields);
   for (const key of ['file.shipRoles', 'file.fleetCompositions']) {
