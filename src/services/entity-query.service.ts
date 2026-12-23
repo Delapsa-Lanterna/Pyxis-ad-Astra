@@ -1,6 +1,7 @@
 import { matchesEntityQueryScope } from '@/domain/project/query-scopes';
 import type {
   EntityData,
+  EntityLocationEntry,
   EntityTargetSnapshot,
   EntityIdentityIntent,
   QueryEntityPayload,
@@ -30,6 +31,19 @@ const readEntityList = new CachedSessionQuery<Omit<QueryEntityListPayload, 'sess
   invalidates: (parameters, invalidation) =>
     invalidation.queryScopes.some((scope) => matchesEntityQueryScope(scope, 'entity-list', parameters.kind, null)),
 });
+
+const locations = new CachedSessionQuery<Record<string, never>, EntityLocationEntry[]>({
+  queryKind: 'entity-list',
+  load: ({ sessionId }) => invokeCommand('query_entity_locations', { payload: { sessionId } }),
+  invalidates: (_, changes) =>
+    changes.entities.length > 0 ||
+    changes.tables.length > 0 ||
+    changes.queryScopes.some((scope) => scope.kind === 'entity-list' || scope.kind === 'csv-table-window'),
+});
+
+export function queryEntityLocations(sessionId: string, signal?: AbortSignal) {
+  return locations.read(sessionId, {}, signal);
+}
 
 const readEditTarget = {
   queryKind: 'entity-edit-target',

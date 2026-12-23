@@ -181,7 +181,13 @@ export type {
   CoreScanPayload,
   InvalidateCoreCachePayload,
 } from '@/shared/types/core-assets.types';
-export type { EntityData, QueryEntityPayload, QueryEntityListPayload } from '@/shared/types/entity-query.types';
+export type {
+  EntityData,
+  EntityLocationEntry,
+  EntityLocationTarget,
+  QueryEntityPayload,
+  QueryEntityListPayload,
+} from '@/shared/types/entity-query.types';
 export type {
   EntitySummaries,
   InvalidatedEntityRef,

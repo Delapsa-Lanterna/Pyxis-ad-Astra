@@ -6,6 +6,12 @@ import { capabilityBoundaryRule } from '../../capabilities/capability-boundary.m
 /** @type {Parameters<typeof testCapabilities>[0]} */
 const cases = [
   [
+    'entity-locations',
+    'src/app/composables/use-workspace-entity-search.ts',
+    'src/services/entity-query.service.ts',
+    'queryEntityLocations',
+  ],
+  [
     'code-deployment-wait',
     'src/app/composables/code-editor/use-code-editor-window.ts',
     'src/orchestrators/project-sync.orchestrator.ts',

@@ -51,6 +51,15 @@ async function createSessionRequest(modRoot: string, caller: 'main' | 'owner' | 
 }
 
 describe('complete browser workspace fixtures', () => {
+  it('locates local CSV rows and JSON files by the identities owned by the sample session', async () => {
+    const { workspace, project } = await createSessionRequest(workspaceRoots[0]!, 'main');
+    const entries = (await workspace.invoke('main', 'query_entity_locations', {
+      payload: { sessionId: project.manifest.sessionId },
+    })) as T.EntityLocationEntry[];
+    const ship = project.tables.get('ships')!.rows.find((row) => row.data.id)!;
+    expect(entries).toContainEqual({ kind: 'table', table: 'ships', id: ship.data.id, name: ship.data.name, rowKey: ship.rowKey });
+    for (const item of entries) if (item.kind !== 'table') expect(project.entities.has(project.entityKey(item.kind, item.id))).toBe(true);
+  });
   it.each(
     Object.values(JSON_DOCUMENT_DEFINITIONS).flatMap<{ kind: JsonDocumentKind; misc: MiscConfigDefinition | null; name: string }>(
       (definition) =>

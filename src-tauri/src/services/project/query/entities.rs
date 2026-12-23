@@ -1,12 +1,14 @@
 use super::super::definitions::entity_definitions::entity_definition;
-use super::super::model::ProjectSession;
+use super::super::model::{self, MISSION_LIST_TABLE_KEY, ProjectSession};
 use super::super::resources::entity_references::entity_list_resource_refs;
-use super::super::session::{lock_ready_session, session_handle};
+use super::super::session::{csv_tables, lock_ready_session, session_handle};
 use super::{entity_presentation, entity_targets, json_layers};
 use crate::domain::{entity_definitions, json_composition};
 use crate::errors::AppResult;
 use crate::models::file_content::JsonFileContent;
-use crate::models::{EntityData, EntityKind, ResourceSource};
+use crate::models::{
+    CsvTableKey, EntityData, EntityKind, EntityLocationEntry, EntityLocationTarget, ResourceSource,
+};
 use crate::services::project::sources::core;
 use crate::services::project::sources::documents::LoadedSpecRecord;
 use serde_json::Value;
@@ -99,6 +101,96 @@ pub(in crate::services::project) fn query_entity_batch(
         })
         .collect()
 }
+/// List lightweight local identities without resolving editor targets, documents or images.
+pub fn query_entity_locations(session_id: &str) -> AppResult<Vec<EntityLocationEntry>> {
+    let handle = session_handle(session_id)?;
+    let mut session = lock_ready_session(&handle)?;
+    let mut entries = Vec::new();
+    for spec in model::csv_table_specs() {
+        let table = spec.key;
+        if table == CsvTableKey::CorvusSpawnpoints
+            || !session.manifest.table_summaries[&table].available
+        {
+            continue;
+        }
+        csv_tables::ensure_registered_table_rows(&mut session, table)?;
+        for row in csv_tables::loaded_registered_csv_rows(&session, table)? {
+            if row.is_comment {
+                continue;
+            }
+            let Some(id) = model::string_from_row(&row.data, spec.entity_id_field) else {
+                continue;
+            };
+            if table == CsvTableKey::Skills
+                && !entity_definitions::csv_id_active(
+                    EntityKind::Skill,
+                    row.data[spec.entity_id_field].as_str().expect("string ID"),
+                )
+            {
+                continue;
+            }
+            entries.push(EntityLocationEntry {
+                id,
+                name: model::string_from_row(&row.data, "name").unwrap_or_default(),
+                target: EntityLocationTarget::Table {
+                    table,
+                    row_key: row.row_key.clone(),
+                },
+            });
+        }
+    }
+    for file in session.variant_files.iter() {
+        entries.push(EntityLocationEntry {
+            id: file.variant_id.clone(),
+            name: model::string_field(&file.data, "displayName").unwrap_or_default(),
+            target: EntityLocationTarget::Variant,
+        });
+    }
+    for file in session.skin_files.iter() {
+        entries.push(EntityLocationEntry {
+            id: file.skin_hull_id.clone(),
+            name: model::string_field(&file.data, "hullName").unwrap_or_default(),
+            target: EntityLocationTarget::Skin,
+        });
+    }
+    for (id, file) in session.faction_files.iter() {
+        entries.push(EntityLocationEntry {
+            id: id.clone(),
+            name: model::string_field(&file.data, "displayName").unwrap_or_default(),
+            target: EntityLocationTarget::Faction,
+        });
+    }
+    for (id, file) in session.projectile_specs.iter() {
+        if file.location.source == ResourceSource::Mod {
+            entries.push(EntityLocationEntry {
+                id: id.clone(),
+                name: String::new(),
+                target: EntityLocationTarget::Projectile,
+            });
+        }
+    }
+    if session.manifest.entity_summaries.missions > 0 {
+        csv_tables::ensure_session_table_rows(&mut session, MISSION_LIST_TABLE_KEY)?;
+        let table = csv_tables::session_table(&session, MISSION_LIST_TABLE_KEY)?;
+        for row in csv_tables::loaded_csv_rows(table, MISSION_LIST_TABLE_KEY)? {
+            if row.is_comment {
+                continue;
+            }
+            if let Some(id) = row.data.get("mission").and_then(Value::as_str)
+                && entity_definitions::csv_id_active(EntityKind::Mission, id)
+                && !id.trim().is_empty()
+            {
+                entries.push(EntityLocationEntry {
+                    id: id.trim().to_owned(),
+                    name: model::string_from_row(&row.data, "name").unwrap_or_default(),
+                    target: EntityLocationTarget::Mission,
+                });
+            }
+        }
+    }
+    Ok(entries)
+}
+
 pub fn query_entity_list(session_id: &str, kind: EntityKind) -> AppResult<Vec<EntityData>> {
     let handle = session_handle(session_id)?;
     let mut session = lock_ready_session(&handle)?;
@@ -255,7 +347,6 @@ mod tests {
     use crate::services::project_sync::release_project_session;
 
     use super::super::super::definitions::entity_definitions::registered_mission_rows;
-    use super::super::super::model::MISSION_LIST_TABLE_KEY;
     use super::super::super::session::open_project_session_traced;
     use super::*;
     #[cfg(test)]
@@ -276,6 +367,51 @@ mod tests {
     use std::fs;
     #[cfg(test)]
     use std::sync::Arc;
+
+    #[test]
+    fn location_catalog_resolves_only_local_business_identities() {
+        let root = project_workspace("entity_catalog");
+        fs::create_dir_all(root.join("data/hulls")).unwrap();
+        fs::create_dir_all(root.join("data/campaign")).unwrap();
+        fs::create_dir_all(root.join("data/missions")).unwrap();
+        fs::write(
+            root.join("data/hulls/ship_data.csv"),
+            "id,name\nship_a,Sample\n#comment,Comment\n,Blank\nship_a,Duplicate\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("data/campaign/sim_opponents.csv"),
+            "variant id\nopponent\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("data/missions/mission_list.csv"),
+            "mission,name\nexample,Example\n",
+        )
+        .unwrap();
+        let manifest = open_project_session_traced(
+            &root,
+            None,
+            &mut PerformanceTrace::new("project.openSession"),
+        )
+        .unwrap();
+        let read =
+            || serde_json::to_value(query_entity_locations(&manifest.session_id).unwrap()).unwrap();
+        let first = read();
+        assert_eq!(read(), first);
+        let entries = first.as_array().unwrap();
+        assert_eq!(entries.len(), 4);
+        assert_eq!(entries[0]["table"], "ships");
+        assert_eq!(entries[0]["name"], "Sample");
+        assert_eq!(entries[0]["id"], "ship_a");
+        assert_ne!(entries[0]["rowKey"], entries[1]["rowKey"]);
+        assert_eq!(entries[2]["id"], "opponent");
+        assert_eq!(entries[3]["kind"], "mission");
+        assert_eq!(entries[3]["name"], "Example");
+        release_project_session(&manifest.session_id).unwrap();
+        assert!(query_entity_locations(&manifest.session_id).is_err());
+        root.close().unwrap();
+    }
 
     #[test]
     fn faction_list_prepares_one_index_and_matches_loaded_nested_targets() {

@@ -16,7 +16,8 @@ import { gameCommands } from './queries';
 import { normalizeFsPath, pathBelongsToRoot, relativePathFromRoot } from '@/shared/lib/paths';
 import { initializeWindowsPathCase } from '@/shared/lib/paths';
 import { windowsPathCaseFixture } from '../fixtures/windows-path-case';
-import { cell, formatModVersion } from '@/shared/lib/starsector';
+import { isCsvBusinessRow } from '@/domain/csv-editor/csv-rule-context';
+import { cell, csvIdentityColumn, formatModVersion } from '@/shared/lib/starsector';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import { nexerelinFactionPath } from '@/domain/json-editor/json-config-entities';
 import { miscConfigDefinition } from '@/domain/misc-config';
@@ -503,6 +504,30 @@ export function createBrowserWorkspace(
           overview: null,
           warnings: [],
         };
+      case 'query_entity_locations': {
+        const entries: T.EntityLocationEntry[] = [];
+        for (const [table, value] of receiver.tables) {
+          if (table === 'corvusSpawnpoints') continue;
+          for (const row of value.rows) {
+            if (!isCsvBusinessRow(row, table)) continue;
+            entries.push({
+              kind: 'table',
+              table,
+              rowKey: row.rowKey,
+              id: cell(row.data[csvIdentityColumn(table)]),
+              name: cell(row.data.name),
+            });
+          }
+        }
+        for (const { kind, id, data } of receiver.entities.values()) {
+          if (kind === 'skin' || kind === 'variant' || kind === 'faction' || kind === 'mission' || kind === 'projectile') {
+            const value = isRowData(data) ? data : {};
+            const name = kind === 'mission' && isRowData(value.list) ? value.list.name : (value.displayName ?? value.hullName);
+            entries.push({ kind, id, name: cell(name) });
+          }
+        }
+        return entries;
+      }
       case 'query_entity_list':
         return [...receiver.entities.values()]
           .filter((entity) => entity.kind === payload.kind)

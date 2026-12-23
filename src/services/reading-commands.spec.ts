@@ -4,6 +4,7 @@ import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { querySourceOptionCatalog, queryImageSourceOptions } from './source-catalog.service';
 import { querySessionHullReferences } from './hull-reference.service';
 import {
+  queryEntityLocations,
   querySessionEntity,
   querySessionEntityList,
   querySessionEntityEditTarget,
@@ -71,6 +72,7 @@ const cases: Array<[string, () => Promise<unknown>, object, unknown]> = [
     { groups: [], hullNames: {}, sprites: {}, builtInWeaponSlots: {} },
   ],
   ['query_entity', () => querySessionEntity(sessionId, 'ship', 'demo'), { sessionId, kind: 'ship', id: 'demo' }, null],
+  ['query_entity_locations', () => queryEntityLocations(sessionId), { sessionId }, []],
   ['query_entity_list', () => querySessionEntityList(sessionId, 'ship'), { sessionId, kind: 'ship' }, []],
   [
     'query_entity_edit_target',
@@ -111,6 +113,17 @@ afterEach(() => {
 });
 
 describe('formal reading protocols', () => {
+  it('shares repeated and concurrent identity catalogs until the session releases them', async () => {
+    const entry = { kind: 'table', table: 'ships', id: 'one', name: 'One', rowKey: 'one-row' };
+    invoke.mockResolvedValue([entry]);
+    const [first, second] = await Promise.all([queryEntityLocations(sessionId), queryEntityLocations(sessionId)]);
+    expect(second).toBe(first);
+    expect(await queryEntityLocations(sessionId)).toBe(first);
+    expect(invoke).toHaveBeenCalledOnce();
+    invalidateQueryCacheForSession(sessionId);
+    expect(await queryEntityLocations(sessionId)).toEqual([entry]);
+    expect(invoke).toHaveBeenCalledTimes(2);
+  });
   it('shares only search keys and uses the version of each validation baseline', async () => {
     const baseVersions = [{ path: 'ships.csv', fingerprint: 'same' }];
     const row = { rowKey: 'row', isComment: false, data: { id: 'match' } };

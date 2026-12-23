@@ -1,5 +1,6 @@
 use super::{
-    EntityEditTarget, EntityKind, FileVersion, JsonComposition, ProjectSessionId, ResourceRef,
+    CsvTableKey, EntityEditTarget, EntityKind, FileVersion, JsonComposition, ProjectSessionId,
+    ResourceRef,
 };
 use crate::models::file_content::JsonFileContent;
 use serde::{Deserialize, Serialize};
@@ -30,6 +31,35 @@ pub struct QueryEntityPayload {
 pub struct QueryEntityListPayload {
     pub session_id: ProjectSessionId,
     pub kind: EntityKind,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EntityLocationsPayload {
+    pub session_id: ProjectSessionId,
+}
+
+#[derive(Debug, Serialize)]
+pub struct EntityLocationEntry {
+    pub id: String,
+    pub name: String,
+    #[serde(flatten)]
+    pub target: EntityLocationTarget,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum EntityLocationTarget {
+    Table { table: CsvTableKey, row_key: String },
+    Skin,
+    Variant,
+    Faction,
+    Mission,
+    Projectile,
 }
 
 #[cfg(test)]
