@@ -19,9 +19,9 @@ export function createJavaComponentPreview() {
     phase: 'idle',
     installation: 'missing',
     jdtVersion: '3.47.0',
-    downloadBytes: 16423216,
+    downloadBytes: 18057079,
     installedBytes: 0,
-    installationPath: 'C:/示例配置/组件缓存/java-analysis/dependencies/jdt-3.47.0-fixed',
+    installationPath: 'C:/示例配置/组件缓存/java-analysis/dependencies/jdt-3.47.0-d4c70ffdbdb26fc8',
     logPath: 'C:/示例配置/java-analysis/logs',
     stagedBytes: 0,
     instances: 0,
@@ -70,7 +70,7 @@ export function createJavaComponentPreview() {
           return;
         case 'cancel_java_analysis':
           return String(args.operationKey) === state.operationKey
-            ? publish({ active: false, phase: 'cancelled', stagedBytes: 1024 * 1024 })
+            ? publish({ active: false, phase: 'cancelled', stagedBytes: state.progress?.completedBytes ?? 0 })
             : structuredClone(state);
         case 'manage_java_analysis': {
           const action = args.action as JavaManagementAction;
@@ -89,7 +89,7 @@ export function createJavaComponentPreview() {
               active: true,
               phase: 'downloading',
               error: null,
-              progress: { phase: 'downloading', completedBytes: 4096000, totalBytes: 16423216, filesDone: 5, filesTotal: 27 },
+              progress: { phase: 'downloading', completedBytes: 5691828, totalBytes: state.downloadBytes, filesDone: 5, filesTotal: 28 },
             });
             return completed;
           }

@@ -9,7 +9,7 @@ export async function verifyJavaAnalysis(page, artifacts) {
   const main = page.frameLocator('iframe[data-window="main"]');
   const card = main.locator('section').filter({ has: main.getByRole('heading', { name: 'Java 分析', exact: true }) });
   await card.getByRole('button', { name: '下载安装', exact: true }).waitFor();
-  await card.getByText('目标版本 JDT 3.47.0 · 下载大小 15.66 MiB', { exact: false }).waitFor();
+  await card.getByText('目标版本 JDT 3.47.0 · 下载大小 17.22 MiB', { exact: false }).waitFor();
   const headings = await main.locator('section > h3').allTextContents();
   const index = headings.indexOf('Java 分析');
   assert.equal(headings[index - 1], '配置文件');
@@ -29,6 +29,7 @@ export async function verifyJavaAnalysis(page, artifacts) {
   const started = performance.now();
   await card.getByRole('button', { name: '下载安装', exact: true }).click();
   await card.getByText('正在下载', { exact: false }).waitFor();
+  await card.getByText('5/28 个文件 · 5.43 MiB/17.22 MiB', { exact: false }).waitFor();
   checks.push({ downloadInteractionMilliseconds: performance.now() - started });
   await card.screenshot({ path: join(artifacts, 'download.png') });
   const staleCancel = await page.evaluate(() => {
@@ -52,7 +53,7 @@ export async function verifyJavaAnalysis(page, artifacts) {
   await page.evaluate(() =>
     Reflect.get(globalThis, 'browserWorkspace').javaAnalysis.publish({
       installation: 'installed',
-      installedBytes: 16777216,
+      installedBytes: 18062061,
       phase: 'succeeded',
       error: null,
       instances: 1,
@@ -60,7 +61,7 @@ export async function verifyJavaAnalysis(page, artifacts) {
     }),
   );
   await card.getByText('已安装版本 JDT 3.47.0', { exact: false }).waitFor();
-  await card.getByText('16.00 MiB', { exact: true }).waitFor();
+  await card.getByText('17.23 MiB', { exact: true }).waitFor();
   assert.equal(await card.getByText('下载大小', { exact: false }).count(), 0);
   assert.equal(await card.getByRole('button', { name: '检查并修复', exact: true }).isDisabled(), true);
   assert.equal(await card.getByRole('button', { name: '移除组件', exact: true }).isDisabled(), true);

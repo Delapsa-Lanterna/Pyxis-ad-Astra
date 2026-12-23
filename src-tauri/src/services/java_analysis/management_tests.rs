@@ -53,6 +53,10 @@ fn management_subscriptions_refresh_failure_and_closed_state() {
     assert_eq!(manager.snapshot().unwrap().installed_bytes, 0);
     assert!(!runtime.paths().root.exists());
     let package = runtime.package();
+    assert_eq!(
+        manager.snapshot().unwrap().download_bytes,
+        package.artifacts.iter().map(|file| file.bytes).sum::<u64>()
+    );
     let directory = runtime
         .dependency_directory()
         .unwrap()
@@ -229,11 +233,29 @@ fn live_management_install_repair_selfcheck_stop_remove_and_release() {
     let started = Instant::now();
     let downloaded = execute(ManagementAction::Download);
     let download_ms = started.elapsed().as_secs_f64() * 1000.0;
-    assert_eq!(downloaded.download_bytes, 16_423_216);
     assert_eq!(downloaded.installation, "installed");
     let package = runtime.package();
-    let installation = runtime.paths().dependencies.join(&package.version);
-    assert_eq!(fs::read_dir(installation.join("lib")).unwrap().count(), 27);
+    let installation = runtime
+        .dependency_directory()
+        .unwrap()
+        .join(&package.version);
+    let libraries = fs::read_dir(installation.join("lib")).unwrap();
+    let mut count = 0;
+    let mut bytes = 0;
+    for library in libraries {
+        count += 1;
+        bytes += library.unwrap().metadata().unwrap().len();
+    }
+    assert_eq!(count, package.artifacts.len());
+    assert_eq!(downloaded.download_bytes, bytes);
+    assert_eq!(
+        downloaded.installed_bytes,
+        bytes
+            + fs::metadata(installation.join("engine.json"))
+                .unwrap()
+                .len()
+    );
+    assert!(runtime.installed().unwrap());
     let jar = installation.join(&package.artifacts[0].path);
     fs::write(&jar, b"fixture corruption").unwrap();
     assert_eq!(execute(ManagementAction::Refresh).installation, "damaged");
@@ -389,7 +411,7 @@ fn live_management_install_repair_selfcheck_stop_remove_and_release() {
     runtime.shutdown().unwrap();
     println!(
         "{}",
-        json!({"downloadMilliseconds":download_ms,"snapshotMeanMilliseconds":snapshot_ms,"selfCheckMilliseconds":self_check_ms,"shutdownWaitMilliseconds":shutdown_ms,"jarFiles":27,"logFiles":saved_logs,"deliveries":deliveries.lock().unwrap().len(),"workspaceFiles":0,"instances":0,"projects":0})
+        json!({"downloadMilliseconds":download_ms,"snapshotMeanMilliseconds":snapshot_ms,"selfCheckMilliseconds":self_check_ms,"shutdownWaitMilliseconds":shutdown_ms,"jarFiles":count,"downloadBytes":bytes,"installedBytes":downloaded.installed_bytes,"logFiles":saved_logs,"deliveries":deliveries.lock().unwrap().len(),"workspaceFiles":0,"instances":0,"projects":0})
     );
     drop(manager);
     drop(runtime);

@@ -40,7 +40,7 @@ function snapshot(patch: Partial<JavaManagementSnapshot> = {}): JavaManagementSn
     phase: 'idle',
     installation: 'missing',
     jdtVersion: '3.47.0',
-    downloadBytes: 16423216,
+    downloadBytes: 18057079,
     installedBytes: 0,
     installationPath: 'G:/sample/config/java-analysis/dependencies/fixed',
     logPath: 'G:/sample/config/java-analysis/logs',
@@ -79,17 +79,17 @@ describe('Java component management card', () => {
   it('shows installed version and measured files separately from download inventory', async () => {
     const wrapper = card();
     await flushPromises();
-    expect(wrapper.text()).toContain('目标版本 JDT 3.47.0 · 下载大小 15.66 MiB');
-    receive(snapshot({ revision: 2, installation: 'installed', installedBytes: 16777216 }));
+    expect(wrapper.text()).toContain('目标版本 JDT 3.47.0 · 下载大小 17.22 MiB');
+    receive(snapshot({ revision: 2, installation: 'installed', installedBytes: 18062061 }));
     await flushPromises();
     expect(wrapper.text()).toContain('已安装版本 JDT 3.47.0');
     expect(wrapper.text()).toContain('安装占用');
-    expect(wrapper.text()).toContain('16.00 MiB');
+    expect(wrapper.text()).toContain('17.23 MiB');
     expect(wrapper.text()).not.toContain('下载大小');
     receive(snapshot({ revision: 3, installation: 'missing' }));
     await flushPromises();
     expect(wrapper.text()).not.toContain('安装占用');
-    expect(wrapper.text()).toContain('下载大小 15.66 MiB');
+    expect(wrapper.text()).toContain('下载大小 17.22 MiB');
   });
   it('keeps dangerous actions red and blocks dependency changes while analysis is active', async () => {
     const wrapper = card();
