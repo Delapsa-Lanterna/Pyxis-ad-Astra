@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { parseArgs } from 'node:util';
+import { fileHash } from '../shared/test-output.mjs';
 import { checkLocation, runBrowser } from './runtime.mjs';
 import { demoBase } from './build.mjs';
 import { serve } from './serve.mjs';
@@ -190,6 +191,64 @@ await runBrowser('preview', values, async ({ newPage, artifacts }) => {
     await open({ view: 'preview', mod: polaris.id, id: entity.id });
     await page.frameLocator('iframe[data-window^="window-"]').locator('.preview-window').waitFor();
   });
+  await check('weapon preview texture packaging', async () => {
+    await open({ view: 'preview', mod: 'starsector-core', id: 'ionbeam' });
+    await page.frameLocator('iframe[data-window^="window-"]').locator('.preview-canvas-stage[aria-busy="false"]').waitFor();
+    const samples = await page.evaluate(async () => {
+      const workspace = Reflect.get(globalThis, 'browserWorkspace');
+      const images = new Map();
+      let count = 0;
+      for (const project of workspace.projects) {
+        const resources = [];
+        for (const entity of project.entities.values()) {
+          if (!['weapon', 'projectile'].includes(entity.kind)) continue;
+          if (entity.kind === 'weapon' && entity.data.spec.specClass !== 'beam') continue;
+          const refs = entity.resourceRefs;
+          count++;
+          const keys = refs.contrailTexture
+            ? ['contrailTexture']
+            : refs.projectileBody
+              ? ['projectileBody', 'projectileTrail']
+              : ['fringeTexture', 'coreTexture'];
+          for (const key of ['hitGlow', ...keys]) resources.push(refs[key]);
+        }
+        const batch = await workspace.invoke('main', 'query_resource_data_urls', {
+          payload: { sessionId: project.manifest.sessionId, resources },
+        });
+        for (const ref of batch.entries) {
+          if (!ref.dataUrl) throw Error(ref.ownerId + ' missing ' + ref.key);
+          const root = ref.source === 'core' ? 'starsector-core' : project.manifest.modRoot.split('/').slice(-2).join('/');
+          images.set(root + '/' + ref.relPath, ref.dataUrl);
+        }
+      }
+      const results = await Promise.all(
+        [...images].map(async ([path, url]) => {
+          const image = new globalThis.Image();
+          image.src = url;
+          await image.decode();
+          const response = await fetch(url);
+          if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== 'image/png')
+            throw Error('Invalid PNG response for ' + path);
+          const data = await response.arrayBuffer();
+          const digest = await crypto.subtle.digest('SHA-256', data);
+          return {
+            path,
+            bytes: data.byteLength,
+            width: image.naturalWidth,
+            height: image.naturalHeight,
+            hash: Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, '0')).join(''),
+          };
+        }),
+      );
+      return { count, results };
+    });
+    assert.equal(samples.count, 66);
+    assert.equal(samples.results.length, 20);
+    for (const image of samples.results) {
+      assert.ok(image.width > 0 && image.height > 0 && image.bytes > 0, image.path);
+      assert.equal(image.hash, await fileHash('src/test/browser/game/' + image.path), image.path);
+    }
+  });
   for (const view of ['text', 'code'])
     await check(view + ' file, line and column', async () => {
       await open({ view, mod: polaris.id, path: 'mod_info.json', line: '3', column: '4' });
@@ -294,5 +353,5 @@ await runBrowser('preview', values, async ({ newPage, artifacts }) => {
     await page.locator('#browser-location-error').waitFor();
     assert.match(await page.locator('#browser-location-error').innerText(), /项目不存在/);
   });
-  return { checks, runs: [], errors };
+  return { checks, runs: [], errors, environment: initial.environment };
 }).finally(() => server?.close());

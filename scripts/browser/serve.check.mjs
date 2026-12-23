@@ -8,6 +8,7 @@ import { serve } from './serve.mjs';
 /** @type {Array<[string, number, string]>} */
 const cases = [
   ['/package.json', 200, '/'],
+  ['/preview/src/test/browser/game/starsector-core/graphics/fx/beam_laser_fringe.png', 200, '/preview/'],
   ['/missing-fixture.json', 404, '/'],
   ['/%2e%2e%2fpackage.json', 403, '/'],
   ['/%ZZ', 400, '/'],
@@ -68,8 +69,9 @@ for (const [url, status, base] of cases) {
       const body = await completed;
       assert.equal(response.status, status);
       if (status === 200) {
-        assert.deepEqual(body, await readFile('package.json'));
-        assert.equal(headers.get('Content-Type'), 'application/json');
+        const file = url.slice(base.length);
+        assert.deepEqual(body, await readFile(file));
+        assert.equal(headers.get('Content-Type'), file.endsWith('.png') ? 'image/png' : 'application/json');
       }
     } finally {
       context.mock.restoreAll();

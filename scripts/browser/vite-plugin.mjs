@@ -19,10 +19,12 @@ export function browserTestPlugin(mode = 'preview') {
     },
     async config(_config, environment) {
       const paths = [];
+      const media = [];
       for (const folder of ['src', 'schemas', 'scripts/browser', 'scripts/shared']) {
         for (const path of await readdir(root + folder, { recursive: true }))
           if (/\.(vue|ts|mjs|mts|css|json|csv|ship|skin|wpn|proj|variant|system|skill|faction|txt)$/.test(path))
             paths.push(folder + '/' + path.replaceAll('\\', '/'));
+          else if (/\.(png|jpg|jpeg|ogg|svg|fnt|java)$/.test(path)) media.push(folder + '/' + path.replaceAll('\\', '/'));
       }
       paths.push('package-lock.json', 'vite.config.ts');
       paths.sort();
@@ -33,6 +35,16 @@ export function browserTestPlugin(mode = 'preview') {
           .update(path)
           .update('\0')
           .update(/** @type {string} */ (sources[index]))
+          .update('\0'),
+      );
+      // Media affects the build identity but does not contribute text to the generated font.
+      media.sort();
+      const bytes = await Promise.all(media.map((path) => readFile(root + path)));
+      media.forEach((path, index) =>
+        hash
+          .update(path)
+          .update('\0')
+          .update(/** @type {Buffer} */ (bytes[index]))
           .update('\0'),
       );
       metadata = {
