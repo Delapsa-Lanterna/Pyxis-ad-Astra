@@ -15,6 +15,8 @@ use std::fs::{self, File};
 use std::io::{Error, ErrorKind, Write};
 #[cfg(windows)]
 use std::os::windows::ffi::OsStrExt;
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process;
 #[cfg(windows)]
@@ -23,7 +25,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, Weak};
 use walkdir::WalkDir;
 #[cfg(windows)]
-use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW, ReplaceFileW};
+use windows_sys::Win32::Foundation::ERROR_UNABLE_TO_MOVE_REPLACEMENT_2;
+#[cfg(windows)]
+use windows_sys::Win32::Storage::FileSystem::{
+    DELETE, MOVEFILE_WRITE_THROUGH, MoveFileExW, ReplaceFileW,
+};
 
 static ROOT_WRITE_COORDINATORS: LazyLock<Mutex<BTreeMap<String, Weak<RootWriteCoordinator>>>> =
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
@@ -876,26 +882,54 @@ fn publish_file(temporary: &Path, target: &Path, replace: bool) -> Result<(), Er
     };
     let output = wide(target);
     let prepared = wide(temporary);
-    // Both paths are absolute, NUL-terminated and backed by live storage for the synchronous call.
-    // ReplaceFile preserves target metadata, while MoveFileEx refuses a concurrent creation.
-    let success = unsafe {
-        if replace {
-            ReplaceFileW(
-                output.as_ptr(),
-                prepared.as_ptr(),
-                ptr::null(),
-                0,
-                ptr::null(),
-                ptr::null(),
-            )
-        } else {
-            MoveFileExW(prepared.as_ptr(), output.as_ptr(), MOVEFILE_WRITE_THROUGH)
+    // All three paths are absolute, NUL-terminated and live for the synchronous calls.
+    let move_new = |from: &[u16]| {
+        if unsafe { MoveFileExW(from.as_ptr(), output.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
+            return Err(Error::last_os_error());
         }
-    };
-    if success == 0 {
-        Err(Error::last_os_error())
-    } else {
         Ok(())
+    };
+    if !replace {
+        return move_new(&prepared);
+    }
+    // Keep delete sharing throughout publication. An explicit destination displaces the old
+    // file by rename, avoiding ReplaceFile's implicit temporary-name deletion (ERROR 1175).
+    let _source = File::options().access_mode(DELETE).open(target)?;
+    let (previous, reservation) = reserve_temporary(target)?;
+    drop(reservation);
+    let displaced = wide(&previous);
+    let success = unsafe {
+        ReplaceFileW(
+            output.as_ptr(),
+            prepared.as_ptr(),
+            displaced.as_ptr(),
+            0,
+            ptr::null(),
+            ptr::null(),
+        )
+    };
+    let failure = (success == 0).then(Error::last_os_error);
+    // With ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 the original is at the named destination.
+    if failure.as_ref().and_then(Error::raw_os_error)
+        == Some(ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 as i32)
+    {
+        move_new(&displaced).map_err(|error| {
+            Error::other(format!(
+                "恢复被替换文件失败 ({}): {error}",
+                previous.display()
+            ))
+        })?;
+    } else if let Err(error) = fs::remove_file(&previous)
+        && error.kind() != ErrorKind::NotFound
+    {
+        return Err(Error::other(format!(
+            "清理替换文件失败 ({}): {error}",
+            previous.display()
+        )));
+    }
+    match failure {
+        Some(error) => Err(error),
+        None => Ok(()),
     }
 }
 
@@ -909,21 +943,26 @@ fn publish_file(temporary: &Path, target: &Path, replace: bool) -> Result<(), Er
     }
 }
 
+fn reserve_temporary(path: &Path) -> Result<(PathBuf, File), Error> {
+    static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
+    loop {
+        let sequence = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
+        let temporary = path.with_file_name(format!(".pyxis-{}-{sequence}.tmp", process::id()));
+        match File::create_new(&temporary) {
+            Ok(file) => return Ok((temporary, file)),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 fn publish_bytes(
     path: &Path,
     bytes: &[u8],
     prepare: impl FnOnce() -> AppResult<bool>,
 ) -> AppResult<()> {
-    static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
-    let (temporary, mut file) = loop {
-        let sequence = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
-        let temporary = path.with_file_name(format!(".pyxis-{}-{sequence}.tmp", process::id()));
-        match File::create_new(&temporary) {
-            Ok(file) => break (temporary, file),
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(AppError::from(error).at_path(path)),
-        }
-    };
+    let (temporary, mut file) =
+        reserve_temporary(path).map_err(|error| AppError::from(error).at_path(path))?;
     let prepared = file.write_all(bytes).and_then(|_| file.sync_all());
     drop(file);
     let published = prepared
@@ -1195,9 +1234,6 @@ mod tests {
     use std::fs::OpenOptions;
     #[cfg(test)]
     use std::io::{Error, ErrorKind, Read};
-    #[cfg(windows)]
-    #[cfg(test)]
-    use std::os::windows::fs::OpenOptionsExt;
     #[cfg(test)]
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
@@ -1306,6 +1342,60 @@ mod tests {
         )
         .unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"original");
+        root.close().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn repeated_replacement_preserves_streams_and_releases_displaced_names() {
+        let root = project_workspace("preserve_metadata");
+        let target = root.join("sample.variant");
+        let stream = root.join("sample.variant:fixture");
+        fs::write(&target, "initial").unwrap();
+        fs::write(&stream, [0, 1, 7, 8]).unwrap();
+        let created = fs::metadata(&target).unwrap().created().unwrap();
+        let mut last = "initial".to_owned();
+        for index in 0..64 {
+            let mut reader = File::open(&target).unwrap();
+            let value = format!("revision-{index}");
+            let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+            builder
+                .text_file("sample.variant", Some(value.clone()))
+                .unwrap();
+            let result = builder.apply().unwrap();
+            assert_eq!(result.len(), 1);
+            let mut held = String::new();
+            reader.read_to_string(&mut held).unwrap();
+            drop(reader);
+            assert_eq!(held, last);
+            assert_eq!(fs::read_to_string(&target).unwrap(), value);
+            assert_eq!(fs::read(&stream).unwrap(), [0, 1, 7, 8]);
+            assert_eq!(fs::metadata(&target).unwrap().created().unwrap(), created);
+            assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+            last = value;
+        }
+        root.close().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn replacement_failure_releases_both_reserved_names() {
+        let root = project_workspace("publish_readonly");
+        let target = root.join("original.txt");
+        fs::write(&target, "before").unwrap();
+        let original = fs::metadata(&target).unwrap().permissions();
+        let mut locked = original.clone();
+        locked.set_readonly(true);
+        fs::set_permissions(&target, locked).unwrap();
+        let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+        builder
+            .text_file("original.txt", Some("after".into()))
+            .unwrap();
+        let result = builder.apply();
+        fs::set_permissions(&target, original).unwrap();
+        assert!(result.is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"before");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
         root.close().unwrap();
     }
 
