@@ -200,7 +200,13 @@ pub(in crate::services::project) fn query_joint_edit_values(
     #[cfg(test)]
     JOINT_GRAPH_BUILDS.with(|count| count.set(count.get() + 1));
     let (reference_settings, damage_icons) = reference_settings(&session)?;
+    let _core_paths = session
+        .manifest
+        .starsector_root
+        .as_ref()
+        .map(|game| PathReadBatch::new(&Path::new(game).join("starsector-core")));
     let mut graph = JointGraph {
+        layers: None,
         sources: joint_sources(&session)?,
         session: &mut session,
         records: BTreeMap::new(),
@@ -457,7 +463,7 @@ fn renders_loaded_missiles(data: &Value) -> bool {
 
 fn catalog_spec(
     session: &ProjectSession,
-    layers: &mut JsonLayerBatch<'_>,
+    layers: &mut JsonLayerBatch,
     kind: EntityKind,
     id: &str,
     core: Option<&BTreeMap<String, LoadedSpecRecord>>,
@@ -830,6 +836,7 @@ fn module_variant_catalog(
         });
     }
     let mut graph = JointGraph {
+        layers: None,
         sources: joint_sources(session)?,
         session,
         records: BTreeMap::new(),
@@ -921,6 +928,7 @@ fn catalog_wing_previews(
         return Ok(BTreeMap::new());
     }
     let mut graph = JointGraph {
+        layers: None,
         sources: joint_sources(session)?,
         session,
         records: BTreeMap::new(),
@@ -1258,6 +1266,7 @@ enum JointGraphScope {
     HullCatalog,
 }
 struct JointGraph<'a> {
+    layers: Option<JsonLayerBatch>,
     sources: SourceReader,
     session: &'a mut ProjectSession,
     records: BTreeMap<String, JointEditRecord>,
@@ -1415,7 +1424,8 @@ impl JointGraph<'_> {
             .map(|(_, source)| source.content.to_json())
             .transpose()?;
         let value = self.projected_value(&key, value);
-        let composition = query_entity_presentation::entity_composition(self.session, &target)?;
+        let composition =
+            query_entity_presentation::entity_composition(self.session, &target, &mut self.layers)?;
         let effective = value
             .as_ref()
             .map(|value| {

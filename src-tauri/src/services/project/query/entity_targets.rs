@@ -422,7 +422,7 @@ pub fn query_entity_identity_intent(
         });
     }
     let inherits = next != source.id
-        && entity_presentation::entity_composition(&session, source)?
+        && entity_presentation::entity_composition(&session, source, &mut None)?
             .is_some_and(|composition| !composition.layers.is_empty() && !composition.replace);
     let mut next_write = source.write.clone();
     next_write.rel_path = relative;

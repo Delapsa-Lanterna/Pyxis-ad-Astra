@@ -14,13 +14,26 @@ use std::collections::BTreeMap;
 pub(in crate::services::project) fn entity_composition(
     session: &ProjectSession,
     target: &EntityEditTarget,
+    batch: &mut Option<JsonLayerBatch>,
 ) -> AppResult<Option<JsonComposition>> {
-    EntityPresentation::new(session).composition(target)
+    if !target
+        .source
+        .as_ref()
+        .is_some_and(|source| source.source == ResourceSource::Mod)
+        || entity_definitions::entity_spec_definition(target.kind).is_none()
+    {
+        return Ok(None);
+    }
+    let layers = match batch {
+        Some(layers) => layers,
+        None => batch.insert(JsonLayerBatch::new(session)?),
+    };
+    layers.read(&target.write.rel_path).map(Some)
 }
 
 pub(super) struct EntityPresentation<'a> {
     session: &'a ProjectSession,
-    layers: Option<JsonLayerBatch<'a>>,
+    layers: Option<JsonLayerBatch>,
 }
 impl<'a> EntityPresentation<'a> {
     pub fn new(session: &'a ProjectSession) -> Self {
@@ -29,28 +42,13 @@ impl<'a> EntityPresentation<'a> {
             layers: None,
         }
     }
-    fn composition(&mut self, target: &EntityEditTarget) -> AppResult<Option<JsonComposition>> {
-        if !target
-            .source
-            .as_ref()
-            .is_some_and(|source| source.source == ResourceSource::Mod)
-            || entity_definitions::entity_spec_definition(target.kind).is_none()
-        {
-            return Ok(None);
-        }
-        let layers = match &mut self.layers {
-            Some(layers) => layers,
-            None => self.layers.insert(JsonLayerBatch::new(self.session)?),
-        };
-        layers.read(&target.write.rel_path).map(Some)
-    }
     pub fn read(
         &mut self,
         target: &EntityEditTarget,
         data: &Value,
         list: bool,
     ) -> AppResult<(Option<JsonComposition>, BTreeMap<String, ResourceRef>)> {
-        let composition = self.composition(target)?;
+        let composition = entity_composition(self.session, target, &mut self.layers)?;
         let wrapped = matches!(target.kind, EntityKind::Weapon | EntityKind::Skill);
         let local = if wrapped { &data["spec"] } else { data };
         // Compose only when a lower layer contributes. Local resource extraction borrows the original record.

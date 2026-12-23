@@ -13,6 +13,7 @@ use crate::test_support::work_counts;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub(crate) fn read_json_document(
     session_id: &str,
@@ -95,14 +96,14 @@ impl LayerDirectory {
     }
 }
 
-pub(in crate::services::project) struct JsonLayerBatch<'a> {
-    session: &'a ProjectSession,
+pub(in crate::services::project) struct JsonLayerBatch {
+    replacements: BTreeSet<String>,
     core: Option<(CoreJsonLayers, LayerDirectory)>,
-    references: Vec<(&'a ReferenceSnapshot, LayerDirectory)>,
+    references: Vec<(Arc<ReferenceSnapshot>, LayerDirectory)>,
 }
 
-impl<'a> JsonLayerBatch<'a> {
-    pub fn new(session: &'a ProjectSession) -> AppResult<Self> {
+impl JsonLayerBatch {
+    pub fn new(session: &ProjectSession) -> AppResult<Self> {
         let mut roots = BTreeSet::from([windows_path_key(&session.manifest.mod_root)]);
         let mut core = None;
         if let Some(game) = &session.manifest.starsector_root {
@@ -116,13 +117,13 @@ impl<'a> JsonLayerBatch<'a> {
         for source in session.preceding_references()? {
             if roots.insert(windows_path_key(&source.identity.mod_root)) {
                 references.push((
-                    source.as_ref(),
+                    Arc::clone(source),
                     LayerDirectory::new(Path::new(&source.identity.mod_root))?,
                 ));
             }
         }
         Ok(Self {
-            session,
+            replacements: replacement_paths(session.manifest.mod_info.as_ref()).collect(),
             core,
             references,
         })
@@ -152,21 +153,18 @@ impl<'a> JsonLayerBatch<'a> {
         Ok(JsonComposition {
             layers,
             excluded,
-            replace: replaces(self.session.manifest.mod_info.as_ref(), relative),
+            replace: self.replacements.contains(relative),
         })
     }
 }
-fn replaces(info: Option<&Value>, relative: &str) -> bool {
-    relative != "data/config/settings.json"
-        && info
-            .and_then(|v| v.get("replace"))
-            .and_then(Value::as_array)
-            .is_some_and(|paths| {
-                paths.iter().any(|path| {
-                    path.as_str()
-                        .is_some_and(|path| path.replace('\\', "/") == relative)
-                })
-            })
+fn replacement_paths(info: Option<&Value>) -> impl Iterator<Item = String> {
+    info.and_then(|v| v.get("replace"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|path| path.replace('\\', "/"))
+        .filter(|path| path != "data/config/settings.json")
 }
 fn source_layer(
     session: &ProjectSession,
@@ -205,7 +203,7 @@ fn source_layer(
         },
         version,
         data,
-        replace: replaces(session.manifest.mod_info.as_ref(), relative),
+        replace: replacement_paths(session.manifest.mod_info.as_ref()).any(|path| path == relative),
     }))
 }
 

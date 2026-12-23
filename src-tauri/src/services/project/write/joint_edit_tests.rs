@@ -700,7 +700,12 @@ fn variant_module_layers_follow_last_slot_and_keep_sparse_local_content() {
         .session_id;
     root.kind = JointEditKind::Variant;
     root.id = "var".into();
+    let directories = work_counts::count("layer-directory", &core);
     let snapshot = query_joint_edit(&root).unwrap();
+    assert_eq!(
+        work_counts::count("layer-directory", &core),
+        directories + 1
+    );
     let key = snapshot.bindings["variant"].clone();
     let bindings = &snapshot.variants[&key].modules;
     assert_eq!(
