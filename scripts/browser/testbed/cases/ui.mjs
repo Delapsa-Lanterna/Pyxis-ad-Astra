@@ -48,6 +48,11 @@ export async function verifyTestbed(page, artifacts) {
     await page.setViewportSize({ width: 1280, height: 720 });
     checks.push({ name: '测试台样本：' + scene.id, pass: true });
     await page.evaluate(() => Reflect.get(globalThis, 'testbed').close());
+    assert.equal(
+      await page.evaluate(() => Reflect.get(globalThis, 'testbed').eventListenerCount()),
+      1,
+      'One settings subscription after ' + scene.id,
+    );
   }
   await page.locator('#scene').selectOption('weapons');
   await page.locator('#warmup').fill('1');

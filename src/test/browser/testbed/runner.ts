@@ -4,6 +4,7 @@ import type { createImmersiveCase } from './cases/immersive';
 import { summarizeRun } from './results';
 import type { RoundResult, RunOptions } from '../contracts';
 import { cases } from './cases/registry';
+import { eventListenerCount } from '../runtime/events';
 export function createBenchmark(element: HTMLElement) {
   let current: EditorCase | ReturnType<typeof createListCase> | ReturnType<typeof createImmersiveCase> | undefined,
     key = '';
@@ -75,6 +76,7 @@ export function createBenchmark(element: HTMLElement) {
     environment,
     summarizeRun,
     openEditor,
+    eventListenerCount,
     queryEditor: () => (current as EditorCase).query(),
     preview,
     close,

@@ -31,6 +31,9 @@ import '@/styles/style.css';
 import './browser.css';
 
 const immersiveKinds = JOINT_EDIT_KINDS;
+// A testbed page replaces its scene hosts while the native settings mirror and window context belong to that page.
+let settingsVersion = 0;
+let windowVersion = 0;
 export function createBrowserHost(element: HTMLElement) {
   let app: App | null = null;
   let pinia: Pinia | null = null;
@@ -38,9 +41,6 @@ export function createBrowserHost(element: HTMLElement) {
   let stopMonitor: (() => void) | undefined;
   let tables: ReturnType<typeof useCsvEditorStore>;
   let settings: ReturnType<typeof useSettingsStore>;
-  let initialized = false;
-  let settingsVersion = 0;
-  let windowVersion = 0;
   let remainingSessions = 0;
   function unmount() {
     if (app) {
@@ -54,8 +54,6 @@ export function createBrowserHost(element: HTMLElement) {
     if (app) {
       await flushSettings();
       await useSaveCommandStore(pinia!).waitForSaves();
-      settingsVersion = model.settingsSnapshot().revision;
-      windowVersion = model.context?.revision ?? windowVersion;
     }
     unmount();
     await flushPerformanceMonitor();
@@ -83,10 +81,8 @@ export function createBrowserHost(element: HTMLElement) {
     const kind = immersiveKinds.find((kind) => kind === model.scene);
     if (kind) model.windowContext(kind);
     await initializeWindowContext();
-    if (!initialized) {
-      await initializeSettings();
-      initialized = true;
-    } else await emit('app-settings-changed', model.settingsSnapshot());
+    if (!settingsVersion) settingsVersion = (await initializeSettings()).revision;
+    else await emit('app-settings-changed', model.settingsSnapshot());
     initializeSettingsStore(model.settings);
     pinia = createPinia();
     stopMonitor = startPerformanceMonitor(pinia, monitor);

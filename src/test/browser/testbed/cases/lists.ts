@@ -9,7 +9,6 @@ import type { RoundResult, RunOptions } from '../../contracts';
 
 export function createListCase(element: HTMLElement, options: RunOptions) {
   const host = createBrowserHost(element);
-  let listenerBaseline: number | null = null;
   async function sample(iteration: number, phase: RoundResult['phase']): Promise<RoundResult> {
     const result: RoundResult = { iteration, phase, metrics: {}, assertions: [] },
       longTasks: PerformanceEntry[] = [];
@@ -31,8 +30,8 @@ export function createListCase(element: HTMLElement, options: RunOptions) {
           definition.rowHeight,
           definition.selector,
           result.metrics,
+          result.assertions,
         );
-        recordAssertion(result.assertions, '返回后首行节点保留', result.metrics.firstNodeRetained!, 1);
       }
       if (options.workload === 'resources') {
         await until(() => host.mediaStats.pending === 0, '资源交付');
@@ -55,9 +54,8 @@ export function createListCase(element: HTMLElement, options: RunOptions) {
       await host.close();
       releaseScenario(host.model);
       await settled();
-      listenerBaseline ??= eventListenerCount();
       result.metrics.listeners = eventListenerCount();
-      recordAssertion(result.assertions, '监听数量稳定', eventListenerCount(), listenerBaseline);
+      recordAssertion(result.assertions, '卸载后仅保留窗口设置监听', result.metrics.listeners, 1);
       recordAssertion(result.assertions, '所属保存会话释放', host.remainingSessions, 0);
       recordAssertion(result.assertions, '活跃资源释放', host.mediaStats.activeEntries, 0);
       recordAssertion(result.assertions, '资源请求释放', host.mediaStats.pending, 0);
