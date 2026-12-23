@@ -18,7 +18,7 @@ use crate::services::project::session::{
     csv_tables, csv_writes::CsvTableDraft, lock_session, session_handle,
 };
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::mem;
 use std::path::Path;
 use std::sync::Arc;
@@ -30,17 +30,19 @@ fn apply_rows(
 ) -> AppResult<Vec<CsvRowKeyMapping>> {
     let mut mapping = Vec::new();
     let mut columns = Vec::new();
+    // Keep physical positions stable through deletions and compact once after all patches.
+    let mut positions = draft
+        .rows
+        .iter()
+        .enumerate()
+        .map(|(index, row)| (row.row_key.clone(), index))
+        .collect::<HashMap<_, _>>();
     for patch in patches {
-        let position = draft
-            .rows
-            .iter()
-            .position(|row| row.row_key == patch.row_key);
         match patch.action {
             CsvRowPatchAction::Delete => {
-                let position = position.ok_or_else(|| {
+                positions.remove(&patch.row_key).ok_or_else(|| {
                     AppError::message("table.row_key_unknown", "删除的 CSV 行已经变化")
                 })?;
-                draft.rows.remove(position);
             }
             CsvRowPatchAction::Upsert => {
                 columns.extend(
@@ -50,7 +52,7 @@ fn apply_rows(
                         .filter(|column| !draft.header.contains(column))
                         .cloned(),
                 );
-                if let Some(position) = position {
+                if let Some(&position) = positions.get(&patch.row_key) {
                     let row = &mut draft.rows[position];
                     for column in patch.columns {
                         if let Some(value) = patch.row.get(&column) {
@@ -74,8 +76,8 @@ fn apply_rows(
                             "新增的 CSV 行标识无效",
                         ));
                     }
-                    let index = patch.insert_at.unwrap_or(draft.rows.len());
-                    if index > draft.rows.len() {
+                    let index = patch.insert_at.unwrap_or(positions.len());
+                    if index > positions.len() {
                         return Err(AppError::message(
                             "table.insert_position_invalid",
                             "CSV 插入位置超出当前表格",
@@ -88,8 +90,24 @@ fn apply_rows(
                         next_key: row_key.clone(),
                         row_index: index,
                     });
+                    let slot = if index == positions.len() {
+                        draft.rows.len()
+                    } else {
+                        let (slot, _) = draft
+                            .rows
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, row)| positions.contains_key(&row.row_key))
+                            .nth(index)
+                            .expect("validated insertion position");
+                        for offset in positions.values_mut().filter(|offset| **offset >= slot) {
+                            *offset += 1;
+                        }
+                        slot
+                    };
+                    positions.insert(row_key.clone(), slot);
                     draft.rows.insert(
-                        index,
+                        slot,
                         SessionCsvRow {
                             row_key,
                             data: patch.row,
@@ -100,6 +118,11 @@ fn apply_rows(
                 }
             }
         }
+    }
+    if positions.len() != draft.rows.len() {
+        draft
+            .rows
+            .retain(|row| positions.contains_key(&row.row_key));
     }
     csv_column_order::add_ordered_csv_columns(
         &mut draft.header,
@@ -152,14 +175,16 @@ pub fn save_csv_patch_snapshot(
     if let Some(order) = order {
         order_rows(&mut draft.rows, &mapping, &order)?;
     }
-    let positions = draft
-        .rows
-        .iter()
-        .enumerate()
-        .map(|(index, row)| (row.row_key.as_str(), index))
-        .collect::<HashMap<_, _>>();
-    for entry in &mut mapping {
-        entry.row_index = positions[entry.next_key.as_str()];
+    if !mapping.is_empty() {
+        let positions = draft
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| (row.row_key.as_str(), index))
+            .collect::<HashMap<_, _>>();
+        for entry in &mut mapping {
+            entry.row_index = positions[entry.next_key.as_str()];
+        }
     }
     let mut builder = FileChangeSetBuilder::new(Path::new(&root))?;
     let actual = draft.output(SaveLayout::PreserveStructure)?;
@@ -324,20 +349,18 @@ pub fn write_csv_request(input: CsvSave) -> AppResult<WriteResult<Value>> {
     let handle = session_handle(&input.session_id)?;
     let session = lock_session(&handle)?;
     let table = csv_tables::registered_session_table(&session, input.table)?;
+    let renamed = result
+        .key_map
+        .iter()
+        .map(|entry| (entry.previous_key.as_str(), entry.next_key.as_str()))
+        .collect::<HashMap<_, _>>();
     let saved = saved
         .iter()
-        .map(|key| {
-            result
-                .key_map
-                .iter()
-                .find(|entry| entry.previous_key == *key)
-                .map(|entry| entry.next_key.as_str())
-                .unwrap_or(key)
-        })
-        .collect::<Vec<_>>();
+        .map(|key| renamed.get(key.as_str()).copied().unwrap_or(key))
+        .collect::<HashSet<_>>();
     let rows = csv_tables::loaded_csv_rows(table, input.table.as_str())?
         .iter()
-        .filter(|row| saved.contains(&row.row_key.as_str()))
+        .filter(|row| saved.contains(row.row_key.as_str()))
         .map(|row| CsvRowRecord {
             row_key: row.row_key.clone(),
             data: row.data.clone(),
@@ -1473,6 +1496,90 @@ mod tests {
         root.close().unwrap();
     }
 
+    #[test]
+    fn csv_positioned_inserts_use_survivors_and_keep_source_rows() {
+        let mut rows = (0..8)
+            .map(|index| SessionCsvRow {
+                row_key: format!("ships:row:{index}"),
+                source_row: Some(index),
+                is_comment: false,
+                data: row_with_id("id", &index.to_string()),
+            })
+            .collect::<Vec<_>>();
+        let patch = |key: &str, id: &str, insert_at| CsvRowPatch {
+            row_key: format!("ships:{key}"),
+            columns: vec!["id".into()],
+            comment_changed: false,
+            is_comment: false,
+            insert_at,
+            action: if id.is_empty() {
+                CsvRowPatchAction::Delete
+            } else {
+                CsvRowPatchAction::Upsert
+            },
+            row: row_with_id("id", id),
+        };
+        let mut sequence = 8;
+        let changes = vec![
+            patch("row:0", "", None),
+            patch("row:4", "", None),
+            patch("new:1", "first", Some(0)),
+            patch("new:2", "middle", Some(4)),
+            patch("row:5", "updated", None),
+            patch("row:2", "", None),
+            patch("new:3", "end", Some(7)),
+        ];
+        let mapping =
+            apply_csv_row_patches(CsvTableKey::Ships, &mut rows, &mut sequence, changes).unwrap();
+        assert_eq!(
+            mapping
+                .iter()
+                .map(|entry| entry.row_index)
+                .collect::<Vec<_>>(),
+            [0, 4, 7]
+        );
+        assert_eq!(
+            rows.iter()
+                .map(|r| r.data["id"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["first", "1", "3", "middle", "updated", "6", "7", "end"]
+        );
+        assert_eq!(
+            rows.iter().map(|r| r.source_row).collect::<Vec<_>>(),
+            [
+                None,
+                Some(1),
+                Some(3),
+                None,
+                Some(5),
+                Some(6),
+                Some(7),
+                None
+            ]
+        );
+        for (changes, code) in [
+            (
+                vec![
+                    patch("row:1", "", None),
+                    patch("new:4", "past-end", Some(8)),
+                ],
+                "table.insert_position_invalid",
+            ),
+            (
+                vec![patch("row:1", "", None), patch("row:1", "", None)],
+                "table.row_key_unknown",
+            ),
+        ] {
+            let error = apply_csv_row_patches(
+                CsvTableKey::Ships,
+                &mut rows.clone(),
+                &mut sequence,
+                changes,
+            )
+            .unwrap_err();
+            assert_eq!(error.code(), code);
+        }
+    }
     #[test]
     fn apply_csv_row_patches_allocates_uncolliding_key_after_delete() {
         let mut rows = vec![

@@ -75,6 +75,27 @@ impl CsvTableDraft {
             .enumerate()
             .map(|(index, key)| (key.as_str(), index))
             .collect::<HashMap<_, _>>();
+        // Each business field writes to the last occurrence; comments retain the original column positions.
+        let fields = |header: &[String], comments: bool| {
+            header
+                .iter()
+                .enumerate()
+                .filter_map(|(index, key)| {
+                    let prior = source_columns
+                        .get(key.as_str())
+                        .and_then(|indices| indices.last())
+                        .copied();
+                    let last = if comments {
+                        prior.expect("source header occurrence")
+                    } else {
+                        target_columns[key.as_str()]
+                    };
+                    (last == index).then_some((index, prior))
+                })
+                .collect::<Vec<_>>()
+        };
+        let targets = fields(&self.header, false);
+        let comments = fields(&previous.header, true);
         let header_changed = self.header != previous.header;
         let mut records = Vec::with_capacity(self.rows.len());
         for row in &self.rows {
@@ -90,18 +111,13 @@ impl CsvTableDraft {
             // Comment records keep their physical columns when the data header moves.
             let fixed_comment =
                 row.is_comment && before.is_some_and(|record| record.kind == RecordKind::Comment);
-            let header = if fixed_comment {
-                &previous.header
+            let (header, fields) = if fixed_comment {
+                (&previous.header, &comments)
             } else {
-                &self.header
+                (&self.header, &targets)
             };
-            let mut cells = if let Some(before) = before {
-                before.cells.clone()
-            } else {
-                vec![String::new(); self.header.len()]
-            };
-            if header_changed && !fixed_comment {
-                cells = columns
+            let mut cells = if header_changed && !fixed_comment {
+                let mut reordered = columns
                     .iter()
                     .map(|index| {
                         index
@@ -109,22 +125,18 @@ impl CsvTableDraft {
                             .cloned()
                             .unwrap_or_default()
                     })
-                    .collect();
+                    .collect::<Vec<_>>();
                 if let Some(before) = before {
-                    cells.extend(before.cells.iter().skip(previous.header.len()).cloned());
+                    reordered.extend(before.cells.iter().skip(previous.header.len()).cloned());
                 }
-            }
-            for (index, key) in header.iter().enumerate() {
-                let last = if fixed_comment {
-                    *source_columns[key.as_str()]
-                        .last()
-                        .expect("source header occurrence")
-                } else {
-                    target_columns[key.as_str()]
-                };
-                if last != index {
-                    continue;
-                }
+                reordered
+            } else if let Some(before) = before {
+                before.cells.clone()
+            } else {
+                vec![String::new(); self.header.len()]
+            };
+            for &(index, source) in fields {
+                let key = &header[index];
                 if let Some(value) = row.data.get(key) {
                     let value = value.as_str().ok_or_else(|| {
                         AppError::message(
@@ -132,12 +144,8 @@ impl CsvTableDraft {
                             format!("CSV 字段 {key} 必须交付目标文字"),
                         )
                     })?;
-                    let prior = before.and_then(|row| {
-                        source_columns
-                            .get(key.as_str())
-                            .and_then(|indices| indices.last())
-                            .and_then(|index| row.cells.get(*index))
-                    });
+                    let prior =
+                        source.and_then(|index| before.and_then(|row| row.cells.get(index)));
                     if prior.map(String::as_str) != Some(value) || before.is_none() {
                         cells.resize(cells.len().max(index + 1), String::new());
                         cells[index] = value.into();
