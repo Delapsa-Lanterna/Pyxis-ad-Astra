@@ -23,6 +23,21 @@ it('assigns separate path keys to named references and recognizes Core entries f
 });
 
 describe('equipment changes before installation', () => {
+  it('compares the loaded price while leaving the entered price in each editable field', () => {
+    const weapon = weaponJointFixture(),
+      wing = wingJointFixture();
+    const weapons = jointFixtureValues(weapon),
+      wings = jointFixtureValues(wing);
+    const gun = { ...jointObject(weapons.csv), OPs: '1.5' },
+      fighter = { ...jointObject(wings.wing), 'op cost': '12.5' };
+    const w = projectWeaponPanel(weapon, { ...weapons, csv: { state: 'present', value: gun } });
+    const f = projectWingPanel(wing, { ...wings, wing: { state: 'present', value: fighter } });
+    expect(w.primary.find((s) => s.id === 'OPs')).toMatchObject({ display: '1', diagnostic: expect.stringContaining('1.5') });
+    expect(w.comparison.装配点数).toBe(1);
+    expect(f.technical.find((s) => s.id === 'op cost')!.display).toBe('13');
+    expect(f.comparison.装配点数).toBe(13);
+    expect([gun.OPs, fighter['op cost']]).toEqual(['1.5', '12.5']);
+  });
   it('compares the same unrounded source metrics and keeps the two inputs intact', () => {
     const snapshot = weaponJointFixture(),
       values = jointFixtureValues(snapshot);

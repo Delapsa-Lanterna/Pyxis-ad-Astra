@@ -1,4 +1,4 @@
-import { variantHullmodCost } from './variant-actions';
+import { hullmodCostIssue, variantHullmodCost } from './variant-actions';
 import type { ReadonlyVariantEntry, RowData } from '@/shared/types';
 import type { VariantHullmod } from './variant-panel';
 import { isRowData } from '@/shared/lib/row-data';
@@ -105,8 +105,10 @@ export function sortHullmods(
   });
 }
 export function hullmodRowState(entry: ReadonlyVariantEntry, installed: VariantHullmod | undefined, hullSize: string, available: number) {
-  const cost = variantHullmodCost(hullmodData(entry), hullSize),
+  const data = hullmodData(entry),
+    cost = variantHullmodCost(data, hullSize),
     special = installed?.category !== undefined && installed.category !== 'normal';
+  const issue = hullmodCostIssue(data, hullSize, cost);
   const color = installed?.category === 's' || installed?.strengthened ? '#cc99ff' : installed ? '#ffd200' : '#aadeff';
   return {
     color,
@@ -124,11 +126,12 @@ export function hullmodRowState(entry: ReadonlyVariantEntry, installed: VariantH
       ? { normal: '普通', permanent: '永久', s: 'S 插件', builtin: '内置' }[installed.category] +
         (installed.strengthened ? ' · S 强化效果' : '')
       : '未安装',
-    diagnostic: !Number.isFinite(cost)
-      ? '装配点数来源未确定：' + entry.id
-      : !installed && cost > available
-        ? '装配点数超预算：' + cost + '，剩余 ' + available
-        : '',
+    diagnostic: [
+      !special && issue ? issue + ' · ' + entry.id : '',
+      !installed && cost > available ? '装配点数超预算：' + cost + '，剩余 ' + available : '',
+    ]
+      .filter(Boolean)
+      .join('\n'),
   };
 }
 export function hullmodDescription(raw: string, start = 0): { runs: TextRun[]; parameters: number; nextIndex: number } {

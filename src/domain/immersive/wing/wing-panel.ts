@@ -1,5 +1,5 @@
 import type { JointEditSnapshot, JointValue, ResourceRef } from '@/shared/types';
-import type { ImmersiveField, ImmersiveStat } from '../fields';
+import { equipmentOpCost, equipmentOpIssue, type ImmersiveField, type ImmersiveStat } from '../fields';
 import { jointObject } from '@/domain/joint-edit';
 import { hullDataIndex, hullFieldValue, hullFieldInputs } from '../hull-fields';
 import { schemaStringValue } from '@/domain/schema/schema-values';
@@ -146,12 +146,11 @@ export function projectWingPanel(
   const swarm = schemaStringValue(wing.tags)
     .split(',')
     .some((tag) => tag.trim() === 'swarm_fighter');
+  const cost = equipmentOpCost('wings', wing);
   if (!swarm) {
-    technical.push(
-      wn('op cost', '装配点数', 0),
-      hn('min crew', '必要船员 (每架)', 1),
-      wn('range', role === 'SUPPORT' ? '最大支援范围' : '最大交战范围', 0),
-    );
+    const op = stat('op cost', '装配点数', displayNumber(cost), [wf('op cost', '装配点数')]);
+    op.diagnostic = wing['op cost'] === undefined ? 'op cost 缺失，显示原版默认值 0' : equipmentOpIssue('wings', wing, cost);
+    technical.push(op, hn('min crew', '必要船员 (每架)', 1), wn('range', role === 'SUPPORT' ? '最大支援范围' : '最大交战范围', 0));
     technical.push(wn('num', '联队战机数量', 1), wn('refit', '战机更换时间 (秒)', 10));
     technical.find((stat) => stat.id === 'num')!.gapBefore = true;
   }
@@ -269,7 +268,7 @@ export function projectWingPanel(
     comparison: {
       ...(!swarm
         ? {
-            装配点数: number(wing['op cost'], NaN),
+            装配点数: cost,
             [role === 'SUPPORT' ? '支援范围' : '交战范围']: Math.trunc(number(wing.range, 0)),
             战机数量: Math.trunc(number(wing.num, 1)),
             '更换时间 (秒)': Math.trunc(number(wing.refit, 10)),

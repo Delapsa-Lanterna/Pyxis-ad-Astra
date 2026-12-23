@@ -33,19 +33,26 @@ export function readGameNumber(input: string): number | null {
   const value = parseDouble(input.trim());
   return Number.isFinite(value) ? (value === 0 ? 0 : value) : null;
 }
-/** Applies the game's JSONObject.getInt conversion to an existing field for display. */
-export function readGameInt32(input: string): number | null {
+/** Reads the game's loaded double, including the special values accepted by Java. */
+export function readGameDouble(input: string): number | null {
   // Double.parseDouble trims only characters through U+0020. Keep editor validation on readGameInteger.
   let start = 0,
     end = input.length;
   while (start < end && input.charCodeAt(start) <= 32) start++;
   while (end > start && input.charCodeAt(end - 1) <= 32) end--;
   const raw = input.slice(start, end);
-  if (/^[+-]?NaN$/.test(raw)) return 0;
-  const value = /^[+-]?Infinity$/.test(raw) ? Number(raw) : parseDouble(raw);
-  if (value === null) return null;
+  return /^[+-]?(?:NaN|Infinity)$/.test(raw) ? Number(raw) : parseDouble(raw);
+}
+/** Matches a Java floating-point to int conversion, including NaN and overflow. */
+export function gameInt32(value: number): number {
+  if (Number.isNaN(value)) return 0;
   const integer = Math.trunc(value);
   return integer === 0 ? 0 : Math.max(-2147483648, Math.min(2147483647, integer));
+}
+/** Applies JSONObject.getInt to an existing field without changing the input or its validation. */
+export function readGameInt32(input: string): number | null {
+  const value = readGameDouble(input);
+  return value === null ? null : gameInt32(value);
 }
 export function readGameInteger(input: string): number | null {
   const text = input.trim().replace(/[fFdD]$/, '');

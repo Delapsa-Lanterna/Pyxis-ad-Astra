@@ -71,9 +71,13 @@ describe('catalog-driven candidate cards', () => {
     onTestFinished(() => own.wrapper.unmount());
     await own.wrapper.setProps({ cost: 0 });
     expect(own.wrapper.get('.variant-candidate-card-value').text()).toBe('0装配点数');
-    await own.wrapper.setProps({ cost: NaN });
-    expect(own.wrapper.get('.variant-candidate-card-value').text()).toBe('无效装配点数');
-    expect(own.wrapper.attributes('title')).toBe('武器装配点数 (OPs) 数值无效');
+    await own.wrapper.setProps({ cost: 1, entry: { ...own.entry, data: { OPs: '1.5' } } });
+    expect(own.wrapper.get('.variant-candidate-card-value').text()).toBe('1装配点数');
+    expect(own.wrapper.attributes('title')).toContain('武器装配点数 (OPs) 数值无效');
+    expect(own.wrapper.attributes('title')).toContain('原文 "1.5"，原版按 1 点计算');
+    await own.wrapper.setProps({ cost: 0, entry: { ...own.entry, data: { OPs: 'invalid' } } });
+    expect(own.wrapper.get('.variant-candidate-card-value').text()).toBe('0装配点数');
+    expect(own.wrapper.attributes('title')).toContain('原文 "invalid"，原版按 0 点计算');
   });
   it('uses a plain hull thumbnail and shows the module name, hull and complete ID', async () => {
     const own = harness('variants');

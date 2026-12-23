@@ -136,13 +136,8 @@ import type { ImmersiveRenderContext } from '../immersive-render-context';
 import { useVariantCatalog } from '@/app/composables/immersive-editor/variant/use-variant-catalog';
 import { isRowData } from '@/shared/lib/row-data';
 import { schemaStringValue } from '@/domain/schema/schema-values';
-import {
-  variantWeaponCost,
-  variantWingCost,
-  weaponSlotCompatibility,
-  isSystemWeapon,
-  type HullmodCategory,
-} from '@/domain/immersive/variant/variant-actions';
+import { equipmentOpCost } from '@/domain/immersive/fields';
+import { weaponSlotCompatibility, isSystemWeapon, type HullmodCategory } from '@/domain/immersive/variant/variant-actions';
 import {
   variantSourceAllowed,
   weaponFilterDefaults,
@@ -269,7 +264,7 @@ function toggleFilter(option: { value: string; group: string }) {
     : [...selected.value, option.value];
 }
 function cost(entry: ReadonlyVariantEntry) {
-  return props.kind === 'weapons' ? variantWeaponCost(data(entry)) : variantWingCost(data(entry));
+  return props.kind === 'variants' ? 0 : equipmentOpCost(props.kind, data(entry));
 }
 function diagnostic(entry: ReadonlyVariantEntry) {
   return props.kind === 'weapons' && props.weaponSlot
@@ -321,12 +316,7 @@ const filtered = computed(() => {
         (a.moduleHull?.name ?? '').localeCompare(b.moduleHull?.name ?? '') || a.label.localeCompare(b.label) || a.id.localeCompare(b.id),
     );
   const costs = new Map(items.map((entry) => [entry, cost(entry)]));
-  return items.sort((a, b) => {
-    const left = costs.get(a)!,
-      right = costs.get(b)!;
-    if (Number.isNaN(left) || Number.isNaN(right)) return Number.isNaN(left) === Number.isNaN(right) ? 0 : Number.isNaN(left) ? 1 : -1;
-    return right - left;
-  });
+  return items.sort((a, b) => costs.get(b)! - costs.get(a)!);
 });
 const entryById = computed(() => new Map(entries.value.map((entry) => [entry.id, entry])));
 const viewport = useRetainedList(

@@ -1,4 +1,4 @@
-import { immersiveNumber, updateImmersiveField } from '../fields';
+import { equipmentOpCost, equipmentOpIssue, immersiveNumber, updateImmersiveField } from '../fields';
 import { changeWeaponSpecClass } from '@/domain/entity-write/spec-construction';
 import type { JointEditSnapshot, JointValue, ResourceRef, RowData } from '@/shared/types';
 import type { ImmersiveField, ImmersiveStat } from '../fields';
@@ -185,7 +185,10 @@ export function projectWeaponPanel(
     ? '弹体 ' + schemaStringValue(spec.projectileSpecId) + '：behaviorSpec.damage、emp、numShots；通过弹体编辑入口修改。'
     : undefined;
   const empSource = submunitions?.emp ?? stats.empSource;
-  const primary = [role, mount, num('OPs', '装配点数'), num('range', '武器射程', 250)];
+  const cost = equipmentOpCost('weapons', csv);
+  const op = stat('OPs', '装配点数', format(cost), [cf('OPs', '装配点数')]);
+  op.diagnostic = equipmentOpIssue('weapons', csv, cost);
+  const primary = [role, mount, op, num('range', '武器射程', 250)];
   if (!stats.beam || (stats.burstDamage >= 0 && !spec.skipIdleFrameIfZeroBurstDelay) || tags.includes('damage_special'))
     primary.push(
       stat(
@@ -341,7 +344,7 @@ export function projectWeaponPanel(
     description: desc,
     primary: visiblePrimary,
     comparison: {
-      装配点数: n('OPs'),
+      装配点数: cost,
       ...(!tags.includes('no_standard_data')
         ? {
             武器射程: n('range', 250),

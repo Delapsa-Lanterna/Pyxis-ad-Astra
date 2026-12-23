@@ -130,7 +130,7 @@ import { debugLog } from '@/shared/runtime/app-log-queue';
 import type { JointEditRoot, ReadonlyVariantEntry } from '@/shared/types';
 import { variantSourceAllowed, type VariantSourceFilter } from '@/domain/immersive/variant/variant-picker';
 import type { VariantPanelEntry } from '@/domain/immersive/variant/variant-panel';
-import type { HullmodCategory } from '@/domain/immersive/variant/variant-actions';
+import { remainingOp, type HullmodCategory } from '@/domain/immersive/variant/variant-actions';
 import {
   hullmodDesign,
   visibleHullmod,
@@ -232,7 +232,7 @@ const viewport = useRetainedList(
 );
 watch(() => JSON.stringify([props.root.sessionId, props.root.modRoot]), viewport.reset, { flush: 'sync' });
 const rows = computed(() => {
-  const available = props.variant.opTotal - props.variant.opUsed;
+  const available = remainingOp(props.variant.opTotal, props.variant.opUsed);
   return viewport.entries.value.map((view) => {
     if (view.kind === 'gap') return view;
     const mod = installed(view.item.id);

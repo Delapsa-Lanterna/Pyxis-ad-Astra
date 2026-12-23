@@ -136,7 +136,10 @@ describe('original hullmod selector projection', () => {
   ] as const)('shows the game integer for %s without normalizing the source', (raw, expected) => {
     const data = { cost_dest: raw };
     const row = entry('sample', data);
-    expect(hullmodRowState(row, undefined, 'DESTROYER', expected)).toMatchObject({ costText: String(expected), diagnostic: '' });
+    const state = hullmodRowState(row, undefined, 'DESTROYER', expected);
+    expect(state.costText).toBe(String(expected));
+    expect(state.diagnostic).toContain(JSON.stringify(raw));
+    expect(state.diagnostic).toContain('原版按 ' + expected + ' 点计算');
     expect(hullmodRowState(row, undefined, 'DESTROYER', expected - 1).diagnostic).toContain('超预算');
     expect(data.cost_dest).toBe(raw);
   });

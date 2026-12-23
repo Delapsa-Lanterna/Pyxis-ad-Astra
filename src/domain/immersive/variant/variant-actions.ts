@@ -2,19 +2,38 @@ import { variantRecordRoles } from '../source-records';
 import type { JsonValue, RowData, JointHull, JointEditSnapshot, JointValue } from '@/shared/types';
 import { deepClone } from '@/shared/lib/starsector';
 import { isRowData } from '@/shared/lib/row-data';
-import { readGameInt32 } from '@/domain/schema/game-number';
+import { gameInt32, readGameInt32 } from '@/domain/schema/game-number';
 import { schemaStringValue } from '@/domain/schema/schema-values';
-import { immersiveNumber } from '../fields';
+import { equipmentOpCost, equipmentOpIssue, immersiveNumber } from '../fields';
 
 export type HullmodCategory = 'normal' | 'permanent' | 's';
-export const INVALID_WEAPON_OP = '武器装配点数 (OPs) 数值无效';
 
-export function variantWeaponCost(csv: Readonly<RowData>): number {
-  return immersiveNumber(csv, 'OPs', 0, 'weapons');
+// HullVariantSpec uses integer addition for the final cost and subtraction for the balance.
+export function signedOp(value: number): number {
+  return Number.isFinite(value) ? value | 0 : NaN;
 }
 
-export function variantWingCost(csv: Readonly<RowData>): number {
-  return immersiveNumber(csv, 'op cost', NaN, 'wings');
+// Each non-built-in mount or bay is added as a float, then narrowed back to an int.
+export function addEquipmentOp(total: number, cost: number | undefined): number {
+  if (cost === undefined || !Number.isFinite(total) || !Number.isFinite(cost)) return NaN;
+  return gameInt32(Math.fround(Math.fround(total) + Math.fround(cost)));
+}
+
+export function remainingOp(total: number, used: number): number {
+  return signedOp(total - used);
+}
+
+export function repeatCostProblem(
+  table: 'weapons' | 'wings',
+  csv: Readonly<RowData>,
+  variant: { opTotal: number; opUsed: number },
+  existing: number | undefined,
+): string {
+  const available = addEquipmentOp(remainingOp(variant.opTotal, variant.opUsed), existing);
+  if (!Number.isFinite(available)) return '当前装配点数无法计算';
+  const cost = equipmentOpCost(table, csv);
+  if (cost <= Math.max(0, available)) return '';
+  return [equipmentOpIssue(table, csv, cost), '装配点数不足'].filter(Boolean).join('。');
 }
 
 const hullmodCostColumns: Readonly<Record<string, string>> = {
@@ -28,6 +47,14 @@ export function variantHullmodCost(csv: Readonly<RowData>, hullSize: string): nu
   if (hullSize === 'DEFAULT' || hullSize === 'FIGHTER') return 2;
   const key = hullmodCostColumns[hullSize];
   return key ? (readGameInt32(schemaStringValue(csv[key])) ?? NaN) : NaN;
+}
+
+export function hullmodCostIssue(csv: Readonly<RowData>, hullSize: string, cost: number): string {
+  const key = hullmodCostColumns[hullSize];
+  if (!Number.isFinite(cost))
+    return key ? '插件装配点数来源未确定，原文 ' + JSON.stringify(schemaStringValue(csv[key])) : '插件装配点数来源未确定';
+  if (!key || Number.isFinite(immersiveNumber(csv, key, NaN, 'hullmods'))) return '';
+  return '插件装配点数原文 ' + JSON.stringify(schemaStringValue(csv[key])) + ' 需要修正为整数，原版按 ' + cost + ' 点计算';
 }
 
 export function isSystemWeapon(csv: Readonly<RowData>, spec: Readonly<RowData>): boolean {

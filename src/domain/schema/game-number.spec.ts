@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { floatBits, floatValue, readGameInteger, readGameNumber } from './game-number';
+import { floatBits, floatValue, readGameInt32, readGameDouble, readGameInteger, readGameNumber } from './game-number';
 import { convertSchemaScalarInput } from './schema-values';
 import { prepareCsvValue } from './csv-value-validation';
 
@@ -16,6 +16,22 @@ describe('game numeric input rules', () => {
   it('passes an exact finite float representation through the wire', () => {
     for (const value of [0, 0.1, Number.MIN_VALUE, Number.MAX_VALUE]) expect(floatValue(floatBits(value))).toBe(value);
     expect(floatValue(floatBits(-0))).toBe(0);
+  });
+  it.each([
+    ['1.9', 1.9, 1],
+    ['-0.9', -0.9, 0],
+    ['+NaN', NaN, 0],
+    ['-Infinity', -Infinity, -2147483648],
+    ['1e400', Infinity, 2147483647],
+    ['-0x1p9000', -Infinity, -2147483648],
+    ['0x1.fffffffffffff8p1023', Infinity, 2147483647],
+    ['1e', null, null],
+    ['1fD', null, null],
+    ['\u00a01.5', null, null],
+  ] as const)('keeps Java display conversion separate from CSV integer edits for %s', (text, decimal, integer) => {
+    expect(readGameDouble(text)).toBe(decimal);
+    expect(readGameInt32(text)).toBe(integer);
+    expect(readGameInteger(text)).toBeNull();
   });
   it('normalizes only the submitted CSV value using its declared format', () => {
     expect(prepareCsvValue({ key: 'count', control: 'number', valueType: 'integer' }, '999')).toBe('999');

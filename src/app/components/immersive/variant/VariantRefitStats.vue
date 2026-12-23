@@ -12,7 +12,12 @@
           <span :style="{ width: opSegments.within * 100 + '%', background: VARIANT_COLORS.opGradient }" />
           <span :style="{ width: opSegments.overflow * 100 + '%', background: VARIANT_COLORS.opOverflow }" />
         </div>
-        <ImmersiveText :text="usedOpLabel + ' / ' + formatVariantNumber(variant.opTotal)" font="ship-title" ink-aligned outlined />
+        <ImmersiveText
+          :text="formatVariantNumber(variant.opUsed) + ' / ' + formatVariantNumber(variant.opTotal)"
+          font="ship-title"
+          ink-aligned
+          outlined
+        />
       </div>
     </div>
     <div class="variant-stat-stack">
@@ -332,9 +337,6 @@ function focusPicker() {
 }
 defineExpose({ focusPicker });
 const opSegments = computed(() => variantOpSegments(props.variant.opUsed, props.variant.opTotal));
-const usedOpLabel = computed(() =>
-  props.variant.weapons.some((weapon) => Number.isNaN(weapon.cost)) ? '数值无效' : formatVariantNumber(props.variant.opUsed),
-);
 const emit = defineEmits<{ picker: []; mod: [id: string, category: HullmodCategory | null] }>();
 const media = useVisibleResourceMedia({
   thumbnailSize: 34,

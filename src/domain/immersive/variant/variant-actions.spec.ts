@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import {
   equipVariantWeapon,
+  addEquipmentOp,
+  remainingOp,
+  repeatCostProblem,
   equipVariantWing,
   setVariantHullmod,
   moveVariantWeapon,
@@ -15,7 +18,41 @@ import { variantJointFixture } from '@/test/fixtures/joint-edit/variant-joint-ed
 import { jointObject } from '@/domain/joint-edit';
 import { entityTargetFixture } from '@/test/fixtures/entity-target';
 import type { RowData, JointValue, JointEditRecord } from '@/shared/types';
+import { equipmentOpCost } from '../fields';
 describe('variant equipment actions', () => {
+  it.each([
+    ['1.5', 1, 2],
+    ['-1.9', 0, 0],
+    ['1.49999999', 1, 2],
+    ['1.4999999', 1, 1],
+    ['12.5', 12, 13],
+    ['0x1.9p3', 12, 13],
+    ['1e30', 2147483647, 2147483647],
+    ['NaN', 0, 0],
+    ['Infinity', 2147483647, 2147483647],
+    ['bad', 0, 0],
+    ['', 0, 0],
+  ] as const)('preserves the weapon and fighter loading rules for %s', (raw, weapon, wing) => {
+    expect(equipmentOpCost('weapons', { OPs: raw })).toBe(weapon);
+    expect(equipmentOpCost('wings', { 'op cost': raw })).toBe(wing);
+  });
+  it('applies game float addition and signed subtraction at the same steps', () => {
+    expect(addEquipmentOp(16777216, 1)).toBe(16777216);
+    expect(addEquipmentOp(10, 2147483647)).toBe(2147483647);
+    expect(remainingOp(160, -2147483623)).toBe(-2147483513);
+    expect(remainingOp(160, NaN)).toBeNaN();
+    expect(addEquipmentOp(1, undefined)).toBeNaN();
+    expect(addEquipmentOp(NaN, 2)).toBeNaN();
+  });
+  it('credits the replaced equipment and keeps an unknown budget distinct from zero', () => {
+    const exact = { opTotal: 160, opUsed: 160 };
+    expect(repeatCostProblem('weapons', { OPs: '1.5' }, exact, 1)).toBe('');
+    expect(repeatCostProblem('weapons', { OPs: '1.5' }, exact, 0)).toContain('装配点数不足');
+    expect(repeatCostProblem('wings', { 'op cost': '12.5' }, exact, 12)).toContain('装配点数不足');
+    expect(repeatCostProblem('wings', { 'op cost': '12.5' }, exact, 13)).toBe('');
+    expect(repeatCostProblem('wings', { 'op cost': '12.5' }, { ...exact, opUsed: NaN }, 13)).toBe('当前装配点数无法计算');
+    expect(repeatCostProblem('weapons', { OPs: '1' }, { ...exact, opUsed: -2147483623 }, 0)).toContain('装配点数不足');
+  });
   it.each([
     [{ hints: 'SYSTEM' }, {}, true],
     [{ hints: ' PD, SYSTEM , ANTI_FTR ' }, {}, true],

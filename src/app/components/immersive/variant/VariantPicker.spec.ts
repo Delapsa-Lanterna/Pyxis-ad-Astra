@@ -385,15 +385,16 @@ describe('variant candidate picker', () => {
     own.wrapper.unmount();
   });
   it.each([
-    [null, 2, null],
-    ['1.5', 1, '武器装配点数 (OPs) 数值无效'],
-  ] as const)('uses the weapon OP rule for Shift placement with %s', async (raw, calls, problem) => {
+    [null, 0, 2, null],
+    ['1.5', 0, 1, '武器装配点数 (OPs) 数值无效'],
+    ['1.5', 1, 2, null],
+  ] as const)('uses the weapon OP rule for Shift placement with %s and %s available', async (raw, available, calls, problem) => {
     const own = harness('weapons', 2, false, [raw], '', true);
     onTestFinished(() => own.wrapper.unmount());
     const variant = own.wrapper.findComponent(VariantImmersivePanel).props('panel').variants[0]!;
     variant.weapons[1]!.slot.type = 'ENERGY';
     variant.weapons[1]!.cost = 0;
-    variant.opUsed = variant.opTotal;
+    variant.opUsed = variant.opTotal - available;
     const slot = own.wrapper.get('.test-slot');
     await slot.trigger('click');
     await flushPromises();
@@ -847,13 +848,7 @@ describe('variant candidate picker', () => {
         .findAll('.variant-picker-list [data-entry-id]')
         .filter((row) => row.isVisible())
         .map((row) => row.attributes('data-entry-id'));
-    const descending = [
-      'entry_1',
-      'entry_3',
-      'entry_2',
-      'entry_0',
-      ...(kind === 'weapons' ? ['entry_4', 'entry_5'] : ['entry_5', 'entry_4']),
-    ];
+    const descending = ['entry_1', 'entry_3', 'entry_2', 'entry_0', 'entry_4', 'entry_5'];
     expect(ids()).toEqual(descending);
     await own.wrapper.find('input').setValue('候选');
     expect(ids()).toEqual(descending);

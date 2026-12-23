@@ -7,6 +7,7 @@ import { variantEditableRecords, immersiveDisplayValues } from '../source-record
 import { jointObject } from '@/domain/joint-edit';
 import { equipVariantWing, setVariantHullmod } from './variant-actions';
 import type { RowData } from '@/shared/types';
+import { floatBits } from '@/domain/schema/game-number';
 
 describe('variant base configuration projection', () => {
   it('reports SYSTEM installs and conflicting built-in assignments from the actual weapon groups', () => {
@@ -60,7 +61,7 @@ describe('variant base configuration projection', () => {
     ['DESTROYER', 10],
     ['CRUISER', 15],
     ['CAPITAL_SHIP', 25],
-  ] as const)('charges the game cost for a %s hull and preserves the wing cost', (hullSize, cost) => {
+  ] as const)('charges the game cost for a %s hull and rounds the wing cost', (hullSize, cost) => {
     const snapshot = variantJointFixture();
     const spec = jointObject(snapshot.records.find((record) => record.key === 'spec')!.value);
     const wing = jointObject(snapshot.records.find((record) => record.key === 'wing')!.value);
@@ -70,24 +71,80 @@ describe('variant base configuration projection', () => {
       wing: { state: 'present', value: { ...wing, 'op cost': '0x1.9p3' } },
     }).variants[0]!;
     expect(panel.mods[0]!.cost).toBe(cost);
-    expect(panel.wings[0]!.cost).toBe(12.5);
-    expect(panel.opUsed).toBe(26.5 + cost);
+    expect(panel.wings[0]!.cost).toBe(13);
+    expect(panel.opUsed).toBe(27 + cost);
   });
   it.each([
-    ['1.5', 1],
-    ['-0.5', 0],
-    ['-2.9', -2],
-    ['2147483648', 2147483647],
-    ['-2147483649', -2147483648],
-    ['NaN', 0],
-    ['bad', NaN],
-  ] as const)('charges the installed hullmod using the loaded cost %s', (raw, cost) => {
+    ['1.5', 1, 27],
+    ['-0.5', 0, 26],
+    ['-2.9', -2, 24],
+    ['2147483648', 2147483647, -2147483623],
+    ['-2147483649', -2147483648, -2147483622],
+    ['NaN', 0, 26],
+    ['bad', NaN, NaN],
+  ] as const)('charges the installed hullmod using the loaded cost %s', (raw, cost, total) => {
     const snapshot = variantJointFixture();
     const mod = { cost_cruiser: raw };
     const panel = projectVariantPanel(snapshot, { mod: { state: 'present', value: mod } }).variants[0]!;
     expect(panel.mods[0]!.cost).toBe(cost);
-    expect(panel.opUsed).toBe(26 + cost);
+    expect(panel.opUsed).toBe(total);
+    expect(panel.diagnostics.find((issue) => issue.code === 'variant.hullmod_op_invalid')?.message).toContain(JSON.stringify(raw));
+    expect(panel.diagnostics.some((issue) => issue.code === 'variant.op_overflow')).toBe(raw === '2147483648' || raw === '-2147483649');
+    expect(panel.diagnostics.some((issue) => issue.code === 'variant.op_budget')).toBe(raw === '2147483648' || raw === '-2147483649');
     expect(mod.cost_cruiser).toBe(raw);
+  });
+  it.each([
+    [1.5, 1],
+    ['1.5', 1],
+    [2147483648, -2147483648],
+    ['2147483648', 2147483647],
+    [1e25, 2147483647],
+  ] as const)('uses the JSON number kind for an allocation of %j', (raw, count) => {
+    const snapshot = variantJointFixture();
+    const variant = snapshot.records.find((r) => r.key === 'variant')!;
+    const source = { ...jointObject(variant.value), fluxVents: raw, fluxCapacitors: 2.8 };
+    const panel = projectVariantPanel(snapshot, { variant: { state: 'present', value: source } }).variants[0]!;
+    expect(panel.vents).toBe(count);
+    expect(panel.capacitors).toBe(2);
+    expect(panel.opUsed).toBe(count === 2147483647 ? -2147483580 : 69 + count);
+    expect(source.fluxVents).toBe(raw);
+  });
+  it('uses saturating conversion for an integral double from the accepted JSON source', () => {
+    const snapshot = variantJointFixture();
+    const variant = snapshot.records.find((r) => r.key === 'variant')!;
+    const value = 2147483648;
+    variant.value = { state: 'present', value: { ...jointObject(variant.value), fluxVents: value } };
+    variant.document!.content = { kind: 'object', value: [['fluxVents', { kind: 'float', value: floatBits(value) }]] };
+    expect(projectVariantPanel(snapshot, {}).variants[0]!.vents).toBe(2147483647);
+    const edited = { state: 'present' as const, value: { ...jointObject(variant.value), fluxVents: 2147483649 } };
+    expect(projectVariantPanel(snapshot, { variant: edited }).variants[0]!.vents).toBe(-2147483647);
+  });
+  it('keeps the original long integer low bits until a draft replaces that value', () => {
+    const snapshot = variantJointFixture();
+    const variant = snapshot.records.find((r) => r.key === 'variant')!;
+    const data = { ...jointObject(variant.value), fluxVents: Number('9223372036854775807') };
+    variant.value = { state: 'present', value: data };
+    variant.document!.content = { kind: 'object', value: [['fluxVents', { kind: 'integer', value: '9223372036854775807' }]] };
+    expect(projectVariantPanel(snapshot, {}).variants[0]!.vents).toBe(-1);
+    const draft = { state: 'present' as const, value: { ...data, fluxVents: 5 } };
+    expect(projectVariantPanel(snapshot, { variant: draft }).variants[0]!.vents).toBe(5);
+    expect(data.fluxVents).toBe(Number('9223372036854775807'));
+  });
+  it('reads each installed cost through the original loader and keeps the editable source unchanged', () => {
+    const snapshot = variantJointFixture();
+    const base = jointObject(snapshot.records.find((r) => r.key === 'variant')!.value);
+    const values = {
+      variant: { state: 'present' as const, value: { ...base, fluxCapacitors: 0, hullMods: [] } },
+      'weapon-csv': { state: 'present' as const, value: { OPs: '1.5' } },
+      wing: { state: 'present' as const, value: { 'op cost': '12.5' } },
+    };
+    const original = structuredClone(values);
+    const panel = projectVariantPanel(snapshot, values).variants[0]!;
+    expect(panel.weapons.map((w) => w.cost)).toEqual([0, 1]);
+    expect(panel.weapons[1]!.diagnostic).toContain('原文 "1.5"');
+    expect(panel.wings[0]!.cost).toBe(13);
+    expect(panel.opUsed).toBe(14);
+    expect(values).toEqual(original);
   });
   it.each([
     ['DECORATIVE', 'ENERGY', '800'],
@@ -239,7 +296,8 @@ describe('variant base configuration projection', () => {
   });
   it.each([
     [{ state: 'present', value: {} }, 0, 61, null],
-    [{ state: 'present', value: { OPs: '1.5' } }, NaN, NaN, 'variant.weapon_op_invalid'],
+    [{ state: 'present', value: { OPs: '1.5' } }, 1, 62, 'variant.weapon_op_invalid'],
+    [{ state: 'present', value: { OPs: 'bad' } }, 0, 61, 'variant.weapon_op_invalid'],
     [{ state: 'missing' }, undefined, NaN, 'variant.weapon_compatibility'],
   ] as const)('distinguishes blank, invalid and missing weapon costs for %o', (value, cost, budget, code) => {
     const snapshot = variantJointFixture();

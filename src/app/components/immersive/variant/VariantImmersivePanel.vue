@@ -197,10 +197,8 @@ import type { VariantPanel } from '@/domain/immersive/variant/variant-panel';
 import { formatVariantNumber } from '@/domain/immersive/variant/variant-panel';
 import {
   equipVariantWing,
-  INVALID_WEAPON_OP,
+  repeatCostProblem,
   setVariantHullmod,
-  variantWeaponCost,
-  variantWingCost,
   weaponEquipIncompatibility,
   type HullmodCategory,
 } from '@/domain/immersive/variant/variant-actions';
@@ -493,18 +491,8 @@ async function repeatWeapon(index: number) {
     return;
   }
   const spec = isRowData(entry.spec) ? entry.spec : {};
-  const incompatibility = weaponEquipIncompatibility(target.slot, isRowData(entry.data) ? entry.data : {}, spec);
-  const candidateCost = variantWeaponCost(isRowData(entry.data) ? entry.data : {});
-  const nextUsed = variant.opUsed - (target.cost ?? NaN) + candidateCost;
-  const reason =
-    incompatibility ||
-    (Number.isNaN(candidateCost)
-      ? INVALID_WEAPON_OP
-      : !Number.isFinite(nextUsed)
-        ? '当前装配点数无法计算'
-        : nextUsed > variant.opTotal
-          ? '装配点数不足'
-          : '');
+  const csv = isRowData(entry.data) ? entry.data : {};
+  const reason = weaponEquipIncompatibility(target.slot, csv, spec) || repeatCostProblem('weapons', csv, variant, target.cost);
   if (reason) {
     feedback.info('无法重复安装：' + reason + '。普通点击槽位可打开选择器并确认强制安装。');
     return;
@@ -522,10 +510,9 @@ async function repeatWing(index: number) {
     feedback.info('战机联队来源不可用。普通点击战机甲板可打开选择器重新选择。');
     return;
   }
-  const existingCost = target.builtin || !target.id ? 0 : target.cost;
-  const candidateCost = variantWingCost(isRowData(entry.data) ? entry.data : {});
-  if (!Number.isFinite(candidateCost) || variant.opUsed - existingCost + candidateCost > variant.opTotal) {
-    feedback.info('无法重复安装：装配点数不足。普通点击战机甲板可打开选择器继续安装。');
+  const reason = repeatCostProblem('wings', isRowData(entry.data) ? entry.data : {}, variant, target.cost);
+  if (reason) {
+    feedback.info('无法重复安装：' + reason + '。普通点击战机甲板可打开选择器继续安装。');
     return;
   }
   await props.vm.updateVariant(key, (data) => equipVariantWing(data, index, wing.id));
