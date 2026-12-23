@@ -1,9 +1,14 @@
-import type { CacheLimits } from '@/shared/types';
+import type { CacheLimits, WindowCacheUsage } from '@/shared/types';
 import { debugLog } from './app-log-queue';
 
+export interface WindowCache {
+  trim(): void;
+  usage(): { name: string; fields: Record<string, number> };
+}
+
 let limits: CacheLimits;
-const subscribers = new Set<WeakRef<{ trim(): void }>>();
-const collected = new FinalizationRegistry<WeakRef<{ trim(): void }>>((reference) => subscribers.delete(reference));
+const subscribers = new Set<WeakRef<WindowCache>>();
+const collected = new FinalizationRegistry<WeakRef<WindowCache>>((reference) => subscribers.delete(reference));
 
 export function initializeCacheLimits(value: CacheLimits): void {
   updateCacheLimits(value);
@@ -13,14 +18,30 @@ export function updateCacheLimits(value: CacheLimits): void {
   if (JSON.stringify(limits) === JSON.stringify(value)) return;
   limits = structuredClone(value);
   debugLog('cache.budget_updated', () => ({ limits: JSON.stringify(limits) }));
+  for (const cache of currentCaches()) cache.trim();
+}
+
+function* currentCaches() {
   for (const reference of subscribers) {
     const cache = reference.deref();
-    if (cache) cache.trim();
+    if (cache) yield cache;
     else subscribers.delete(reference);
   }
 }
 
-export function subscribeCacheLimits(cache: { trim(): void }): () => void {
+export function windowCacheUsage(): WindowCacheUsage {
+  // Multiple owners (notably font pages) share a budget category.
+  const result: WindowCacheUsage = Object.create(null);
+  for (const cache of currentCaches()) {
+    const { name, fields } = cache.usage();
+    const total = (result[name] ??= { instances: 0 });
+    total.instances!++;
+    for (const key in fields) total[key] = (total[key] ?? 0) + fields[key]!;
+  }
+  return result;
+}
+
+export function subscribeCacheLimits(cache: WindowCache): () => void {
   const reference = new WeakRef(cache);
   subscribers.add(reference);
   collected.register(cache, reference, reference);

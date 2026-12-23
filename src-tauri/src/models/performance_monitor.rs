@@ -11,11 +11,32 @@ pub struct PerformanceSample {
     pub duration: f64,
     pub fields: BTreeMap<String, Value>,
 }
+pub type WindowCacheUsage = BTreeMap<String, BTreeMap<String, u64>>;
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct PerformanceEnvironment {
+    pub instance: String,
+    pub version: String,
+    pub width: u32,
+    pub height: u32,
+    pub dpr: f64,
+    pub supported: Vec<String>,
+    pub caches: WindowCacheUsage,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PerformanceWindow {
+    pub environment: PerformanceEnvironment,
+    pub delivered_at: f64,
+    pub cache_peaks: WindowCacheUsage,
+}
+
 #[derive(Deserialize)]
 pub struct PerformanceBatch {
     pub samples: Vec<PerformanceSample>,
     pub overwritten: u64,
-    pub environment: Value,
+    pub environment: PerformanceEnvironment,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

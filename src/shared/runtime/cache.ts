@@ -7,6 +7,7 @@
  * keeping this primitive framework-agnostic.
  */
 
+import type { WindowCache } from './cache-limits';
 import { logIdentity } from '@/shared/lib/log-fields';
 import { debugLog, shouldQueueLog } from './app-log-queue';
 let nextCacheId = 0;
@@ -17,7 +18,7 @@ export interface RuntimeCacheOptions<TKey> {
   onEvict?: (key: TKey) => void;
 }
 
-export interface RuntimeCache<TKey extends string, TValue, TPending> {
+export interface RuntimeCache<TKey extends string, TValue, TPending> extends WindowCache {
   readonly size: number;
   get(key: TKey): TValue | undefined;
   peek(key: TKey): TValue | undefined;
@@ -30,7 +31,6 @@ export interface RuntimeCache<TKey extends string, TValue, TPending> {
   setPending(key: TKey, pending: TPending): void;
   deletePending(key: TKey): void;
   reset(): void;
-  trim(): void;
 }
 
 export function createRuntimeCache<TKey extends string, TValue, TPending = never>(
@@ -69,6 +69,7 @@ export function createRuntimeCache<TKey extends string, TValue, TPending = never
 
   return {
     trim: evictOverCapacity,
+    usage: () => ({ name: options.name ?? 'runtime', fields: { entries: cache.size, pending: pending.size } }),
     get size() {
       return cache.size;
     },

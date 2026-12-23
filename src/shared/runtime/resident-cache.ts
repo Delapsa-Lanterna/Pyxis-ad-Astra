@@ -12,7 +12,7 @@ interface Entry<T> {
   active: number;
 }
 
-export function createResidentCache<T>(limits: () => ResidentCacheLimits, name = 'resident') {
+export function createResidentCache<T>(limits: () => ResidentCacheLimits, name = 'resident', counters?: () => Record<string, number>) {
   const cacheId = String(++nextCacheId);
   const entries = new Map<string, Entry<T>>();
   const idle = new Map<string, Entry<T>>();
@@ -117,5 +117,8 @@ export function createResidentCache<T>(limits: () => ResidentCacheLimits, name =
   function stats() {
     return { activeBytes, idleBytes, activeEntries, idleEntries: entries.size - activeEntries, evictions };
   }
-  return { get, put, retain, release, remove, clear, trim, stats, keys: () => entries.keys() };
+  function usage() {
+    return { name, fields: { ...stats(), ...counters?.() } };
+  }
+  return { get, put, retain, release, remove, clear, trim, stats, usage, keys: () => entries.keys() };
 }

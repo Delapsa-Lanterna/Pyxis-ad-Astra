@@ -1,5 +1,8 @@
 import type { Pinia } from 'pinia';
 import { shallowRef } from 'vue';
+import { windowCacheUsage } from '@/shared/runtime/cache-limits';
+import { stableDeepEqual } from '@/shared/lib/stable-compare';
+import type { WindowCacheUsage } from '@/shared/types';
 import {
   beginPerformance,
   installPerformanceMonitor,
@@ -29,6 +32,7 @@ export function startPerformanceMonitor(pinia: Pinia, enabled: boolean): (() => 
     active = true,
     overwritten = 0,
     pending: Promise<void> | null = null;
+  let deliveredCaches: WindowCacheUsage = {};
   const environment = {
     instance: crypto.randomUUID(),
     version: __APP_VERSION__,
@@ -83,7 +87,8 @@ export function startPerformanceMonitor(pinia: Pinia, enabled: boolean): (() => 
   flush = () => {
     if (pending) return pending;
     pending = (async () => {
-      while (samples.length || overwritten) {
+      const caches = windowCacheUsage();
+      while (samples.length || overwritten || !stableDeepEqual(deliveredCaches, caches)) {
         const batch = samples.splice(0, 512),
           dropped = overwritten;
         overwritten = 0;
@@ -91,8 +96,9 @@ export function startPerformanceMonitor(pinia: Pinia, enabled: boolean): (() => 
           await deliverPerformanceBatch({
             samples: batch,
             overwritten: dropped,
-            environment: { ...environment, width: innerWidth, height: innerHeight, dpr: devicePixelRatio },
+            environment: { ...environment, caches, width: innerWidth, height: innerHeight, dpr: devicePixelRatio },
           });
+          deliveredCaches = caches;
         } catch (error) {
           samples = [...batch, ...samples];
           overwritten += dropped;

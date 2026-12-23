@@ -3,6 +3,7 @@ use crate::errors::AppResult;
 use crate::io::write_utf8_no_bom;
 use crate::models::performance_monitor::{
     PerformanceBatch, PerformanceMonitorAction, PerformanceMonitorStatus, PerformanceSample,
+    PerformanceWindow,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -29,7 +30,7 @@ static RECORDS: OnceLock<Mutex<Monitor>> = OnceLock::new();
 #[derive(Default)]
 struct Monitor {
     records: VecDeque<(String, PerformanceSample)>,
-    windows: BTreeMap<String, Value>,
+    windows: BTreeMap<String, PerformanceWindow>,
     overwritten: u64,
     started_at: f64,
     path: String,
@@ -72,17 +73,73 @@ pub fn deliver(window: &str, batch: PerformanceBatch) {
     if !enabled() {
         return;
     }
-    let mut monitor = state();
-    monitor.overwritten += batch.overwritten;
-    monitor.windows.insert(
-        window.into(),
-        json!({"environment":batch.environment,"deliveredAt":now()}),
-    );
-    for sample in batch.samples {
-        monitor.push(window.into(), sample);
-    }
+    state().deliver(window, batch, now());
 }
 impl Monitor {
+    fn deliver(&mut self, window: &str, batch: PerformanceBatch, delivered_at: f64) {
+        self.overwritten += batch.overwritten;
+        for sample in batch.samples {
+            self.push(window.into(), sample);
+        }
+        let environment = batch.environment;
+        let previous = self.windows.remove(window);
+        let mut cache_peaks = BTreeMap::new();
+        let mut previous_caches = BTreeMap::new();
+        if let Some(last) = previous
+            && last.environment.instance == environment.instance
+        {
+            cache_peaks = last.cache_peaks;
+            previous_caches = last.environment.caches;
+        }
+        // Counter events share the bounded timeline, while the window retains its latest usage and sampled peaks.
+        for (name, fields) in &environment.caches {
+            let previous = previous_caches.remove(name);
+            if previous.as_ref() == Some(fields) {
+                continue;
+            }
+            let peaks = cache_peaks.entry(name.clone()).or_default();
+            for (metric, value) in fields {
+                let peak = peaks.entry(metric.clone()).or_default();
+                *peak = (*peak).max(*value);
+            }
+            self.push(
+                window.into(),
+                PerformanceSample {
+                    name: name.clone(),
+                    category: "cache".into(),
+                    started_at: delivered_at,
+                    duration: 0.0,
+                    fields: fields
+                        .iter()
+                        .map(|(metric, value)| (metric.clone(), Value::from(*value)))
+                        .collect(),
+                },
+            );
+        }
+        for (name, fields) in previous_caches {
+            self.push(
+                window.into(),
+                PerformanceSample {
+                    name,
+                    category: "cache".into(),
+                    started_at: delivered_at,
+                    duration: 0.0,
+                    fields: fields
+                        .into_keys()
+                        .map(|metric| (metric, Value::from(0)))
+                        .collect(),
+                },
+            );
+        }
+        self.windows.insert(
+            window.into(),
+            PerformanceWindow {
+                environment,
+                delivered_at,
+                cache_peaks,
+            },
+        );
+    }
     fn push(&mut self, window: String, mut sample: PerformanceSample) {
         if sample.started_at < self.started_at {
             return;
@@ -112,8 +169,24 @@ impl Monitor {
             .map(|(index, name)| (name, index))
             .collect::<BTreeMap<_, _>>();
         let mut groups = BTreeMap::<(&str, &str), Vec<f64>>::new();
+        let mut outcomes = BTreeMap::new();
         let mut events = threads.iter().map(|(name,index)| json!({"name":"thread_name","ph":"M","pid":1,"tid":index,"args":{"name":name}})).collect::<Vec<_>>();
         for (window, sample) in &self.records {
+            if sample.category == "cache" {
+                events.push(json!({"name":sample.name,"cat":sample.category,"ph":"C","ts":sample.started_at*1000.0,"pid":1,
+                    "tid":threads[window],"id":threads[window],"args":sample.fields}));
+                continue;
+            }
+            if sample.category == "query"
+                && let Some(cache) = sample.fields.get("cache").and_then(Value::as_str)
+                && let Some(status) = sample.fields.get("status").and_then(Value::as_str)
+            {
+                let entry = outcomes
+                    .entry((window, &sample.name, cache, status))
+                    .or_insert((0usize, 0.0));
+                entry.0 += 1;
+                entry.1 += sample.duration;
+            }
             groups
                 .entry((&sample.category, &sample.name))
                 .or_default()
@@ -126,7 +199,10 @@ impl Monitor {
             json!({"category":category,"name":name,"n":n,"min":values[0],"max":values[n-1],"mean":values.iter().sum::<f64>()/n as f64,
                 "median":(values[(n-1)/2]+values[n/2])/2.0,"p95":values[(n*95).div_ceil(100)-1]})
         }).collect::<Vec<_>>();
-        json!({"traceEvents":events,"displayTimeUnit":"ms","statistics":statistics,"windows":self.windows,"startedAt":self.started_at,
+        let query_outcomes=outcomes.into_iter().map(|((window,name,cache,status),(n,total_ms))|json!({
+             "window":window,"name":name,"cache":cache,"status":status,"n":n,"totalMs":total_ms
+        })).collect::<Vec<_>>();
+        json!({"traceEvents":events,"displayTimeUnit":"ms","statistics":statistics,"queryOutcomes":query_outcomes,"windows":self.windows,"startedAt":self.started_at,
             "overwritten":self.overwritten,"version":env!("CARGO_PKG_VERSION"),"platform":OS,"architecture":ARCH})
     }
 }

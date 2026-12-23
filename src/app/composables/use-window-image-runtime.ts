@@ -54,6 +54,14 @@ export function createWindowImageRuntime() {
       bytes: windowCacheLimits().decodedImages.MiB * 1024 * 1024,
     }),
     'decoded-images',
+    () => ({
+      pending: pending.size,
+      hits: imageHits,
+      decodes: decodeCount,
+      revisions: revisions.size,
+      preloading: preloadRunning,
+      queued: preloadQueue.length,
+    }),
   );
   const thumbnails = createResidentCache<Thumbnail>(
     () => ({
@@ -61,6 +69,7 @@ export function createWindowImageRuntime() {
       bytes: windowCacheLimits().thumbnails.MiB * 1024 * 1024,
     }),
     'thumbnails',
+    () => ({ pending: products.size, hits: thumbnailHits }),
   );
   const pending = new Map<string, ImageLoad>();
   const stopDecoded = subscribeCacheLimits(decoded),

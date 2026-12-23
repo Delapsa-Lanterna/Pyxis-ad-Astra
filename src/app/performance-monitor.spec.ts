@@ -8,6 +8,9 @@ import {
   performanceMonitorError,
   startPerformanceMonitor,
 } from './performance-monitor';
+import { subscribeCacheLimits } from '@/shared/runtime/cache-limits';
+import { createRuntimeCache } from '@/shared/runtime/cache';
+import { createResidentCache } from '@/shared/runtime/resident-cache';
 import { performanceMonitorEnabled, recordPerformance } from '@/shared/runtime/performance';
 import type { PerformanceBatch } from '@/shared/types/performance-monitor.types';
 
@@ -68,6 +71,82 @@ describe('window performance collection', () => {
     expect(flushPerformanceMonitor()).toBeUndefined();
     recordPerformance('none', 2);
     expect(api.deliver).not.toHaveBeenCalled();
+  });
+  it('takes no cache samples with monitoring disabled', async () => {
+    const usage = vi.fn(() => ({ name: 'unused', fields: { entries: 1 } }));
+    const release = subscribeCacheLimits({ usage, trim: vi.fn() });
+    try {
+      boot(false);
+      await vi.advanceTimersByTimeAsync(2000);
+      await flushPerformanceMonitor();
+      expect(usage).not.toHaveBeenCalled();
+      expect(api.deliver).not.toHaveBeenCalled();
+    } finally {
+      release();
+    }
+  });
+  it('combines active and idle budgets once per window flush without touching LRU order or exposing cache keys', async () => {
+    const query = createRuntimeCache<string, string, number>({ name: 'fixture-query', capacity: 2 });
+    const page = () => createResidentCache<string>(() => ({ entries: 2, bytes: 64 }), 'font-glyphs');
+    const a = page(),
+      b = page();
+    const releases = [query, a, b].map(subscribeCacheLimits);
+    try {
+      query.set('private key', 'private data');
+      query.set('second', 'second');
+      query.setPending('private input', 3);
+      a.put('alpha', 'private glyph', 10, 1);
+      b.put('beta', 'idle', 12);
+      const measure = vi.spyOn(query, 'usage');
+      boot();
+      for (let index = 0; index < 513; index++) recordPerformance('action', 1);
+      await flushPerformanceMonitor();
+      expect(measure).toHaveBeenCalledOnce();
+      expect(api.deliver).toHaveBeenCalledTimes(2);
+      const first = api.deliver.mock.calls[0]![0].environment.caches;
+      expect(first['fixture-query']).toEqual({ instances: 1, entries: 2, pending: 1 });
+      expect(first['font-glyphs']).toEqual({
+        instances: 2,
+        activeEntries: 1,
+        activeBytes: 10,
+        idleEntries: 1,
+        idleBytes: 12,
+        evictions: 0,
+      });
+      expect(JSON.stringify(first)).not.toContain('private');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(api.deliver).toHaveBeenCalledTimes(2);
+      query.set('next', 'third');
+      expect([...query.keys()]).toEqual(['second', 'next']);
+      query.deletePending('private input');
+      a.release('alpha');
+      await vi.advanceTimersByTimeAsync(1000);
+      const last = api.deliver.mock.calls[2]![0];
+      expect(last.samples).toEqual([]);
+      expect(last.environment.caches['fixture-query']!.pending).toBe(0);
+      expect(last.environment.caches['font-glyphs']).toMatchObject({ activeEntries: 0, idleBytes: 22 });
+      expect(first['font-glyphs']!.activeBytes).toBe(10);
+    } finally {
+      releases.forEach((stop) => stop());
+    }
+    await flushPerformanceMonitor();
+    expect(api.deliver.mock.calls.at(-1)![0].environment.caches).toEqual({});
+  });
+  it('delivers cache-only changes after a failed publication without resending unchanged snapshots', async () => {
+    const cache = createRuntimeCache<string, number>({ capacity: 1, name: 'fixture' });
+    const release = subscribeCacheLimits(cache);
+    try {
+      boot();
+      api.deliver.mockRejectedValueOnce(new Error('fixture'));
+      await expect(flushPerformanceMonitor()).rejects.toThrow('fixture');
+      cache.set('entry', 2);
+      await flushPerformanceMonitor();
+      expect(api.deliver.mock.calls[1]![0].environment.caches.fixture).toMatchObject({ entries: 1 });
+      await flushPerformanceMonitor();
+      expect(api.deliver).toHaveBeenCalledTimes(2);
+    } finally {
+      release();
+    }
   });
   it('records numeric long-frame phases without script source details when supported', async () => {
     (PerformanceObserver as unknown as { supportedEntryTypes: string[] }).supportedEntryTypes.push('long-animation-frame');

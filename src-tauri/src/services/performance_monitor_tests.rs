@@ -16,6 +16,88 @@ fn sample(duration: f64) -> PerformanceSample {
     }
 }
 
+fn batch(instance: &str, caches: Value) -> PerformanceBatch {
+    serde_json::from_value(json!({"samples":[],"overwritten":0,"environment":{"instance":instance,"version":env!("CARGO_PKG_VERSION"),"width":1280,"height":720,"dpr":1.5,"supported":["event","longtask"],"caches":caches,"payload":"private"}})).unwrap()
+}
+#[test]
+fn window_counters_are_numeric_and_distinct_from_intervals() {
+    let mut monitor = Monitor::default();
+    let initial = json!({"media-data":{"activeBytes":400,"idleBytes":200,"pending":1}});
+    monitor.deliver("main", batch("first", initial.clone()), 2.0);
+    monitor.deliver("main", batch("first", initial), 3.0);
+    let later = json!({"media-data":{"activeBytes":40,"idleBytes":210,"pending":0}});
+    monitor.deliver("main", batch("first", later.clone()), 4.0);
+    monitor.deliver(
+        "editor",
+        batch("another", json!({"media-data":{"activeBytes":3000}})),
+        5.0,
+    );
+    let report = monitor.export();
+    assert_eq!(report["windows"]["main"]["environment"]["caches"], later);
+    assert_eq!(
+        report["windows"]["main"]["cachePeaks"]["media-data"],
+        json!({"activeBytes":400,"idleBytes":210,"pending":1})
+    );
+    assert_eq!(
+        report["windows"]["editor"]["cachePeaks"]["media-data"]["activeBytes"],
+        3000
+    );
+    assert_eq!(report["statistics"], json!([]));
+    assert!(!report.to_string().contains("private"));
+    let counters = report["traceEvents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["ph"] == "C")
+        .collect::<Vec<_>>();
+    assert_eq!(counters.len(), 3);
+    assert_eq!(counters[1]["ts"], 4000.0);
+    assert_ne!(counters[0]["id"], counters[2]["id"]);
+    monitor.deliver("main", batch("first", json!({})), 6.0);
+    let released = monitor.export();
+    assert_eq!(
+        released["traceEvents"].as_array().unwrap().last().unwrap()["args"],
+        json!({"activeBytes":0,"idleBytes":0,"pending":0})
+    );
+    monitor.deliver(
+        "main",
+        batch("new", json!({"media-data":{"activeBytes":1}})),
+        7.0,
+    );
+    assert_eq!(
+        monitor.export()["windows"]["main"]["cachePeaks"],
+        json!({"media-data":{"activeBytes":1}})
+    );
+}
+#[test]
+fn query_outcomes_keep_their_window_and_cache_status() {
+    let mut monitor = Monitor::default();
+    for (window, cache, status, duration) in [
+        ("main", "hit", "ok", 0.5),
+        ("main", "hit", "ok", 0.25),
+        ("main", "shared", "invalidated", 0.1),
+        ("child", "load", "error", 3.0),
+        ("child", "live", "ok", 1.0),
+    ] {
+        let mut row = sample(duration);
+        row.category = "query".into();
+        row.fields = BTreeMap::from([
+            ("cache".into(), json!(cache)),
+            ("status".into(), json!(status)),
+            ("sessionId".into(), json!("not-exported")),
+        ]);
+        monitor.push(window.into(), row);
+    }
+    let report = monitor.export();
+    assert_eq!(report["statistics"][0]["n"], 5);
+    let groups = report["queryOutcomes"].as_array().unwrap();
+    assert_eq!(groups.len(), 4);
+    assert!(groups.contains(
+        &json!({"window":"main","name":"sample","cache":"hit","status":"ok","n":2,"totalMs":0.75})
+    ));
+    assert!(groups.contains(&json!({"window":"main","name":"sample","cache":"shared","status":"invalidated","n":1,"totalMs":0.1})));
+    assert!(!report.to_string().contains("not-exported"));
+}
 #[test]
 fn ring_capacity_and_restart_boundary() {
     let mut monitor = Monitor {
@@ -38,7 +120,14 @@ fn ring_capacity_and_restart_boundary() {
 #[ignore = "explicit monitor report artifact"]
 fn monitor_report_example() {
     let mut monitor = Monitor::default();
-    monitor.windows.insert("main".into(), json!({"environment":{"version":env!("CARGO_PKG_VERSION"),"width":1280,"height":720,"dpr":1.5,"supported":["event","longtask"]},"deliveredAt":10.0}));
+    monitor.deliver(
+        "main",
+        batch(
+            "fixture",
+            json!({"decoded-images":{"activeBytes":4096,"pending":1}}),
+        ),
+        10.0,
+    );
     for (category, name, duration) in [
         ("ipc", "fixture.query", 1.125),
         ("backend", "fixture.query", 0.5),

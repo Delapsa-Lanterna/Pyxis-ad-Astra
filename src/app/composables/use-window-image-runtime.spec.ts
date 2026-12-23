@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { flushPromises } from '@vue/test-utils';
 import { createWindowImageRuntime } from './use-window-image-runtime';
-import { initializeCacheLimits } from '@/shared/runtime/cache-limits';
+import { initializeCacheLimits, windowCacheUsage } from '@/shared/runtime/cache-limits';
 import { createSettingsFixture } from '@/test/fixtures/settings';
 import type { ResourceRef, ProjectInvalidation } from '@/shared/types';
 import type { ResourceMediaInvalidationEvent } from '@/services/resource-media.service';
@@ -209,6 +209,7 @@ describe('window image residence', () => {
     const { cache, images } = fixture();
     const first = cache.acquire('s', resource, 'data:a'),
       second = cache.acquire('s', resource, 'data:a');
+    expect(windowCacheUsage()['decoded-images']).toMatchObject({ pending: 1, decodes: 1 });
     expect(images).toHaveLength(1);
     images[0]!.onload!(new Event('load'));
     await Promise.all([first.promise, second.promise]);
@@ -217,11 +218,14 @@ describe('window image residence', () => {
     expect(cache.stats().decoded.activeEntries).toBe(1);
     second.release();
     expect(cache.stats().decoded.idleEntries).toBe(1);
+    expect(windowCacheUsage()['decoded-images']).toMatchObject({ pending: 0, activeEntries: 0, idleEntries: 1, idleBytes: 64 });
     const repeat = cache.acquire('s', resource, 'data:a');
     expect(repeat.image).toBe(images[0]);
     expect(images).toHaveLength(1);
     repeat.release();
     cache.dispose();
+    expect(windowCacheUsage()['decoded-images']).toBeUndefined();
+    expect(windowCacheUsage().thumbnails).toBeUndefined();
   });
   it('isolates sessions, invalidates dependent thumbnails and rejects an obsolete decode', async () => {
     const { cache, images } = fixture();

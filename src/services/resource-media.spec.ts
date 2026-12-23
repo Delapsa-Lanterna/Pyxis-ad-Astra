@@ -10,7 +10,7 @@ import {
   invalidateResourceMediaByProject,
   hasResourceInvalidation,
 } from './resource-media.service';
-import { initializeCacheLimits } from '@/shared/runtime/cache-limits';
+import { initializeCacheLimits, windowCacheUsage } from '@/shared/runtime/cache-limits';
 import { createSettingsFixture } from '@/test/fixtures/settings';
 import type { ResourceRef, ProjectInvalidation, ResourceDataUrlBatchResult } from '@/shared/types';
 import { installPerformanceMonitor, type PerformanceSample } from '@/shared/runtime/performance';
@@ -84,10 +84,12 @@ it('shares one physical result and budget entry across owners and direct queries
   mock.load.mockImplementationOnce(async (resources) => ({ entries: resources.map((resource) => ({ ...resource, dataUrl: url })) }));
   const first = acquireResourceMedia(session, resource()),
     second = acquireResourceMedia(session, { ...resource(), ownerId: 'another' });
+  expect(windowCacheUsage()['media-data']).toMatchObject({ pending: 1, queued: 1 });
   await vi.advanceTimersByTimeAsync(25);
   await Promise.all([first.ready, second.ready]);
   expect(mock.load).toHaveBeenCalledOnce();
   expect(resourceMediaStats()).toMatchObject({ activeEntries: 1, activeBytes: 786432 });
+  expect(windowCacheUsage()['media-data']).toMatchObject({ activeEntries: 1, activeBytes: 786432, pending: 0, queued: 0 });
   expect(await queryResourceDataUrls(session, [resource()])).toEqual([url]);
   first.release();
   expect(second.dataUrl.value).toBe(url);

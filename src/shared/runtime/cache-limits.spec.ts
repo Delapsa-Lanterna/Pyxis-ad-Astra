@@ -23,8 +23,8 @@ it('reclaims dead subscriptions and unregisters explicit releases', async () => 
   const limits = await import('./cache-limits');
   const settings = createSettingsFixture().cacheLimits;
   limits.initializeCacheLimits(settings);
-  const expired = { trim: vi.fn() },
-    living = { trim: vi.fn() };
+  const expired = { trim: vi.fn(), usage: vi.fn() },
+    living = { trim: vi.fn(), usage: vi.fn(() => ({ name: 'active', fields: { entries: 2 } })) };
   limits.subscribeCacheLimits(expired);
   const release = limits.subscribeCacheLimits(living);
   entries[0]!.collect();
@@ -32,7 +32,10 @@ it('reclaims dead subscriptions and unregisters explicit releases', async () => 
   limits.updateCacheLimits(settings);
   expect(expired.trim).toHaveBeenCalledTimes(0);
   expect(living.trim).toHaveBeenCalledTimes(1);
+  expect(limits.windowCacheUsage()).toEqual({ active: { instances: 1, entries: 2 } });
+  expect(expired.usage).not.toHaveBeenCalled();
   release();
+  expect(limits.windowCacheUsage()).toEqual({});
   expect(unregister).toHaveBeenCalledWith(entries[1]!.token);
   settings.fonts.glyphEntriesPerPage = 1024;
   limits.updateCacheLimits(settings);

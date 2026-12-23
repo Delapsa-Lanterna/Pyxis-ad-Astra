@@ -1,9 +1,18 @@
+import type { WindowCacheUsage } from './cache-limits.types';
 import type { PerformanceSample } from '@/shared/runtime/performance';
 
 export interface PerformanceBatch {
   samples: PerformanceSample[];
   overwritten: number;
-  environment: { instance: string; version: string; width: number; height: number; dpr: number; supported: readonly string[] };
+  environment: {
+    instance: string;
+    version: string;
+    width: number;
+    height: number;
+    dpr: number;
+    caches: WindowCacheUsage;
+    supported: readonly string[];
+  };
 }
 export interface PerformanceMonitorStatus {
   enabled: boolean;

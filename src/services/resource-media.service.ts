@@ -47,7 +47,11 @@ interface QueuedMedia {
   resolve(value: string | null): void;
   reject(error: unknown): void;
 }
-const retained = createResidentCache<MediaEntry>(() => ({ entries: mediaIdleEntryLimit(), bytes: mediaIdleByteLimit() }), 'media-data');
+const retained = createResidentCache<MediaEntry>(
+  () => ({ entries: mediaIdleEntryLimit(), bytes: mediaIdleByteLimit() }),
+  'media-data',
+  () => ({ pending: pendingMediaCount(), queued: queued.size }),
+);
 subscribeCacheLimits(retained);
 const working = new Map<string, MediaEntry>();
 const queued = new Map<string, QueuedMedia>();
@@ -289,8 +293,13 @@ export function invalidateResourceMediaForSession(sessionId: string) {
 export function invalidateResourceMediaByProject(sessionId: string, invalidation: ProjectInvalidation) {
   invalidate(sessionId, invalidation);
 }
+function pendingMediaCount() {
+  let count = 0;
+  for (const entry of working.values()) if (entry.request) count++;
+  return count;
+}
 export function resourceMediaStats() {
-  return { ...retained.stats(), pending: [...working.values()].filter((entry) => entry.request).length };
+  return { ...retained.stats(), pending: pendingMediaCount() };
 }
 export function disposeResourceMedia() {
   const sessions = new Set([...working.values()].map((entry) => entry.sessionId));

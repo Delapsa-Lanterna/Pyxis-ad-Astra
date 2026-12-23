@@ -5,7 +5,7 @@ import { initializeCacheLimits, subscribeCacheLimits, updateCacheLimits, windowC
 describe('hidden cache settings', () => {
   it('notifies subscribed owners only on budget changes and releases their registration', () => {
     let calls = 0;
-    const cache = { trim: () => calls++ },
+    const cache = { trim: () => calls++, usage: () => ({ name: 'fixture', fields: {} }) },
       limits = createSettingsFixture().cacheLimits;
     initializeCacheLimits(limits);
     const stop = subscribeCacheLimits(cache);

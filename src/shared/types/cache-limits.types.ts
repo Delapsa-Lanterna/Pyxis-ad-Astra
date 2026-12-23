@@ -16,6 +16,7 @@ export interface CacheSize {
   entries: number;
   MiB: number;
 }
+export type WindowCacheUsage = Record<string, Record<string, number>>;
 export interface CacheLimits {
   mediaData: CacheSize;
   decodedImages: CacheSize;
