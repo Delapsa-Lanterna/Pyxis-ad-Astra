@@ -4,7 +4,7 @@ import type { FileSchema } from './schema.types';
 import type { RowData } from '@/shared/types';
 import { getSchema } from './config-schema-registry';
 import { getCsvColumnSchemas } from './csv-schema-registry';
-import { csvValueError, parseCsvValue } from './csv-value-validation';
+import { csvValueError, parseCsvValue, prepareCsvValue } from './csv-value-validation';
 import { schemaFieldIssues } from './schema-validation';
 
 const schema: FileSchema = {
@@ -80,6 +80,14 @@ describe('document schema problems', () => {
     const column = getCsvColumnSchemas('weapons').find((column) => column.key === 'OPs')!;
     expect(parseCsvValue(column, raw).kind).toBe('error');
     expect(csvValueError(column, raw)).not.toBeNull();
+  });
+  it.each(['cost_frigate', 'cost_dest', 'cost_cruiser', 'cost_capital'])('keeps %s strict for editing and saving', (key) => {
+    const column = getCsvColumnSchemas('hullmods').find((field) => field.key === key)!;
+    for (const input of ['1.5', '-2.9', '2147483648', '-2147483649', 'NaN', 'Infinity', '0x1.cp1', '1e400', 'invalid', '']) {
+      expect(parseCsvValue(column, input).kind).toBe('error');
+      expect(() => prepareCsvValue(column, input)).toThrow();
+    }
+    for (const value of ['1', '2', '-2147483648', '2147483647']) expect(prepareCsvValue(column, value)).toBe(value);
   });
   it('checks unmounted nested fields and preserves source values', () => {
     const content: RowData = { file: { name: 'Fixture', groups: [{ count: 'bad', value: '2.5f' }, {}] } };

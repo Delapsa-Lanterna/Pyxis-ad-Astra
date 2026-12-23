@@ -104,7 +104,7 @@
 - 最近选择不满足武器槽位兼容或装配点数时必须保留选择、不修改草稿且不展开选择器；反馈提示普通点击目标以在选择器中继续安装，右下角分别展示已记住的武器与战机提示及名称。
 - 插件选择器在并排空间不足时，表格显示全部四列，舰船信息在表格下方滚动查看，详情避开当前操作行。
 - 插件两组筛选必须按目录去重计数，组内取并集、组间取交集；普通点击单选当前项，Ctrl／Shift 切换多选，取消最后一项恢复全选。
-- 插件目录消费 `hidden`、`hiddenEverywhere`、设计类型与 `uiTags`，缺失设计类型采用 Common；普通插件按护卫舰、驱逐舰、巡洋舰和主力舰分别读取 `cost_frigate`、`cost_dest`、`cost_cruiser` 和 `cost_capital`，战机和默认船体固定为 2 点。安装状态来自实际装配集合。
+- 插件目录消费 `hidden`、`hiddenEverywhere`、设计类型与 `uiTags`，缺失设计类型采用 Common；普通插件按护卫舰、驱逐舰、巡洋舰和主力舰分别读取 `cost_frigate`、`cost_dest`、`cost_cruiser` 和 `cost_capital`，战机和默认船体固定为 2 点。已加载的费用按原版 `JSONObject.getInt` 解释，候选显示、排序、余额提示和已装预算共同消费。预览保留 CSV 原文，费用编辑和保存执行整数检查。安装状态来自实际装配集合。
 - 插件静态详情消费 `desc`、`short`、`sModDesc`，脚本参数使用明确占位；安装与类别转换更新所属草稿并保持选择器。
 - 普通、永久与 S 插件动作必须共同调整 `hullMods`、`permaMods` 和 `sMods` 的包含关系；`sModdedBuiltIns` 只允许展示已有强化状态。
 - 当前窗口的「显示 SYSTEM 武器」默认关闭。所有武器槽位的候选仅在开启时纳入 CSV `hints` 或规格 `aiHints` 中有完整 `SYSTEM` 标记的武器。筛选优先消费 `mountTypeOverride`，类型排和尺寸排各取并集、两排取交集，空选择产生空列表。

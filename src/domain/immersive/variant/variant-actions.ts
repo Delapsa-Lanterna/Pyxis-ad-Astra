@@ -2,6 +2,7 @@ import { variantRecordRoles } from '../source-records';
 import type { JsonValue, RowData, JointHull, JointEditSnapshot, JointValue } from '@/shared/types';
 import { deepClone } from '@/shared/lib/starsector';
 import { isRowData } from '@/shared/lib/row-data';
+import { readGameInt32 } from '@/domain/schema/game-number';
 import { schemaStringValue } from '@/domain/schema/schema-values';
 import { immersiveNumber } from '../fields';
 
@@ -26,7 +27,7 @@ export function variantHullmodCost(csv: Readonly<RowData>, hullSize: string): nu
   // HullModSpec.getCostFor returns a fixed two points for DEFAULT and FIGHTER.
   if (hullSize === 'DEFAULT' || hullSize === 'FIGHTER') return 2;
   const key = hullmodCostColumns[hullSize];
-  return key ? immersiveNumber(csv, key, NaN, 'hullmods') : NaN;
+  return key ? (readGameInt32(schemaStringValue(csv[key])) ?? NaN) : NaN;
 }
 
 export function isSystemWeapon(csv: Readonly<RowData>, spec: Readonly<RowData>): boolean {

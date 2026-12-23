@@ -74,6 +74,22 @@ describe('variant base configuration projection', () => {
     expect(panel.opUsed).toBe(26.5 + cost);
   });
   it.each([
+    ['1.5', 1],
+    ['-0.5', 0],
+    ['-2.9', -2],
+    ['2147483648', 2147483647],
+    ['-2147483649', -2147483648],
+    ['NaN', 0],
+    ['bad', NaN],
+  ] as const)('charges the installed hullmod using the loaded cost %s', (raw, cost) => {
+    const snapshot = variantJointFixture();
+    const mod = { cost_cruiser: raw };
+    const panel = projectVariantPanel(snapshot, { mod: { state: 'present', value: mod } }).variants[0]!;
+    expect(panel.mods[0]!.cost).toBe(cost);
+    expect(panel.opUsed).toBe(26 + cost);
+    expect(mod.cost_cruiser).toBe(raw);
+  });
+  it.each([
     ['DECORATIVE', 'ENERGY', '800'],
     ['ENERGY', 'DECORATIVE', '803'],
   ])('sums flux by weapon type %s in slot type %s', (type, slotType, expected) => {

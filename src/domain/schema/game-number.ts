@@ -3,12 +3,9 @@ import type { FieldSchema } from './schema.types';
 
 const DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 const HEX = /^([+-]?)0x([\da-f]*\.?[\da-f]+|[\da-f]+\.?)p([+-]?\d+)$/i;
-export function readGameNumber(input: string): number | null {
-  const text = input.trim().replace(/[fFdD]$/, '');
-  if (DECIMAL.test(text)) {
-    const value = Number(text);
-    return Number.isFinite(value) ? (value === 0 ? 0 : value) : null;
-  }
+function parseDouble(input: string): number | null {
+  const text = input.replace(/[fFdD]$/, '');
+  if (DECIMAL.test(text)) return Number(text);
   const match = HEX.exec(text);
   if (!match) return null;
   const mantissa = match[2]!,
@@ -19,7 +16,7 @@ export function readGameNumber(input: string): number | null {
     length = integer.toString(2).length;
   const exponent = Number(match[3]) - (point < 0 ? 0 : (mantissa.length - point - 1) * 4);
   const high = length - 1 + exponent;
-  if (high > 1023) return null;
+  if (high > 1023) return match[1] === '-' ? -Infinity : Infinity;
   if (high < -1075) return 0;
   const precision = high >= -1022 ? 53 : high + 1075;
   const shift = Math.max(0, length - precision);
@@ -30,8 +27,25 @@ export function readGameNumber(input: string): number | null {
     if (remainder > half || (remainder === half && (significant & 1n) === 1n)) significant++;
   }
   const result = Number(significant) * 2 ** (exponent + shift);
-  const signed = match[1] === '-' ? -result : result;
-  return Number.isFinite(signed) ? (signed === 0 ? 0 : signed) : null;
+  return match[1] === '-' ? -result : result;
+}
+export function readGameNumber(input: string): number | null {
+  const value = parseDouble(input.trim());
+  return Number.isFinite(value) ? (value === 0 ? 0 : value) : null;
+}
+/** Applies the game's JSONObject.getInt conversion to an existing field for display. */
+export function readGameInt32(input: string): number | null {
+  // Double.parseDouble trims only characters through U+0020. Keep editor validation on readGameInteger.
+  let start = 0,
+    end = input.length;
+  while (start < end && input.charCodeAt(start) <= 32) start++;
+  while (end > start && input.charCodeAt(end - 1) <= 32) end--;
+  const raw = input.slice(start, end);
+  if (/^[+-]?NaN$/.test(raw)) return 0;
+  const value = /^[+-]?Infinity$/.test(raw) ? Number(raw) : parseDouble(raw);
+  if (value === null) return null;
+  const integer = Math.trunc(value);
+  return integer === 0 ? 0 : Math.max(-2147483648, Math.min(2147483647, integer));
 }
 export function readGameInteger(input: string): number | null {
   const text = input.trim().replace(/[fFdD]$/, '');

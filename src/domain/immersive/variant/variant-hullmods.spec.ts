@@ -119,6 +119,41 @@ describe('original hullmod selector projection', () => {
     expect(hullmodRowState(row, undefined, size, cost)).toMatchObject({ costText: String(cost), diagnostic: '' });
     expect(sortHullmods([other, row], 'cost', false, size, () => undefined)).toEqual(cost === 2 ? [other, row] : [row, other]);
   });
+  it.each([
+    ['1.5', 1],
+    ['-1.9', -1],
+    ['-.3', 0],
+    ['2147483648', 2147483647],
+    ['-2147483649', -2147483648],
+    ['0x1.cp1', 3],
+    ['1.5f', 1],
+    ['NaN', 0],
+    ['+Infinity', 2147483647],
+    ['-Infinity', -2147483648],
+    ['1e400', 2147483647],
+    ['-0x1p9000', -2147483648],
+    ['\t2.5 ', 2],
+  ] as const)('shows the game integer for %s without normalizing the source', (raw, expected) => {
+    const data = { cost_dest: raw };
+    const row = entry('sample', data);
+    expect(hullmodRowState(row, undefined, 'DESTROYER', expected)).toMatchObject({ costText: String(expected), diagnostic: '' });
+    expect(hullmodRowState(row, undefined, 'DESTROYER', expected - 1).diagnostic).toContain('超预算');
+    expect(data.cost_dest).toBe(raw);
+  });
+  it.each(['', '1x', 'Inf', 'NaNf', '0xff', '\u00a01.5'])('keeps unreadable cost %s distinct from a free hullmod', (raw) => {
+    const row = entry('invalid', { cost_frigate: raw });
+    expect(hullmodRowState(row, undefined, 'FRIGATE', 10)).toMatchObject({ costText: '—', diagnostic: expect.stringContaining('invalid') });
+  });
+  it('uses the displayed integer for stable cost ordering', () => {
+    const rows = ['1.1', '1.9', '2.2', '0.9', 'bad'].map((cost_dest) => entry(cost_dest, { cost_dest }));
+    expect(sortHullmods(rows, 'cost', false, 'DESTROYER', () => undefined).map((row) => row.id)).toEqual([
+      '2.2',
+      '1.1',
+      '1.9',
+      '0.9',
+      'bad',
+    ]);
+  });
   it('projects typed installation status, zero-cost membership and editable budget diagnostics', () => {
     const row = entry('a', { cost_cruiser: '20' });
     const mod: VariantHullmod = { id: 'a', name: 'a', design: 'Common', cost: 0, category: 's', strengthened: false, icon: null };
