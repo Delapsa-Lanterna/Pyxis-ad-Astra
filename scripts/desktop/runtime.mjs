@@ -47,17 +47,27 @@ export async function startDesktop(options) {
     try {
       if (child?.exitCode === null && main && !main.isClosed()) {
         for (const page of browser?.contexts()[0]?.pages() ?? []) {
-          const pending = page.getByRole('dialog').getByRole('button', { name: '返回编辑', exact: true });
-          if (await pending.count()) await pending.evaluate((button) => /** @type {HTMLButtonElement} */ (button).click());
+          await page
+            .getByRole('dialog')
+            .getByRole('button', { name: /^(返回编辑|稍后处理)$/ })
+            .evaluateAll((buttons) => {
+              const button = /** @type {HTMLButtonElement|undefined} */ (buttons.at(-1));
+              button?.click();
+            });
         }
         await main.evaluate('setTimeout(()=>{void ' + invoke + '("request_close",{scope:{kind:"application"}})},0)');
         await until(
           async () => {
             if (child?.exitCode !== null) return true;
             for (const page of browser?.contexts()[0]?.pages() ?? []) {
-              const discard = page.getByRole('button', { name: /放弃/ });
+              // A dialog can disappear between two driver round trips. Select and activate the close decision atomically.
               try {
-                if (await discard.count()) await discard.first().evaluate((button) => /** @type {HTMLButtonElement} */ (button).click());
+                await page.locator('[role="dialog"] button').evaluateAll((buttons) => {
+                  const discard = /** @type {HTMLButtonElement|undefined} */ (
+                    buttons.find((button) => button.textContent.trim() === '放弃修改并关闭')
+                  );
+                  discard?.click();
+                });
               } catch (error) {
                 if (!page.isClosed()) throw error;
               }

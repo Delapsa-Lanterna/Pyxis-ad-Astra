@@ -56,6 +56,7 @@ export async function workspaceOpening({ launch, close, fixture, check, runs, op
       page = app.main;
     /** @type {import('../../shared/test-report.mjs').TestRun[]} */
     const routeRuns = [];
+    let completedRoute = false;
     try {
       await page.getByRole('button', { name: '打开目录', exact: true }).waitFor();
       await page.evaluate(installWorkspaceTiming);
@@ -379,8 +380,32 @@ export async function workspaceOpening({ launch, close, fixture, check, runs, op
           assert.equal(await page.locator('.mod-tab').count(), 1);
           return { directory };
         });
+      completedRoute = true;
     } finally {
       try {
+        // Exports issued directly through Tauri need the window's own delivery first. Exclude this wait from the timed phases.
+        if (completedRoute) {
+          const last = await page.evaluate(() => {
+            const timing = Reflect.get(globalThis, '__openingTiming');
+            return timing.commands
+              .filter((/** @type {import('../workspace-timing.mjs').OpeningCommand} */ call) =>
+                ['open_project_session', 'query_csv_table_index', 'detect_directory'].includes(call.command),
+              )
+              .at(-1)?.response;
+          });
+          await until(
+            () =>
+              page.evaluate(
+                (last) =>
+                  Reflect.get(globalThis, '__openingTiming').commands.some(
+                    (/** @type {import('../workspace-timing.mjs').OpeningCommand} */ call) =>
+                      call.command === 'performance_monitor_batch' && call.start >= last && call.response > 0,
+                  ),
+                last,
+              ),
+            'main window performance samples delivered',
+          );
+        }
         const status = await page.evaluate(() =>
           Reflect.get(globalThis, '__TAURI_INTERNALS__').invoke('performance_monitor_report', { action: 'export' }),
         );
@@ -389,6 +414,18 @@ export async function workspaceOpening({ launch, close, fixture, check, runs, op
         const path = join(artifacts, 'workspace-' + route.name + '-native.json');
         await cp(status.path, path);
         const native = JSON.parse(await readFile(path, 'utf8'));
+        if (completedRoute) {
+          assert.ok(native.windows.main.environment.caches);
+          assert.ok(native.windowCaches && native.backendMedia);
+          if (routeRuns.some((run) => run.resources.firstTable)) {
+            assert.ok(
+              native.queryOutcomes.some(
+                (/** @type {{name:string,status:string,n:number}} */ item) =>
+                  item.name === 'csv-table-window' && item.status === 'ok' && item.n > 0,
+              ),
+            );
+          }
+        }
         const completed = await page.evaluate(() => Reflect.get(globalThis, '__openingTiming').commands);
         for (const run of routeRuns) {
           const raw =
