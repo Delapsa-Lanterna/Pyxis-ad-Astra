@@ -138,7 +138,7 @@ export function gameCatalog(project: WorkspaceProject, kind: T.JointVariantCatal
             ? {
                 kind: 'projectile' as const,
                 id: projectile.id,
-                data: (projectile.data as T.RowData).spec!,
+                data: projectile.data,
                 source: projectile.target.source,
                 sourceVersion: projectile.baseVersions[0]!,
                 resourceRefs: projectile.resourceRefs,
@@ -191,7 +191,7 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
       const record = sources.flatMap((source) => [...source.entities.values()]).find((entry) => entry.kind === kind && entry.id === id);
       if (!record) continue;
       const data = record.data as T.RowData,
-        local = (data.spec ?? data) as T.RowData;
+        local = kind === 'weapon' || kind === 'skill' ? (data.spec as T.RowData) : data;
       context.entities[key] = composeJson(local, record.composition ?? undefined);
       if (kind === 'weapon' && local.projectileSpecId) pending.push({ kind: 'projectile', id: String(local.projectileSpecId) });
       if (kind === 'variant' && local.hullId)

@@ -925,6 +925,36 @@ describe('complete browser workspace fixtures', () => {
     expect(workspace.locations.clients.size).toBe(0);
   });
 
+  it('uses an unwrapped projectile for queries, joint references and save round trips', async () => {
+    const workspace = createBrowserWorkspace();
+    const project = workspace.projects.find((source) => [...source.entities.values()].some((entity) => entity.kind === 'projectile'))!;
+    const projectile = [...project.entities.values()].find((entity) => entity.kind === 'projectile')!;
+    const { id, target } = projectile,
+      { sessionId } = project.manifest;
+    const query = async () =>
+      (await workspace.invoke('main', 'query_entity', { payload: { sessionId, id, kind: 'projectile' } })) as T.EntityData;
+    const original = JSON.parse(project.textFiles.get(target.write.path)!) as T.RowData;
+    expect((await query()).data).toEqual(original);
+    const changed = { ...original, glowRadius: 37 };
+    await workspace.invoke('main', 'save_editor_spec', { payload: { sessionId, target, document: jsonWriteFixture(changed) } });
+    expect((await query()).data).toEqual(changed);
+    expect(JSON.parse(project.textFiles.get(target.write.path)!)).toEqual(changed);
+    project.undo();
+    expect((await query()).data).toEqual(original);
+    let count = 0;
+    for (const source of workspace.projects)
+      for (const entity of source.entities.values()) {
+        if (entity.kind !== 'weapon') continue;
+        const spec = (entity.data as T.RowData).spec as T.RowData;
+        const id = spec.projectileSpecId;
+        if (typeof id !== 'string' || !source.entities.has(source.entityKey('projectile', id))) continue;
+        const graph = source.graph('weapon', entity.id);
+        const record = graph.records.find((item) => item.key === graph.bindings.projectile)!;
+        expect(jointObject(record.value)).toEqual(source.entities.get(source.entityKey('projectile', id))!.data);
+        count++;
+      }
+    expect(count).toBeGreaterThan(0);
+  });
   it('writes and undoes an entity in its owning Mod session', () => {
     const project = createWorkspaceProject(workspaceRoots[0]!, 1);
     const ship = [...project.entities.values()].find((entry) => entry.kind === 'ship')!;

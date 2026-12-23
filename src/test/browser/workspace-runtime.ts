@@ -729,7 +729,7 @@ export function createBrowserWorkspace(
         const input = args.payload as T.SpecSave;
         const entity = receiver.entities.get(receiver.entityKey(input.target.kind, input.target.id));
         const spec = projectJsonValue(input.document.content) as T.RowData;
-        const data = input.target.kind === 'weapon' || input.target.kind === 'projectile' ? { ...(entity!.data as T.RowData), spec } : spec;
+        const data = input.target.kind === 'weapon' ? { ...(entity!.data as T.RowData), spec } : spec;
         const saved = receiver.saveEntity(input.target, data);
         result = { ...saved, content: { target: { kind: 'spec', target: input.target }, value: jsonFileFixture(spec) } };
         break;

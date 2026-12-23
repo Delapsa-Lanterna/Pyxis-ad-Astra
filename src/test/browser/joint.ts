@@ -98,7 +98,7 @@ export function buildGameJoint(
     };
     const value = values?.[key] ?? {
       state: 'present' as const,
-      value: structuredClone(kind === 'weapon' || kind === 'projectile' ? (entity.data as T.RowData).spec! : entity.data),
+      value: structuredClone(kind === 'weapon' ? (entity.data as T.RowData).spec! : entity.data),
     };
     const resources = Object.fromEntries(
       Object.entries(entity.resourceRefs).map(([key, resource]) => [

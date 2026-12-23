@@ -124,7 +124,7 @@ export function createWorkspaceProject(root: string, index: number, files = game
         kind === 'ship' ? 'ships' : kind === 'weapon' ? 'weapons' : kind === 'system' ? 'shipSystems' : kind === 'skill' ? 'skills' : null;
       const row = table ? tables.get(table)!.rows.find((row) => row.data.id === id) : undefined;
       if (row) target.linkedRecord = { kind: 'csv', table: table!, rowKey: row.rowKey };
-      const data = kind === 'weapon' || kind === 'projectile' ? { spec, csvRow: row?.data ?? {} } : spec;
+      const data = kind === 'weapon' || kind === 'skill' ? { spec, csvRow: row?.data ?? {} } : spec;
       entities.set(entityKey(kind, id), {
         kind,
         id,
@@ -246,7 +246,7 @@ export function createWorkspaceProject(root: string, index: number, files = game
   function saveEntity(target: T.EntityEditTarget, data: T.RowData) {
     textFiles.set(
       target.write.path,
-      JSON.stringify(target.kind === 'weapon' || target.kind === 'projectile' ? data.spec : data, null, 2) + '\n',
+      JSON.stringify(target.kind === 'weapon' || target.kind === 'skill' ? data.spec : data, null, 2) + '\n',
     );
     return write(data, { kind: 'spec', target }, [target.write.path]);
   }
