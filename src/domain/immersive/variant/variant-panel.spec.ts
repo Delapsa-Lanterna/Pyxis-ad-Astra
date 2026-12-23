@@ -54,6 +54,26 @@ describe('variant base configuration projection', () => {
     expect(projectVariantPanel(snapshot, values).variants[0]!.fluxLimit).toBe(limit);
   });
   it.each([
+    ['DEFAULT', 2],
+    ['FIGHTER', 2],
+    ['FRIGATE', 5],
+    ['DESTROYER', 10],
+    ['CRUISER', 15],
+    ['CAPITAL_SHIP', 25],
+  ] as const)('charges the game cost for a %s hull and preserves the wing cost', (hullSize, cost) => {
+    const snapshot = variantJointFixture();
+    const spec = jointObject(snapshot.records.find((record) => record.key === 'spec')!.value);
+    const wing = jointObject(snapshot.records.find((record) => record.key === 'wing')!.value);
+    const panel = projectVariantPanel(snapshot, {
+      spec: { state: 'present', value: { ...spec, hullSize } },
+      mod: { state: 'present', value: { cost_frigate: '5', cost_dest: '0x1.4p3', cost_cruiser: '15', cost_capital: '25' } },
+      wing: { state: 'present', value: { ...wing, 'op cost': '0x1.9p3' } },
+    }).variants[0]!;
+    expect(panel.mods[0]!.cost).toBe(cost);
+    expect(panel.wings[0]!.cost).toBe(12.5);
+    expect(panel.opUsed).toBe(26.5 + cost);
+  });
+  it.each([
     ['DECORATIVE', 'ENERGY', '800'],
     ['ENERGY', 'DECORATIVE', '803'],
   ])('sums flux by weapon type %s in slot type %s', (type, slotType, expected) => {

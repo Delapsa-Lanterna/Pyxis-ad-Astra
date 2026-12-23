@@ -1,4 +1,4 @@
-import { immersiveNumber } from '../fields';
+import { variantHullmodCost } from './variant-actions';
 import type { ReadonlyVariantEntry, RowData } from '@/shared/types';
 import type { VariantHullmod } from './variant-panel';
 import { isRowData } from '@/shared/lib/row-data';
@@ -24,13 +24,6 @@ export const hullmodTags = (entry: ReadonlyVariantEntry): string[] => [
 ];
 export const visibleHullmod = (entry: ReadonlyVariantEntry): boolean =>
   Boolean(entry.id) && !['hidden', 'hiddenEverywhere'].some((key) => parseSchemaPlainBoolean(hullmodString(entry, key)) === true);
-export function hullmodCost(entry: ReadonlyVariantEntry, hullSize: string): number {
-  const key =
-    ({ FRIGATE: 'cost_frigate', DESTROYER: 'cost_dest', CRUISER: 'cost_cruiser', CAPITAL_SHIP: 'cost_capital' } as Record<string, string>)[
-      hullSize
-    ] ?? 'cost_frigate';
-  return immersiveNumber(hullmodData(entry), key, NaN);
-}
 export function hullmodColumns(width: number): number[] {
   const result = [300, 200, 100, 120],
     extra = width - 729;
@@ -92,7 +85,7 @@ export function sortHullmods(
   installed: (id: string) => VariantHullmod | undefined,
 ): ReadonlyVariantEntry[] {
   if (key === 'cost') {
-    const costs = new Map(entries.map((entry) => [entry, hullmodCost(entry, hullSize)]));
+    const costs = new Map(entries.map((entry) => [entry, variantHullmodCost(hullmodData(entry), hullSize)]));
     return entries.sort((a, b) => {
       const left = costs.get(a)!,
         right = costs.get(b)!;
@@ -112,7 +105,7 @@ export function sortHullmods(
   });
 }
 export function hullmodRowState(entry: ReadonlyVariantEntry, installed: VariantHullmod | undefined, hullSize: string, available: number) {
-  const cost = hullmodCost(entry, hullSize),
+  const cost = variantHullmodCost(hullmodData(entry), hullSize),
     special = installed?.category !== undefined && installed.category !== 'normal';
   const color = installed?.category === 's' || installed?.strengthened ? '#cc99ff' : installed ? '#ffd200' : '#aadeff';
   return {

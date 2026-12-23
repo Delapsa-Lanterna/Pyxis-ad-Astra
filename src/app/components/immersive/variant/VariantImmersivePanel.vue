@@ -195,12 +195,12 @@ import { computed, inject, ref, shallowRef, watch, nextTick, onScopeDispose, use
 import { immersiveBlockedKey } from '../immersive-render-context';
 import type { VariantPanel } from '@/domain/immersive/variant/variant-panel';
 import { formatVariantNumber } from '@/domain/immersive/variant/variant-panel';
-import { immersiveNumber } from '@/domain/immersive/fields';
 import {
   equipVariantWing,
   INVALID_WEAPON_OP,
   setVariantHullmod,
   variantWeaponCost,
+  variantWingCost,
   weaponEquipIncompatibility,
   type HullmodCategory,
 } from '@/domain/immersive/variant/variant-actions';
@@ -523,7 +523,7 @@ async function repeatWing(index: number) {
     return;
   }
   const existingCost = target.builtin || !target.id ? 0 : target.cost;
-  const candidateCost = immersiveNumber(isRowData(entry.data) ? entry.data : {}, 'op cost', NaN);
+  const candidateCost = variantWingCost(isRowData(entry.data) ? entry.data : {});
   if (!Number.isFinite(candidateCost) || variant.opUsed - existingCost + candidateCost > variant.opTotal) {
     feedback.info('无法重复安装：装配点数不足。普通点击战机甲板可打开选择器继续安装。');
     return;

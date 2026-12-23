@@ -19,6 +19,8 @@ import { weaponStatistics } from '../weapon/weapon-statistics';
 import {
   INVALID_WEAPON_OP,
   variantWeaponCost,
+  variantWingCost,
+  variantHullmodCost,
   variantWeaponGroups,
   weaponSlotCompatibility,
   type HullmodCategory,
@@ -238,7 +240,7 @@ export function projectVariantPanel(
           id,
           name: [fighterName, schemaStringValue(content(wingVariant).displayName)].filter(Boolean).join(' ') || id || '空置战机甲板',
           count: immersiveNumber(wing, 'num', 1, 'wings'),
-          cost: builtin || !id ? 0 : immersiveNumber(wing, 'op cost', NaN, 'wings'),
+          cost: builtin || !id ? 0 : row?.value.state === 'present' ? variantWingCost(wing) : NaN,
           builtin,
           resource: fighterHull?.sprite ?? null,
         };
@@ -249,13 +251,6 @@ export function projectVariantPanel(
         sMods = strings('sMods'),
         strengthened = strings('sModdedBuiltIns');
       const ids = [...new Set([...hull.builtInMods, ...strings('hullMods'), ...permanent, ...sMods])];
-      const costField =
-        (
-          { FRIGATE: 'cost_frigate', DESTROYER: 'cost_dest', CRUISER: 'cost_cruiser', CAPITAL_SHIP: 'cost_capital' } as Record<
-            string,
-            string
-          >
-        )[hullSize] ?? 'cost_frigate';
       const mods = ids.map((id): VariantHullmod => {
         const row = csv('hullmods', id),
           mod = content(row);
@@ -272,7 +267,7 @@ export function projectVariantPanel(
           design: schemaStringValue(mod['tech/manufacturer']),
           category,
           strengthened: strengthened.includes(id),
-          cost: category === 'normal' ? immersiveNumber(mod, costField, NaN, 'hullmods') : 0,
+          cost: category !== 'normal' ? 0 : row?.value.state === 'present' ? variantHullmodCost(mod, hullSize) : NaN,
           icon: row?.resourceRefs.icon ?? null,
         };
       });

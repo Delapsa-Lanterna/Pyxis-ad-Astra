@@ -106,6 +106,19 @@ describe('original hullmod selector projection', () => {
     expect(byStatus.map((entry) => entry.id)).toEqual(['fourth', 'first', 'second', 'third']);
     expect(reads).toEqual(['first', 'second', 'third', 'fourth']);
   });
+  it.each([
+    ['DEFAULT', 2],
+    ['FIGHTER', 2],
+    ['FRIGATE', 5],
+    ['DESTROYER', 10],
+    ['CRUISER', 15],
+    ['CAPITAL_SHIP', 25],
+  ] as const)('orders and presents %s costs like the game', (size, cost) => {
+    const row = entry('selection', { cost_frigate: '5', cost_dest: '0x1.4p3', cost_cruiser: '15', cost_capital: '25' });
+    const other = entry('low', { cost_frigate: '1', cost_dest: '1', cost_cruiser: '1', cost_capital: '1' });
+    expect(hullmodRowState(row, undefined, size, cost)).toMatchObject({ costText: String(cost), diagnostic: '' });
+    expect(sortHullmods([other, row], 'cost', false, size, () => undefined)).toEqual(cost === 2 ? [other, row] : [row, other]);
+  });
   it('projects typed installation status, zero-cost membership and editable budget diagnostics', () => {
     const row = entry('a', { cost_cruiser: '20' });
     const mod: VariantHullmod = { id: 'a', name: 'a', design: 'Common', cost: 0, category: 's', strengthened: false, icon: null };

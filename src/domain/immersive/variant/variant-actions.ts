@@ -12,6 +12,23 @@ export function variantWeaponCost(csv: Readonly<RowData>): number {
   return immersiveNumber(csv, 'OPs', 0, 'weapons');
 }
 
+export function variantWingCost(csv: Readonly<RowData>): number {
+  return immersiveNumber(csv, 'op cost', NaN, 'wings');
+}
+
+const hullmodCostColumns: Readonly<Record<string, string>> = {
+  FRIGATE: 'cost_frigate',
+  DESTROYER: 'cost_dest',
+  CRUISER: 'cost_cruiser',
+  CAPITAL_SHIP: 'cost_capital',
+};
+export function variantHullmodCost(csv: Readonly<RowData>, hullSize: string): number {
+  // HullModSpec.getCostFor returns a fixed two points for DEFAULT and FIGHTER.
+  if (hullSize === 'DEFAULT' || hullSize === 'FIGHTER') return 2;
+  const key = hullmodCostColumns[hullSize];
+  return key ? immersiveNumber(csv, key, NaN, 'hullmods') : NaN;
+}
+
 export function isSystemWeapon(csv: Readonly<RowData>, spec: Readonly<RowData>): boolean {
   return (
     schemaStringValue(csv.hints)

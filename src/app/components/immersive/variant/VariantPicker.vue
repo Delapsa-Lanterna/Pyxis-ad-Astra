@@ -136,9 +136,9 @@ import type { ImmersiveRenderContext } from '../immersive-render-context';
 import { useVariantCatalog } from '@/app/composables/immersive-editor/variant/use-variant-catalog';
 import { isRowData } from '@/shared/lib/row-data';
 import { schemaStringValue } from '@/domain/schema/schema-values';
-import { immersiveNumber } from '@/domain/immersive/fields';
 import {
   variantWeaponCost,
+  variantWingCost,
   weaponSlotCompatibility,
   isSystemWeapon,
   type HullmodCategory,
@@ -269,7 +269,7 @@ function toggleFilter(option: { value: string; group: string }) {
     : [...selected.value, option.value];
 }
 function cost(entry: ReadonlyVariantEntry) {
-  return props.kind === 'weapons' ? variantWeaponCost(data(entry)) : immersiveNumber(data(entry), 'op cost', NaN);
+  return props.kind === 'weapons' ? variantWeaponCost(data(entry)) : variantWingCost(data(entry));
 }
 function diagnostic(entry: ReadonlyVariantEntry) {
   return props.kind === 'weapons' && props.weaponSlot
