@@ -100,6 +100,24 @@ function plan(): JavaAssistance {
     ],
   };
 }
+it('shares the current save membership across a rename and replaces the revision when history changes', async () => {
+  const { host, batch } = await setup();
+  await batch.apply(plan(), async () => {});
+  const [a, b] = host.documents;
+  const original = a!.participant.editing.saveGroup()!;
+  expect(b!.participant.editing.saveGroup()).toBe(original);
+  expect(original.members).toHaveLength(2);
+  expect(original.members[0]).toBe(a!.participant);
+  expect(original.members[1]).toBe(b!.participant);
+  b!.undo();
+  expect(a!.participant.editing.saveGroup()!.revision).toBeGreaterThan(original.revision);
+  b!.redo();
+  expect(a!.participant.editing.saveGroup()).toBe(b!.participant.editing.saveGroup());
+  await a!.save();
+  expect(a!.participant.editing.saveGroup()).toBeUndefined();
+  expect(b!.participant.editing.saveGroup()).toBeUndefined();
+  expect(mocks.write).toHaveBeenCalledOnce();
+});
 it('accepts and undoes the entire multi-file edit, saves once and follows the file identity', async () => {
   const { host, batch } = await setup();
   await batch.apply(plan(), async () => {});

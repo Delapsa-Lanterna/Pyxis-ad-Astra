@@ -9,7 +9,7 @@ import type {
   WindowSaveReply,
   WindowSaveRequest,
 } from '@/shared/types';
-import { useSaveCommandStore } from '@/stores/save-command.store';
+import { useSaveCommandStore, type SaveParticipant } from '@/stores/save-command.store';
 import { useProjectStore } from '@/stores/project.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { currentWindowLabel } from '@/windows/current.window';
@@ -26,6 +26,24 @@ import { normalizeFsPath, pathBelongsToRoot } from '@/shared/lib/paths';
 import { stableStringify } from '@/shared/lib/stable-compare';
 
 type BatchAction = Extract<WindowSaveRequest['action'], { kind: 'batch' | 'prepare' | 'retry' }>;
+
+function saveTargetKey(participant: SaveParticipant) {
+  const group = participant.editing!.saveGroup?.();
+  return group ? JSON.stringify([participant.targetKey.value, group.revision]) : participant.targetKey.value;
+}
+
+function captureDocument(participant: SaveParticipant) {
+  const editing = participant.editing!,
+    captured = editing.captureContent?.();
+  const value = captured ? undefined : stableStringify(editing.draftSession.draftValue.value);
+  const content = captured ?? (() => stableStringify(editing.draftSession.draftValue.value) === value),
+    input = editing.draftSession.inputs.captureContext();
+  return () => content() && input() && !editing.draftSession.inputs.dirty.value;
+}
+
+function savePaths(members: readonly SaveParticipant[]) {
+  return members.flatMap((member) => member.editing!.targets.value.map((own) => own.path));
+}
 
 function failedFiles(target: ModSaveTarget, items: WindowSaveItem[]) {
   const root = normalizeFsPath(target.modRoot);
@@ -55,11 +73,17 @@ export function createModSaveCoordinator(feedback: WindowFeedback, closing: () =
   const captures = new Map<string, () => boolean>();
   function participants(target: ModSaveTarget, paths: string[] | null = null) {
     const members = saveCommands.participantsForSession(target.sessionId, target.modRoot);
-    if (!paths) return members;
-    const scope = new Set(paths.map(normalizeFsPath));
-    return members.filter(({ participant }) =>
-      participant.editing!.targets.value.some((target) => scope.has(normalizeFsPath(target.path))),
-    );
+    const scope = paths && new Set(paths.map(normalizeFsPath));
+    const included = new Set<SaveParticipant>();
+    const result: { id: number; participant: SaveParticipant; members: readonly SaveParticipant[] }[] = [];
+    for (const { id, participant } of members) {
+      if (included.has(participant)) continue;
+      const group = participant.editing!.saveGroup?.()?.members ?? [participant];
+      for (const member of group) included.add(member);
+      if (scope && !group.some((member) => member.editing!.targets.value.some((own) => scope.has(normalizeFsPath(own.path))))) continue;
+      result.push({ id, participant, members: group });
+    }
+    return result;
   }
   const failed = (entry: Pick<WindowSaveItem, 'label' | 'paths'>, error: unknown): WindowSaveItem => ({
     label: entry.label,
@@ -75,35 +99,34 @@ export function createModSaveCoordinator(feedback: WindowFeedback, closing: () =
       if (action.kind === 'finish') captures.clear();
       if (action.kind === 'capture') {
         captures.clear();
-        for (const { participant } of participants(target, action.paths)) {
-          if ((await participant.editing!.draftSession.inputs.commit()) === false)
-            throw new AppError('输入提交已取消，请继续编辑后重试', { action: 'save-mod' });
+        for (const { members } of participants(target, action.paths)) {
+          for (const member of members)
+            if ((await member.editing!.draftSession.inputs.commit()) === false)
+              throw new AppError('输入提交已取消，请继续编辑后重试', { action: 'save-mod' });
         }
       }
       return {
         kind: 'participants',
         participants: participants(target, action.kind === 'list' ? null : action.paths)
-          .filter(
-            ({ participant }) =>
-              participant.editing!.dirty.value ||
-              participant.editing!.draftSession.inputs.dirty.value ||
-              participant.saving.value ||
-              saveCommands.isSaveQueued(participant),
+          .filter(({ members }) =>
+            members.some(
+              (participant) =>
+                participant.editing!.dirty.value ||
+                participant.editing!.draftSession.inputs.dirty.value ||
+                participant.saving.value ||
+                saveCommands.isSaveQueued(participant),
+            ),
           )
-          .map(({ id, participant }) => {
+          .map(({ id, participant, members }) => {
             const captureKey = action.kind === 'capture' ? crypto.randomUUID() : undefined;
             if (captureKey) {
-              const editing = participant.editing!,
-                captured = editing.captureContent?.();
-              const value = captured ? undefined : stableStringify(editing.draftSession.draftValue.value);
-              const content = captured ?? (() => stableStringify(editing.draftSession.draftValue.value) === value),
-                input = editing.draftSession.inputs.captureContext();
-              captures.set(captureKey, () => content() && input() && !editing.draftSession.inputs.dirty.value);
+              const current = members.map(captureDocument);
+              captures.set(captureKey, () => current.every((check) => check()));
             }
             return {
-              handle: { id, receiver: label, generation, targetKey: participant.targetKey.value },
-              label: participant.editing!.label,
-              paths: participant.editing!.targets.value.map((own) => own.path),
+              handle: { id, receiver: label, generation, targetKey: saveTargetKey(participant) },
+              label: members.length > 1 ? '关联文本 (' + members.length + ')' : participant.editing!.label,
+              paths: savePaths(members),
               captureKey,
             };
           }),
@@ -114,20 +137,21 @@ export function createModSaveCoordinator(feedback: WindowFeedback, closing: () =
     const item: WindowSaveItem = { label: entry.label, paths: entry.paths, status: 'cancelled', diagnostic: null };
     const registered = () => saveCommands.participantForSession(target.sessionId, target.modRoot, handle.id);
     const participant = registered();
+    if (!participant) return { kind: 'results', items: [failed(entry, new AppError('保存文档已关闭', { action: 'save-mod' }))] };
+    const members = participant.editing!.saveGroup?.()?.members ?? [participant];
     const accepts = () =>
       !disposed &&
       !closing() &&
       handle.receiver === label &&
       handle.generation === generation &&
-      participant &&
-      participant.targetKey.value === handle.targetKey &&
+      saveTargetKey(participant) === handle.targetKey &&
       registered() === participant;
     const samePaths = () => {
-      const targets = participant!.editing!.targets.value;
-      return targets.length === entry.paths.length && targets.every((target, index) => target.path === entry.paths[index]);
+      const paths = savePaths(members);
+      return paths.length === entry.paths.length && paths.every((path, index) => path === entry.paths[index]);
     };
     try {
-      if (!accepts() || !(await saveCommands.waitForParticipant(participant!)) || !accepts())
+      if (!accepts() || !(await Promise.all(members.map((member) => saveCommands.waitForParticipant(member)))).every(Boolean) || !accepts())
         throw new AppError('保存目标已变化或保存尚未完成', { action: 'save-mod' });
       if (!samePaths()) throw new AppError('保存文件范围已变化，请重新保存', { action: 'save-mod' });
       if (entry.captureKey) {
@@ -135,11 +159,12 @@ export function createModSaveCoordinator(feedback: WindowFeedback, closing: () =
         captures.delete(entry.captureKey);
         if (!current?.()) throw new AppError('确认期间文件已变化，请重新确认保存操作', { action: 'save-mod' });
       }
-      const committed = await participant!.editing!.draftSession.inputs.commit();
-      if (committed !== false && accepts()) {
-        if (!samePaths()) throw new AppError('保存文件范围已变化，请重新保存', { action: 'save-mod' });
-        item.status = participant!.editing!.dirty.value ? (await saveCommands.requestSave(participant!)).status : 'noop';
+      for (const member of members) {
+        if ((await member.editing!.draftSession.inputs.commit()) === false) return { kind: 'results', items: [item] };
+        if (!accepts()) throw new AppError('保存目标已变化，请重新保存', { action: 'save-mod' });
       }
+      if (!samePaths()) throw new AppError('保存文件范围已变化，请重新保存', { action: 'save-mod' });
+      item.status = members.some((member) => member.editing!.dirty.value) ? (await saveCommands.requestSave(participant)).status : 'noop';
     } catch (error) {
       const failure = failed(entry, error);
       if (!entry.captureKey && accepts() && samePaths()) failure.retry = handle;

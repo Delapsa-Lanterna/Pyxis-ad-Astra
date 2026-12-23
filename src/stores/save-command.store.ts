@@ -20,7 +20,13 @@ export interface SaveParticipant {
   editing?: EditParticipant;
 }
 
+export interface SaveGroup {
+  revision: number;
+  members: readonly SaveParticipant[];
+}
+
 export interface EditParticipant {
+  saveGroup?: () => SaveGroup | undefined;
   targets: Readonly<Ref<EditWriteTarget[]>>;
   label: string;
   dirty: Readonly<Ref<boolean>>;

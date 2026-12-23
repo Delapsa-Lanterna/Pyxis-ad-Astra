@@ -1,12 +1,13 @@
 import { computed, effectScope, shallowRef } from 'vue';
 import { useTextFileState, type TextFileState } from './use-text-file-state';
 import { readTextContent } from '@/shared/runtime/text-document';
-import { useSaveCommandStore } from '@/stores/save-command.store';
+import { useSaveCommandStore, type SaveGroup } from '@/stores/save-command.store';
 import { normalizeFsPath } from '@/shared/lib/paths';
 import type { FileTextTarget, ErrorDiagnostic } from '@/shared/types';
 import type { DocumentSaveResult } from '@/shared/runtime/document-editor';
 
 export interface TextFileGroup {
+  saveGroup: () => SaveGroup | undefined;
   dirty: () => boolean;
   paths: () => string[];
   release: () => void;
@@ -59,6 +60,7 @@ export function createTextFile(owner: Pick<FileTextTarget, 'sessionId' | 'modRoo
             (!!pendingPath.value && normalizeFsPath(pendingPath.value) !== normalizeFsPath(session.currentTarget.value?.path ?? path)),
         ),
         draftSession: session,
+        saveGroup: () => group.value?.saveGroup(),
         captureContent: document.captureContent,
         save: async () => {
           if (group.value) return group.value.save();

@@ -1,5 +1,6 @@
 import { onScopeDispose, watch } from 'vue';
 import { Transaction } from '@codemirror/state';
+import type { SaveGroup } from '@/stores/save-command.store';
 import type { TextFile } from './use-text-file';
 import type { TextFiles } from './text-files';
 import type { TextFileEdits, FileVersion } from '@/shared/types';
@@ -20,19 +21,23 @@ export function useTextFileBatch(host: TextFiles, owner: { sessionId: string; mo
   type Snapshot = Map<TextFile, { position: object; path: string }>;
   const undoStack: { before: Snapshot; after: Snapshot }[] = [],
     redoStack: typeof undoStack = [];
-  const groups = new Map<TextFile, Set<TextFile>>();
+  let revision = 0;
+  const groups = new Map<TextFile, SaveGroup & { files: Set<TextFile> }>();
   let pending: Promise<DocumentSaveResult> | undefined;
   let saving = new Set<TextFile>();
   const error = (message: string) => new AppError(message, { action: 'text-file-batch' });
   const capture = (files: Iterable<TextFile>): Snapshot =>
     new Map([...files].map((file) => [file, { position: textHistoryPosition(file.document.state.value), path: file.path.value }]));
   function related(file: TextFile) {
-    return new Set([file, ...(groups.get(file) ?? [])]);
+    return new Set([file, ...(groups.get(file)?.files ?? [])]);
   }
   function associate(files: Iterable<TextFile>) {
     const merged = new Set(files);
-    for (const file of merged) for (const member of related(file)) merged.add(member);
-    for (const file of merged) groups.set(file, merged);
+    // Overlapping edits form one save group. Visit each existing group only once.
+    const previous = new Set([...merged].map((file) => groups.get(file)));
+    for (const group of previous) if (group) for (const member of group.files) merged.add(member);
+    const next = { revision: ++revision, files: merged, members: [...merged].map((file) => file.participant) };
+    for (const file of merged) groups.set(file, next);
   }
   function separate(files: Iterable<TextFile>) {
     for (const file of files) groups.delete(file);
@@ -228,6 +233,7 @@ export function useTextFileBatch(host: TextFiles, owner: { sessionId: string; mo
     redoStack.length = 0;
     for (const file of files)
       file.group.value = {
+        saveGroup: () => groups.get(file),
         dirty: () => [...related(file)].some((member) => member.dirty.value),
         paths: () =>
           [...related(file)].map((member) =>

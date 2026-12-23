@@ -6,7 +6,7 @@ import { flushPromises } from '@vue/test-utils';
 import type { WindowFeedback, ManagedWindowContext, WindowSaveMessage, WindowSaveReply, WindowSaveRequest } from '@/shared/types';
 import { AppError } from '@/shared/lib/errors';
 import { createFieldInputs } from '@/shared/runtime/field-inputs';
-import { useSaveCommandStore } from '@/stores/save-command.store';
+import { useSaveCommandStore, type EditParticipant } from '@/stores/save-command.store';
 import { savedWriteFixture } from '@/test/fixtures/write-result';
 import type { DocumentSaveResult } from '@/shared/runtime/document-editor';
 import { createModSaveCoordinator } from './mod-save.orchestrator';
@@ -117,6 +117,57 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 describe('Mod save coordination', () => {
+  it.each(['close', 'retry', 'regroup'] as const)('consumes one failed write per associated operation before %s', async (outcome) => {
+    const a = editor('a'),
+      b = editor('b'),
+      output = feedback();
+    const group = { revision: 1, members: [b.participant, a.participant] };
+    for (const member of group.members) {
+      const editing: EditParticipant = member.editing;
+      editing.saveGroup = () => group;
+    }
+    a.dirty.value = false;
+    a.save.mockRejectedValueOnce(new Error('batch failed'));
+    let summary = '';
+    vi.mocked(output.choose).mockImplementationOnce(async (options) => {
+      summary = dialogText(options);
+      if (outcome === 'regroup') group.revision++;
+      return outcome === 'close' ? null : 'retry';
+    });
+    await coordinatorFixture(output, () => false).saveCurrentMod();
+    expect(summary).toContain('失败 1 项');
+    expect(summary).toContain('M:/a/a');
+    expect(summary).toContain('M:/a/b');
+    expect(a.save).toHaveBeenCalledTimes(outcome === 'retry' ? 2 : 1);
+    expect(b.save).not.toHaveBeenCalled();
+    expect(output.success).toHaveBeenCalledTimes(outcome === 'retry' ? 1 : 0);
+    if (outcome === 'regroup') expect(vi.mocked(output.choose).mock.lastCall![0].choices).toEqual([]);
+  });
+  it('confirms the whole associated scope and refuses changed input in a companion document', async () => {
+    const a = editor('build.gradle'),
+      b = editor('companion'),
+      output = feedback();
+    const group = { revision: 1, members: [a.participant, b.participant] };
+    for (const member of group.members) {
+      const editing: EditParticipant = member.editing;
+      editing.saveGroup = () => group;
+    }
+    let details = '';
+    vi.mocked(output.choose).mockImplementationOnce(async (options) => {
+      details = dialogText(options);
+      b.participant.editing.draftSession.draftValue.value = { changed: 'later' };
+      return 'save';
+    });
+    coordinatorFixture(output, () => false);
+    const reply = await requestWindowSave('main', {
+      target: { sessionId: 'a', modRoot: 'M:/a' },
+      action: { kind: 'prepare', preparation: { purpose: 'sync', paths: ['M:/a/build.gradle'] } },
+    });
+    expect(details).toContain('M:/a/companion');
+    expect(reply).toMatchObject({ kind: 'results', items: [{ status: 'failed' }] });
+    expect(a.save).not.toHaveBeenCalled();
+    expect(b.save).not.toHaveBeenCalled();
+  });
   it('prepares configuration inputs in another window and filters ordinary drafts', async () => {
     const unrelated = editor('notes.txt'),
       output = feedback();
