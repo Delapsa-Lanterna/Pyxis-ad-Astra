@@ -16,11 +16,9 @@ export interface AssociatedSpecCandidate {
 export function getAssociatedSpecCandidates(state: CsvTableState, associatedSpecTables: readonly CsvTableKey[]): AssociatedSpecCandidate[] {
   if (!associatedSpecTables.includes(state.table)) return [];
   const table = state.table;
-  const originalRows = new Map(Object.entries(state.baselineRows));
-  const currentRows = new Map(Object.entries(state.rows));
   const candidates: AssociatedSpecCandidate[] = [];
   for (const [rowKey, dirty] of Object.entries(state.dirty)) {
-    const original = originalRows.get(rowKey);
+    const original = state.baselineRows[rowKey];
     const previousId = original && isCsvBusinessRow(original, table) ? rowSpecId(original.data, table) : '';
     if (isCsvDeletedRow(dirty)) {
       if (previousId)
@@ -32,7 +30,7 @@ export function getAssociatedSpecCandidates(state: CsvTableState, associatedSpec
         });
       continue;
     }
-    const current = currentRows.get(rowKey)!;
+    const current = state.rows[rowKey]!;
     const id = isCsvBusinessRow(current, table) ? rowSpecId(current.data, table) : '';
     if (!id || previousId === id) continue;
     const create = associatedSpecCreateParams(table, id, current.data);

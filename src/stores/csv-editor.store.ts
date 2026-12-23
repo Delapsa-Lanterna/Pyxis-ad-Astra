@@ -24,6 +24,8 @@ import {
   type CsvTableTarget,
   TABLE_KEYS,
   type CsvRowKeyMapping,
+  type CsvRowPatch,
+  type CsvRowOrderEntry,
   type CsvTableIndex,
   type CsvTableRowsRead,
   type CsvModState,
@@ -49,7 +51,7 @@ import {
   csvHistoryTitle,
   applyCsvTableIndexDraft,
   acceptSavedCsvTableIndex,
-  acceptSavedCsvTableRows,
+  commitCsvTableSaveDraft,
   applyCsvTableRowsDraft,
   clearCsvTableExternalUpdateDraft,
   createCsvRowDraft,
@@ -197,10 +199,6 @@ export const useCsvEditorStore = defineStore('csv-editor', () => {
   function acceptSavedTableIndex(target: CsvTableTarget, index: DeepReadonly<CsvTableIndex>, filtered = false) {
     acceptSavedCsvTableIndex(stateMap.get(target.modRoot)!.documents[target.table], index, filtered);
     markRaw(stateMap.get(target.modRoot)!.documents[target.table].validationRows!);
-  }
-
-  function acceptSavedTableRows(target: CsvTableTarget, rows: DeepReadonly<CsvTableRowsRead>) {
-    acceptSavedCsvTableRows(stateMap.get(target.modRoot)!.documents[target.table], rows.rows);
   }
 
   function applyTableRows(target: CsvTableTarget, rows: DeepReadonly<CsvTableRowsRead>) {
@@ -484,6 +482,7 @@ export const useCsvEditorStore = defineStore('csv-editor', () => {
   }
 
   function applySavedRowKeyMap(modRoot: string, table: CsvTableKey, keyMap: CsvRowKeyMapping[]) {
+    if (!keyMap.length) return;
     const stack = getStack(modRoot, table);
     if (!stack) return;
     const state = stateMap.get(modRoot)!;
@@ -507,7 +506,17 @@ export const useCsvEditorStore = defineStore('csv-editor', () => {
     };
   }
 
-  function commitSaveHistory(modRoot: string, table: CsvTableKey, submitted: ReturnType<typeof captureSaveHistory>) {
+  function commitTableSave(
+    { modRoot, table }: CsvTableTarget,
+    rows: CsvRowPatch[],
+    keyMap: CsvRowKeyMapping[],
+    order: CsvRowOrderEntry[] | null,
+    submitted: ReturnType<typeof captureSaveHistory>,
+  ) {
+    const document = stateMap.get(modRoot)!.documents[table];
+    commitCsvTableSaveDraft(document, rows, keyMap, order);
+    if (document.validationRows) markRaw(document.validationRows);
+    applySavedRowKeyMap(modRoot, table, keyMap);
     const stack = getStack(modRoot, table);
     if (!stack) return;
     stack.undoStack = stack.undoStack.filter((entry) => !submitted.undoIds.has(entry.id));
@@ -640,7 +649,7 @@ export const useCsvEditorStore = defineStore('csv-editor', () => {
     isTableSaving,
     applySavedRowKeyMap,
     captureSaveHistory,
-    commitSaveHistory,
+    commitTableSave,
     clearCsvTableHistory,
     setHistoryLimit,
 
@@ -653,7 +662,6 @@ export const useCsvEditorStore = defineStore('csv-editor', () => {
     discardTableDraftForReload,
     applyTableIndex,
     acceptSavedTableIndex,
-    acceptSavedTableRows,
     applyTableRows,
     markTableExternalUpdate,
     clearTableExternalUpdate,

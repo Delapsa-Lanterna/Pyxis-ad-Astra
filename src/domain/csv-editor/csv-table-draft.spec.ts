@@ -320,6 +320,31 @@ describe('CSV keyed baseline, order and draft acceptance', () => {
     expect(document.baselineRows[key(8)]).toMatchObject({ data: { id: 'row-1', name: 'Name 1' }, isComment: true });
     expect(hasCsvTableDraftChanges(document)).toBe(false);
   });
+  it('limits a save receipt to submitted records and preserves independent edits and unloaded rows', () => {
+    const { state } = fixture(1000, [0, 1, 2, 3, 4, 5, 999]);
+    const document = state.documents.ships;
+    const beforeOrder = document.baselineRowOrder;
+    setCsvCellValueDraft(document, key(0), 'name', 'Written');
+    const submitted = { ...document.rows[key(0)]!.data };
+    setCsvCellValueDraft(document, key(2), 'name', 'Later');
+    const pending = document.dirty[key(2)];
+    const untouched = document.rows[key(999)]!;
+    const read = vi.fn(() => untouched);
+    Object.defineProperty(document.rows, key(999), { configurable: true, enumerable: true, get: read });
+    expect(getAssociatedSpecCandidates(document, ['ships'])).toEqual([]);
+    commitCsvTableSaveDraft(
+      document,
+      [{ rowKey: key(0), action: 'upsert', row: submitted, isComment: false, commentChanged: false, columns: ['name'] }],
+      [],
+    );
+    expect(read).not.toHaveBeenCalled();
+    expect(document.baselineRowOrder).toBe(beforeOrder);
+    expect(document.baselineRows[key(0)]!.data.name).toBe('Written');
+    expect(document.validationRows![0]!.data.name).toBe('Written');
+    expect(document.dirty).toEqual({ [key(2)]: { action: 'upsert', cells: { name: 'Later' } } });
+    expect(document.dirty[key(2)]).toBe(pending);
+    expect(document.rows[key(998)]).toBeUndefined();
+  });
   it('accepts saved A while preserving unrelated B draft values and history', () => {
     const { state, index } = fixture();
     const document = state.documents.ships;

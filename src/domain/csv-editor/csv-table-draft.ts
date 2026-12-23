@@ -117,9 +117,8 @@ export function applyCsvTableIndexDraft(
   return { changed: true };
 }
 
-export function acceptSavedCsvTableRows(state: CsvTableState, rows: DeepReadonly<CsvTableRowsRead['rows']>) {
-  const projected = new Map(state.validationRows?.map((row) => [row.rowKey, row]));
-  for (const entry of rows) {
+export function acceptSavedCsvTableIndex(state: CsvTableState, index: DeepReadonly<CsvTableIndex>, filtered = false) {
+  for (const entry of index.rows) {
     const before = state.baselineRows[entry.rowKey];
     const current = state.rows[entry.rowKey];
     if (current && before) {
@@ -127,15 +126,7 @@ export function acceptSavedCsvTableRows(state: CsvTableState, rows: DeepReadonly
       current.isComment = retainLaterDraft(current.isComment, before.isComment, entry.isComment);
     } else if (!state.dirty[entry.rowKey]) state.rows[entry.rowKey] = cloneQuerySnapshot<CsvDraftRow>(entry);
     state.baselineRows[entry.rowKey] = cloneQuerySnapshot<CsvDraftRow>(entry);
-    const validation = projected.get(entry.rowKey);
-    if (validation) Object.assign(validation, projectValidationRow(state.table, entry));
   }
-  rebuildDirty(state);
-  updateCounts(state);
-}
-
-export function acceptSavedCsvTableIndex(state: CsvTableState, index: DeepReadonly<CsvTableIndex>, filtered = false) {
-  acceptSavedCsvTableRows(state, index.rows);
   if (filtered) state.queryRowKeys ??= [...index.rowKeys];
   const moved = hasCsvRowOrderChanges(state);
   const order = index.validationRows.map((row) => row.rowKey);
@@ -461,35 +452,34 @@ export function commitCsvTableSaveDraft(
   keyMap: CsvRowKeyMapping[],
   submittedOrder: CsvRowOrderEntry[] | null = null,
 ) {
-  const savedOrder = [...(submittedOrder ?? state.baselineRowOrder)];
-  const original = state.baselineRows;
+  const projected = patches.length && state.validationRows ? new Map(state.validationRows.map((row) => [row.rowKey, row])) : null;
+  let positions: Map<string, number> | undefined;
+  // Only submitted rows change their baseline. Later edits to other rows already carry their own dirty cells.
   for (const patch of patches) {
-    if (patch.action === 'delete') delete original[patch.rowKey];
-    else original[patch.rowKey] = { rowKey: patch.rowKey, data: deepClone(patch.row), isComment: patch.isComment };
-  }
-  if (state.validationRows) {
-    const projected = new Map(state.validationRows.map((row) => [row.rowKey, row]));
-    for (const patch of patches) {
-      if (patch.action === 'delete') projected.delete(patch.rowKey);
-      else
-        projected.set(
-          patch.rowKey,
-          projectValidationRow(state.table, { rowKey: patch.rowKey, data: patch.row, isComment: patch.isComment }),
-        );
+    const key = patch.rowKey,
+      current = state.rows[key];
+    if (patch.action === 'delete') {
+      delete state.baselineRows[key];
+      projected?.delete(key);
+      if (current) {
+        // Undo during a deletion retains a new draft at its current position.
+        positions ??= new Map(state.rowOrder.map((rowKey, index) => [rowKey, index]));
+        keyMap.push({ previousKey: key, nextKey: createTableRowKey(state.table, state.nextRowKey++), rowIndex: positions.get(key)! });
+      } else delete state.dirty[key];
+    } else {
+      const row = { rowKey: key, data: deepClone(patch.row), isComment: patch.isComment };
+      state.baselineRows[key] = row;
+      projected?.set(key, projectValidationRow(state.table, row));
+      if (!current) state.dirty[key] = createCsvDeletedRow();
     }
-    state.validationRows = [...projected.values()];
+    if (current) markRowDirty(state, current);
   }
+  if (projected) state.validationRows = [...projected.values()];
   applySavedCsvRowKeyMapDraft(state, keyMap);
-  const mapped = new Map(keyMap.map((entry) => [entry.previousKey, entry.nextKey]));
-  state.baselineRowOrder = savedOrder.map((key) => mapped.get(key) ?? key);
-  for (const patch of patches) {
-    if (patch.action !== 'delete' || !state.rows[patch.rowKey]) continue;
-    const nextKey = createTableRowKey(state.table, state.nextRowKey++);
-    const mapping = { previousKey: patch.rowKey, nextKey, rowIndex: state.rowOrder.indexOf(patch.rowKey) };
-    keyMap.push(mapping);
-    applySavedCsvRowKeyMapDraft(state, [mapping]);
+  if (submittedOrder) {
+    const mapped = new Map(keyMap.map((entry) => [entry.previousKey, entry.nextKey]));
+    state.baselineRowOrder = submittedOrder.map((key) => mapped.get(key) ?? key);
   }
-  rebuildDirty(state);
   state.externalUpdatePending = false;
   updateCounts(state);
 }

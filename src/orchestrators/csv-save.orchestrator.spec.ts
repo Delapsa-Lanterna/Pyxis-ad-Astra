@@ -99,7 +99,7 @@ import { useCsvEditorStore } from '@/stores/csv-editor.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { saveCsvChanges } from '@/orchestrators/csv-save.orchestrator';
 import { prepareCsvAssociatedSpecs } from '@/services/csv-table.service';
-import { ref, effectScope } from 'vue';
+import { ref, effectScope, isReactive } from 'vue';
 import { useSaveCommandStore } from '@/stores/save-command.store';
 import { useCsvSaveParticipants } from '@/app/composables/csv-editor/use-csv-save-participants';
 import { AppError } from '@/shared/lib/errors';
@@ -876,6 +876,31 @@ describe('table-save orchestrator', () => {
     expect(Object.keys(state.documents.ships.dirty).length).toBe(0);
   });
 
+  it('captures the independent original of each submitted row and keeps the validation projection shallow', async () => {
+    const tables = useCsvEditorStore(),
+      manifest = buildManifest();
+    useProjectStore().manifests.set(MOD_ROOT, manifest);
+    const document = hydrateActiveTable().documents.ships;
+    replaceCsvTableDraft(
+      document,
+      Array.from({ length: 100 }, (_, index) => csvDraftRow({ id: 'ship_' + index, hullName: 'Base' }, rowKey(index))),
+    );
+    const target = { sessionId: SESSION_ID, modRoot: MOD_ROOT, table: 'ships' as const };
+    tables.updateCellValue({ ...target, rowKey: rowKey(41), column: 'hullName' }, 'New');
+    const before = document.baselineRows[rowKey(41)]!;
+    writeCsvPatch.mockResolvedValueOnce(writeResult());
+    await expect(saveCsvChanges({ table: 'ships', manifest, selectAssociatedSpecs: async () => [] })).resolves.toMatchObject({
+      status: 'saved',
+    });
+    await savedContentWorks.at(-1)!.content;
+    const captured = writeCsvPatch.mock.lastCall![8];
+    expect(captured).toEqual({ [rowKey(41)]: before });
+    expect(captured[rowKey(41)]).not.toBe(before);
+    expect(document.baselineRows[rowKey(41)]!.data.hullName).toBe('New');
+    expect(document.validationRows![41]!.data.hullName).toBe('New');
+    expect(isReactive(document.validationRows)).toBe(false);
+    expect(isReactive(document.validationRows![41])).toBe(false);
+  });
   it('submits a delete patch for dirty deletion rows', async () => {
     const project = useProjectStore();
     project.manifests.set(MOD_ROOT, buildManifest());

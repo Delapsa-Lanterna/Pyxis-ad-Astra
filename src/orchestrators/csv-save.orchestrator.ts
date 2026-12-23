@@ -4,7 +4,7 @@ import { useSettingsStore } from '@/stores/settings.store';
 import { createCsvTable, saveCsvPatch, prepareCsvAssociatedSpecs, queryTableIndex, queryCsvValidation } from '@/services/csv-table.service';
 import { reserveNativeWindowTargets, releaseNativeWindowTargets } from '@/services/window.service';
 import { getAssociatedSpecCandidates, type AssociatedSpecCandidate } from '@/domain/csv-editor/associated-spec-candidates';
-import { hasCsvTableDraftChanges, hasCsvRowOrderChanges, commitCsvTableSaveDraft } from '@/domain/csv-editor/csv-table-draft';
+import { hasCsvTableDraftChanges, hasCsvRowOrderChanges } from '@/domain/csv-editor/csv-table-draft';
 import { csvTableIssues, csvValidationRows } from '@/domain/csv-editor/csv-validation';
 import { csvValidationRequest } from '@/domain/csv-editor/csv-rule-context';
 import { retainLaterDraft } from '@/domain/edit-session';
@@ -99,7 +99,12 @@ export async function saveCsvChanges(options: TableSaveOptions): Promise<CsvSave
     const patches = patchesFor(document),
       rowOrder = hasCsvRowOrderChanges(document) ? [...document.rowOrder] : null;
     const versions = deepClone(document.baseVersions),
-      originals = deepClone(document.baselineRows);
+      originals = Object.fromEntries(
+        patches.flatMap(({ rowKey }) => {
+          const original = document.baselineRows[rowKey];
+          return original ? [[rowKey, deepClone(original)] as const] : [];
+        }),
+      );
     const history = tables.captureSaveHistory(modRoot, table);
     const captured = deepClone([patches, rowOrder, versions, issues]);
     const unchanged = () =>
@@ -201,10 +206,11 @@ export async function saveCsvChanges(options: TableSaveOptions): Promise<CsvSave
           if (!current()) return;
           tables.revokeTableReads(modRoot, table);
           const keyMap = deepClone(result.keyMap);
+          const mapped = new Map(keyMap.map(({ previousKey, nextKey }) => [previousKey, nextKey]));
           const actual = result.content!.value;
           const saved = new Map(actual.rows.map((row) => [row.rowKey, row]));
           const accepted = patches.map((patch) => {
-            const key = keyMap.find((mapping) => mapping.previousKey === patch.rowKey)?.nextKey ?? patch.rowKey,
+            const key = mapped.get(patch.rowKey) ?? patch.rowKey,
               row = saved.get(key);
             if (!row) return patch;
             const currentRow = document.rows[patch.rowKey];
@@ -214,14 +220,12 @@ export async function saveCsvChanges(options: TableSaveOptions): Promise<CsvSave
             }
             return { ...patch, row: row.data, isComment: row.isComment };
           });
-          commitCsvTableSaveDraft(document, accepted, keyMap, rowOrder);
+          tables.commitTableSave(identity, accepted, keyMap, rowOrder, history);
           const path = normalizeFsPath(joinRootRelativePath(modRoot, manifest.tableSummaries[table].path));
           document.baseVersions = result.baseVersions.filter(
             (version) =>
               normalizeFsPath(isAbsoluteFsPath(version.path) ? version.path : joinRootRelativePath(modRoot, version.path)) === path,
           );
-          tables.applySavedRowKeyMap(modRoot, table, keyMap);
-          tables.commitSaveHistory(modRoot, table, history);
         },
         () => releaseNativeWindowTargets(),
       ],
