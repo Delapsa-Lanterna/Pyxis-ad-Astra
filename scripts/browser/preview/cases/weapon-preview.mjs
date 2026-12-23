@@ -113,5 +113,64 @@ export async function verifyWeaponPreview(page, artifacts) {
     assert.equal(await page.locator('iframe[data-window^="window-"]').count(), 2);
     checks.push({ id, theme, finalPhase, activeFrame: 210, restored: true, reused: true });
   }
+  for (const { mod, id, theme } of [
+    { mod: 'Kratogen_TA', id: 'Kratogen_discrete_pd', theme: 'light' },
+    { mod: 'Kratogen_TA', id: 'Kratogen_advection_m', theme: 'light' },
+    { mod: 'Polaris_Prime', id: 'PLSP_nebula_blaster', theme: 'light' },
+    { mod: 'nbj_ice', id: 'Idoneus_flamebolt', theme: 'dark' },
+    { mod: 'starsector-core', id: 'ionbeam', theme: 'light' },
+  ]) {
+    const url = new URL(page.url());
+    url.search = new URLSearchParams({ view: 'preview', mod, id }).toString();
+    await page.goto(url.href);
+    await page.locator('body[data-location-ready="true"]').waitFor();
+    await page.evaluate((theme) => Reflect.get(globalThis, 'browserWorkspace').setAppearance({ theme }), theme);
+    const preview = page.frameLocator('iframe[data-window^="window-"]').last();
+    await preview.locator('html[data-theme="' + theme + '"]').waitFor();
+    await preview.locator('.preview-canvas-stage[aria-busy="false"]').waitFor();
+    const controls = preview.locator('.preview-control-panel');
+    await controls.getByRole('button', { name: '暂停', exact: true }).waitFor();
+    // Start and pause in one task so the display frame rate cannot advance the trial before stepping.
+    await controls.evaluate((element) => {
+      const buttons = Array.from(element.querySelectorAll('button'));
+      /** @param {string} label */
+      const click = (label) => {
+        const button = buttons.find((item) => item.textContent?.trim() === label);
+        if (!button) throw Error('Missing preview control ' + label);
+        button.click();
+      };
+      click('试射 5 秒');
+      click('暂停');
+      for (let i = 0; i < 13; i++) click('下一帧');
+    });
+    assert.match(await preview.locator('.editor-inspector-heading').innerText(), /0\.22 秒/);
+    const canvas = preview.locator('.preview-canvas');
+    const contrast = await canvas.evaluate((element) => {
+      const source = /** @type {HTMLCanvasElement} */ (element);
+      const copy = source.ownerDocument.createElement('canvas');
+      copy.width = source.width;
+      copy.height = source.height;
+      const ctx = copy.getContext('2d', { willReadFrequently: true });
+      if (!ctx) throw Error('Missing canvas context');
+      ctx.drawImage(source, 0, 0);
+      const { data } = ctx.getImageData(0, 0, copy.width, copy.height);
+      const channels = Array.from({ length: 256 }, (_, value) => {
+        const n = value / 255;
+        return n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4;
+      });
+      /** @param {number} index */
+      const luminance = (index) =>
+        0.2126 * (channels[data[index] ?? 0] ?? 0) +
+        0.7152 * (channels[data[index + 1] ?? 0] ?? 0) +
+        0.0722 * (channels[data[index + 2] ?? 0] ?? 0);
+      let peak = 0;
+      for (let y = Math.floor(copy.height * 0.38); y < copy.height * 0.62; y++)
+        for (let x = Math.floor(copy.width * 0.24); x < copy.width * 0.82; x++) peak = Math.max(peak, luminance(4 * (copy.width * y + x)));
+      return (peak + 0.05) / (luminance(4 * (copy.width + 1)) + 0.05);
+    });
+    assert.ok(contrast > 3, id + ' shot contrast ' + contrast);
+    await canvas.screenshot({ path: join(artifacts, 'shot-' + id + '.png') });
+    checks.push({ id, theme, activeFrame: 13, contrast });
+  }
   return checks;
 }

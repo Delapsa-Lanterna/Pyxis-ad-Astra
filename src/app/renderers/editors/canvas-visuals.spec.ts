@@ -30,6 +30,11 @@ describe('canvas theme projection', () => {
       expect(colors.highlight).toBe(tokens.primary);
       expect(colors.marker).toBe('#ffffff');
       expect(colors.outline).toBe('#000000');
+      const effects = createCanvasPalette(tokens, 'sans-serif', 'additive');
+      expect(effects.background).toBe(tokens.canvasBackground);
+      expect(effects.grid).toBe(tokens.faint + '40');
+      expect(effects.highlight).toBe(tokens.primary);
+      expect(effects.fontFamily).toBe(colors.fontFamily);
     }
   });
 });

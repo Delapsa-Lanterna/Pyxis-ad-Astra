@@ -87,7 +87,7 @@ export function useWeaponFirePreviewViewModel(
     () => sources.value.flatMap((item) => item.appearance.engines),
   );
   const hasWeaponSpec = computed(() => Object.keys(props.weaponSpec).length > 0),
-    palette = useCanvasPalette(draw),
+    palette = useCanvasPalette(draw, 'additive'),
     frames = useEditorFrameLoop(frame);
   const navigation = useCanvasNavigation(viewport, redraw, 'pointer');
   let inside = false,

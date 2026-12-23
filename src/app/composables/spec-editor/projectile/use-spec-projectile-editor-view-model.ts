@@ -80,7 +80,7 @@ export function useSpecProjectileEditorViewModel(
     draw,
     () => geometry.value.engines,
   );
-  const palette = useCanvasPalette(draw),
+  const palette = useCanvasPalette(draw, 'additive'),
     navigation = useCanvasNavigation(viewport, draw, 'pointer');
   const decodeError = ref('');
   const images = useProjectileRendering(
