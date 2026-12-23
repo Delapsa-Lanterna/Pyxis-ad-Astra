@@ -22,6 +22,12 @@ describe('shortcutCommandFromKeyEvent', () => {
     expect(shortcutCommandFromKeyEvent(keyEvent({ key: 'P', ctrl: true, shift: true }))).toBeNull();
     expect(shortcutCommandFromKeyEvent(new KeyboardEvent('keydown', { key: 'p', ctrlKey: true, isComposing: true }))).toBeNull();
   });
+  it('reserves unshifted find and protects input method composition across window commands', () => {
+    expect(shortcutCommandFromKeyEvent(keyEvent({ key: 'f', ctrl: true, inInput: true }))).toBe('find');
+    expect(shortcutCommandFromKeyEvent(keyEvent({ key: 'F', ctrl: true, shift: true }))).toBeNull();
+    for (const key of ['f', 'p', 'Escape', 's', 'z', 'y'])
+      expect(shortcutCommandFromKeyEvent(new KeyboardEvent('keydown', { key, ctrlKey: true, isComposing: true }))).toBeNull();
+  });
   it('maps Ctrl+S to save even inside editable targets', () => {
     expect(shortcutCommandFromKeyEvent(keyEvent({ key: 's', ctrl: true }))).toBe('save');
     expect(shortcutCommandFromKeyEvent(keyEvent({ key: 's', ctrl: true, inInput: true }))).toBe('save');

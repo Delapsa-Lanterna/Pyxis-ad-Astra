@@ -125,6 +125,38 @@ describe('useWindowShortcuts commands', () => {
     press('s', { ctrlKey: true });
     expect(save).toHaveBeenCalledTimes(2);
   });
+  it('keeps modal commands and IME keystrokes from reaching a background editor', () => {
+    const run = vi.fn(),
+      priority = vi.fn(() => false);
+    mountDispatch({
+      commands: { save: run, saveMod: run, undo: run, redo: run, locate: run, find: run },
+      keys: { t: run },
+      priority,
+      undoRedoInEditable: true,
+    });
+    const dialog = document.createElement('div'),
+      input = document.createElement('input');
+    dialog.setAttribute('aria-modal', 'true');
+    dialog.append(input);
+    document.body.append(dialog);
+    for (const key of ['s', 'p', 'f']) expect(press(key, { ctrlKey: true }, input).defaultPrevented).toBe(true);
+    for (const key of ['z', 'y']) expect(press(key, { ctrlKey: true }, input).defaultPrevented).toBe(false);
+    press('s', { ctrlKey: true, shiftKey: true }, input);
+    press('t', {}, dialog);
+    expect(run).not.toHaveBeenCalled();
+    dialog.style.display = 'none';
+    priority.mockClear();
+    press('s', { ctrlKey: true, isComposing: true });
+    press('t', { isComposing: true });
+    expect(priority).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+    for (const key of ['p', 'f']) {
+      expect(press(key, { ctrlKey: true }).defaultPrevented).toBe(true);
+      expect(press(key, { ctrlKey: true, repeat: true }).defaultPrevented).toBe(true);
+    }
+    press('t');
+    expect(run).toHaveBeenCalledTimes(3);
+  });
   it('routes escape to the close command', () => {
     const close = vi.fn();
     mountDispatch({ commands: { close } });

@@ -41,6 +41,7 @@
 - `src-tauri/src/models/workspace_persistence.rs`：工作区持久化 wire 契约。
 - `src/app/components/FeedbackFileActions.vue`：消费窗口反馈交付的文件动作并渲染列表按钮。
 - `src/app/components/ModOpeningFailureList.vue`：Mod 打开失败诊断与文件定位展示。
+- `src/app/components/editors/common/LocationDialog.vue`：定位结果分页、键盘选择与滚动。
 - `src/app/composables/csv-editor/`：CSV 页面上下文、输入交接与保存参与者装配。
 - `src/app/composables/json-editor/json-editor-context.ts`：JSON 页面所需的目标、定位输入及具体宿主动作契约。
 - `src/app/composables/use-app-feedback.ts`：窗口反馈的提供与消费入口。

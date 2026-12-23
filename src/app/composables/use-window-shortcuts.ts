@@ -15,8 +15,9 @@ export interface WindowShortcutHandlers {
 
 export function useWindowShortcuts(handlers: WindowShortcutHandlers) {
   const closing = useWindowCloseState();
+  const modal = () => document.querySelector('[aria-modal="true"]:not([style*="display: none"])');
   function onKeyDown(event: KeyboardEvent) {
-    if (closing?.value) return;
+    if (closing?.value || event.isComposing) return;
     if (event.defaultPrevented || !eventEffectNotPerformed(event)) return;
     if (handlers.priority?.(event)) {
       event.preventDefault();
@@ -24,24 +25,22 @@ export function useWindowShortcuts(handlers: WindowShortcutHandlers) {
     }
     const command = shortcutCommandFromKeyEvent(event, { undoRedoInEditable: handlers.undoRedoInEditable });
     if (command) {
-      if (command === 'locate' && (event.repeat || document.querySelector('[aria-modal="true"]'))) {
-        if (handlers.commands?.locate) event.preventDefault();
+      const commandHandler = handlers.commands?.[command];
+      if (!commandHandler) return;
+      if (modal()) {
+        if (command !== 'close' && command !== 'undo' && command !== 'redo') event.preventDefault();
         return;
       }
-      if (command === 'close' && (event.isComposing || document.querySelector('[aria-modal="true"]:not([style*="display: none"])'))) return;
-      if (command === 'saveMod' && event.repeat) return;
-      const commandHandler = handlers.commands?.[command];
-      if (commandHandler) {
-        event.preventDefault();
-        commandHandler();
-      }
+      event.preventDefault();
+      if (event.repeat && (command === 'saveMod' || command === 'locate' || command === 'find')) return;
+      commandHandler();
       return;
     }
     if (!handlers.keys || event.ctrlKey || event.altKey || event.metaKey) return;
     if (handlers.keyScope && !handlers.keyScope(event)) return;
     if (isEditableKeyTarget(event.target)) return;
     const keyHandler = handlers.keys[event.key.toLowerCase()];
-    if (keyHandler) {
+    if (keyHandler && !modal()) {
       event.preventDefault();
       keyHandler(event);
     }

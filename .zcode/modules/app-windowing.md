@@ -29,7 +29,7 @@
 - `src-tauri/src/services/project/session.rs`：会话打开、关闭、内容更新与内部登记及就绪访问能力交付。
 - `src/domain/spec-editor/spec-editor-definitions.ts`：规格窗口名称、初始及最小尺寸的定义入口。
 - `src/services/entity-query.service.ts`：四类查询定义、正式请求与实体失效选择。
-- `src/shared/lib/keyboard-shortcuts.ts`：撤销、重做、文档保存、Mod 保存、定位和关闭命令及可编辑目标的公共纯规则。
+- `src/shared/lib/keyboard-shortcuts.ts`：撤销、重做、文档保存、Mod 保存、定位、查找和关闭命令及可编辑目标的公共纯规则。
 - `src/shared/runtime/event.runtime.ts`：公共事件注册、载荷和错误交接，解除由窗口运行态持有。
 - `src/shared/types/window.types.ts`：前端窗口输入、上下文与交付结果模型。
 
@@ -89,6 +89,7 @@
 
 ## 规范
 
+- 输入法组词优先于窗口按键分派；弹窗期间撤销与重做由当前输入处理，文档及 Mod 保存、查找、定位和画布按键随弹窗退出恢复。
 - Windows 辅助窗口必须拦截普通关闭指令，并保留运行时销毁能力。
 - `sessionId`、kind 与实体 ID 必须按原值比较；Mod 与文件路径统一处理分隔符、大小写、尾部分隔符及驱动器和 UNC 扩展路径前缀，提取相对路径保留原拼写。
 - 会话关闭必须阻止新窗口登记；创建期间的关闭意图在实例构造完成后继续执行；重叠关闭等待前次完成并重新取得现存范围，全部确认先于销毁。
