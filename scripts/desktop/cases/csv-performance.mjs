@@ -52,6 +52,8 @@ export async function csvPerformance({ launch, close, fixture, check, options, a
       '__csvBench.measure(' + JSON.stringify(label) + ',' + JSON.stringify(operation) + ',' + round + ')',
     );
     samples.push({ name, round, ...result });
+    // The first viewport fits within the opening index even when source delivery overtakes it.
+    if (name.startsWith('first-')) assert.equal(result.rowQueries, 0, name + ' requested rows outside its opening index');
     tables[label === '舰船' ? 'ships' : 'weapons'] = { rows: result.totalRows, columns: result.totalColumns };
     let run = runs.find((run) => run.scenario === 'csv' && run.parameters.operation === name);
     if (!run) {

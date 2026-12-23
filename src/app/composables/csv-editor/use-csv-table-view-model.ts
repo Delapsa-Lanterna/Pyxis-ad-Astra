@@ -19,7 +19,17 @@ import { stableStringify, stableDeepEqual } from '@/shared/lib/stable-compare';
 import { cloneQuerySnapshot } from '@/shared/lib/query-snapshot';
 
 import { hasResourceInvalidation } from '@/services/resource-media.service';
-import type { FieldProblem, CsvRowPreviewTarget, ResourceRef, CsvSearchField, CsvDraftRow, SaveAcceptanceTask } from '@/shared/types';
+import type {
+  FieldProblem,
+  CsvRowPreviewTarget,
+  ResourceRef,
+  CsvSearchField,
+  CsvDraftRow,
+  CsvTableTarget,
+  CsvTableIndex,
+  DeepReadonly,
+  SaveAcceptanceTask,
+} from '@/shared/types';
 import { useFieldInputActions } from '@/app/composables/use-field-input-actions';
 import { queryCsvValidation } from '@/services/csv-table.service';
 import { hasCsvValidationInvalidation } from '@/domain/csv-editor/csv-rule-context';
@@ -45,7 +55,8 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost,
   const pendingRows = shallowRef(shallowReactive(new Map<string, Promise<void>>()));
   const rowQueue: Array<{ keys: string[]; required: boolean; run: () => Promise<void>; cancel: () => void }> = [];
   let rowReads = 0;
-  let lastRange = { start: 0, count: 240 };
+  const firstRange = { start: 0, count: 240 };
+  let lastRange = firstRange;
   const widthSample = ref<CsvDraftRow[]>([]);
   // Bound response work by measured row size while allowing compact demands in one call.
   const rowBatchSize = computed(() => {
@@ -290,8 +301,11 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost,
           if (disposed || identity !== targetKey.value || state !== tables.getCsvModState(captured.modRoot)) return;
           reads.revoke();
           clearRowQueue();
-          const filtered = Boolean(view.searchText.trim());
-          await reads.consume(
+          // A reference refresh can replace the opening request before the grid has any rows to measure.
+          const opening = !windowReady.value;
+          const range = opening ? firstRange : lastRange;
+          const filtered = !opening && Boolean(view.searchText.trim());
+          const accepted = await reads.consume(
             'index',
             { ...captured, requestId: event.result.requestId },
             (signal) =>
@@ -299,8 +313,8 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost,
                 queryTableIndex(
                   captured.sessionId,
                   captured.table,
-                  lastRange.start === 0 ? lastRange.count : 0,
-                  view.searchText || null,
+                  range.start === 0 ? range.count : 0,
+                  filtered ? view.searchText : null,
                   view.searchField,
                   signal,
                 ),
@@ -309,19 +323,17 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost,
             {
               ready: (index) => {
                 if (identity !== targetKey.value || state !== tables.getCsvModState(captured.modRoot)) return;
-                if (fromSave) tables.acceptSavedTableIndex(captured, index, filtered);
-                else tables.applyTableIndex(captured, index, filtered);
+                acceptIndex(captured, index, filtered, fromSave);
                 refreshAfterSave = false;
-                if (readErrors.delete('index')) tables.getTableProblems(captured).clearFailure();
-                windowReady.value = true;
-                lockColumnWidthsForLoadedModel();
               },
               error: (error) => {
                 if (identity === targetKey.value && state === tables.getCsvModState(captured.modRoot)) throw error;
               },
             },
           );
-          if (lastRange.start > 0) await loadTableWindow(lastRange.start, lastRange.count);
+          if (!accepted || disposed || identity !== targetKey.value || state !== tables.getCsvModState(captured.modRoot)) return;
+          if (opening) await restoreSearch();
+          if (lastRange.start > 0 && !disposed && identity === targetKey.value) await loadTableWindow(lastRange.start, lastRange.count);
         });
       }
       if (
@@ -370,7 +382,7 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost,
       if (!disposed && refreshAfterSave) {
         refreshAfterSave = false;
         if (windowReady.value) void loadTableWindow(lastRange.start, lastRange.count);
-        else void loadIndex(false, 240);
+        else void initializeIndex();
       }
     },
     { flush: 'sync' },
@@ -378,16 +390,17 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost,
   onUnmounted(() => {
     disposed = true;
     clearRowQueue();
-    lastRange = { start: 0, count: 240 };
+    lastRange = firstRange;
     stopQueryInvalidation();
   });
 
   function clearLocalQueryState() {
     readErrors.clear();
     windowReady.value = false;
+    widthSample.value = [];
     reads.revoke();
     clearRowQueue();
-    lastRange = { start: 0, count: 240 };
+    lastRange = firstRange;
     loadedSourceOptions.value = new Map();
   }
 
@@ -430,6 +443,16 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost,
       lockedColumnWidths.value = { ...lockedColumnWidths.value, ...Object.fromEntries(missing.map((col) => [col.key, col.widthPx])) };
   }
 
+  function acceptIndex(captured: CsvTableTarget, index: DeepReadonly<CsvTableIndex>, filtered: boolean, fromSave = false) {
+    if (fromSave) tables.acceptSavedTableIndex(captured, index, filtered);
+    else tables.applyTableIndex(captured, index, filtered);
+    if (!widthSample.value.length && index.rows.length) widthSample.value = cloneQuerySnapshot<CsvDraftRow[]>(index.rows.slice(0, 50));
+    if (readErrors.delete('index')) tables.getTableProblems(captured).clearFailure();
+    windowReady.value = true;
+    void locateRequestedRow();
+    lockColumnWidthsForLoadedModel();
+  }
+
   async function loadIndex(filtered: boolean, initialCount: number) {
     const captured = target.value;
     if (!captured) return;
@@ -462,19 +485,14 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost,
             view.currentTableLocked
           )
             return;
-          tables.applyTableIndex(
+          acceptIndex(
             captured,
             filtered && stableDeepEqual(document.baseVersions, index.baseVersions)
               ? { ...index, rowKeys: csvDraftSearchKeys(captured.table, order, drafts, index.rowKeys, search!, field) }
               : index,
             filtered,
           );
-          if (initialCount) widthSample.value = cloneQuerySnapshot<CsvDraftRow[]>(index.rows.slice(0, 50));
-          if (readErrors.delete('index')) tables.getTableProblems(captured).clearFailure();
-          windowReady.value = true;
           accepted = true;
-          void locateRequestedRow();
-          lockColumnWidthsForLoadedModel();
         },
         error: (error) => {
           if (
@@ -536,11 +554,14 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost,
     },
     { flush: 'sync' },
   );
+  async function restoreSearch() {
+    const current = target.value!;
+    if (view.searchText.trim() && !tables.getCsvModState(current.modRoot)!.documents[current.table].queryRowKeys) await loadIndex(true, 0);
+  }
   async function initializeIndex() {
     const identity = targetKey.value;
-    const hasSearch = target.value && tables.getCsvModState(target.value.modRoot)!.documents[target.value.table].queryRowKeys;
-    const accepted = await loadIndex(false, 240);
-    if (accepted && !disposed && identity === targetKey.value && view.searchText.trim() && !hasSearch) await loadIndex(true, 0);
+    const accepted = await loadIndex(false, firstRange.count);
+    if (accepted && !disposed && identity === targetKey.value) await restoreSearch();
   }
   async function retryRead() {
     const identity = targetKey.value;
@@ -567,7 +588,7 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost,
     }
   }
   function loadTableWindow(start: number, count: number): Promise<void> {
-    lastRange = { start, count };
+    lastRange = count ? { start, count } : firstRange;
     return loadRows(view.rowKeys.slice(start, start + count), false);
   }
   function loadRows(requested: string[], required = true): Promise<void> {

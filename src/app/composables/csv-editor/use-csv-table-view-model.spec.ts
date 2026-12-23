@@ -561,6 +561,82 @@ describe('CSV index and keyed content owner', () => {
       expect.objectContaining({ label: 'Sample system', value: 'sample-system' }),
     ]);
   });
+  it.each(['resolve', 'reject', 'filter'] as const)(
+    'retains the opening batch when a reference refresh overtakes the initial index: %s',
+    async (completion) => {
+      let finish!: (index: CsvTableIndex) => void, fail!: (error: Error) => void;
+      mocks.index.mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            finish = resolve;
+            fail = reject;
+          }),
+      );
+      const tables = useCsvEditorStore();
+      if (completion === 'filter') tables.setSearchText(target, 'id-99');
+      const vm = harness();
+      onTestFinished(async () => {
+        wrapper.unmount();
+        finish(csvTableIndex([]));
+        await flushPromises();
+      });
+      await vm.loadTableWindow(0, 0);
+      if (completion !== 'filter') useWorkspaceStore().entityLocation = { ...target, kind: 'table', id: 'id-2', rowKey: 'key-2' };
+      mocks.affected.mockReturnValueOnce(true);
+      const event = committedChangeFixture(savedWriteFixture(), target.sessionId, target.modRoot);
+      event.result.sessionUpdates[0]!.content.invalidation.session = true;
+      await dispatchProjectChangeFixture({ ...event, reason: 'refresh' });
+      await flushPromises();
+      expect(mocks.index.mock.calls[0]![5]!.aborted).toBe(true);
+      const opened = [
+        [240, null],
+        [240, null],
+      ];
+      expect(mocks.index.mock.calls.map((call) => [call[2], call[3]])).toEqual(
+        completion === 'filter' ? [...opened, [0, 'id-99']] : opened,
+      );
+      const document = tables.getCsvModState(target.modRoot)!.documents.ships;
+      expect(document.rowOrder).toHaveLength(1000);
+      expect(Object.keys(document.rows)).toHaveLength(240);
+      if (completion === 'filter') expect(vm.gridModel.value.rowKeys).toEqual(['key-99', ...rows.slice(990).map((r) => r.rowKey)]);
+      else {
+        expect(mocks.locate).toHaveBeenCalledExactlyOnceWith('key-2');
+        await vm.loadTableWindow(0, 62);
+      }
+      expect(mocks.rows).not.toHaveBeenCalled();
+      const columns = vm.effectiveColumns.value;
+      if (completion === 'reject') fail(new Error('Late opening index'));
+      else finish(csvTableIndex([csvDraftRow({ id: 'stale' }, 'late')]));
+      await flushPromises();
+      expect(document.rows['key-0']!.data.name).toBe('Name 0');
+      expect(document.rows.late).toBeUndefined();
+      expect(vm.effectiveColumns.value).toBe(columns);
+      expect(vm.reading.value).toBe(false);
+      expect(mocks.error).not.toHaveBeenCalled();
+      const next = rows.slice(500, 562).map((row) => row.rowKey);
+      expect(await vm.ensureTableRows(next)).toBe(true);
+      expect(mocks.rows).toHaveBeenCalledExactlyOnceWith(target.sessionId, target.table, next, expect.any(AbortSignal));
+    },
+  );
+  it('takes a first row sample when an empty document receives its first external contents', async () => {
+    mocks.index.mockResolvedValueOnce(csvTableIndex([], { header: ['id', 'name'], baseVersions: versions }));
+    const vm = harness();
+    await flushPromises();
+    await vm.loadTableWindow(0, 0);
+    mocks.affected.mockReturnValueOnce(true);
+    const event = committedChangeFixture(savedWriteFixture(), target.sessionId, target.modRoot);
+    await dispatchProjectChangeFixture({ ...event, reason: 'refresh' });
+    await vm.loadTableWindow(0, 62);
+    expect(mocks.index.mock.calls.map((call) => call[2])).toEqual([240, 240]);
+    expect(mocks.rows).not.toHaveBeenCalled();
+    await vm.loadTableWindow(400, 60);
+    expect(mocks.rows).toHaveBeenCalledExactlyOnceWith(
+      target.sessionId,
+      target.table,
+      rows.slice(400, 460).map((row) => row.rowKey),
+      expect.any(AbortSignal),
+    );
+  });
   it('accepts the complete index and first batch together and keeps the column model independent of row edits', async () => {
     const vm = harness();
     await flushPromises();
