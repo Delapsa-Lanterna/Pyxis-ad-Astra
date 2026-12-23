@@ -1,14 +1,14 @@
 use super::definitions::entity_definitions;
 use super::model::{self, ProjectSession};
 use super::session::{csv_tables, source_versions};
-use super::sources::{SourceReader, project_csv};
+use super::sources::{self, SourceReader, project_csv};
 use crate::domain::entity_definitions as entity_rules;
 use crate::errors::AppError;
 use crate::errors::AppResult;
 use crate::io::{self, FsRootBoundary};
 use crate::models;
 use crate::models::EntityKind;
-use crate::models::file_content::{Record, RecordKind};
+use crate::models::file_content::{CsvContent, Record};
 use crate::models::file_value::Value;
 use crate::models::{
     CsvTableKey, FileChangeKind, FileChangeRecord, InvalidatedEntityRef, InvalidatedQueryKind,
@@ -145,6 +145,20 @@ fn affected_csv_tables(path: &str) -> Vec<CsvTableKey> {
         .map(|spec| spec.key)
         .collect()
 }
+fn csv_entities<'a>(
+    content: &'a CsvContent,
+    column: &str,
+    kind: EntityKind,
+) -> BTreeMap<&'a str, Vec<&'a Record>> {
+    let mut rows = BTreeMap::<_, Vec<_>>::new();
+    for (id, record) in sources::identified_csv_rows(content, column) {
+        if entity_rules::csv_id_active(kind, id) {
+            rows.entry(id).or_default().push(record);
+        }
+    }
+    rows
+}
+
 fn changed_file_entities(
     path: &str,
     before: Option<&str>,
@@ -195,48 +209,48 @@ fn changed_file_entities(
             .filter(|table| model::csv_table_spec(*table).rel_path == path)
         {
             let column = model::csv_table_spec(table).entity_id_field;
-            let rows = |text: Option<&str>| -> AppResult<BTreeMap<String, Vec<Record>>> {
-                let Some(text) = text else {
-                    return Ok(BTreeMap::new());
-                };
-                let content = game::read_csv_content(text.as_bytes()).map_err(AppError::from)?;
-                let mut rows = BTreeMap::<String, Vec<Record>>::new();
-                if let Some(index) = content.header.iter().rposition(|key| key == column) {
-                    for row in content
-                        .records
-                        .into_iter()
-                        .filter(|row| row.kind == RecordKind::Data)
-                    {
-                        if let Some(id) = row
-                            .cells
-                            .get(index)
-                            .filter(|id| {
-                                !id.trim().is_empty()
-                                    && entity_rules::csv_id_active(definition.kind, id)
-                            })
-                            .cloned()
-                        {
-                            rows.entry(id).or_default().push(row);
-                        }
-                    }
-                }
-                Ok(rows)
+            let parse = |text: Option<&str>| {
+                text.map(|text| game::read_csv_content(text.as_bytes()))
+                    .transpose()
+                    .map_err(AppError::from)
             };
-            let old = rows(before)?;
-            let new = rows(after)?;
+            let previous = parse(before)?;
+            let current = parse(after)?;
+            // Header edits only change the meaning of rows reaching the first changed column.
+            let common = previous
+                .as_ref()
+                .zip(current.as_ref())
+                .filter(|(left, right)| left.header != right.header)
+                .map(|(left, right)| {
+                    left.header
+                        .iter()
+                        .zip(&right.header)
+                        .take_while(|(a, b)| a == b)
+                        .count()
+                });
+            let old = previous
+                .as_ref()
+                .map(|content| csv_entities(content, column, definition.kind))
+                .unwrap_or_default();
+            let new = current
+                .as_ref()
+                .map(|content| csv_entities(content, column, definition.kind))
+                .unwrap_or_default();
             let ids = old
                 .keys()
                 .chain(new.keys())
-                .cloned()
+                .copied()
                 .collect::<BTreeSet<_>>();
-            result.extend(
-                ids.into_iter()
-                    .filter(|id| old.get(id) != new.get(id))
-                    .map(|id| InvalidatedEntityRef {
+            for id in ids {
+                if old.get(id) != new.get(id)
+                    || common.is_some_and(|index| new[id].iter().any(|row| row.cells.len() > index))
+                {
+                    result.push(InvalidatedEntityRef {
                         kind: definition.kind,
-                        id: Some(id),
-                    }),
-            );
+                        id: Some(id.to_owned()),
+                    });
+                }
+            }
         }
     }
     Ok(result)
@@ -1169,6 +1183,82 @@ mod tests {
                     invalidated_entity(definition.kind, Some("new".to_string())),
                     invalidated_entity(definition.kind, Some("old".to_string())),
                 ]
+            );
+        }
+    }
+
+    #[test]
+    fn short_duplicate_ids_agree_across_table_counts_and_committed_entities() {
+        let root = project_workspace("duplicate_id_projection");
+        let hulls = root.join("data/hulls");
+        fs::create_dir_all(&hulls).unwrap();
+        let before = "name,id,value,id\nfirst,early,15\nsecond,hidden,10,last\n#comment,off\nbare\nempty,hidden,0,\n\"#literal\",literal,23";
+        let after = before.replace(",15\n", ",18\n");
+        let ships = hulls.join("ship_data.csv");
+        let wings = hulls.join("wing_data.csv");
+        for path in [&ships, &wings] {
+            fs::write(path, before).unwrap();
+        }
+        let mut session = session::build_project_session(
+            &root,
+            None,
+            &mut PerformanceTrace::new("csv.identities"),
+        )
+        .unwrap();
+        assert_eq!(
+            session.manifest.table_entity_summaries[&CsvTableKey::Wings],
+            3
+        );
+        let inspect = |session: &ProjectSession| {
+            csv_tables::loaded_registered_csv_rows(session, CsvTableKey::Wings)
+                .unwrap()
+                .iter()
+                .filter(|row| !row.is_comment)
+                .filter_map(|row| {
+                    row.data
+                        .get("id")?
+                        .as_str()
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_owned)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(inspect(&session), ["early", "last", "literal"]);
+        let reads = work_counts::count("read", &wings);
+        for (from, to, count) in [(before, after.as_str(), 1), (after.as_str(), before, 2)] {
+            let changes = [&ships, &wings].map(|path| {
+                fs::write(path, to).unwrap();
+                file_change(path, Some(from), Some(to))
+            });
+            let result = invalidate_session_changes(&mut session, &changes).unwrap();
+            assert_eq!(
+                result.entities,
+                vec![invalidated_entity(EntityKind::Ship, Some("early".into()))]
+            );
+            assert_eq!(
+                session.manifest.table_entity_summaries[&CsvTableKey::Wings],
+                3
+            );
+            assert_eq!(inspect(&session), ["early", "last", "literal"]);
+            assert_eq!(work_counts::count("read", &wings), reads);
+            assert_eq!(work_counts::count("parse", &wings), count + 1);
+        }
+        root.close().unwrap();
+    }
+
+    #[test]
+    fn changed_csv_headers_invalidate_only_identities_with_affected_cells() {
+        let before = "id,name,value\nshort,First\nlong,Last,8\n#note,Hidden,4\n";
+        let after = before.replace("value", "cost");
+        for definition in entity_definitions::entity_definitions() {
+            let Some(table) = definition.csv_table else {
+                continue;
+            };
+            let path = model::csv_table_spec(table).rel_path;
+            let entities = changed_file_entities(path, Some(before), Some(&after)).unwrap();
+            assert_eq!(
+                entities,
+                vec![invalidated_entity(definition.kind, Some("long".into()))]
             );
         }
     }

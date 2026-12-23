@@ -1,7 +1,7 @@
 use crate::diagnostics;
 use crate::errors::{AppError, AppResult};
 use crate::io::{self, FsRootBoundary};
-use crate::models::file_content::{CsvContent, CsvSource, JsonSource, RecordKind};
+use crate::models::file_content::{CsvContent, CsvSource, JsonSource, Record, RecordKind};
 use crate::models::{self, CsvRow, CsvTable, FileChangeKind, FileChangeRecord, FileVersion};
 use crate::parsers::game;
 use crate::parsers::tool_json;
@@ -25,7 +25,7 @@ pub(super) mod roots;
 mod tests;
 pub(crate) use roots::resolve_core_root;
 
-const SOURCE_CACHE_FORMAT: u32 = 4;
+const SOURCE_CACHE_FORMAT: u32 = 5;
 static CACHE_ROOT: LazyLock<Mutex<Option<PathBuf>>> = LazyLock::new(|| Mutex::new(None));
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -410,16 +410,8 @@ impl SourceReader {
         }
         if let Some(source) = self.csv_sources.get(&key) {
             let content = &source.document.content;
-            let column = content.header.iter().rposition(|key| key == field);
-            let count = content
-                .records
-                .iter()
-                .filter(|row| {
-                    row.kind == RecordKind::Data
-                        && column
-                            .and_then(|i| row.cells.get(i))
-                            .is_some_and(|id| !id.trim().is_empty() && accepts(id))
-                })
+            let count = identified_csv_rows(content, field)
+                .filter(|(id, _)| accepts(id))
                 .count();
             let header = content.header.clone();
             self.retain_csv_summary(&key, &self.versions[&key].clone(), &header, count);
@@ -460,16 +452,8 @@ impl SourceReader {
             )
             .at_path(&path)
         })?;
-        let column = content.header.iter().rposition(|key| key == field);
-        let count = content
-            .records
-            .iter()
-            .filter(|row| {
-                row.kind == RecordKind::Data
-                    && column
-                        .and_then(|index| row.cells.get(index))
-                        .is_some_and(|value| !value.trim().is_empty() && accepts(value))
-            })
+        let count = identified_csv_rows(&content, field)
+            .filter(|(id, _)| accepts(id))
             .count();
         self.tables
             .insert(key.clone(), project_csv_content(&content, &path));
@@ -928,6 +912,32 @@ impl SourceReader {
             diagnostics::failure("cache.source_save_failed", error, json!({"root":root}));
         }
     }
+}
+
+/// Yields the effective nonempty identity and physical data row in source order.
+pub(super) fn identified_csv_rows<'a>(
+    content: &'a CsvContent,
+    column: &str,
+) -> impl Iterator<Item = (&'a str, &'a Record)> {
+    // A short row ends before later occurrences. A present empty cell still wins.
+    let indices = content
+        .header
+        .iter()
+        .enumerate()
+        .rev()
+        .filter_map(|(index, key)| (key == column).then_some(index))
+        .collect::<Vec<_>>();
+    content
+        .records
+        .iter()
+        .filter(|row| row.kind == RecordKind::Data)
+        .filter_map(move |row| {
+            indices
+                .iter()
+                .find_map(|&index| row.cells.get(index))
+                .filter(|id| !id.trim().is_empty())
+                .map(|id| (id.as_str(), row))
+        })
 }
 
 pub(super) fn project_csv(source: &CsvSource, path: &Path) -> CsvTable {
