@@ -1144,6 +1144,48 @@ describe('immersive ship lifecycle and reference channels', () => {
     expect(mocks.listen).toHaveBeenCalledTimes(2);
     wrapper.unmount();
   });
+  it('opens the effective weapon and its projectile while retaining the local override', async () => {
+    const snapshot = weaponJointFixture();
+    const spec = snapshot.records[0]!;
+    const inherited = jointObject(spec.value);
+    spec.composition = {
+      replace: false,
+      excluded: [],
+      layers: [{ source: { ...spec.source!, source: 'core' }, version: spec.sourceVersion!, data: { ...inherited }, replace: false }],
+    };
+    spec.value = { state: 'present', value: { size: 'LARGE' } };
+    const shot = snapshot.records[3]!;
+    shot.composition = {
+      replace: false,
+      excluded: [],
+      layers: [
+        {
+          source: { ...shot.source!, source: 'core' },
+          version: shot.sourceVersion!,
+          replace: false,
+          data: { missileType: 'MIRV', behaviorSpec: { numShots: 2, damage: 22, emp: 0 } },
+        },
+      ],
+    };
+    mocks.query.mockResolvedValue(snapshot);
+    const { vm, wrapper } = editor('weapon');
+    try {
+      await vm.initialize();
+      const panel = vm.panel.value;
+      if (panel?.kind !== 'weapon') throw Error('weapon panel');
+      expect(panel.projectileId).toBe('chaingun_shot');
+      expect(panel.primary.find((stat) => stat.id === 'damage')!.display).toBe('22 × 2');
+      await vm.openPreview!();
+      await vm.openProjectile!();
+      expect(mocks.openPreview.mock.calls[0]![0].source).toEqual({ kind: 'draft', weapon: { ...inherited, size: 'LARGE' } });
+      expect(mocks.openProjectile.mock.calls[0]![0].id).toBe('chaingun_shot');
+      expect(vm.joint.draftValue.value.spec).toEqual(spec.value);
+      expect(vm.joint.dirty.value).toBe(false);
+      expect(mocks.save).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+    }
+  });
   it.each(['openProjectile', 'openPreview'] as const)('opens %s after committing the active weapon input', async (action) => {
     mocks.query.mockResolvedValue(weaponJointFixture());
     const { vm, wrapper } = editor('weapon');

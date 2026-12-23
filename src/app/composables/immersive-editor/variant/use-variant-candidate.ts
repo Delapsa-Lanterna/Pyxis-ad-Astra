@@ -11,6 +11,7 @@ import { useQueryReadOwner } from '@/app/composables/use-query-read-owner';
 import { useResourceMediaRegistry } from '@/app/composables/use-resource-media-registry';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import { formatError, warningNotice } from '@/shared/lib/errors';
+import { immersiveDisplayValues } from '@/domain/immersive/source-records';
 import { jointSnapshotAffected } from '@/domain/joint-edit';
 
 export async function readModuleCandidateIssue(root: JointEditRoot, id: string, signal: AbortSignal) {
@@ -28,7 +29,7 @@ export function useVariantCandidate(root: () => JointEditRoot, kind: () => 'weap
     errorText = ref(''),
     reads = useQueryReadOwner(),
     feedback = useAppFeedback();
-  const values = computed(() => Object.fromEntries(snapshot.value?.records.map((record) => [record.key, record.value]) ?? []));
+  const values = computed(() => (snapshot.value ? immersiveDisplayValues(snapshot.value) : {}));
   const panel = computed(() =>
     snapshot.value
       ? kind() === 'variants'

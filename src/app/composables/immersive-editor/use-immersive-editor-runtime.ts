@@ -10,7 +10,7 @@ import {
   sessionContentUpdate,
 } from '@/orchestrators/project-sync.orchestrator';
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue';
-import type { JointEditRoot, JointEditSnapshot, JointValue, RowData, ResourceRef } from '@/shared/types';
+import type { JointEditRoot, JointEditSnapshot, JointValue, ResourceRef } from '@/shared/types';
 import { useJointEditSession } from '../use-joint-edit-session';
 import { useSnapshotHistory } from '../use-snapshot-history';
 import { useQueryReadOwner } from '../use-query-read-owner';
@@ -37,7 +37,8 @@ import { querySessionHullReferences } from '@/services/hull-reference.service';
 import { hullReferenceSourceGroups } from '@/domain/resources/hull-references';
 import { recordLogBestEffort } from '@/services/app-log.service';
 import { logFields } from '@/shared/lib/log-fields';
-import { composeJson, replacesBase } from '@/domain/json-composition';
+import { replacesBase } from '@/domain/json-composition';
+import { immersiveDisplayValues } from '@/domain/immersive/source-records';
 
 function jointValueData(value: JointValue | undefined) {
   return value?.state === 'present' ? value.value : undefined;
@@ -143,7 +144,7 @@ export function useImmersiveEditorRuntime<TPanel extends ImmersivePanel>(
   };
   const snapshot = computed(() => joint.baselineSnapshot.value?.meta.snapshot ?? null);
   const displaySnapshot = computed(() => (preview.value?.baseline === snapshot.value ? preview.value.graph : snapshot.value));
-  const displayValues = computed(() => {
+  const displayDraft = computed(() => {
     if (!definition.retainPreviewContent || !snapshot.value) return joint.draftValue.value;
     const accepted = preview.value?.baseline === snapshot.value ? preview.value.values : joint.baselineSnapshot.value!.value;
     return stableDeepEqual(
@@ -153,16 +154,8 @@ export function useImmersiveEditorRuntime<TPanel extends ImmersivePanel>(
       ? joint.draftValue.value
       : accepted;
   });
-  const panel = computed(() => {
-    if (!snapshot.value) return null;
-    const values = { ...displayValues.value };
-    for (const record of snapshot.value.records) {
-      const value = values[record.key];
-      if (record.composition && value?.state === 'present')
-        values[record.key] = { state: 'present', value: composeJson(value.value as RowData, record.composition) };
-    }
-    return definition.project(snapshot.value, values, displaySnapshot.value);
-  });
+  const displayValues = computed(() => (displaySnapshot.value ? immersiveDisplayValues(displaySnapshot.value, displayDraft.value) : {}));
+  const panel = computed(() => (snapshot.value ? definition.project(snapshot.value, displayValues.value, displaySnapshot.value) : null));
   const editableKeys = computed(() => new Set(snapshot.value ? definition.editableRecords(snapshot.value) : []));
   const notices = computed(
     () =>
@@ -372,7 +365,7 @@ export function useImmersiveEditorRuntime<TPanel extends ImmersivePanel>(
                 ({ field, update }) =>
                   field.schema.label +
                   '：' +
-                  String(immersiveFieldValue(joint.draftValue.value, field) ?? '空引用') +
+                  String(immersiveFieldValue(displayValues.value, field) ?? '空引用') +
                   (update.kind === 'set' ? ' 改为 ' + String(update.value) : '，移除当前引用') +
                   '。',
               ),

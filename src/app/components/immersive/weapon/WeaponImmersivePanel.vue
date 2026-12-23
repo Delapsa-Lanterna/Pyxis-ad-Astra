@@ -52,14 +52,12 @@
       <ImmersiveHighlightedText v-if="panel.customAncillary" :text="panel.customAncillary" :highlights="panel.customAncillaryHL" />
     </section>
     <section class="weapon-immersive-sources weapon-immersive-panel-section ui-layout-shrink">
-      <ImmersiveSection title="来源与分支"><ImmersivePanelRow :stat="panel.branch" :render="render" /></ImmersiveSection
-      ><template v-if="panel.projectile"
-        ><ImmersivePanelRow :stat="panel.projectile" :render="render" />
-        <div v-if="render.mode === 'editable'" class="action-group">
-          <n-button :disabled="!projectileId" @click="$emit('open-projectile')">弹体编辑器</n-button>
-          <n-button :disabled="!projectileId" @click="$emit('preview')">开火预览</n-button>
-        </div></template
-      >
+      <ImmersiveSection title="来源与分支"><ImmersivePanelRow :stat="panel.branch" :render="render" /></ImmersiveSection>
+      <ImmersivePanelRow v-if="panel.projectile" :stat="panel.projectile" :render="render" />
+      <div v-if="render.mode === 'editable'" class="action-group">
+        <n-button v-if="panel.projectile" :disabled="!panel.projectileId" @click="$emit('open-projectile')">弹体编辑器</n-button>
+        <n-button :disabled="Boolean(panel.projectile && !panel.projectileId)" @click="$emit('preview')">开火预览</n-button>
+      </div>
     </section>
   </div>
 </template>
@@ -75,14 +73,7 @@ import ImmersiveSection from '../ImmersiveSection.vue';
 import ImmersiveText from '../ImmersiveText.vue';
 import ImmersiveFallbackIcon from '../ImmersiveFallbackIcon.vue';
 import { computed } from 'vue';
-import { jointObject } from '@/domain/joint-edit';
-import { schemaStringValue } from '@/domain/schema/schema-values';
 defineEmits<{ 'open-projectile': []; preview: [] }>();
 const props = defineProps<{ panel: WeaponPanel; render: ImmersiveRenderContext }>();
 const description = computed(() => descriptionForRender(props.panel.description, props.render.mode));
-const projectileId = computed(() =>
-  props.render.mode === 'editable'
-    ? schemaStringValue(jointObject(props.render.editing.values[props.render.editing.snapshot.bindings.spec!]).projectileSpecId)
-    : '',
-);
 </script>

@@ -3,7 +3,7 @@ import { variantJointFixture } from '@/test/fixtures/joint-edit/variant-joint-ed
 import { fixtureCsvRecord, fixtureSpecRecord } from '@/test/fixtures/joint-edit/joint-record';
 import { projectVariantPanel, variantOpSegments, variantPreviewInputs } from './variant-panel';
 import { immersiveSnapshotScene } from '../hull-scene';
-import { variantEditableRecords } from '../source-records';
+import { variantEditableRecords, immersiveDisplayValues } from '../source-records';
 import { jointObject } from '@/domain/joint-edit';
 import { equipVariantWing, setVariantHullmod } from './variant-actions';
 import type { RowData } from '@/shared/types';
@@ -76,6 +76,54 @@ describe('variant base configuration projection', () => {
     expect(flux.display).toBe(expected);
     expect(flux.formula!.includes('Auxiliary')).toBe(type !== 'DECORATIVE');
     expect(panel.weapons.map((weapon) => weapon.id)).toEqual(['chaingun', 'chaingun', 'fixture_aux']);
+  });
+  it('uses the same inherited weapon and missile for statistics and both mounted images', () => {
+    const snapshot = variantJointFixture();
+    const spec = snapshot.records.find((r) => r.key === 'weapon-spec')!,
+      shot = snapshot.records.find((r) => r.key === 'weapon-projectile')!;
+    spec.composition = {
+      replace: false,
+      excluded: [],
+      layers: [
+        {
+          source: { ...spec.source!, source: 'core' },
+          version: spec.sourceVersion!,
+          data: { ...jointObject(spec.value), renderHints: ['RENDER_LOADED_MISSILES'], turretAngleOffsets: [0] },
+          replace: false,
+        },
+      ],
+    };
+    spec.value = { state: 'present', value: { id: 'chaingun' } };
+    shot.composition = {
+      replace: false,
+      excluded: [],
+      layers: [
+        {
+          source: { ...shot.source!, source: 'core' },
+          version: shot.sourceVersion!,
+          data: { size: [20, 40], center: [10, 20] },
+          replace: false,
+        },
+      ],
+    };
+    shot.resourceRefs.sprite = {
+      ownerId: 'chaingun_shot',
+      ownerKind: 'weapon',
+      source: 'core',
+      key: 'sprite',
+      relPath: 'graphics/shot.png',
+    };
+    const values = immersiveDisplayValues(snapshot);
+    const panel = projectVariantPanel(snapshot, values).variants[0]!;
+    const scene = immersiveSnapshotScene(snapshot, values)!;
+    expect(panel.weapons.map((w) => w.type)).toEqual(['BALLISTIC', 'BALLISTIC']);
+    expect(panel.weapons.map((w) => w.diagnostic)).toEqual(['', '']);
+    for (const mounted of [panel.weapons, scene.weapons])
+      expect(mounted.map((w) => w.loadedMissile?.size)).toEqual([
+        [20, 40],
+        [20, 40],
+      ]);
+    expect(jointObject(spec.value)).toEqual({ id: 'chaingun' });
   });
   it('normalizes equipment ordering while retaining referenced content changes', () => {
     const snapshot = variantJointFixture();

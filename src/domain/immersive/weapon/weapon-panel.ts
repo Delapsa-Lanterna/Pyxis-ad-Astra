@@ -54,6 +54,7 @@ export interface WeaponPanel {
   ancillarySettings: ImmersiveStat;
   branch: ImmersiveStat;
   projectile: ImmersiveStat | null;
+  projectileId: string;
   customPrimary: string;
   customPrimaryHL: string;
   customAncillary: string;
@@ -113,7 +114,7 @@ export function projectWeaponPanel(
   });
   const n = (key: string, fallback = 0) => immersiveNumber(csv, key, fallback, 'weapons');
   const association = preview?.records.find((record) => record.key === preview.bindings.projectile);
-  const projectile = jointObject(association?.value);
+  const projectile = jointObject(association && (values[association.key] ?? association.value));
   const stats = weaponStatistics(csv, spec, projectile);
   const stat = (id: string, label: string, display: string, fields: ImmersiveField[], formula?: string): ImmersiveStat => ({
     id,
@@ -343,6 +344,7 @@ export function projectWeaponPanel(
     ancillarySettings,
     branch,
     projectile: projectileStat,
+    projectileId: stats.beam ? '' : schemaStringValue(spec.projectileSpecId),
     customPrimary: customWeaponText(schemaStringValue(csv.customPrimary), customPrimaryHL),
     customPrimaryHL,
     customAncillary: customWeaponText(schemaStringValue(csv.customAncillary), customAncillaryHL),

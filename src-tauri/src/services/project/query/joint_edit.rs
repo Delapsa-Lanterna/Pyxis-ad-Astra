@@ -135,6 +135,12 @@ pub fn query_variant_catalog(
     let handle = session_handle(&root.session_id)?;
     let mut session = lock_ready_session(&handle)?;
     let (reference_settings, damage_icons) = reference_settings(&session)?;
+    // A Core batch has its own root. Keep parent path discovery local to this read.
+    let _core_paths = session
+        .manifest
+        .starsector_root
+        .as_ref()
+        .map(|game| PathReadBatch::new(&Path::new(game).join("starsector-core")));
     let catalog = if matches!(kind, JointVariantCatalogKind::Variants) {
         module_variant_catalog(&mut session, source.expect("module catalog source"))?
     } else {
@@ -274,28 +280,8 @@ pub(in crate::services::project) fn query_joint_edit_values(
         if root.kind == JointEditKind::Skin {
             bindings.insert("csv".into(), hull.display_bindings["csv"].clone());
         }
-        let description_owner = hull.skin_keys.last().unwrap_or(&hull.hull_key);
-        let owner = records
-            .iter()
-            .find(|record| &record.key == description_owner)
-            .expect("hull projection owner belongs to graph");
-        let target = match &owner.target {
-            JointRecordTarget::Spec { target } => target,
-            _ => unreachable!("hull owner is a spec"),
-        };
-        let source = match &owner.value {
-            JointValue::Present(data) => Some(data),
-            JointValue::Missing => None,
-        };
-        if let Some(description_id) = description_id(target.kind, &target.id, source) {
-            bindings.insert(
-                "description".into(),
-                serde_json::to_string(&(
-                    "csv",
-                    CsvTableKey::Descriptions,
-                    BTreeMap::from([("id", description_id.as_str()), ("type", "SHIP")]),
-                ))?,
-            );
+        if let Some(description) = hull.display_bindings.get("description") {
+            bindings.insert("description".into(), description.clone());
         }
         let system = joint_hull::hull_field_value(&records, &hull.fields["system id"]);
         if let Some(id) = system
@@ -621,13 +607,6 @@ fn variant_catalog(
         .transpose()?;
     let mut core_projectiles = None;
     let mut projectiles = BTreeMap::<String, Option<JointPreviewSpec>>::new();
-    // A Core batch has its own root. Keep parent path discovery local to this read.
-    let _core_paths = session
-        .manifest
-        .starsector_root
-        .as_ref()
-        .filter(|_| layers.is_some())
-        .map(|game| PathReadBatch::new(&Path::new(game).join("starsector-core")));
     let mut entries = Vec::with_capacity(rows.rows.len());
     for row in rows.rows.into_values() {
         let id = row.data["id"]
@@ -1427,8 +1406,10 @@ impl JointGraph<'_> {
             })
             .transpose()?;
         let source_version = source_read.as_ref().map(|(version, _)| version.clone());
+        let editing = self.scope == JointGraphScope::Editing;
         let document = source_read
             .as_ref()
+            .filter(|_| editing)
             .map(|(_, source)| JsonFileContent::from(source));
         let value = source_read
             .map(|(_, source)| source.content.to_json())
@@ -1445,22 +1426,24 @@ impl JointGraph<'_> {
             })
             .transpose()?;
         let source = target.source.clone();
-        let mut versions = vec![
-            source_version
-                .as_ref()
-                .filter(|version| {
-                    windows_path_key(&version.path) == windows_path_key(&target.write.path)
-                })
-                .cloned()
-                .map(Ok)
-                .unwrap_or_else(|| file_version(Path::new(&target.write.path)))?,
-        ];
-        for version in info.base_versions {
-            if !versions
-                .iter()
-                .any(|current| windows_path_key(&current.path) == windows_path_key(&version.path))
-            {
-                versions.push(version);
+        let mut versions = Vec::new();
+        if editing {
+            versions.push(
+                source_version
+                    .as_ref()
+                    .filter(|version| {
+                        windows_path_key(&version.path) == windows_path_key(&target.write.path)
+                    })
+                    .cloned()
+                    .map(Ok)
+                    .unwrap_or_else(|| file_version(Path::new(&target.write.path)))?,
+            );
+            for version in info.base_versions {
+                if !versions.iter().any(|current| {
+                    windows_path_key(&current.path) == windows_path_key(&version.path)
+                }) {
+                    versions.push(version);
+                }
             }
         }
         let resources = match (&effective, kind) {
@@ -1497,26 +1480,29 @@ impl JointGraph<'_> {
                 resource.source = ResourceSource::Core;
             }
         }
+        if let (Some(local), Some(sources)) = (&value, &composition) {
+            entity_references::apply_resource_origins(&mut resources, local, sources);
+        }
+        // Read-only catalog graphs consume effective values directly. Editable graphs retain the sparse source and its layers.
+        let (stored, composition) = if editing {
+            (value, composition)
+        } else {
+            (effective.clone(), None)
+        };
         self.records.insert(
-            key,
+            key.clone(),
             JointEditRecord {
                 document,
-                composition: composition.clone(),
-                key: serde_json::to_string(&("spec", kind, id))?,
+                composition,
+                key,
                 target: JointRecordTarget::Spec { target },
                 source,
                 source_version,
-                value: value
-                    .clone()
+                value: stored
                     .map(JointValue::Present)
                     .unwrap_or(JointValue::Missing),
                 base_versions: versions,
-                resource_refs: {
-                    if let (Some(local), Some(sources)) = (&value, &composition) {
-                        entity_references::apply_resource_origins(&mut resources, local, sources);
-                    }
-                    resources
-                },
+                resource_refs: resources,
                 referenced_by: vec![parent.into()],
             },
         );
@@ -1547,7 +1533,7 @@ impl JointGraph<'_> {
         };
         if self.scope == JointGraphScope::Editing
             && let Some(typ) = description_type
-            && let Some(description_id) = description_id(kind, id, value.as_ref())
+            && let Some(description_id) = description_id(kind, id, effective.as_ref())
         {
             if parent == "root" {
                 self.bindings.insert(
@@ -1582,7 +1568,7 @@ impl JointGraph<'_> {
         let system = if kind == EntityKind::Ship {
             csv.as_ref().and_then(|row| string_field(row, "system id"))
         } else {
-            value.as_ref().and_then(|data| {
+            effective.as_ref().and_then(|data| {
                 string_field(data, "shipSystemId").or_else(|| string_field(data, "systemId"))
             })
         };

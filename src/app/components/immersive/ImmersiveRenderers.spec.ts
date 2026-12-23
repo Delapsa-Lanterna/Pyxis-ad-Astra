@@ -14,6 +14,23 @@ import ShipImmersivePanel from './ship/ShipImmersivePanel.vue';
 import WeaponImmersivePanel from './weapon/WeaponImmersivePanel.vue';
 import WingImmersivePanel from './wing/WingImmersivePanel.vue';
 
+function editingContext(snapshot: ImmersiveEditing['snapshot'], values: ImmersiveEditing['values']): ImmersiveEditing {
+  return {
+    snapshot,
+    values,
+    runtimeContext: { sessionId: 's', modRoot: 'M:/mod' },
+    activeStat: null,
+    changing: false,
+    saving: false,
+    notices: [],
+    editable: () => true,
+    toggle: vi.fn(async () => {}),
+    dismiss: vi.fn(),
+    update: vi.fn(),
+    override: vi.fn(async () => {}),
+  };
+}
+
 describe('shared immersive content renderers', () => {
   it.each(['KINETIC', 'HIGH_EXPLOSIVE', 'FRAGMENTATION', 'ENERGY', 'OTHER'])(
     'switches %s damage display from a local graphic to its source',
@@ -43,6 +60,35 @@ describe('shared immersive content renderers', () => {
       own.unmount();
     },
   );
+  it('offers beam firing without a projectile editor and keeps readonly content action free', async () => {
+    const snapshot = weaponJointFixture();
+    const values = Object.fromEntries(snapshot.records.map((r) => [r.key, r.value]));
+    values.spec = { state: 'present', value: { id: 'fixture', specClass: 'beam', type: 'ENERGY', size: 'SMALL' } };
+    const panel = projectWeaponPanel(snapshot, values);
+    const render: ImmersiveRenderContext = { mode: 'readonly', root: snapshot.root, records: snapshot.records, mediaUrl: () => '' };
+    const own = mount(WeaponImmersivePanel, {
+      props: { panel, render },
+      global: {
+        stubs: {
+          ImmersiveText: true,
+          ImmersiveWeaponIcon: true,
+          ImmersivePanelRow: true,
+          ImmersivePanelSources: true,
+          ImmersiveSection: true,
+          NButton: { template: '<button><slot /></button>' },
+        },
+      },
+    });
+    try {
+      expect(own.findAll('button')).toHaveLength(0);
+      await own.setProps({ render: { ...render, mode: 'editable', editing: editingContext(snapshot, values) } });
+      expect(own.findAll('button').map((button) => button.text())).toEqual(['开火预览']);
+      await own.get('button').trigger('click');
+      expect(own.emitted('preview')).toEqual([[]]);
+    } finally {
+      own.unmount();
+    }
+  });
   it.each(['ship', 'weapon', 'wing'] as const)('shares %s technical content while applying the readonly summary', async (kind) => {
     const snapshot = kind === 'ship' ? shipJointFixture() : kind === 'weapon' ? weaponJointFixture() : wingJointFixture();
     const values = Object.fromEntries(snapshot.records.map((record) => [record.key, record.value]));
@@ -57,20 +103,7 @@ describe('shared immersive content renderers', () => {
           customAncillaryHL: '2 {x}',
         },
       };
-    const editing: ImmersiveEditing = {
-      snapshot,
-      values,
-      runtimeContext: { sessionId: 's', modRoot: 'M:/mod' },
-      activeStat: null,
-      changing: false,
-      saving: false,
-      notices: [],
-      editable: () => true,
-      toggle: vi.fn(async () => {}),
-      dismiss: vi.fn(),
-      update: vi.fn(),
-      override: vi.fn(async () => {}),
-    };
+    const editing = editingContext(snapshot, values);
     const common = { root: snapshot.root, records: snapshot.records, mediaUrl: () => 'data:image/png;base64,fixture' };
     const render = shallowRef<ImmersiveRenderContext>({ ...common, mode: 'editable', editing });
     const panel =

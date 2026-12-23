@@ -195,7 +195,7 @@ export function projectWingPanel(
   const systemCsv = graph.records.find(
     (record) => record.target.kind === 'csv' && record.target.table === 'shipSystems' && record.target.identity.id === systemId,
   );
-  const systemDescriptionId = schemaStringValue(jointObject(systemRecord?.value).descriptionId) || systemId;
+  const systemDescriptionId = schemaStringValue(data(systemRecord?.key).descriptionId) || systemId;
   const systemDescription = graph.records.find(
     (record) =>
       record.target.kind === 'csv' &&

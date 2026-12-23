@@ -324,7 +324,9 @@ export function useWeaponFirePreviewViewModel(
       fitted: viewport.fitted,
       hasWeaponSpec,
       mediaReady: images.ready,
-      previewSubtitle: computed(() => '武器 ' + props.weaponId + ' · 弹体 ' + (str(props.weaponSpec.projectileSpecId) || '-')),
+      previewSubtitle: computed(
+        () => '武器 ' + props.weaponId + (definition.value.beam ? ' · 光束' : ' · 弹体 ' + str(props.weaponSpec.projectileSpecId)),
+      ),
       speedLabel: computed(() => state.value.speed.toFixed(1) + 'x'),
       sourceLabel: computed(() => (props.sourceKind === 'draft' ? '武器规格草稿' : '已保存的武器规格')),
       playbackLabel: computed(

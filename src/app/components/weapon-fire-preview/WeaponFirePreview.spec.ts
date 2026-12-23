@@ -158,6 +158,7 @@ describe('preview playback and media lifecycle', () => {
     const editor = open();
     expect(editor.text()).toContain('已保存的武器规格');
     expect(editor.text()).toContain('CSV 参数与弹体取自已保存版本');
+    expect(editor.get('h1').text()).toBe('武器 fixture · 弹体 shot');
     await editor.setProps({ sourceKind: 'draft', weaponCsvRow: { chargedown: 0.5 } });
     expect(editor.text()).toContain('武器规格草稿');
     await editor.getComponent(nSwitch).trigger('click');
@@ -169,6 +170,8 @@ describe('preview playback and media lifecycle', () => {
     expect(editor.text()).toContain('0.02 秒 · 已发射 1 枚');
     await editor.setProps({ projectile: null, weaponSpec: { specClass: 'beam' } });
     expect(editor.text()).toContain('CSV 参数取自已保存版本');
+    expect(editor.get('h1').text()).toBe('武器 fixture · 光束');
+    expect(editor.get('.editor-inspector-heading').text()).toContain('0.02 秒');
     expect(editor.text()).not.toContain('已发射');
   });
   it('repeats a 300-step salvo at different display rates and playback speeds', async () => {

@@ -1280,6 +1280,83 @@ fn weapon_catalog_combines_layers_and_reads_each_loaded_projectile_once() {
 }
 
 #[test]
+fn wing_preview_uses_composed_mounts_and_editing_keeps_local_documents() {
+    let (dir, mut root) = fixture();
+    release_project_session(&root.session_id).unwrap();
+    let game = project_workspace("wing_catalog_layers");
+    let core = game.join("starsector-core");
+    fs::create_dir_all(core.join("data/weapons/proj")).unwrap();
+    fs::create_dir_all(core.join("data/hulls")).unwrap();
+    write_utf8_no_bom(&core.join("data/hulls/a.ship"),r#"{"hullId":"a","descriptionId":"shared","weaponSlots":[{"id":"slot","type":"MISSILE","mount":"TURRET","size":"SMALL"}]}"#).unwrap();
+    write_utf8_no_bom(&core.join("data/weapons/weapon.wpn"),r#"{"id":"weapon","specClass":"projectile","type":"MISSILE","size":"SMALL","turretSprite":"graphics/core.png","projectileSpecId":"rocket","renderHints":["RENDER_LOADED_MISSILES"]}"#).unwrap();
+    write_utf8_no_bom(
+        &core.join("data/weapons/proj/rocket.proj"),
+        r#"{"id":"rocket","sprite":"graphics/rocket.png","size":[10,20],"center":[5,10]}"#,
+    )
+    .unwrap();
+    write_utf8_no_bom(
+        &dir.join("data/weapons/weapon.wpn"),
+        r#"{"id":"weapon","turretOffsets":[0,2]}"#,
+    )
+    .unwrap();
+    write_utf8_no_bom(
+        &dir.join("data/strings/descriptions.csv"),
+        "id,type,text1\nshared,SHIP,Shared text\na,SHIP,Other text\n",
+    )
+    .unwrap();
+    root.session_id = project::open_project_session_traced(
+        &dir,
+        Some(&game),
+        &mut PerformanceTrace::new("wing.preview.layers"),
+    )
+    .unwrap()
+    .session_id;
+    let snapshot = query_joint_edit(&root).unwrap();
+    let description = snapshot
+        .records
+        .iter()
+        .find(|record| record.key == snapshot.bindings["description"])
+        .unwrap();
+    assert!(
+        matches!(&description.value, JointValue::Present(data) if data["text1"]=="Shared text")
+    );
+    let weapon=snapshot.records.iter().find(|record|matches!(&record.target,JointRecordTarget::Spec{target} if target.kind==EntityKind::Weapon)).unwrap();
+    assert!(weapon.document.is_some());
+    assert!(weapon.composition.is_some());
+    assert!(
+        matches!(&weapon.value,JointValue::Present(data) if data.get("turretSprite").is_none())
+    );
+    root.kind = JointEditKind::Variant;
+    root.id = "var".into();
+    let result =
+        services::query_variant_catalog(&root, JointVariantCatalogKind::Wings, None).unwrap();
+    let preview = &result.catalog.wing_previews["var"];
+    assert_eq!(preview.hull.slots.len(), 1);
+    let weapon = preview
+        .specs
+        .iter()
+        .find(|spec| spec.kind == EntityKind::Weapon)
+        .unwrap();
+    assert_eq!(weapon.data["type"], "MISSILE");
+    assert_eq!(weapon.data["turretOffsets"], json!([0, 2]));
+    assert_eq!(weapon.data["projectileSpecId"], "rocket");
+    assert_eq!(
+        weapon.resource_refs["turretSprite"].source,
+        ResourceSource::Core
+    );
+    let shot = preview
+        .specs
+        .iter()
+        .find(|spec| spec.kind == EntityKind::Projectile)
+        .unwrap();
+    assert_eq!(shot.id, "rocket");
+    assert_eq!(shot.data["size"], json!([10, 20]));
+    assert_eq!(shot.resource_refs["sprite"].source, ResourceSource::Core);
+    cleanup(dir, &root);
+    game.close().unwrap();
+}
+
+#[test]
 fn weapon_render_hints_skin_chain() {
     let (dir, mut root) = fixture();
     release_project_session(&root.session_id).unwrap();

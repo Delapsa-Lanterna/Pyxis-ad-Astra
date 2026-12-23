@@ -1,3 +1,4 @@
+import { fixtureLocation } from '@/test/fixtures/joint-edit/joint-record';
 import { entityTargetFixture } from '@/test/fixtures/entity-target';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EntityData, ResourceRef, RowData } from '@/shared/types';
@@ -141,6 +142,30 @@ describe('weapon fire preview queries', () => {
     expect(mocks.querySessionEntity).toHaveBeenCalledExactlyOnceWith('s1', 'weapon', 'laser', undefined);
   });
 
+  it.each(['saved', 'draft'] as const)('composes saved source layers once for a %s shot', async (kind) => {
+    const layer = (file: string, data: RowData) => {
+      const source = fixtureLocation('G:/core', file);
+      return { source: { ...source, source: 'core' as const }, version: { path: source.path, fingerprint: 'core' }, replace: false, data };
+    };
+    const base = layer('data/weapons/rail.wpn', { id: 'rail', specClass: 'projectile', turretOffsets: [1, 2], projectileSpecId: 'shot' });
+    const shot = layer('data/weapons/proj/shot.proj', { id: 'shot', size: [10, 20], behaviorSpec: { damage: 25, numShots: 3 } });
+    const weapon = entity({ spec: { size: 'SMALL' }, csvRow: { id: 'rail' } }),
+      projectile = entity({ behaviorSpec: { damage: 30 } });
+    weapon.composition = { replace: false, excluded: [], layers: [base] };
+    projectile.composition = { replace: false, excluded: [], layers: [shot] };
+    mocks.querySessionEntity.mockResolvedValueOnce(weapon).mockResolvedValueOnce(projectile);
+    const result = await queryWeaponFirePreviewData(
+      's1',
+      'rail',
+      kind === 'saved' ? { kind } : { kind, weapon: { ...base.data, size: 'MEDIUM' } },
+    );
+    expect(result.weapon).toEqual({ ...base.data, size: kind === 'saved' ? 'SMALL' : 'MEDIUM' });
+    expect(result.projectile).toEqual({ id: 'shot', size: [10, 20], behaviorSpec: { damage: 30, numShots: 3 } });
+    expect(result.baseVersions).toEqual(kind === 'saved' ? [base.version, shot.version] : [shot.version]);
+    expect(mocks.querySessionEntity).toHaveBeenNthCalledWith(2, 's1', 'projectile', 'shot', undefined);
+    expect(projectile.data).toEqual({ behaviorSpec: { damage: 30 } });
+    expect(weapon.data).toEqual({ spec: { size: 'SMALL' }, csvRow: { id: 'rail' } });
+  });
   it('reports a missing draft projectile as a preview query error', async () => {
     mocks.querySessionEntity.mockImplementation(async (_sessionId: string, kind: string, id: string) =>
       kind === 'weapon' ? entity({ id, spec: { id, projectileSpecId: 'saved' }, csvRow: { id } }) : null,

@@ -30,7 +30,7 @@ export function useImmersiveWeaponEditor(runtime: ImmersiveEditorRuntime) {
       if ((await joint.inputs.commit()) === false) return;
       if (!runtime.isActive() || !admitted() || joint.currentTarget.value !== target) return;
       const current = snapshot.value!;
-      const weapon = jointObject(joint.draftValue.value[current.bindings.spec!]);
+      const weapon = jointObject(runtime.displayValues.value[current.bindings.spec!]);
       if (kind === 'preview') {
         await openWeaponFirePreviewWindow({
           sessionId: current.root.sessionId,

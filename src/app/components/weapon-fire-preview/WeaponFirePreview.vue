@@ -40,7 +40,7 @@
           @contextmenu.prevent
         />
       </div>
-      <EditorInspector title="预览控制">
+      <EditorInspector title="预览控制" :meta="view.playbackLabel">
         <div class="preview-control-panel ui-layout-grid">
           <section class="preview-control-section ui-layout-shrink ui-control-border ui-content-surface ui-layout-grid">
             <h3 class="preview-control-section-title ui-text-soft ui-text-reset ui-text-small">武器状态</h3>
@@ -69,7 +69,6 @@
               <n-button :disabled="!view.canStepBack" @click="actions.step(-1)">上一帧</n-button>
               <n-button @click="actions.step(1)">下一帧</n-button>
             </div>
-            <span class="ui-text-small ui-text-soft">{{ view.playbackLabel }}</span>
             <span class="ui-text-small ui-text-muted">{{ view.phaseLabel }}</span>
             <n-button
               secondary

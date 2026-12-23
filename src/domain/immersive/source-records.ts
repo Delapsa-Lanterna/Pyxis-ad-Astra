@@ -1,10 +1,27 @@
-import type { JointEditSnapshot, JointEditRecord, JointHull, RowData, JsonValue, FieldProblem } from '@/shared/types';
-import { composeJson } from '@/domain/json-composition';
+import type { JointEditSnapshot, JointEditRecord, JointValue, JointHull, RowData, JsonValue, FieldProblem } from '@/shared/types';
+import { composeJson, REPLACE_BASE_KEY } from '@/domain/json-composition';
 import { hullFieldValue } from './hull-fields';
 import { isRowData } from '@/shared/lib/row-data';
 import { normalizeFsPath } from '@/shared/lib/paths';
 import { variantModuleEntries } from '@/shared/lib/starsector/variant-modules';
 import { jointObject } from '@/domain/joint-edit';
+
+/** Compose accepted associations and local inputs for display without extending the editable draft. */
+export function immersiveDisplayValues(snapshot: JointEditSnapshot, draft: Readonly<Record<string, JointValue>> = {}) {
+  return Object.fromEntries(
+    snapshot.records.map((record): [string, JointValue] => {
+      const value = draft[record.key] ?? record.value;
+      if (
+        value.state === 'present' &&
+        record.composition &&
+        isRowData(value.value) &&
+        (record.composition.layers.length || Object.hasOwn(value.value, REPLACE_BASE_KEY))
+      )
+        return [record.key, { state: 'present', value: composeJson(value.value, record.composition) }];
+      return [record.key, value];
+    }),
+  );
+}
 
 export function immersiveSourceRecords(snapshot: JointEditSnapshot): {
   spec: JointEditRecord;

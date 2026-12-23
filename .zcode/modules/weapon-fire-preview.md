@@ -35,6 +35,7 @@
 - `src/domain/editors/editor-types.ts`：编辑坐标、模式与悬停预览的纯数据类型。
 - `src/domain/editors/lib/geometry.ts`：舰船与武器坐标、角度、距离及边界线段纯规则。
 - `src/domain/editors/projectile-appearance.ts`：投影共享弹体外观、原点、纹理参数及引擎几何。
+- `src/domain/json-composition.ts`：已保存武器及关联弹体的正式来源组合。
 - `src/domain/schema/game-number.ts`：CSV 飞行及开火参数使用的游戏数值解释。
 - `src/orchestrators/project-sync.orchestrator.ts`：窗口内保存消费过程和内容维护者交接。
 - `src/services/entity-query.service.ts`：四类查询定义、正式请求与实体失效选择。
@@ -90,7 +91,8 @@
 
 ## 规范
 
-- draft 来源必须由再次打开请求更新规格；CSV、弹体和资源经正式查询及统一失效管线更新。
+- saved 武器与关联弹体按正式 JSON 来源组合并携带各层版本。draft 来源消费独立生效规格，再次打开请求更新规格。CSV、弹体和资源经正式查询及统一失效管线更新。
+- 光束标题显示光束类型，实弹标题显示弹体引用。播放时间及发射计数随控制区标题常驻。
 - saved 与 draft 必须作为互斥来源完整交付，每次复用明确交接来源。控制面板与已接纳画面同时交付规格来源，CSV 及弹体采用已保存版本；模拟时间、射击阶段、实弹散布及累计发射数随逐帧回看恢复。
 - 发射调度按游戏数值语法解释 CSV 参数并按事件时刻消费充能、连射、炮管及散布；光束 burst size 表达秒数，弹体表达次数。实弹发射与冷却分别占用更新步，按原版单精度保留阶段余量；零周期每两个更新步发射一次。RESET_BARREL_INDEX_ON_BURST 在多发连射首发时重置炮管序号。
 - 实弹使用发射前的偏角，每根炮管发射后按单精度累积散布并产生下次偏角。齐射默认共用本轮初始偏角，`separateRecoilForLinkedBarrels` 为真时逐管更新；双发逐管更新。固定炮位将最小、最大散布和单发增量减半；散布在空闲更新步按原速收敛，同时限制保留的偏角。

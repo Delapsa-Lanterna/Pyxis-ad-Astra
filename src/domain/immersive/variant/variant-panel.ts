@@ -1,7 +1,16 @@
 import { immersiveNumber } from '../fields';
 import { variantEditableRecords } from '../source-records';
 import { immersiveCatalogScene } from '../hull-scene';
-import type { JointEditSnapshot, JointValue, JointHull, ResourceRef, RowData, ReadonlyVariantEntry, FieldProblem } from '@/shared/types';
+import type {
+  JointEditSnapshot,
+  JointEditRecord,
+  JointValue,
+  JointHull,
+  ResourceRef,
+  RowData,
+  ReadonlyVariantEntry,
+  FieldProblem,
+} from '@/shared/types';
 import { jointObject } from '@/domain/joint-edit';
 import { hullDataIndex, hullFieldValue } from '../hull-fields';
 import { isRowData } from '@/shared/lib/row-data';
@@ -141,21 +150,29 @@ export function projectVariantPanel(
   const graph = preview ?? snapshot;
   const roles = variantRecordRoles(graph);
   const data = hullDataIndex(graph.records, values);
-  const csv = (table: string, id: string) =>
-    graph.records.find((record) => record.target.kind === 'csv' && record.target.table === table && record.target.identity.id === id);
-  const specRecord = (kind: string, id: string) =>
-    graph.records.find((record) => record.target.kind === 'spec' && record.target.target.kind === kind && record.target.target.id === id);
-  const editableKeys = variantEditableRecords(graph),
+  const records = new Map<string, JointEditRecord>(),
+    specs = new Map<string, JointEditRecord>(),
+    rows = new Map<string, JointEditRecord>();
+  for (const record of graph.records) {
+    records.set(record.key, record);
+    const target = record.target;
+    if (target.kind === 'spec') specs.set(target.target.kind + ':' + target.target.id, record);
+    if (target.kind === 'csv') rows.set(target.table + ':' + target.identity.id, record);
+  }
+  const csv = (table: string, id: string) => rows.get(table + ':' + id);
+  const specRecord = (kind: string, id: string) => specs.get(kind + ':' + id);
+  const content = (record: JointEditRecord | undefined) => (record ? data.get(record.key)! : {});
+  const editableKeys = new Set(variantEditableRecords(graph)),
     rootKey = graph.bindings.variant ?? graph.bindings.spec;
   const variants = Object.values(graph.variants)
-    .filter((hull) => editableKeys.includes(hull.variantKey))
+    .filter((hull) => editableKeys.has(hull.variantKey))
     .sort((a, b) => Number(b.variantKey === rootKey) - Number(a.variantKey === rootKey))
     .map((hull): VariantPanelEntry => {
       const key = hull.variantKey,
         role = roles.get(key)!,
         variant = data.get(key)!,
         spec = hull.skinKeys.length ? hull.spec : data.get(hull.hullKey)!;
-      const record = graph.records.find((item) => item.key === key)!;
+      const record = records.get(key)!;
       const fieldValue = (name: string) => {
         const binding = hull.fields[name];
         return hullFieldValue(binding, data);
@@ -196,11 +213,11 @@ export function projectVariantPanel(
         const builtin = Object.hasOwn(hull.builtInWeapons, slotId);
         const id = (builtin ? hull.builtInWeapons[slotId] : hull.weapons[slotId]) ?? '';
         const item = specRecord('weapon', id),
-          weapon = jointObject(item?.value),
+          weapon = content(item),
           row = csv('weapons', id),
-          weaponCsv = jointObject(row?.value);
+          weaponCsv = content(row);
         const projectile = specRecord('projectile', schemaStringValue(weapon.projectileSpecId));
-        const statistics = weaponStatistics(weaponCsv, weapon, jointObject(projectile?.value));
+        const statistics = weaponStatistics(weaponCsv, weapon, content(projectile));
         const cost = builtin || !id ? 0 : row?.value.state === 'present' ? variantWeaponCost(weaponCsv) : undefined;
         const diagnostic = id
           ? !item || item.value.state === 'missing' || row?.value.state !== 'present'
@@ -214,14 +231,7 @@ export function projectVariantPanel(
         if (diagnostic) diagnostics.push(problem('weapon_compatibility', path, `${slotId}：${diagnostic}`));
         if (invalidOp) diagnostics.push(problem('weapon_op_invalid', path, `${slotId}：${INVALID_WEAPON_OP} · ${id}`));
         return {
-          ...mountedWeaponImages(
-            weapon,
-            item?.resourceRefs ?? {},
-            jointObject(projectile?.value),
-            projectile?.resourceRefs ?? {},
-            slot,
-            hull.hints,
-          ),
+          ...mountedWeaponImages(weapon, item?.resourceRefs ?? {}, content(projectile), projectile?.resourceRefs ?? {}, slot, hull.hints),
           slot,
           type: schemaStringValue(weapon.type),
           id,
@@ -239,7 +249,7 @@ export function projectVariantPanel(
         const builtin = Boolean(hull.builtInWings[index]),
           id = hull.builtInWings[index] || schemaStringValue(fitted[index]);
         const row = csv('wings', id),
-          wing = jointObject(row?.value),
+          wing = content(row),
           wingVariant = specRecord('variant', schemaStringValue(wing.variant));
         const fighterHull = graph.variants[wingVariant?.key ?? ''];
         const nameSource = fighterHull?.fields.name;
@@ -247,8 +257,7 @@ export function projectVariantPanel(
         return {
           index,
           id,
-          name:
-            [fighterName, schemaStringValue(jointObject(wingVariant?.value).displayName)].filter(Boolean).join(' ') || id || '空置战机甲板',
+          name: [fighterName, schemaStringValue(content(wingVariant).displayName)].filter(Boolean).join(' ') || id || '空置战机甲板',
           count: immersiveNumber(wing, 'num', 1, 'wings'),
           cost: builtin || !id ? 0 : immersiveNumber(wing, 'op cost', NaN, 'wings'),
           builtin,
@@ -270,7 +279,7 @@ export function projectVariantPanel(
         )[hullSize] ?? 'cost_frigate';
       const mods = ids.map((id): VariantHullmod => {
         const row = csv('hullmods', id),
-          mod = jointObject(row?.value);
+          mod = content(row);
         const category = hull.builtInMods.includes(id)
           ? 'builtin'
           : sMods.includes(id)
@@ -368,7 +377,7 @@ export function projectVariantPanel(
         hull.hullKey,
         ...Object.values(hull.fields).flatMap((inputs) => inputs.map((field) => field.recordKey)),
       ])) {
-        const source = graph.records.find((entry) => entry.key === recordKey)!;
+        const source = records.get(recordKey)!;
         if (source.value.state === 'missing')
           diagnostics.push(
             problem(
@@ -384,7 +393,7 @@ export function projectVariantPanel(
             problem('wing_missing', `wings[${wing.index}]`, '战机甲板 ' + (wing.index + 1) + '：战机联队来源缺失 ' + wing.id),
           );
       for (const mod of mods)
-        if (!csv('hullmods', mod.id) || csv('hullmods', mod.id)!.value.state === 'missing')
+        if (csv('hullmods', mod.id)?.value.state !== 'present')
           diagnostics.push(problem('hullmod_missing', `hullMods[${JSON.stringify(mod.id)}]`, '插件来源缺失：' + mod.id));
       if (opUsed > opTotal) diagnostics.push(problem('op_budget', 'variantId', `装配点数超预算：${opUsed}/${opTotal}`));
       if (vents > fluxLimit || capacitors > fluxLimit)
@@ -417,9 +426,10 @@ export function projectVariantPanel(
         modules: [],
       };
     });
+  const byKey = new Map(variants.map((variant) => [variant.key, variant]));
   for (const variant of variants)
     for (const module of variant.hull.modules) {
-      const child = variants.find((item) => item.key === module.variantKey),
+      const child = byKey.get(module.variantKey),
         slot = variant.weapons.find((item) => item.slot.id === module.slotId)?.slot;
       if (child && slot) variant.modules.push({ slot, variant: child });
       else
