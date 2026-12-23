@@ -272,7 +272,7 @@ fn resolved_source_drives_session_fields_graphics_and_media() {
         let media =
             query_resources::query_resource_data_urls(&manifest.session_id, vec![sprite]).unwrap();
         assert_eq!(
-            media.entries[0].data_url.as_deref(),
+            media.entries[0].data_url.as_deref().map(String::as_str),
             Some("data:image/png;base64,c2VsZWN0ZWQ=")
         );
         let references =

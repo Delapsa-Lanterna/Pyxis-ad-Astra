@@ -7,6 +7,7 @@ use crate::models::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -26,7 +27,7 @@ pub struct ResourceDataUrlBatchEntry {
     pub rel_path: String,
     pub owner_kind: ResourceOwnerKind,
     pub owner_id: String,
-    pub data_url: Option<String>,
+    pub data_url: Option<Arc<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolved_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

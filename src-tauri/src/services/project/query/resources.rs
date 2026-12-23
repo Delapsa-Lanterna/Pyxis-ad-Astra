@@ -91,7 +91,7 @@ pub fn query_resource_data_urls(
         let key = resources::media_resource_key(&resource);
         let (data_url, resolved_path, error) = outcomes
             .entry(key)
-            .or_insert_with(|| match batch.data_url(&resource) {
+            .or_insert_with_key(|key| match batch.data_url(&resource, key) {
                 Ok(Some((url, path))) => (Some(url), Some(path), None),
                 Ok(None) => (None, None, None),
                 Err(error) => (None, None, Some(error.diagnostic())),
@@ -194,6 +194,7 @@ mod tests {
     use crate::services::project::test_support::project_workspace;
     use crate::test_support::TestWorkspace;
     use base64::engine::general_purpose::STANDARD;
+    use std::sync::Arc;
 
     #[test]
     fn media_batch_preserves_successes_and_reports_each_failed_identity() {
@@ -399,6 +400,16 @@ mod tests {
         assert_eq!(result.entries[1].owner_kind, ResourceOwnerKind::Weapon);
         assert!(result.entries[0].data_url.is_some());
         assert_eq!(result.entries[0].data_url, result.entries[1].data_url);
+        let shared = result.entries[0].data_url.as_ref().unwrap();
+        assert!(Arc::ptr_eq(
+            shared,
+            result.entries[1].data_url.as_ref().unwrap()
+        ));
+        let wire = serde_json::to_value(&result).unwrap();
+        assert_eq!(
+            wire["entries"][0]["dataUrl"].as_str(),
+            Some(shared.as_str())
+        );
         let expected_path = sprite
             .canonicalize()
             .unwrap()
@@ -425,6 +436,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(cached.entries[0].data_url, result.entries[0].data_url);
+        assert!(Arc::ptr_eq(
+            shared,
+            cached.entries[0].data_url.as_ref().unwrap()
+        ));
         assert_eq!(
             cached.entries[0].resolved_path.as_ref(),
             Some(&expected_path)

@@ -1,5 +1,6 @@
 use super::super::session::{lock_ready_session, lock_registry, session_handle};
 use super::media_cache as media;
+#[cfg(test)]
 use super::resource_identity::media_resource_key;
 use crate::errors::{AppError, AppResult};
 use crate::io::FsRootBoundary;
@@ -10,9 +11,11 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 #[cfg(test)]
 use serde_json::Value;
+#[cfg(test)]
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 #[cfg(test)]
 use std::sync::{LazyLock, Mutex};
 use std::time::SystemTime;
@@ -55,7 +58,6 @@ pub(in crate::services::project) struct SpriteReadBatch {
     mod_root: SpriteRoot,
     core_root: Option<SpriteRoot>,
     references: Vec<(ReferenceSource, SpriteRoot)>,
-    loaded: BTreeMap<String, Option<(String, String)>>,
 }
 
 impl SpriteReadBatch {
@@ -71,7 +73,6 @@ impl SpriteReadBatch {
                 .starsector_root
                 .as_ref()
                 .map(|root| SpriteRoot::new(PathBuf::from(root).join("starsector-core"))),
-            loaded: BTreeMap::new(),
             references: session
                 .references
                 .iter()
@@ -88,8 +89,8 @@ impl SpriteReadBatch {
     pub(in crate::services::project) fn data_url(
         &mut self,
         resource: &ResourceRef,
-    ) -> AppResult<Option<(String, String)>> {
-        let resource_key = media_resource_key(resource);
+        resource_key: &str,
+    ) -> AppResult<Option<(Arc<String>, String)>> {
         if self.revision != reference_revision() {
             return Err(AppError::message(
                 "reference.changed",
@@ -104,10 +105,7 @@ impl SpriteReadBatch {
                     .ok_or_else(|| AppError::message("reference.unavailable", "引用来源已不可用"))
             })
             .transpose()?;
-        if let Some(result) = self.loaded.get(&resource_key) {
-            return Ok(result.clone());
-        }
-        let result = if let Some(url) = media::lookup_data_url(&self.session_id, &resource_key) {
+        let result = if let Some(url) = media::lookup_data_url(&self.session_id, resource_key) {
             Some(url)
         } else {
             let rel_path = resource.rel_path.replace('\\', "/");
@@ -128,23 +126,23 @@ impl SpriteReadBatch {
             };
             if let Some(loaded) = loaded {
                 let resolved_path = loaded.resolved_path.to_string_lossy().into_owned();
+                let data_url = Arc::new(loaded.data_url);
                 let registry = lock_registry()?;
                 if registry.contains_key(&self.session_id) {
                     media::insert_entry(
                         &self.session_id,
-                        &resource_key,
+                        resource_key,
                         loaded.resolved_path,
                         loaded.modified,
                         loaded.length,
-                        loaded.data_url.clone(),
+                        Arc::clone(&data_url),
                     );
                 }
-                Some((loaded.data_url, resolved_path))
+                Some((data_url, resolved_path))
             } else {
                 None
             }
         };
-        self.loaded.insert(resource_key, result.clone());
         Ok(result)
     }
 
@@ -257,11 +255,16 @@ fn read_sprite_media(path: &Path) -> AppResult<Option<LoadedSpriteMedia>> {
         .and_then(|extension| extension.to_str())
         .and_then(image_mime_type)
         .unwrap_or("image/png");
+    let mut data_url = String::with_capacity(13 + mime.len() + bytes.len().div_ceil(3) * 4);
+    data_url.push_str("data:");
+    data_url.push_str(mime);
+    data_url.push_str(";base64,");
+    STANDARD.encode_string(bytes, &mut data_url);
     Ok(Some(LoadedSpriteMedia {
         resolved_path: path.to_path_buf(),
         modified: metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH),
         length: metadata.len(),
-        data_url: format!("data:{mime};base64,{}", STANDARD.encode(bytes)),
+        data_url,
     }))
 }
 
@@ -343,7 +346,6 @@ mod tests {
             references: Vec::new(),
             mod_root: SpriteRoot::new(mod_root.to_path_buf()),
             core_root: core.map(|path| SpriteRoot::new(path.to_path_buf())),
-            loaded: BTreeMap::new(),
         }
     }
 
@@ -462,7 +464,9 @@ mod tests {
             "sprite",
         );
         let mut first = SpriteReadBatch::new(&manifest.session_id).unwrap();
-        let expected = first.data_url(&resource).unwrap();
+        let expected = first
+            .data_url(&resource, &media_resource_key(&resource))
+            .unwrap();
         assert_eq!(
             expected.as_ref().unwrap().1,
             root.join("cached.png")
@@ -471,7 +475,12 @@ mod tests {
                 .to_string_lossy()
         );
         let mut cached = SpriteReadBatch::new(&manifest.session_id).unwrap();
-        assert_eq!(cached.data_url(&resource).unwrap(), expected);
+        assert_eq!(
+            cached
+                .data_url(&resource, &media_resource_key(&resource))
+                .unwrap(),
+            expected
+        );
         assert!(cached.mod_root.boundary.is_none());
         assert!(cached.core_root.is_none());
         let handle = session_handle(&manifest.session_id).unwrap();
@@ -483,7 +492,12 @@ mod tests {
             rel_path: "late.png".into(),
             ..resource
         };
-        assert!(first.data_url(&late).unwrap().is_some());
+        assert!(
+            first
+                .data_url(&late, &media_resource_key(&late))
+                .unwrap()
+                .is_some()
+        );
         assert!(!media::cached_sprite_media_contains(
             &manifest.session_id,
             &media_resource_key(&late)
