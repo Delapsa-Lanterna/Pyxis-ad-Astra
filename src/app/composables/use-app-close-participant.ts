@@ -17,7 +17,6 @@ interface AppCloseActions {
   replyClose: (operationId: number, phase: ClosePhase, accepted: boolean, diagnostic: ErrorDiagnostic | null) => Promise<void>;
   readyClose: () => Promise<void>;
   prepareDisplay: () => () => Promise<void>;
-  acceptReleasedSessions: (sessionIds: string[]) => void;
   flushPerformance: () => Promise<void>;
   flushSettings: () => Promise<void>;
 }
@@ -117,7 +116,7 @@ export function useAppCloseParticipant(options: WindowCloseParticipantOptions) {
           else await actions.flushPerformance();
           break;
         case 'resume': {
-          actions.acceptReleasedSessions(intent.releasedSessions);
+          options.acceptReleasedSessions?.(intent.releasedSessions);
           await nextTick();
           commands.closePrepared = false;
           operationId = parentOperationIds.pop() ?? 0;

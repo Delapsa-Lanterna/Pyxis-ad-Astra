@@ -4,7 +4,7 @@
     :narrow="modNavigationPanel.state.narrow"
     :navigation-expanded="modNavigationPanel.state.wideExpanded"
     :data-theme="settings.theme"
-    ><template #titlebar><TitleBar /></template
+    ><template #titlebar><TitleBar @show-settings="navigation.showSettings" @show-about="navigation.showAbout" /></template
     ><template #tabs><ModTabsBar :refresh-actions="actions" @remove-mod="actions.confirmRemoveMod" /></template
     ><template #navigation><ModNavigation /></template
     ><template #notice>
@@ -81,6 +81,8 @@ import ModNavigation from '@/app/components/ModNavigation.vue';
 import ModTabsBar from '@/app/components/ModTabsBar.vue';
 import { useSettingsStore } from '@/stores/settings.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import { useCsvHistoryLimit } from '@/app/composables/use-app-lifecycle-assembly';
+import { useWorkspaceNavigationActions } from '@/app/composables/use-workspace-navigation-actions';
 import { useWorkspaceShellActions } from '@/app/composables/use-workspace-shell-actions';
 import { useWorkspaceShellLifecycle } from '@/app/composables/use-workspace-shell-lifecycle';
 import { useWorkspaceJsonEditorHost } from '@/app/composables/use-workspace-json-editor-host';
@@ -109,7 +111,9 @@ const settings = useSettingsStore();
 const workspace = useWorkspaceStore();
 const jsonHost = useWorkspaceJsonEditorHost();
 const csvHost = useWorkspaceCsvEditorHost(() => settings.starsectorRoot ?? null);
+const navigation = useWorkspaceNavigationActions();
 const tables = useCsvEditorStore();
+useCsvHistoryLimit(tables);
 const currentCsvTab = computed(() => (workspace.activeModRoot ? tables.getCsvModState(workspace.activeModRoot)?.currentTab : null));
 const project = useProjectStore();
 const draftSessions = useDraftSessionsStore();
@@ -135,6 +139,7 @@ useContextMenuScope({
   refresh: () => (workspace.currentView === 'overview' ? actions.refreshWorkspace() : actions.refreshModOverview(workspace.activeModRoot!)),
 });
 const closeParticipant = useWindowCloseParticipant({
+  acceptReleasedSessions: actions.acceptReleasedSessions,
   settle: actions.settleWorkspaceOpenings,
   flush: flushWorkspace,
   dirtyForScope: (scope) =>

@@ -1,13 +1,12 @@
 import { requestClose, readyNativeClose, replyNativeClose } from '@/services/app-lifecycle.service';
 import { onUnmounted, onScopeDispose, watch, type Ref } from 'vue';
 import { useSettingsStore } from '@/stores/settings.store';
+import type { useCsvEditorStore } from '@/stores/csv-editor.store';
 import { useSaveCommandStore } from '@/stores/save-command.store';
 import type { ContextMenuHost } from '@/app/composables/use-context-menu';
-import { useCsvEditorStore } from '@/stores/csv-editor.store';
 import { refreshLoadedFileHistory } from '@/orchestrators/file-history-replay.orchestrator';
 import { pauseProjectDisplay, startProjectSync } from '@/orchestrators/project-sync.orchestrator';
 import { recordWindowEventHandlerError } from '@/orchestrators/window-event-errors.orchestrator';
-import { acceptReleasedSessions } from '@/orchestrators/workspace-lifecycle.orchestrator';
 import { flushSettings, startSettingsPersistence, startSettingsMirror } from '@/orchestrators/settings-persistence.orchestrator';
 import { provideWindowCloseState } from './use-window-close-state';
 import { provideAppCloseActions, useAppCloseParticipant } from './use-app-close-participant';
@@ -41,7 +40,6 @@ export function useAppLifecycleAssembly(feedback: AppFeedback) {
     readyClose: readyNativeClose,
     replyClose: replyNativeClose,
     prepareDisplay: pauseProjectDisplay,
-    acceptReleasedSessions,
     flushPerformance,
     flushSettings: async () => {
       await flushSettings();
@@ -58,10 +56,12 @@ export function useAppLifecycleAssembly(feedback: AppFeedback) {
   return closing;
 }
 
-export function useAppSettings(mode: 'main' | 'child') {
+export function useCsvHistoryLimit(tables: ReturnType<typeof useCsvEditorStore>) {
   const settings = useSettingsStore();
-  const csv = useCsvEditorStore();
-  watch(() => settings.editHistoryLimit, csv.setHistoryLimit, { immediate: true, flush: 'sync' });
+  watch(() => settings.editHistoryLimit, tables.setHistoryLimit, { immediate: true, flush: 'sync' });
+}
+
+export function useAppSettings(mode: 'main' | 'child') {
   onUnmounted(mode === 'main' ? startSettingsPersistence(refreshLoadedFileHistory) : startSettingsMirror());
 }
 

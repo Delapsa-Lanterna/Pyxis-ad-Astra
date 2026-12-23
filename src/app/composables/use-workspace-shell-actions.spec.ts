@@ -35,6 +35,7 @@ vi.mock('@/orchestrators/workspace-opening.orchestrator', () => ({
 
 vi.mock('@/orchestrators/workspace-lifecycle.orchestrator', () => ({
   closeWorkspaceWindows: vi.fn(async (finish: () => Promise<boolean>) => finish()),
+  acceptReleasedSessions: vi.fn(),
   captureWorkspaceCloseTarget: mocks.captureWorkspaceCloseTarget,
   closeWorkspaceRuntime: mocks.closeWorkspaceRuntime,
   removeLoadedModRuntime: mocks.removeLoadedModRuntime,

@@ -78,7 +78,6 @@ async function openWindow(label: string) {
         provideAppCloseActions({
           replyClose: reply,
           readyClose: async () => {},
-          acceptReleasedSessions: () => {},
           prepareDisplay: () => async () => {},
           flushSettings: async () => {},
           flushPerformance: async () => {},

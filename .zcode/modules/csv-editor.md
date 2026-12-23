@@ -91,7 +91,7 @@ CSV 文档编辑模块管理整表文件的领域规则、运行态、展示、�
 ### 装配
 
 - `src-tauri/src/services/mod.rs`：直接从所属实现交付正式业务函数入口。
-- `src/app/composables/use-app-lifecycle-assembly.ts`：所属窗口的响应式编辑历史容量绑定。
+- `src/app/composables/use-app-lifecycle-assembly.ts`：主窗口表格宿主的响应式编辑历史容量绑定。
 - `src/orchestrators/workspace-history.orchestrator.ts`：当前表格输入提交与表格历史分派。
 - `src/orchestrators/workspace-lifecycle.orchestrator.ts`：所属 Mod 的草稿历史释放。
 
@@ -241,7 +241,7 @@ CSV 文档编辑模块管理整表文件的领域规则、运行态、展示、�
 - CSV patch 必须携带读取基线与 `isComment`，恢复行携带 `insertAt`；正式 `rowKey` 删除命中实际行，未知键返回冲突。
 - CSV 新增行的 `insertAt` 必须将省略与 `null` 共同解释为末尾插入；显式位置沿现有插入规则处理。
 - CSV 最终行序必须在同一保存快照中捕获，源位置与新增行键在版本校验后解析；顺序完整、唯一且覆盖保存后的全部记录，内容与行序进入同一次文件历史。
-- limit 必须由窗口装配按当前 `editHistoryLimit` 同步输入；初始化、设置变化及镜像立即裁剪全部现有表的最早 undo 并保留 redo，新建与重建文档消费当前容量，卸载结束观察。
+- limit 必须由工作区表格宿主按当前 `editHistoryLimit` 同步输入；初始化、设置变化及镜像立即裁剪全部现有表的最早 undo 并保留 redo，新建与重建文档消费当前容量，卸载结束观察。
 - native 文本、多行浮层与多选必须在一次编辑动作结束时产生一条前后值操作；原始输入期间只允许登记待提交状态。
 - 保存映射必须同步 operation.rowKey 与行记录身份；来源位置与恢复插入位置分别交接。
 - 关联 spec 改名必须按本次 `preserveStructure` 设置生成布局，两种模式共同保留未修改值的原写法，实际文件与 CSV 共同进入 changeset。

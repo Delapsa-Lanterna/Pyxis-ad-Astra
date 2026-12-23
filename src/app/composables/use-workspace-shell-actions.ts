@@ -13,6 +13,7 @@ import {
   type WorkspaceOpeningOutcome,
 } from '@/orchestrators/workspace-opening.orchestrator';
 import {
+  acceptReleasedSessions,
   captureWorkspaceCloseTarget,
   closeWorkspaceRuntime,
   removeLoadedModRuntime,
@@ -292,6 +293,7 @@ export function useWorkspaceShellActions(feedback: AppFeedback) {
     refreshingWorkspace: computed(() => workspaceRefresh.value !== null),
     switchCoreSource,
     settleWorkspaceOpenings,
+    acceptReleasedSessions,
     confirmCloseWorkspace,
     confirmRemoveMod,
     loadOverviewMod,

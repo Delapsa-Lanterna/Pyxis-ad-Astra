@@ -4,7 +4,7 @@ import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { ref } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { useAppSettings } from './use-app-lifecycle-assembly';
+import { useAppSettings, useCsvHistoryLimit } from './use-app-lifecycle-assembly';
 import { initializeSettings, flushSettings } from '@/orchestrators/settings-persistence.orchestrator';
 import { initializeSettingsStore, useSettingsStore } from '@/stores/settings.store';
 import { useCsvEditorStore } from '@/stores/csv-editor.store';
@@ -47,6 +47,7 @@ function mountSettings(mode: 'main' | 'child') {
   wrapper = mount({
     setup() {
       useAppSettings(mode);
+      useCsvHistoryLimit(useCsvEditorStore());
       return () => null;
     },
   });
@@ -136,6 +137,21 @@ it('accepts only newer child snapshots and stops mirror reception on unmount', a
   expect(history(target).limit).toBe(2);
   mountSettings('child');
   expect(history(target).limit).toBe(9);
+});
+
+it('mirrors child settings without constructing workspace tables', async () => {
+  const pinia = createPinia();
+  setActivePinia(pinia);
+  initializeSettingsStore(createSettingsFixture());
+  wrapper = mount({
+    setup() {
+      useAppSettings('child');
+      return () => null;
+    },
+  });
+  await flushPromises();
+  expect(api.listen).toHaveBeenCalledOnce();
+  expect(Object.hasOwn(pinia.state.value, useCsvEditorStore.$id)).toBe(false);
 });
 
 it('provides application phase actions and the real participant factory to window content', async () => {

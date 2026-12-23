@@ -53,7 +53,7 @@
 - `src/app/composables/joint-editor-validation.ts`：联合来源图与候选内容的字段、整表、规格及装配检查装配。装配检查消费最终合成的武器组。
 - `src/app/composables/spec-editor-assembly.ts`：Spec 查询定义与依赖实现选择。
 - `src/app/composables/use-app-close-participant.ts`：应用关闭六阶段、业务动作注入、保存等待、确认和恢复。
-- `src/app/composables/use-app-lifecycle-assembly.ts`：窗口关闭、参与者工厂、菜单宿主、项目展示准备、设置提交与编辑历史容量装配。
+- `src/app/composables/use-app-lifecycle-assembly.ts`：窗口关闭、参与者工厂、菜单宿主、项目展示准备、设置提交、主窗口表格历史容量与子窗口镜像装配。
 - `src/app/global-components.d.ts`：模板全局组件与项目包装组件的类型契约，和运行注册共同维护。
 - `src/app/naive-ui.runtime.ts`：Naive UI 按需注册。
 - `src/app/theme-overrides.ts`：Naive UI 主题覆盖构建，消费主题令牌生成 provider 覆盖。
@@ -254,7 +254,7 @@
 - Java 分析必须在应用初始化时登记惰性运行态，应用确认关闭后等待所属实例释放。
 - 关闭确认必须按实际关闭范围筛选未保存参与者并展开对象及全部路径；退出、关闭与 Esc 保留原编辑状态并沿所属关闭恢复流程交还焦点。
 - 启动入口必须在页面释放时结束接纳权，上下文、窗口根与设置、日志等待后的挂载、显示及失败呈现服从该寿命。
-- 主窗口与子窗口共用一套 Provider 栈，模式差异由唯一窗口壳的 mode 参数表达。
+- 主窗口与子窗口共用一套 Provider 栈，模式差异由唯一窗口壳的 mode 参数表达。主窗口内容交付标题栏导航回调及会话释放接纳动作，子窗口只装配所属原生窗口动作。
 - 全部窗口 settings snapshot 必须从 Rust 设置服务读取并经统一校验入口初始化，后续更新先监听再读取正式快照并按版本接纳。
 - 启动失败页面必须提供重试、复制诊断和退出，提供原生窗口控制；退出等待启动失败交接并消费现有关闭流程，展示独立于 settings、业务 store 和 Provider 初始化。
 - 应用关闭必须先完成主窗口确认和设置提交，再逐个销毁子窗口与独立恢复窗口、释放会话并最后销毁主窗口。

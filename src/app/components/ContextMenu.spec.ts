@@ -309,7 +309,7 @@ describe('window context menu', () => {
     wrapper = mount(ContextMenu, {
       props: { host: createMenuHost() },
       attachTo: document.body,
-      slots: { default: TitleBar },
+      slots: { default: () => h(TitleBar, { onShowSettings: mocks.settings, onShowAbout: mocks.about }) },
       global: { stubs: { NPopover: { template: '<div><slot name="trigger" /><slot /></div>' } } },
     });
     wrapper.get('header').element.dispatchEvent(new MouseEvent('pointerdown', { button: 2, detail: 1, bubbles: true }));

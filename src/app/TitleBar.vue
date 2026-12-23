@@ -103,7 +103,6 @@
 import { onMounted, ref } from 'vue';
 import { useContextMenuScope } from '@/app/composables/use-context-menu';
 import appIcon from '@/assets/app-icon.svg';
-import { useWorkspaceNavigationActions } from '@/app/composables/use-workspace-navigation-actions';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { useSettingsStore } from '@/stores/settings.store';
 import {
@@ -118,7 +117,7 @@ const props = defineProps<{ title?: string; subtitle?: string }>();
 const settings = useSettingsStore();
 const isMaximized = ref(false);
 const workspaceMenuVisible = ref(false);
-const navigation = props.title ? null : useWorkspaceNavigationActions();
+const emit = defineEmits<{ 'show-settings': []; 'show-about': [] }>();
 
 async function refreshMaximized() {
   isMaximized.value = await isCurrentWindowMaximized();
@@ -144,12 +143,12 @@ async function closeWindow() {
 
 function showSettings() {
   workspaceMenuVisible.value = false;
-  navigation!.showSettings();
+  emit('show-settings');
 }
 
 function showAbout() {
   workspaceMenuVisible.value = false;
-  navigation!.showAbout();
+  emit('show-about');
 }
 
 if (!props.title)

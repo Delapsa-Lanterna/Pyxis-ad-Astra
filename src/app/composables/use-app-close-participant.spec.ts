@@ -65,7 +65,7 @@ async function setup(dirty = ref(false), flushSettings = async () => {}) {
   let guard!: ReturnType<typeof useAppCloseParticipant>;
   const Content = {
     setup() {
-      guard = useAppCloseParticipant({ dirty, title: 'fixture', content: 'fixture' });
+      guard = useAppCloseParticipant({ dirty, title: 'fixture', content: 'fixture', acceptReleasedSessions: api.acceptReleased });
       return () => null;
     },
   };
@@ -75,7 +75,6 @@ async function setup(dirty = ref(false), flushSettings = async () => {}) {
       provideAppCloseActions({
         replyClose: api.reply,
         readyClose: api.ready,
-        acceptReleasedSessions: api.acceptReleased,
         flushPerformance: api.flushPerformance,
         flushSettings: api.flush,
         prepareDisplay: () => {

@@ -2,6 +2,7 @@ import { inject, provide, ref, onUnmounted, type InjectionKey, type Ref } from '
 import type { CloseScope, CloseResult } from '@/shared/types';
 
 export interface WindowCloseParticipantOptions {
+  acceptReleasedSessions?: (sessionIds: string[]) => void;
   settle?: () => Promise<void>;
   flush?: () => Promise<void>;
   dirty: Readonly<Ref<boolean>>;
