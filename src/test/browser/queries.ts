@@ -260,6 +260,60 @@ export function gameCatalog(project: WorkspaceProject, kind: T.JointVariantCatal
   });
 }
 
+function variantSourceOptions(
+  groups: { source: GameSource; origin: T.ResourceSource; reference: T.ReferenceSource }[],
+): T.SourceOptionGroup[] {
+  const seen = new Set<string>();
+  const result: T.SourceOptionGroup[] = [];
+  for (const { source, origin, reference } of groups) {
+    const options: T.SourceOption[] = [];
+    const available = groups.filter((entry) => origin === 'mod' || entry.origin === origin || entry.origin === 'core');
+    for (const entity of source.entities.values()) {
+      if (entity.kind !== 'variant' || seen.has(entity.id)) continue;
+      seen.add(entity.id);
+      const variant = entity.data as T.RowData;
+      const hullId = String(variant.hullId);
+      let id = hullId,
+        name = '';
+      let resourceRef: T.ResourceRef | null = null;
+      let ownerKind: T.ResourceOwnerKind = 'ship';
+      const visited = new Set<string>();
+      while (id) {
+        if (visited.has(id)) throw Error('循环船体皮肤引用: ' + hullId);
+        visited.add(id);
+        const owner = available.find(
+          ({ source: candidate }) =>
+            candidate.entities.has(candidate.entityKey('skin', id)) || candidate.entities.has(candidate.entityKey('ship', id)),
+        );
+        if (!owner) break;
+        const hull =
+          owner.source.entities.get(owner.source.entityKey('skin', id)) ?? owner.source.entities.get(owner.source.entityKey('ship', id))!;
+        const spec = hull.data as T.RowData;
+        if (id === hullId) ownerKind = hull.kind === 'skin' ? 'skin' : 'ship';
+        const row = owner.source.tables.get('ships')!.rows.find((row) => !row.isComment && row.data.id === id);
+        name ||= cell(row?.data.name).trim() || cell(spec.hullName).trim();
+        const sprite = hull.resourceRefs.sprite;
+        if (!resourceRef && sprite && spec.spriteName) {
+          resourceRef = {
+            ...sprite,
+            source: owner.origin,
+            ownerKind,
+            ownerId: hullId,
+            key: 'thumbnail',
+            ...(owner.origin === 'reference' ? { reference: owner.reference } : {}),
+          };
+        }
+        id = cell(spec.baseHullId);
+      }
+      const label = name || hullId,
+        display = cell(variant.displayName).trim();
+      options.push({ value: entity.id, label: display ? label + ' (' + display + ')' : label, resourceRef, origin, description: null });
+    }
+    if (options.length) result.push({ origin, ...(origin === 'reference' ? { reference } : {}), options });
+  }
+  return result;
+}
+
 export function gameQuery(project: WorkspaceProject, command: string, payload: Record<string, unknown>): unknown {
   if (command === 'read_json_document') {
     const path = project.manifest.modRoot + '/' + String(payload.relPath),
@@ -694,20 +748,14 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
         .map((value) => ({ label: value.split('/').at(-1), value, origin, description: null, resourceRef: null })),
     }));
   if (command === 'query_csv_source_options') {
-    const query = String(payload.source),
-      parsed = parseCsvFieldSource(query);
+    const query = String(payload.source);
+    if (query === 'csv:variants.variantId' || query === 'variants.variantId') return variantSourceOptions(groups);
+    const parsed = parseCsvFieldSource(query);
     return groups.map(({ source, origin, reference }) => {
       const data = isConfigFieldSource(query)
         ? (JSON.parse(source.textFiles.get(source.manifest.modRoot + '/' + CONFIG_FIELD_SOURCES[query]) ?? '{}') as T.RowData)
         : {};
-      const entityKind =
-        query === 'csv:projectiles.id'
-          ? 'projectile'
-          : query === 'csv:variants.variantId'
-            ? 'variant'
-            : query === 'hull:ids'
-              ? 'ship'
-              : null;
+      const entityKind = query === 'csv:projectiles.id' ? 'projectile' : query === 'hull:ids' ? 'ship' : null;
       const entries = entityKind
         ? [...source.entities.values()].filter(({ kind }) => kind === entityKind).map(({ id }) => ({ value: id, label: id }))
         : parsed

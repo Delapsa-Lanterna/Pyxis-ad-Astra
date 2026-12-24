@@ -1040,6 +1040,90 @@ describe('complete browser workspace fixtures', () => {
     expect(workspace.state.mods[0]!.version).toBe(formatModVersion(original.version));
   });
 
+  it('resolves variant options from the current hull names and the actual thumbnail owners', async () => {
+    const workspace = createBrowserWorkspace(),
+      local = workspace.projects[1]!;
+    const { sessionId, modRoot } = local.manifest;
+    const read = async (source = 'csv:variants.variantId') =>
+      (await workspace.invoke('main', 'query_csv_source_options', { payload: { sessionId, source } })) as T.SourceOptionGroup[];
+    await workspace.invoke('main', 'set_reference_sources', {
+      sessionIds: workspace.projects.slice(2).map((entry) => entry.manifest.sessionId),
+    });
+    const groups = await read();
+    expect(groups.map(({ origin, options }) => [origin, options.length])).toEqual([
+      ['mod', 4],
+      ['reference', 5],
+      ['reference', 5],
+      ['core', 10],
+    ]);
+    expect(await read('variants.variantId')).toEqual(groups);
+    const options = groups.flatMap((group) => group.options);
+    expect(new Set(options.map(({ value }) => value)).size).toBe(24);
+    for (const [value, label, source] of [
+      ['Kratogen_fighter_sinter_variant', '泉华(Sinter) (拦截机)', 'mod'],
+      ['PLSP_nutation_variant', '章动(Nutation) (战机)', 'reference'],
+      ['Idoneus_flashghast_module_Standard', '闪灵机库', 'reference'],
+      ['sarissa_Fighter', '希腊矛 (支援战斗机)', 'core'],
+    ])
+      expect(options.find((entry) => entry.value === value)).toMatchObject({
+        label,
+        origin: source,
+        resourceRef: { source, key: 'thumbnail' },
+      });
+    const media = (await workspace.invoke('main', 'query_resource_data_urls', {
+      payload: { sessionId, resources: options.map((entry) => entry.resourceRef) },
+    })) as T.ResourceDataUrlBatchResult;
+    expect(media.entries).toHaveLength(24);
+    for (const entry of media.entries) expect(entry.dataUrl).toBeTruthy();
+    const path = modRoot + '/data/hulls/ship_data.csv';
+    local.textFiles.set(path, local.textFiles.get(path)!.replace('泉华(Sinter)', '舰船新名'));
+    local.write(null, { kind: 'csv', table: 'ships' }, [path]);
+    const label = async () =>
+      (await read()).flatMap((group) => group.options).find((entry) => entry.value === 'Kratogen_fighter_sinter_variant')!.label;
+    expect(await label()).toBe('舰船新名 (拦截机)');
+    local.undo();
+    expect(await label()).toBe('泉华(Sinter) (拦截机)');
+  });
+
+  it('preserves the source of a skin thumbnail and keeps Core options independent of same-ID local hulls', async () => {
+    const workspace = createBrowserWorkspace(),
+      local = workspace.projects[1]!;
+    const { sessionId, modRoot } = local.manifest;
+    const paths = new Map<string, T.RowData>([
+      [
+        'data/hulls/wolf.ship',
+        { hullId: 'wolf', hullName: '本地替换', spriteName: 'graphics/ships/Kratogen_fighter_sinter/spriteName.png' },
+      ],
+      ['data/variants/paint.variant', { variantId: 'paint', hullId: 'wolf_d_pirates', displayName: '皮肤' }],
+      ['data/variants/base.variant', { variantId: 'base', hullId: 'wolf', displayName: '本地' }],
+    ]);
+    for (const [path, data] of paths) local.textFiles.set(modRoot + '/' + path, JSON.stringify(data));
+    local.write(
+      null,
+      null,
+      [...paths.keys()].map((path) => modRoot + '/' + path),
+    );
+    const groups = (await workspace.invoke('main', 'query_csv_source_options', {
+      payload: { sessionId, source: 'csv:variants.variantId' },
+    })) as T.SourceOptionGroup[];
+    const option = (id: string) => groups.flatMap((group) => group.options).find((entry) => entry.value === id);
+    expect(option('paint')).toMatchObject({
+      origin: 'mod',
+      label: '野狼 (P) (皮肤)',
+      resourceRef: { source: 'core', ownerKind: 'skin', ownerId: 'wolf_d_pirates', relPath: 'graphics/ships/wolf/wolf_pirates.png' },
+    });
+    expect(option('base')).toMatchObject({
+      origin: 'mod',
+      label: '本地替换 (本地)',
+      resourceRef: { source: 'mod', ownerKind: 'ship', ownerId: 'wolf' },
+    });
+    expect(option('wolf_Assault')).toMatchObject({
+      origin: 'core',
+      label: '野狼 (突击)',
+      resourceRef: { source: 'core', ownerKind: 'ship', ownerId: 'wolf' },
+    });
+  });
+
   it('exposes sampled entities, distinct faction artwork, table images and existing simulator variants', async () => {
     const workspace = createBrowserWorkspace();
     expect(workspace.projects[0]!.manifest.entitySummaries).toMatchObject({ factions: 3, missions: 2, skins: 3 });
