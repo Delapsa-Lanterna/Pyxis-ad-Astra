@@ -1434,6 +1434,31 @@ describe('complete browser workspace fixtures', () => {
     row.data.primaryRoleStr = '';
     expect(read()).toBe('Description role');
   });
+  it('isolates weapon previews without reading the editable source nodes', async () => {
+    const workspace = createBrowserWorkspace(),
+      project = workspace.projects[1]!;
+    const id = String(project.tables.get('weapons')!.rows[0]!.data.id);
+    const entity = project.entities.get(project.entityKey('weapon', id))!;
+    const nodes = entity.document!.original.nodes;
+    const read = vi.fn(() => nodes);
+    Object.defineProperty(entity.document!.original, 'nodes', { enumerable: true, configurable: true, get: read });
+    const preview = () => project.model.catalog('weapons').find((entry) => entry.id === id)!;
+    const first = preview();
+    const saved = structuredClone(first);
+    (first.spec as T.RowData).id = 'edited';
+    first.specSource!.path = 'edited';
+    first.specVersion!.fingerprint = 'edited';
+    first.resourceRefs.icon!.relPath = 'edited.png';
+    expect(preview()).toEqual(saved);
+    expect(entity.resourceRefs.icon).toBeUndefined();
+    expect(read).not.toHaveBeenCalled();
+    const detail = (await workspace.invoke('main', 'query_entity', {
+      payload: { sessionId: project.manifest.sessionId, kind: 'weapon', id },
+    })) as T.EntityData;
+    expect(detail.document!.original.nodes).toEqual(nodes);
+    expect(detail.document!.original.nodes).not.toBe(nodes);
+    expect((detail.data as T.RowData).spec).toEqual(saved.spec);
+  });
   it('keeps the weapon, inherited image and loaded projectile with their own sources', async () => {
     const workspace = createBrowserWorkspace(),
       local = workspace.projects[1]!,

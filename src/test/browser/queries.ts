@@ -84,29 +84,31 @@ export function presentEntity(receiver: WorkspaceProject, entity: T.EntityData):
   return { ...entity, resourceRefs: references };
 }
 export function findEntity(receiver: WorkspaceProject, kind: T.EntityKind, id: string) {
+  return structuredClone(resolveEntity(receiver, kind, id));
+}
+
+function resolveEntity(receiver: WorkspaceProject, kind: T.EntityKind, id: string) {
   for (const source of receiver.sources()) {
     const entity = source.entities.get(source.entityKey(kind, id));
     if (!entity) continue;
-    const result = structuredClone(entity);
-    if (source !== receiver) {
-      result.target = entityTargetFixture(kind, id, 'create', receiver.manifest.modRoot);
-      result.target.source = {
-        ...entity.target.write,
-        source: source.manifest.modRoot === coreRoot ? 'core' : 'reference',
-        ...(source.manifest.modRoot === coreRoot
-          ? {}
-          : { reference: { sessionId: source.manifest.sessionId, modRoot: source.manifest.modRoot } }),
-      };
-      result.resourceRefs = Object.fromEntries(
-        Object.entries(result.resourceRefs).map(([key, resource]) => [
-          key,
-          resource.source === 'core'
-            ? resource
-            : { ...resource, source: 'reference', reference: { sessionId: source.manifest.sessionId, modRoot: source.manifest.modRoot } },
-        ]),
-      );
-    }
-    return presentEntity(receiver, result);
+    if (source === receiver) return presentEntity(receiver, entity);
+    const target = entityTargetFixture(kind, id, 'create', receiver.manifest.modRoot);
+    target.source = {
+      ...entity.target.write,
+      source: source.manifest.modRoot === coreRoot ? 'core' : 'reference',
+      ...(source.manifest.modRoot === coreRoot
+        ? {}
+        : { reference: { sessionId: source.manifest.sessionId, modRoot: source.manifest.modRoot } }),
+    };
+    const resourceRefs: T.EntityData['resourceRefs'] = Object.fromEntries(
+      Object.entries(entity.resourceRefs).map(([key, resource]) => [
+        key,
+        resource.source === 'core'
+          ? resource
+          : { ...resource, source: 'reference', reference: { sessionId: source.manifest.sessionId, modRoot: source.manifest.modRoot } },
+      ]),
+    );
+    return presentEntity(receiver, { ...entity, target, resourceRefs });
   }
   return null;
 }
@@ -152,12 +154,13 @@ export function gameCatalog(project: WorkspaceProject, kind: T.JointVariantCatal
         if (!isComment && data.type === 'WEAPON' && !weaponRoles.has(id)) weaponRoles.set(id, String(data.text2 ?? ''));
       }
   function catalogSpec(kind: 'weapon' | 'projectile', id: string) {
-    const entity = findEntity(project, kind, id);
+    const entity = resolveEntity(project, kind, id);
     if (!entity) return null;
     const source = entity.target.source;
     const record = entity.data as T.RowData;
     const data = composeJson(kind === 'weapon' ? (record.spec as T.RowData) : record, entity.composition ?? undefined);
-    return { kind, id, source, sourceVersion: entity.baseVersions[0]!, data, resourceRefs: entity.resourceRefs };
+    // Only the preview fields belong in the picker's snapshot.
+    return structuredClone({ kind, id, source, sourceVersion: entity.baseVersions[0]!, data, resourceRefs: entity.resourceRefs });
   }
   function fighter(id: string) {
     if (fighters.has(id)) return fighters.get(id)!;
