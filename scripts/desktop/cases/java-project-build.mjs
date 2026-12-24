@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile, rm, stat, readdir, copyFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { execFile } from 'node:child_process';
+import { dirname, join } from 'node:path';
+import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { until } from '../runtime.mjs';
 import { startProcessSampler } from '../process-sampler.mjs';
@@ -132,7 +134,7 @@ export async function javaBuild(context) {
   return { ...result, environment };
 }
 
-/** @param {import('./registry.mjs').DesktopCase} context @param {Awaited<ReturnType<typeof import('../runtime.mjs').startDesktop>>} app @param {import('playwright').Page} page @param {{sessionId:string,modRoot:string}} manifest */
+/** @param {import('./registry.mjs').DesktopCase} context @param {Awaited<ReturnType<typeof import('../runtime.mjs').startDesktop>>} app @param {import('playwright').Page} page @param {{sessionId:string,modRoot:string,starsectorRoot:string}} manifest */
 export async function verifyJavaBuild(context, app, page, manifest) {
   const sampler = await startProcessSampler(app.environment.nativeDesktop.pid);
   try {
@@ -379,10 +381,22 @@ export async function verifyJavaBuild(context, app, page, manifest) {
           await invoke('save_settings', { payload: { settings: { ...settings.value, javaExecutable: path } } });
         }, path);
       await changeJava(null);
+      const automatic = await action({ kind: 'refresh' });
+      assert.equal(automatic.javaPath, manifest.starsectorRoot.replaceAll('\\', '/') + '/jre/bin/java.exe');
+      // The bundled Java can be a full JDK. Build a runtime without compiler tools in the isolated sample.
+      const runtime = join(fixture.game, 'runtime');
+      await promisify(execFile)(join(dirname(built.javaPath), 'jlink.exe'), ['--add-modules', 'java.base', '--output', runtime], {
+        windowsHide: true,
+      });
+      const java = join(runtime, 'bin/java.exe');
+      const modules = await promisify(execFile)(java, ['--list-modules'], { windowsHide: true });
+      assert.match(modules.stdout.trim(), /^java\.base@\S+$/);
+      await changeJava(java);
       const incomplete = await action(request);
+      assert.equal(incomplete.error.code, 'java_project.jdk');
       assert.match(incomplete.error.message, /完整 JDK/);
       assert.equal(incomplete.build.id, built.build.id);
-      await changeJava(process.env.JAVA_PROJECT_TEST_JAVA ?? null);
+      await changeJava(built.javaPath);
       await writeFile(source, 'class Sample { Missing value; }');
       const failed = await action(request);
       assert.equal(failed.phase, 'failed');
