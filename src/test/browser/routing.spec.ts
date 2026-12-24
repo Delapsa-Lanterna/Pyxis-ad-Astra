@@ -51,6 +51,52 @@ it('keeps the focused child location while background main state changes and res
     history.replaceState(null, '', '/');
   }
 });
+it('keeps failed entity links through background updates and focus until the user navigates', async () => {
+  const target: BrowserLocation = { view: 'immersive', mod: 'fixture_mod', kind: 'wing', id: 'missing_wing' };
+  const overview: BrowserLocation = { view: 'mod-overview', mod: 'fixture_mod' };
+  const address = '/project/?view=immersive&mod=fixture_mod&kind=wing&id=missing_wing';
+  history.replaceState(null, '', address);
+  const locations = createLocationChannel();
+  locations.connect('main', {
+    open: async (location) => {
+      if (location.id === target.id) throw Error('Missing wing');
+    },
+    read: () => overview,
+  });
+  const routing = startBrowserRouting({ locations } as Parameters<typeof startBrowserRouting>[0], target);
+  try {
+    await settled();
+    const pages = history.length;
+    locations.publish('main', overview);
+    expect(window.location.pathname + window.location.search).toBe(address);
+    expect(history.length).toBe(pages);
+    expect(document.body.dataset.locationReady).toBeUndefined();
+    expect(document.querySelector('#browser-location-error')!.textContent).toContain('Missing wing');
+    routing.focus('main');
+    expect(window.location.pathname + window.location.search).toBe(address);
+    expect(document.querySelector('#browser-location-error')!.textContent).toContain('Missing wing');
+    locations.publish('main', { view: 'about' }, true);
+    expect(window.location.search).toBe('?view=about');
+    expect(document.querySelector('#browser-location-error')).toBeNull();
+    expect(document.body.dataset.locationReady).toBe('true');
+
+    history.replaceState(null, '', '/project/?view=invalid');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    await settled();
+    locations.publish('main', overview);
+    expect(window.location.search).toBe('?view=invalid');
+    expect(document.body.dataset.locationReady).toBeUndefined();
+    expect(document.querySelector('#browser-location-error')!.textContent).toContain('view');
+    locations.publish('main', { view: 'settings' }, true);
+    expect(window.location.search).toBe('?view=settings');
+    expect(document.querySelector('#browser-location-error')).toBeNull();
+    expect(document.body.dataset.locationReady).toBe('true');
+  } finally {
+    routing.dispose();
+    document.querySelector('#browser-location-error')?.remove();
+    history.replaceState(null, '', '/');
+  }
+});
 it('shows a readable link error and keeps a return link to the deployment base', async () => {
   history.replaceState(null, '', '/project/?view=about');
   const locations = createLocationChannel();

@@ -366,6 +366,25 @@ await runBrowser('preview', values, async ({ newPage, artifacts }) => {
     await page.waitForFunction(() => globalThis.document.body.dataset.locationReady === 'true');
     assert.equal(await page.locator('#scene').inputValue(), 'ship');
   });
+  await check('missing wing keeps its address until navigation', async () => {
+    const target = new URL(base);
+    target.search = new URLSearchParams({ view: 'immersive', mod: core.id, kind: 'wing', id: 'missing_wing' }).toString();
+    await page.goto(target.href);
+    const error = page.locator('#browser-location-error');
+    await error.waitFor();
+    assert.match(await error.innerText(), /missing_wing/);
+    const menu = main().getByRole('button', { name: '工作区菜单', exact: true });
+    await menu.waitFor();
+    assert.equal(page.url(), target.href);
+    const before = await menu.boundingBox();
+    await menu.click();
+    assert.deepEqual(await menu.boundingBox(), before);
+    assert.equal(page.url(), target.href);
+    await main().getByRole('button', { name: '关于', exact: true }).click();
+    await page.waitForURL(/view=about/);
+    await ready();
+    await main().getByRole('heading', { name: '关于', exact: true }).waitFor();
+  });
   await check('invalid link feedback', async () => {
     await page.goto(new URL('?view=immersive&mod=missing&kind=ship&id=missing', base).href);
     await page.locator('#browser-location-error').waitFor();

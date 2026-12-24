@@ -23,7 +23,8 @@ export function showLocationError(error: unknown) {
 export function startBrowserRouting(workspace: BrowserWorkspace, initial: BrowserLocation) {
   let applying = false,
     sequence = Promise.resolve(),
-    active = 'main';
+    active: string | null = 'main',
+    failedPage: string | undefined;
   const channel = workspace.locations;
   function href(location: BrowserLocation) {
     const target =
@@ -34,8 +35,14 @@ export function startBrowserRouting(workspace: BrowserWorkspace, initial: Browse
   }
   function publish(label: string, location: BrowserLocation, focused = false) {
     if (applying || (label !== active && !focused)) return;
-    active = label;
     const target = href(location);
+    if (active === null) {
+      // Focusing the current page on pointerdown must not move the control before click.
+      if (target === failedPage) return;
+      document.querySelector('#browser-location-error')?.remove();
+      document.body.dataset.locationReady = 'true';
+    }
+    active = label;
     if (target === window.location.pathname + window.location.search) return;
     history.pushState(null, '', target);
   }
@@ -59,9 +66,17 @@ export function startBrowserRouting(workspace: BrowserWorkspace, initial: Browse
       applying = false;
     }
   }
+  function failed(error: unknown) {
+    // A queued background update must not replace the failed address.
+    active = null;
+    const current = channel.clients.get('main')?.read();
+    failedPage = current ? href(current) : undefined;
+    delete document.body.dataset.locationReady;
+    showLocationError(error);
+  }
   function navigate(location: BrowserLocation) {
     delete document.body.dataset.locationReady;
-    sequence = sequence.then(() => apply(location)).catch(showLocationError);
+    sequence = sequence.then(() => apply(location)).catch(failed);
     return sequence;
   }
   function pop() {
@@ -70,7 +85,7 @@ export function startBrowserRouting(workspace: BrowserWorkspace, initial: Browse
       if (location.view === 'scene' || location.view === 'testbed') window.location.reload();
       else void navigate(location);
     } catch (error) {
-      showLocationError(error);
+      failed(error);
     }
   }
   window.addEventListener('popstate', pop);
@@ -82,10 +97,7 @@ export function startBrowserRouting(workspace: BrowserWorkspace, initial: Browse
     },
     focus(label: string) {
       const location = channel.clients.get(label)?.read();
-      if (location) {
-        active = label;
-        publish(label, location, true);
-      }
+      if (location) publish(label, location, true);
     },
   };
 }
