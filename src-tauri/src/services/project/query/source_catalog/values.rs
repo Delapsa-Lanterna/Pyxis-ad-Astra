@@ -13,7 +13,7 @@ use crate::domain::schema_sources::CONFIG_FIELD_SOURCES;
 use crate::domain::value_catalogs::{ValueCatalog, csv_value_catalog};
 use crate::errors::{AppError, AppResult};
 use crate::models::{
-    CsvTableKey, EntityKind, ResourceSource, SkinFile, SourceOption, SourceOptionGroup,
+    CsvTableKey, EntityKind, ResourceRef, ResourceSource, SkinFile, SourceOption, SourceOptionGroup,
 };
 use crate::services::project::model;
 use crate::services::project::model::EntityListEntry;
@@ -433,6 +433,9 @@ fn entity_source_option_groups(
     let mut seen = BTreeSet::new();
     let mut groups = Vec::new();
     for origin in [ResourceSource::Mod, ResourceSource::Core] {
+        if context.is_some() && origin == ResourceSource::Core {
+            continue;
+        }
         let entities = if definition.kind == EntityKind::Projectile {
             session
                 .projectile_specs
@@ -451,8 +454,13 @@ fn entity_source_option_groups(
         } else {
             continue;
         };
+        let source = if context.is_some() {
+            ResourceSource::Reference
+        } else {
+            origin
+        };
         let options =
-            entity_source_options(origin, context.unwrap_or(session), entities, &mut seen)?;
+            entity_source_options(source, context.unwrap_or(session), entities, &mut seen)?;
         if !options.is_empty() {
             groups.push(SourceOptionGroup {
                 origin,
@@ -470,30 +478,47 @@ fn entity_source_options(
     entities: Vec<EntityListEntry>,
     seen: &mut BTreeSet<String>,
 ) -> AppResult<Vec<SourceOption>> {
-    let mut options = Vec::new();
+    let mut options = Vec::with_capacity(entities.len());
+    let mut hulls = HullReferenceResolver::new(session);
     for entity in entities {
         if !seen.insert(entity.id.clone()) {
             continue;
         }
-        let mut resources = entity_references::entity_list_resource_refs(
-            session,
-            entity.kind,
-            &entity.id,
-            &entity.data,
-        )?;
-        if entity.kind == EntityKind::Projectile {
-            resources.retain(|key, _| key == "sprite" || key == "bulletSprite");
-        }
-        options.push(SourceOption {
-            label: entity_source_option_label(origin, session, &entity)?,
-            value: entity.id.clone(),
-            description: None,
-            resource_ref: resources.values().next().cloned().map(|mut resource| {
+        let display_name = entity
+            .data
+            .get("displayName")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let (label, resource_ref) = if entity.kind == EntityKind::Variant {
+            variant_source_option(origin, &entity, display_name.trim(), &mut hulls)?
+        } else {
+            let mut resources = entity_references::entity_list_resource_refs(
+                session,
+                entity.kind,
+                &entity.id,
+                &entity.data,
+            )?;
+            if entity.kind == EntityKind::Projectile {
+                resources.retain(|key, _| key == "sprite" || key == "bulletSprite");
+            }
+            let resource = resources.into_values().next().map(|mut resource| {
                 if resource.source == ResourceSource::Mod && resource.reference.is_none() {
                     resource.source = origin;
                 }
                 resource
-            }),
+            });
+            let label = if display_name.trim().is_empty() || display_name == entity.id {
+                entity.id.clone()
+            } else {
+                format!("{display_name} ({})", entity.id)
+            };
+            (label, resource)
+        };
+        options.push(SourceOption {
+            label,
+            value: entity.id,
+            description: None,
+            resource_ref,
             origin,
             template_value: None,
             template_max: None,
@@ -502,45 +527,24 @@ fn entity_source_options(
     Ok(options)
 }
 
-fn entity_source_option_label(
+fn variant_source_option(
     origin: ResourceSource,
-    session: &ProjectSession,
     entity: &EntityListEntry,
-) -> AppResult<String> {
-    let display_name = entity
-        .data
-        .get("displayName")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    if entity.kind == EntityKind::Variant {
-        let hull_id = entity
-            .data
-            .get("hullId")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let hull_name = if hull_id.is_empty() {
-            None
-        } else {
-            HullReferenceResolver::new(session)
-                .field(origin, hull_id, "hullName")?
-                .map(|(name, _, _)| name)
-        };
-        let hull_name = hull_name.or_else(|| (!hull_id.is_empty()).then(|| hull_id.to_string()));
-        let label = match (hull_name, display_name.trim()) {
-            (Some(hull_name), display_name) if !display_name.is_empty() => {
-                format!("{hull_name} ({display_name})")
-            }
-            (Some(hull_name), _) => hull_name,
-            (None, display_name) if !display_name.is_empty() => display_name.to_string(),
-            (None, _) => entity.id.clone(),
-        };
-        return Ok(label);
-    }
-    if display_name.trim().is_empty() || display_name == entity.id {
-        Ok(entity.id.clone())
+    display_name: &str,
+    hulls: &mut HullReferenceResolver<'_>,
+) -> AppResult<(String, Option<ResourceRef>)> {
+    let hull_id = entity.data["hullId"].as_str().expect("variant hullId");
+    // The option owns its variant, while both the name and sprite follow the same hull resolution order.
+    let name = hulls
+        .field(origin, hull_id, "hullName")?
+        .map(|(name, _, _)| name)
+        .unwrap_or_else(|| hull_id.to_string());
+    let label = if display_name.is_empty() {
+        name
     } else {
-        Ok(format!("{display_name} ({})", entity.id))
-    }
+        format!("{name} ({display_name})")
+    };
+    Ok((label, hulls.resource(origin, hull_id)?))
 }
 
 fn parse_csv_source(source: &str) -> AppResult<(CsvTableKey, &str)> {
@@ -1482,6 +1486,55 @@ mod tests {
         );
         let core_option = groups[1].options.first().unwrap();
         assert!(core_option.resource_ref.is_some());
+        root.close().unwrap();
+    }
+
+    #[test]
+    fn variant_labels_and_sprites_use_the_same_hull_origin() {
+        let root = project_workspace("variant_hull_origin");
+        let local = root.join("mods/demo");
+        let core = root.join("starsector-core");
+        for (dir, name) in [(&local, "local"), (&core, "core")] {
+            fs::create_dir_all(dir.join("data/hulls")).unwrap();
+            fs::create_dir_all(dir.join("data/variants")).unwrap();
+            write_utf8_no_bom(
+                &dir.join("data/hulls/ship_data.csv"),
+                &format!("id,name\nsame,{name}\n"),
+            )
+            .unwrap();
+            write_utf8_no_bom(
+                &dir.join("data/hulls/same.ship"),
+                &serde_json::json!({"hullId":"same","spriteName":format!("graphics/{name}.png")})
+                    .to_string(),
+            )
+            .unwrap();
+            write_utf8_no_bom(
+                &dir.join("data/variants/test.variant"),
+                &serde_json::json!({"variantId":name,"hullId":"same","displayName":"Assault"})
+                    .to_string(),
+            )
+            .unwrap();
+        }
+        let mut trace = PerformanceTrace::new("catalog.open");
+        let manifest = open_project_session_traced(&local, Some(&root), &mut trace).unwrap();
+        let groups =
+            query_source_option_catalog(&manifest.session_id, "csv:variants.variantId").unwrap();
+        assert_eq!(groups.len(), 2);
+        for (group, name, source) in [
+            (&groups[0], "local", ResourceSource::Mod),
+            (&groups[1], "core", ResourceSource::Core),
+        ] {
+            assert_eq!(group.origin, source);
+            assert_eq!(group.options.len(), 1);
+            let option = &group.options[0];
+            assert_eq!(option.value, name);
+            assert_eq!(option.label, format!("{name} (Assault)"));
+            let resource = option.resource_ref.as_ref().unwrap();
+            assert_eq!(resource.source, source);
+            assert_eq!(resource.rel_path, format!("graphics/{name}.png"));
+            assert_eq!(resource.owner_id, "same");
+        }
+        release_project_session(&manifest.session_id).unwrap();
         root.close().unwrap();
     }
 

@@ -332,6 +332,22 @@ fn reference_priority_content_and_lifecycle() {
     let hulls =
         hull_references::query_hull_references(&a.session_id, &["beta_skin".into()]).unwrap();
     assert_eq!(resource_source(&hulls.sprites["beta_skin"]), c.session_id);
+    let variants = options(&a, "csv:variants.variantId");
+    let group = variants
+        .iter()
+        .find(|group| group.options.iter().any(|option| option.value == "module"))
+        .unwrap();
+    assert_eq!(group.reference.as_ref().unwrap().session_id, b.session_id);
+    let module = group
+        .options
+        .iter()
+        .find(|option| option.value == "module")
+        .unwrap();
+    assert_eq!(module.label, "gamma (beta)");
+    assert_eq!(
+        resource_source(module.resource_ref.as_ref().unwrap()),
+        c.session_id
+    );
     let fields = options(&a, "csv:ships.id");
     assert_eq!(
         resource_source(option_resource(&fields, "beta_skin")),
