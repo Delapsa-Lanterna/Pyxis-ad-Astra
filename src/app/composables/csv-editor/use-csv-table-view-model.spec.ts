@@ -228,6 +228,43 @@ describe('CSV index and keyed content owner', () => {
     await dispatchProjectChangeFixture({ ...event, reason: 'refresh' });
     expect(mocks.sources.mock.calls.length).toBeGreaterThan(calls);
   });
+  it.each(['', 'loadout'])('refreshes a variant label once per ship rename with codex ID "%s"', async (value) => {
+    const source = 'csv:variants.variantId';
+    let name = 'First';
+    mocks.index.mockImplementation(async () =>
+      csvTableIndex([csvDraftRow({ id: 'one', name, tags: 'token', 'codex variant id': value }, 'key-0')], {
+        baseVersions: [{ path: 'ships.csv', fingerprint: name }],
+      }),
+    );
+    mocks.sources.mockImplementation(async (_session, key) =>
+      key === source
+        ? [
+            {
+              origin: 'mod',
+              options: [{ label: name + ' (Scout)', value: 'loadout', description: null, resourceRef: null, origin: 'mod' }],
+            },
+          ]
+        : [],
+    );
+    const vm = harness();
+    await flushPromises();
+    const label = () => vm.sourceIndex.value.valueIndexBySource.get(source)?.get('loadout')?.option.label;
+    expect(label()).toBe('First (Scout)');
+    const event = committedChangeFixture(savedWriteFixture(), target.sessionId, target.modRoot);
+    event.result.sessionUpdates[0]!.content.invalidation.resources = [{ source: 'mod', relPath: 'ships.csv' }];
+    mocks.affected.mockReturnValue(true);
+    mocks.sourceAffected.mockReturnValue(true);
+    for (const next of ['Second', 'First']) {
+      mocks.index.mockClear();
+      mocks.sources.mockClear();
+      name = next;
+      await dispatchProjectChangeFixture({ ...event, reason: 'refresh' });
+      expect(mocks.index).toHaveBeenCalledTimes(1);
+      expect(mocks.sources).toHaveBeenCalledExactlyOnceWith('session', source, expect.any(AbortSignal));
+      expect(label()).toBe(next + ' (Scout)');
+      expect(vm.model.view.rowsByKey['key-0']?.data).toMatchObject({ name: next, tags: 'token', 'codex variant id': value });
+    }
+  });
   it('retains the column and source index when a refreshed catalog has equal options', async () => {
     mocks.index.mockResolvedValue(csvTableIndex([csvDraftRow({ 'system id': 'sample' }, 'key-0')], { header: ['system id'] }));
     mocks.sources.mockResolvedValue([
