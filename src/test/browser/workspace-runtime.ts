@@ -912,6 +912,18 @@ export function createBrowserWorkspace(
     }
     return result;
   }
+  function sampleTarget(kind: T.SpecEditorKind | T.JointEditKind) {
+    for (const receiver of projects.slice(1)) {
+      if (kind === 'wing') {
+        const row = receiver.tables.get('wings')!.rows.find((entry) => isCsvBusinessRow(entry, 'wings'));
+        if (row) return { receiver, id: cell(row.data.id), rowKey: row.rowKey };
+      } else {
+        const entity = [...receiver.entities.values()].find((entry) => entry.kind === kind);
+        if (entity) return { receiver, id: entity.id, rowKey: null };
+      }
+    }
+    throw Error('工作区内没有可打开的样本：' + kind);
+  }
   function focus(label: string) {
     document.querySelector<HTMLIFrameElement>(`iframe[data-window="${label}"]`)?.focus();
   }
@@ -980,47 +992,26 @@ export function createBrowserWorkspace(
           },
         });
       }
-      const receiver =
-        targetKind === 'wing'
-          ? projects[1]!
-          : projects.slice(1).find((source) => [...source.entities.values()].some((entity) => entity.kind === targetKind))!;
-      const targetId =
-        targetKind === 'wing'
-          ? receiver.model.graph('wing').root.id
-          : [...receiver.entities.values()].find((entity) => entity.kind === targetKind)!.id;
-      const weapon = [...receiver.entities.values()].find((entity) => entity.kind === 'weapon')!;
+      const { receiver, id, rowKey } =
+        kind === 'text-editor'
+          ? { receiver: projects[1]!, id: '', rowKey: null }
+          : sampleTarget(kind === 'weapon-fire-preview' ? 'weapon' : targetKind);
+      const { sessionId, modRoot } = receiver.manifest;
       const identity: T.WindowIdentity =
         kind === 'editor'
-          ? {
-              type: 'spec',
-              sessionId: receiver.manifest.sessionId,
-              modRoot: receiver.manifest.modRoot,
-              kind: targetKind as T.SpecEditorKind,
-              id: targetId,
-            }
+          ? { type: 'spec', sessionId, modRoot, kind: targetKind as T.SpecEditorKind, id }
           : kind === 'text-editor'
-            ? {
-                type: 'text-editor',
-                sessionId: receiver.manifest.sessionId,
-                modRoot: receiver.manifest.modRoot,
-                path: receiver.manifest.modRoot + '/mod_info.json',
-              }
+            ? { type: 'text-editor', sessionId, modRoot, path: modRoot + '/mod_info.json' }
             : kind === 'immersive-editor'
-              ? {
-                  type: 'immersive',
-                  sessionId: receiver.manifest.sessionId,
-                  modRoot: receiver.manifest.modRoot,
-                  kind: targetKind as T.JointEditKind,
-                  id: targetId,
-                }
-              : { type: 'weapon-fire-preview', sessionId: receiver.manifest.sessionId, modRoot: receiver.manifest.modRoot, id: weapon.id };
+              ? { type: 'immersive', sessionId, modRoot, kind: targetKind as T.JointEditKind, id }
+              : { type: 'weapon-fire-preview', sessionId, modRoot, id };
       const input: T.ManagedWindowInput =
         kind === 'editor'
           ? { kind: 'editor', starsectorRoot: gameRoot }
           : kind === 'text-editor'
             ? { kind: 'text-editor', location: { contextLabel: null, contextSeverity: null, message: null, line: null, column: null } }
             : kind === 'immersive-editor'
-              ? { kind: 'immersive-editor', rowKey: null }
+              ? { kind: 'immersive-editor', rowKey }
               : { kind: 'weapon-fire-preview', source: { kind: 'saved' } };
       return invoke('main', 'request_window', {
         payload: { identity, input, title: kind, width: 1000, height: 700, minWidth: 500, minHeight: 400 },

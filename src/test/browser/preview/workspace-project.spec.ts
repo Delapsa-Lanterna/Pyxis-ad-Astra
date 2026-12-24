@@ -1544,6 +1544,30 @@ describe('complete browser workspace fixtures', () => {
     }
   });
 
+  it.each(workspaceRoots)('opens the first active wing sample by its current row in %s', async (modRoot) => {
+    const workspace = createBrowserWorkspace();
+    const project = workspace.projects.find((source) => source.manifest.modRoot === modRoot)!;
+    for (const other of workspace.projects.slice(1, workspace.projects.indexOf(project)))
+      for (const row of other.tables.get('wings')!.rows) row.isComment = true;
+    const rows = project.tables.get('wings')!.rows;
+    const row = rows[0]!;
+    row.rowKey = 'wings:row:moved';
+    rows.unshift(
+      { rowKey: 'wings:row:0', isComment: true, data: { id: 'disabled' } },
+      { rowKey: 'wings:row:empty', isComment: false, data: {} },
+    );
+    const opened = (await workspace.openSampleWindow('immersive-editor', 'wing')) as T.WindowRequestReceipt;
+    const context = workspace.windows.get(opened.label)!.context as T.WindowContextFor<'immersive-editor'>;
+    const root = { kind: 'wing', sessionId: project.manifest.sessionId, modRoot, id: row.data.id };
+    expect(context.identity).toEqual({ type: 'immersive', ...root });
+    expect(context.input).toEqual({ kind: 'immersive-editor', rowKey: row.rowKey });
+    const snapshot = (await workspace.invoke(opened.label, 'query_joint_edit', {
+      payload: { root: { ...root, id: '' }, rowKey: context.input.rowKey, values: null, newSources: [], catalog: null },
+    })) as T.JointEditSnapshot;
+    expect(snapshot.root).toEqual(root);
+    expect(snapshot.bindings.variant).toBe('variant:' + row.data.variant);
+    expect(snapshot.records.find((item) => item.key === snapshot.bindings.csv)!.target).toMatchObject({ rowKey: row.rowKey });
+  });
   it('isolates JSON document lists while reference catalogues retain enabled sources', async () => {
     const workspace = createBrowserWorkspace();
     await workspace.invoke('main', 'set_reference_sources', {
