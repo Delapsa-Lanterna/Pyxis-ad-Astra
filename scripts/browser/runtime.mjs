@@ -23,6 +23,22 @@ export async function checkLocation(report, name, work, screenshot) {
   }
 }
 
+/**
+ * @param {import('playwright').FrameLocator | import('playwright').Page} scope
+ * @param {'spec' | 'immersive'} view
+ * @param {string} kind
+ */
+export async function waitForEditorPanel(scope, view, kind) {
+  const panel = kind === 'ship' || kind === 'skin' ? '.ship-immersive-header' : '.' + kind + '-immersive-panel';
+  const selector =
+    view === 'spec'
+      ? '.editor-spec-page .editor-window, .editor-spec-page .projectile-window'
+      : '.immersive-editor-shell[aria-busy="false"] ' + panel;
+  const failure = scope.locator('.editor-window-error, .immersive-loading-reason');
+  await scope.locator(selector).or(failure).first().waitFor();
+  if (await failure.count()) throw Error(kind + ' ' + (await failure.allTextContents()).join('\n'));
+}
+
 /** @typedef {{page:import('playwright').Page,context:import('playwright').BrowserContext,environment:Record<string,unknown>}} BrowserEntry */
 /** @typedef {{browser:import('playwright').Browser,artifacts:string,newPage:(url?:string)=>Promise<BrowserEntry>}} BrowserExecution */
 /** @param {'preview'|'testbed'} kind @param {{output?:string,url?:string}} options @param {(context:BrowserExecution)=>Promise<{runs:import('../shared/test-report.mjs').TestRun[],checks:import('../shared/test-report.mjs').TestCheck[],[key:string]:unknown}>} operation */

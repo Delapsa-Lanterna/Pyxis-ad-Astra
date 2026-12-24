@@ -1,4 +1,5 @@
 import { appThemes } from '../../../shared/app-themes.mjs';
+import { waitForEditorPanel } from '../../runtime.mjs';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 
@@ -306,9 +307,15 @@ export async function verifyBrowserUI(browser, url, output) {
           await routeMain.locator('.mod-navigation-button.active').filter({ hasText: route.label }).waitFor();
         else if (route.id.startsWith('global-'))
           await routeMain.getByRole('heading', { name: route.id === 'global-settings' ? '设置' : '关于', exact: true }).waitFor();
-        else if (route.id.endsWith('-window'))
-          await routePage.frameLocator('iframe[data-window^="window-"]').locator('.titlebar').waitFor();
-        else await routeMain.getByRole('button', { name: '进入编辑' }).first().waitFor();
+        else if (route.id.endsWith('-window')) {
+          const child = routePage.frameLocator('iframe[data-window^="window-"]');
+          await child.locator('.titlebar').waitFor();
+          if (route.id === 'spec-window') await waitForEditorPanel(child, 'spec', 'ship');
+          if (route.id === 'immersive-window') await waitForEditorPanel(child, 'immersive', 'variant');
+          if (route.id === 'text-window') await child.locator('.text-editor-page .cm-content').waitFor();
+          if (route.id === 'code-window') await child.locator('.code-editor .cm-content').waitFor();
+          if (route.id === 'preview-window') await child.locator('.preview-canvas-stage[aria-busy="false"]').waitFor();
+        } else await routeMain.getByRole('button', { name: '进入编辑' }).first().waitFor();
         checks.push({ route: route.id, pass: true });
       } finally {
         await routePage.close();
@@ -335,6 +342,7 @@ export async function verifyBrowserUI(browser, url, output) {
           (label) => Reflect.get(globalThis, 'browserWorkspace').windows.get(label)?.ready === true,
           await frame.getAttribute('data-window'),
         );
+        await waitForEditorPanel(child, selector === '规格窗口类型' ? 'spec' : 'immersive', kind);
         await page.screenshot({ path: output + '/' + buttonName + '-' + kind + '.png' });
         await child.locator('.titlebar-button.close').click();
         await frame.waitFor({ state: 'detached' });
@@ -352,6 +360,7 @@ export async function verifyBrowserUI(browser, url, output) {
           await page.locator('#status[data-ready="true"]').waitFor();
         }
         await page.locator(scene.selector).first().waitFor();
+        if (scene.id === 'immersive') await waitForEditorPanel(page, 'immersive', sample);
         if (scene.id === 'fields') await fieldsCheck(page);
         if (scene.id === 'resources') await resourceCheck(page);
         if (scene.id === 'feedback') await feedbackCheck(page);

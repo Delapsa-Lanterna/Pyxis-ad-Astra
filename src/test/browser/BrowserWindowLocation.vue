@@ -21,7 +21,7 @@ import { managedWindowContext } from '@/windows/window-context.window';
 import { JSON_DOCUMENT_DEFINITIONS } from '@/domain/json-editor/json-document-definitions';
 import { buildModNavigationSections } from '@/domain/workspace/mod-navigation';
 import { queryFileDirectory } from '@/services/file-browser.service';
-import { queryJointEdit } from '@/services/joint-edit.service';
+import { isCsvBusinessRow } from '@/domain/csv-editor/csv-rule-context';
 import { locationSearch } from './location';
 import type { BrowserLocation } from './location';
 import type { BrowserWorkspace } from './workspace-runtime';
@@ -166,24 +166,20 @@ async function open(location: BrowserLocation) {
   const root = { sessionId: manifest.sessionId, modRoot },
     kind = location.kind;
   if (location.view === 'spec' || location.view === 'immersive' || location.view === 'preview') {
+    const id = location.id!;
+    let rowKey: string | undefined;
     if (location.view === 'immersive' && kind === 'wing') {
-      if (!project.tables.get('wings')!.rows.some((row) => row.data.id === location.id))
-        throw Error('链接中的战机联队不存在：' + location.id);
+      const row = project.tables.get('wings')!.rows.find((entry) => isCsvBusinessRow(entry, 'wings') && entry.data.id === id);
+      if (!row) throw Error('链接中的战机联队不存在：' + id);
+      rowKey = row.rowKey;
     } else {
       const entityKind: EntityKind = location.view === 'preview' ? 'weapon' : (kind as EntityKind);
-      if (!project.entities.has(project.entityKey(entityKind, location.id!))) throw Error('链接中的实体不存在：' + location.id);
+      if (!project.entities.has(project.entityKey(entityKind, id))) throw Error('链接中的实体不存在：' + id);
     }
     if (location.view === 'spec')
-      await openSpecEditorWindow({ ...root, kind: kind as SpecEditorKind, id: location.id!, starsectorRoot: manifest.starsectorRoot });
-    else if (location.view === 'preview') await openWeaponFirePreviewWindow({ ...root, id: location.id!, source: { kind: 'saved' } });
-    else {
-      const snapshot = await queryJointEdit({ ...root, kind: kind as JointEditKind, id: location.id! });
-      const record = snapshot.records.find((entry) => entry.key === snapshot.bindings.csv);
-      await openImmersiveEditorWindow(
-        { ...snapshot.root },
-        kind === 'wing' && record?.target.kind === 'csv' ? record.target.rowKey : undefined,
-      );
-    }
+      await openSpecEditorWindow({ ...root, kind: kind as SpecEditorKind, id, starsectorRoot: manifest.starsectorRoot });
+    else if (location.view === 'preview') await openWeaponFirePreviewWindow({ ...root, id, source: { kind: 'saved' } });
+    else await openImmersiveEditorWindow({ ...root, kind: kind as JointEditKind, id }, rowKey);
     await until(
       () =>
         [...props.runtime.locations.clients].some(

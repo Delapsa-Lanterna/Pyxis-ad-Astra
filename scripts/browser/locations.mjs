@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { parseArgs } from 'node:util';
 import { fileHash } from '../shared/test-output.mjs';
-import { checkLocation, runBrowser } from './runtime.mjs';
+import { checkLocation, runBrowser, waitForEditorPanel } from './runtime.mjs';
 import { demoBase } from './build.mjs';
 import { serve } from './serve.mjs';
 
@@ -47,6 +47,9 @@ await runBrowser('preview', values, async ({ newPage, artifacts }) => {
     const target = new URL(base);
     target.search = new URLSearchParams(parameters).toString();
     await page.goto(target.href);
+    await ready();
+  }
+  async function ready() {
     await page.waitForFunction(
       () => globalThis.document.body.dataset.locationReady === 'true' || globalThis.document.querySelector('#browser-location-error'),
     );
@@ -161,35 +164,49 @@ await runBrowser('preview', values, async ({ newPage, artifacts }) => {
     await check('spec ' + kind, async () => {
       const entity = polaris.entities.find((/** @type {{kind:string}} */ entry) => entry.kind === kind);
       await open({ view: 'spec', mod: polaris.id, kind, id: entity.id });
-      await page
-        .frameLocator('iframe[data-window^="window-"]')
-        .locator('.editor-spec-page .editor-window, .editor-spec-page .projectile-window')
-        .waitFor();
+      await waitForEditorPanel(page.frameLocator('iframe[data-window^="window-"]'), 'spec', kind);
     });
-  for (const kind of ['ship', 'skin', 'weapon', 'wing', 'variant'])
-    await check('immersive ' + kind, async () => {
-      const id =
-        kind === 'wing'
-          ? polaris.tables.find((/** @type {{table:string}} */ entry) => entry.table === 'wings').rows[0].data.id
-          : kind === 'ship'
-            ? 'PLSP_blazar'
-            : polaris.entities.find((/** @type {{kind:string}} */ entry) => entry.kind === kind).id;
-      await open({ view: 'immersive', mod: polaris.id, kind, id });
-      await page.frameLocator('iframe[data-window^="window-"]').locator('.immersive-editor-shell').waitFor();
-      const panel = kind === 'ship' || kind === 'skin' ? '.ship-immersive-header' : '.' + kind + '-immersive-panel';
-      await page.frameLocator('iframe[data-window^="window-"]').locator(panel).waitFor();
-      if (kind === 'ship') {
-        await page.frameLocator('iframe[data-window^="window-"]').getByRole('button', { name: '耀变体(Blazar)', exact: true }).waitFor();
-        await page.screenshot({ path: artifacts + '/blazar.png', fullPage: true });
-        await page.reload();
-        await page.waitForFunction(() => globalThis.document.body.dataset.locationReady === 'true');
-        await page.frameLocator('iframe[data-window^="window-"]').getByRole('button', { name: '耀变体(Blazar)', exact: true }).waitFor();
-      }
-    });
+  const core = inventory.find((/** @type {{id:string}} */ project) => project.id === 'starsector-core');
+  assert.ok(core);
+  for (const project of [polaris, core])
+    for (const kind of ['ship', 'skin', 'weapon', 'wing', 'variant'])
+      await check((project === core ? 'core ' : '') + 'immersive ' + kind, async () => {
+        const wing = project.tables.find((/** @type {{table:string}} */ entry) => entry.table === 'wings').rows[0];
+        const blazar = project === polaris && kind === 'ship';
+        const id =
+          kind === 'wing'
+            ? wing.data.id
+            : blazar
+              ? 'PLSP_blazar'
+              : project.entities.find((/** @type {{kind:string}} */ entry) => entry.kind === kind).id;
+        const target = { view: 'immersive', mod: project.id, kind, id };
+        async function verify() {
+          const frame = page.locator('iframe[data-window^="window-"]');
+          const child = frame.contentFrame();
+          await waitForEditorPanel(child, 'immersive', kind);
+          assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams), target);
+          const actual = await frame.evaluate((element) => {
+            const workspace = Reflect.get(globalThis, 'browserWorkspace');
+            const { identity, input } = workspace.windows.get(element.getAttribute('data-window')).context;
+            return { root: identity.modRoot, kind: identity.kind, id: identity.id, rowKey: input.rowKey };
+          });
+          assert.deepEqual(actual, { root: project.root, kind, id, rowKey: kind === 'wing' ? wing.key : null });
+          if (kind === 'wing') await child.locator('.wing-immersive-panel .immersive-source-note').filter({ hasText: id }).waitFor();
+          if (blazar) await child.getByRole('button', { name: '耀变体(Blazar)', exact: true }).waitFor();
+        }
+        await open(target);
+        await verify();
+        if (blazar) await page.screenshot({ path: artifacts + '/blazar.png', fullPage: true });
+        if (blazar || project === core) {
+          await page.reload();
+          await ready();
+          await verify();
+        }
+      });
   await check('weapon preview', async () => {
     const entity = polaris.entities.find((/** @type {{kind:string}} */ entry) => entry.kind === 'weapon');
     await open({ view: 'preview', mod: polaris.id, id: entity.id });
-    await page.frameLocator('iframe[data-window^="window-"]').locator('.preview-window').waitFor();
+    await page.frameLocator('iframe[data-window^="window-"]').locator('.preview-canvas-stage[aria-busy="false"]').waitFor();
   });
   await check('weapon preview texture packaging', async () => {
     await open({ view: 'preview', mod: 'starsector-core', id: 'ionbeam' });
@@ -318,6 +335,7 @@ await runBrowser('preview', values, async ({ newPage, artifacts }) => {
       await page.goto(target.href);
       await page.locator('#status[data-ready="true"]').waitFor();
       assert.equal(await page.locator('#sample').inputValue(), sample);
+      if (scene === 'immersive') await waitForEditorPanel(page, 'immersive', sample);
     });
   for (const scene of [
     'csv',
