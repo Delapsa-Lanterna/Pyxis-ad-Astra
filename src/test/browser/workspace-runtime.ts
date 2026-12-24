@@ -59,6 +59,7 @@ export function createBrowserWorkspace(
   );
   initializeWindowsPathCase(windowsPathCaseFixture);
   let references: T.ReferenceSource[] = [];
+  let referenceSnapshot: T.ReferenceSources = { revision: 0, sources: references };
   let projects = buildProjects();
   function connectProjectSources() {
     projects.forEach((entry) => entry.setSources(() => sourceList(entry)));
@@ -148,18 +149,23 @@ export function createBrowserWorkspace(
         .sources.filter((root) => [...source.textFiles.keys()].some((path) => pathBelongsToRoot(path, root))),
     }));
   }
-  function publishReferences(change?: T.JavaProjectChange) {
+  function publishReferences(change?: T.JavaProjectChange, publisher?: string) {
     const result = savedWriteFixture();
     if (change) result.javaProjectChange = change;
     result.sessionUpdates = projects.map((entry) => ({
       ...sessionUpdateFixture(entry.manifest.sessionId, entry.manifest.modRoot),
       content: { manifest: structuredClone(entry.manifest), invalidation: { ...result.invalidation, session: true } },
     }));
-    revision++;
+    const previous = referenceSnapshot;
+    referenceSnapshot = { revision: ++revision, sources: references };
+    if (publisher) {
+      const scope = previous.retainedScope;
+      referenceSnapshot.retainedScope = scope?.sessionId === publisher ? scope : { sessionId: publisher, revision: previous.revision };
+    }
     for (const channel of channels.values())
       channel.onmessage({
         kind: 'references',
-        snapshot: { revision, sources: references },
+        snapshot: referenceSnapshot,
         event: { originWindowLabel: 'main', sessionId: null, modRoot: '', reason: 'refresh', result: structuredClone(result) },
       });
   }
@@ -188,7 +194,7 @@ export function createBrowserWorkspace(
         event: { originWindowLabel: label, sessionId, modRoot, reason, result: structuredClone(result) },
       });
     }
-    if (references.some((source) => source.sessionId === sessionId)) publishReferences(change);
+    if (references.some((source) => source.sessionId === sessionId)) publishReferences(change, sessionId);
   }
   function releaseWindowRequests(label: string) {
     const entry = windows.get(label)!;
@@ -416,7 +422,7 @@ export function createBrowserWorkspace(
         return current.context;
       case 'register_save_window':
         channels.set(label, args.channel as DeliveryChannel);
-        channels.get(label)!.onmessage({ kind: 'references', snapshot: { revision, sources: references }, event: null });
+        channels.get(label)!.onmessage({ kind: 'references', snapshot: referenceSnapshot, event: null });
         return;
       case 'register_window_save_receiver': {
         releaseSaveReceiver(label);
@@ -1039,6 +1045,7 @@ export function createBrowserWorkspace(
     restoreSample() {
       projects = buildProjects();
       references = [];
+      referenceSnapshot = { revision: ++revision, sources: references };
       connectProjectSources();
       state = {
         mods: projects.slice(1).map(({ manifest }) => ({

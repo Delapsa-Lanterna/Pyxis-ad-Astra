@@ -11,6 +11,7 @@ import {
   invalidateResourceMediaByProject,
   hasResourceInvalidation,
 } from './resource-media.service';
+import { acceptReferenceRevision, currentReferenceRevision } from './project-readiness.service';
 import { initializeCacheLimits, windowCacheUsage } from '@/shared/runtime/cache-limits';
 import { createSettingsFixture } from '@/test/fixtures/settings';
 import type { ResourceRef, ProjectInvalidation, ResourceDataUrlBatchResult } from '@/shared/types';
@@ -206,6 +207,33 @@ it('rejects old generations and discards their late results', async () => {
   complete({ entries: [{ ...resource(), dataUrl: 'data:stale' }] });
   await vi.advanceTimersByTimeAsync(0);
   expect(resourceMediaDataUrl(session, resource())).toBe('data:one.png');
+});
+it('keeps the publishing session media and rejects an outstanding read on the receiving side', async () => {
+  const revision = currentReferenceRevision() + 1;
+  const receiver = 'media-receiver';
+  const sources = [{ sessionId: session, modRoot: 'M:/publisher' }];
+  acceptReferenceRevision({ revision, sources });
+  let finish!: (value: ResourceDataUrlBatchResult) => void;
+  const pending = new Promise<ResourceDataUrlBatchResult>((resolve) => {
+    finish = resolve;
+  });
+  mock.load.mockReturnValueOnce(pending).mockReturnValueOnce(pending);
+  const image = resource(),
+    key = mediaResourceKey(session, image);
+  const publishing = queryResourceDataUrls(session, [image]);
+  const rejected = expect(queryResourceDataUrls(receiver, [image])).rejects.toMatchObject({ code: 'query.invalidated' });
+  acceptReferenceRevision({ revision: revision + 1, sources, retainedScope: { sessionId: session, revision } });
+  finish({ entries: [{ ...image, dataUrl: 'data:current' }] });
+  await rejected;
+  expect(await publishing).toEqual(['data:current']);
+  expect(mediaResourceKey(session, image)).toBe(key);
+  expect(await queryResourceDataUrls(session, [image])).toEqual(['data:current']);
+  expect(mock.load).toHaveBeenCalledTimes(2);
+  acceptReferenceRevision({ revision: revision + 2, sources: [] });
+  expect(mediaResourceKey(session, image)).not.toBe(key);
+  expect(await queryResourceDataUrls(session, [image])).toEqual(['data:one.png']);
+  expect(mock.load).toHaveBeenCalledTimes(3);
+  invalidateResourceMediaForSession(receiver);
 });
 it('separates Mod and Core physical identities', () => {
   expect(mediaResourceKey(session, resource('Graphics/ONE.png/'))).toBe(mediaResourceKey(session, resource('graphics/one.png')));

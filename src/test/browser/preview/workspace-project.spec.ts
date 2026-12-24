@@ -197,6 +197,30 @@ describe('complete browser workspace fixtures', () => {
     expect(projectJsonValue(file.document.content)).toEqual(data);
     expect(file.baseVersions).toEqual(result.baseVersions);
   });
+  it('retains the source input revision across consecutive saves and late window registration', async () => {
+    const { workspace, project, label } = await createSessionRequest(workspaceRoots[0]!, 'owner');
+    const updates: T.ReferenceSources[] = [];
+    const channel = {
+      onmessage: (value: T.ProjectSyncDelivery) => {
+        if (value.kind === 'references') updates.push(value.snapshot);
+      },
+    };
+    await workspace.invoke('main', 'register_save_window', { channel });
+    const { sessionId } = project.manifest;
+    await workspace.invoke('main', 'set_reference_sources', { sessionIds: [sessionId] });
+    const revision = updates.at(-1)!.revision;
+    workspace.externalUpdate();
+    workspace.externalUpdate();
+    await workspace.invoke(label, 'register_save_window', { channel });
+    expect(updates).toHaveLength(5);
+    expect(updates[2]!.revision).toBeGreaterThan(revision);
+    expect(updates[3]!.revision).toBeGreaterThan(updates[2]!.revision);
+    expect(updates[4]).toEqual(updates[3]);
+    for (const snapshot of updates.slice(2)) expect(snapshot.retainedScope).toEqual({ sessionId, revision });
+    await workspace.invoke('main', 'set_reference_sources', { sessionIds: [] });
+    expect(updates.at(-1)!.retainedScope).toBeUndefined();
+    expect(updates.at(-1)!.revision).toBeGreaterThan(updates[3]!.revision);
+  });
   it('routes saved Java sources, retained drafts and reference removal to their code windows', async () => {
     const workspace = createBrowserWorkspace();
     const [owner, reference] = workspace.projects.slice(1, 3).map((project) => project.manifest);

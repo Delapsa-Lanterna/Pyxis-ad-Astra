@@ -2,16 +2,18 @@ use crate::models;
 use crate::models::{
     EntityFileLocation, ReferenceSource, ResourceOwnerKind, ResourceRef, ResourceSource,
 };
-use crate::services::project::session::references::reference_revision;
 use serde_json::json;
 use std::collections::BTreeMap;
 
-pub(in crate::services::project) fn media_resource_key(resource: &ResourceRef) -> String {
+pub(in crate::services::project) fn media_resource_key(
+    revision: u64,
+    resource: &ResourceRef,
+) -> String {
     json!([
         resource.source.as_str(),
         normalized_media_rel_path(&resource.rel_path),
         resource.reference,
-        reference_revision(),
+        revision,
     ])
     .to_string()
 }
@@ -168,8 +170,9 @@ mod tests {
             "icon",
         );
 
-        assert_eq!(media_resource_key(&ship), media_resource_key(&weapon));
+        assert_eq!(media_resource_key(1, &ship), media_resource_key(1, &weapon));
 
+        assert_ne!(media_resource_key(1, &ship), media_resource_key(2, &ship));
         let core = resource_ref(
             ResourceSource::Core,
             "graphics/shared/icon.png",
@@ -177,7 +180,7 @@ mod tests {
             "weapon",
             "icon",
         );
-        assert_ne!(media_resource_key(&ship), media_resource_key(&core));
+        assert_ne!(media_resource_key(1, &ship), media_resource_key(1, &core));
     }
 
     #[test]
@@ -197,7 +200,7 @@ mod tests {
             "thumbnail",
         );
 
-        assert_eq!(media_resource_key(&left), media_resource_key(&right));
+        assert_eq!(media_resource_key(1, &left), media_resource_key(1, &right));
     }
 
     #[test]
@@ -218,7 +221,7 @@ mod tests {
                 )
             };
             assert_eq!(
-                media_resource_key(&resource(a)) == media_resource_key(&resource(b)),
+                media_resource_key(1, &resource(a)) == media_resource_key(1, &resource(b)),
                 same
             );
         }

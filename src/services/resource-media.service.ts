@@ -66,7 +66,7 @@ export function mediaResourceKey(sessionId: string, resource: Pick<ResourceRef, 
     normalizeFsPath(resource.relPath),
     resource.reference?.sessionId,
     resource.reference?.modRoot,
-    currentReferenceRevision(),
+    currentReferenceRevision(sessionId),
   ]);
 }
 function request(entry: MediaEntry): Promise<string | null> {
@@ -118,7 +118,7 @@ function dispatch(items: QueuedMedia[]) {
   for (const [sessionId, batch] of batches) {
     const resources = batch.map((item) => item.entry.resource);
     const load = () => {
-      const revision = currentReferenceRevision();
+      const revision = currentReferenceRevision(sessionId);
       return invokeCommand<ResourceDataUrlBatchResult>('query_resource_data_urls', {
         payload: { sessionId, resources } satisfies ResourceDataUrlBatchPayload,
       }).then((result) => {

@@ -160,12 +160,32 @@ pub struct ReferenceSource {
     pub mod_root: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReferenceScope {
+    pub session_id: ProjectSessionId,
+    pub revision: u64,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReferenceSources {
     pub revision: u64,
     pub sources: Vec<ReferenceSource>,
     pub order: Vec<String>,
+    /// A publishing session consumes the other sources, so its own inputs can stay current.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retained_scope: Option<ReferenceScope>,
+}
+
+impl ReferenceSources {
+    /// Returns the revision of the ordered inputs visible to this receiver.
+    pub fn revision_for(&self, session_id: &str) -> u64 {
+        self.retained_scope
+            .as_ref()
+            .filter(|scope| scope.session_id == session_id)
+            .map_or(self.revision, |scope| scope.revision)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

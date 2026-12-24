@@ -88,7 +88,7 @@ pub fn query_resource_data_urls(
     let mut entries = Vec::with_capacity(resources.len());
     let mut outcomes = BTreeMap::new();
     for resource in resources {
-        let key = resources::media_resource_key(&resource);
+        let key = resources::media_resource_key(batch.revision, &resource);
         let (data_url, resolved_path, media_fingerprint, error) = outcomes
             .entry(key)
             .or_insert_with_key(|key| match batch.data_url(&resource, key) {
@@ -734,27 +734,34 @@ mod tests {
         let manifest = open_project_session_traced(&root, None, &mut trace).unwrap();
         let result = query_resource_data_urls(&manifest.session_id, resources).unwrap();
 
+        let revision = SpriteReadBatch::new(&manifest.session_id).unwrap().revision;
         let oldest_still_cached = cached_sprite_media_contains(
             &manifest.session_id,
-            &media_resource_key(&ResourceRef {
-                reference: None,
-                source: ResourceSource::Mod,
-                rel_path: "graphics/ships/p0000.png".to_string(),
-                owner_kind: ResourceOwnerKind::Ship,
-                owner_id: "ship".to_string(),
-                key: "p0000.png".to_string(),
-            }),
+            &media_resource_key(
+                revision,
+                &ResourceRef {
+                    reference: None,
+                    source: ResourceSource::Mod,
+                    rel_path: "graphics/ships/p0000.png".to_string(),
+                    owner_kind: ResourceOwnerKind::Ship,
+                    owner_id: "ship".to_string(),
+                    key: "p0000.png".to_string(),
+                },
+            ),
         );
         let newest_still_cached = cached_sprite_media_contains(
             &manifest.session_id,
-            &media_resource_key(&ResourceRef {
-                reference: None,
-                source: ResourceSource::Mod,
-                rel_path: format!("graphics/ships/p{:04}.png", count - 1),
-                owner_kind: ResourceOwnerKind::Ship,
-                owner_id: "ship".to_string(),
-                key: format!("p{:04}.png", count - 1),
-            }),
+            &media_resource_key(
+                revision,
+                &ResourceRef {
+                    reference: None,
+                    source: ResourceSource::Mod,
+                    rel_path: format!("graphics/ships/p{:04}.png", count - 1),
+                    owner_kind: ResourceOwnerKind::Ship,
+                    owner_id: "ship".to_string(),
+                    key: format!("p{:04}.png", count - 1),
+                },
+            ),
         );
 
         assert_eq!(result.entries.len(), count);
@@ -795,25 +802,18 @@ mod tests {
         let mut trace = PerformanceTrace::new("project.openSession");
         let manifest = open_project_session_traced(&root, None, &mut trace).unwrap();
         let session_id = manifest.session_id;
+        let revision = SpriteReadBatch::new(&session_id).unwrap().revision;
+        let key = media_resource_key(revision, &resource);
         query_resource_data_urls(&session_id, vec![resource.clone()]).unwrap();
-        assert!(cached_sprite_media_contains(
-            &session_id,
-            &media_resource_key(&resource)
-        ));
+        assert!(cached_sprite_media_contains(&session_id, &key));
 
         let sibling = open_project_session_traced(&root, None, &mut trace).unwrap();
         query_resource_data_urls(&sibling.session_id, vec![resource.clone()]).unwrap();
         release_project_session(&session_id).unwrap();
-        assert!(cached_sprite_media_contains(
-            &sibling.session_id,
-            &media_resource_key(&resource)
-        ));
+        assert!(cached_sprite_media_contains(&sibling.session_id, &key));
         query_resource_data_urls(&sibling.session_id, vec![resource.clone()]).unwrap();
 
-        assert!(!cached_sprite_media_contains(
-            &session_id,
-            &media_resource_key(&resource)
-        ));
+        assert!(!cached_sprite_media_contains(&session_id, &key));
         let path = sprite_dir.join("demo.png");
         assert_eq!(sprite_read_count(&path), 2);
         let reopened = open_project_session_traced(&root, None, &mut trace).unwrap();

@@ -2,8 +2,8 @@ use super::*;
 use crate::io::write_utf8_no_bom;
 use crate::models::{
     EntityData, EntityTargetState, InvalidatedResourceScope, JointEditKind, JointEditRoot,
-    JointRecordTarget, JointValue, JointVariantCatalogKind, ProjectManifest, ResourceRef,
-    SourceOptionGroup,
+    JointRecordTarget, JointValue, JointVariantCatalogKind, ProjectManifest, ResourceOwnerKind,
+    ResourceRef, SourceOptionGroup,
 };
 use crate::services::project::query::entities;
 use crate::services::project::query::source_catalog::{images, values};
@@ -509,6 +509,69 @@ fn reference_priority_content_and_lifecycle() {
         a.session_id
     );
     release_project_session(&b.session_id).unwrap();
+    root.close().unwrap();
+}
+
+#[test]
+fn reference_scope_survives_only_the_receivers_own_publications() {
+    if test_support::isolated_test() {
+        return;
+    }
+    let root = project_test_support::project_workspace("reference_scope");
+    content(&root.join("a"), "alpha", &["first"], 1);
+    content(&root.join("b"), "beta", &["second"], 2);
+    let a = open(&root.join("a"), None).session_id;
+    let b = open(&root.join("b"), None).session_id;
+    let initial = set_reference_sources(&[a.clone(), b.clone()]).unwrap();
+    let (a_rev, b_view) = prepare(&a).unwrap();
+    let image = ResourceRef {
+        reference: None,
+        source: ResourceSource::Mod,
+        rel_path: "graphics/shared.png".into(),
+        owner_kind: ResourceOwnerKind::Weapon,
+        owner_id: "first".into(),
+        key: "icon".into(),
+    };
+    let read = || {
+        resources::query_resource_data_urls(&a, vec![image.clone()])
+            .unwrap()
+            .entries[0]
+            .data_url
+            .clone()
+            .unwrap()
+    };
+    let media = read();
+    for n in 1..=2 {
+        let snapshot = reference_sources_changed(Some(&a)).unwrap().unwrap();
+        let (revision, views) = prepare(&a).unwrap();
+        assert_eq!(revision, a_rev);
+        assert!(Arc::ptr_eq(&media, &read()));
+        assert!(Arc::ptr_eq(&views[0], &b_view[0]));
+        let next = initial.revision + n;
+        assert_eq!(snapshot.revision, next);
+        assert_eq!(prepare(&b).unwrap().0, next);
+        assert_eq!(reference_revision(Some(&a)).unwrap(), a_rev);
+        assert_ne!(reference_revision(Some(&b)).unwrap(), a_rev);
+        assert_eq!(
+            serde_json::to_value(&snapshot).unwrap()["retainedScope"],
+            json!({"sessionId":a,"revision":a_rev})
+        );
+    }
+    let b_rev = prepare(&b).unwrap().0;
+    reference_sources_changed(Some(&b)).unwrap();
+    assert_ne!(reference_revision(Some(&a)).unwrap(), a_rev);
+    assert!(!Arc::ptr_eq(&media, &read()));
+    assert_eq!(reference_revision(Some(&b)).unwrap(), b_rev);
+    set_reference_order(vec![b.clone(), a.clone()]).unwrap();
+    assert_ne!(reference_revision(Some(&b)).unwrap(), b_rev);
+    assert!(reference_sources().unwrap().retained_scope.is_none());
+    reference_sources_changed(Some(&a)).unwrap();
+    release_project_session(&a).unwrap();
+    let closed = reference_sources().unwrap();
+    assert!(closed.retained_scope.is_none());
+    assert_eq!(prepare(&b).unwrap().0, closed.revision);
+    set_reference_sources(&[]).unwrap();
+    release_project_session(&b).unwrap();
     root.close().unwrap();
 }
 

@@ -6,30 +6,35 @@ use crate::io;
 use crate::models::file_content::JsonSource;
 use crate::models::{
     CommittedSessionUpdate, CsvTableKey, EntityFileLocation, EntityKind, FileVersion,
-    ProjectInvalidation, ReferenceSource, ReferenceSources, ResourceSource, SessionContentUpdate,
+    ProjectInvalidation, ReferenceScope, ReferenceSource, ReferenceSources, ResourceSource,
+    SessionContentUpdate,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
 #[cfg(test)]
 #[path = "references_tests.rs"]
 mod tests;
 static SOURCES: LazyLock<Mutex<ReferenceSources>> = LazyLock::new(Default::default);
-static REVISION: AtomicU64 = AtomicU64::new(0);
 fn state() -> AppResult<MutexGuard<'static, ReferenceSources>> {
     SOURCES
         .lock()
         .map_err(|_| AppError::message("reference.lock_poisoned", "引用来源状态不可用"))
 }
-fn advance(state: &mut ReferenceSources) {
+fn advance(state: &mut ReferenceSources, publisher: Option<&str>) {
+    // Consecutive writes by one source keep its original input revision. A change of
+    // publisher or source order advances every receiver whose inputs actually changed.
+    state.retained_scope = publisher.map(|id| ReferenceScope {
+        session_id: id.into(),
+        revision: state.revision_for(id),
+    });
     state.revision += 1;
-    REVISION.store(state.revision, Ordering::Release);
 }
-pub(crate) fn reference_revision() -> u64 {
-    REVISION.load(Ordering::Acquire)
+pub(crate) fn reference_revision(receiver: Option<&str>) -> AppResult<u64> {
+    let state = state()?;
+    Ok(receiver.map_or(state.revision, |id| state.revision_for(id)))
 }
 pub(crate) fn reference_sources() -> AppResult<ReferenceSources> {
     Ok(state()?.clone())
@@ -38,7 +43,7 @@ pub(crate) fn set_reference_order(order: Vec<String>) -> AppResult<()> {
     let mut state = state()?;
     if state.order != order {
         state.order = order;
-        advance(&mut state);
+        advance(&mut state, None);
     }
     Ok(())
 }
@@ -59,7 +64,7 @@ pub(crate) fn set_reference_sources(ids: &[String]) -> AppResult<ReferenceSource
     let mut state = state()?;
     if state.sources != sources {
         state.sources = sources;
-        advance(&mut state);
+        advance(&mut state, None);
     }
     Ok(state.clone())
 }
@@ -90,10 +95,14 @@ pub(crate) fn reference_sources_changed(id: Option<&str>) -> AppResult<Option<Re
         registry.keys().cloned().collect::<Vec<_>>()
     };
     let mut state = state()?;
+    let count = state.sources.len();
     state
         .sources
         .retain(|source| existing.contains(&source.session_id));
-    advance(&mut state);
+    let publisher = (state.sources.len() == count
+        && state.sources.iter().any(|source| source.session_id == id))
+    .then_some(id);
+    advance(&mut state, publisher);
     Ok(Some(state.clone()))
 }
 pub(crate) fn reference_updates() -> AppResult<Vec<CommittedSessionUpdate>> {
@@ -124,7 +133,7 @@ pub(super) fn prepare(receiver: &str) -> AppResult<(u64, Vec<Arc<ReferenceSnapsh
     let snapshot = state()?.clone();
     let registered = registry::lock_registry()?;
     Ok((
-        snapshot.revision,
+        snapshot.revision_for(receiver),
         snapshot
             .sources
             .iter()

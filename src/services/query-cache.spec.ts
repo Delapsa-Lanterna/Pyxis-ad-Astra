@@ -90,12 +90,53 @@ describe('session query ownership', () => {
       .mockResolvedValue([{ name: 'New' }]);
     const read = createReader(load);
     const pending = read.read('reference-revision', { id: 'a' });
-    acceptReferenceRevision(currentReferenceRevision() + 1);
+    acceptReferenceRevision({ revision: currentReferenceRevision() + 1, sources: [] });
     const rejected = expect(pending).rejects.toMatchObject({ code: 'query.invalidated' });
     finish([]);
     await rejected;
     await expect(read.read('reference-revision', { id: 'a' })).resolves.toEqual([{ name: 'New' }]);
   });
+
+  it.each(['cached', 'live'] as const)(
+    'retains only the %s read of the publishing session across consecutive publications',
+    async (mode) => {
+      const publisher = 'publishing-' + mode,
+        receiver = 'receiving-' + mode;
+      const sources = [
+        { sessionId: publisher, modRoot: 'M:/a' },
+        { sessionId: receiver, modRoot: 'M:/b' },
+      ];
+      const revision = currentReferenceRevision() + 1;
+      acceptReferenceRevision({ revision, sources });
+      let finish!: (value: Array<{ name: string }>) => void;
+      const pending = new Promise<Array<{ name: string }>>((resolve) => {
+        finish = resolve;
+      });
+      const load = vi.fn(() => pending);
+      const reader = createReader(load);
+      const definition = { queryKind: 'live-sample', load, invalidates: () => true };
+      const read = (id: string) => (mode === 'live' ? readLiveSessionQuery(definition, id, { id: 'a' }) : reader.read(id, { id: 'a' }));
+      const first = read(publisher);
+      const rejected = expect(read(receiver)).rejects.toMatchObject({ code: 'query.invalidated' });
+      const retainedScope = { sessionId: publisher, revision };
+      acceptReferenceRevision({ revision: revision + 1, sources, retainedScope });
+      const second = read(publisher);
+      acceptReferenceRevision({ revision: revision + 2, sources, retainedScope });
+      expect(load).toHaveBeenCalledTimes(2);
+      finish([{ name: 'Current' }]);
+      await rejected;
+      expect(await second).toBe(await first);
+      if (mode === 'cached') {
+        expect(await read(publisher)).toBe(await first);
+        expect(load).toHaveBeenCalledTimes(2);
+        acceptReferenceRevision({ revision: revision + 3, sources, retainedScope: { sessionId: receiver, revision: revision + 2 } });
+        await read(publisher);
+        expect(load).toHaveBeenCalledTimes(3);
+      }
+      invalidateQueryCacheForSession(publisher);
+      invalidateQueryCacheForSession(receiver);
+    },
+  );
 
   it('logs query loading, sharing, cache hits and invalidation without request or response bodies', async () => {
     const records: AppLogEntry[] = [];

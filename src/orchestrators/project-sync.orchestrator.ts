@@ -122,8 +122,18 @@ function consumers() {
       return;
     }
     if (delivery.kind === 'references') {
-      if (!acceptReferenceRevision(delivery.snapshot.revision) || !delivery.event) return;
-      delivery = { kind: 'saved', requestId: `references:${delivery.snapshot.revision}`, event: delivery.event };
+      const accepted = acceptReferenceRevision(delivery.snapshot);
+      if (!accepted || !delivery.event) return;
+      const { unchangedSessionId } = accepted;
+      let event = delivery.event;
+      if (
+        unchangedSessionId &&
+        !sync.pending.some((entry) => entry.error && entry.event?.modRoot === '' && sessionContentUpdate(entry.event, unchangedSessionId))
+      ) {
+        const sessionUpdates = event.result.sessionUpdates.filter((update) => update.sessionId !== unchangedSessionId);
+        event = { ...event, result: { ...event.result, sessionUpdates } };
+      }
+      delivery = { kind: 'saved', requestId: `references:${delivery.snapshot.revision}`, event };
     }
     if (delivery.kind === 'missing') {
       void confirmMissingSources(registration, delivery).catch((error) => recordWindowEventHandlerError(error, 'save-confirmation'));

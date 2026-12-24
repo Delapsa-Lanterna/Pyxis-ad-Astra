@@ -43,6 +43,8 @@ export interface ReferenceSources {
   order?: string[];
   revision: number;
   sources: ReferenceSource[];
+  /** Ordered inputs retained by a source across its own publications. */
+  retainedScope?: { sessionId: ProjectSessionId; revision: number };
 }
 
 export const TABLE_KEYS = [

@@ -660,14 +660,14 @@ pub fn release_project_session(session_id: &str) -> AppResult<()> {
     java_analysis::close_registered_session(session_id)?;
     release_source_watch(&format!("core:{session_id}"))?;
     release_source_watch(session_id)?;
-    let revision = project::reference_revision();
+    let revision = project::reference_revision(None)?;
     if let Some(root) = project::unregister_project_session(session_id)? {
         publish_source_status(&root, SourceSyncState::Released, None)?;
         file_history::release_root_history(&root)?;
     }
     clear_session_media(session_id);
     project::reference_sources_changed(Some(session_id))?;
-    if revision != project::reference_revision() {
+    if revision != project::reference_revision(None)? {
         let delivery = project::reference_sources()
             .and_then(|snapshot| publish_references(snapshot, project::reference_updates()?));
         if let Err(error) = delivery {

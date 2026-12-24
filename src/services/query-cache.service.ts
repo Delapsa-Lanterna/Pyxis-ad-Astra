@@ -113,14 +113,14 @@ export class CachedSessionQuery<TParameters extends object, TResult> {
     return observeSessionQuery(this.definition.queryKind, 'load', sessionId, async (observation) => {
       const ready = waitForReferenceSources();
       if (ready) await ready;
-      const revision = currentReferenceRevision();
+      const revision = currentReferenceRevision(sessionId);
       const definition = this.definition;
       const cache = this.cache;
       const identity = deepClone({ sessionId, queryKind: definition.queryKind, parameters });
       if (observation && shouldQueueLog('debug')) Object.assign(observation, logIdentity(identity.parameters));
       if (signal?.aborted) throw invalidatedRead(identity, 'consumer');
       requireSessionReady(sessionId);
-      const key = JSON.stringify([sessionId, definition.queryKind, stableStringify(identity.parameters), currentReferenceRevision()]);
+      const key = JSON.stringify([sessionId, definition.queryKind, stableStringify(identity.parameters), revision]);
       const cached = cache.get(key);
       if (cached) {
         if (observation) observation.cache = 'hit';
@@ -158,7 +158,7 @@ export function readLiveSessionQuery<TParameters extends object, TResult>(
   return observeSessionQuery(definition.queryKind, 'live', sessionId, async (observation) => {
     const ready = waitForReferenceSources();
     if (ready) await ready;
-    const revision = currentReferenceRevision();
+    const revision = currentReferenceRevision(sessionId);
     const identity = deepClone({ sessionId, queryKind: definition.queryKind, parameters });
     if (observation && shouldQueueLog('debug')) Object.assign(observation, logIdentity(identity.parameters));
     if (signal?.aborted) throw invalidatedRead(identity, 'consumer');

@@ -55,7 +55,7 @@ impl SpriteRoot {
 
 pub(in crate::services::project) struct SpriteReadBatch {
     session_id: String,
-    revision: u64,
+    pub(in crate::services::project) revision: u64,
     mod_root: SpriteRoot,
     core_root: Option<SpriteRoot>,
     references: Vec<(ReferenceSource, SpriteRoot)>,
@@ -92,7 +92,7 @@ impl SpriteReadBatch {
         resource: &ResourceRef,
         resource_key: &str,
     ) -> AppResult<Option<SpriteData>> {
-        if self.revision != reference_revision() {
+        if self.revision != reference_revision(Some(&self.session_id))? {
             return Err(AppError::message(
                 "reference.changed",
                 "引用来源已变化，请重新读取",
@@ -346,7 +346,7 @@ mod tests {
     pub(super) fn batch_at(mod_root: &Path, core: Option<&Path>) -> SpriteReadBatch {
         SpriteReadBatch {
             session_id: "sprite-test".into(),
-            revision: reference_revision(),
+            revision: reference_revision(Some("sprite-test")).unwrap(),
             references: Vec::new(),
             mod_root: SpriteRoot::new(mod_root.to_path_buf()),
             core_root: core.map(|path| SpriteRoot::new(path.to_path_buf())),
@@ -468,9 +468,8 @@ mod tests {
             "sprite",
         );
         let mut first = SpriteReadBatch::new(&manifest.session_id).unwrap();
-        let expected = first
-            .data_url(&resource, &media_resource_key(&resource))
-            .unwrap();
+        let key = media_resource_key(first.revision, &resource);
+        let expected = first.data_url(&resource, &key).unwrap();
         assert_eq!(
             expected.as_ref().unwrap().path.to_string_lossy(),
             root.join("cached.png")
@@ -479,12 +478,7 @@ mod tests {
                 .to_string_lossy()
         );
         let mut cached = SpriteReadBatch::new(&manifest.session_id).unwrap();
-        assert_eq!(
-            cached
-                .data_url(&resource, &media_resource_key(&resource))
-                .unwrap(),
-            expected
-        );
+        assert_eq!(cached.data_url(&resource, &key).unwrap(), expected);
         assert!(cached.mod_root.boundary.is_none());
         assert!(cached.core_root.is_none());
         let handle = session_handle(&manifest.session_id).unwrap();
@@ -496,15 +490,11 @@ mod tests {
             rel_path: "late.png".into(),
             ..resource
         };
-        assert!(
-            first
-                .data_url(&late, &media_resource_key(&late))
-                .unwrap()
-                .is_some()
-        );
+        let key = media_resource_key(first.revision, &late);
+        assert!(first.data_url(&late, &key).unwrap().is_some());
         assert!(!media::cached_sprite_media_contains(
             &manifest.session_id,
-            &media_resource_key(&late)
+            &key
         ));
         root.close().unwrap();
     }

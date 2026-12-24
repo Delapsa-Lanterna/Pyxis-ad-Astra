@@ -192,6 +192,46 @@ describe('ordered save consumption', () => {
     expect(content).toHaveBeenCalledOnce();
   });
 
+  it('skips unchanged inputs while preserving missed or failed reference updates', async () => {
+    const content = vi.fn();
+    await listenSavedContent(content);
+    const sources = [{ sessionId: 's1', modRoot: root }];
+    const publish = (revision: number, retained: number) => {
+      const update = event();
+      update.reason = 'refresh';
+      update.sessionId = null;
+      update.modRoot = '';
+      update.result.identityChanges = [];
+      update.result.sessionUpdates.push(sessionUpdateFixture('s2', 'C:/mods/receiver'));
+      for (const entry of update.result.sessionUpdates) entry.content.invalidation.session = true;
+      mocks.receive!({
+        kind: 'references',
+        snapshot: { revision, sources, retainedScope: { sessionId: 's1', revision: retained } },
+        event: update,
+      });
+      return flushPromises();
+    };
+    mocks.receive!({
+      kind: 'references',
+      snapshot: { revision: 201, sources, retainedScope: { sessionId: 's1', revision: 200 } },
+      event: null,
+    });
+    await publish(202, 200);
+    await publish(203, 200);
+    expect(mocks.media.mock.calls.map(([id]) => id)).toEqual(['s2', 's2']);
+    expect(mocks.query.mock.calls.map(([id]) => id)).toEqual(['s2', 's2']);
+    expect(content.mock.calls[0]![0].result.sessionUpdates).toMatchObject([{ sessionId: 's2' }]);
+    content.mockRejectedValueOnce(new Error('reference content'));
+    await publish(205, 204);
+    expect(useProjectSyncStore().blocked).toHaveLength(1);
+    await publish(206, 204);
+    expect(useProjectSyncStore().blocked).toHaveLength(0);
+    await publish(207, 204);
+    expect(mocks.query.mock.calls.map(([id]) => id)).toEqual(['s2', 's2', 's1', 's2', 's1', 's2', 's2']);
+    expect(mocks.media.mock.calls.map(([id]) => id)).toEqual(['s2', 's2', 's1', 's2', 's1', 's2', 's2']);
+    expect(content).toHaveBeenCalledTimes(5);
+  });
+
   it('accepts captured content once after save completion and retains a later draft', async () => {
     const session = useEditTargetDraftSession<{ speed: number }, { id: string }>({
       emptyValue: { speed: 0 },
