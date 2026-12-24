@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { jsonFileFixture } from '@/test/fixtures/json-file';
 import { createJsonDocument } from './json-document';
 import { generatedTarget, prepareValue } from '@/domain/schema/game-number';
-import type { JsonFileContent, FileValue } from '@/shared/types';
+import type { JsonFileContent, FileSpan, FileValue } from '@/shared/types';
 
 function document(content: FileValue, source = '{}'): JsonFileContent {
   return {
@@ -148,6 +148,24 @@ describe('exact file document ownership', () => {
     expect(owner.raw(['width'], 10)).toBeNull();
     owner.redo();
     expect(owner.raw(['width'], 11)).toBe('11');
+  });
+  it('keeps UTF-8 spans for nested keys, escaped strings, values and separators', () => {
+    const value = { 舰名: ['星🚀', 'A"\n月', [], 1.5], é星: false };
+    const file = jsonFileFixture(value);
+    const owner = createJsonDocument(file);
+    expect(owner.raw([])).toBe(JSON.stringify(value));
+    expect(owner.raw(['舰名'])).toBe(JSON.stringify(value.舰名));
+    value.舰名.forEach((item, index) => expect(owner.raw(['舰名', String(index)])).toBe(JSON.stringify(item)));
+    expect(owner.raw(['é星'])).toBe('false');
+    const bytes = new TextEncoder().encode(file.source);
+    const slice = ({ start, end }: FileSpan) => new TextDecoder().decode(bytes.subarray(start, end));
+    const root = file.original.nodes[file.original.root]!.kind;
+    if (root.kind !== 'object') throw Error('fixture creates an object');
+    expect(root.value.map((field) => slice(field.key_span))).toEqual(['"舰名"', '"é星"']);
+    expect(slice(root.value[0]!.separator!)).toBe(',');
+    const array = file.original.nodes[root.value[0]!.value]!.kind;
+    if (array.kind !== 'array') throw Error('fixture creates an array');
+    expect(array.value.separators.map(slice)).toEqual([',', ',', ',']);
   });
   it('reads UTF-8 source spelling from each accepted and reloaded baseline', () => {
     const owner = createJsonDocument(document(prepareValue('星').value, "'星'"));

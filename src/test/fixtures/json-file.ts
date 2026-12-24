@@ -5,7 +5,15 @@ import type { JsonValue } from '@/shared/types';
 export function jsonFileFixture(value: JsonValue): JsonFileContent {
   let source = '';
   const nodes: OriginalNode[] = [];
-  const offset = () => new TextEncoder().encode(source).length;
+  const encoder = new TextEncoder();
+  let extraBytes = 0;
+  const offset = () => source.length + extraBytes;
+  // JSON punctuation is ASCII. Count the extra UTF-8 bytes of each literal just once.
+  function literal(value: JsonValue) {
+    const token = JSON.stringify(value);
+    source += token;
+    if (/[\u0080-\uffff]/.test(token)) extraBytes += encoder.encode(token).length - token.length;
+  }
   function write(value: JsonValue): number {
     const index = nodes.length,
       start = offset();
@@ -35,14 +43,14 @@ export function jsonFileFixture(value: JsonValue): JsonFileContent {
           fields.at(-1)!.separator = { start, end: offset() };
         }
         const start = offset();
-        source += JSON.stringify(key);
+        literal(key);
         const end = offset();
         source += ':';
         fields.push({ key, key_span: { start, end }, value: write(item), separator: null });
       }
       source += '}';
       node.kind = { kind: 'object', value: fields };
-    } else source += JSON.stringify(value);
+    } else literal(value);
     node.span.end = offset();
     return index;
   }
