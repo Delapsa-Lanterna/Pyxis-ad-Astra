@@ -4,7 +4,7 @@
     <div class="immersive-buttons ui-control-row">
       <n-button size="small" :disabled="!canUndo" @click="$emit('undo')">撤销</n-button
       ><n-button size="small" :disabled="!canRedo" @click="$emit('redo')">重做</n-button
-      ><n-button size="small" type="primary" :loading="saving" :disabled="!ready" @click="$emit('save')">保存</n-button
+      ><n-button size="small" type="primary" :loading="saving" :disabled="!canSave" @click="$emit('save')">保存</n-button
       ><n-button size="small" @click="$emit('close')">关闭</n-button>
     </div>
     <span v-if="$slots.default" class="ui-status ui-text-muted ui-layout-inline ui-layout-center" :class="{ dirty, saving }"
@@ -13,6 +13,6 @@
   </div>
 </template>
 <script setup lang="ts">
-defineProps<{ canUndo: boolean; canRedo: boolean; saving: boolean; ready: boolean; dirty?: boolean }>();
+defineProps<{ canUndo: boolean; canRedo: boolean; saving: boolean; canSave: boolean; dirty?: boolean }>();
 defineEmits<{ undo: []; redo: []; save: []; close: [] }>();
 </script>

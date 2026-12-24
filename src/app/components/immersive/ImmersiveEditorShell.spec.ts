@@ -14,6 +14,7 @@ const props = {
   loading: true,
   error: '',
   ready: false,
+  canSave: false,
   locked: false,
   externalNotice: '',
   canUndo: true,

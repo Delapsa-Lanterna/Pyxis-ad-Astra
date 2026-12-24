@@ -15,7 +15,7 @@
         :can-undo="canUndo"
         :can-redo="canRedo"
         :saving="saving"
-        :ready="ready"
+        :can-save="canSave"
         @undo="$emit('undo')"
         @redo="$emit('redo')"
         @save="$emit('save')"
@@ -52,6 +52,7 @@ const props = defineProps<{
   loading: boolean;
   error: string;
   ready: boolean;
+  canSave: boolean;
   locked: boolean;
   externalNotice: string;
   canUndo: boolean;

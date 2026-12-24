@@ -9,7 +9,8 @@
     :saving="saving"
     :loading="loading"
     :error="errorText"
-    :ready="ready && !fileWaiting"
+    :ready="ready"
+    :can-save="canSave"
     :locked="handoffLocked"
     :external-notice="externalUpdateNotice"
     :can-undo="history.canUndo.value"
@@ -50,7 +51,7 @@
           :can-undo="history.canUndo.value"
           :can-redo="history.canRedo.value"
           :saving="saving"
-          :ready="ready && !fileWaiting && !vm.variantActionPending.value"
+          :can-save="canSave"
           @undo="vm.undo"
           @redo="vm.redo"
           @save="vm.save"
@@ -149,7 +150,8 @@ async function locateProblem(issue: FieldProblem) {
   }
 }
 const { saving, loading, ready, handoffLocked, externalUpdateNotice } = joint;
-const fileWaiting = computed(() => useProjectSyncStore().isWaiting(modRoot));
+// Project writes gate the next save. The loaded panel still owns its active field and viewport.
+const canSave = computed(() => ready.value && !useProjectSyncStore().isWaiting(modRoot) && !vm.variantActionPending.value);
 const dirty = computed(() => joint.dirty.value || vm.variantActionPending.value);
 useFieldEditMode(joint.inputs);
 const closeParticipant = useWindowCloseParticipant({

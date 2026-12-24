@@ -1,5 +1,7 @@
 import { mount, flushPromises } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
+import { NButton, NSpin } from 'naive-ui';
+import { useProjectSyncStore } from '@/stores/project-sync.store';
 import { ref, defineComponent, h } from 'vue';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { createFieldInputs } from '@/shared/runtime/field-inputs';
@@ -89,9 +91,8 @@ function fixture() {
   const wrapper = mount(ImmersiveEditorContent, {
     attachTo: document.body,
     global: {
+      components: { NButton, NSpin },
       stubs: {
-        NButton: true,
-        ImmersiveEditorShell: { template: '<div><slot /></div>' },
         ShipImmersivePanel: defineComponent({
           setup: () => () =>
             h(
@@ -108,6 +109,38 @@ function fixture() {
   });
   return { wrapper, vm, panel, snapshot, problems, inputs, key, toggleStat };
 }
+describe('immersive project saves', () => {
+  it('keeps the live field and selection while only the project save action waits', async () => {
+    const own = fixture();
+    try {
+      const sync = useProjectSyncStore();
+      await own.toggleStat('hitpoints');
+      await flushPromises();
+      const field = own.wrapper.get('input');
+      const save = own.wrapper.findAll('button').find((button) => button.text() === '保存')!;
+      field.element.focus();
+      await field.setValue('12e-');
+      field.element.setSelectionRange(1, 3);
+      sync.setWaiting('M:/other', true);
+      await flushPromises();
+      expect(save.element.disabled).toBe(false);
+      for (const waiting of [true, false]) {
+        sync.setWaiting('M:/mod', waiting);
+        await flushPromises();
+        expect(save.element.disabled).toBe(waiting);
+        expect(own.wrapper.get('input').element).toBe(field.element);
+        expect(document.activeElement).toBe(field.element);
+        expect(field.element.value).toBe('12e-');
+        expect([field.element.selectionStart, field.element.selectionEnd]).toEqual([1, 3]);
+        expect(own.wrapper.get('[role=status]').text()).toBe('未保存');
+        expect(own.wrapper.find('.immersive-loading-overlay').exists()).toBe(false);
+      }
+    } finally {
+      own.wrapper.unmount();
+    }
+  });
+});
+
 describe('joint problem navigation', () => {
   it('uses the CSV row key to locate the second record sharing one file', async () => {
     const own = fixture();

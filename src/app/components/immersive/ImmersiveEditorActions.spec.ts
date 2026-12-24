@@ -5,7 +5,7 @@ import ImmersiveEditorActions from './ImmersiveEditorActions.vue';
 describe('shared immersive meta actions', () => {
   it('consumes saving and history state and dispatches each action once', async () => {
     const own = mount(ImmersiveEditorActions, {
-      props: { canUndo: true, canRedo: false, saving: false, ready: true },
+      props: { canUndo: true, canRedo: false, saving: false, canSave: true },
       global: { components: { NButton } },
     });
     const buttons = own.findAll('button');
@@ -17,6 +17,8 @@ describe('shared immersive meta actions', () => {
     expect(own.emitted('undo')).toHaveLength(1);
     expect(own.emitted('save')).toHaveLength(1);
     expect(own.emitted('close')).toHaveLength(1);
+    await own.setProps({ canSave: false });
+    expect(buttons[2]!.attributes('disabled')).toBeDefined();
     await own.setProps({ saving: true });
     expect(buttons[0]!.attributes('disabled')).toBeUndefined();
     own.unmount();
