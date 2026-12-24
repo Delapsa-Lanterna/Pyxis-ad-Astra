@@ -4,6 +4,71 @@ import { join } from 'node:path';
 import { prepareImmersiveSample } from '../sample.mjs';
 import { openImmersiveWindow, until } from '../runtime.mjs';
 import { createTestRun } from '../../shared/test-report.mjs';
+import { performanceScenarios } from '../../shared/performance-scenarios.mjs';
+
+/** @param {import('playwright').Locator} list @param {'weapons'|'wings'|'hullmods'} kind @param {string[]} ids */
+async function scrollCandidates(list, kind, ids) {
+  const scene = performanceScenarios.find((entry) => entry.id === kind);
+  assert.ok(scene);
+  return list.evaluate(
+    async (surface, { ids, rowHeight, hullmods }) => {
+      const element = /** @type {HTMLElement} */ (surface);
+      const first = element.querySelector('[data-entry-id]');
+      const height = element.clientHeight;
+      const seen = new Set();
+      let peak = 0;
+      /** @param {number} top */
+      async function scroll(top) {
+        element.scrollTop = top;
+        element.dispatchEvent(new Event('scroll'));
+        await new Promise((done) => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(done)));
+        const offset = element.scrollTop;
+        const start = Math.floor(offset / rowHeight);
+        const end = Math.min(ids.length, Math.ceil((offset + height) / rowHeight));
+        const rows = /** @type {NodeListOf<HTMLElement>} */ (element.querySelectorAll('[data-entry-id]'));
+        peak = Math.max(peak, rows.length);
+
+        let index = start;
+        for (const row of rows) {
+          // Layout offsets stay independent of the opening animation.
+          const y = row.offsetTop - (row.offsetParent === element ? 0 : element.offsetTop + element.clientTop);
+          const slot = Math.round(y / rowHeight);
+          if (slot < start || slot >= end) continue;
+          const id = row.getAttribute('data-entry-id');
+          const cost = hullmods
+            ? row.querySelectorAll('.variant-hullmod-row-label')[2]?.textContent.trim()
+            : row.querySelector('.variant-candidate-card-value')?.textContent.trim();
+          if (
+            id !== ids[index] ||
+            Math.abs(y - index * rowHeight) > 1 ||
+            row.offsetHeight !== (hullmods ? rowHeight : rowHeight - 3) ||
+            cost !== (hullmods ? '1' : '1装配点数')
+          )
+            throw Error('Unexpected candidate ' + JSON.stringify({ index, id, expected: ids[index], y, height: row.offsetHeight, cost }));
+          seen.add(id);
+          index++;
+        }
+        if (index !== end) throw Error('Incomplete candidate viewport ' + JSON.stringify({ offset, start, end, index }));
+      }
+      const start = performance.now();
+      for (const position of [0.5, 1, 0, 1, 0]) await scroll((element.scrollHeight - height) * position);
+      const roundTrip = performance.now() - start;
+      seen.clear();
+      const traversal = performance.now();
+      for (let top = 0; top < element.scrollHeight; top += height) await scroll(top);
+      const displayed = seen.size;
+      await scroll(0);
+      return {
+        roundTrip,
+        traverse: performance.now() - traversal,
+        displayed,
+        peak,
+        firstNodeRetained: Number(first === element.querySelector('[data-entry-id]')),
+      };
+    },
+    { ids, rowHeight: scene.rowHeight, hullmods: kind === 'hullmods' },
+  );
+}
 
 /** @param {import('./registry.mjs').DesktopCase} context @param {'weapons'|'wings'|'hullmods'} kind */
 export async function pickerPerformance({ launch, fixture, check, options, runs }, kind) {
@@ -34,7 +99,7 @@ export async function pickerPerformance({ launch, fixture, check, options, runs 
   const run = createTestRun({
     scenario: kind,
     parameters: { entries: options.count },
-    units: { entries: 'entries' },
+    units: { entries: 'entries', displayed: 'entries', peak: 'entries' },
     execution: 'native',
     completion: '候选绘制完成，核对选择和清空后的写盘内容、提交及目录查询次数，释放窗口与目标',
     environment: { ...app.environment, ...viewport },
@@ -46,7 +111,7 @@ export async function pickerPerformance({ launch, fixture, check, options, runs 
   runs.push(run);
   try {
     const query = { root, rowKey: null, values: null, newSources: [], catalog: kind };
-    const catalog = await editor.evaluate(async (payload) => {
+    const { ids, ...catalog } = await editor.evaluate(async (payload) => {
       const began = performance.now();
       const result = await Reflect.get(globalThis, '__TAURI_INTERNALS__').invoke('query_joint_edit', { payload });
       const milliseconds = performance.now() - began;
@@ -55,6 +120,7 @@ export async function pickerPerformance({ launch, fixture, check, options, runs 
         milliseconds,
         bytes: new TextEncoder().encode(JSON.stringify(result)).length,
         count: result.catalog.entries.length,
+        ids: /** @type {string[]} */ (result.catalog.entries.map((/** @type {{id:string}} */ entry) => entry.id)),
         previews: Object.keys(result.catalog.wingPreviews),
         observed: calls.some((/** @type {{catalog?:string}} */ call) => call.catalog === payload.catalog),
       };
@@ -75,40 +141,19 @@ export async function pickerPerformance({ launch, fixture, check, options, runs 
         await list.locator('[data-entry-id]').first().waitFor();
         await editor.evaluate(() => new Promise((done) => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(done))));
         metrics.open = performance.now() - began;
-        Object.assign(
-          metrics,
-          await list.evaluate(async (element) => {
-            const frame = () => new Promise((done) => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(done)));
-            const first = element.querySelector('[data-entry-id]');
-            const start = performance.now();
-            for (const position of [0.5, 1, 0, 1, 0]) {
-              element.scrollTop = (element.scrollHeight - element.clientHeight) * position;
-              element.dispatchEvent(new Event('scroll'));
-              await frame();
-            }
-            const roundTrip = performance.now() - start,
-              traversal = performance.now();
-            for (let top = 0; top < element.scrollHeight; top += element.clientHeight) {
-              element.scrollTop = top;
-              element.dispatchEvent(new Event('scroll'));
-              await frame();
-            }
-            element.scrollTop = 0;
-            element.dispatchEvent(new Event('scroll'));
-            await frame();
-            return {
-              roundTrip,
-              traverse: performance.now() - traversal,
-              firstNodeRetained: Number(first === element.querySelector('[data-entry-id]')),
-            };
-          }),
-        );
+        Object.assign(metrics, await scrollCandidates(list, kind, ids));
+        assert.equal(metrics.displayed, options.count, 'Every candidate was displayed during traversal');
         const candidate = list.locator('[data-entry-id]').first();
         const id = await candidate.getAttribute('data-entry-id');
         assert.ok(id);
         const selected = performance.now();
         await candidate.click();
-        if (kind === 'hullmods') await editor.locator('.variant-add-mod').click();
+        if (kind === 'hullmods') {
+          await candidate.getByRole('img', { name: '普通', exact: true }).waitFor();
+          assert.equal(await candidate.getAttribute('data-entry-id'), id);
+          assert.equal((await editor.locator('.variant-hullmod-dialog .variant-op-budget').textContent())?.trim(), '1 / 50');
+          await editor.locator('.variant-add-mod').click();
+        }
         const closed = performance.now();
         await list.waitFor({ state: 'hidden' });
         metrics.select = performance.now() - selected;
@@ -141,6 +186,7 @@ export async function pickerPerformance({ launch, fixture, check, options, runs 
           metrics,
           assertions: [
             { name: '候选数量', pass: true, actual: catalog.count, expected: options.count },
+            { name: '逐屏候选顺序、位置和装配点数', pass: true, actual: metrics.displayed, expected: options.count },
             { name: '装配与清空各提交一次', pass: true, actual: writes, expected: 2 },
             ...(iteration > 0 ? [{ name: '复用已加载候选', pass: true, actual: reads, expected: 0 }] : []),
             { name: '选中装配写盘', pass: true, actual: id, expected: id },
