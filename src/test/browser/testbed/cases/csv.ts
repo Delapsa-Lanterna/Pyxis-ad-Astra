@@ -1,4 +1,7 @@
 import { nextTick } from 'vue';
+import { settleSavedContent } from '@/orchestrators/project-sync.orchestrator';
+import { useProjectSyncStore } from '@/stores/project-sync.store';
+import { recordAssertion } from './operations';
 import type { createBrowserHost } from '../../host';
 import type { Assertion } from '../../contracts';
 import { settled, until } from '../../timing';
@@ -32,22 +35,15 @@ export async function exerciseCsv(
     saved = performance.now();
   await host.save();
   metrics.save = performance.now() - saved;
-  assertions.push(
-    { name: '保存回执', pass: host.model.saveCount > commit, actual: host.model.saveCount > commit, expected: true },
-    {
-      name: '保存值',
-      actual: String(host.model.rows[1]!.data.name),
-      expected: value,
-      pass: String(host.model.rows[1]!.data.name) === value,
-    },
-  );
+  await settleSavedContent(host.model.manifest.modRoot);
+  metrics.saveAccepted = performance.now() - saved;
+  const table = host.tables.getCsvModState(host.model.manifest.modRoot)!.documents.ships;
+  recordAssertion(assertions, '保存回执', host.model.saveCount - commit, 1);
+  recordAssertion(assertions, '保存值', String(host.model.rows[1]!.data.name), value);
+  recordAssertion(assertions, '保存后待接纳任务', useProjectSyncStore().pending.length, 0);
+  recordAssertion(assertions, '当前表已接纳保存值', String(table.baselineRows['ships:row:1']!.data.name), value);
   await host.open(host.model, host.model.monitor.enabled);
   await settled();
   await until(() => element.textContent!.includes(value), 'CSV 保存后重新读取');
-  assertions.push({
-    name: '重新打开显示保存值',
-    actual: element.textContent!.includes(value),
-    expected: true,
-    pass: element.textContent!.includes(value),
-  });
+  recordAssertion(assertions, '重新打开显示保存值', element.textContent!.includes(value), true);
 }

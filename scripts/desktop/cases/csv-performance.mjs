@@ -150,12 +150,11 @@ export async function csvPerformance({ launch, close, fixture, check, options, a
               '__vue_app__',
             ).config.globalProperties.$pinia._s.get('csv-editor');
             const target = Reflect.get(window, '__desktopTarget');
-            const calls = /** @type {{command:string,start:number,end:number|null}[]} */ (Reflect.get(window, '__csvBench').calls);
-            const first = calls.length;
+            const first = /** @type {number} */ (Reflect.get(window, '__csvBench').calls.length);
             await csv.getTableEditor({ sessionId: target.sessionId, modRoot: target.modRoot, table: 'ships' }).save();
-            return calls.slice(first);
+            return first;
           });
-          const [calls] = await Promise.all([
+          const [first] = await Promise.all([
             saving,
             until(async () => {
               const confirm = app.main.getByRole('dialog').getByRole('button', { name: '仍然保存', exact: true });
@@ -171,15 +170,32 @@ export async function csvPerformance({ launch, close, fixture, check, options, a
                   !csv.isTableSaving(target.modRoot, 'ships')
                 );
               });
-            }, 'CSV save accepted'),
+            }, 'CSV saved draft'),
           ]);
           metrics.save = performance.now() - began;
+          await waitFor(
+            app.main,
+            `(() => {
+            const sync = ${stores}.get('project-sync');
+            return !sync.isWaiting(window.__desktopTarget.modRoot) && sync.pending.length === 0;
+          })()`,
+          );
+          metrics.saveAccepted = performance.now() - began;
+          const calls = await app.main.evaluate(
+            (start) =>
+              /** @type {{command:string,start:number,end:number|null}[]} */ (Reflect.get(globalThis, '__csvBench').calls).slice(start),
+            first,
+          );
           const writes = calls.filter((call) => call.command === 'save_project');
           assert.equal(writes.length, 1, 'One project save command: ' + JSON.stringify(calls));
           const [write] = writes;
           assert.ok(write && write.end !== null);
           metrics.writeResponse = write.end - write.start;
           metrics.saveCommands = writes.length;
+          const indices = calls.filter((call) => call.command === 'query_csv_table_index');
+          assert.equal(indices.length, 1, 'Saved table index: ' + JSON.stringify(calls));
+          assert.ok(indices[0] && indices[0].end !== null);
+          metrics.indexQueries = indices.length;
           metrics.validationQueries = calls.filter((call) => call.command === 'query_csv_validation').length;
           const disk = await readFile(join(fixture.mod, 'data/hulls/ship_data.csv'), 'utf8');
           assert.ok(disk.includes(value));
@@ -195,7 +211,15 @@ export async function csvPerformance({ launch, close, fixture, check, options, a
             run = createTestRun({
               scenario: 'csv',
               parameters: { operation: 'edit-save-reopen-close', rows: fixture.count, columns: 40 },
-              units: { rows: 'rows', columns: 'columns', writeResponse: 'ms', saveCommands: 'calls', validationQueries: 'calls' },
+              units: {
+                rows: 'rows',
+                columns: 'columns',
+                writeResponse: 'ms',
+                saveAccepted: 'ms',
+                saveCommands: 'calls',
+                indexQueries: 'calls',
+                validationQueries: 'calls',
+              },
               execution: 'native',
               completion: '提交输入、保存回执接纳及磁盘内容核对；重新打开显示保存值',
               environment,
