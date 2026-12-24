@@ -20,14 +20,14 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, type ComputedRef } from 'vue';
 import type { CsvRowRecord } from '@/shared/types';
 import type { CsvGridColumn, CsvRenderColumn } from '@/domain/csv-editor/csv-grid-model';
 import type { CsvSourceIndex } from '@/domain/field-editor/csv-source-options';
 import type { RetainedListEntry } from '@/shared/runtime/retained-list';
 import CsvGridRow from './CsvGridRow.vue';
 const props = defineProps<{
-  entries: RetainedListEntry<CsvRowRecord>[];
+  entries: ComputedRef<RetainedListEntry<CsvRowRecord>[]>;
   columns: CsvRenderColumn[];
   sourceIndex: CsvSourceIndex;
   selectedRowKey: string | null;
@@ -38,7 +38,7 @@ const props = defineProps<{
   reorderDisabledReason?: string;
 }>();
 
-const items = computed(() => props.entries.filter((entry) => entry.kind === 'item'));
+const items = computed(() => props.entries.value.filter((entry) => entry.kind === 'item'));
 defineEmits<{
   'start-row-drag': [key: string, event: PointerEvent];
   'activate-cell': [row: CsvRowRecord, column: CsvGridColumn, event: MouseEvent];

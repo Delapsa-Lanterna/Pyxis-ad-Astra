@@ -39,7 +39,7 @@
           @resize-column="forwardResizeColumn"
         />
         <CsvGridBody
-          :entries="viewport.entries.value"
+          :entries="viewport.entries"
           :columns="renderColumns"
           :is-dirty="isDirty"
           :selected-row-key="selectedRowKey"

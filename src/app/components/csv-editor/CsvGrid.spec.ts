@@ -73,6 +73,11 @@ function modelFixture(): CsvGridModel {
   };
 }
 
+function modelWithRows(total: number): CsvGridModel {
+  const rowKeys = Array.from({ length: total }, (_, index) => 'key-' + index);
+  return { ...modelFixture(), rowKeys, rowsByKey: Object.fromEntries(rowKeys.map((key) => [key, csvDraftRow({ id: key }, key)])) };
+}
+
 function mountGrid(model = modelFixture(), smart = false, anchored = false, real = false) {
   setActivePinia(createPinia());
   initializeSettingsStore(createSettingsFixture({ editMode: smart ? 'smart' : 'plain' }));
@@ -96,7 +101,7 @@ function mountGrid(model = modelFixture(), smart = false, anchored = false, real
                 emits: ['activate-cell', 'select-row', 'start-row-drag'],
                 template: `<div class="body-stub">
             <div
-              v-for="row in entries.filter(entry => entry.kind === 'item')"
+              v-for="row in entries.value.filter(entry => entry.kind === 'item')"
               :key="row.key"
               class="row-slot"
               ${anchored ? ':data-row-key="row.item.rowKey"' : ''}
@@ -152,9 +157,7 @@ describe('CsvGrid', () => {
     [1000, 23760, 980, 20],
   ])('requests a bounded window for %i rows at %i pixels and shares horizontal scroll work', async (total, top, start, count) => {
     const { paint, frames } = gridFrames();
-    const model = modelFixture();
-    model.rowKeys = Array.from({ length: total }, (_, index) => 'key-' + index);
-    model.rowsByKey = Object.fromEntries(model.rowKeys.map((key) => [key, csvDraftRow({ id: key }, key)]));
+    const model = modelWithRows(total);
     const grid = mountGrid(model);
     await paint();
     const panel = grid.get('.table-panel');
@@ -173,11 +176,27 @@ describe('CsvGrid', () => {
     await paint();
     expect(grid.emitted('request-window')).toHaveLength(previous);
   });
+  it('updates the mounted rows through one stable body input across viewport changes', async () => {
+    const { paint } = gridFrames();
+    const model = modelWithRows(200);
+    const grid = mountGrid(model, false, false, true);
+    const body = grid.getComponent(CsvGridBody);
+    const entries = body.props('entries');
+    await paint();
+    expect(body.props('entries')).toBe(entries);
+    expect(grid.get('[data-row-key="key-0"] [data-column-key="id"]').text()).toBe('key-0');
+    const panel = grid.get('.table-panel');
+    panel.element.scrollTop = 2400;
+    await panel.trigger('scroll');
+    await paint();
+    expect(body.props('entries')).toBe(entries);
+    expect(grid.find('[data-row-key="key-0"]').exists()).toBe(false);
+    expect(grid.get('[data-row-key="key-100"] [data-column-key="id"]').text()).toBe('key-100');
+    expect(grid.findAll('.csv-grid-record')).toHaveLength(30);
+  });
   it('retains only the active input anchor while distant rows release', async () => {
     const { paint } = gridFrames();
-    const model = modelFixture();
-    model.rowKeys = Array.from({ length: 200 }, (_, index) => 'key-' + index);
-    model.rowsByKey = Object.fromEntries(model.rowKeys.map((key) => [key, csvDraftRow({ id: key }, key)]));
+    const model = modelWithRows(200);
     const grid = mountGrid(model, false, true);
     await paint();
     const first = grid.get('[data-row-key="key-0"]').element;
