@@ -1539,6 +1539,89 @@ mod tests {
     }
 
     #[test]
+    fn variant_options_follow_changes_to_the_hull_table_spec_and_skin() {
+        let root = project_workspace("variant_hull_refresh");
+        fs::create_dir_all(root.join("data/hulls/skins")).unwrap();
+        fs::create_dir_all(root.join("data/variants")).unwrap();
+        let csv = "data/hulls/ship_data.csv";
+        let ship = "data/hulls/base.ship";
+        let skin = "data/hulls/skins/test.skin";
+        write_utf8_no_bom(&root.join(csv), "id,name\nbase,First\n").unwrap();
+        write_utf8_no_bom(
+            &root.join(ship),
+            r#"{"hullId":"base","spriteName":"base.png"}"#,
+        )
+        .unwrap();
+        write_utf8_no_bom(
+            &root.join(skin),
+            r#"{"skinHullId":"test","baseHullId":"base"}"#,
+        )
+        .unwrap();
+        write_utf8_no_bom(
+            &root.join("data/variants/test.variant"),
+            r#"{"variantId":"sample","hullId":"test","displayName":"Assault"}"#,
+        )
+        .unwrap();
+        let mut trace = PerformanceTrace::new("catalog.open");
+        let manifest = open_project_session_traced(&root, None, &mut trace).unwrap();
+        let names = ["variants.variantId", "csv:variants.variantId"];
+        let check = |name: &str, sprite: &str| {
+            for source in names {
+                let groups = query_source_option_catalog(&manifest.session_id, source).unwrap();
+                assert_eq!(groups.len(), 1);
+                assert_eq!(groups[0].options.len(), 1);
+                let option = &groups[0].options[0];
+                assert_eq!(option.value, "sample");
+                assert_eq!(option.label, format!("{name} (Assault)"));
+                assert_eq!(option.resource_ref.as_ref().unwrap().rel_path, sprite);
+            }
+        };
+        check("First", "base.png");
+        for (path, data, name, sprite) in [
+            (csv, "id,name\nbase,Second\n", "Second", "base.png"),
+            (
+                ship,
+                r#"{"hullId":"base","spriteName":"new.png"}"#,
+                "Second",
+                "new.png",
+            ),
+            (
+                skin,
+                r#"{"skinHullId":"test","baseHullId":"base","hullName":"Paint","spriteName":"paint.png"}"#,
+                "Paint",
+                "paint.png",
+            ),
+        ] {
+            write_utf8_no_bom(&root.join(path), data).unwrap();
+            let update = project::refresh_project_sources(
+                &manifest.session_id,
+                vec![InvalidatedResourceScope {
+                    source: ResourceSource::Mod,
+                    rel_path: path.into(),
+                }],
+            )
+            .unwrap();
+            for source in names {
+                assert_eq!(
+                    update
+                        .invalidation
+                        .query_scopes
+                        .iter()
+                        .filter(|scope| scope.kind
+                            == crate::models::InvalidatedQueryKind::CsvSourceOptions
+                            && scope.source.as_deref() == Some(source))
+                        .count(),
+                    1,
+                    "{path} {source}"
+                );
+            }
+            check(name, sprite);
+        }
+        release_project_session(&manifest.session_id).unwrap();
+        root.close().unwrap();
+    }
+
+    #[test]
     fn unknown_entity_source_still_fails_as_unknown_table() {
         let root = project_workspace("unknown_entity_source");
         fs::create_dir_all(root.join("data/hulls")).unwrap();

@@ -666,6 +666,8 @@ mod tests {
             ("data/world/factions", "csv:factions.id"),
             ("data/custom/demo.faction", "csv:factions.id"),
             ("data/variants/demo.variant", "csv:variants.variantId"),
+            ("data/hulls/demo.ship", "csv:variants.variantId"),
+            ("data/hulls/skins/demo.skin", "csv:variants.variantId"),
             ("data/weapons/proj/demo.proj", "csv:projectiles.id"),
             ("", "csv:factions.id"),
         ] {
@@ -776,7 +778,7 @@ mod tests {
             &[resource.clone(), resource],
         )
         .unwrap();
-        assert_eq!(scopes.len(), 10_009);
+        assert_eq!(scopes.len(), 10_011);
         for kind in [
             InvalidatedQueryKind::EntityList,
             InvalidatedQueryKind::EntityDetail,
@@ -792,7 +794,14 @@ mod tests {
                 .iter()
                 .filter_map(|s| s.source.as_deref())
                 .collect::<Vec<_>>(),
-            ["ships.id", "csv:ships.id", "wings.id", "csv:wings.id"]
+            [
+                "ships.id",
+                "csv:ships.id",
+                "wings.id",
+                "csv:wings.id",
+                "variants.variantId",
+                "csv:variants.variantId"
+            ]
         );
         assert_eq!(
             scopes

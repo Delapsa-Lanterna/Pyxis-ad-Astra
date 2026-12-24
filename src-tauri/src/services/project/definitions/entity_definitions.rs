@@ -71,6 +71,8 @@ pub(in crate::services::project) fn associated_spec_tables() -> Vec<CsvTableKey>
     domain_associated_spec_tables()
 }
 
+const VARIANT_ID_SOURCE: &str = "variants.variantId";
+
 const PROJECT_ENTITY_DEFINITIONS: [ProjectEntityDefinition; 9] = [
     ProjectEntityDefinition {
         kind: EntityKind::Ship,
@@ -167,7 +169,7 @@ const PROJECT_ENTITY_DEFINITIONS: [ProjectEntityDefinition; 9] = [
         kind: EntityKind::Variant,
         spec: Some(&VARIANT_SPEC_DEFINITION),
         csv_table: None,
-        source_options: &["wings.id", "variants.variantId"],
+        source_options: &["wings.id", VARIANT_ID_SOURCE],
         path_matches: spec_path_matches,
         query_impacts: &[],
         prepare: prepare_none,
@@ -705,10 +707,15 @@ fn refresh_skin(session: &ProjectSession, sources: &mut SourceReader) -> AppResu
 pub(in crate::services::project) fn source_option_origin_scopes(
     definition: &ProjectEntityDefinition,
 ) -> impl Iterator<Item = String> + '_ {
+    // Hulls supply variant labels and sprites. The variant definition still owns the available IDs.
+    let variants =
+        matches!(definition.kind, EntityKind::Ship | EntityKind::Skin).then_some(VARIANT_ID_SOURCE);
     definition
         .source_options
         .iter()
-        .flat_map(|source| [(*source).to_string(), format!("csv:{source}")])
+        .copied()
+        .chain(variants)
+        .flat_map(|source| [source.to_string(), format!("csv:{source}")])
 }
 
 #[cfg(test)]
