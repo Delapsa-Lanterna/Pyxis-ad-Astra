@@ -54,6 +54,16 @@ struct SharedFile {
 pub(crate) struct SourceReadBatch {
     files: Arc<Mutex<BTreeMap<PathBuf, SharedFile>>>,
     paths: Arc<Mutex<BTreeMap<PathBuf, Vec<PathBuf>>>>,
+    created: Arc<BTreeSet<PathBuf>>,
+}
+impl SourceReadBatch {
+    /// Share the paths first reported as creations with every reader of this batch.
+    pub fn with_creations(created: &BTreeSet<PathBuf>) -> Self {
+        Self {
+            created: Arc::new(created.clone()),
+            ..Default::default()
+        }
+    }
 }
 #[derive(Clone, Default)]
 pub(super) struct SourceScope {
@@ -577,15 +587,29 @@ impl SourceReader {
                 .any(|known| io::relative_path_contains(relative, known))
     }
     pub fn notice_changed(&mut self, relative: &str) -> AppResult<bool> {
-        let current = stamp(&self.path(relative)?)?;
-        for (directory, scope) in &mut self.scopes {
-            if io::relative_path_contains(directory, relative)
-                && extension(relative).is_some_and(|v| scope.extensions.contains(v))
-            {
-                return Ok(scope.entries.insert(relative.into(), current) != Some(current));
-            }
+        let path = self.path(relative)?;
+        let current = stamp(&path)?;
+        let entries = self
+            .scopes
+            .iter_mut()
+            .find(|(directory, scope)| {
+                io::relative_path_contains(directory, relative)
+                    && extension(relative).is_some_and(|v| scope.extensions.contains(v))
+            })
+            .map(|(_, scope)| &mut scope.entries)
+            .unwrap_or(&mut self.stamps);
+        // An unregistered path created and gone within the batch has no net change.
+        // A deletion without that first creation must still reach the file tree.
+        if current.is_none()
+            && !entries.contains_key(relative)
+            && self
+                .batch
+                .as_ref()
+                .is_some_and(|batch| batch.created.contains(&path))
+        {
+            return Ok(false);
         }
-        Ok(self.stamps.insert(relative.into(), current) != Some(current))
+        Ok(entries.insert(relative.into(), current) != Some(current))
     }
     pub fn invalidate_paths(&mut self, scopes: &[&str]) {
         self.changed

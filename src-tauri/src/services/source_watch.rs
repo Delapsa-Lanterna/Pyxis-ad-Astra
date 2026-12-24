@@ -28,12 +28,22 @@ pub struct SourceChangeBatch {
     pub root: String,
     pub paths: BTreeSet<PathBuf>,
     pub modified: BTreeSet<PathBuf>,
+    pub created: BTreeSet<PathBuf>,
     pub renames: Vec<(PathBuf, PathBuf)>,
     pub rescan: bool,
     pub diagnostic: Option<ErrorDiagnostic>,
 }
 
 impl SourceChangeBatch {
+    /// Only a creation seen first proves that a path was absent before this batch.
+    pub fn record_creations(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
+        self.created.extend(
+            paths
+                .into_iter()
+                .filter(|path| !self.paths.contains(path) && !self.modified.contains(path)),
+        );
+    }
+
     /// Resolve Windows file modifications after enqueueing, outside the native callback.
     pub fn collect_modified_files(&mut self) {
         if self.modified.is_empty() {
@@ -131,6 +141,9 @@ impl SourceRoot {
                     if cfg!(windows) && event.kind == EventKind::Modify(ModifyKind::Any) {
                         pending.batch.modified.extend(event.paths);
                     } else {
+                        if event.kind.is_create() {
+                            pending.batch.record_creations(event.paths.iter().cloned());
+                        }
                         pending.batch.paths.extend(event.paths);
                     }
                 }
@@ -638,6 +651,9 @@ mod tests {
             record(modified, path);
         }
         record(EventKind::Create(CreateKind::Any), &created);
+        let added = directory.join("added");
+        record(EventKind::Create(CreateKind::Any), &added);
+        record(modified, &added);
         record(
             EventKind::Modify(ModifyKind::Name(RenameMode::From)),
             &before,
@@ -647,7 +663,11 @@ mod tests {
         subscription.activate().unwrap();
         let batch = events.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(batch.renames, [(before.clone(), after.clone())]);
-        assert_eq!(batch.paths, [file, missing, created, before, after].into());
+        assert_eq!(batch.created, [added.clone()].into());
+        assert_eq!(
+            batch.paths,
+            [file, missing, created, before, after, added].into()
+        );
         drop(subscription);
         root.close().unwrap();
     }

@@ -46,6 +46,7 @@ pub(super) fn enqueue_source_batch(batch: SourceChangeBatch) {
             .lock()
             .map_err(|_| AppError::message("source.watch_lock", "来源监听状态不可用"))?;
         if let Some(Some(queued)) = lanes.get_mut(&key) {
+            queued.batch.record_creations(batch.created);
             queued.batch.paths.extend(batch.paths);
             queued.batch.modified.extend(batch.modified);
             queued.batch.renames.extend(batch.renames);
@@ -423,7 +424,7 @@ fn consume_queued_source_batch(batch: &SourceChangeBatch, queued: Option<Arc<Sav
         if let Some(diagnostic) = &batch.diagnostic {
             publish_source_status(&root, SourceSyncState::Failed, Some(diagnostic.clone()))?;
         }
-        let reads = SourceReadBatch::default();
+        let reads = SourceReadBatch::with_creations(&batch.created);
         let core_result = consume_core_source(batch, &reads);
         let mut manifests = Vec::new();
         for manifest in project::registered_manifests(&root, ResourceSource::Mod)? {

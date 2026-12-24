@@ -583,6 +583,32 @@ fn source_batch_shares_reads_and_keeps_discovery_separate_from_content() {
 }
 
 #[test]
+fn source_batch_distinguishes_transient_paths_from_deletions_and_live_files() {
+    let root = project_workspace("source_batch_membership");
+    fs::create_dir_all(root.join("graphics")).unwrap();
+    let mut reader = SourceReader::new(&root).unwrap();
+    reader.discover("graphics", &["png"], false).unwrap();
+    for relative in ["notes.tmp", "graphics/icon.png"] {
+        let path = reader.path(relative).unwrap();
+        let batch = SourceReadBatch::with_creations(&[path.clone()].into());
+        reader.use_batch(&batch);
+        assert!(!reader.notice_changed(relative).unwrap());
+        reader.end_batch();
+        assert!(reader.notice_changed(relative).unwrap());
+        assert!(!reader.notice_changed(relative).unwrap());
+        fs::write(&path, "present").unwrap();
+        reader.use_batch(&batch);
+        assert!(reader.notice_changed(relative).unwrap());
+        assert!(!reader.notice_changed(relative).unwrap());
+        fs::remove_file(&path).unwrap();
+        assert!(reader.notice_changed(relative).unwrap());
+        assert!(!reader.notice_changed(relative).unwrap());
+        assert_eq!(work_counts::count("read", &path), 0);
+    }
+    root.close().unwrap();
+}
+
+#[test]
 fn source_rescan_observes_catalog_membership_and_keeps_media_unread() {
     let root = project_workspace("scoped_catalog_changes");
     fs::create_dir_all(root.join("graphics")).unwrap();
