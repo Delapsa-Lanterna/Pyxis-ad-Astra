@@ -27,9 +27,29 @@ static ROOTS: LazyLock<Mutex<SourceRoots>> = LazyLock::new(Default::default);
 pub struct SourceChangeBatch {
     pub root: String,
     pub paths: BTreeSet<PathBuf>,
+    pub modified: BTreeSet<PathBuf>,
     pub renames: Vec<(PathBuf, PathBuf)>,
     pub rescan: bool,
     pub diagnostic: Option<ErrorDiagnostic>,
+}
+
+impl SourceChangeBatch {
+    /// Resolve Windows file modifications after enqueueing, outside the native callback.
+    pub fn collect_modified_files(&mut self) {
+        if self.modified.is_empty() {
+            return;
+        }
+        let boundary = FsRootBoundary::new(Path::new(&self.root), "watch root");
+        // FILE_ACTION_MODIFIED also reports parent timestamps. Structural events already own
+        // their paths. Preserve missing or unverified entries for normal source diagnostics.
+        self.paths
+            .extend(mem::take(&mut self.modified).into_iter().filter(|path| {
+                !boundary.as_ref().is_ok_and(|root| {
+                    root.resolve_absolute(path, "watch event")
+                        .is_ok_and(|target| target.is_dir())
+                })
+            }));
+    }
 }
 
 struct SourceRootState {
@@ -108,7 +128,11 @@ impl SourceRoot {
                         }
                         _ => pending.rename_from = None,
                     }
-                    pending.batch.paths.extend(event.paths);
+                    if cfg!(windows) && event.kind == EventKind::Modify(ModifyKind::Any) {
+                        pending.batch.modified.extend(event.paths);
+                    } else {
+                        pending.batch.paths.extend(event.paths);
+                    }
                 }
                 Err(error) => {
                     pending.rename_from = None;
@@ -411,7 +435,8 @@ mod tests {
 
     static RECEIVERS: LazyLock<Mutex<BTreeMap<String, Sender<SourceChangeBatch>>>> =
         LazyLock::new(Default::default);
-    fn receive(batch: SourceChangeBatch) {
+    fn receive(mut batch: SourceChangeBatch) {
+        batch.collect_modified_files();
         let registered = RECEIVERS.lock().unwrap();
         if let Some(sender) = registered.get(&windows_path_key(&batch.root)) {
             sender.send(batch).unwrap();
@@ -584,6 +609,71 @@ mod tests {
         fs::write(&path, "released").unwrap();
         root.close().unwrap();
     }
+    #[cfg(windows)]
+    #[test]
+    fn source_watch_keeps_file_and_structural_events_with_parent_modifications() {
+        if test_support::isolated_test() {
+            return;
+        }
+        let _serial = SOURCE_WATCH_TEST_QUEUE.lock().unwrap();
+        configure(true).unwrap();
+        let (root, events) = workspace("modified_parent");
+        let directory = root.canonicalize().unwrap().join("data");
+        let file = directory.join("content.csv");
+        let missing = directory.join("missing.txt");
+        let created = directory.join("created");
+        let before = directory.join("before");
+        let after = directory.join("after");
+        fs::create_dir_all(&created).unwrap();
+        fs::create_dir(&after).unwrap();
+        fs::write(&file, "source").unwrap();
+        let mut subscription = subscribe(&root, receive).unwrap();
+        let record = |kind, path: &Path| {
+            subscription
+                .root
+                .record(Ok(Event::new(kind).add_path(path.to_path_buf())));
+        };
+        let modified = EventKind::Modify(ModifyKind::Any);
+        for path in [&directory, &file, &missing, &created] {
+            record(modified, path);
+        }
+        record(EventKind::Create(CreateKind::Any), &created);
+        record(
+            EventKind::Modify(ModifyKind::Name(RenameMode::From)),
+            &before,
+        );
+        record(EventKind::Modify(ModifyKind::Name(RenameMode::To)), &after);
+        record(modified, &after);
+        subscription.activate().unwrap();
+        let batch = events.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(batch.renames, [(before.clone(), after.clone())]);
+        assert_eq!(batch.paths, [file, missing, created, before, after].into());
+        drop(subscription);
+        root.close().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn source_watch_forwards_unverified_modifications_to_path_authorization() {
+        let (work, _, junction) = TestWorkspace::junction("modified_junction", "data/link");
+        let mut batch = SourceChangeBatch {
+            root: work.to_string_lossy().into_owned(),
+            modified: [junction.clone()].into(),
+            ..Default::default()
+        };
+        batch.collect_modified_files();
+        let boundary = FsRootBoundary::new(&work, "watch root").unwrap();
+        assert_eq!(batch.paths, [junction].into());
+        assert_eq!(
+            boundary
+                .resolve_absolute(batch.paths.first().unwrap(), "source change")
+                .unwrap_err()
+                .code(),
+            "path.link_rejected"
+        );
+        work.close().unwrap();
+    }
+
     #[test]
     fn source_watch_pairs_split_names_and_drops_unmatched_names() {
         if test_support::isolated_test() {

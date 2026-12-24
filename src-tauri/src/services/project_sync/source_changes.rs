@@ -47,6 +47,7 @@ pub(super) fn enqueue_source_batch(batch: SourceChangeBatch) {
             .map_err(|_| AppError::message("source.watch_lock", "来源监听状态不可用"))?;
         if let Some(Some(queued)) = lanes.get_mut(&key) {
             queued.batch.paths.extend(batch.paths);
+            queued.batch.modified.extend(batch.modified);
             queued.batch.renames.extend(batch.renames);
             queued.batch.rescan |= batch.rescan;
             if batch.diagnostic.is_some() {
@@ -73,7 +74,7 @@ pub(super) fn enqueue_source_batch(batch: SourceChangeBatch) {
         drop(lanes);
         thread::spawn(move || {
             loop {
-                let queued = {
+                let mut queued = {
                     let mut lanes = SOURCE_BATCHES
                         .0
                         .lock()
@@ -91,6 +92,7 @@ pub(super) fn enqueue_source_batch(batch: SourceChangeBatch) {
                         }
                     }
                 };
+                queued.batch.collect_modified_files();
                 consume_queued_source_batch(&queued.batch, queued.task);
             }
         });
