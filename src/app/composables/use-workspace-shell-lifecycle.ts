@@ -41,6 +41,8 @@ export function useWorkspaceShellLifecycle(
       };
     },
     ({ sources, order }, previous) => {
+      // Tab order only selects preceding layers while a reference source exists.
+      if (!sources.length && !previous.sources.length) return;
       if (JSON.stringify([sources, order]) === JSON.stringify([previous.sources, previous.order])) return;
       publishing = publishing
         .then(() => (disposed ? undefined : publishReferenceSources(sources, order)))

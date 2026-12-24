@@ -196,6 +196,7 @@ export function installCsvAudit() {
       ...extra,
       operationMilliseconds,
       queries: commands.length,
+      indexQueries: commands.filter((call) => call.command === 'query_csv_table_index').length,
       rowQueries: commands.filter((call) => call.command === 'query_csv_table_rows').length,
       validationQueries: commands.filter((call) => call.command === 'query_csv_validation').length,
     };

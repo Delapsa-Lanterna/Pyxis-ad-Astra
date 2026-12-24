@@ -152,6 +152,44 @@ describe('workspace shell listener lifecycle', () => {
     wrapper.unmount();
   });
 
+  it('publishes the current tab order when the first source becomes available and clears the last source', async () => {
+    const wrapper = mountShell();
+    await flushPromises();
+    const workspace = useWorkspaceStore();
+    const project = useProjectStore();
+    for (const id of ['atlas', 'beacon', 'comet']) {
+      const modRoot = `M:/${id}`;
+      project.registerProjectManifest({ ...sessionUpdateFixture(id, modRoot).content.manifest, modInfo: { id } });
+      workspace.registerMod({ modRoot, displayName: id, version: '', status: 'ready' });
+      await flushPromises();
+    }
+    workspace.moveMod('M:/comet', 'M:/atlas', false);
+    await flushPromises();
+    expect(mocks.publish).toHaveBeenCalledTimes(0);
+    const beacon = { sessionId: 'beacon', modRoot: 'M:/beacon' };
+    workspace.setModReferenceable('M:/beacon', true);
+    await flushPromises();
+    expect(mocks.publish).toHaveBeenCalledExactlyOnceWith([beacon], ['comet', 'atlas', 'beacon']);
+    workspace.moveMod('M:/beacon', 'M:/atlas', false);
+    await flushPromises();
+    expect(mocks.publish).toHaveBeenNthCalledWith(2, [beacon], ['comet', 'beacon', 'atlas']);
+    workspace.setModReferenceable('M:/beacon', false);
+    await flushPromises();
+    expect(mocks.publish).toHaveBeenNthCalledWith(3, [], ['comet', 'beacon', 'atlas']);
+    workspace.removeLoadedModEntry('M:/comet');
+    project.removeProjectManifest('M:/comet');
+    await flushPromises();
+    expect(mocks.publish).toHaveBeenCalledTimes(3);
+    const manifest = project.getManifest('M:/atlas')!;
+    project.replaceProjectManifest({ ...manifest, modInfo: { id: 'atlas', dependencies: [{ id: 'beacon' }] } });
+    workspace.setModReferenceable('M:/beacon', undefined);
+    await flushPromises();
+    expect(mocks.publish).toHaveBeenNthCalledWith(4, [beacon], ['beacon', 'atlas']);
+    expect(mocks.publish).toHaveBeenCalledTimes(4);
+    expect(feedback.error).toHaveBeenCalledTimes(0);
+    wrapper.unmount();
+  });
+
   it('publishes changed reference sequences and releases the shell after startup', async () => {
     mocks.restore.mockImplementation(async () => {});
     const wrapper = mountShell();

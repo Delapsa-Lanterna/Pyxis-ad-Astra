@@ -52,15 +52,24 @@ export async function csvPerformance({ launch, close, fixture, check, options, a
       '__csvBench.measure(' + JSON.stringify(label) + ',' + JSON.stringify(operation) + ',' + round + ')',
     );
     samples.push({ name, round, ...result });
-    // The first viewport fits within the opening index even when source delivery overtakes it.
-    if (name.startsWith('first-')) assert.equal(result.rowQueries, 0, name + ' requested rows outside its opening index');
+    if (name.startsWith('first-')) {
+      assert.equal(result.indexQueries, 1, name + ' must load one opening index');
+      assert.equal(result.rowQueries, 0, name + ' requested rows outside its opening index');
+    }
     tables[label === '舰船' ? 'ships' : 'weapons'] = { rows: result.totalRows, columns: result.totalColumns };
     let run = runs.find((run) => run.scenario === 'csv' && run.parameters.operation === name);
     if (!run) {
       run = createTestRun({
         scenario: 'csv',
         parameters: { operation: name, rows: result.totalRows, columns: result.totalColumns },
-        units: { rows: 'rows', columns: 'columns', queries: 'calls', rowQueries: 'calls', validationQueries: 'calls' },
+        units: {
+          rows: 'rows',
+          columns: 'columns',
+          queries: 'calls',
+          indexQueries: 'calls',
+          rowQueries: 'calls',
+          validationQueries: 'calls',
+        },
         execution: 'native',
         completion: '可视字段与引用名称就绪，并完成所属绘制帧',
         environment,
@@ -79,6 +88,7 @@ export async function csvPerformance({ launch, close, fixture, check, options, a
         names: result.namesMs,
         images: result.imagesMs,
         queries: result.queries,
+        indexQueries: result.indexQueries,
         rowQueries: result.rowQueries,
         validationQueries: result.validationQueries,
         ...(operation === 'roundTrip' || operation === 'traverse' ? { [operation]: result.operationMilliseconds } : {}),
