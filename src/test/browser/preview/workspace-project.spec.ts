@@ -1448,8 +1448,12 @@ describe('complete browser workspace fixtures', () => {
     (first.spec as T.RowData).id = 'edited';
     first.specSource!.path = 'edited';
     first.specVersion!.fingerprint = 'edited';
-    first.resourceRefs.icon!.relPath = 'edited.png';
-    expect(preview()).toEqual(saved);
+    const icon = first.resourceRefs.icon!;
+    first.resourceRefs.icon = { ...icon, relPath: 'edited.png' };
+    const second = preview();
+    expect(second).toEqual(saved);
+    expect(second.resourceRefs.icon).not.toBe(icon);
+    expect(second.resourceRefs.turretSprite).not.toBe(entity.resourceRefs.turretSprite);
     expect(entity.resourceRefs.icon).toBeUndefined();
     expect(read).not.toHaveBeenCalled();
     const detail = (await workspace.invoke('main', 'query_entity', {
