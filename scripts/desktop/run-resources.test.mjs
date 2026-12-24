@@ -126,13 +126,23 @@ test('process sampling records owned CPU and private bytes and closes normally',
   const sampler = await startProcessSampler(process.pid);
   try {
     await sampler.phase('sample');
+    const started = performance.now();
     await delay(500);
-    const result = sampler.statistics('sample');
+    const elapsed = performance.now() - started;
+    const result = await sampler.finish('sample');
+    assert.ok(result.milliseconds >= elapsed);
+    assert.equal(sampler.samples.at(-1)?.phase, 'between');
+    assert.equal(result.samples, sampler.samples.filter((row) => row.phase === 'sample').length);
     assert.ok(result.samples >= 2);
     assert.ok(result.privateMiB.min !== undefined && result.privateMiB.min > 0);
     assert.ok(result.nativePrivateMiB.min !== undefined && result.nativePrivateMiB.min > 0);
     assert.ok(result.cpuMs >= result.nativeCpuMs);
     assert.ok(sampler.environment.pids.includes(process.pid));
+    await sampler.phase('immediate');
+    const immediate = await sampler.finish('immediate');
+    assert.ok(immediate.samples >= 2);
+    assert.ok(immediate.milliseconds > 0);
+    assert.equal(immediate.samples, sampler.samples.filter((row) => row.phase === 'immediate').length);
   } finally {
     await sampler.close();
   }

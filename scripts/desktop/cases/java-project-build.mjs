@@ -452,7 +452,7 @@ export async function verifyJavaBuild(context, app, page, manifest) {
       timings,
       logBytes: (await stat(built.logPath)).size,
       memory,
-      processes: sampler.statistics('build-deploy'),
+      processes: await sampler.finish('build-deploy'),
     };
   } finally {
     await sampler.close();

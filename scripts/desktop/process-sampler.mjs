@@ -47,17 +47,19 @@ export async function startProcessSampler(pid) {
     await close();
     throw error;
   }
+  /** @param {string} name */
+  async function phase(name) {
+    child.stdin.write(name + '\n');
+    await until(() => samples.at(-1)?.phase === name, 'process phase ' + name);
+  }
   return {
     samples,
     environment: /** @type {{pids:number[],logicalProcessors:number}} */ (environment),
     close,
+    phase,
     /** @param {string} name */
-    async phase(name) {
-      child.stdin.write(name + '\n');
-      await until(() => samples.at(-1)?.phase === name, 'process phase ' + name);
-    },
-    /** @param {string} name */
-    statistics(name) {
+    async finish(name) {
+      await phase('between');
       const rows = samples.filter((row) => row.phase === name);
       const first = /** @type {ProcessSample} */ (rows[0]),
         last = /** @type {ProcessSample} */ (rows.at(-1));

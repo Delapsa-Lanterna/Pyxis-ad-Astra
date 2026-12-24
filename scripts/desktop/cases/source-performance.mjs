@@ -11,7 +11,7 @@ import { fileHash } from '../../shared/test-output.mjs';
 import { connectDesktopCdp } from '../cdp-client.mjs';
 
 /** @typedef {{kind:string,state?:string,waiting?:boolean,root?:string,modRoot?:string,sessionUpdates?:number,at:number}} SourceEvent */
-/** @typedef {{kind:string,sessions:number,round:number,milliseconds:number,afterWriteMs:number,published:number,queries:Record<string,number>}} SourceSample */
+/** @typedef {{kind:string,sessions:number,round:number,milliseconds:number,afterWriteMs:number,writeOffsetsMs:number[],acceptedNames:string[],published:number,queries:Record<string,number>}} SourceSample */
 /** @param {{app:Awaited<ReturnType<typeof import('../runtime.mjs').startDesktop>>,fixture:Awaited<ReturnType<typeof import('../sample.mjs').prepareSample>>,check:(name:string,operation:()=>Promise<void>)=>Promise<void>,options:{rounds:number,warmup:number,soak:number},artifacts:string,runs:import('../../shared/test-report.mjs').TestRun[]}} context */
 export async function sourcePerformance({ app, fixture, check, options, artifacts, runs }) {
   const { main: page } = app;
@@ -37,7 +37,7 @@ export async function sourcePerformance({ app, fixture, check, options, artifact
   const sourceCsvHash = await fileHash(join(fixture.source, 'data/hulls/ship_data.csv'));
   /** @type {SourceSample[]} */
   const samples = [];
-  /** @type {Record<string,ReturnType<Awaited<ReturnType<typeof startProcessSampler>>['statistics']>>} */
+  /** @type {Record<string,Awaited<ReturnType<Awaited<ReturnType<typeof startProcessSampler>>['finish']>> & {workMilliseconds:number}>} */
   const processes = {};
   /** @type {Record<string,Record<string,number>>} */
   const heaps = {};
@@ -73,18 +73,20 @@ export async function sourcePerformance({ app, fixture, check, options, artifact
   async function phase(key, operation) {
     console.log('PHASE ' + key);
     await sampler.phase(key);
+    const started = performance.now();
     try {
       await operation();
     } finally {
-      await delay(240);
-      processes[key] = sampler.statistics(key);
+      const workMilliseconds = performance.now() - started;
+      const stats = await sampler.finish(key);
+      assert.ok(stats.milliseconds >= workMilliseconds, key + ' spans the whole workload');
+      processes[key] = { ...stats, workMilliseconds };
       const metrics = await send('Performance.getMetrics');
       heaps[key] = Object.fromEntries(
         metrics.metrics
           .filter((item) => ['JSHeapUsedSize', 'JSHeapTotalSize', 'Documents', 'Nodes', 'JSEventListeners'].includes(item.name))
           .map((item) => [item.name, item.value]),
       );
-      await sampler.phase('between');
     }
   }
   try {
@@ -110,25 +112,43 @@ export async function sourcePerformance({ app, fixture, check, options, artifact
     );
     assert.deepEqual(viewport, { width: 1360, height: 860, dpr: 1.5, layoutWidth: 1360, layoutHeight: 860 });
     await send('Performance.enable');
+    await evaluate(`(()=>{
+      const audit=window.__sourceAudit;
+      ${stores}.get('project-sync').$onAction(({name})=>{
+        if(name==='complete'&&audit.marker) {
+          const row=Object.values(${state}.rows).find(row=>row.data.name?.startsWith(audit.marker));
+          audit.acceptedNames.push(row?.data.name);
+        }
+      });
+    })()`);
     await evaluate(invoke + '("plugin:window|set_focus",{label:"main"})');
     await delay(3000);
     /** @param {string} kind @param {number} count @param {number} round */
     async function measure(kind, count, round) {
       const marker = 'SourcePerformance_' + count + '_' + round + '_' + kind;
-      await evaluate('window.__sourceAudit.events=[];window.__sourceAudit.queries={}');
+      const editsTable = kind === 'csv' || kind === 'burst-20';
+      await evaluate(
+        `void Object.assign(window.__sourceAudit,{events:[],queries:{},acceptedNames:[],marker:${JSON.stringify(editsTable ? marker : null)}})`,
+      );
+      const writeOffsetsMs = /** @type {number[]} */ ([]);
       const started = performance.now();
+      /** @param {string} path @param {string} content */
+      async function write(path, content) {
+        await writeFile(path, content, 'utf8');
+        writeOffsetsMs.push(performance.now() - started);
+      }
       let expected = 'true';
       if (kind === 'descriptor' || kind === 'changed-rescan') {
         info = originalInfo.replace(/"name"\s*:\s*"[^"]*"/, '"name":' + JSON.stringify(marker));
-        await writeFile(descriptor, info, 'utf8');
+        await write(descriptor, info);
         expected = stores + '.get("project").getManifest(window.__desktopTarget.modRoot).modInfo.name===' + JSON.stringify(marker);
-      } else if (kind === 'csv' || kind === 'burst-20') {
+      } else if (editsTable) {
         const writes = kind === 'csv' ? 1 : 20;
         for (let index = 0; index < writes; index++) {
           const next = [...columns];
           next[nameIndex] = index === writes - 1 ? marker : marker + '_' + index;
           csv = originalCsv.replace(sourceRow, next.join(','));
-          await writeFile(table, csv, 'utf8');
+          await write(table, csv);
           if (index < writes - 1) await delay(10);
         }
         expected =
@@ -139,11 +159,10 @@ export async function sourcePerformance({ app, fixture, check, options, artifact
           ') && document.querySelector(".table-panel").textContent.includes(' +
           JSON.stringify(marker) +
           ')';
-      } else if (kind === 'same-content') await writeFile(table, csv, 'utf8');
-      const written = performance.now();
+      } else if (kind === 'same-content') await write(table, csv);
       if (kind === 'rescan' || kind === 'changed-rescan')
         await evaluate(invoke + '("retry_source_watch",{root:' + JSON.stringify(manifest.modRoot) + '})');
-      /** @type {{events:SourceEvent[],queries:Record<string,number>}} */
+      /** @type {{events:SourceEvent[],queries:Record<string,number>,acceptedNames:string[]}} */
       const result = await evaluate(`(async()=>{
         const started=performance.now();
         while(performance.now()-started<30000){
@@ -157,16 +176,24 @@ export async function sourcePerformance({ app, fixture, check, options, artifact
         }
         throw Error('Source performance refresh timeout: '+JSON.stringify(window.__sourceAudit));
       })()`);
+      const milliseconds = performance.now() - started;
+      const afterWriteMs = milliseconds - (writeOffsetsMs.at(-1) ?? 0);
       const saved = result.events.filter((event) => event.kind === 'saved' && event.modRoot === manifest.modRoot);
       if (kind === 'same-content') assert.equal(saved.length, 0);
       else if (kind !== 'rescan') assert.ok(saved.length > 0);
-      if (saved.length) assert.equal(saved.at(-1)?.sessionUpdates, count);
+      for (const event of saved) assert.equal(event.sessionUpdates, count);
+      if (editsTable) {
+        assert.equal(result.acceptedNames.length, saved.length);
+        assert.equal(result.acceptedNames.at(-1), marker);
+      }
       samples.push({
         kind,
         sessions: count,
         round,
-        milliseconds: performance.now() - started,
-        afterWriteMs: performance.now() - written,
+        milliseconds,
+        afterWriteMs,
+        writeOffsetsMs,
+        acceptedNames: result.acceptedNames,
         published: saved.length,
         queries: result.queries,
       });
@@ -189,7 +216,7 @@ export async function sourcePerformance({ app, fixture, check, options, artifact
       run.samples.push({
         iteration: round,
         phase: round < 0 ? 'warmup' : round < options.rounds ? 'measurement' : 'soak',
-        metrics: { milliseconds: performance.now() - started, afterWrite: performance.now() - written, published: saved.length },
+        metrics: { milliseconds, afterWrite: afterWriteMs, published: saved.length },
         assertions: [],
       });
     }

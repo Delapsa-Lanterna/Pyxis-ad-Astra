@@ -16,6 +16,8 @@ $phase = 'ready'
 $inputTask = [ProcessSamplerInput]::ReadLine()
 [Console]::WriteLine((@{kind='ready';pids=@($owned);processes=@($all | Where-Object {$owned.Contains([int]$_.ProcessId)} | ForEach-Object { $kind='browser';if($_.ProcessId -eq $ApplicationPid){$kind='native'}elseif($_.CommandLine -match '--type=([^\s"]+)'){$kind=$Matches[1]};@{pid=[int]$_.ProcessId;kind=$kind} });logicalProcessors=[Environment]::ProcessorCount} | ConvertTo-Json -Compress -Depth 4))
 while ($true) {
+    # A switch closes the current phase with a fresh sample before the next phase is acknowledged.
+    $samplePhase = $phase
     if ($inputTask.IsCompleted) {
         $line = $inputTask.GetAwaiter().GetResult()
         if ($null -eq $line -or $line -eq 'stop') { break }
@@ -35,7 +37,7 @@ while ($true) {
             $nativePrivate = $process.PrivateMemorySize64
         }
     }
-    [Console]::WriteLine((@{kind='sample';phase=$phase;ms=$watch.Elapsed.TotalMilliseconds;cpuMs=$cpu;workingBytes=$working;privateBytes=$private;nativeCpuMs=$nativeCpu;nativePrivateBytes=$nativePrivate;processes=$parts} | ConvertTo-Json -Compress -Depth 4))
-    Start-Sleep -Milliseconds 200
+    [Console]::WriteLine((@{kind='sample';phase=$samplePhase;ms=$watch.Elapsed.TotalMilliseconds;cpuMs=$cpu;workingBytes=$working;privateBytes=$private;nativeCpuMs=$nativeCpu;nativePrivateBytes=$nativePrivate;processes=$parts} | ConvertTo-Json -Compress -Depth 4))
+    [void]$inputTask.Wait(200)
 }
 foreach ($process in $processes) { $process.Dispose() }
