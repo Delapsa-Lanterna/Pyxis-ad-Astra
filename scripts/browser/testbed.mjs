@@ -59,7 +59,7 @@ await runBrowser('testbed', values, async ({ newPage, artifacts }) => {
   try {
     if (values['check-ui']) {
       const entry = await newPage();
-      checks.push(...(await verifyTestbed(entry.page, artifacts)));
+      await verifyTestbed(entry.page, artifacts, checks);
       return { runs, checks, order, comparisons };
     }
     for (const definition of scenes) {

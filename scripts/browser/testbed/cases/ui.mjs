@@ -1,10 +1,15 @@
 import { appThemes } from '../../../shared/app-themes.mjs';
 import assert from 'node:assert/strict';
 import { performanceScenarios } from '../scenarios.mjs';
+import { readFile } from 'node:fs/promises';
+import { markdown } from '../../../shared/test-report.mjs';
 
-/** @param {import('playwright').Page} page @param {string} artifacts */
-export async function verifyTestbed(page, artifacts) {
-  const checks = [];
+/**
+ * @param {import('playwright').Page} page
+ * @param {string} artifacts
+ * @param {import('../../../shared/test-report.mjs').TestCheck[]} checks
+ */
+export async function verifyTestbed(page, artifacts, checks) {
   assert.deepEqual(
     await page.locator('#scene option').evaluateAll((options) => options.map((option) => option.getAttribute('value'))),
     performanceScenarios.map((scene) => scene.id),
@@ -46,30 +51,53 @@ export async function verifyTestbed(page, artifacts) {
         await page.screenshot({ path: artifacts + '/testbed-' + scene.id + '-' + width + '-' + theme + '.png', animations: 'disabled' });
       }
     await page.setViewportSize({ width: 1280, height: 720 });
-    checks.push({ name: '测试台样本：' + scene.id, pass: true });
     await page.evaluate(() => Reflect.get(globalThis, 'testbed').close());
     assert.equal(
       await page.evaluate(() => Reflect.get(globalThis, 'testbed').eventListenerCount()),
       1,
       'One settings subscription after ' + scene.id,
     );
+    checks.push({ name: '测试台样本：' + scene.id, pass: true });
   }
   await page.locator('#scene').selectOption('weapons');
   await page.locator('#warmup').fill('1');
   await page.locator('#rounds').fill('2');
   await page.locator('.testbed-results > summary').click();
+  const started = await page.evaluate(() => globalThis.performance.timeOrigin);
   await page.locator('#aa').click();
   await page.waitForFunction(
-    () => Reflect.get(globalThis, 'document').querySelector('#status')?.getAttribute('data-complete') === 'true',
-    undefined,
+    (origin) =>
+      globalThis.performance.timeOrigin !== origin ||
+      Reflect.get(globalThis, 'document').querySelector('#status')?.getAttribute('data-complete') === 'true',
+    started,
     { timeout: 120000 },
   );
+  assert.equal(await page.evaluate(() => globalThis.performance.timeOrigin), started, '测试台页面在交替对照期间重新加载');
   assert.equal(await page.locator('#status').textContent(), '对照通过');
   for (const format of ['json', 'md']) {
     const download = page.waitForEvent('download');
     await page.locator('#' + format).click();
     await (await download).saveAs(artifacts + '/export.' + format);
   }
+  const report = /** @type {import('../../../shared/test-report.mjs').TestReport} */ (
+    JSON.parse(await readFile(artifacts + '/export.json', 'utf8'))
+  );
+  assert.equal(report.pass, true);
+  assert.deepEqual(
+    report.runs.map((run) => [run.scenario, run.environment.variant, run.samples.map((s) => s.phase)]),
+    [
+      ['weapons', 'A', ['warmup', 'measurement', 'measurement']],
+      ['weapons', 'B', ['warmup', 'measurement', 'measurement']],
+    ],
+  );
+  assert.deepEqual(
+    report.order,
+    ['A', 'B', 'B', 'A', 'A', 'B'].map((variant, index) => ({
+      variant,
+      iteration: Math.floor(index / 2),
+      phase: index < 2 ? 'warmup' : 'measurement',
+    })),
+  );
+  assert.equal(await readFile(artifacts + '/export.md', 'utf8'), markdown(report));
   checks.push({ name: '测试台交替对照和报告导出', pass: true });
-  return checks;
 }
