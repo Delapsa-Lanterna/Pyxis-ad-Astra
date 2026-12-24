@@ -357,16 +357,10 @@ function measureList() {
   viewport.setViewportMetrics({ clientHeight: list.clientHeight, scrollTop: list.scrollTop });
   preloadImages();
 }
-let scrollFrame = 0;
 function scrollList() {
   hover.close();
-  if (!scrollFrame)
-    scrollFrame = requestAnimationFrame(() => {
-      scrollFrame = 0;
-      measureList();
-    });
+  viewport.scheduleViewport(measureList);
 }
-onScopeDispose(() => cancelAnimationFrame(scrollFrame));
 watch(
   filtered,
   () => {

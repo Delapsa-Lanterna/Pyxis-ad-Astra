@@ -37,7 +37,6 @@ export function useRetainedList<T>(
     frame = 0,
     generation = 0,
     disposed = false;
-  let costPerItem = 0.25;
   let pendingViewport: (() => void) | undefined;
   function requestFrame() {
     if (!frame)
@@ -87,15 +86,11 @@ export function useRetainedList<T>(
     frame = 0;
     const token = generation,
       started = performance.now();
-    while (queue.length && token === generation && !disposed) {
-      const remaining = 4 - (performance.now() - started);
-      if (remaining <= 0) break;
-      const count = Math.min(maxBatchSize, Math.max(1, Math.floor(remaining / costPerItem))),
-        batch = queue.splice(0, count);
-      const before = performance.now();
-      for (const key of batch) mount(key);
+    // Vue updates the list once per batch. Give the current viewport priority before measuring the next batch.
+    const count = Math.min(maxBatchSize, Math.max(1, lastVisibleIndex.value - firstVisibleIndex.value));
+    while (queue.length && token === generation && !disposed && performance.now() - started < 4) {
+      for (const key of queue.splice(0, count)) mount(key);
       await nextTick();
-      costPerItem = Math.max(0.05, (performance.now() - before) / batch.length);
     }
     if ((pendingViewport || queue.length) && !disposed) requestFrame();
   }

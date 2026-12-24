@@ -164,6 +164,28 @@ describe('retained list lifecycle', () => {
     await flush();
     expect(wrapper.findAll('input')).toHaveLength(15);
   });
+  it('fills the visible rows together before preloading adjacent screens, including a partial jump', async () => {
+    vi.spyOn(performance, 'now').mockImplementation(() => time);
+    const own = fixture(Infinity, 36);
+    async function advance() {
+      const [id, callback] = [...frames][0]!;
+      frames.delete(id);
+      callback((time += 16));
+      await flushPromises();
+    }
+    const mounted = () => wrapper.findAll('input').map((item) => item.attributes('data-id'));
+    own.list.setViewportMetrics({ clientHeight: 684, scrollTop: 0 });
+    await nextTick();
+    await advance();
+    expect(mounted()).toEqual(own.keys.value.slice(0, 19));
+    expect(frames.size).toBe(1);
+    own.list.scheduleViewport(() => own.list.setViewportMetrics({ clientHeight: 684, scrollTop: 100 * 36 + 1 }));
+    await advance();
+    expect(mounted()).toEqual(own.keys.value.slice(100, 120));
+    expect(frames.size).toBe(1);
+    await flush();
+    expect(mounted()).toEqual(own.keys.value.slice(81, 139));
+  });
   it('ends scheduled viewport reads on reset and disposal', async () => {
     const own = fixture(4);
     const update = vi.fn(() => own.scroll(45));
