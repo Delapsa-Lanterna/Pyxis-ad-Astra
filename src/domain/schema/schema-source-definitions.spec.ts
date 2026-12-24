@@ -12,12 +12,26 @@ import {
   isConfigFieldSource,
 } from './schema-source-definitions';
 
+function registeredSources(definitions: string) {
+  const constants = new Map([...definitions.matchAll(/^\s*const (\w+): &str = "([^"]+)";/gm)].map((item) => [item[1]!, item[2]!]));
+  return [...definitions.matchAll(/^\s*source_options:\s*&\[([^\]]*)\]/gm)].flatMap((match) =>
+    [...match[1]!.matchAll(/"([^"]+)"|(\w+)/g)].map((item) => item[1] ?? constants.get(item[2]!)),
+  );
+}
+
 describe('field source definitions', () => {
+  it('counts only constants referenced by entity source options', () => {
+    const definitions = [
+      'const ACTIVE: &str = "active.id";',
+      'const UNUSED: &str = "unused.id";',
+      'source_options: &["direct.id", ACTIVE],',
+      'source_options: &[],',
+    ].join('\n');
+    expect(registeredSources(definitions)).toEqual(['direct.id', 'active.id']);
+  });
   it('resolves every bundled source against the frontend and backend registries', () => {
     const assets = import.meta.glob('../../../schemas/**/*.schema.json', { eager: true, import: 'default' });
-    const registered = [...entityDefinitions.matchAll(/source_options: &\[([^\]]*)\]/g)].flatMap((match) =>
-      [...match[1]!.matchAll(/"([^"]+)"/g)].map((item) => item[1]),
-    );
+    const registered = registeredSources(entityDefinitions);
     function visit(value: unknown) {
       if (!value || typeof value !== 'object') return;
       const source = (value as { source?: unknown }).source;
