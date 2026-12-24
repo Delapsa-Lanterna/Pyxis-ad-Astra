@@ -143,6 +143,11 @@ export async function csvPerformance({ launch, close, fixture, check, options, a
           await input.waitFor({ state: 'hidden' });
           metrics.input = performance.now() - began;
           began = performance.now();
+          const ready = `(() => {
+            const sync = ${stores}.get('project-sync');
+            return !sync.isWaiting(window.__desktopTarget.modRoot) && sync.pending.length === 0;
+          })()`;
+          await waitFor(app.main, ready);
           const saving = app.main.evaluate(async () => {
             const { document, window } = globalThis;
             const csv = Reflect.get(
@@ -151,7 +156,8 @@ export async function csvPerformance({ launch, close, fixture, check, options, a
             ).config.globalProperties.$pinia._s.get('csv-editor');
             const target = Reflect.get(window, '__desktopTarget');
             const first = /** @type {number} */ (Reflect.get(window, '__csvBench').calls.length);
-            await csv.getTableEditor({ sessionId: target.sessionId, modRoot: target.modRoot, table: 'ships' }).save();
+            const result = await csv.getTableEditor({ sessionId: target.sessionId, modRoot: target.modRoot, table: 'ships' }).save();
+            if (result.status !== 'saved') throw new Error('CSV save returned ' + result.status);
             return first;
           });
           const [first] = await Promise.all([
@@ -173,13 +179,7 @@ export async function csvPerformance({ launch, close, fixture, check, options, a
             }, 'CSV saved draft'),
           ]);
           metrics.save = performance.now() - began;
-          await waitFor(
-            app.main,
-            `(() => {
-            const sync = ${stores}.get('project-sync');
-            return !sync.isWaiting(window.__desktopTarget.modRoot) && sync.pending.length === 0;
-          })()`,
-          );
+          await waitFor(app.main, ready);
           metrics.saveAccepted = performance.now() - began;
           const calls = await app.main.evaluate(
             (start) =>
