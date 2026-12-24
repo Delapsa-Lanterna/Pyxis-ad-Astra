@@ -872,7 +872,7 @@ mod tests {
     use super::*;
     use crate::errors::AppError;
     use crate::io::write_utf8_no_bom;
-    use crate::models::{InvalidatedResourceScope, ResourceSource};
+    use crate::models::{InvalidatedQueryKind, InvalidatedResourceScope, ResourceSource};
     use crate::services;
     use crate::services::project;
     use crate::services::project::PerformanceTrace;
@@ -1607,8 +1607,7 @@ mod tests {
                         .invalidation
                         .query_scopes
                         .iter()
-                        .filter(|scope| scope.kind
-                            == crate::models::InvalidatedQueryKind::CsvSourceOptions
+                        .filter(|scope| scope.kind == InvalidatedQueryKind::CsvSourceOptions
                             && scope.source.as_deref() == Some(source))
                         .count(),
                     1,
