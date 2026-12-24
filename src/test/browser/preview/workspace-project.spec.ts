@@ -1096,13 +1096,12 @@ describe('complete browser workspace fixtures', () => {
       ],
       ['data/variants/paint.variant', { variantId: 'paint', hullId: 'wolf_d_pirates', displayName: '皮肤' }],
       ['data/variants/base.variant', { variantId: 'base', hullId: 'wolf', displayName: '本地' }],
+      ['data/variants/alias.variant', { variantId: 'alias', hullId: 'hammerhead', displayName: '训练' }],
     ]);
     for (const [path, data] of paths) local.textFiles.set(modRoot + '/' + path, JSON.stringify(data));
-    local.write(
-      null,
-      null,
-      [...paths.keys()].map((path) => modRoot + '/' + path),
-    );
+    const table = modRoot + '/data/hulls/ship_data.csv';
+    local.textFiles.set(table, local.textFiles.get(table)!.trimEnd() + '\n训练舰,hammerhead\n');
+    local.write(null, null, [table, ...Array.from(paths.keys(), (path) => modRoot + '/' + path)]);
     const groups = (await workspace.invoke('main', 'query_csv_source_options', {
       payload: { sessionId, source: 'csv:variants.variantId' },
     })) as T.SourceOptionGroup[];
@@ -1122,6 +1121,9 @@ describe('complete browser workspace fixtures', () => {
       label: '野狼 (突击)',
       resourceRef: { source: 'core', ownerKind: 'ship', ownerId: 'wolf' },
     });
+    const sprite = { source: 'core', ownerKind: 'ship', ownerId: 'hammerhead', relPath: 'graphics/ships/hammerhead/hammerhead_base.png' };
+    expect(option('alias')).toMatchObject({ origin: 'mod', label: '训练舰 (训练)', resourceRef: sprite });
+    expect(option('hammerhead_Balanced')).toMatchObject({ origin: 'core', label: '锤头 (平衡)', resourceRef: sprite });
   });
 
   it('exposes sampled entities, distinct faction artwork, table images and existing simulator variants', async () => {

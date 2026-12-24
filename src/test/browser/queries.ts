@@ -265,9 +265,20 @@ function variantSourceOptions(
 ): T.SourceOptionGroup[] {
   const seen = new Set<string>();
   const result: T.SourceOptionGroup[] = [];
-  for (const { source, origin, reference } of groups) {
+  const catalogs = groups.map((group) => {
+    const names = new Map<string, string>();
+    for (const { data, isComment } of group.source.tables.get('ships')!.rows) {
+      if (isComment) continue;
+      const id = cell(data.id),
+        name = cell(data.name).trim();
+      if (group.origin === 'core' ? !name : names.has(id)) continue;
+      names.set(id, name);
+    }
+    return { ...group, names };
+  });
+  for (const { source, origin, reference, names } of catalogs) {
     const options: T.SourceOption[] = [];
-    const available = groups.filter((entry) => origin === 'mod' || entry.origin === origin || entry.origin === 'core');
+    const available = catalogs.filter((entry) => origin === 'mod' || entry.origin === origin || entry.origin === 'core');
     for (const entity of source.entities.values()) {
       if (entity.kind !== 'variant' || seen.has(entity.id)) continue;
       seen.add(entity.id);
@@ -281,6 +292,8 @@ function variantSourceOptions(
       while (id) {
         if (visited.has(id)) throw Error('循环船体皮肤引用: ' + hullId);
         visited.add(id);
+        // A local table can rename an inherited hull while its sprite still belongs to the original source.
+        if (origin === 'mod') name ||= names.get(id) ?? '';
         const owner = available.find(
           ({ source: candidate }) =>
             candidate.entities.has(candidate.entityKey('skin', id)) || candidate.entities.has(candidate.entityKey('ship', id)),
@@ -290,8 +303,7 @@ function variantSourceOptions(
           owner.source.entities.get(owner.source.entityKey('skin', id)) ?? owner.source.entities.get(owner.source.entityKey('ship', id))!;
         const spec = hull.data as T.RowData;
         if (id === hullId) ownerKind = hull.kind === 'skin' ? 'skin' : 'ship';
-        const row = owner.source.tables.get('ships')!.rows.find((row) => !row.isComment && row.data.id === id);
-        name ||= cell(row?.data.name).trim() || cell(spec.hullName).trim();
+        name ||= owner.names.get(id) || cell(spec.hullName).trim();
         const sprite = hull.resourceRefs.sprite;
         if (!resourceRef && sprite && spec.spriteName) {
           resourceRef = {
