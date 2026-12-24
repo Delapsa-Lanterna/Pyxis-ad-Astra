@@ -70,7 +70,7 @@ export function browserTestPlugin(mode = 'preview') {
       ].join('');
       return {
         cacheDir: root + 'node_modules/.cache/browser/vite-' + mode,
-        server: { watch: { ignored: ['**/src-tauri/target/**'] } },
+        server: { watch: { ignored: ['**/src-tauri/target/**', '**/.zcode/plans/**'] } },
         define: { __BROWSER_FONT_CHARS__: JSON.stringify(characters) },
         resolve: {
           alias: [
