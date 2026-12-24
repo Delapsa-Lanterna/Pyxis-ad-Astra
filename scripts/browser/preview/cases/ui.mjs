@@ -13,8 +13,10 @@ function diagnostics(page) {
   return errors;
 }
 
-/** @param {import('playwright').Page} page @param {string} output @param {string} name @param {'browserTest'|'testbed'} owner */
-async function appearanceMatrix(page, output, name, owner) {
+/** @param {import('playwright').Page} page @param {string} output @param {string} scene @param {string} sample */
+async function appearanceMatrix(page, output, scene, sample) {
+  const name = scene + '-' + sample;
+  const immersive = scene === 'immersive' || scene === 'pickers';
   const checks = [];
   for (const width of [1280, 800])
     for (const theme of appThemes) {
@@ -22,20 +24,18 @@ async function appearanceMatrix(page, output, name, owner) {
       const toggle = page.getByRole('switch', { name: '主题明暗', exact: true });
       if ((await toggle.getAttribute('aria-checked')) !== String(theme === 'dark')) await toggle.click();
       await page.getByRole('button', { name: '主题色：绿', exact: true }).click();
-      await page.waitForFunction(
-        ({ owner, theme }) => {
-          const settings = Reflect.get(globalThis, owner).host.settings;
-          return settings.theme === theme && settings.accent === 'green';
-        },
-        { owner, theme },
-      );
+      await page.waitForFunction((theme) => {
+        const settings = Reflect.get(globalThis, 'browserTest').host.settings;
+        return settings.theme === theme && settings.accent === 'green';
+      }, theme);
+      assert.equal(await page.locator('html').getAttribute('data-theme'), immersive ? 'dark' : theme, name);
       const area = await page.locator('#app').boundingBox();
       assert.ok(area && area.height > 0 && area.x >= 0 && area.width <= width, name + ': visible test area');
       await page.screenshot({ path: output + '/' + name + '-' + theme + '-' + width + '.png' });
       checks.push({ name, theme, width, accent: 'green', pass: true });
     }
   await page.setViewportSize({ width: 1280, height: 720 });
-  await customColorCheck(page, owner);
+  await customColorCheck(page, 'browserTest');
   return checks;
 }
 
@@ -365,7 +365,7 @@ export async function verifyBrowserUI(browser, url, output) {
         if (scene.id === 'resources') await resourceCheck(page);
         if (scene.id === 'feedback') await feedbackCheck(page);
         if (scene.id === 'pickers') await pickerCheck(page);
-        checks.push(...(await appearanceMatrix(page, output, scene.id + '-' + sample, 'browserTest')));
+        checks.push(...(await appearanceMatrix(page, output, scene.id, sample)));
       }
     }
     assert.deepEqual(errors, [], 'browser console and exceptions');

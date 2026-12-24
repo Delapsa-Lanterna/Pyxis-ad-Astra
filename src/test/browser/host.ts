@@ -79,6 +79,7 @@ export function createBrowserHost(element: HTMLElement) {
     delete element.dataset.selectedId;
     installBrowserModel(model);
     const kind = immersiveKinds.find((kind) => kind === model.scene);
+    const picker = model.scene === 'weapons' || model.scene === 'wings' || model.scene === 'hullmods';
     if (kind) model.windowContext(kind);
     await initializeWindowContext();
     if (!settingsVersion) settingsVersion = (await initializeSettings()).revision;
@@ -149,7 +150,7 @@ export function createBrowserHost(element: HTMLElement) {
       setup: () => () =>
         h(
           WindowShell,
-          { mode: 'main', appearance: kind ? 'immersive' : 'application' },
+          { mode: 'main', appearance: kind || picker ? 'immersive' : 'application' },
           {
             default: () => h('div', { class: 'browser-scene' }, [h(Scene)]),
           },

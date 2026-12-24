@@ -1,6 +1,7 @@
 import { appThemes } from '../../../shared/app-themes.mjs';
 import assert from 'node:assert/strict';
 import { performanceScenarios } from '../scenarios.mjs';
+import { waitForEditorPanel } from '../../runtime.mjs';
 import { readFile } from 'node:fs/promises';
 import { markdown } from '../../../shared/test-report.mjs';
 
@@ -23,6 +24,7 @@ export async function verifyTestbed(page, artifacts, checks) {
     await page.locator('#status').filter({ hasText: '样本已显示' }).waitFor();
     const sample = scene.keyboard ? page.frameLocator('iframe[data-window]').locator(scene.selector) : page.locator(scene.selector);
     await sample.first().waitFor();
+    if (scene.immersive) await waitForEditorPanel(page, 'immersive', scene.id);
     if (scene.scale !== 'files') {
       const panel = page.locator('.table-panel,.variant-picker-list,.variant-hullmod-list');
       await panel.evaluate((element) => {
@@ -48,6 +50,12 @@ export async function verifyTestbed(page, artifacts, checks) {
             .frameLocator('iframe[data-window]')
             .locator('html[data-theme="' + theme + '"]')
             .waitFor();
+        else
+          assert.equal(
+            await page.locator('html').getAttribute('data-theme'),
+            scene.immersive || scene.scale === 'entries' ? 'dark' : theme,
+            scene.id,
+          );
         await page.screenshot({ path: artifacts + '/testbed-' + scene.id + '-' + width + '-' + theme + '.png', animations: 'disabled' });
       }
     await page.setViewportSize({ width: 1280, height: 720 });
