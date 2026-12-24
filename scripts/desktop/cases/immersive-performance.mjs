@@ -9,6 +9,18 @@ import { immersiveTargets } from '../../shared/performance-scenarios.mjs';
 /** @typedef {{command:string,start:number,duration:number,failure?:string}} CommandSample */
 /** @typedef {{root:{id:string},bindings:Record<string,string>,records:{key:string,target:{kind:string,rowKey:string,write:{path:string},target:{write:{path:string}}}}[]}} JointSnapshot */
 
+/** @param {import('playwright').Page} editor @param {string} label @param {string} value */
+async function enterName(editor, label, value) {
+  const stat = editor
+    .locator('.immersive-stat-row')
+    .filter({ has: editor.locator('.immersive-stat-row-label', { hasText: label }) })
+    .first();
+  await stat.locator('button').click();
+  const input = editor.locator('.immersive-field-popover input:not([disabled])').last();
+  await input.fill(value);
+  return input;
+}
+
 /** @param {import('./registry.mjs').DesktopCase} context @param {{core?:boolean,observers?:boolean}} mode */
 export async function immersivePerformance({ launch, fixture, check, options, artifacts, runs }, mode = {}) {
   assert.equal(options.mod, undefined, 'Immersive measurements use generated samples');
@@ -67,7 +79,7 @@ export async function immersivePerformance({ launch, fixture, check, options, ar
     const run = createTestRun({
       scenario: 'immersive-' + target.kind,
       parameters: { unrelatedVariants: options.count, operation: 'read-save' },
-      units: { unrelatedVariants: 'files', read: 'ms', save: 'ms', commands: 'calls' },
+      units: { unrelatedVariants: 'files', read: 'ms', save: 'ms', saveReady: 'ms', saveFrames: 'ms', commands: 'calls' },
       execution: 'native',
       completion: '正式联合读取返回；字段输入提交后保存，磁盘包含提交值、已保存状态及随后绘制帧',
       environment: {
@@ -94,6 +106,14 @@ export async function immersivePerformance({ launch, fixture, check, options, ar
     });
     runs.push(run);
     try {
+      const pending = 'Pending_' + target.kind;
+      const field = observer && observerTarget ? await enterName(observer.editor, observerTarget.label, pending) : null;
+      if (field)
+        await field.evaluate((element) => {
+          const input = /** @type {HTMLInputElement} */ (element);
+          input.focus();
+          input.setSelectionRange(2, 6);
+        });
       for (let iteration = -options.warmup; iteration < options.rounds; iteration++) {
         await check(target.kind + ':' + iteration, async () => {
           const read = await app.main.evaluate(async (query) => {
@@ -103,13 +123,7 @@ export async function immersivePerformance({ launch, fixture, check, options, ar
           }, query);
           assert.equal(read.id, target.id);
           const next = 'Measurement_' + target.kind + '_' + (iteration + options.warmup);
-          const stat = editor
-            .locator('.immersive-stat-row')
-            .filter({ has: editor.locator('.immersive-stat-row-label', { hasText: target.label }) })
-            .first();
-          await stat.locator('button').click();
-          const input = editor.locator('.immersive-field-popover input:not([disabled])').last();
-          await input.fill(next);
+          const input = await enterName(editor, target.label, next);
           await input.press('Enter');
           await until(() => editor.locator('[role=status]').filter({ hasText: '未保存' }).count(), 'edited draft ready');
           await editor.evaluate(() => {
@@ -119,9 +133,10 @@ export async function immersivePerformance({ launch, fixture, check, options, ar
             await observer.editor.evaluate(() => {
               Reflect.get(globalThis, '__immersiveCalls').length = 0;
             });
-          const save = /** @type {{milliseconds:number,calls:CommandSample[]}} */ (
+          const save = /** @type {{milliseconds:number,ready:number,calls:CommandSample[]}} */ (
             await editor.evaluate(async () => {
               const { document, requestAnimationFrame } = globalThis;
+              const row = /** @type {HTMLElement} */ (document.querySelector('.immersive-editor-scroll .immersive-stat-row'));
               const began = performance.now();
               const save = /** @type {HTMLButtonElement} */ (
                 [...document.querySelectorAll('button')].find((button) => button.textContent.trim() === '保存')
@@ -139,9 +154,13 @@ export async function immersivePerformance({ launch, fixture, check, options, ar
                   [...dialog.querySelectorAll('button')].find((button) => ['保存', '仍然保存'].includes(button.textContent.trim()));
                 confirmation?.click();
                 if ([...document.querySelectorAll('[role=status]')].some((node) => node.textContent.trim() === '已保存')) {
+                  const ready = performance.now() - began;
                   await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+                  const milliseconds = performance.now() - began;
+                  if (!row.isConnected) throw Error('Saved editor lost its active panel');
                   return {
-                    milliseconds: performance.now() - began,
+                    milliseconds,
+                    ready,
                     calls: Reflect.get(globalThis, '__immersiveCalls').filter((/** @type {CommandSample} */ call) => call.start >= began),
                   };
                 }
@@ -155,10 +174,17 @@ export async function immersivePerformance({ launch, fixture, check, options, ar
           const writes = save.calls.filter((call) => call.command === 'save_project');
           assert.equal(writes.length, 1, 'One project save command: ' + JSON.stringify(save.calls));
           if (observer) {
-            await observer.editor.evaluate(() => new Promise((done) => setTimeout(done, 100)));
-            const calls = /** @type {CommandSample[]} */ (
-              await observer.editor.evaluate(() => Reflect.get(globalThis, '__immersiveCalls'))
-            );
+            const { calls, retained } = await observer.editor.evaluate(async () => {
+              const { document, HTMLInputElement } = globalThis;
+              await new Promise((done) => setTimeout(done, 100));
+              const input = document.querySelector('.immersive-field-popover input:not([disabled])');
+              const status = document.querySelector('.immersive-actions [role=status]')?.textContent;
+              return {
+                calls: /** @type {CommandSample[]} */ (Reflect.get(globalThis, '__immersiveCalls')),
+                retained: input instanceof HTMLInputElement ? [input.value, input.selectionStart, input.selectionEnd, status] : null,
+              };
+            });
+            assert.deepEqual(retained, [pending, 2, 6, '未保存'], 'Independent editor retains the active field and selection');
             observerSamples.push({ iteration, calls });
             assert.equal(
               calls.filter((call) => ['query_joint_edit', 'query_csv_validation'].includes(call.command)).length,
@@ -173,6 +199,8 @@ export async function immersivePerformance({ launch, fixture, check, options, ar
             metrics: {
               read: read.milliseconds,
               save: save.milliseconds,
+              saveReady: save.ready,
+              saveFrames: save.milliseconds - save.ready,
               commands: save.calls.length,
               prepare: save.calls.filter((call) => call.command === 'prepare_joint_edit').reduce((sum, call) => sum + call.duration, 0),
               commit: writes.reduce((sum, call) => sum + call.duration, 0),
@@ -181,9 +209,15 @@ export async function immersivePerformance({ launch, fixture, check, options, ar
             assertions: [
               { name: '写盘值与提交值一致', pass: true, actual: next, expected: next },
               { name: '一次项目保存', pass: true, actual: writes.length, expected: 1 },
+              { name: '保存时保留编辑面板', pass: true },
+              ...(observer ? [{ name: '观察窗口保留输入、选区与未保存状态', pass: true }] : []),
             ],
           });
         });
+      }
+      if (field && observer) {
+        await field.press('Escape');
+        await observer.editor.locator('.immersive-actions [role=status]').filter({ hasText: '已保存' }).waitFor();
       }
       await editor.screenshot({ path: join(artifacts, 'immersive-' + target.kind + '.png') });
     } finally {
