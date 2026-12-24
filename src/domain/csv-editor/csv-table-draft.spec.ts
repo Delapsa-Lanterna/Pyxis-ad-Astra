@@ -377,6 +377,51 @@ describe('CSV keyed baseline, order and draft acceptance', () => {
     expect(document.dirty[key(2)]).toBe(pending);
     expect(document.rows[key(998)]).toBeUndefined();
   });
+  it.each([false, true])('refreshes the saved window without scanning clean rows, later edit %s', (later) => {
+    const { state, index } = fixture(1000);
+    const document = state.documents.ships;
+    const data = document.rows[key(0)]!.data,
+      baseline = document.baselineRows[key(0)],
+      order = document.rowOrder,
+      formal = document.baselineRowOrder;
+    const untouched = document.rows[key(999)]!;
+    const read = vi.fn(() => untouched);
+    Object.defineProperty(document.rows, key(999), { configurable: true, enumerable: true, get: read });
+    if (later) setCsvCellValueDraft(document, key(7), 'name', 'Later');
+    acceptSavedCsvTableIndex(document, { ...index, rows: index.rows.slice(0, 2) });
+    expect(read).not.toHaveBeenCalled();
+    expect(document.rows[key(0)]!.data).toBe(data);
+    expect(document.baselineRows[key(0)]).toBe(baseline);
+    expect(document.rowOrder).toBe(order);
+    expect(document.baselineRowOrder).toBe(formal);
+    expect(document.dirty).toEqual(later ? { [key(7)]: { action: 'upsert', cells: { name: 'Later' } } } : {});
+  });
+  it('reconciles continued typing, comment changes and deletions against the saved order under a filter', () => {
+    const { state, index } = fixture();
+    const document = state.documents.ships;
+    setCsvCellValueDraft(document, key(0), 'name', 'Written');
+    const written = csvDraftRow({ ...document.rows[key(0)]!.data }, key(0));
+    const typing = setCsvCellValueDraft(document, key(0), 'name', 'Later').historyEdit!;
+    setCsvCellValueDraft(document, key(1), 'id', 'active');
+    const active = csvDraftRow({ ...document.rows[key(1)]!.data }, key(1));
+    const deleted = deleteCsvRowDraft(document, key(2)).historyEdit!;
+    const moved = moveCsvRowDraft(document, key(4), 0).historyEdit!;
+    const saved = csvTableIndex([written, active], {
+      rowKeys: [key(0), key(1)],
+      validationRows: [written, active, ...index.rows.slice(2)],
+      totalRows: 6,
+    });
+    acceptSavedCsvTableIndex(document, saved, true);
+    expect(document.dirty).toEqual({ [key(0)]: { action: 'upsert', cells: { name: 'Later' } }, [key(2)]: { action: 'delete' } });
+    expect(document.baselineRows[key(0)]!.data.name).toBe('Written');
+    expect(document.rows[key(1)]!.isComment).toBe(false);
+    expect(document.queryRowKeys).toEqual([key(0), key(1)]);
+    expect(document.rowOrder).toEqual([key(4), key(0), key(1), key(3), key(5)]);
+    for (const edit of [moved, deleted, typing]) applyCsvDraftEdit(document, edit, 'undo');
+    expect(document.rows[key(0)]!.data.name).toBe('Written');
+    expect(document.rowOrder).toEqual(index.rowKeys);
+    expect(hasCsvTableDraftChanges(document)).toBe(false);
+  });
   it('accepts saved A while preserving unrelated B draft values and history', () => {
     const { state, index } = fixture();
     const document = state.documents.ships;
@@ -520,7 +565,7 @@ describe('CSV keyed baseline, order and draft acceptance', () => {
     expect(hasCsvTableDraftChanges(state.documents.ships)).toBe(false);
   });
   it('retains a submitted creation undone during saving as a deletion against the saved baseline', () => {
-    const { state } = fixture(1);
+    const { state, index } = fixture(1);
     const created = createCsvRowDraft(state.documents.ships, state.selectedRowKey, 1).historyEdit!;
     if (created.type !== 'row-created') throw Error('fixture creates a row');
     const order = [...state.documents.ships.rowOrder];
@@ -540,12 +585,13 @@ describe('CSV keyed baseline, order and draft acceptance', () => {
       [{ previousKey: created.rowKey, nextKey: key(9), rowIndex: 1 }],
       order,
     );
+    acceptSavedCsvTableIndex(state.documents.ships, csvTableIndex([...index.rows, csvDraftRow(created.row.data, key(9))]));
     expect(state.documents.ships.baselineRowOrder).toEqual([key(0), key(9)]);
     expect(state.documents.ships.rowOrder).toEqual([key(0)]);
     expect(state.documents.ships.dirty[key(9)]).toEqual({ action: 'delete' });
   });
   it('rebases a deletion undone during saving into a new identity at the retained position', () => {
-    const { state } = fixture(3);
+    const { state, index } = fixture(3);
     state.selectedRowKey = key(1);
     const deletion = deleteCsvRowDraft(state.documents.ships, state.selectedRowKey!).historyEdit!;
     const order = [...state.documents.ships.rowOrder];
@@ -557,6 +603,11 @@ describe('CSV keyed baseline, order and draft acceptance', () => {
       mapped,
       order,
     );
+    acceptSavedCsvTableIndex(state.documents.ships, csvTableIndex([index.rows[0]!, index.rows[2]!]));
+    expect(state.documents.ships.dirty[state.documents.ships.rowOrder[1]!]).toEqual({
+      action: 'upsert',
+      cells: { id: 'row-1', name: 'Name 1' },
+    });
     expect(state.documents.ships.rowOrder[1]).toContain(':new:');
     expect(state.documents.ships.rows[state.documents.ships.rowOrder[1]!]!.data.id).toBe('row-1');
     expect(mapped).toEqual([{ previousKey: key(1), nextKey: state.documents.ships.rowOrder[1], rowIndex: 1 }]);

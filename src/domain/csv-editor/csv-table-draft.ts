@@ -122,24 +122,26 @@ export function acceptSavedCsvTableIndex(state: CsvTableState, index: DeepReadon
     const before = state.baselineRows[entry.rowKey];
     const current = state.rows[entry.rowKey];
     if (current && before) {
+      if (before.isComment === entry.isComment && stableDeepEqual(before.data, entry.data)) continue;
       current.data = retainLaterDraft(current.data, before.data, cloneQuerySnapshot<CsvDraftRow['data']>(entry.data));
       current.isComment = retainLaterDraft(current.isComment, before.isComment, entry.isComment);
     } else if (!state.dirty[entry.rowKey]) state.rows[entry.rowKey] = cloneQuerySnapshot<CsvDraftRow>(entry);
     state.baselineRows[entry.rowKey] = cloneQuerySnapshot<CsvDraftRow>(entry);
   }
   if (filtered) state.queryRowKeys ??= [...index.rowKeys];
-  const moved = hasCsvRowOrderChanges(state);
   const order = index.validationRows.map((row) => row.rowKey);
-  const formal = new Set(order);
-  for (const key of Object.keys(state.baselineRows)) {
-    if (formal.has(key)) continue;
-    if (!state.dirty[key]) delete state.rows[key];
-    delete state.baselineRows[key];
+  if (!stableDeepEqual(state.baselineRowOrder, order)) {
+    const formal = new Set(order);
+    for (const key of Object.keys(state.baselineRows)) {
+      if (formal.has(key)) continue;
+      if (!state.dirty[key]) delete state.rows[key];
+      delete state.baselineRows[key];
+    }
+    if (!hasCsvRowOrderChanges(state)) state.rowOrder = [...order];
+    state.baselineRowOrder = order;
   }
-  state.baselineRowOrder = order;
-  if (!moved) state.rowOrder = [...order];
   state.validationRows = cloneQuerySnapshot<CsvDraftRow[]>(index.validationRows);
-  state.header = [...index.header];
+  if (!stableDeepEqual(state.header, index.header)) state.header = [...index.header];
   state.baseVersions = cloneQuerySnapshot<CsvTableIndex['baseVersions']>(index.baseVersions);
   rebuildDirty(state);
   state.externalUpdatePending = false;
@@ -515,8 +517,14 @@ function markRowDirty(state: CsvTableState, row: CsvDraftRow) {
   for (const key of Object.keys(row.data)) refreshCellDirty(state, row, key);
 }
 function rebuildDirty(state: CsvTableState) {
+  // Clean rows follow the saved baseline. Only pending edits can still differ after the merge.
+  const pending = Object.keys(state.dirty);
   state.dirty = {};
+  for (const key of pending) {
+    const row = state.rows[key];
+    if (row) markRowDirty(state, row);
+  }
+  if (!hasCsvRowOrderChanges(state)) return;
   const current = new Set(state.rowOrder);
-  for (const row of Object.values(state.rows)) markRowDirty(state, row);
   for (const rowKey of state.baselineRowOrder) if (!current.has(rowKey)) state.dirty[rowKey] = createCsvDeletedRow();
 }
