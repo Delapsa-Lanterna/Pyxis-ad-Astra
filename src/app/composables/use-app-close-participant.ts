@@ -33,22 +33,22 @@ export function useAppCloseParticipant(options: WindowCloseParticipantOptions) {
   const actions = inject(appCloseActionsKey)!;
   const requestClose = useWindowCloseRequest();
   const unlisteners: UnlistenFn[] = [];
-  let disposed = false,
-    operationId = 0;
-  let focusedElement: Element | null = null;
-  const parentOperationIds: number[] = [];
+  let disposed = false;
+  const operations: {
+    id: number;
+    focusedElement: Element | null;
+    acceptsPreparedContent: () => boolean;
+    resume: Array<() => Promise<void>>;
+  }[] = [];
   let pendingStages = Promise.resolve();
   let pending: Promise<boolean> | null = null;
-  let acceptsPreparedContent = () => true;
-  const resumeCallbacks: Array<() => Promise<void>> = [];
   async function handle(intent: WindowCloseIntent) {
     if (intent.phase === 'hold') {
-      if (operationId) parentOperationIds.push(operationId);
-      operationId = intent.operationId;
-      focusedElement = document.activeElement;
+      operations.push({ id: intent.operationId, focusedElement: document.activeElement, acceptsPreparedContent: () => true, resume: [] });
       closing.value = true;
     }
-    if (intent.operationId !== operationId) {
+    const operation = operations.at(-1);
+    if (operation?.id !== intent.operationId) {
       await actions.replyClose(intent.operationId, intent.phase, true, null);
       return;
     }
@@ -71,13 +71,15 @@ export function useAppCloseParticipant(options: WindowCloseParticipantOptions) {
           }
           break;
         case 'prepare':
-          resumeCallbacks.push(pauseQueryReads(), actions.prepareDisplay(), ...commands.closePreparations.map((prepare) => prepare()));
+          operation.resume.push(pauseQueryReads());
+          operation.resume.push(actions.prepareDisplay());
+          for (const prepare of commands.closePreparations) operation.resume.push(prepare());
           commands.closePrepared = true;
           await nextTick();
-          acceptsPreparedContent = commands.captureCloseState();
+          operation.acceptsPreparedContent = commands.captureCloseState();
           break;
         case 'confirm':
-          if (!acceptsPreparedContent()) throw new AppError('关闭准备内容已变化', { action: 'close-confirm' });
+          if (!operation.acceptsPreparedContent()) throw new AppError('关闭准备内容已变化', { action: 'close-confirm' });
           if (options.dirtyForScope?.(intent.scope) ?? options.dirty.value) {
             if (intent.onlyIfClean) {
               accepted = false;
@@ -108,7 +110,7 @@ export function useAppCloseParticipant(options: WindowCloseParticipantOptions) {
                 title: intent.scope.kind === 'sessions' ? '关闭这个 Mod？' : '放弃修改并关闭？',
               })) === 'discard';
           }
-          accepted = accepted && acceptsPreparedContent();
+          accepted = accepted && operation.acceptsPreparedContent();
           break;
         case 'flush':
           await options.flush?.();
@@ -116,13 +118,17 @@ export function useAppCloseParticipant(options: WindowCloseParticipantOptions) {
           else await actions.flushPerformance();
           break;
         case 'resume': {
-          options.acceptReleasedSessions?.(intent.releasedSessions);
+          operations.pop();
+          let releaseError: unknown;
+          try {
+            options.acceptReleasedSessions?.(intent.releasedSessions);
+          } catch (error) {
+            releaseError = error;
+          }
           await nextTick();
           commands.closePrepared = false;
-          operationId = parentOperationIds.pop() ?? 0;
-          closing.value = operationId !== 0;
-          let releaseError: unknown;
-          for (const release of resumeCallbacks.splice(0)) {
+          closing.value = operations.length > 0;
+          for (const release of operation.resume) {
             try {
               await release();
             } catch (error) {
@@ -130,7 +136,8 @@ export function useAppCloseParticipant(options: WindowCloseParticipantOptions) {
             }
           }
           await nextTick();
-          if (focusedElement instanceof HTMLElement && focusedElement.isConnected) focusedElement.focus();
+          const { focusedElement } = operation;
+          if (!closing.value && focusedElement instanceof HTMLElement && focusedElement.isConnected) focusedElement.focus();
           if (releaseError) throw releaseError;
           break;
         }
@@ -196,6 +203,7 @@ export function useAppCloseParticipant(options: WindowCloseParticipantOptions) {
   }
   function dispose() {
     disposed = true;
+    operations.length = 0;
     unlisteners.splice(0).forEach((stop) => stop());
   }
   return { install, requestClose: requestWindowClose, dispose };

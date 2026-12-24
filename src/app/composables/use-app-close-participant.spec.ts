@@ -126,6 +126,63 @@ describe('window close preparation', () => {
     guard.dispose();
     wrapper.unmount();
   });
+  it('resumes reads when display preparation fails before content is captured', async () => {
+    const { guard, wrapper } = await setup();
+    api.prepare.mockImplementationOnce(() => {
+      throw new Error('display failed');
+    });
+    await api.listener(intent('hold'));
+    await api.listener(intent('prepare'));
+    expect(api.reply).toHaveBeenLastCalledWith(7, 'prepare', false, expect.objectContaining({ message: 'display failed' }));
+    await api.listener(intent('resume'));
+    expect(api.readResume).toHaveBeenCalledOnce();
+    expect(api.resume).not.toHaveBeenCalled();
+    expect(api.reply).toHaveBeenLastCalledWith(7, 'resume', true, null);
+    guard.dispose();
+    wrapper.unmount();
+  });
+  it('resumes all prepared owners and reports the first release failure', async () => {
+    const { guard, wrapper } = await setup();
+    const commands = useSaveCommandStore();
+    api.acceptReleased.mockImplementationOnce(() => {
+      throw new Error('session cleanup failed');
+    });
+    api.resume.mockRejectedValueOnce(new Error('display failed'));
+    for (const phase of ['hold', 'prepare'] as const) await api.listener(intent(phase));
+    await api.listener({ ...intent('resume'), releasedSessions: ['released-fixture'] });
+    expect(commands.closePrepared).toBe(false);
+    expect(api.readResume).toHaveBeenCalledOnce();
+    expect(api.resume).toHaveBeenCalledOnce();
+    expect(api.reply).toHaveBeenLastCalledWith(7, 'resume', false, expect.objectContaining({ message: 'session cleanup failed' }));
+    for (const phase of ['hold', 'prepare', 'confirm', 'resume'] as const) await api.listener({ ...intent(phase), operationId: 8 });
+    expect(api.reply).toHaveBeenLastCalledWith(8, 'resume', true, null);
+    expect(api.resume).toHaveBeenCalledTimes(2);
+    guard.dispose();
+    wrapper.unmount();
+  });
+  it('keeps the original focus when a clean child close occurs before preparation', async () => {
+    const { guard, wrapper } = await setup();
+    const outer = document.createElement('input'),
+      inner = document.createElement('button');
+    document.body.append(outer, inner);
+    try {
+      outer.focus();
+      await api.listener(intent('hold'));
+      inner.focus();
+      for (const phase of ['hold', 'prepare', 'confirm', 'resume'] as const)
+        await api.listener({ ...intent(phase), operationId: 8, onlyIfClean: true });
+      expect(document.activeElement).toBe(inner);
+      for (const phase of ['prepare', 'confirm', 'resume'] as const) await api.listener(intent(phase));
+      expect(api.reply).toHaveBeenLastCalledWith(7, 'resume', true, null);
+      expect(document.activeElement).toBe(outer);
+      expect(api.resume).toHaveBeenCalledTimes(2);
+    } finally {
+      outer.remove();
+      inner.remove();
+      guard.dispose();
+      wrapper.unmount();
+    }
+  });
   it('waits for executing actions and saves before capturing the latest dirty content', async () => {
     const dirty = ref(false),
       saving = ref(true);
