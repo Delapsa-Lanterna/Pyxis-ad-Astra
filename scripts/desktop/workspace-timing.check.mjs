@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import ts from 'typescript';
 import { installWorkspaceTiming, summarizeWorkspaceTiming } from './workspace-timing.mjs';
 import { pickerSaveReady, summarizePickerSave } from './cases/picker-performance.mjs';
+import { assertSourceNames } from './cases/source-performance.mjs';
 
 async function csvAudit() {
   const source = await readFile(new URL('../../src/test/desktop/csv-audit.ts', import.meta.url), 'utf8');
@@ -13,6 +14,16 @@ async function csvAudit() {
   const { installCsvAudit } = await import('data:text/javascript;base64,' + Buffer.from(compiled).toString('base64'));
   return installCsvAudit;
 }
+
+test('source batches accept only actual writes in order and finish with the last value', () => {
+  const written = ['first', 'second', 'last'];
+  assertSourceNames(written, ['last'], 1);
+  assertSourceNames(written, ['first', 'last'], 2);
+  assertSourceNames(written, written, 3);
+  for (const accepted of [[null, 'last'], ['other', 'last'], ['second', 'first', 'last'], ['first', 'first', 'last'], ['second'], []])
+    assert.throws(() => assertSourceNames(written, accepted, accepted.length), assert.AssertionError);
+  assert.throws(() => assertSourceNames(written, ['last'], 2), assert.AssertionError);
+});
 
 test('CSV switches require a different starting table', async () => {
   const install = await csvAudit();

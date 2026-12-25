@@ -10,8 +10,21 @@ import { createTestRun } from '../../shared/test-report.mjs';
 import { fileHash } from '../../shared/test-output.mjs';
 import { connectDesktopCdp } from '../cdp-client.mjs';
 
+/** @param {string[]} written @param {(string|null)[]} accepted @param {number} published */
+export function assertSourceNames(written, accepted, published) {
+  assert.equal(accepted.length, published);
+  assert.equal(accepted.at(-1), written.at(-1));
+  // A burst may split into several batches. Every accepted row must advance through the actual writes.
+  let start = 0;
+  for (const name of accepted) {
+    const index = name === null ? -1 : written.indexOf(name, start);
+    assert.ok(index >= 0, JSON.stringify({ written, accepted, published }));
+    start = index + 1;
+  }
+}
+
 /** @typedef {{kind:string,state?:string,waiting?:boolean,root?:string,modRoot?:string,sessionUpdates?:number,at:number}} SourceEvent */
-/** @typedef {{kind:string,sessions:number,round:number,milliseconds:number,afterWriteMs:number,writeOffsetsMs:number[],acceptedNames:string[],published:number,queries:Record<string,number>}} SourceSample */
+/** @typedef {{kind:string,sessions:number,round:number,milliseconds:number,afterWriteMs:number,writeOffsetsMs:number[],acceptedNames:(string|null)[],published:number,queries:Record<string,number>}} SourceSample */
 /** @param {{app:Awaited<ReturnType<typeof import('../runtime.mjs').startDesktop>>,fixture:Awaited<ReturnType<typeof import('../sample.mjs').prepareSample>>,check:(name:string,operation:()=>Promise<void>)=>Promise<void>,options:{rounds:number,warmup:number,soak:number},artifacts:string,runs:import('../../shared/test-report.mjs').TestRun[]}} context */
 export async function sourcePerformance({ app, fixture, check, options, artifacts, runs }) {
   const { main: page } = app;
@@ -117,7 +130,7 @@ export async function sourcePerformance({ app, fixture, check, options, artifact
       ${stores}.get('project-sync').$onAction(({name})=>{
         if(name==='complete'&&audit.marker) {
           const row=Object.values(${state}.rows).find(row=>row.data.name?.startsWith(audit.marker));
-          audit.acceptedNames.push(row?.data.name);
+          audit.acceptedNames.push(row?.data.name ?? null);
         }
       });
     })()`);
@@ -131,6 +144,7 @@ export async function sourcePerformance({ app, fixture, check, options, artifact
         `void Object.assign(window.__sourceAudit,{events:[],queries:{},acceptedNames:[],marker:${JSON.stringify(editsTable ? marker : null)}})`,
       );
       const writeOffsetsMs = /** @type {number[]} */ ([]);
+      const written = /** @type {string[]} */ ([]);
       const started = performance.now();
       /** @param {string} path @param {string} content */
       async function write(path, content) {
@@ -146,7 +160,9 @@ export async function sourcePerformance({ app, fixture, check, options, artifact
         const writes = kind === 'csv' ? 1 : 20;
         for (let index = 0; index < writes; index++) {
           const next = [...columns];
-          next[nameIndex] = index === writes - 1 ? marker : marker + '_' + index;
+          const name = index === writes - 1 ? marker : marker + '_' + index;
+          next[nameIndex] = name;
+          written.push(name);
           csv = originalCsv.replace(sourceRow, next.join(','));
           await write(table, csv);
           if (index < writes - 1) await delay(10);
@@ -162,7 +178,7 @@ export async function sourcePerformance({ app, fixture, check, options, artifact
       } else if (kind === 'same-content') await write(table, csv);
       if (kind === 'rescan' || kind === 'changed-rescan')
         await evaluate(invoke + '("retry_source_watch",{root:' + JSON.stringify(manifest.modRoot) + '})');
-      /** @type {{events:SourceEvent[],queries:Record<string,number>,acceptedNames:string[]}} */
+      /** @type {{events:SourceEvent[],queries:Record<string,number>,acceptedNames:(string|null)[]}} */
       const result = await evaluate(`(async()=>{
         const started=performance.now();
         while(performance.now()-started<30000){
@@ -182,10 +198,7 @@ export async function sourcePerformance({ app, fixture, check, options, artifact
       if (kind === 'same-content') assert.equal(saved.length, 0);
       else if (kind !== 'rescan') assert.ok(saved.length > 0);
       for (const event of saved) assert.equal(event.sessionUpdates, count);
-      if (editsTable) {
-        assert.equal(result.acceptedNames.length, saved.length);
-        assert.equal(result.acceptedNames.at(-1), marker);
-      }
+      if (editsTable) assertSourceNames(written, result.acceptedNames, saved.length);
       samples.push({
         kind,
         sessions: count,
