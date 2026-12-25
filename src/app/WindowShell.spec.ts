@@ -1,6 +1,10 @@
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
-import { nextTick } from 'vue';
+import { h, nextTick } from 'vue';
+import { NConfigProvider } from 'naive-ui/es/config-provider';
+import { NEmpty } from 'naive-ui/es/empty';
+import { NInput } from 'naive-ui/es/input';
+import { NSelect } from 'naive-ui/es/select';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import WindowShell from './WindowShell.vue';
 import WindowRuntime from './WindowRuntime.vue';
@@ -52,13 +56,34 @@ function register(sessionId: string, modRoot: string, starsectorRoot: string) {
   useProjectStore().registerProjectManifest({ ...update.content.manifest, starsectorRoot });
   useWorkspaceStore().registerMod({ modRoot, displayName: sessionId, version: '', status: 'ready' });
 }
+const provider = { template: '<div><slot /></div>' };
 function mountWindow(mode: 'main' | 'child') {
-  const provider = { template: '<div><slot /></div>' };
   wrapper = mount(WindowShell, {
     props: { mode },
     global: { stubs: { NConfigProvider: provider, NMessageProvider: provider, NDialogProvider: provider, NPopover: nPopover } },
   });
 }
+
+it.each(['main', 'child'] as const)('localizes default controls in a %s window and keeps explicit hints and data', (mode) => {
+  wrapper = mount(WindowShell, {
+    props: { mode },
+    global: { components: { NConfigProvider }, stubs: { NMessageProvider: provider, NDialogProvider: provider, NPopover: nPopover } },
+    slots: {
+      default: () => [h(NInput), h(NInput, { placeholder: '搜索 ID/名称', defaultValue: 'Assault' }), h(NSelect), h(NEmpty)],
+    },
+  });
+  expect(
+    wrapper.findAllComponents(NInput).map((control) => {
+      const input = control.get('input').element;
+      return [input.placeholder, input.value];
+    }),
+  ).toEqual([
+    ['请输入', ''],
+    ['搜索 ID/名称', 'Assault'],
+  ]);
+  expect(wrapper.getComponent(NSelect).text()).toBe('请选择');
+  expect(wrapper.getComponent(NEmpty).text()).toBe('无数据');
+});
 
 describe('window Core root assembly', () => {
   it.each(['main', 'child'] as const)('shares the initial %s source with assets and three warning toasts', async (mode) => {

@@ -1,5 +1,5 @@
 <template>
-  <n-config-provider :theme="naiveTheme" :theme-overrides="themeOverrides">
+  <n-config-provider :locale="zhCN" :theme="naiveTheme" :theme-overrides="themeOverrides">
     <n-message-provider :duration="0" closable container-class="app-toast-container">
       <n-dialog-provider>
         <WindowRuntime :when-root-ready="coreSource.whenRootReady"
@@ -17,6 +17,7 @@
 <script setup lang="ts">
 import { computed, onScopeDispose } from 'vue';
 import WindowTooltip from '@/app/components/WindowTooltip.vue';
+import zhCN from 'naive-ui/es/locales/common/zhCN';
 import { darkTheme } from 'naive-ui/es/themes';
 import { IMMERSIVE_COLORS } from '@/domain/immersive/appearance';
 import WindowRuntime from '@/app/WindowRuntime.vue';
