@@ -677,6 +677,10 @@ export function createBrowserWorkspace(
           missingPaths: file ? [] : [path],
           currentSources,
           baseVersions: [...(file?.baseVersions ?? [receiver.version(path)]), ...(companion?.baseVersions ?? [])],
+          composition:
+            origin.kind === 'miscConfig'
+              ? (receiver.model.miscFiles.find((entry) => entry.kind === origin.file)?.composition ?? null)
+              : (entity?.composition ?? null),
           resourceRefs: entity?.resourceRefs ?? {},
         } satisfies T.JsonRecoveryPlan;
       }

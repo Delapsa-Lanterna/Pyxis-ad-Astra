@@ -1,4 +1,4 @@
-use super::super::session::{lock_session, session_handle};
+use super::super::session::{lock_ready_session, lock_session, session_handle};
 use crate::domain::{entity_identity, json_composition, misc_config};
 use crate::errors::{AppError, AppResult};
 use crate::io::{
@@ -11,7 +11,7 @@ use crate::models::{
     JsonRecoveryRequest, JsonSourceIdentity,
 };
 use crate::services::project;
-use crate::services::project::query::entity_presentation::EntityPresentation;
+use crate::services::project::query::entity_presentation::{self, EntityPresentation};
 use crate::services::project::query::json_layers;
 use crate::services::project::sources::project_csv;
 use crate::{io, parsers};
@@ -82,6 +82,13 @@ pub fn prepare_json_source_recovery(request: JsonRecoveryRequest) -> AppResult<J
     let mut current = BTreeMap::new();
     let mut documents = BTreeMap::new();
     let mut index = None;
+    let config_layers = match &request.origin {
+        JsonDocumentOrigin::MiscConfig { file } => Some(json_layers::query_json_composition(
+            &request.session_id,
+            misc_config::misc_config_path(*file),
+        )?),
+        _ => None,
+    };
     for (key, relative, json) in paths {
         let path = boundary.resolve_relative_target(&relative, "JSON recovery source")?;
         let version = if !path
@@ -102,14 +109,14 @@ pub fn prepare_json_source_recovery(request: JsonRecoveryRequest) -> AppResult<J
             let (version, source) = read_versioned_json(&path)?;
             documents.insert(key.to_string(), JsonFileContent::from(&source));
             let value = source.content.to_json()?;
-            if let JsonDocumentOrigin::MiscConfig { file } = request.origin {
-                let composition =
-                    json_layers::query_json_composition(&request.session_id, &relative)?;
-                let effective = json_composition::compose_game_json(&composition, &value)?;
+            if let (JsonDocumentOrigin::MiscConfig { file }, Some(composition)) =
+                (&request.origin, &config_layers)
+            {
+                let effective = json_composition::compose_game_json(composition, &value)?;
                 misc_config::validate_misc_config(
-                    file,
+                    *file,
                     &effective,
-                    &parsers::bundled_schema(misc_config::misc_config_schema_id(file))["root"],
+                    &parsers::bundled_schema(misc_config::misc_config_schema_id(*file))["root"],
                     false,
                 )
                 .map_err(|error| error.at_path(&path))?;
@@ -150,24 +157,24 @@ pub fn prepare_json_source_recovery(request: JsonRecoveryRequest) -> AppResult<J
             }
         }
     }
-    let resource_refs = if let Some(target) = original.as_ref() {
+    let (composition, resource_refs) = if let Some(target) = original.as_ref() {
         let handle = session_handle(&request.session_id)?;
-        let session = lock_session(&handle)?;
+        let session = lock_ready_session(&handle)?;
         let mission = serde_json::json!({"descriptor": current.get("descriptor")});
         let data = if target.kind == EntityKind::Mission {
             Some(&mission)
         } else {
             current.get("file")
         };
-        data.map(|data| {
-            EntityPresentation::new(&session)
-                .read(target, data, false)
-                .map(|(_, resources)| resources)
-        })
-        .transpose()?
-        .unwrap_or_default()
+        match data {
+            Some(data) => EntityPresentation::new(&session).read(target, data, false)?,
+            None => (
+                entity_presentation::entity_composition(&session, target, &mut None)?,
+                BTreeMap::new(),
+            ),
+        }
     } else {
-        BTreeMap::new()
+        (config_layers, BTreeMap::new())
     };
     Ok(JsonRecoveryPlan {
         documents,
@@ -175,6 +182,7 @@ pub fn prepare_json_source_recovery(request: JsonRecoveryRequest) -> AppResult<J
         base_versions: versions,
         missing_paths: missing,
         current_sources: current,
+        composition,
         resource_refs,
     })
 }

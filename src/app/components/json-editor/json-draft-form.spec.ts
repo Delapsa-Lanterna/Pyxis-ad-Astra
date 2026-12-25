@@ -344,6 +344,7 @@ beforeEach(() => {
             entity.kind === 'mission'
               ? { descriptor: data.descriptor!, text: data.text!, index: { rows: [{ isComment: false, data: data.list! }] } }
               : { file: data },
+          composition: entity.composition,
           resourceRefs: entity.resourceRefs,
         };
       }
@@ -354,6 +355,7 @@ beforeEach(() => {
         documents: { file: jsonFileFixture(source.modInfo!) },
         baseVersions: source.baseVersions,
         currentSources: { file: source.modInfo! },
+        composition: null,
         resourceRefs: {},
       };
     },
@@ -984,6 +986,7 @@ describe('JSON common workspace and form', () => {
       missingPaths: saved ? [] : [definition.path],
       currentSources: {},
       documents: {},
+      composition: null,
       resourceRefs: {},
     }));
     mocks.miscSave.mockImplementation(async () => {
@@ -1041,6 +1044,7 @@ describe('JSON common workspace and form', () => {
       missingPaths: exists ? [] : ['data/strings/strings.json'],
       currentSources: {},
       documents: {},
+      composition: null,
       resourceRefs: {},
     }));
     mocks.miscSave.mockImplementation(async () => {
@@ -1325,6 +1329,7 @@ describe('JSON common workspace and form', () => {
         baseVersions: [],
         currentSources: {},
         documents: {},
+        composition: null,
         resourceRefs: {},
         missingPaths: request.origin.kind === 'entity' && request.origin.target.id === 'a' ? ['source.json'] : [],
       }));
@@ -1354,7 +1359,15 @@ describe('JSON common workspace and form', () => {
     entities.delete(key('s1', kind, 'a'));
     mocks.prepare.mockImplementation(async (request: JsonRecoveryRequest) =>
       request.origin.kind === 'entity' && request.origin.target.id === 'a'
-        ? { request, baseVersions: [], currentSources: {}, documents: {}, resourceRefs: {}, missingPaths: ['source.json'] }
+        ? {
+            request,
+            baseVersions: [],
+            currentSources: {},
+            documents: {},
+            composition: null,
+            resourceRefs: {},
+            missingPaths: ['source.json'],
+          }
         : prepare(request),
     );
     void projectChangeFixture('s1', {
@@ -1526,6 +1539,7 @@ describe('composed JSON detail adoption', () => {
       currentSources: { file: file.data },
       documents: { file: file.document },
       missingPaths: [],
+      composition,
       resourceRefs: {},
     }));
     mocks.miscSave.mockImplementation(async (input) => {

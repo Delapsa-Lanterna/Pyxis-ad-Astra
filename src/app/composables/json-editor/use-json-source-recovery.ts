@@ -1,4 +1,4 @@
-import { computed, shallowRef, watch, type Ref } from 'vue';
+import { watch, type Ref } from 'vue';
 import { prepareJsonSourceRecovery } from '@/services/json-recovery.service';
 import { recreateJsonSources } from '@/services/json-recovery.service';
 import { useQueryReadOwner } from '@/app/composables/use-query-read-owner';
@@ -20,16 +20,17 @@ export function useJsonSourceRecovery(options: {
 }) {
   const { session, feedback } = options,
     reads = useQueryReadOwner();
-  const plan = shallowRef<JsonRecoveryPlan | null>(null);
-  async function refresh() {
+  async function refresh(accept?: (value: JsonRecoveryPlan) => void): Promise<JsonRecoveryPlan | null> {
+    let plan: JsonRecoveryPlan | null = null;
     const target = session.currentTarget.value!;
     const request = { sessionId: target.sessionId, modRoot: target.modRoot, origin: jsonDocumentOrigin(target) };
-    const accepted = await reads.consume('recovery', request, () => prepareJsonSourceRecovery(request), {
+    await reads.consume('recovery', request, (signal) => prepareJsonSourceRecovery(request, signal), {
       ready: (value) => {
-        plan.value = value;
+        plan = value;
+        accept?.(value);
       },
     });
-    return accepted ? plan.value : null;
+    return plan;
   }
   async function recreate() {
     try {
@@ -69,6 +70,7 @@ export function useJsonSourceRecovery(options: {
                 nexerelin: actual.documents.nexerelin,
                 receipt: result,
                 resources: actual.resourceRefs,
+                composition: actual.composition ?? undefined,
                 recovery: actual,
               },
             };
@@ -87,13 +89,6 @@ export function useJsonSourceRecovery(options: {
     },
     { flush: 'sync' },
   );
-  watch(
-    session.currentTargetKey,
-    () => {
-      reads.revoke();
-      plan.value = null;
-    },
-    { flush: 'sync' },
-  );
-  return { refresh, recreate, missing: computed(() => Boolean(plan.value?.missingPaths.length)), cancelRead: () => reads.revoke() };
+  watch(session.currentTargetKey, () => reads.revoke(), { flush: 'sync' });
+  return { refresh, recreate };
 }

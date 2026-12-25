@@ -596,6 +596,10 @@ fn merged_config_save_validation() {
     })
     .unwrap();
     assert_eq!(recovery.current_sources["file"], json!({"music":{}}));
+    assert_eq!(
+        serde_json::to_value(recovery.composition.unwrap()).unwrap(),
+        serde_json::to_value(read.composition).unwrap()
+    );
     for invalid in [
         json!({"music":{"empty_track":[{"source":"sounds/music","files":[]}]}}),
         json!({"new_effect":[{}]}),

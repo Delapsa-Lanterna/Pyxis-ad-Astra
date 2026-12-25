@@ -217,6 +217,7 @@ export async function dispatch(command: string, args: Record<string, unknown>, m
         baseVersions: file?.baseVersions ?? [{ path: model.manifest.modRoot + '/' + definition.path, fingerprint: null }],
         missingPaths: file ? [] : [definition.path],
         currentSources: file ? { file: file.data } : {},
+        composition: file?.composition ?? null,
         resourceRefs: {},
       } satisfies JsonRecoveryPlan;
     }

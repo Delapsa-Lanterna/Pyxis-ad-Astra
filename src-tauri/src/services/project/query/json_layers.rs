@@ -609,12 +609,15 @@ mod tests {
             .unwrap()
             .unwrap();
         let list = entities::query_entity_list(&local.session_id, EntityKind::Faction).unwrap();
-        let plan = prepare_json_source_recovery(JsonRecoveryRequest {
-            session_id: local.session_id.clone(),
-            mod_root: local.mod_root.clone(),
-            origin: (&entity.target).into(),
-        })
-        .unwrap();
+        let recover = || {
+            prepare_json_source_recovery(JsonRecoveryRequest {
+                session_id: local.session_id.clone(),
+                mod_root: local.mod_root.clone(),
+                origin: (&entity.target).into(),
+            })
+            .unwrap()
+        };
+        let plan = recover();
         let resource = &entity.resource_refs["logo"];
         assert_eq!(resource.source, ResourceSource::Reference);
         assert_eq!(
@@ -646,9 +649,18 @@ mod tests {
             let ids = order.map(|manifest| manifest.session_id.clone()).to_vec();
             project::set_reference_order(ids.clone()).unwrap();
             project::set_reference_sources(&ids).unwrap();
+            let recovered = recover();
             let entity = entities::query_entity(&local.session_id, EntityKind::Faction, "example")
                 .unwrap()
                 .unwrap();
+            assert_eq!(
+                serde_json::to_value(&recovered.composition).unwrap(),
+                serde_json::to_value(&entity.composition).unwrap()
+            );
+            assert_eq!(
+                serde_json::to_value(&recovered.resource_refs).unwrap(),
+                serde_json::to_value(&entity.resource_refs).unwrap()
+            );
             let composition = entity.composition.unwrap();
             assert_eq!(
                 composition.layers.len(),
@@ -659,6 +671,7 @@ mod tests {
             assert_eq!(effective["knownShips"]["hulls"], expected);
         }
         project::set_reference_sources(&Vec::new()).unwrap();
+        assert!(recover().composition.unwrap().layers.is_empty());
         let detached = entities::query_entity(&local.session_id, EntityKind::Faction, "example")
             .unwrap()
             .unwrap();

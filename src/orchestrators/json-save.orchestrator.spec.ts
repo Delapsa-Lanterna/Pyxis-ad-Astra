@@ -66,6 +66,7 @@ vi.mock('@/services/json-recovery.service', async () => ({
     baseVersions: [],
     missingPaths: [],
     currentSources: {},
+    composition: null,
     resourceRefs: {},
   }),
 }));

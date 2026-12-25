@@ -228,7 +228,10 @@ mod tests {
                         );
                     }
                 }
-                if kind == EntityKind::Faction {
+                if matches!(
+                    kind,
+                    EntityKind::Faction | EntityKind::Variant | EntityKind::Skin
+                ) {
                     let plan = prepare_json_source_recovery(JsonRecoveryRequest {
                         session_id: manifest.session_id.clone(),
                         mod_root: manifest.mod_root.clone(),
@@ -236,6 +239,10 @@ mod tests {
                     })
                     .unwrap();
                     assert_eq!(plan.current_sources["file"], local);
+                    assert_eq!(
+                        serde_json::to_value(&plan.composition).unwrap(),
+                        serde_json::to_value(&detail.composition).unwrap()
+                    );
                     assert_eq!(
                         serde_json::to_value(&plan.resource_refs).unwrap(),
                         serde_json::to_value(&detail.resource_refs).unwrap()

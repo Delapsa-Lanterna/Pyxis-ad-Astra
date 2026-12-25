@@ -7,6 +7,7 @@ import { transferVariantWeaponSlots } from '@/domain/json-editor/json-variant-we
 import {
   configDocumentKey,
   jsonDocumentId,
+  jsonDocumentRecord,
   jsonDocumentIssues,
   jsonRecoveryValue,
   type ConfigDocumentTarget,
@@ -17,7 +18,9 @@ import { miscConfigDefinition } from '@/domain/misc-config';
 import { createFieldInputs } from '@/shared/runtime/field-inputs';
 import { createEditorProblems } from '@/shared/runtime/editor-problems';
 import { requireRowData } from '@/shared/lib/row-data';
-import { relativePathFromRoot } from '@/shared/lib/paths';
+import { hasEntityInvalidation, querySessionEntityList } from '@/services/entity-query.service';
+import { hasMiscConfigInvalidation } from '@/services/misc-config.service';
+import { normalizeFsPath, relativePathFromRoot } from '@/shared/lib/paths';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import { AppError } from '@/shared/lib/errors';
 import { beginSavedWrite, observeSavedContent, sessionContentUpdate } from '@/orchestrators/project-sync.orchestrator';
@@ -47,7 +50,7 @@ import type { JsonFileContent, DocumentEdit } from '@/shared/types';
 export function useJsonDocumentSession(definition: JsonDocumentDefinition, record: JsonDocumentRecord, feedback: AppFeedback) {
   const editors = useJsonEditorStore(),
     { target } = record;
-  return editors.retainDocument(configDocumentKey(target), target.sessionId, target.modRoot, () => {
+  const retained = editors.retainDocument(configDocumentKey(target), target.sessionId, target.modRoot, () => {
     const scope = effectScope(true);
     const session = scope.run(() => createSession(definition, record, feedback))!;
     let key = configDocumentKey(target);
@@ -65,6 +68,8 @@ export function useJsonDocumentSession(definition: JsonDocumentDefinition, recor
     );
     return { value: { session }, dispose: () => scope.stop() };
   }).session;
+  retained.acceptRecord(record);
+  return retained;
 }
 
 function createSession(definition: JsonDocumentDefinition, record: JsonDocumentRecord, feedback: AppFeedback) {
@@ -142,7 +147,6 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
   });
   function setDraft(value: RowData) {
     reads.revoke();
-    recovery.cancelRead();
     if (definition.kind === 'variant' && settings.editMode === 'smart') value = transferVariantWeaponSlots(projection.value, value);
     document.update(value, (value, path) => prepareSchemaAtPath(value, path, schema.value));
     touch();
@@ -168,14 +172,33 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
       !(id && (id === submittedRequestId || id === baselineSnapshot.value.requestId))
     );
   }
+  function acceptPresentation(layers: JsonDocumentRecord['composition'], resources?: JsonDocumentRecord['resources']) {
+    const baseline = baselineSnapshot.value;
+    const meta = baseline.meta;
+    const next = resources ?? meta.resources;
+    if (stableDeepEqual(layers, meta.composition, true) && stableDeepEqual(next, meta.resources)) return;
+    baselineSnapshot.value = { ...baseline, meta: { ...meta, composition: layers, resources: next } };
+  }
+  function acceptRecord(next: JsonDocumentRecord) {
+    if (disposed || saving.value || prepared || configDocumentKey(next.target) !== currentTargetKey.value) return;
+    acceptPresentation(next.composition, next.resources);
+  }
   function applyExternalForTarget(snapshot: JsonDocumentSnapshot) {
     if (disposed || configDocumentKey(snapshot.target) !== currentTargetKey.value) return 'obsolete' as const;
-    if (saving.value || prepared) {
-      refreshQueued = true;
-      return 'obsolete' as const;
+    // Preparation may add a null version for a missing optional companion and order paths differently.
+    const files = (value: JsonDocumentSnapshot) =>
+      Object.fromEntries(
+        value.baseVersions
+          .filter((version) => version.fingerprint !== null)
+          .map((version) => [normalizeFsPath(version.path), version.fingerprint]),
+      );
+    if (stableDeepEqual(files(snapshot), files(baselineSnapshot.value))) {
+      acceptPresentation(snapshot.meta.composition, snapshot.meta.resources);
+      pendingSnapshot.value = null;
+      return 'baseline' as const;
     }
-    if (stableDeepEqual(snapshot.baseVersions, baselineSnapshot.value.baseVersions)) return 'baseline' as const;
     if (dirty.value) {
+      acceptPresentation(snapshot.meta.composition);
       pendingSnapshot.value = snapshot;
       return 'pending' as const;
     }
@@ -191,23 +214,40 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
     publish(snapshot, 'identity');
     return true;
   }
-  async function refresh() {
-    if (saving.value || prepared) {
+  async function refresh(afterSave = false) {
+    if ((!afterSave && saving.value) || prepared) {
       refreshQueued = true;
       return;
     }
-    const target = currentTarget.value!;
-    const plan = await recovery.refresh();
-    if (!plan) return;
-    sourceMissing.value = plan.missingPaths.length > 0;
-    if (sourceMissing.value) return;
-    const baseline = baselineSnapshot.value;
-    const document = plan.documents[target.kind === 'mission' ? 'descriptor' : 'file']!;
-    applyExternalForTarget({
-      target,
-      value: jsonRecoveryValue(target, plan, baseline.value),
-      baseVersions: plan.baseVersions,
-      meta: { ...baseline.meta, document, nexerelin: plan.documents.nexerelin, resources: plan.resourceRefs, receipt: null },
+    const target = currentTarget.value!,
+      generation = context.value.baselineGeneration,
+      edit = revision.value;
+    await recovery.refresh((plan) => {
+      if (disposed || generation !== context.value.baselineGeneration || configDocumentKey(target) !== currentTargetKey.value) return;
+      if ((!afterSave && saving.value) || prepared) {
+        refreshQueued = true;
+        return;
+      }
+      const layers = plan.composition ?? undefined;
+      // Local edits revoke the pending file handoff, but never freeze the lower layers.
+      if (edit !== revision.value) {
+        acceptPresentation(layers);
+        return;
+      }
+      sourceMissing.value = plan.missingPaths.length > 0;
+      if (sourceMissing.value) {
+        pendingSnapshot.value = null;
+        acceptPresentation(layers);
+        return;
+      }
+      const baseline = baselineSnapshot.value;
+      const document = plan.documents[target.kind === 'mission' ? 'descriptor' : 'file']!;
+      applyExternalForTarget({
+        target,
+        value: jsonRecoveryValue(target, plan, baseline.value),
+        baseVersions: plan.baseVersions,
+        meta: { document, nexerelin: plan.documents.nexerelin, resources: plan.resourceRefs, composition: layers, receipt: null },
+      });
     });
   }
   const session = {
@@ -324,9 +364,14 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
         {
           targets: [(): Promise<void> => releaseNativeWindowTargets(task.id)],
           refresh: async () => {
-            if (!disposed && refreshQueued) {
-              await refreshAfterSave();
+            while (!disposed && refreshQueued && !prepared) {
               refreshQueued = false;
+              try {
+                await refresh(true);
+              } catch (error) {
+                refreshQueued = true;
+                throw error;
+              }
             }
           },
         },
@@ -348,13 +393,6 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
       });
     pendingSave = operation;
     return operation;
-  }
-  async function refreshAfterSave() {
-    const snapshot = await loadJsonDocument(currentTarget.value!);
-    if (!disposed && configDocumentKey(snapshot.target) === currentTargetKey.value) {
-      if (dirty.value) pendingSnapshot.value = snapshot;
-      else loadBaseForTarget(snapshot);
-    }
   }
   async function saveActual(writer?: JsonDocumentWriter): Promise<DocumentSaveResult> {
     if (!writer && !dirty.value) return { status: 'noop' };
@@ -457,8 +495,28 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
   onScopeDispose(
     observeSavedContent((event) => {
       if (!acceptsSaveDelivery(currentTarget.value!, event.result.requestId)) return;
-      if (sessionContentUpdate(event, currentTarget.value!.sessionId) && active.value) return refresh();
-      return undefined;
+      const target = currentTarget.value!;
+      const update = sessionContentUpdate(event, target.sessionId);
+      if (!update) return;
+      if (active.value || saving.value || prepared) return refresh();
+      const kind = target.kind;
+      if (kind === 'misc-config') {
+        if (hasMiscConfigInvalidation(update.invalidation, target.modRoot, miscConfigDefinition(target.id).kind)) return refresh();
+        return;
+      }
+      if (kind === 'mod-info' || kind === 'mission') return;
+      // Inactive documents share the catalog read with the list instead of querying every file.
+      if (hasEntityInvalidation(update.invalidation, 'entity-list', kind)) {
+        return reads
+          .consume('layers', target, (signal) => querySessionEntityList(target.sessionId, kind, signal), {
+            ready: (entities) => {
+              const entry = entities.find((item) => item.id === target.id && item.target.write.relPath === target.entity?.write.relPath);
+              if (entry && !active.value) acceptRecord(jsonDocumentRecord(target.sessionId, target.modRoot, entry));
+            },
+          })
+          .then(() => undefined);
+      }
+      return hasEntityInvalidation(update.invalidation, 'entity-detail', kind, target.id) ? refresh() : undefined;
     }),
   );
   onScopeDispose(() => {
@@ -469,6 +527,7 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
   });
   return {
     ...actions,
+    acceptRecord,
     document,
     revision,
     active,

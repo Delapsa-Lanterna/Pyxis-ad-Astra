@@ -1,6 +1,7 @@
 use crate::models::file_content::{JsonFileContent, JsonWrite};
 use crate::models::{
-    FileVersion, JsonDocumentOrigin, ProjectSessionId, ResourceRef, project_identity,
+    FileVersion, JsonComposition, JsonDocumentOrigin, ProjectSessionId, ResourceRef,
+    project_identity,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -22,6 +23,7 @@ pub struct JsonRecoveryPlan {
     pub base_versions: Vec<FileVersion>,
     pub missing_paths: Vec<String>,
     pub current_sources: BTreeMap<String, Value>,
+    pub composition: Option<JsonComposition>,
     pub resource_refs: BTreeMap<String, ResourceRef>,
 }
 

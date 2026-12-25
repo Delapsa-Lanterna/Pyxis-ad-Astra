@@ -21,6 +21,7 @@ import { initializeSettingsStore, useSettingsStore } from '@/stores/settings.sto
 import { createSettingsFixture } from '@/test/fixtures/settings';
 import { jsonEntityFixture } from '@/test/fixtures/json-editor';
 import { jsonFileFixture } from '@/test/fixtures/json-file';
+import { composeJson } from '@/domain/json-composition';
 import { projectJsonValue } from '@/domain/json-document';
 import type { JsonFileSave } from '@/shared/types';
 import type { ModInfoSave } from '@/shared/types';
@@ -54,6 +55,7 @@ import type * as MiscConfigServiceModule from '@/services/misc-config.service';
 vi.mock('@/services/window.service', () => ({ releaseNativeWindowTargets: vi.fn(async () => {}) }));
 const mocks = vi.hoisted(() => ({
   read: vi.fn<typeof EntityQueryServiceModule.querySessionEntity>(),
+  list: vi.fn<typeof EntityQueryServiceModule.querySessionEntityList>(),
   saveFile: vi.fn(),
   saveIndexed: vi.fn<typeof JsonSaveOrchestratorModule.saveIndexedEntityAction>(),
   saveMod: vi.fn<typeof JsonEntityServiceModule.saveModInfo>(),
@@ -67,6 +69,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/services/entity-query.service', async (original) => ({
   ...(await original<typeof EntityQueryServiceModule>()),
   querySessionEntity: mocks.read,
+  querySessionEntityList: mocks.list,
 }));
 vi.mock('@/app/composables/use-core-schema', () => ({ useCoreSchema: () => ({ getMergedSchema: getSchema }) }));
 vi.mock('@/services/json-file.service', async (original) => ({
@@ -184,6 +187,7 @@ async function prepare(request: JsonRecoveryRequest): Promise<JsonRecoveryPlan> 
         entity.kind === 'mission'
           ? { descriptor: data.descriptor!, text: data.text!, index: { rows: [{ isComment: false, data: data.list! }] } }
           : { file: data },
+      composition: entity.composition,
       resourceRefs: entity.resourceRefs,
     };
   }
@@ -194,6 +198,7 @@ async function prepare(request: JsonRecoveryRequest): Promise<JsonRecoveryPlan> 
     documents: { file: jsonFileFixture(origin.kind === 'modInfo' ? manifest.modInfo! : {}) },
     baseVersions: manifest.baseVersions,
     currentSources: { file: origin.kind === 'modInfo' ? manifest.modInfo! : {} },
+    composition: null,
     resourceRefs: {},
   };
 }
@@ -238,6 +243,9 @@ beforeEach(() => {
     baseVersions: payload.baseVersions.map((v: { path: string }) => ({ ...v, fingerprint: 'saved' })),
   }));
   mocks.read.mockImplementation(async (session: string, kind: string, id: string) => entities.get(session + ':' + kind + ':' + id) ?? null);
+  mocks.list.mockImplementation(async (sessionId, kind) =>
+    [...entities.entries()].filter(([name]) => name.startsWith(sessionId + ':' + kind + ':')).map(([, entry]) => entry),
+  );
   mocks.prepare.mockImplementation(prepare);
   mocks.saveFile.mockImplementation(async (write: JsonFileSave) => {
     const { sessionId: session, modRoot: root, nextId: id, previousId: previous, relPath } = write;
@@ -296,7 +304,129 @@ afterEach(() => {
   useJsonEditorStore().releaseSession('s1');
   useJsonEditorStore().releaseSession('s2');
 });
+function inheritedVariant(...names: string[]): NonNullable<EntityData['composition']> {
+  return {
+    replace: false,
+    excluded: [],
+    layers: names.map((name) => {
+      const root = 'M:/source-' + name,
+        relPath = 'data/variants/a.variant',
+        path = root + '/' + relPath;
+      return {
+        data: { displayName: name },
+        version: { path, fingerprint: name },
+        replace: false,
+        source: { source: 'reference', root, relPath, path, reference: { sessionId: 'ref-' + name, modRoot: root } },
+      };
+    }),
+  };
+}
+function sparseVariant() {
+  const entity = jsonEntityFixture('variant');
+  entity.data = { variantId: 'a', hullId: 'hull', weaponGroups: [] };
+  entity.composition = inheritedVariant('old');
+  entities.set('s1:variant:a', entity);
+  const bind = () => useJsonDocumentSession(JSON_DOCUMENT_DEFINITIONS.variants, jsonDocumentRecord('s1', 'M:/one', entity), feedback);
+  const doc = bind();
+  const effective = () => composeJson(doc.draftValue.value, doc.composition.value);
+  return { entity, doc, bind, effective };
+}
 describe('complete JSON document runtime', () => {
+  it.each([true, false].flatMap((active) => [true, false].map((dirty) => ({ active, dirty }))))(
+    'updates inherited values, order and removal with active=$active and dirty=$dirty',
+    async ({ active, dirty }) => {
+      const { entity, doc, bind, effective } = sparseVariant();
+      doc.setActive(true, true);
+      if (dirty) doc.draftValue.value = { ...doc.draftValue.value, fluxVents: 7 };
+      if (!active) doc.setActive(false);
+      const draft = doc.draftValue.value,
+        version = doc.record.value.baseVersions,
+        local = doc.record.value.document;
+      const cancel = vi.fn(),
+        commit = vi.fn(() => null);
+      const release = doc.inputs.register({ key: 'raw', label: 'raw', dirty: ref(dirty), focus: vi.fn(), cancel, commit });
+      expect(effective().displayName).toBe('old');
+      for (const names of [['new'], ['first', 'second'], ['second', 'first'], [], ['again']]) {
+        entity.composition = names.length ? inheritedVariant(...names) : null;
+        entity.resourceRefs = names.length
+          ? { icon: { ownerKind: 'variant', ownerId: 'a', key: 'icon', source: 'core', relPath: names[0] + '.png' } }
+          : {};
+        await projectChangeFixture('s1', { ...savedWriteFixture().invalidation, session: true });
+        expect(effective().displayName).toBe(names.at(-1));
+        expect(doc.composition.value).toEqual(entity.composition ?? undefined);
+        expect(doc.record.value.resources).toEqual(entity.resourceRefs);
+        expect(doc.record.value.document).toBe(local);
+        expect(doc.record.value.baseVersions).toBe(version);
+        expect(doc.draftValue.value).toBe(draft);
+        expect(doc.dirty.value).toBe(dirty);
+        expect(doc.externalUpdateNotice.value).toBe('');
+      }
+      expect(mocks.prepare).toHaveBeenCalledTimes(active ? 5 : 0);
+      expect(mocks.list).toHaveBeenCalledTimes(active ? 0 : 5);
+      entity.composition = inheritedVariant('rebound');
+      expect(bind()).toBe(doc);
+      expect(effective().displayName).toBe('rebound');
+      expect(doc.draftValue.value.displayName).toBeUndefined();
+      expect(cancel).not.toHaveBeenCalled();
+      expect(commit).not.toHaveBeenCalled();
+      release();
+      if (dirty) {
+        expect(effective().fluxVents).toBe(7);
+        expect(await doc.undo()).toBe(true);
+        expect(effective().fluxVents).toBeUndefined();
+        expect(effective().displayName).toBe('rebound');
+      }
+    },
+  );
+  it('keeps pending external files distinct from local input and invalidates an older layer read', async () => {
+    const { entity, doc, effective } = sparseVariant();
+    let finish!: (plan: JsonRecoveryPlan) => void;
+    mocks.prepare.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    doc.setActive(true);
+    const late = await prepare(mocks.prepare.mock.lastCall![0]);
+    doc.draftValue.value = { ...doc.draftValue.value, fluxVents: 7 };
+    entity.composition = inheritedVariant('new');
+    const previous = entity.baseVersions;
+    entity.baseVersions = previous.map((item) => ({ ...item, fingerprint: 'other' }));
+    const change = () => projectChangeFixture('s1', { ...savedWriteFixture().invalidation, session: true });
+    await change();
+    finish(late);
+    await flushPromises();
+    expect(effective()).toMatchObject({ displayName: 'new', fluxVents: 7 });
+    expect(doc.externalUpdateNotice.value).toContain('外部');
+    expect(doc.record.value.baseVersions).toEqual(previous);
+    entity.baseVersions = previous;
+    await change();
+    expect(doc.externalUpdateNotice.value).toBe('');
+    expect(doc.dirty.value).toBe(true);
+  });
+  it('applies a queued layer refresh after save without consuming a later edit or the history', async () => {
+    const { doc, effective } = sparseVariant();
+    doc.setActive(true, true);
+    doc.draftValue.value = { ...doc.draftValue.value, fluxVents: 4 };
+    const writer = mocks.saveFile.getMockImplementation()!;
+    mocks.saveFile.mockImplementationOnce(async (...args: unknown[]) => {
+      await projectChangeFixture('s1', { ...savedWriteFixture().invalidation, session: true });
+      doc.draftValue.value = { ...doc.draftValue.value, fluxVents: 7 };
+      const result = await writer(...args);
+      entities.get('s1:variant:a')!.composition = inheritedVariant('after');
+      return result;
+    });
+    expect((await doc.save()).status).toBe('saved');
+    await savedContentWorks.at(-1)!.content;
+    expect(mocks.saveFile).toHaveBeenCalledOnce();
+    expect(mocks.prepare).toHaveBeenCalledOnce();
+    expect(doc.externalUpdateNotice.value).toBe('');
+    expect(effective()).toMatchObject({ displayName: 'after', fluxVents: 7 });
+    expect(await doc.undo()).toBe(true);
+    expect(effective()).toMatchObject({ displayName: 'after', fluxVents: 4 });
+    expect(doc.dirty.value).toBe(false);
+  });
   it('aggregates unmounted field errors, rejects the captured draft and preserves undo through correction', async () => {
     const doc = document();
     const original = deepClone(doc.draftValue.value);
@@ -419,7 +549,7 @@ describe('complete JSON document runtime', () => {
     doc.setActive(true);
     doc.setActive(false);
     const request: JsonRecoveryRequest = { sessionId: 's1', modRoot: 'M:/one', origin: { kind: 'modInfo' } };
-    complete({ request, baseVersions: [], missingPaths: ['late'], currentSources: {}, documents: {}, resourceRefs: {} });
+    complete({ request, baseVersions: [], missingPaths: ['late'], currentSources: {}, documents: {}, composition: null, resourceRefs: {} });
     await flushPromises();
     expect(doc.sourceMissing.value).toBe(false);
     expect(doc.draftValue.value.displayName).toBe('Saved');
@@ -490,6 +620,7 @@ describe('complete JSON document runtime', () => {
       missingPaths: ['data/strings/strings.json'],
       currentSources: {},
       documents: {},
+      composition: null,
       resourceRefs: {},
     }));
     doc.setActive(true);
@@ -695,6 +826,7 @@ describe('complete JSON document runtime', () => {
       missingPaths: baseline.baseVersions.map((version) => version.path.slice('M:/one/'.length)),
       documents: {},
       currentSources: {},
+      composition: null,
       resourceRefs: {},
     };
     mocks.prepare.mockResolvedValue(plan);
@@ -740,6 +872,7 @@ describe('complete JSON document runtime', () => {
         missingPaths: ['missing.json'],
         currentSources: {},
         documents: {},
+        composition: null,
         resourceRefs: {},
       }));
       doc.setActive(true);
@@ -803,6 +936,7 @@ describe('complete JSON document runtime', () => {
         missingPaths: [baseline.target.entity!.write.relPath],
         documents: {},
         currentSources: {},
+        composition: null,
         resourceRefs: {},
       };
       mocks.prepare.mockResolvedValue({ ...plan, missingPaths: outcome === 'reappeared' ? [] : plan.missingPaths });

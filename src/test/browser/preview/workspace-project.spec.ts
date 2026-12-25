@@ -160,7 +160,10 @@ describe('complete browser workspace fixtures', () => {
     const changed = { ...(projectJsonValue(file.document.content) as T.RowData), fixtureRefresh: true };
     project.textFiles.set(path, JSON.stringify(changed));
     project.versions.set(path, 'external');
+    if (entity && kind !== 'mission') entity.composition = { layers: [], excluded: ['inherited'], replace: true };
     const plan = await refresh();
+    const composition = misc ? project.model.miscFiles.find((entry) => entry.kind === misc.kind)?.composition : entity?.composition;
+    expect(plan.composition).toEqual(composition ?? null);
     expect(projectJsonValue(plan.documents[key]!.content)).toEqual(changed);
     expect(plan.currentSources[key]).toEqual(changed);
     expect(plan.baseVersions).toEqual([project.version(path)]);

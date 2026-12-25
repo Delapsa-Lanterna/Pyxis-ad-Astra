@@ -20,6 +20,7 @@ describe('browser sample service', () => {
     const plan = await invoke<JsonRecoveryPlan>('prepare_json_source_recovery', {
       payload: { sessionId: model.sessionId, modRoot: sampleRoot, origin: { kind: 'miscConfig', file: 'settings' } },
     });
+    expect(plan.composition).toEqual(model.miscFiles.find((entry) => entry.kind === 'settings')?.composition ?? null);
     if (present) {
       expect(projectJsonValue(plan.documents.file!.content)).toEqual(data);
       expect(plan.currentSources.file).toEqual(data);
