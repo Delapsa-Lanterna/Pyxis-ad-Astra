@@ -23,6 +23,38 @@ describe('ship original configuration projection', () => {
     }
     expect(shipPreviewInputs(snapshot, values)).toEqual(baseline);
   });
+  it('uses the same loaded hull readings in the ship and loadout and leaves the source editable', () => {
+    const snapshot = variantJointFixture();
+    const values = Object.fromEntries(snapshot.records.map((record) => [record.key, structuredClone(record.value)]));
+    const csv = {
+      ...jointObject(values.csv),
+      'armor rating': '0.75',
+      hitpoints: '16777217',
+      'max flux': '10.9',
+      'max speed': '80.99',
+      'flux dissipation': '10.5',
+      'ordnance points': '16.7',
+    };
+    values.csv = { state: 'present', value: csv };
+    const current = projectVariantPanel(snapshot, values).variants[0]!;
+    const panel = projectShipPanel(snapshot, values, snapshot, current);
+    const ids = ['max speed', 'armor rating', 'hitpoints', 'max flux', 'flux dissipation'];
+    const displayed = ['80', '1', '16777216', '810', '10'];
+    expect(current.stats.slice(0, 5).map((stat) => stat.display)).toEqual(displayed);
+    expect(ids.map((id) => panel.combat.find((item) => item.id === id)!.display)).toEqual(displayed);
+    expect(current.opTotal).toBe(16);
+    expect(current.opSource).toContain('ordnance points · 原文 "16.7"');
+    expect(current.stats[1]!.formula).toContain('M:/mod/data/hulls/ship_data.csv');
+    expect(current.stats[1]!.formula).toContain('原版读取 1');
+    expect(panel.combat.find((item) => item.id === 'armor rating')!.formula).toContain('原文 "0.75"');
+    expect(jointObject(values.csv)['armor rating']).toBe('0.75');
+    snapshot.records.push(fixtureSpecRecord('skin', 'skin', { skinHullId: 'faster', baseHullId: 'aurora', maxSpeed: 98.5 }));
+    snapshot.hull!.fields['max speed']!.push({ recordKey: 'skin', path: 'maxSpeed' });
+    const speed = projectVariantPanel(snapshot, values).variants[0]!.stats[0]!;
+    expect(speed.display).toBe('98.5');
+    expect(speed.formula).toContain('maxSpeed');
+    expect(speed.formula).not.toContain('ship_data.csv');
+  });
   it('projects current Variant equipment, OP and flux allocation from the same draft', () => {
     const snapshot = variantJointFixture();
     const values = Object.fromEntries(snapshot.records.map((record) => [record.key, structuredClone(record.value)]));

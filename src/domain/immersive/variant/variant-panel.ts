@@ -12,7 +12,7 @@ import type {
   FieldProblem,
 } from '@/shared/types';
 import { jointObject } from '@/domain/joint-edit';
-import { hullDataIndex, hullFieldValue } from '../hull-fields';
+import { hullDataIndex, hullFieldValue, hullNumberSource, hullNumberNote } from '../hull-fields';
 import { isRowData } from '@/shared/lib/row-data';
 import { sortVariantSlots } from '@/shared/lib/starsector/variant-modules';
 import { schemaStringValue } from '@/domain/schema/schema-values';
@@ -85,6 +85,7 @@ export interface VariantPanelEntry {
   allStats: ImmersiveStat[];
   opUsed: number;
   opTotal: number;
+  opSource: string;
   capacity: number;
   dissipation: number;
   shieldFlux: number;
@@ -176,7 +177,15 @@ export function projectVariantPanel(
         const binding = hull.fields[name];
         return hullFieldValue(binding, data);
       };
-      const number = (name: string, fallback = 0) => immersiveNumber({ [name]: fieldValue(name) ?? '' }, name, fallback);
+      const base = (name: string, fallback = 0) => {
+        const source = hullNumberSource(hull.fields[name], data, name, hull.displayBindings.csv);
+        const input = source && records.get(source.input.recordKey);
+        const csv = source?.reading;
+        const raw = source?.raw ?? '';
+        const value =
+          csv?.value ?? (name === 'ordnance points' ? readGameInt32(raw) : null) ?? immersiveNumber({ [name]: raw }, name, fallback);
+        return { value, note: hullNumberNote(source, input) };
+      };
       const hullSize = schemaStringValue(spec.hullSize);
       const declared = getSchema('variant')!.sections!.flatMap((section) => section.fields);
       const field = (name: string, label: string): ImmersiveField => ({
@@ -243,7 +252,11 @@ export function projectVariantPanel(
         };
       });
       const fitted = Array.isArray(variant.wings) ? variant.wings : [];
-      const bays = Math.max(Math.trunc(number('fighter bays')), hull.builtInWings.length, fitted.length);
+      const bays = Math.max(
+        Math.trunc(immersiveNumber({ 'fighter bays': fieldValue('fighter bays') ?? '' }, 'fighter bays', 0)),
+        hull.builtInWings.length,
+        fitted.length,
+      );
       const wings = Array.from({ length: bays }, (_, index): VariantWing => {
         const builtin = Boolean(hull.builtInWings[index]),
           id = hull.builtInWings[index] || schemaStringValue(fitted[index]);
@@ -302,8 +315,10 @@ export function projectVariantPanel(
       const vents = fluxAllocation(record, variant, 'fluxVents'),
         capacitors = fluxAllocation(record, variant, 'fluxCapacitors');
       const settings = graph.referenceSettings.values;
-      const capacity = number('max flux') + capacitors * immersiveNumber(settings, 'fluxPerCapacitor', 200);
-      const dissipation = number('flux dissipation') + vents * immersiveNumber(settings, 'dissipationPerVent', 10);
+      const capacityBase = base('max flux'),
+        dissipationBase = base('flux dissipation');
+      const capacity = capacityBase.value + capacitors * immersiveNumber(settings, 'fluxPerCapacitor', 200);
+      const dissipation = dissipationBase.value + vents * immersiveNumber(settings, 'dissipationPerVent', 10);
       const stat = (id: string, label: string, value: number, formula: string): ImmersiveStat => ({
         id: role + '/' + id,
         label,
@@ -318,23 +333,33 @@ export function projectVariantPanel(
           },
         ],
       });
+      const baseStat = (id: string, label: string, column: string, fallback = 0) => {
+        const { value, note } = base(column, fallback);
+        return stat(id, label, value, note);
+      };
       const stats = [
-        stat('speed', '最高航速', number('max speed'), '有效船体 max speed'),
-        stat('armor', '船体装甲', number('armor rating'), '舰船 CSV armor rating'),
-        stat('hull', '船体结构', number('hitpoints'), '舰船 CSV hitpoints'),
+        baseStat('speed', '最高航速', 'max speed'),
+        baseStat('armor', '船体装甲', 'armor rating'),
+        baseStat('hull', '船体结构', 'hitpoints'),
+        stat('capacity', '幅能容量', capacity, capacityBase.note + '\n有效船体容量 + 幅能寄存器 × fluxPerCapacitor'),
+        stat('dissipation', '幅能耗散', dissipation, dissipationBase.note + '\n有效船体耗散 + 耗散通道 × dissipationPerVent'),
       ];
-      stats.push(
-        stat('capacity', '幅能容量', capacity, '有效船体 max flux + 幅能寄存器 × fluxPerCapacitor'),
-        stat('dissipation', '幅能耗散', dissipation, '有效船体 flux dissipation + 耗散通道 × dissipationPerVent'),
-      );
       const shield = schemaStringValue(fieldValue('shield type'));
-      const shieldFlux = shield === 'FRONT' || shield === 'OMNI' ? number('shield upkeep') * number('flux dissipation') : 0;
-      if (shield === 'FRONT' || shield === 'OMNI')
+      let shieldFlux = 0;
+      if (shield === 'FRONT' || shield === 'OMNI') {
+        const upkeep = base('shield upkeep');
+        shieldFlux = Math.fround(upkeep.value * dissipationBase.value);
         stats.push(
-          stat('arc', '护盾角度', number('shield arc'), '有效船体 shield arc'),
-          stat('upkeep', '护盾维持 幅能/秒', shieldFlux, 'shield upkeep × 船体基础 flux dissipation'),
-          stat('efficiency', '护盾 幅能/伤害', number('shield efficiency', 1), '有效船体 shield efficiency'),
+          baseStat('arc', '护盾角度', 'shield arc'),
+          stat(
+            'upkeep',
+            '护盾维持 幅能/秒',
+            shieldFlux,
+            upkeep.note + '\n' + dissipationBase.note + '\nshield upkeep × 船体基础 flux dissipation',
+          ),
+          baseStat('efficiency', '护盾 幅能/伤害', 'shield efficiency', 1),
         );
+      }
       const firingWeapons = weapons.filter((weapon) => weapon.id && weapon.type !== 'DECORATIVE');
       stats.push(
         stat(
@@ -396,7 +421,7 @@ export function projectVariantPanel(
       for (const wing of wings) if (wing.id && !wing.builtin) equipment = addEquipmentOp(equipment, wing.cost);
       const sum = equipment + mods.reduce((sum, mod) => sum + mod.cost, 0) + vents + capacitors;
       const opUsed = signedOp(sum);
-      const opTotal = readGameInt32(schemaStringValue(fieldValue('ordnance points'))) ?? number('ordnance points'),
+      const { value: opTotal, note: opSource } = base('ordnance points'),
         fluxLimit = ({ FIGHTER: 5, FRIGATE: 10, DESTROYER: 20, CRUISER: 30, CAPITAL_SHIP: 50 } as Record<string, number>)[hullSize] ?? 100;
       for (const recordKey of new Set([
         hull.hullKey,
@@ -444,6 +469,7 @@ export function projectVariantPanel(
         allStats: [...stats, ...fields],
         opUsed,
         opTotal,
+        opSource,
         capacity,
         dissipation,
         shieldFlux,

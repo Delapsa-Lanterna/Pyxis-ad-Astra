@@ -47,6 +47,20 @@ describe('wing original data and source projection', () => {
     expect(panel.heading[0]!.fields.map((field) => field.recordKey)).toEqual(['hull-csv', 'variant']);
     expect(panel).toMatchObject({ count: 3, formation: 'CLAW', preview: { key: 'variant', spec: { hullId: 'sarissa' } } });
   });
+  it('uses loaded values for the formation, comparison and armor display', () => {
+    const { snapshot, values } = fixture();
+    values.wing = { state: 'present', value: { ...jointObject(values.wing), range: '', num: '3.5', refit: '12.75' } };
+    values['hull-csv'] = { state: 'present', value: { ...jointObject(values['hull-csv']), 'armor rating': '1.75', hitpoints: '16777217' } };
+    const panel = projectWingPanel(snapshot, values);
+    expect(panel.count).toBe(3);
+    expect(panel.technical.some((item) => item.id === 'armor rating')).toBe(false);
+    expect(panel.technical.find((item) => item.id === 'range')).toMatchObject({
+      display: '4000',
+      diagnostic: expect.stringContaining('4000'),
+    });
+    expect(panel.comparison).toMatchObject({ 战机数量: 3, 单机结构: 16777216, 支援范围: 4000 });
+    expect(jointObject(values.wing).num).toBe('3.5');
+  });
   it('edits the declared source and keeps query records and unknown variant fields independent', () => {
     const { snapshot, values } = fixture(),
       panel = projectWingPanel(snapshot, values);

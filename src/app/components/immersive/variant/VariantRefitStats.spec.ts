@@ -163,6 +163,17 @@ describe('installed hullmod details', () => {
       }
     },
   );
+  it('exposes the loaded values and paths on the original stat cells', () => {
+    const { wrapper } = stepperHarness();
+    try {
+      expect(wrapper.get('.variant-op-budget').attributes('title')).toContain('ordnance points · 原文 "165"');
+      expect(wrapper.findAll('.variant-base-stats .variant-stat-cell')[1]!.attributes('title')).toContain('armor rating · 原文 "800"');
+      expect(wrapper.get('.variant-flux-row .variant-stat-cell').attributes('title')).toContain('max flux · 原文 "11000"');
+      expect(wrapper.get('.variant-defense-stats .variant-stat-cell').attributes('title')).toContain('ship_data.csv');
+    } finally {
+      wrapper.unmount();
+    }
+  });
   it('clears the previous bar after a negative cost without losing the signed budget', async () => {
     const { wrapper } = stepperHarness();
     try {

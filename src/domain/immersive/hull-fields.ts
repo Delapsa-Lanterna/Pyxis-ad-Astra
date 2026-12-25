@@ -3,6 +3,8 @@ import type { ImmersiveField } from './fields';
 import { getSchema } from '@/domain/schema/config-schema-registry';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { csvFieldSchema } from '@/domain/schema/csv-value-validation';
+import { readCsvGameValue } from '@/domain/schema/csv-game-values';
+import { schemaStringValue } from '@/domain/schema/schema-values';
 import { jointObject } from '@/domain/joint-edit';
 type Inputs = JointHull['fields'][string];
 export function hullFieldValue(inputs: Inputs | undefined, data: ReadonlyMap<string, Readonly<RowData>>): JsonValue | undefined {
@@ -19,6 +21,35 @@ export function hullFieldValue(inputs: Inputs | undefined, data: ReadonlyMap<str
           : next;
   }
   return value;
+}
+export function hullNumberSource(
+  inputs: Inputs | undefined,
+  data: ReadonlyMap<string, Readonly<RowData>>,
+  key: string,
+  csvKey: string | undefined,
+  hullSize?: string,
+) {
+  const input = inputs?.findLast((field) => data.get(field.recordKey)![field.path] !== undefined) ?? inputs?.[0];
+  if (!input) return;
+  const raw = schemaStringValue(data.get(input.recordKey)![input.path]);
+  // Skin values belong to JSON. Their conversion and any multipliers are independent of the base CSV reader.
+  const reading = input.recordKey === csvKey ? readCsvGameValue('ships', key, raw, { hullSize }) : undefined;
+  return { input, raw, reading };
+}
+
+export function hullNumberNote(source: ReturnType<typeof hullNumberSource>, record: JointEditRecord | undefined) {
+  if (!source || !record) return '';
+  const { raw, input, reading } = source;
+  const path = record.source?.path ?? (record.target.kind === 'spec' ? record.target.target.write.path : record.target.write.path);
+  const value = reading?.value;
+  return [
+    path,
+    input.path + ' · 原文 ' + JSON.stringify(raw),
+    value != null ? '原版读取 ' + value + (reading?.status === 'default' ? '（缺省）' : '') : '',
+    reading?.rule,
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 export function hullFieldInputs(inputs: Inputs, key: string, label: string): ImmersiveField[] {
   const columns = getCsvColumnSchemas('ships');

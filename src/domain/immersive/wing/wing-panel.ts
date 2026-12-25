@@ -1,11 +1,12 @@
 import type { JointEditSnapshot, JointValue, ResourceRef } from '@/shared/types';
 import { equipmentOpCost, equipmentOpIssue, type ImmersiveField, type ImmersiveStat } from '../fields';
 import { jointObject } from '@/domain/joint-edit';
-import { hullDataIndex, hullFieldValue, hullFieldInputs } from '../hull-fields';
+import { hullDataIndex, hullFieldValue, hullFieldInputs, hullNumberSource, hullNumberNote } from '../hull-fields';
 import { schemaStringValue } from '@/domain/schema/schema-values';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { csvFieldSchema } from '@/domain/schema/csv-value-validation';
 import { getSchema } from '@/domain/schema/config-schema-registry';
+import { readCsvGameValue } from '@/domain/schema/csv-game-values';
 import { parseInputNumber } from '@/shared/lib/input-number';
 import { designTypeColor } from '../design-type';
 import { highlightedTextParts } from '../highlighted-text';
@@ -102,14 +103,28 @@ export function projectWingPanel(
     return typeof parsed === 'number' ? parsed : NaN;
   };
   const displayNumber = (value: number) => (Number.isFinite(value) ? String(Math.trunc(value)) : '来源数值无效');
-  const wn = (key: string, label: string, fallback: number) => ({
-    ...stat(key, label, displayNumber(number(wing[key], fallback)), [wf(key, label)]),
-    diagnostic: wing[key] === undefined ? `${key} 缺失，显示原版默认值 ${fallback}` : undefined,
-  });
-  const hn = (key: string, label: string, fallback: number) => ({
-    ...stat(key, label, hull ? displayNumber(number(hv(key), fallback)) : '来源未提供', hf(key, label)),
-    diagnostic: hull && hv(key) === undefined ? `${key} 缺失，显示原版默认值 ${fallback}` : undefined,
-  });
+  const wn = (key: string, label: string) => {
+    const reading = readCsvGameValue('wings', key, schemaStringValue(wing[key]));
+    const item = stat(key, label, displayNumber(reading.value ?? NaN), [wf(key, label)]);
+    item.formula = reading.rule;
+    if (reading.status === 'default') item.diagnostic = key + ' 缺失或无效，显示原版默认值 ' + reading.value;
+    if (reading.status === 'invalid') item.diagnostic = key + ' 缺失或无效';
+    return item;
+  };
+  const hullSource = (key: string) => hullNumberSource(hull?.fields[key], indexed, key, hull?.displayBindings.csv);
+  const hullNumber = (key: string, fallback: number, source = hullSource(key)) => source?.reading?.value ?? number(hv(key), fallback);
+  const hn = (key: string, label: string, fallback: number) => {
+    const source = hullSource(key);
+    const item = stat(key, label, hull ? displayNumber(hullNumber(key, fallback, source)) : '来源未提供', hf(key, label));
+    if (source)
+      item.formula = hullNumberNote(
+        source,
+        graph.records.find((record) => record.key === source.input.recordKey),
+      );
+    if (hull && source?.reading?.status === 'default') item.diagnostic = key + ' 缺失或无效，显示原版默认值 ' + source.reading.value;
+    return item;
+  };
+  const wingNumber = (key: string) => readCsvGameValue('wings', key, schemaStringValue(wing[key])).value ?? NaN;
   const variantKey = snapshot.bindings.variant,
     variant = data(variantKey);
   const hullNameLabel = hull?.fields.name?.at(-1)?.path === 'hullName' ? '船体名称' : '舰船名称';
@@ -150,14 +165,14 @@ export function projectWingPanel(
   if (!swarm) {
     const op = stat('op cost', '装配点数', displayNumber(cost), [wf('op cost', '装配点数')]);
     op.diagnostic = wing['op cost'] === undefined ? 'op cost 缺失，显示原版默认值 0' : equipmentOpIssue('wings', wing, cost);
-    technical.push(op, hn('min crew', '必要船员 (每架)', 1), wn('range', role === 'SUPPORT' ? '最大支援范围' : '最大交战范围', 0));
-    technical.push(wn('num', '联队战机数量', 1), wn('refit', '战机更换时间 (秒)', 10));
+    technical.push(op, hn('min crew', '必要船员 (每架)', 1), wn('range', role === 'SUPPORT' ? '最大支援范围' : '最大交战范围'));
+    technical.push(wn('num', '联队战机数量'), wn('refit', '战机更换时间 (秒)'));
     technical.find((stat) => stat.id === 'num')!.gapBefore = true;
   }
   const structure = hn('hitpoints', '船体结构值', 1);
   structure.gapBefore = true;
   technical.push(structure);
-  const armor = number(hv('armor rating'), 0);
+  const armor = hullNumber('armor rating', 0);
   if (!hull || armor > 1) technical.push(hn('armor rating', '装甲值', 0));
   const shield = schemaStringValue(hv('shield type')) || 'NONE';
   if (shield !== 'NONE') {
@@ -175,7 +190,7 @@ export function projectWingPanel(
             ...hf('shield type', '防御类型'),
             ...hf('defense id', '防御系统'),
           ])
-        : stat('defense', shield === 'FRONT' ? '前盾 (幅能容量)' : '全盾 (幅能容量)', displayNumber(number(hv('max flux'), 10)), [
+        : stat('defense', shield === 'FRONT' ? '前盾 (幅能容量)' : '全盾 (幅能容量)', displayNumber(hullNumber('max flux', 10)), [
             ...hf('shield type', '防御类型'),
             ...hf('max flux', '幅能容量'),
           ]);
@@ -269,12 +284,12 @@ export function projectWingPanel(
       ...(!swarm
         ? {
             装配点数: cost,
-            [role === 'SUPPORT' ? '支援范围' : '交战范围']: Math.trunc(number(wing.range, 0)),
-            战机数量: Math.trunc(number(wing.num, 1)),
-            '更换时间 (秒)': Math.trunc(number(wing.refit, 10)),
+            [role === 'SUPPORT' ? '支援范围' : '交战范围']: Math.trunc(wingNumber('range')),
+            战机数量: Math.trunc(wingNumber('num')),
+            '更换时间 (秒)': Math.trunc(wingNumber('refit')),
           }
         : {}),
-      ...(hull ? { 单机结构: Math.trunc(number(hv('hitpoints'), 1)), 最高航速: Math.trunc(number(hv('max speed'), 10)) } : {}),
+      ...(hull ? { 单机结构: Math.trunc(hullNumber('hitpoints', 1)), 最高航速: Math.trunc(hullNumber('max speed', 10)) } : {}),
     },
     system,
     systemRuns: highlightedTextParts(
@@ -287,7 +302,7 @@ export function projectWingPanel(
     defaultDescription,
     sprite: hull?.sprite ?? null,
     preview: immersiveSnapshotScene(graph, values),
-    count: number(wing.num, NaN),
+    count: wingNumber('num'),
     formation: schemaStringValue(wing.formation),
     allStats: [name, manufacturer, description, ...technical, system, ...sources],
   };

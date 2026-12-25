@@ -1,8 +1,9 @@
 import type { JointEditSnapshot, JointValue, ResourceRef, JointHull, DeepReadonly, RowData, FieldProblem } from '@/shared/types';
 import type { ImmersiveField, ImmersiveStat } from '../fields';
 import { jointObject } from '@/domain/joint-edit';
-import { hullDataIndex, hullFieldInputs, hullFieldValue } from '../hull-fields';
+import { hullDataIndex, hullFieldInputs, hullFieldValue, hullNumberSource, hullNumberNote } from '../hull-fields';
 import { immersiveSourceRecords } from '../source-records';
+import { readCsvGameValue } from '@/domain/schema/csv-game-values';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { schemaStringValue } from '@/domain/schema/schema-values';
 import { csvFieldSchema, parseCsvValue } from '@/domain/schema/csv-value-validation';
@@ -103,9 +104,14 @@ export function projectShipPanel(
       inputs = effectiveHull?.fields[key];
     return inputs ? hullFieldInputs(inputs, key, base.schema.label!) : [base];
   }
+  function numberSource(key: string) {
+    const inputs = effectiveHull?.fields[key] ?? [{ recordKey: sources.csv.key, path: key }];
+    return hullNumberSource(inputs, indexed, key === 'repair %/day' ? 'cr %/day' : key, sources.csv.key, schemaStringValue(spec.hullSize));
+  }
   function numeric(key: string, label: string, fallback: number, unit = '', tone: ImmersiveStat['tone'] = 'highlight'): ImmersiveStat {
     const raw = schemaStringValue(value(key));
-    const amount = number(key, fallback);
+    const source = numberSource(key);
+    const amount = number(key, fallback, source);
     const fields = csvFields(key, label);
     return {
       id: key,
@@ -113,12 +119,20 @@ export function projectShipPanel(
       display: Number.isFinite(amount) ? format(amount) + unit : '无有效值',
       fields,
       tone,
-      diagnostic: raw.trim() ? (Number.isFinite(amount) ? undefined : `${key} 不是有效数字`) : `${key} 缺失，显示原版默认值 ${fallback}`,
+      formula: hullNumberNote(source, find(source?.input.recordKey)),
+      diagnostic: raw.trim()
+        ? Number.isFinite(amount)
+          ? undefined
+          : `${key} 不是有效数字`
+        : `${key} 缺失，显示原版默认值 ${source?.reading?.value ?? fallback}`,
     };
   }
-  function number(key: string, fallback: number): number {
+  function number(key: string, fallback: number, source = numberSource(key)): number {
     if (variant && key === 'max flux') return variant.capacity;
     if (variant && key === 'flux dissipation') return variant.dissipation;
+    const loaded = source?.reading;
+    if (loaded?.status === 'loaded' || (loaded?.status === 'default' && !source?.raw.trim())) return loaded.value!;
+    // An unfinished field stays visible as an input error. Its source note also explains the game's fallback.
     return sourceNumber(key, value(key), fallback);
   }
   function sourceNumber(key: string, content: unknown, fallback: number): number {
@@ -185,7 +199,7 @@ export function projectShipPanel(
   const peak = numeric('peak CR sec', '峰值时间', 9999999, ' 秒');
   if (number('CR loss/sec', 0) <= 0) peak.display = '无限';
   for (const field of csvFields('CR loss/sec', '每秒战备值衰减')) peak.fields.push(field);
-  peak.formula = '原版在每秒战备值衰减小于等于零时显示无限峰值时间。';
+  peak.formula += '\n原版在每秒战备值衰减小于等于零时显示无限峰值时间。';
   const crew: ImmersiveStat = {
     id: 'crew',
     label: '船员配额',
@@ -207,7 +221,8 @@ export function projectShipPanel(
       },
     ],
   };
-  const hullOrdinal = { FIGHTER: 1, FRIGATE: 2, DESTROYER: 3, CRUISER: 4, CAPITAL_SHIP: 5 }[schemaStringValue(spec.hullSize)] ?? 2;
+  const hullOrdinal =
+    { DEFAULT: 0, FIGHTER: 1, FRIGATE: 2, DESTROYER: 3, CRUISER: 4, CAPITAL_SHIP: 5 }[schemaStringValue(spec.hullSize)] ?? 2;
   const sensorKey =
     { DESTROYER: 'baseSensorDestroyer', CRUISER: 'baseSensorCruiser', CAPITAL_SHIP: 'baseSensorCapital' }[
       schemaStringValue(spec.hullSize)
@@ -233,12 +248,14 @@ export function projectShipPanel(
       Math.round(number('base value', 100) / Number(referenceSettings.values.defaultDModRepairPartsBaseValueDivisor)),
       settingArrayNumber('minDModRepairCostInParts', 1),
     );
-  let partsExplicit = schemaStringValue(csv['parts/dmod']).trim() !== '';
-  let parts = Math.max(1, sourceNumber('parts/dmod', csv['parts/dmod'], defaultParts()));
+  const fixedParts = readCsvGameValue('ships', 'parts/dmod', schemaStringValue(csv['parts/dmod']));
+  let partsExplicit = fixedParts.status !== 'conditional';
+  let parts = fixedParts.value ?? NaN;
   let salaryMult = sourceNumber('salMult', csv.salMult, 1);
   let monthlySupplies = sourceNumber('supplies/mo', csv['supplies/mo'], 0);
   const automaticSalary = () => Math.round(settingArrayNumber('shipSalaryBySize', 100) * monthlySupplies * salaryMult);
-  let salary = sourceNumber('salary', csv.salary, automaticSalary());
+  const fixedSalary = readCsvGameValue('ships', 'salary', schemaStringValue(csv.salary));
+  let salary = fixedSalary.status === 'conditional' ? automaticSalary() : (fixedSalary.value ?? NaN);
   // Skin salaries remain inherited until maintenance or the multiplier is overridden.
   for (const key of effectiveHull?.skinKeys ?? []) {
     const skin = data(key);
@@ -253,12 +270,13 @@ export function projectShipPanel(
     else if (skin.suppliesPerMonth !== undefined || skin.salMult !== undefined) salary = automaticSalary();
   }
   if (!partsExplicit) parts = defaultParts();
-  const economicStat = (key: string, label: string, amount: number, formula: string): ImmersiveStat => ({
-    ...numeric(key, label, amount),
-    display: format(amount),
-    formula,
-    diagnostic: Number.isFinite(amount) ? undefined : '请检查数值输入及原版设置来源',
-  });
+  const economicStat = (key: string, label: string, amount: number, formula: string): ImmersiveStat => {
+    const stat = numeric(key, label, amount);
+    stat.display = format(amount);
+    stat.formula = [stat.formula, formula].filter(Boolean).join('\n');
+    stat.diagnostic = Number.isFinite(amount) ? undefined : '请检查数值输入及原版设置来源';
+    return stat;
+  };
   const logistics = [
     [
       numeric('CR to deploy', '作战后消耗的战备值 (CR)', 25, '%', 'normal'),
@@ -343,8 +361,6 @@ export function projectShipPanel(
             numeric('shield efficiency', '护盾效率 (幅能/伤害)', 1),
           ];
   const armor = numeric('armor rating', '装甲值', 0);
-  armor.display = format(Math.max(number('armor rating', 0), 1));
-  armor.formula = '原版装甲值最低为 1，编辑来源 armor rating。';
   const combat = [
     numeric('hitpoints', '船体结构值', 1),
     armor,
@@ -451,8 +467,8 @@ export function projectShipPanel(
     op.label = '已用/总装配点数';
     op.display = `${format(variant.opUsed)} / ${format(variant.opTotal)}`;
     for (const stat of combat) {
-      if (stat.id === 'max flux') stat.formula = '有效船体容量 + 幅能寄存器 × fluxPerCapacitor';
-      if (stat.id === 'flux dissipation') stat.formula = '有效船体耗散 + 耗散通道 × dissipationPerVent';
+      if (stat.id === 'max flux') stat.formula += '\n有效船体容量 + 幅能寄存器 × fluxPerCapacitor';
+      if (stat.id === 'flux dissipation') stat.formula += '\n有效船体耗散 + 耗散通道 × dissipationPerVent';
     }
     const weaponCounts = new Map<string, number>();
     for (const weapon of variant.weapons.filter((weapon) => weapon.id)) {
