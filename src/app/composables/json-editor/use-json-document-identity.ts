@@ -27,6 +27,7 @@ export function useJsonDocumentIdentity<TValue, TTarget extends { sessionId: str
     nextId: string;
   } | null>(null);
   const reads = useQueryReadOwner();
+  const reading = shallowRef(0);
   let disposed = false;
   let asking = false;
   let stop: (() => void) | null = null;
@@ -76,6 +77,7 @@ export function useJsonDocumentIdentity<TValue, TTarget extends { sessionId: str
           (change.before.id !== change.after.id || normalizeFsPath(change.before.write.path) !== normalizeFsPath(change.after.write.path)),
       );
       if (!change || !session.acceptsSaveDelivery(target, event.result.requestId)) return;
+      reading.value++;
       try {
         if (disposed || !session.acceptsSaveDelivery(target, event.result.requestId)) return;
         await reads.consume('identity', { target }, (signal) => identity.read(target, change.after.id, signal), {
@@ -95,6 +97,8 @@ export function useJsonDocumentIdentity<TValue, TTarget extends { sessionId: str
       } catch (error) {
         if (!disposed) feedback.error(error, '同步文档重命名失败');
         throw error;
+      } finally {
+        reading.value--;
       }
     })
       .then((listener) => {
@@ -113,5 +117,5 @@ export function useJsonDocumentIdentity<TValue, TTarget extends { sessionId: str
     stop?.();
     pending.value = null;
   });
-  return { pending };
+  return { pending, reading };
 }

@@ -1,4 +1,4 @@
-import { watch, type Ref } from 'vue';
+import { ref, watch, type Ref } from 'vue';
 import { prepareJsonSourceRecovery } from '@/services/json-recovery.service';
 import { recreateJsonSources } from '@/services/json-recovery.service';
 import { useQueryReadOwner } from '@/app/composables/use-query-read-owner';
@@ -20,17 +20,23 @@ export function useJsonSourceRecovery(options: {
 }) {
   const { session, feedback } = options,
     reads = useQueryReadOwner();
+  const reading = ref(0);
   async function refresh(accept?: (value: JsonRecoveryPlan) => void): Promise<JsonRecoveryPlan | null> {
     let plan: JsonRecoveryPlan | null = null;
     const target = session.currentTarget.value!;
     const request = { sessionId: target.sessionId, modRoot: target.modRoot, origin: jsonDocumentOrigin(target) };
-    await reads.consume('recovery', request, (signal) => prepareJsonSourceRecovery(request, signal), {
-      ready: (value) => {
-        plan = value;
-        accept?.(value);
-      },
-    });
-    return plan;
+    reading.value++;
+    try {
+      await reads.consume('recovery', request, (signal) => prepareJsonSourceRecovery(request, signal), {
+        ready: (value) => {
+          plan = value;
+          accept?.(value);
+        },
+      });
+      return plan;
+    } finally {
+      reading.value--;
+    }
   }
   async function recreate() {
     try {
@@ -90,5 +96,5 @@ export function useJsonSourceRecovery(options: {
     { flush: 'sync' },
   );
   watch(session.currentTargetKey, () => reads.revoke(), { flush: 'sync' });
-  return { refresh, recreate };
+  return { refresh, recreate, reading };
 }

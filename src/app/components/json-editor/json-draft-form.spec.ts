@@ -739,6 +739,38 @@ describe('JSON common workspace and form', () => {
     expect(list.findAll('.json-entity-list-item')).toHaveLength(total);
     expect(list.get('.json-entity-list-count').text()).toBe(total + ' 项');
   });
+  it('loads the current file again after its editor leaves the recent list', async () => {
+    for (let i = 0; i < 65; i++) {
+      const id = 'item' + i.toString().padStart(2, '0');
+      entities.set(key('s1', 'variant', id), jsonEntityFixture('variant', id, 'Saved'));
+    }
+    await mountPage('variants');
+    const store = useJsonEditorStore();
+    const first = store.active!;
+    const select = async (id: string) => {
+      await wrapper!.get('[data-entity-id="' + id + '"]').trigger('click');
+      await flushPromises();
+      expect(store.active?.target.value?.id).toBe(id);
+    };
+    expect(first.target.value?.id).toBe('a');
+    await select('b');
+    await nameInput().setValue('Keep this draft');
+    for (let i = 0; i < 65; i++) await select('item' + i.toString().padStart(2, '0'));
+    expect(store.documentStates('s1').map((doc) => doc.target.value!.id)).not.toContain('a');
+    expect(wrapper!.find('[data-entity-id="a"]').exists()).toBe(true);
+    const changed = jsonEntityFixture('variant', 'a', 'Current');
+    changed.baseVersions[0]!.fingerprint = 'new';
+    entities.set(key('s1', 'variant', 'a'), changed);
+    const reads = mocks.read.mock.calls.length;
+    await select('a');
+    expect(mocks.read.mock.calls.length).toBe(reads + 1);
+    expect(store.active).not.toBe(first);
+    expect(nameInput().element.value).toBe('Current');
+    await select('b');
+    expect(nameInput().element.value).toBe('Keep this draft');
+    expect(store.active?.dirty.value).toBe(true);
+  });
+
   it('commits draft names and IDs for filtering, keeps the editor and selects a result', async () => {
     await mountPage('variants');
     const list = wrapper!.getComponent(JsonDocumentList),

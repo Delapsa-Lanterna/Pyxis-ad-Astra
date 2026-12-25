@@ -56,12 +56,13 @@ export function useJsonDocumentSession(definition: JsonDocumentDefinition, recor
     let key = configDocumentKey(target);
     scope.run(() =>
       watch(
-        session.targetKey,
-        (next) => {
+        [session.targetKey, session.reclaimable],
+        ([next, reclaimable]) => {
           if (next && key !== next) {
             editors.rekeyDocument(key, next);
             key = next;
           }
+          editors.setReclaimable(key, reclaimable);
         },
         { flush: 'sync' },
       ),
@@ -135,8 +136,8 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
   let disposed = false,
     submittedRequestId: string | undefined,
     pendingSave: Promise<JsonDocumentSnapshot | null> | null = null;
-  let prepared = false,
-    refreshQueued = false;
+  const prepared = ref(false),
+    refreshQueued = ref(false);
   const touch = () => {
     revision.value++;
   };
@@ -183,7 +184,7 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
     baselineSnapshot.value = { ...baseline, meta: { ...meta, composition: layers, resources: next } };
   }
   function acceptRecord(next: JsonDocumentRecord) {
-    if (disposed || saving.value || prepared || configDocumentKey(next.target) !== currentTargetKey.value) return;
+    if (disposed || saving.value || prepared.value || configDocumentKey(next.target) !== currentTargetKey.value) return;
     acceptPresentation(next.composition, next.resources);
   }
   function applyExternalForTarget(snapshot: JsonDocumentSnapshot) {
@@ -218,8 +219,8 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
     return true;
   }
   async function refresh(afterSave = false) {
-    if ((!afterSave && saving.value) || prepared) {
-      refreshQueued = true;
+    if ((!afterSave && saving.value) || prepared.value) {
+      refreshQueued.value = true;
       return;
     }
     const target = currentTarget.value!,
@@ -227,8 +228,8 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
       edit = revision.value;
     await recovery.refresh((plan) => {
       if (disposed || generation !== context.value.baselineGeneration || configDocumentKey(target) !== currentTargetKey.value) return;
-      if ((!afterSave && saving.value) || prepared) {
-        refreshQueued = true;
+      if ((!afterSave && saving.value) || prepared.value) {
+        refreshQueued.value = true;
         return;
       }
       const layers = plan.composition ?? undefined;
@@ -368,12 +369,12 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
         {
           targets: [(): Promise<void> => releaseNativeWindowTargets(task.id)],
           refresh: async () => {
-            while (!disposed && refreshQueued && !prepared) {
-              refreshQueued = false;
+            while (!disposed && refreshQueued.value && !prepared.value) {
+              refreshQueued.value = false;
               try {
                 await refresh(true);
               } catch (error) {
-                refreshQueued = true;
+                refreshQueued.value = true;
                 throw error;
               }
             }
@@ -411,12 +412,12 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
         )
       : Promise.resolve(true);
   function prepareClose() {
-    prepared = true;
+    prepared.value = true;
     reads.revoke();
     return async () => {
-      prepared = false;
-      if (refreshQueued) {
-        refreshQueued = false;
+      prepared.value = false;
+      if (refreshQueued.value) {
+        refreshQueued.value = false;
         await refresh();
       }
     };
@@ -502,7 +503,7 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
       const target = currentTarget.value!;
       const update = sessionContentUpdate(event, target.sessionId);
       if (!update) return;
-      if (active.value || saving.value || prepared) return refresh();
+      if (active.value || saving.value || prepared.value) return refresh();
       const kind = target.kind;
       if (kind === 'misc-config') {
         if (hasMiscConfigInvalidation(update.invalidation, target.modRoot, miscConfigDefinition(target.id).kind)) return refresh();
@@ -531,6 +532,24 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
   });
   return {
     ...actions,
+    binding: Symbol(),
+    reclaimable: computed(
+      () =>
+        !(
+          active.value ||
+          prepared.value ||
+          refreshQueued.value ||
+          actions.saving.value ||
+          dirty.value ||
+          actions.canUndo.value ||
+          actions.canRedo.value ||
+          sourceMissing.value ||
+          pendingSnapshot.value ||
+          identity.pending.value ||
+          identity.reading.value ||
+          recovery.reading.value
+        ),
+    ),
     acceptRecord,
     document,
     revision,

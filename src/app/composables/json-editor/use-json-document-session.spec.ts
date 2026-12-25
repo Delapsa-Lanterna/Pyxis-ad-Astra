@@ -4,7 +4,7 @@ import type * as JsonSaveOrchestratorModule from '@/orchestrators/json-save.orch
 import type * as JsonFileServiceModule from '@/services/json-file.service';
 import type * as JsonRecoveryServiceModule from '@/services/json-recovery.service';
 import type * as JsonEntityServiceModule from '@/services/json-entity.service';
-import { projectChangeFixture, savedContentWorks } from '@/test/unit/project-changes';
+import { projectChangeFixture, projectChangeListeners, savedContentWorks } from '@/test/unit/project-changes';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { h, ref } from 'vue';
@@ -332,6 +332,130 @@ function sparseVariant() {
   return { entity, doc, bind, effective };
 }
 describe('complete JSON document runtime', () => {
+  it('limits idle sessions across Mods and releases both listeners and save registrations', async () => {
+    const store = useJsonEditorStore(),
+      commands = useSaveCommandStore(),
+      definition = JSON_DOCUMENT_DEFINITIONS.variants;
+    const open = (id: string) => document(definition, id);
+    const first = open('first'),
+      oldest = open('oldest');
+    for (let i = 0; i < 62; i++) open('idle' + i);
+    expect(open('first')).toBe(first);
+    const other = document(definition, 'first', 's2', 'M:/two');
+    await flushPromises();
+    expect(store.documentStates('s1')).toHaveLength(63);
+    expect(store.documentStates('s1')).toContain(first);
+    expect(store.documentStates('s1')).not.toContain(oldest);
+    expect(store.documentStates('s2')).toEqual([other]);
+    for (let i = 0; i < 100; i++) open('extra' + i);
+    await flushPromises();
+    expect(store.documentStates('s1')).toHaveLength(64);
+    expect(store.documentStates('s2')).toEqual([]);
+    expect(mocks.listeners.size).toBe(64);
+    expect(projectChangeListeners.size).toBe(64);
+    expect(commands.participantsForSession('s1', 'M:/one')).toHaveLength(64);
+    expect(open('oldest')).not.toBe(oldest);
+    store.releaseSession('s1');
+    await flushPromises();
+    expect(mocks.listeners.size).toBe(0);
+    expect(projectChangeListeners.size).toBe(0);
+    expect(commands.editTargets).toEqual([]);
+    expect(commands.closePreparations()).toEqual([]);
+  });
+  it('keeps an inactive target while its identity read is pending and reclaims the new key later', async () => {
+    const store = useJsonEditorStore(),
+      definition = JSON_DOCUMENT_DEFINITIONS.variants;
+    const original = document();
+    const before = entities.get('s1:variant:a')!,
+      after = jsonEntityFixture('variant', 'renamed', 'New name');
+    entities.set('s1:variant:renamed', after);
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    mocks.read.mockImplementationOnce(async () => {
+      await gate;
+      return after;
+    });
+    const result = receipt(before, after);
+    const adopting = Promise.all(
+      [...mocks.listeners].map((listener) =>
+        listener({ originWindowLabel: 'other', reason: 'save', sessionId: 's1', modRoot: 'M:/one', result }),
+      ),
+    );
+    await flushPromises();
+    expect(original.reclaimable.value).toBe(false);
+    for (let i = 0; i < 70; i++) document(definition, 'pending' + i);
+    expect(store.documentStates('s1')).toContain(original);
+    finish();
+    await adopting;
+    expect(original.target.value?.id).toBe('renamed');
+    expect(original.reclaimable.value).toBe(true);
+    expect(useJsonDocumentSession(definition, jsonDocumentRecord('s1', 'M:/one', after), feedback)).toBe(original);
+    for (let i = 0; i < 70; i++) document(definition, 'done' + i);
+    expect(store.documentStates('s1')).not.toContain(original);
+    expect(store.documentStates('s1')).toHaveLength(64);
+  });
+  it('protects active, dirty, raw, undo, redo, missing, queued and close-prepared sessions independently', async () => {
+    const store = useJsonEditorStore(),
+      commands = useSaveCommandStore(),
+      definition = JSON_DOCUMENT_DEFINITIONS.variants;
+    const open = (id: string) => document(definition, id);
+    const active = open('active'),
+      dirty = open('dirty'),
+      raw = open('raw'),
+      undo = open('undo'),
+      redo = open('redo'),
+      missing = open('missing'),
+      queued = open('queued'),
+      prepared = open('prepared');
+    active.setActive(true, true);
+    edit(dirty, definition, 'Local');
+    const input = ref(true);
+    raw.inputs.register({ key: 'name', label: 'Name', dirty: input, focus: vi.fn(), cancel: vi.fn(), commit: () => null });
+    edit(undo, definition, 'Persisted');
+    expect((await undo.save()).status).toBe('saved');
+    await savedContentWorks.at(-1)!.content;
+    expect(undo.dirty.value).toBe(false);
+    edit(redo, definition, 'Future');
+    await redo.undo();
+    expect(redo.dirty.value).toBe(false);
+    missing.sourceMissing.value = true;
+    const participant = (owner: ReturnType<typeof document>) =>
+      commands.participantsForSession('s1', 'M:/one').find(({ participant }) => participant.targetKey.value === owner.targetKey.value)!
+        .participant;
+    const resume = participant(prepared).editing!.draftSession.prepareClose!();
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const pending = commands.requestSave(participant(queued), async () => {
+      await gate;
+      return { status: 'noop' };
+    });
+    for (let i = 0; i < 90; i++) open('other' + i);
+    const kept = store.documentStates('s1');
+    for (const owner of [active, dirty, raw, undo, redo, missing, queued, prepared]) {
+      expect(kept).toContain(owner);
+      expect(owner.reclaimable.value).toBe(false);
+    }
+    expect(kept).toHaveLength(72);
+    expect(dirty.draftValue.value.displayName).toBe('Local');
+    expect(raw.inputs.dirty.value).toBe(true);
+    expect(await undo.undo()).toBe(true);
+    expect(undo.draftValue.value.displayName).toBe('Saved');
+    expect(await redo.redo()).toBe(true);
+    expect(redo.draftValue.value.displayName).toBe('Future');
+    input.value = false;
+    missing.sourceMissing.value = false;
+    active.setActive(false);
+    finish();
+    await pending;
+    await resume();
+    for (let i = 0; i < 90; i++) open('next' + i);
+    for (const owner of [active, raw, missing, queued, prepared]) expect(store.documentStates('s1')).not.toContain(owner);
+    expect(store.documentStates('s1')).toHaveLength(67);
+  });
   it.each([true, false].flatMap((active) => [true, false].map((dirty) => ({ active, dirty }))))(
     'updates inherited values, order and removal with active=$active and dirty=$dirty',
     async ({ active, dirty }) => {

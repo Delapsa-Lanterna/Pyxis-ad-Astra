@@ -54,7 +54,8 @@ export function useJsonEditorViewModel(definition: JsonDocumentDefinition, conte
       if (!disposed && active.value) feedback.error(error, '筛选' + definition.label + '失败');
     }
   }
-  const formal = shallowRef<Array<{ record: JsonDocumentRecord; document: JsonDocumentState | null }>>([]);
+  // A catalog entry follows an editor across a rename without owning its lifetime.
+  const formal = shallowRef<Array<{ record: JsonDocumentRecord; binding: symbol | null }>>([]);
   const hullNames = ref<Record<string, string>>({});
   const hullOptions = shallowRef<SelectOption[]>([]);
   const listLoadStartedAt = ref(0);
@@ -103,13 +104,14 @@ export function useJsonEditorViewModel(definition: JsonDocumentDefinition, conte
       if (!source.has(document.sourceTarget.value.id)) source.set(document.sourceTarget.value.id, document);
       if (!target.has(document.target.value!.id)) target.set(document.target.value!.id, document);
     }
-    return { source, target, retained: new Set(documents.value) };
+    return { source, target, bound: new Map(documents.value.map((document) => [document.binding, document])) };
   });
   function bindRecord(record: JsonDocumentRecord) {
-    return { record, document: documentIndex.value.source.get(record.target.id) ?? null };
+    return { record, binding: documentIndex.value.source.get(record.target.id)?.binding ?? null };
   }
   function boundDocument(entry: (typeof formal.value)[number]) {
-    return entry.document && documentIndex.value.retained.has(entry.document) ? entry.document : bindRecord(entry.record).document;
+    const index = documentIndex.value;
+    return (entry.binding && index.bound.get(entry.binding)) ?? index.source.get(entry.record.target.id);
   }
   const records = computed(() => {
     const bound = new Set<JsonDocumentState>();
@@ -409,8 +411,10 @@ export function useJsonEditorViewModel(definition: JsonDocumentDefinition, conte
   });
   function activateRecord(record?: JsonDocumentRecord, fresh = false) {
     const next = record ? useJsonDocumentSession(definition, record, feedback) : null;
-    if (next && formal.value.some((entry) => !entry.document && entry.record.target.id === record!.target.id)) {
-      formal.value = formal.value.map((entry) => (entry.record.target.id === record!.target.id ? { ...entry, document: next } : entry));
+    if (next && formal.value.some((entry) => entry.binding !== next.binding && entry.record.target.id === record!.target.id)) {
+      formal.value = formal.value.map((entry) =>
+        entry.record.target.id === record!.target.id ? { ...entry, binding: next.binding } : entry,
+      );
     }
     if (current.value !== next) {
       if (current.value) current.value.setActive(false);
@@ -419,9 +423,13 @@ export function useJsonEditorViewModel(definition: JsonDocumentDefinition, conte
     if (next) next.setActive(active.value, fresh);
   }
   watch(
-    () => [selectedId.value, ...records.value.map((record) => record.target.id)],
+    () => [active.value, selectedId.value, ...records.value.map((record) => record.target.id)],
     () => {
       reads.revoke('consumer', 'selected');
+      if (!active.value) {
+        activateRecord();
+        return;
+      }
       const record = records.value.find((record) => record.target.id === selectedId.value);
       if (record && !record.document && !documents.value.some((document) => document.target.value!.id === record.target.id)) {
         activateRecord();
@@ -458,7 +466,6 @@ export function useJsonEditorViewModel(definition: JsonDocumentDefinition, conte
     (enabled) => {
       if (enabled) void load();
       else reads.revoke();
-      if (current.value) current.value.setActive(enabled);
     },
     { immediate: true },
   );
@@ -489,9 +496,7 @@ export function useJsonEditorViewModel(definition: JsonDocumentDefinition, conte
   );
   onScopeDispose(() => {
     disposed = true;
-    if (current.value) {
-      current.value.setActive(false);
-    }
+    activateRecord();
   });
   return {
     search,

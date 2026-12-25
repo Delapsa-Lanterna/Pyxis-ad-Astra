@@ -5,7 +5,11 @@ import { defineStore } from 'pinia';
 import { reactive, ref, shallowReactive, shallowRef, type Ref } from 'vue';
 
 export type JsonSearchField = 'id-name' | 'id' | 'name';
+const recentDocumentLimit = 64;
+
 export interface JsonDocumentState {
+  readonly binding: symbol;
+  reclaimable: Readonly<Ref<boolean>>;
   target: Readonly<Ref<ConfigDocumentTarget | null>>;
   draftValue: Readonly<Ref<RowData>>;
   record: Readonly<Ref<JsonDocumentRecord>>;
@@ -26,9 +30,16 @@ export const useJsonEditorStore = defineStore('json-editor', () => {
     return selections.get(key)!;
   }
   const active = shallowRef<DocumentEditorActions<ConfigDocumentTarget> | null>(null);
+  const recent = new Set<string>();
   const documents = shallowReactive(
     new Map<string, { sessionId: string; modRoot: string; value: { session: JsonDocumentState }; dispose: () => void }>(),
   );
+  function setReclaimable(key: string, enabled: boolean) {
+    recent.delete(key);
+    if (!enabled) return;
+    recent.add(key);
+    if (recent.size > recentDocumentLimit) releaseDocument(recent.values().next().value!);
+  }
   function retainDocument<T extends { session: JsonDocumentState }>(
     key: string,
     sessionId: string,
@@ -36,13 +47,18 @@ export const useJsonEditorStore = defineStore('json-editor', () => {
     create: () => { value: T; dispose: () => void },
   ): T {
     const existing = documents.get(key);
-    if (existing) return existing.value as T;
+    if (existing) {
+      if (recent.has(key)) setReclaimable(key, true);
+      return existing.value as T;
+    }
     const document = create();
     documents.set(key, { sessionId, modRoot, ...document });
+    setReclaimable(key, document.value.session.reclaimable.value);
     return document.value;
   }
   function releaseDocument(key: string) {
     const document = documents.get(key)!;
+    recent.delete(key);
     documents.delete(key);
     document.dispose();
   }
@@ -57,6 +73,7 @@ export const useJsonEditorStore = defineStore('json-editor', () => {
   }
   function rekeyDocument(previousKey: string, nextKey: string) {
     const document = documents.get(previousKey)!;
+    recent.delete(previousKey);
     documents.delete(previousKey);
     documents.set(nextKey, document);
   }
@@ -77,6 +94,7 @@ export const useJsonEditorStore = defineStore('json-editor', () => {
     documentStates,
     activate,
     deactivate,
+    setReclaimable,
     retainDocument,
     rekeyDocument,
     selection,
