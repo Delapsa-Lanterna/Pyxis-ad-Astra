@@ -481,6 +481,8 @@ export const useCsvEditorStore = defineStore('csv-editor', () => {
     if (!modRoot) return;
     const stack = getStack(modRoot, table)!;
     const entry = { id: nextUndoStackId(stack, 'csv_edit'), timestamp: Date.now(), edit, label };
+    // Membership is fixed. Stack changes stay reactive and saved row keys are remapped in place.
+    if (edit.type === 'batch') markRaw(edit.edits);
     pushUndoEntry(stack, entry);
     recordCsvEdit(modRoot, table, entry, 'edit');
   }

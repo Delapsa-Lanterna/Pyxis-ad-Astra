@@ -270,6 +270,63 @@ describe('CSV keyed baseline, order and draft acceptance', () => {
     expect(document.rows[key(1)]!.isComment).toBe(true);
     expect(document.dirty).toEqual({});
   });
+  it('publishes complete dirty cells once for each edited row on edit, undo and redo', () => {
+    const document = fixture(3).state.documents.ships;
+    const update = vi.fn();
+    const stop = watch(() => document.dirty[key(1)], update, { flush: 'sync' });
+    const order = document.rowOrder,
+      row = document.rows[key(1)]!;
+    const result = writeCsvRangeDraft(
+      document,
+      [...order],
+      ['id', 'name', 'name'],
+      order.map(() => ['new', 'temp', 'done']),
+    );
+    expect(update).toHaveBeenCalledOnce();
+    expect(update.mock.calls[0]![0]).toEqual({ action: 'upsert', cells: { id: 'new', name: 'done' } });
+    expect(row.isComment).toBe(false);
+    expect(applyCsvDraftEdit(document, result.historyEdit!, 'undo')).toBe(true);
+    expect(row.isComment).toBe(true);
+    expect(document.dirty).toEqual({});
+    expect(update).toHaveBeenCalledTimes(2);
+    expect(applyCsvDraftEdit(document, result.historyEdit!, 'redo')).toBe(true);
+    expect(update).toHaveBeenCalledTimes(3);
+    expect(document.rows[key(1)]).toBe(row);
+    expect(document.rowOrder).toBe(order);
+    expect(update.mock.calls[0]![0]).toEqual(document.dirty[key(1)]);
+    stop();
+  });
+  it('matches individual edits with duplicate positions, authored headers and existing changes', () => {
+    const tables = [fixture(4).state.documents.ships, fixture(4).state.documents.ships] as const;
+    const [batch, individual] = tables;
+    for (const table of tables) {
+      setCsvCellValueDraft(table, key(0), 'untouched', 'local');
+      setCsvCellValueDraft(table, key(1), 'name', 'earlier');
+    }
+    const keys = [0, 2, 1, 0, 3].map(key),
+      columns = ['id', 'name', '__proto__', 'constructor', 'id'];
+    const values = keys.map((_, i) => ['#' + i, i === 2 ? 'Name 1' : 'text', 'owned' + i, 'also owned', i % 2 ? '#last' : 'row-' + i]);
+    const edits = keys.flatMap((rowKey, i) =>
+      columns.flatMap((col, j) => setCsvCellValueDraft(individual, rowKey, col, values[i]![j]!).historyEdit ?? []),
+    );
+    const result = writeCsvRangeDraft(batch, keys, columns, values);
+    expect(result.historyEdit).toMatchObject({ type: 'batch', edits });
+    expect(batch.rows).toEqual(individual.rows);
+    expect(batch.dirty).toEqual(individual.dirty);
+    expect(batch.rows[key(0)]!.data['__proto__']).toBe('owned3');
+    for (const edit of edits.toReversed()) expect(applyCsvDraftEdit(individual, edit, 'undo')).toBe(true);
+    expect(applyCsvDraftEdit(batch, result.historyEdit!, 'undo')).toBe(true);
+    expect(batch.rows).toEqual(individual.rows);
+    expect(batch.dirty).toEqual({
+      [key(0)]: { action: 'upsert', cells: { untouched: 'local' } },
+      [key(1)]: { action: 'upsert', cells: { name: 'earlier' } },
+    });
+    expect(batch.rows[key(1)]!.isComment).toBe(true);
+    for (const edit of edits) expect(applyCsvDraftEdit(individual, edit, 'redo')).toBe(true);
+    expect(applyCsvDraftEdit(batch, result.historyEdit!, 'redo')).toBe(true);
+    expect(batch.rows).toEqual(individual.rows);
+    expect(batch.dirty).toEqual(individual.dirty);
+  });
   it('maps every member of a saved batch while retaining subsequent raw values', () => {
     const { state } = fixture(1),
       document = state.documents.ships,

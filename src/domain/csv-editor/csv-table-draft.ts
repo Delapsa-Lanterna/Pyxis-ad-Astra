@@ -213,33 +213,12 @@ export function clearCsvTableExternalUpdateDraft(state: CsvTableState): void {
   state.externalUpdatePending = false;
 }
 export function setCsvCellValueDraft(state: CsvTableState, rowKey: string, col: string, value: string): CsvDraftResult {
-  const tab = state.table;
   const row = state.rows[rowKey];
   if (!row) return { changed: false };
-  const previousValue = cell(row.data[col]),
-    previousIsComment = row.isComment;
-  row.data[col] = value;
-  if (col === state.header[0] && value !== previousValue) {
-    const original = state.baselineRows[rowKey];
-    row.isComment = original && value === cell(original.data[col]) ? original.isComment : value.startsWith('#');
-  }
-  refreshCellDirty(state, row, col);
-  return value === previousValue
-    ? { changed: true }
-    : {
-        changed: true,
-        historyLabel: col,
-        historyEdit: {
-          type: 'cell-value-set',
-          tab,
-          rowKey,
-          col,
-          previousValue,
-          newValue: value,
-          previousIsComment,
-          newIsComment: row.isComment,
-        },
-      };
+  const changes = editRowCells(state, row);
+  const historyEdit = changes.set(col, value);
+  changes.commit();
+  return historyEdit ? { changed: true, historyLabel: col, historyEdit } : { changed: true };
 }
 export function createCsvRowDraft(state: CsvTableState, selectedRowKey: string | null, now: number): CsvDraftResult {
   const tab = state.table,
@@ -292,11 +271,16 @@ export function writeCsvRangeDraft(state: CsvTableState, rowKeys: string[], colu
       edits.push(edit);
     }
   }
+  const rows = state.rows;
   for (let index = 0; index < values.length; index++) {
+    const row = rows[rowKeys[index]!];
+    if (!row) continue;
+    const changes = editRowCells(state, row);
     for (let col = 0; col < columns.length; col++) {
-      const result = setCsvCellValueDraft(state, rowKeys[index]!, columns[col]!, values[index]![col]!);
-      if (result.historyEdit?.type === 'cell-value-set') edits.push(result.historyEdit);
+      const edit = changes.set(columns[col]!, values[index]![col]!);
+      if (edit) edits.push(edit);
     }
+    changes.commit();
   }
   return edits.length
     ? {
@@ -410,14 +394,21 @@ export function applyCsvDraftEdit(state: CsvTableState, edit: CsvDraftEdit, dire
   const rows = edits.filter((step) => step.type !== 'cell-value-set');
   // A paste can append rows. Restore their identities before replaying values and remove them after undoing values.
   if (direction === 'redo') applyRowEdits(state, rows, direction);
-  for (const step of direction === 'undo' ? [...edits].reverse() : edits) {
+  const undo = direction === 'undo',
+    records = state.rows;
+  let changes: ReturnType<typeof editRowCells> | undefined;
+  for (let index = 0; index < edits.length; index++) {
+    const step = edits[undo ? edits.length - index - 1 : index]!;
     if (step.type !== 'cell-value-set') continue;
-    const row = state.rows[step.rowKey];
-    if (!row) return false;
-    row.data[step.col] = direction === 'undo' ? step.previousValue : step.newValue;
-    if (step.col === state.header[0]) row.isComment = direction === 'undo' ? step.previousIsComment : step.newIsComment;
-    refreshCellDirty(state, row, step.col);
+    if (changes?.rowKey !== step.rowKey) {
+      changes?.commit();
+      const row = records[step.rowKey];
+      if (!row) return false;
+      changes = editRowCells(state, row);
+    }
+    changes.restore(step.col, undo ? step.previousValue : step.newValue, undo ? step.previousIsComment : step.newIsComment);
   }
+  changes?.commit();
   if (direction === 'undo') applyRowEdits(state, rows, direction);
   return true;
 }
@@ -519,25 +510,60 @@ function updateCounts(state: CsvTableState) {
   state.totalRowCount = state.rowOrder.length;
   state.filteredRowCount = csvVisibleRowKeys(state).length;
 }
-function refreshCellDirty(state: CsvTableState, row: CsvDraftRow, col: string) {
-  const original = state.baselineRows[row.rowKey],
-    value = cell(row.data[col]);
-  if (value !== cell(original?.data[col]) || (col === state.header[0] && row.isComment !== original?.isComment)) {
-    ensureDirtyCells(state, row.rowKey)[col] = value;
-  } else {
-    const cells = csvDirtyCells(state.dirty[row.rowKey]);
-    if (cells) delete cells[col];
-    if (original && !hasCsvDirtyCells(state.dirty[row.rowKey])) delete state.dirty[row.rowKey];
+function editRowCells(state: CsvTableState, row: CsvDraftRow, rebuild = false) {
+  const { rowKey, data } = row,
+    { table, dirty } = state,
+    first = state.header[0],
+    original = state.baselineRows[rowKey],
+    baseline = original?.data,
+    delta = createCsvDirtyCells(),
+    cells = csvDirtyCells(delta)!;
+  if (!rebuild) Object.assign(cells, csvDirtyCells(dirty[rowKey]));
+
+  function compare(col: string, value: string) {
+    if (value !== cell(baseline?.[col]) || (col === first && row.isComment !== original?.isComment)) cells[col] = value;
+    else delete cells[col];
   }
-}
-function ensureDirtyCells(state: CsvTableState, rowKey: string) {
-  state.dirty[rowKey] ??= createCsvDirtyCells();
-  return csvDirtyCells(state.dirty[rowKey])!;
+
+  function set(col: string, value: string) {
+    const previousValue = cell(data[col]),
+      previousIsComment = row.isComment;
+    data[col] = value;
+    if (col === first && value !== previousValue) {
+      row.isComment = original && value === cell(baseline?.[col]) ? original.isComment : value.startsWith('#');
+    }
+    compare(col, value);
+    if (value === previousValue) return;
+    return {
+      type: 'cell-value-set' as const,
+      tab: table,
+      rowKey,
+      col,
+      previousValue,
+      newValue: value,
+      previousIsComment,
+      newIsComment: row.isComment,
+    };
+  }
+
+  function restore(col: string, value: string, isComment: boolean) {
+    data[col] = value;
+    if (col === first) row.isComment = isComment;
+    compare(col, value);
+  }
+
+  function commit() {
+    // Publish one complete snapshot per row. Later edits copy its cells before making changes.
+    if (original && !hasCsvDirtyCells(delta)) delete dirty[rowKey];
+    else dirty[rowKey] = Object.freeze(delta);
+  }
+
+  return { rowKey, set, restore, compare, commit };
 }
 function markRowDirty(state: CsvTableState, row: CsvDraftRow) {
-  delete state.dirty[row.rowKey];
-  if (!state.baselineRows[row.rowKey]) state.dirty[row.rowKey] = createCsvDirtyCells();
-  for (const key of Object.keys(row.data)) refreshCellDirty(state, row, key);
+  const changes = editRowCells(state, row, true);
+  for (const key of Object.keys(row.data)) changes.compare(key, cell(row.data[key]));
+  changes.commit();
 }
 function rebuildDirty(state: CsvTableState) {
   // Clean rows follow the saved baseline. Only pending edits can still differ after the merge.
