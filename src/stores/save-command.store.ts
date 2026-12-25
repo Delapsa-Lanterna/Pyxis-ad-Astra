@@ -3,7 +3,7 @@ import { defineStore } from 'pinia';
 import { stableStringify } from '@/shared/lib/stable-compare';
 import type { FieldInputs } from '@/shared/runtime/field-inputs';
 import type { DocumentSaveResult } from '@/shared/runtime/document-editor';
-import type { EditWriteTarget } from '@/shared/types';
+import type { CloseScope, EditWriteTarget } from '@/shared/types';
 import { editTargetsOverlap } from '@/domain/edit-session';
 import { logIdentity } from '@/shared/lib/log-fields';
 import { beginDebug } from '@/shared/runtime/app-log-queue';
@@ -27,6 +27,7 @@ export interface SaveGroup {
 
 export interface EditParticipant {
   saveGroup?: () => SaveGroup | undefined;
+  reveal?: () => void | Promise<void>;
   targets: Readonly<Ref<EditWriteTarget[]>>;
   label: string;
   dirty: Readonly<Ref<boolean>>;
@@ -85,11 +86,27 @@ export const useSaveCommandStore = defineStore('save-command', () => {
     const participant = participants.get(id);
     return participant && belongsToSession(participant, sessionId, modRoot) ? participant : undefined;
   }
-  function participantsForSession(sessionId: string, modRoot: string) {
+  function matchingParticipants(matches: (participant: SaveParticipant) => boolean) {
     return [...participants]
-      .filter(([, participant]) => belongsToSession(participant, sessionId, modRoot))
+      .filter(([, participant]) => matches(participant))
       .map(([id, participant]) => ({ id, participant }))
       .sort((left, right) => String(left.participant.targetKey.value).localeCompare(String(right.participant.targetKey.value)));
+  }
+  function participantsForClose(scope: CloseScope) {
+    return matchingParticipants(
+      (participant) =>
+        !!participant.editing &&
+        (scope.kind !== 'sessions' || participant.editing.targets.value.some((target) => scope.sessionIds.includes(target.sessionId))),
+    ).sort(
+      (a, b) =>
+        Number(b.participant.editing!.draftSession.inputs.dirty.value) - Number(a.participant.editing!.draftSession.inputs.dirty.value),
+    );
+  }
+  function registered(id: number, participant: SaveParticipant) {
+    return participants.get(id) === participant;
+  }
+  function participantsForSession(sessionId: string, modRoot: string) {
+    return matchingParticipants((participant) => !!belongsToSession(participant, sessionId, modRoot));
   }
   function participantsForTargets(targets: readonly EditWriteTarget[]) {
     return [...participants.values()]
@@ -233,6 +250,8 @@ export const useSaveCommandStore = defineStore('save-command', () => {
     participantsForTargets,
     participantForSession,
     participantsForSession,
+    participantsForClose,
+    registered,
     registerActiveSaveHandler,
     unregisterActiveSaveHandler,
     dispatchSaveCommand,

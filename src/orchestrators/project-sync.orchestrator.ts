@@ -1,4 +1,4 @@
-import { shallowReactive } from 'vue';
+import { shallowReactive, watch } from 'vue';
 import { dialogBody, dialogGroup, dialogFiles } from '@/shared/ui/dialog-content';
 import { debugLog, infoLog } from '@/shared/runtime/app-log-queue';
 import { logIdentity } from '@/shared/lib/log-fields';
@@ -38,6 +38,7 @@ interface SavedContentHandler {
   release?: (sessionId: string) => void;
 }
 interface SaveConsumers {
+  closeSave?: { operationId: number; requests: Set<string> };
   core: Set<CoreHandler>;
   targets: WeakSet<SaveAcceptanceTask>;
   feedback?: AppFeedback;
@@ -354,6 +355,51 @@ function sourceAcceptance(sources: SaveConsumers['sources'], sync: ReturnType<ty
   return () => sources.has(id) && !sync.blocked.some((work) => work.requestId === id);
 }
 
+// A command may return before its ordered receipt reaches this window. Keep the
+// close pending until that receipt is accepted, or return control on a blocked step.
+export async function runCloseSave<T>(operationId: number, save: () => Promise<T>): Promise<T> {
+  const window = consumers(),
+    sync = useProjectSyncStore();
+  const requests = new Set<string>();
+  window.closeSave = { operationId, requests };
+  let rejectBlocked!: (error: unknown) => void;
+  const blocked = new Promise<never>((_, reject) => {
+    rejectBlocked = reject;
+  });
+  const stop = watch(
+    () => sync.blocked.find((task) => requests.has(task.requestId)),
+    (failure) => {
+      if (failure) rejectBlocked(failure.diagnostic);
+    },
+    { flush: 'sync' },
+  );
+  try {
+    const result = await Promise.race([save(), blocked]);
+    if ([...requests].some((id) => window.sources.has(id))) {
+      let finish!: () => void;
+      const done = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const release = watch(
+        () => [...requests].every((id) => !window.sources.has(id)),
+        (ready) => {
+          if (ready) finish();
+        },
+        { flush: 'sync' },
+      );
+      try {
+        await Promise.race([done, blocked]);
+      } finally {
+        release();
+      }
+    }
+    await window.processing;
+    return result;
+  } finally {
+    stop();
+    delete window.closeSave;
+  }
+}
 export function beginSavedWrite<T>(
   write: (request: SaveCommandRequest) => Promise<T>,
   accept: (value: Exclude<T, void | null>) => SaveAcceptanceTask[],
@@ -361,6 +407,8 @@ export function beginSavedWrite<T>(
 ): SaveTask<T> {
   const id = crypto.randomUUID();
   const window = consumers();
+  const close = window.closeSave;
+  close?.requests.add(id);
   const sync = useProjectSyncStore();
   let release!: (error: unknown) => void;
   const released = new Promise<never>((_, reject) => {
@@ -384,7 +432,7 @@ export function beginSavedWrite<T>(
   });
   const written = window.ready.then(() => {
     if (windows.get(sync) !== window) throw new AppError('保存交接窗口已释放', { code: 'write.window_destroyed' });
-    return write({ id });
+    return write(close ? { id, closeOperationId: close.operationId } : { id });
   });
   const result = Promise.race([written, released]);
   void result.then(

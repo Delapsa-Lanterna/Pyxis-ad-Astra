@@ -7,6 +7,7 @@ import type { SaveAction, SaveEdit } from '@/shared/types';
 
 export interface SaveCommandRequest {
   id: string;
+  closeOperationId?: number;
 }
 
 export interface SaveTask<T> {
@@ -29,7 +30,9 @@ export async function invokeSaveCommand<T>(
   request?: SaveCommandRequest,
 ): Promise<T> {
   const requestId = request?.id ?? crypto.randomUUID();
-  const invoked = invokeCommand<T>('save_project', { request: { id: requestId, edits, action: { kind: command, input: args.payload } } });
+  const invoked = invokeCommand<T>('save_project', {
+    request: { ...request, id: requestId, edits, action: { kind: command, input: args.payload } },
+  });
   const result = await invoked;
   if (shouldQueueLog('info'))
     recordQueuedLog({

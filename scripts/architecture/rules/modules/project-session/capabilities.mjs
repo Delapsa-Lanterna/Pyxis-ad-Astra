@@ -38,7 +38,7 @@ export const projectCapabilities = [
     },
     {
       capability: 'save-close-wait',
-      names: ['settleProjectSaves'],
+      names: ['settleProjectSaves', 'runCloseSave'],
       owners: [{ layer: 'app', role: 'composable', domain: 'app-close-participant' }],
     },
     {

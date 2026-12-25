@@ -18,6 +18,7 @@ export function uniqueFieldProblems(issues: readonly FieldProblem[]) {
 export function createEditorProblems(fields: FieldInputs, validate?: () => FieldProblem[], complete = false) {
   const failure = ref<FieldProblem[]>([]);
   const revealRevision = ref(0);
+  const pendingFocus = ref(false);
   if (validate) fields.registerDocumentValidation(validate, complete);
   const issues = computed<FieldProblem[]>((previous) => {
     const raw = fields.errors.value.map((error): FieldProblem => ({
@@ -54,6 +55,16 @@ export function createEditorProblems(fields: FieldInputs, validate?: () => Field
     issues,
     inputs: fields,
     revealRevision,
+    focusRequest: {
+      pending: computed(() => pendingFocus.value),
+      accept: () => {
+        pendingFocus.value = false;
+      },
+    },
+    requestFocus: () => {
+      revealRevision.value++;
+      pendingFocus.value = true;
+    },
     reveal: () => {
       revealRevision.value++;
     },

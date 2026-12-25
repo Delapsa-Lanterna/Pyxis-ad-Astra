@@ -24,6 +24,7 @@
     @load-external="vm.loadExternal"
   >
     <EditorProblems
+      :focus-request="joint.problems.focusRequest"
       :ignore-warnings="settings.ignoreEditorWarnings"
       :issues="vm.visibleProblems.value"
       :is-blocking="joint.isBlocking"

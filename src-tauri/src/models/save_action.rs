@@ -11,6 +11,7 @@ use serde::Deserialize;
 #[serde(rename_all = "camelCase")]
 pub struct SaveRequest {
     pub id: String,
+    pub close_operation_id: Option<u64>,
     pub edits: Vec<SaveEdit>,
     pub action: SaveAction,
 }

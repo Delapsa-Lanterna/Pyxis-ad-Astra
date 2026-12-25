@@ -1,6 +1,6 @@
 use crate::errors::{AppError, ErrorDiagnostic};
 use crate::models::{
-    ClosePhase, CloseResult, CloseScope, ManagedWindowContext, ManagedWindowInput,
+    CloseDecision, ClosePhase, CloseResult, CloseScope, ManagedWindowContext, ManagedWindowInput,
     SaveAppSettingsPayload, SettingsSnapshot, WindowBootstrap, WindowIdentity,
 };
 use crate::services::{app_lifecycle, app_settings, windows};
@@ -25,8 +25,16 @@ pub fn reply_close(
     phase: ClosePhase,
     accepted: bool,
     diagnostic: Option<ErrorDiagnostic>,
+    decision: Option<CloseDecision>,
 ) -> Result<(), AppError> {
-    app_lifecycle::reply(window.label(), operation_id, phase, accepted, diagnostic)
+    app_lifecycle::reply(
+        window.label(),
+        operation_id,
+        phase,
+        accepted,
+        diagnostic,
+        decision,
+    )
 }
 #[command_macros::command]
 pub fn ready_close(window: WebviewWindow) -> Result<(), AppError> {

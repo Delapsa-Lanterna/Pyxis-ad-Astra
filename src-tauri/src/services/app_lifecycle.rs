@@ -1,6 +1,9 @@
 use crate::diagnostics;
 use crate::errors::{AppError, AppResult, ErrorDiagnostic};
-use crate::models::{AppSettings, CloseIntent, ClosePhase, CloseResult, CloseScope, CloseStatus};
+use crate::models::{
+    AppSettings, CloseDecision, CloseDocument, CloseIntent, ClosePhase, CloseResult, CloseScope,
+    CloseStatus,
+};
 use crate::services::{
     app_lifecycle, app_log, file_history, java_analysis, java_project, performance_monitor,
     project, project_sync, windows, workspace_persistence,
@@ -17,6 +20,9 @@ use tauri::{AppHandle, Emitter, Manager};
 #[derive(Default)]
 struct Progress {
     phase: Option<ClosePhase>,
+    changes: BTreeMap<String, Vec<CloseDocument>>,
+    save: bool,
+    focus: Option<String>,
     waiting: BTreeSet<String>,
     cancelled: bool,
     diagnostic: Option<ErrorDiagnostic>,
@@ -26,6 +32,21 @@ struct Progress {
     released_sessions: Vec<String>,
 }
 impl CloseTask {
+    fn check_handoff(&self, label: &str) -> AppResult<()> {
+        if self.labels.iter().any(|held| held == label)
+            && matches!(
+                self.state()?.phase,
+                Some(ClosePhase::BeginSave | ClosePhase::Save | ClosePhase::Verify)
+            )
+        {
+            return Err(AppError::message(
+                "window.close_save_conflict",
+                "关联目标已在其他窗口打开，请先关闭对应窗口，再保存并关闭。",
+            ));
+        }
+        Ok(())
+    }
+
     fn state(&self) -> AppResult<MutexGuard<'_, Progress>> {
         self.progress.lock().map_err(|_| poisoned())
     }
@@ -116,11 +137,41 @@ pub fn reply(
     phase: ClosePhase,
     accepted: bool,
     diagnostic: Option<ErrorDiagnostic>,
+    decision: Option<CloseDecision>,
 ) -> AppResult<()> {
     if let Some(operation) = OPERATIONS.lock().map_err(|_| poisoned())?.get(&id) {
         let mut state = operation.state()?;
         if state.phase == Some(phase) && state.waiting.remove(label) {
             state.cancelled |= !accepted || diagnostic.is_some();
+            if !state.cancelled {
+                match (phase, decision) {
+                    (ClosePhase::Prepare, Some(CloseDecision::Changes { documents }))
+                        if !documents.is_empty() =>
+                    {
+                        state.changes.insert(label.into(), documents);
+                    }
+                    (ClosePhase::Confirm, Some(CloseDecision::Save))
+                        if !operation.only_if_clean && !state.changes.is_empty() =>
+                    {
+                        state.save = true
+                    }
+                    (ClosePhase::Confirm, Some(CloseDecision::Discard))
+                        if !operation.only_if_clean => {}
+                    (ClosePhase::Confirm, None) if !state.changes.is_empty() => {
+                        state.cancelled = true
+                    }
+                    (_, None) => (),
+                    _ => state.cancelled = true,
+                }
+            }
+            if state.cancelled
+                && matches!(
+                    phase,
+                    ClosePhase::Save | ClosePhase::BeginSave | ClosePhase::Verify
+                )
+            {
+                state.focus.get_or_insert_with(|| label.into());
+            }
             if diagnostic.is_some() {
                 state.diagnostic = diagnostic;
             }
@@ -186,7 +237,18 @@ fn phase(
             continue;
         }
         if let Some(window) = app.get_webview_window(label) {
-            if phase == ClosePhase::Confirm {
+            let documents = if phase == ClosePhase::Confirm {
+                operation
+                    .state()?
+                    .changes
+                    .values()
+                    .flatten()
+                    .cloned()
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            if phase == ClosePhase::Save || phase == ClosePhase::Confirm && !documents.is_empty() {
                 window.show()?;
                 window.unminimize()?;
                 window.set_focus()?;
@@ -195,6 +257,7 @@ fn phase(
                 label,
                 "window-lifecycle-close-requested",
                 CloseIntent {
+                    documents,
                     only_if_clean: operation.only_if_clean,
                     operation_id: id,
                     phase,
@@ -264,6 +327,12 @@ fn execute_close(
     }
     let (id, operation, execute, parent) = loop {
         let mut operations = OPERATIONS.lock().map_err(|_| poisoned())?;
+        // A save waiting for a displaced editor must not join its own close.
+        if only_if_clean {
+            for active in operations.values() {
+                active.check_handoff(owner)?;
+            }
+        }
         if let Some((id, operation)) = operations
             .iter()
             .find(|(_, op)| op.owner == owner && op.scope == scope)
@@ -336,21 +405,45 @@ fn execute_close(
             }
         }
         let main = vec!["main".into()];
-        if operation.scope != CloseScope::Window
-            && !phase(app, id, &operation, ClosePhase::Confirm, &main)?
-        {
+        if !phase(
+            app,
+            id,
+            &operation,
+            ClosePhase::Confirm,
+            slice::from_ref(&operation.owner),
+        )? {
             return Ok(());
         }
-        for label in child_windows(&operation) {
+        if operation.state()?.save {
+            // Every receiving window must accept receipts before the first writer starts.
             if !phase(
                 app,
                 id,
                 &operation,
-                ClosePhase::Confirm,
-                slice::from_ref(label),
+                ClosePhase::BeginSave,
+                &operation.labels,
             )? {
                 return Ok(());
             }
+            for label in child_windows(&operation).chain(main.iter()) {
+                if !operation.state()?.changes.contains_key(label) {
+                    continue;
+                }
+                if !windows::with_close_saver(id, label, || {
+                    phase(
+                        app,
+                        id,
+                        &operation,
+                        ClosePhase::Save,
+                        slice::from_ref(label),
+                    )
+                })? {
+                    return Ok(());
+                }
+            }
+        }
+        if !phase(app, id, &operation, ClosePhase::Verify, &operation.labels)? {
+            return Ok(());
         }
         for label in child_windows(&operation) {
             if !phase(
@@ -437,13 +530,15 @@ fn execute_close(
         parent.state()?.destroying.remove(owner);
     }
     drop(opening);
-    if let Some(window) = app.get_webview_window(owner)
+    let focus = operation.state()?.focus.clone();
+    let focus = focus.as_deref().unwrap_or(owner);
+    if let Some(window) = app.get_webview_window(focus)
         && let Err(error) = window.set_focus()
     {
         diagnostics::failure(
             "window.focus_restore_failed",
             error,
-            json!({"operationId":id,"window":owner}),
+            json!({"operationId":id,"window":focus}),
         );
     }
     {
@@ -481,6 +576,115 @@ mod tests {
         );
     }
     #[test]
+    fn confirmed_save_refuses_to_wait_on_its_own_window_handoff() {
+        let operation = CloseTask {
+            owner: "main".into(),
+            labels: vec!["main".into(), "associated-spec".into()],
+            scope: CloseScope::Application,
+            only_if_clean: false,
+            progress: Mutex::new(Progress::default()),
+            changed: Condvar::new(),
+        };
+        for step in [
+            ClosePhase::Hold,
+            ClosePhase::Settle,
+            ClosePhase::BeginSave,
+            ClosePhase::Save,
+            ClosePhase::Verify,
+        ] {
+            operation.state().unwrap().phase = Some(step);
+            assert!(operation.check_handoff("other").is_ok());
+            assert_eq!(
+                operation.check_handoff("associated-spec").is_ok(),
+                matches!(step, ClosePhase::Hold | ClosePhase::Settle)
+            );
+        }
+    }
+
+    #[test]
+    fn dirty_windows_require_one_explicit_choice_before_any_close_save() {
+        for (only_if_clean, decision, save, cancelled) in [
+            (false, Some(CloseDecision::Save), true, false),
+            (false, Some(CloseDecision::Discard), false, false),
+            (false, None, false, true),
+            (true, Some(CloseDecision::Save), false, true),
+            (true, Some(CloseDecision::Discard), false, true),
+        ] {
+            let id = SEQUENCE.fetch_add(1, Ordering::Relaxed) + 1;
+            let labels = vec!["scope-owner".to_string(), "scope-child".to_string()];
+            let operation = Arc::new(CloseTask {
+                owner: labels[0].clone(),
+                scope: CloseScope::Application,
+                labels: labels.clone(),
+                only_if_clean,
+                progress: Mutex::new(Progress {
+                    phase: Some(ClosePhase::Prepare),
+                    waiting: labels.iter().cloned().collect(),
+                    ..Default::default()
+                }),
+                changed: Condvar::new(),
+            });
+            OPERATIONS.lock().unwrap().insert(id, operation.clone());
+            for label in labels.iter().rev() {
+                reply(
+                    label,
+                    id,
+                    ClosePhase::Prepare,
+                    true,
+                    None,
+                    Some(CloseDecision::Changes {
+                        documents: vec![CloseDocument {
+                            label: label.clone(),
+                            paths: vec![format!("{label}.txt")],
+                        }],
+                    }),
+                )
+                .unwrap();
+            }
+            {
+                let mut state = operation.state().unwrap();
+                assert_eq!(state.changes.len(), 2);
+                assert_eq!(state.changes["scope-child"][0].paths, ["scope-child.txt"]);
+                assert!(!state.save);
+                state.phase = Some(ClosePhase::Confirm);
+                state.waiting.insert(operation.owner.clone());
+            }
+            reply(
+                &labels[1],
+                id,
+                ClosePhase::Confirm,
+                true,
+                None,
+                Some(CloseDecision::Save),
+            )
+            .unwrap();
+            assert!(!operation.state().unwrap().save);
+            reply(
+                &operation.owner,
+                id,
+                ClosePhase::Confirm,
+                true,
+                None,
+                decision,
+            )
+            .unwrap();
+            assert_eq!(operation.state().unwrap().save, save);
+            assert_eq!(operation.state().unwrap().cancelled, cancelled);
+            if save {
+                let mut state = operation.state().unwrap();
+                state.phase = Some(ClosePhase::Save);
+                state.waiting.insert(labels[1].clone());
+                drop(state);
+                reply(&labels[1], id, ClosePhase::Save, false, None, None).unwrap();
+                assert_eq!(
+                    operation.state().unwrap().focus.as_deref(),
+                    Some("scope-child")
+                );
+            }
+            OPERATIONS.lock().unwrap().remove(&id);
+        }
+    }
+    #[test]
     fn close_replies_bind_participant_and_phase_and_expected_destroy_preserves_scope() {
         let id = SEQUENCE.fetch_add(1, Ordering::Relaxed) + 1;
         let operation = Arc::new(CloseTask {
@@ -497,10 +701,26 @@ mod tests {
             state.waiting.insert("close-fixture-child".into());
         }
         OPERATIONS.lock().unwrap().insert(id, operation.clone());
-        reply("other-fixture", id, ClosePhase::Prepare, false, None).unwrap();
-        reply("close-fixture-child", id, ClosePhase::Confirm, false, None).unwrap();
+        reply("other-fixture", id, ClosePhase::Prepare, false, None, None).unwrap();
+        reply(
+            "close-fixture-child",
+            id,
+            ClosePhase::Confirm,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
         assert_eq!(operation.state().unwrap().waiting.len(), 1);
-        reply("close-fixture-child", id, ClosePhase::Prepare, true, None).unwrap();
+        reply(
+            "close-fixture-child",
+            id,
+            ClosePhase::Prepare,
+            true,
+            None,
+            None,
+        )
+        .unwrap();
         assert!(operation.state().unwrap().waiting.is_empty());
         {
             let mut state = operation.state().unwrap();

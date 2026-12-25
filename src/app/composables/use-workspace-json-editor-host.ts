@@ -1,11 +1,13 @@
 import { computed, onScopeDispose } from 'vue';
 import { entityPages } from '@/domain/workspace/entity-locations';
+import { useProjectStore } from '@/stores/project.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
-import { navigateToModTable } from '@/orchestrators/workspace-navigation.orchestrator';
+import { navigateToModJson, navigateToModTable } from '@/orchestrators/workspace-navigation.orchestrator';
 import type { JsonEditorHost, JsonEditorPageTarget } from './json-editor/json-editor-context';
 
 export function useWorkspaceJsonEditorHost(): JsonEditorHost {
-  const workspace = useWorkspaceStore();
+  const workspace = useWorkspaceStore(),
+    project = useProjectStore();
   let disposed = false;
   onScopeDispose(() => {
     disposed = true;
@@ -35,5 +37,9 @@ export function useWorkspaceJsonEditorHost(): JsonEditorHost {
     navigateToModTable(origin.modRoot, 'ships');
     workspace.entityLocation = { sessionId: origin.sessionId, modRoot: origin.modRoot, kind: 'table', table: 'ships', ...hull };
   };
-  return { pageTarget, entityLocation, completeEntityLocation, locateBaseHull };
+  const revealDocument: JsonEditorHost['revealDocument'] = ({ sessionId, modRoot, kind }) => {
+    if (disposed || project.getManifest(modRoot)?.sessionId !== sessionId) return;
+    navigateToModJson(modRoot, kind === 'misc-config' || kind === 'mod-info' ? kind : entityPages[kind]);
+  };
+  return { pageTarget, entityLocation, completeEntityLocation, locateBaseHull, revealDocument };
 }

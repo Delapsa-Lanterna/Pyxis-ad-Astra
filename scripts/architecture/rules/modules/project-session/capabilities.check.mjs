@@ -5,6 +5,7 @@ import { architectureFixtures } from '../../../testing/fixtures.mjs';
 import { capabilityBoundaryRule } from '../../capabilities/capability-boundary.mjs';
 /** @type {Parameters<typeof testCapabilities>[0]} */
 const cases = [
+  ['close-save', 'src/app/composables/use-app-close-participant.ts', 'src/orchestrators/project-sync.orchestrator.ts', 'runCloseSave'],
   [
     'entity-locations',
     'src/app/composables/use-workspace-entity-search.ts',

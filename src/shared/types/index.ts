@@ -81,6 +81,8 @@ export type {
   WindowIdentity,
   CloseScope,
   ClosePhase,
+  CloseDecision,
+  CloseDocument,
   CloseResult,
   WindowCloseIntent,
   NativeWindowRequest,

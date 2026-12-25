@@ -1,5 +1,10 @@
 <template>
-  <EditorProblems :ignore-warnings="settings.ignoreEditorWarnings" :issues="problems?.issues.value ?? []" @locate="locate" />
+  <EditorProblems
+    :focus-request="problems?.focusRequest"
+    :ignore-warnings="settings.ignoreEditorWarnings"
+    :issues="problems?.issues.value ?? []"
+    @locate="locate"
+  />
 </template>
 <script setup lang="ts">
 import { inject } from 'vue';

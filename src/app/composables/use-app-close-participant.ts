@@ -11,10 +11,17 @@ import { settleWindowRequests } from '@/windows/window-context.window';
 import { recordWindowEventHandlerError } from '@/orchestrators/window-event-errors.orchestrator';
 import { AppError, errorDiagnosticOf } from '@/shared/lib/errors';
 import { useWindowCloseState, useWindowCloseRequest, type WindowCloseParticipantOptions } from './use-window-close-state';
-import type { ClosePhase, ErrorDiagnostic, WindowCloseIntent } from '@/shared/types';
-import { settleProjectSaves } from '@/orchestrators/project-sync.orchestrator';
+import type { CloseDecision, CloseDocument, ClosePhase, ChooseOptions, ErrorDiagnostic, WindowCloseIntent } from '@/shared/types';
+import { runCloseSave, settleProjectSaves } from '@/orchestrators/project-sync.orchestrator';
+import { prepareCloseSave } from '@/orchestrators/mod-save.orchestrator';
 interface AppCloseActions {
-  replyClose: (operationId: number, phase: ClosePhase, accepted: boolean, diagnostic: ErrorDiagnostic | null) => Promise<void>;
+  replyClose: (
+    operationId: number,
+    phase: ClosePhase,
+    accepted: boolean,
+    diagnostic: ErrorDiagnostic | null,
+    decision?: CloseDecision,
+  ) => Promise<void>;
   readyClose: () => Promise<void>;
   prepareDisplay: () => () => Promise<void>;
   flushPerformance: () => Promise<void>;
@@ -38,13 +45,36 @@ export function useAppCloseParticipant(options: WindowCloseParticipantOptions) {
     id: number;
     focusedElement: Element | null;
     acceptsPreparedContent: () => boolean;
+    documents: CloseDocument[];
+    groups: ReturnType<typeof prepareCloseSave>;
+    saving: boolean;
+    reveal?: () => void | Promise<void>;
     resume: Array<() => Promise<void>>;
   }[] = [];
+  async function releaseSources(operation: (typeof operations)[number], firstError?: unknown) {
+    for (const release of operation.resume.splice(0)) {
+      try {
+        await release();
+      } catch (error) {
+        firstError ??= error;
+      }
+    }
+    await nextTick();
+    if (firstError) throw firstError;
+  }
   let pendingStages = Promise.resolve();
   let pending: Promise<boolean> | null = null;
   async function handle(intent: WindowCloseIntent) {
     if (intent.phase === 'hold') {
-      operations.push({ id: intent.operationId, focusedElement: document.activeElement, acceptsPreparedContent: () => true, resume: [] });
+      operations.push({
+        id: intent.operationId,
+        focusedElement: document.activeElement,
+        acceptsPreparedContent: () => true,
+        resume: [],
+        documents: [],
+        groups: [],
+        saving: false,
+      });
       closing.value = true;
     }
     const operation = operations.at(-1);
@@ -54,6 +84,11 @@ export function useAppCloseParticipant(options: WindowCloseParticipantOptions) {
     }
     let accepted = true;
     let diagnostic = null;
+    let decision: CloseDecision | undefined;
+    const dirty = () => options.dirtyForScope?.(intent.scope) ?? options.dirty.value;
+    const check = () => {
+      if (!operation.acceptsPreparedContent()) throw new AppError('关闭准备内容已变化，请重新确认', { action: 'close-confirm' });
+    };
     try {
       switch (intent.phase) {
         case 'hold':
@@ -76,42 +111,80 @@ export function useAppCloseParticipant(options: WindowCloseParticipantOptions) {
           for (const prepare of commands.closePreparations()) operation.resume.push(prepare());
           commands.closePrepared = true;
           await nextTick();
-          operation.acceptsPreparedContent = commands.captureCloseState();
-          break;
-        case 'confirm':
-          if (!operation.acceptsPreparedContent()) throw new AppError('关闭准备内容已变化', { action: 'close-confirm' });
-          if (options.dirtyForScope?.(intent.scope) ?? options.dirty.value) {
-            if (intent.onlyIfClean) {
-              accepted = false;
-              break;
-            }
-            accepted =
-              (await feedback.choose({
-                choices: [{ label: '放弃修改并关闭', value: 'discard', type: 'warning' }],
-                cancelText: '继续编辑',
-                content: () => {
-                  const handles = commands
-                    .participantsForTargets(commands.editTargets)
-                    .filter(
-                      (handle) =>
-                        handle.editing?.dirty.value &&
-                        (intent.scope.kind !== 'sessions' ||
-                          handle.editing.targets.value.some(
-                            (target) => intent.scope.kind === 'sessions' && intent.scope.sessionIds.includes(target.sessionId),
-                          )),
-                    );
-                  return dialogBody(
-                    handles.length > 1 ? '以下文档有未保存修改，关闭后将丢弃这些修改：' : options.content,
-                    ...handles.map((handle) =>
-                      dialogGroup(handle.editing!.label, dialogFiles(handle.editing!.targets.value.map((target) => target.path))),
-                    ),
-                  );
-                },
-                title: intent.scope.kind === 'sessions' ? '关闭这个 Mod？' : '放弃修改并关闭？',
-              })) === 'discard';
+          {
+            const current = commands.captureCloseState(),
+              hadChanges = dirty();
+            operation.acceptsPreparedContent = () => current() && dirty() === hadChanges;
+            operation.groups = prepareCloseSave(commands, intent.scope);
+            operation.documents = operation.groups.map((group) => group.document);
+            if (hadChanges && !operation.documents.length) operation.documents.push({ label: options.content, paths: [] });
+            if (operation.documents.length) decision = { kind: 'changes', documents: operation.documents };
           }
-          accepted = accepted && operation.acceptsPreparedContent();
           break;
+        case 'confirm': {
+          check();
+          const documents = intent.documents ?? operation.documents;
+          if (!documents.length) break;
+          if (intent.onlyIfClean) {
+            accepted = false;
+            break;
+          }
+          const choices: ChooseOptions['choices'] = [];
+          const canSave = documents.every((item) => item.paths.length > 0);
+          if (canSave) choices.push({ label: '保存全部并关闭', value: 'save', type: 'primary' });
+          choices.push({ label: '放弃修改并关闭', value: 'discard', type: 'warning' });
+          const choice = await feedback.choose({
+            choices,
+            cancelText: '继续编辑',
+            content: () =>
+              dialogBody(
+                canSave
+                  ? '以下文档有未保存的修改。保存时会逐项检查，遇到问题将保留窗口和已保存的内容。'
+                  : '以下内容有未保存的修改，请返回编辑器处理或选择放弃。',
+                ...documents.map((item) => dialogGroup(item.label, ...(item.paths.length ? [dialogFiles(item.paths)] : []))),
+              ),
+            title: intent.scope.kind === 'sessions' ? '关闭这个 Mod？' : '关闭前保存修改？',
+          });
+          check();
+          if (choice === 'save' && canSave) decision = { kind: 'save' };
+          else if (choice === 'discard') decision = { kind: 'discard' };
+          else accepted = false;
+          break;
+        }
+        case 'beginSave':
+          check();
+          operation.saving = true;
+          await releaseSources(operation);
+          break;
+        case 'save':
+          for (const group of operation.groups) {
+            try {
+              const status = await runCloseSave(intent.operationId, group.save);
+              if (status === 'cancelled') {
+                operation.reveal = () => group.reveal();
+                accepted = false;
+                break;
+              }
+            } catch (error) {
+              operation.reveal = () => group.reveal(error);
+              throw error;
+            }
+          }
+          break;
+        case 'verify': {
+          if (!operation.saving) {
+            check();
+            break;
+          }
+          await settleProjectSaves(intent.scope);
+          await nextTick();
+          const remaining = prepareCloseSave(commands, intent.scope);
+          if (remaining.length || dirty() || commands.hasPendingSave()) {
+            operation.reveal = remaining[0]?.reveal;
+            throw new AppError('仍有未保存的修改，请检查后再关闭', { action: 'close-save' });
+          }
+          break;
+        }
         case 'flush':
           await options.flush?.();
           if (currentWindowLabel() === 'main') await actions.flushSettings();
@@ -128,17 +201,10 @@ export function useAppCloseParticipant(options: WindowCloseParticipantOptions) {
           await nextTick();
           commands.closePrepared = false;
           closing.value = operations.length > 0;
-          for (const release of operation.resume) {
-            try {
-              await release();
-            } catch (error) {
-              releaseError ??= error;
-            }
-          }
-          await nextTick();
+          await releaseSources(operation, releaseError);
           const { focusedElement } = operation;
-          if (!closing.value && focusedElement instanceof HTMLElement && focusedElement.isConnected) focusedElement.focus();
-          if (releaseError) throw releaseError;
+          if (!closing.value && operation.reveal) await operation.reveal();
+          else if (!closing.value && focusedElement instanceof HTMLElement && focusedElement.isConnected) focusedElement.focus();
           break;
         }
       }
@@ -146,7 +212,10 @@ export function useAppCloseParticipant(options: WindowCloseParticipantOptions) {
       accepted = false;
       diagnostic = errorDiagnosticOf(error);
     }
-    if (!disposed) await actions.replyClose(intent.operationId, intent.phase, accepted, diagnostic);
+    if (!disposed) {
+      if (decision) await actions.replyClose(intent.operationId, intent.phase, accepted, diagnostic, decision);
+      else await actions.replyClose(intent.operationId, intent.phase, accepted, diagnostic);
+    }
   }
   async function install() {
     const stop = await listenCurrentWindowCloseRequest((event) => {

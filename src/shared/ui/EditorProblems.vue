@@ -30,11 +30,24 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onMounted, watch } from 'vue';
 import type { FieldProblem } from '@/shared/types';
-import { fieldProblemKey } from '@/shared/runtime/editor-problems';
-const props = defineProps<{ issues: readonly FieldProblem[]; ignoreWarnings?: boolean; isBlocking?: (issue: FieldProblem) => boolean }>();
-defineEmits<{ locate: [issue: FieldProblem] }>();
+import { fieldProblemKey, type createEditorProblems } from '@/shared/runtime/editor-problems';
+const props = defineProps<{
+  focusRequest?: ReturnType<typeof createEditorProblems>['focusRequest'];
+  issues: readonly FieldProblem[];
+  ignoreWarnings?: boolean;
+  isBlocking?: (issue: FieldProblem) => boolean;
+}>();
+const emit = defineEmits<{ locate: [issue: FieldProblem] }>();
+function locateFailure() {
+  if (!props.focusRequest?.pending.value) return;
+  props.focusRequest.accept();
+  const issue = props.issues.find((issue) => issue.severity === 'error' && (!props.isBlocking || props.isBlocking(issue)));
+  if (issue) emit('locate', issue);
+}
+onMounted(locateFailure);
+watch(() => props.focusRequest?.pending.value, locateFailure, { flush: 'post' });
 const visibleIssues = computed(() => (props.ignoreWarnings ? props.issues.filter((issue) => issue.severity === 'error') : props.issues));
 const levels = ['error', 'warning'] as const;
 const items = (level: (typeof levels)[number]) => visibleIssues.value.filter((item) => item.severity === level);

@@ -410,7 +410,7 @@ export function useJsonEditorViewModel(definition: JsonDocumentDefinition, conte
       ),
   });
   function activateRecord(record?: JsonDocumentRecord, fresh = false) {
-    const next = record ? useJsonDocumentSession(definition, record, feedback) : null;
+    const next = record ? useJsonDocumentSession(definition, record, feedback, context.revealDocument) : null;
     if (next && formal.value.some((entry) => entry.binding !== next.binding && entry.record.target.id === record!.target.id)) {
       formal.value = formal.value.map((entry) =>
         entry.record.target.id === record!.target.id ? { ...entry, binding: next.binding } : entry,

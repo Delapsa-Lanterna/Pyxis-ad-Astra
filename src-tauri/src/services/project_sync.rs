@@ -282,14 +282,24 @@ pub fn register(
     }
     Ok(())
 }
-/// Registration fixes receive order before blocking workers start.
 pub fn enqueue(
     label: &str,
     request_id: String,
     root: &str,
     session_id: Option<&str>,
 ) -> AppResult<Arc<SaveTask>> {
-    if !windows::accepts_save(label, session_id)? {
+    enqueue_save(label, request_id, root, session_id, None)
+}
+
+/// Registration fixes receive order before blocking workers start.
+pub fn enqueue_save(
+    label: &str,
+    request_id: String,
+    root: &str,
+    session_id: Option<&str>,
+    close_operation_id: Option<u64>,
+) -> AppResult<Arc<SaveTask>> {
+    if !windows::accepts_save_request(label, session_id, close_operation_id)? {
         return Err(AppError::message(
             "write.scope_closing",
             "所属窗口或项目正在关闭",

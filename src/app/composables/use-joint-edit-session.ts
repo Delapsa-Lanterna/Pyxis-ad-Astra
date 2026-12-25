@@ -213,6 +213,7 @@ export function useJointEditSession(
     waitForSave: session.waitForSave,
     editing: {
       label: '联合编辑器',
+      reveal: problems.requestFocus,
       targets: computed(() =>
         session.baselineSnapshot.value
           ? jointWriteTargets(session.baselineSnapshot.value.meta.snapshot, editableKeys(session.baselineSnapshot.value.meta.snapshot))

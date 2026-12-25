@@ -1,3 +1,6 @@
+import { useJsonEditorStore } from '@/stores/json-editor.store';
+import { navigateToModTable, navigateToModJson } from '@/orchestrators/workspace-navigation.orchestrator';
+import { miscCsvFile } from '@/domain/misc-config';
 import { useSaveCommandStore } from '@/stores/save-command.store';
 import { onMounted, onUnmounted, watch } from 'vue';
 import { useWindowCloseRequest } from './use-window-close-state';
@@ -24,7 +27,12 @@ export function useWorkspaceShellLifecycle(
   feedback: AppFeedback,
   selectAssociatedSpecs: (candidates: AssociatedSpecCandidate[]) => Promise<AssociatedSpecWrite[] | null>,
 ) {
-  useCsvSaveParticipants(feedback, selectAssociatedSpecs);
+  useCsvSaveParticipants(feedback, selectAssociatedSpecs, ({ modRoot, table, sessionId }) => {
+    if (miscCsvFile(table)) {
+      useJsonEditorStore().selection(sessionId, 'misc-config').value = table;
+      navigateToModJson(modRoot, 'misc-config');
+    } else navigateToModTable(modRoot, table);
+  });
   const requestClose = useWindowCloseRequest();
   const workspace = useWorkspaceStore();
   let workspacePersistence: WorkspacePersistenceWatcher | null = null;

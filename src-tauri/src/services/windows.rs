@@ -214,6 +214,7 @@ struct WindowRegistry {
     instances: BTreeMap<String, WindowInstance>,
     reservations: BTreeMap<(String, String), BTreeSet<WindowIdentity>>,
     closing: BTreeMap<u64, (String, CloseScope, Vec<String>)>,
+    close_savers: BTreeMap<u64, String>,
 }
 struct PendingSaveRequest {
     owner: String,
@@ -247,6 +248,43 @@ struct WindowInstance {
 }
 
 impl WindowRegistry {
+    fn accepts_save(
+        &self,
+        label: &str,
+        source_session: Option<&str>,
+        operation: Option<u64>,
+    ) -> bool {
+        let owner_session = self
+            .instances
+            .get(label)
+            .and_then(|instance| instance.identity.session_id());
+        if let Some(id) = operation {
+            if self
+                .close_savers
+                .get(&id)
+                .is_none_or(|owner| owner != label)
+                || owner_session.is_some() && source_session != owner_session
+            {
+                return false;
+            }
+            return self.closing.get(&id).is_some_and(|(_, scope, labels)| {
+                labels.iter().any(|closed| closed == label)
+                    && match scope {
+                        CloseScope::Sessions { session_ids } => source_session
+                            .is_some_and(|session| session_ids.iter().any(|item| item == session)),
+                        CloseScope::Application | CloseScope::Window => true,
+                    }
+            });
+        }
+        !self.closing.values().any(|(_, scope, labels)| match scope {
+            CloseScope::Application => true,
+            CloseScope::Sessions { session_ids } => [owner_session, source_session]
+                .into_iter()
+                .flatten()
+                .any(|session| session_ids.iter().any(|id| id == session)),
+            CloseScope::Window => labels.iter().any(|closed| closed == label),
+        })
+    }
     fn edit_target_owners(&self, targets: &[EditWriteTarget]) -> Vec<String> {
         self.edit_targets
             .iter()
@@ -875,23 +913,28 @@ pub fn current_window_context(label: &str) -> AppResult<ManagedWindowContext> {
 }
 
 pub(crate) fn accepts_save(label: &str, source_session: Option<&str>) -> AppResult<bool> {
-    let registry = registry()?;
-    let session = registry
-        .instances
-        .get(label)
-        .and_then(|instance| instance.identity.session_id())
-        .or(source_session);
-    Ok(!registry
-        .closing
-        .values()
-        .any(|(_, scope, labels)| match scope {
-            CloseScope::Application => true,
-            CloseScope::Sessions { session_ids } => {
-                session.is_some_and(|session| session_ids.iter().any(|id| id == session))
-            }
-            CloseScope::Window => labels.iter().any(|closed| closed == label),
-        }))
+    accepts_save_request(label, source_session, None)
 }
+
+pub(crate) fn accepts_save_request(
+    label: &str,
+    source_session: Option<&str>,
+    operation: Option<u64>,
+) -> AppResult<bool> {
+    Ok(registry()?.accepts_save(label, source_session, operation))
+}
+
+pub(crate) fn with_close_saver(
+    id: u64,
+    label: &str,
+    action: impl FnOnce() -> AppResult<bool>,
+) -> AppResult<bool> {
+    registry()?.close_savers.insert(id, label.into());
+    let result = action();
+    registry()?.close_savers.remove(&id);
+    result
+}
+
 pub fn current_window_request(label: &str) -> AppResult<Option<ManagedWindowContext>> {
     let mut state = registry()?;
     state.claim(label)
@@ -1384,6 +1427,53 @@ mod tests {
     use std::path::Path;
     #[cfg(test)]
     use std::{fs, slice};
+
+    #[test]
+    fn only_the_confirmed_window_can_save_the_closing_session_during_its_step() {
+        let mut state = WindowRegistry::default();
+        let child = state.register(
+            WindowIdentity::CodeEditor {
+                session_id: "sample".into(),
+                mod_root: "M:/sample".into(),
+            },
+            "code".into(),
+            ManagedWindowInput::CodeEditor,
+        );
+        let session = Some("sample");
+        let scope = CloseScope::Sessions {
+            session_ids: vec!["sample".into()],
+        };
+        state.closing.insert(
+            7,
+            ("main".into(), scope, vec!["main".into(), child.clone()]),
+        );
+        assert!(!state.accepts_save(&child, session, Some(7)));
+        assert!(!state.accepts_save("source-watch", session, None));
+        assert!(state.accepts_save("main", Some("unrelated"), None));
+        state.close_savers.insert(7, child.clone());
+        assert!(state.accepts_save(&child, session, Some(7)));
+        assert!(!state.accepts_save(&child, session, None));
+        assert!(!state.accepts_save(&child, session, Some(8)));
+        assert!(!state.accepts_save("main", session, Some(7)));
+        assert!(!state.accepts_save(&child, Some("other"), Some(7)));
+        state.close_savers.insert(7, "main".into());
+        assert!(state.accepts_save("main", session, Some(7)));
+        assert!(!state.accepts_save("main", Some("other"), Some(7)));
+        state.closing.remove(&7);
+        assert!(!state.accepts_save("main", session, Some(7)));
+        assert!(state.accepts_save("main", session, None));
+        for scope in [CloseScope::Application, CloseScope::Window] {
+            state
+                .closing
+                .insert(7, (child.clone(), scope, vec![child.clone()]));
+            state.close_savers.insert(7, child.clone());
+            assert!(!state.accepts_save(&child, session, None));
+            assert!(!state.accepts_save(&child, Some("other"), Some(7)));
+            assert!(state.accepts_save(&child, session, Some(7)));
+            state.close_savers.clear();
+            assert!(!state.accepts_save(&child, session, Some(7)));
+        }
+    }
 
     #[test]
     fn multi_document_editor_reservations_share_file_ownership_rules() {

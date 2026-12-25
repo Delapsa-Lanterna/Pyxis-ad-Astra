@@ -5,12 +5,13 @@ import { useSaveCommandStore, type SaveParticipant } from '@/stores/save-command
 import { saveCsvChanges } from '@/orchestrators/csv-save.orchestrator';
 import { hasCsvTableDraftChanges } from '@/domain/csv-editor/csv-table-draft';
 import { MODULE_LABELS } from '@/shared/lib/starsector';
-import { TABLE_KEYS, type AppFeedback, type AssociatedSpecWrite } from '@/shared/types';
+import { TABLE_KEYS, type AppFeedback, type AssociatedSpecWrite, type CsvTableTarget } from '@/shared/types';
 import type { AssociatedSpecCandidate } from '@/domain/csv-editor/associated-spec-candidates';
 
 export function useCsvSaveParticipants(
   feedback: AppFeedback,
   selectAssociatedSpecs: (candidates: AssociatedSpecCandidate[]) => Promise<AssociatedSpecWrite[] | null>,
+  reveal?: (target: CsvTableTarget) => void,
 ) {
   const project = useProjectStore();
   const tables = useCsvEditorStore();
@@ -42,6 +43,11 @@ export function useCsvSaveParticipants(
             waitForSave: async () => true,
             editing: {
               targets: computed(() => [writeTarget]),
+              reveal: () => {
+                if (project.getManifest(modRoot)?.sessionId !== target.sessionId || tables.getCsvModState(modRoot) !== state) return;
+                reveal?.(target);
+                tables.getTableProblems(target).requestFocus();
+              },
               label: String(manifest.modInfo?.name ?? modRoot) + ' / ' + MODULE_LABELS[table],
               dirty: computed(() => hasCsvTableDraftChanges(state.documents[table]) || inputs.dirty.value),
               draftSession: {

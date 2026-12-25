@@ -47,12 +47,17 @@ import type { DocumentEditorActions, DocumentSaveResult } from '@/shared/runtime
 import type { AppFeedback, EditContext, RowData } from '@/shared/types';
 import type { JsonFileContent, DocumentEdit } from '@/shared/types';
 
-export function useJsonDocumentSession(definition: JsonDocumentDefinition, record: JsonDocumentRecord, feedback: AppFeedback) {
+export function useJsonDocumentSession(
+  definition: JsonDocumentDefinition,
+  record: JsonDocumentRecord,
+  feedback: AppFeedback,
+  reveal?: (target: ConfigDocumentTarget) => void,
+) {
   const editors = useJsonEditorStore(),
     { target } = record;
   const retained = editors.retainDocument(configDocumentKey(target), target.sessionId, target.modRoot, () => {
     const scope = effectScope(true);
-    const session = scope.run(() => createSession(definition, record, feedback))!;
+    const session = scope.run(() => createSession(definition, record, feedback, reveal))!;
     let key = configDocumentKey(target);
     scope.run(() =>
       watch(
@@ -73,7 +78,12 @@ export function useJsonDocumentSession(definition: JsonDocumentDefinition, recor
   return retained;
 }
 
-function createSession(definition: JsonDocumentDefinition, record: JsonDocumentRecord, feedback: AppFeedback) {
+function createSession(
+  definition: JsonDocumentDefinition,
+  record: JsonDocumentRecord,
+  feedback: AppFeedback,
+  reveal?: (target: ConfigDocumentTarget) => void,
+) {
   const editors = useJsonEditorStore(),
     settings = useSettingsStore(),
     commands = useSaveCommandStore();
@@ -429,6 +439,13 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
     waitForSave,
     editing: {
       label: definition.label,
+      reveal: () => {
+        if (disposed) return;
+        const target = currentTarget.value!;
+        editors.selection(target.sessionId, target.kind).value = target.id;
+        reveal?.(target);
+        problems.requestFocus();
+      },
       dirty,
       draftSession: { draftValue, inputs, prepareClose },
       save: () => saveActual(),

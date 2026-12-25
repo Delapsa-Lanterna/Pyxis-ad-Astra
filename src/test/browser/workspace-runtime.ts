@@ -116,7 +116,9 @@ export function createBrowserWorkspace(
   const faults = { delay: 0, read: false, save: false };
   const diagnostics: { level: string; message: string; window: string }[] = [];
   const calls: { window: string; command: string; sessionId?: string }[] = [];
-  const replies = new Map<string, (accepted: boolean) => void>();
+  type CloseReply = { accepted: boolean; decision?: T.CloseDecision; diagnostic?: T.ErrorDiagnostic | null };
+  const replies = new Map<string, (response: CloseReply) => void>();
+  const closing = new Map<number, { scope: T.CloseScope; targets: string[]; writer?: string }>();
   let onWindows = () => {};
   const project = (sessionId: string) => projects.find((entry) => entry.manifest.sessionId === sessionId)!;
   const roots = new Map<string, string>();
@@ -220,51 +222,110 @@ export function createBrowserWorkspace(
       pending.reject(new Error('保存窗口已释放'));
     }
   }
-  async function close(label: string, scope: T.CloseScope) {
+  async function close(label: string, requested: T.CloseScope): Promise<T.CloseResult> {
+    const scope: T.CloseScope = label === 'main' && requested.kind === 'window' ? { kind: 'application' } : requested;
     const targets = [...windows]
       .filter(
         ([key, entry]) =>
           scope.kind === 'application' ||
           (scope.kind === 'window'
             ? key === label
-            : entry.context && 'sessionId' in entry.context.identity && scope.sessionIds.includes(entry.context.identity.sessionId)),
+            : key === 'main' ||
+              (entry.context && 'sessionId' in entry.context.identity && scope.sessionIds.includes(entry.context.identity.sessionId))),
       )
       .map(([key]) => key);
+    const children = targets.filter((key) => key !== 'main');
     const operationId = ++nextId;
-    async function deliver(target: string, phase: T.ClosePhase) {
+    const task: { scope: T.CloseScope; targets: string[]; writer?: string } = { scope, targets };
+    const changes = new Map<string, T.CloseDocument[]>();
+    let saving = false;
+    let diagnostic: T.ErrorDiagnostic | null = null;
+    let restore = label;
+    async function deliver(target: string, phase: T.ClosePhase, releasedSessions: string[] = []) {
       const key = JSON.stringify([target, operationId, phase]);
-      const reply = new Promise<boolean>((resolve) => replies.set(key, resolve));
-      await emit('window-lifecycle-close-requested', { operationId, phase, scope, onlyIfClean: false, releasedSessions: [] }, target);
-      const accepted = await reply;
-      replies.delete(key);
-      return accepted;
-    }
-    for (const phase of ['hold', 'settle', 'prepare', 'confirm', 'flush'] as const) {
-      for (const target of targets) {
-        if (!(await deliver(target, phase))) {
-          for (const key of targets) await deliver(key, 'resume');
-          return { status: 'cancelled', destroyedWindows: [], releasedSessions: [], diagnostic: null };
+      const reply = new Promise<CloseReply>((resolve) => replies.set(key, resolve));
+      try {
+        const documents = phase === 'confirm' ? [...changes.values()].flat() : [];
+        if (documents.length || phase === 'save') focus(target);
+        await emit(
+          'window-lifecycle-close-requested',
+          { operationId, phase, scope, onlyIfClean: false, releasedSessions, ...(documents.length && { documents }) },
+          target,
+        );
+        const response = await reply;
+        diagnostic ??= response.diagnostic ?? null;
+        if (!response.accepted || response.diagnostic) {
+          if (phase === 'save' || phase === 'verify') restore = target;
+          return false;
         }
+        const choice = response.decision;
+        if (phase === 'prepare' && choice?.kind === 'changes') changes.set(target, choice.documents);
+        if (phase === 'confirm' && documents.length) {
+          if (choice?.kind !== 'save' && choice?.kind !== 'discard') return false;
+          saving = choice.kind === 'save';
+        }
+        return true;
+      } finally {
+        replies.delete(key);
       }
     }
-    const releasedSessions =
-      scope.kind === 'sessions' ? scope.sessionIds : scope.kind === 'application' ? projects.map((entry) => entry.manifest.sessionId) : [];
-    removeReferenceSessions(releasedSessions);
-    setTimeout(() => {
-      targets.forEach((key) => {
-        codeEditor.release(key);
-        javaQueries.release(key);
-        releaseWindowRequests(key);
-        windows.delete(key);
-        locations.release(key);
-        channels.delete(key);
-        releaseSaveReceiver(key);
-        editTargets.delete(key);
-        for (const [id, listener] of listeners) if (listener.label === key) listeners.delete(id);
-      });
-      onWindows();
-    }, 0);
-    return { status: 'closed', destroyedWindows: targets, releasedSessions, diagnostic: null };
+    async function all(phase: T.ClosePhase) {
+      const accepted = await Promise.all(targets.map((target) => deliver(target, phase)));
+      return accepted.every(Boolean);
+    }
+    async function approve() {
+      for (const phase of ['hold', 'settle', 'prepare'] as const) if (!(await all(phase))) return false;
+      if (!(await deliver(label, 'confirm'))) return false;
+      if (saving) {
+        if (!(await all('beginSave'))) return false;
+        for (const target of [...children, 'main']) {
+          if (!changes.has(target)) continue;
+          task.writer = target;
+          try {
+            if (!(await deliver(target, 'save'))) return false;
+          } finally {
+            delete task.writer;
+          }
+        }
+      }
+      if (!(await all('verify'))) return false;
+      for (const target of children) if (!(await deliver(target, 'flush'))) return false;
+      return scope.kind !== 'application' || deliver('main', 'flush');
+    }
+    closing.set(operationId, task);
+    try {
+      if (!(await approve())) {
+        await all('resume');
+        focus(restore);
+        return { status: diagnostic ? 'failed' : 'cancelled', destroyedWindows: [], releasedSessions: [], diagnostic };
+      }
+      const releasedSessions =
+        scope.kind === 'sessions'
+          ? scope.sessionIds
+          : scope.kind === 'application'
+            ? projects.map((entry) => entry.manifest.sessionId)
+            : [];
+      const destroyedWindows = scope.kind === 'sessions' ? children : targets;
+      removeReferenceSessions(releasedSessions);
+      if (scope.kind === 'sessions') await deliver('main', 'resume', releasedSessions);
+      setTimeout(() => {
+        destroyedWindows.forEach((key) => {
+          codeEditor.release(key);
+          javaQueries.release(key);
+          releaseWindowRequests(key);
+          windows.delete(key);
+          locations.release(key);
+          channels.delete(key);
+          releaseSaveReceiver(key);
+          editTargets.delete(key);
+          for (const [id, listener] of listeners) if (listener.label === key) listeners.delete(id);
+        });
+        onWindows();
+      }, 0);
+      return { status: diagnostic ? 'failed' : 'closed', destroyedWindows, releasedSessions, diagnostic };
+    } finally {
+      closing.delete(operationId);
+    }
   }
   async function invoke(label: string, command: string, args: Record<string, unknown> = {}): Promise<unknown> {
     calls.push({ window: label, command });
@@ -296,6 +357,14 @@ export function createBrowserWorkspace(
       requestedSession ??
         (current.context && 'sessionId' in current.context.identity ? current.context.identity.sessionId : projects[1]!.manifest.sessionId),
     );
+    if (request) {
+      const id = request.closeOperationId;
+      const task = id === undefined ? undefined : closing.get(id);
+      const affects = (entry: { scope: T.CloseScope; targets: string[] }) =>
+        entry.scope.kind === 'sessions' ? entry.scope.sessionIds.includes(sessionId) : entry.targets.includes(label);
+      if (id === undefined ? [...closing.values()].some(affects) : !task || task.writer !== label || !affects(task))
+        throw new Error('所属窗口或项目正在关闭');
+    }
     const receiver = project(sessionId);
     calls[calls.length - 1]!.sessionId = sessionId;
     if (/^(query|load|scan)_/.test(command)) {
@@ -375,7 +444,11 @@ export function createBrowserWorkspace(
         current.ready = true;
         return;
       case 'reply_close':
-        replies.get(JSON.stringify([label, args.operationId, args.phase]))!(Boolean(args.accepted));
+        replies.get(JSON.stringify([label, args.operationId, args.phase]))?.({
+          accepted: Boolean(args.accepted),
+          decision: args.decision as T.CloseDecision | undefined,
+          diagnostic: args.diagnostic as T.ErrorDiagnostic | null,
+        });
         return;
       case 'request_close':
         return close(label, (args.scope ?? payload.scope) as T.CloseScope);

@@ -36,6 +36,9 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
     );
     return pending;
   }
+  function activate(path: string) {
+    active.value = documents.find((file) => normalizeFsPath(file.path.value) === normalizeFsPath(path))!;
+  }
   function locate(document: TextFile, file: TextFileOpen) {
     if (file.line !== undefined) document.document.locate(file.line, file.column);
   }
@@ -47,7 +50,7 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
       let document = documents.find((entry) => normalizeFsPath(entry.path.value) === normalizeFsPath(file.path));
       try {
         if (!document) {
-          document = createTextFile(owner, file.path);
+          document = createTextFile(owner, file.path, undefined, activate);
           opening.add(document);
           try {
             await document.load();
@@ -215,9 +218,7 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
     isDisposed: () => disposed,
     documents,
     active,
-    activate: (path: string) => {
-      active.value = documents.find((file) => normalizeFsPath(file.path.value) === normalizeFsPath(path))!;
-    },
+    activate,
     location,
     ready,
     settle: () => queue,

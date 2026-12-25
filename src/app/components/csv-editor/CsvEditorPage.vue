@@ -115,7 +115,12 @@
           v-show="detailPaneExpanded"
           class="csv-detail-panel ui-content-column ui-content-contained ui-content-surface-muted"
         >
-          <EditorProblems :ignore-warnings="settings.ignoreEditorWarnings" :issues="problems.issues.value" @locate="locateProblem" />
+          <EditorProblems
+            :focus-request="problems.focusRequest"
+            :ignore-warnings="settings.ignoreEditorWarnings"
+            :issues="problems.issues.value"
+            @locate="locateProblem"
+          />
           <CsvRowDetails
             :model="model"
             :starsector-root="host.starsectorRoot.value"
@@ -217,6 +222,8 @@ async function locateChange(rowKey: string, column?: string) {
   if (target) tableEditor.value!.locate(target.rowKey, target.column);
 }
 async function locateProblem(issue: FieldProblem) {
+  detailPaneExpanded.value = true;
+  if (issue.code === 'field.input_invalid') return await problems.inputs.focus(issue.path);
   const target = await csvTable.locateProblem(issue);
   if (target) tableEditor.value!.locate(target.rowKey, target.column);
 }

@@ -122,8 +122,14 @@ export interface WindowSaveMessage {
 export type WindowSaveReply =
   { kind: 'participants'; participants: WindowSaveParticipant[] } | { kind: 'results'; items: WindowSaveItem[] };
 export type CloseScope = { kind: 'window' } | { kind: 'sessions'; sessionIds: string[] } | { kind: 'application' };
-export type ClosePhase = 'hold' | 'settle' | 'prepare' | 'confirm' | 'flush' | 'resume';
+export type ClosePhase = 'hold' | 'settle' | 'prepare' | 'confirm' | 'beginSave' | 'save' | 'verify' | 'flush' | 'resume';
+export interface CloseDocument {
+  label: string;
+  paths: string[];
+}
+export type CloseDecision = { kind: 'changes'; documents: CloseDocument[] } | { kind: 'save' | 'discard' };
 export interface WindowCloseIntent {
+  documents?: CloseDocument[];
   onlyIfClean: boolean;
   operationId: number;
   phase: ClosePhase;

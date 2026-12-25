@@ -34,6 +34,7 @@ export type SaveAction =
 
 export interface SaveRequest {
   id: string;
+  closeOperationId?: number;
   edits: SaveEdit[];
   action: SaveAction;
 }

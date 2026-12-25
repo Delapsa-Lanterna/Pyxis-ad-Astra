@@ -523,12 +523,30 @@ pub enum ClosePhase {
     Settle,
     Prepare,
     Confirm,
+    BeginSave,
+    Save,
+    Verify,
     Flush,
     Resume,
+}
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloseDocument {
+    pub label: String,
+    pub paths: Vec<String>,
+}
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum CloseDecision {
+    Changes { documents: Vec<CloseDocument> },
+    Save,
+    Discard,
 }
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CloseIntent {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub documents: Vec<CloseDocument>,
     pub only_if_clean: bool,
     pub operation_id: u64,
     pub phase: ClosePhase,

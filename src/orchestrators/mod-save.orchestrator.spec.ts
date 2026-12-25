@@ -9,7 +9,7 @@ import { createFieldInputs } from '@/shared/runtime/field-inputs';
 import { useSaveCommandStore, type EditParticipant } from '@/stores/save-command.store';
 import { savedWriteFixture } from '@/test/fixtures/write-result';
 import type { DocumentSaveResult } from '@/shared/runtime/document-editor';
-import { createModSaveCoordinator } from './mod-save.orchestrator';
+import { createModSaveCoordinator, prepareCloseSave } from './mod-save.orchestrator';
 import {
   registerWindowSaveReceiver,
   unregisterWindowSaveReceiver,
@@ -117,6 +117,36 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 describe('Mod save coordination', () => {
+  it('only includes the selected sessions and saves linked texts once even with a clean lead', async () => {
+    const a = editor('a'),
+      b = editor('b'),
+      other = editor('z', 'b');
+    const group = { revision: 1, members: [a.participant, b.participant] };
+    a.dirty.value = false;
+    const reveal = vi.fn();
+    for (const member of group.members) {
+      const editing: EditParticipant = member.editing;
+      editing.saveGroup = () => group;
+      if (member === b.participant) editing.reveal = reveal;
+    }
+    const groups = prepareCloseSave(useSaveCommandStore(), { kind: 'sessions', sessionIds: ['a'] });
+    expect(groups.map((item) => item.document)).toEqual([{ label: '关联文本 (2)', paths: ['M:/a/a', 'M:/a/b'] }]);
+    await groups[0]!.save();
+    expect(wire.order).toEqual(['a']);
+    expect(other.save).not.toHaveBeenCalled();
+    await groups[0]!.reveal({ code: 'file', message: 'failure', location: { path: 'M:/a/b' } });
+    expect(reveal).toHaveBeenCalledOnce();
+  });
+  it.each(['draft', 'target', 'membership', 'input'])('rechecks the confirmed %s before saving a later document', async (change) => {
+    const item = editor('a');
+    const [entry] = prepareCloseSave(useSaveCommandStore(), { kind: 'application' });
+    if (change === 'draft') item.participant.editing.draftSession.draftValue.value = { text: 1 };
+    if (change === 'target') item.participant.editing.targets.value[0]!.path = 'other';
+    if (change === 'membership') item.release();
+    if (change === 'input') item.inputs.cancel();
+    await expect(entry!.save()).rejects.toThrow(/变化/);
+    expect(item.save).not.toHaveBeenCalled();
+  });
   it.each(['close', 'retry', 'regroup'] as const)('consumes one failed write per associated operation before %s', async (outcome) => {
     const a = editor('a'),
       b = editor('b'),

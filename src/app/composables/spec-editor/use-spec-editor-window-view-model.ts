@@ -379,6 +379,7 @@ export function useSpecEditorWindowViewModel(
     waitForSave,
     editing: {
       label: '专项编辑器',
+      reveal: problems.requestFocus,
       dirty: draftDirty,
       draftSession: {
         draftValue,

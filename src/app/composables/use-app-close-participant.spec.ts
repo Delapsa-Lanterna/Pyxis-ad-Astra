@@ -1,7 +1,9 @@
 import { createPinia, setActivePinia } from 'pinia';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import { h, ref } from 'vue';
+import { createFieldInputs } from '@/shared/runtime/field-inputs';
+import { savedWriteFixture } from '@/test/fixtures/write-result';
+import { computed, h, ref } from 'vue';
 import type { WindowCloseIntent, CloseResult } from '@/shared/types';
 import { useSaveCommandStore } from '@/stores/save-command.store';
 const api = vi.hoisted(() => ({
@@ -44,6 +46,7 @@ vi.mock('@/shared/runtime/event.runtime', () => ({
     return vi.fn();
   },
 }));
+vi.mock('@/services/project-sync.service', () => ({ registerSaveWindow: vi.fn(async () => {}), waitProjectSaves: vi.fn(async () => {}) }));
 vi.mock('@/services/window.service', () => ({
   updateNativeWindowStatus: vi.fn(async () => {}),
 }));
@@ -98,6 +101,85 @@ beforeEach(() => {
   api.resume.mockResolvedValue(undefined);
 });
 describe('window close preparation', () => {
+  it('resumes on the failed document and excludes the successful write from the next confirmation', async () => {
+    api.label = 'main';
+    const a = ref(true),
+      b = ref(true);
+    const commands = useSaveCommandStore();
+    const { guard, wrapper } = await setup(computed(() => a.value || b.value));
+    const reveal = vi.fn(),
+      writes: string[] = [];
+    let invalid = true;
+    for (const [name, dirty] of [
+      ['first', a],
+      ['second', b],
+    ] as const) {
+      commands.registerSaveParticipant({
+        targetKey: ref(name),
+        modRoot: ref('M:/sample'),
+        saving: ref(false),
+        waitForSave: async () => true,
+        editing: {
+          label: name,
+          dirty,
+          targets: ref([{ sessionId: 'sample', modRoot: 'M:/sample', path: 'M:/sample/' + name }]),
+          draftSession: { inputs: createFieldInputs(), draftValue: ref(name) },
+          reveal: () => {
+            reveal(name, commands.closePrepared);
+          },
+          save: async () => {
+            if (name === 'second' && invalid) throw new Error('invalid second');
+            writes.push(name);
+            dirty.value = false;
+            return { status: 'saved', receipt: savedWriteFixture() };
+          },
+        },
+      });
+    }
+    const step = (operationId: number, phase: WindowCloseIntent['phase']) =>
+      api.listener({ ...intent(phase), scope: { kind: 'application' }, operationId });
+    api.choose.mockResolvedValue('save');
+    for (const phase of ['hold', 'settle', 'prepare', 'confirm', 'beginSave', 'save'] as const) await step(1, phase);
+    expect(api.reply).toHaveBeenCalledWith(1, 'confirm', true, null, { kind: 'save' });
+    expect(api.reply).toHaveBeenLastCalledWith(1, 'save', false, expect.objectContaining({ message: 'invalid second' }));
+    expect(writes).toEqual(['first']);
+    await step(1, 'resume');
+    expect(reveal).toHaveBeenCalledExactlyOnceWith('second', false);
+    expect(api.resume).toHaveBeenCalledOnce();
+    expect(b.value).toBe(true);
+    invalid = false;
+    for (const phase of ['hold', 'settle', 'prepare'] as const) await step(2, phase);
+    expect(api.reply).toHaveBeenLastCalledWith(2, 'prepare', true, null, {
+      kind: 'changes',
+      documents: [{ label: 'second', paths: ['M:/sample/second'] }],
+    });
+    for (const phase of ['confirm', 'beginSave', 'save', 'verify'] as const) await step(2, phase);
+    expect(api.reply).toHaveBeenLastCalledWith(2, 'verify', true, null);
+    expect(writes).toEqual(['first', 'second']);
+    expect(api.choose).toHaveBeenCalledTimes(2);
+    guard.dispose();
+    wrapper.unmount();
+  });
+  it('refuses a clean handoff of dirty content and a stale discard confirmation', async () => {
+    const dirty = ref(true);
+    const { guard, wrapper } = await setup(dirty);
+    for (const phase of ['hold', 'prepare', 'confirm'] as const) await api.listener({ ...intent(phase), onlyIfClean: true });
+    expect(api.reply).toHaveBeenLastCalledWith(7, 'confirm', false, null);
+    expect(api.choose).not.toHaveBeenCalled();
+    await api.listener(intent('resume'));
+    for (const phase of ['hold', 'prepare', 'confirm'] as const) await api.listener({ ...intent(phase), operationId: 8 });
+    dirty.value = false;
+    await api.listener({ ...intent('verify'), operationId: 8 });
+    expect(api.reply).toHaveBeenLastCalledWith(
+      8,
+      'verify',
+      false,
+      expect.objectContaining({ message: expect.stringContaining('内容已变化') }),
+    );
+    await api.listener({ ...intent('resume'), operationId: 8 });
+    guard.dispose();
+    wrapper.unmount();
+  });
   it('delivers queued identity reads after a cancelled close resumes queries', async () => {
     const { guard, wrapper } = await setup();
     const ready = vi.fn();
@@ -205,7 +287,7 @@ describe('window close preparation', () => {
     await api.listener(intent('prepare'));
     await api.listener(intent('confirm'));
     expect(api.choose).toHaveBeenCalledOnce();
-    expect(api.reply).toHaveBeenLastCalledWith(7, 'confirm', true, null);
+    expect(api.reply).toHaveBeenLastCalledWith(7, 'confirm', true, null, { kind: 'discard' });
     await api.listener(intent('resume'));
     expect(api.resume).toHaveBeenCalledOnce();
     guard.dispose();

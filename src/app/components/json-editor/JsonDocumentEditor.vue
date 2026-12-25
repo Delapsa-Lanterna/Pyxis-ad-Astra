@@ -53,7 +53,12 @@
         </div>
       </template>
     </EditorHeader>
-    <EditorProblems :ignore-warnings="settings.ignoreEditorWarnings" :issues="document.problems.issues.value" @locate="locateProblem" />
+    <EditorProblems
+      :focus-request="document.problems.focusRequest"
+      :ignore-warnings="settings.ignoreEditorWarnings"
+      :issues="document.problems.issues.value"
+      @locate="locateProblem"
+    />
     <div class="editor-fields ui-content-scroll">
       <p v-if="schemaRuntimeContext.composition" class="ui-text-muted ui-text-small ui-text-reset">
         {{ schemaRuntimeContext.partial ? '待组合文件' : '完整定义文件' }}

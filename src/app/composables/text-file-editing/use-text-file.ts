@@ -19,7 +19,12 @@ export interface TextFileGroup {
   discard: () => void;
 }
 
-export function createTextFile(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'>, path: string, source?: string) {
+export function createTextFile(
+  owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'>,
+  path: string,
+  source?: string,
+  activate?: (path: string) => void,
+) {
   const readOnly = source !== undefined;
   const scope = effectScope();
   let released = false;
@@ -54,6 +59,7 @@ export function createTextFile(owner: Pick<FileTextTarget, 'sessionId' | 'modRoo
           ...(pendingPath.value ? [{ ...owner, path: pendingPath.value }] : []),
         ]),
         label: path,
+        reveal: () => activate?.(pendingPath.value ?? session.currentTarget.value?.path ?? path),
         dirty: computed(
           () =>
             session.dirty.value ||

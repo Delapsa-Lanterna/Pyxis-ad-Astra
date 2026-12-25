@@ -106,6 +106,7 @@ const {
   sessionId: computed(() => props.target.sessionId),
   manifest: computed(() => project.getManifest(props.target.modRoot) ?? null),
   entityLocation: props.host.entityLocation,
+  revealDocument: props.host.revealDocument,
   completeEntityLocation: props.host.completeEntityLocation,
   active: computed(() => {
     const current = props.host.pageTarget.value;

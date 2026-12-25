@@ -46,6 +46,7 @@ import {
   beginSavedWrite,
   retryPendingWrites,
   pauseProjectDisplay,
+  runCloseSave,
   releaseProjectContentConsumers,
   retryPendingSessionSyncs,
   startProjectSync,
@@ -93,6 +94,61 @@ beforeEach(() => {
 });
 
 describe('ordered save consumption', () => {
+  it('keeps a closing editor until its own delayed receipt has finished', async () => {
+    const stop = await startProjectSync();
+    onTestFinished(stop);
+    let finish!: () => void;
+    const slow = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const accepted = vi.fn(),
+      completed = vi.fn();
+    const saved = event(7, 'main');
+    const write = vi.fn<(request: SaveCommandRequest) => Promise<typeof saved.result>>().mockResolvedValue(saved.result);
+    const close = runCloseSave(
+      71,
+      () =>
+        beginSavedWrite(write, () => [
+          async () => {
+            await slow;
+            accepted();
+          },
+        ]).result,
+    ).then(completed);
+    await flushPromises();
+    const request = write.mock.calls[0]![0];
+    expect(request.closeOperationId).toBe(71);
+    expect(completed).not.toHaveBeenCalled();
+    saved.result.requestId = request.id;
+    deliver(saved);
+    await flushPromises();
+    expect(completed).not.toHaveBeenCalled();
+    finish();
+    await close;
+    expect(accepted).toHaveBeenCalledOnce();
+    expect(completed).toHaveBeenCalledOnce();
+    const ordinary = vi.fn<(request: SaveCommandRequest) => Promise<null>>().mockResolvedValue(null);
+    await beginSavedWrite(ordinary, () => []).result;
+    expect(ordinary.mock.calls[0]![0].closeOperationId).toBeUndefined();
+  });
+  it('returns blocked close saves to recovery with the same unfinished write', async () => {
+    const stop = await startProjectSync();
+    onTestFinished(stop);
+    const write = vi.fn(invokeSave);
+    const close = runCloseSave(92, () => beginSavedWrite(write, () => []).result);
+    await flushPromises();
+    const requestId = write.mock.calls[0]![0].id;
+    const diagnostic = { code: 'write.receipt', message: 'receipt', location: null, committedStage: 'receipt' as const };
+    mocks.receive!({ kind: 'blocked', modRoot: root, sessionId: 's1', requestId, diagnostic });
+    await expect(close).rejects.toEqual(diagnostic);
+    expect(useProjectSyncStore().blocked[0]?.requestId).toBe(requestId);
+    const saved = event(3, 'main');
+    saved.result.requestId = requestId;
+    deliver(saved);
+    await flushPromises();
+    expect(write).toHaveBeenCalledOnce();
+    expect(useProjectSyncStore().blocked).toHaveLength(0);
+  });
   it('releases both subscriptions when native registration fails after local registration', async () => {
     const failure = new Error('registration failed');
     mocks.register.mockImplementationOnce(async (receive) => {

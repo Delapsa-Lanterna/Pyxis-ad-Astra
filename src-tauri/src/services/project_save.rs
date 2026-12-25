@@ -46,7 +46,13 @@ pub async fn submit_project_save(
             )
         }
     };
-    let task = project_sync::enqueue(&owner, request.id, &root, session.as_deref())?;
+    let task = project_sync::enqueue_save(
+        &owner,
+        request.id,
+        &root,
+        session.as_deref(),
+        request.close_operation_id,
+    )?;
     let mut trace = PerformanceTrace::new("project.save");
     let mut queued = Some(trace.timer());
     async_runtime::spawn_blocking(move || {
@@ -594,6 +600,7 @@ mod tests {
                 )]
             };
             let request = SaveRequest {
+                close_operation_id: None,
                 id: owner.clone(),
                 edits,
                 action,
