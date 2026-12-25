@@ -162,6 +162,36 @@ describe('complete browser workspace fixtures', () => {
       expect((await query('sample'))[0]!.data.weaponGroups).toHaveLength(1);
     }
   });
+  it('projects coordinates only for the requested physical cell with duplicate headers and multiline values', async () => {
+    const root = workspaceRoots[0]!;
+    const files = new Map([
+      [root + '/mod_info.json', '{"id":"local"}'],
+      [root + '/data/weapons/weapon_data.csv', 'id,OPs,name,OPs\r\n#one,1,Ignore,2\r\ngun,1,"a\r\n星🚀","1.50"\r\ngun,12.5\r\n'],
+    ]);
+    const workspace = createBrowserWorkspace('light', () => [coreRoot, root].map((path, i) => createWorkspaceProject(path, i, files)));
+    const sessionId = workspace.projects[1]!.manifest.sessionId;
+    const query = async (rowKey?: string, column = 'OPs') =>
+      (
+        (await workspace.invoke('main', 'query_entity_records', {
+          payload: {
+            sessionId,
+            id: 'gun',
+            core: false,
+            tables: { weapons: ['OPs'] },
+            files: {},
+            locate: rowKey ? { rowKey, column } : undefined,
+          },
+        })) as T.EntityRecord[]
+      ).filter((item) => item.kind === 'table');
+    const items = await query();
+    expect(items.map((row) => [row.data.OPs, row.cell])).toEqual([
+      ['1.50', undefined],
+      ['12.5', undefined],
+    ]);
+    expect((await query(items[0]!.rowKey)).map((row) => row.cell)).toEqual([{ line: 4, column: 6, raw: '"1.50"' }, undefined]);
+    expect((await query(items[1]!.rowKey)).map((row) => row.cell)).toEqual([undefined, { line: 5, column: 5, raw: '12.5' }]);
+    expect((await query(items[0]!.rowKey, 'name'))[0]!.cell).toBeUndefined();
+  });
   it('locates local CSV rows and JSON files by the identities owned by the sample session', async () => {
     const { workspace, project } = await createSessionRequest(workspaceRoots[0]!, 'main');
     const entries = (await workspace.invoke('main', 'query_entity_locations', {

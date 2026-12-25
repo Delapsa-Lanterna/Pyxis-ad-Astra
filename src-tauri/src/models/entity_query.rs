@@ -52,8 +52,23 @@ pub struct EntityRecordsPayload {
 pub struct EntityRecordSelection {
     pub core: bool,
     pub id: Option<String>,
+    pub locate: Option<EntityCellRequest>,
     pub tables: BTreeMap<CsvTableKey, Vec<String>>,
     pub files: BTreeMap<EntityKind, Vec<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EntityCellRequest {
+    pub row_key: String,
+    pub column: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct EntityCellPosition {
+    pub line: usize,
+    pub column: usize,
+    pub raw: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -75,6 +90,8 @@ pub enum EntityRecordTarget {
     Table {
         table: CsvTableKey,
         row_key: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cell: Option<EntityCellPosition>,
     },
     File {
         entity_kind: EntityKind,

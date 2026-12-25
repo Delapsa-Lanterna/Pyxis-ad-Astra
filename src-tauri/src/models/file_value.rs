@@ -20,13 +20,21 @@ pub struct Error {
     pub column: usize,
 }
 
+/// Match the text editor's line breaks and its one-based UTF-16 column.
+pub fn text_position(mut prefix: &str) -> (usize, usize) {
+    let mut line = 1;
+    while let Some(index) = prefix.find(['\r', '\n']) {
+        let next = &prefix[index..];
+        prefix = next.strip_prefix("\r\n").unwrap_or(&next[1..]);
+        line += 1;
+    }
+    (line, prefix.encode_utf16().count() + 1)
+}
+
 impl Error {
     pub fn at(code: &'static str, message: impl Into<String>, source: &str, offset: usize) -> Self {
         let offset = offset.min(source.len());
-        let prefix = &source[..offset];
-        let line = prefix.bytes().filter(|b| *b == b'\n').count() + 1;
-        let start = prefix.rfind('\n').map_or(0, |i| i + 1);
-        let column = prefix[start..].encode_utf16().count() + 1;
+        let (line, column) = text_position(&source[..offset]);
         Self {
             code,
             message: message.into(),

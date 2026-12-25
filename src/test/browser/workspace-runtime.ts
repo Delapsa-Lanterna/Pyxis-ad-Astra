@@ -3,7 +3,8 @@ import { reactive } from 'vue';
 import { weaponAnimationFrameCount } from '@/domain/weapon-fire-preview/preview-definition';
 import { createLocationChannel } from './location-channel';
 import { createWorkspaceProject } from './project';
-import { workspaceRoots, coreRoot, gameRoot } from './sample-data';
+import { workspaceRoots, coreRoot, gameRoot, gameTablePaths } from './sample-data';
+import { readGameCsv } from './format';
 import { dispatch as dispatchScene } from './runtime/commands';
 import { createSettingsFixture } from '../fixtures/settings';
 import { jsonFileFixture } from '../fixtures/json-file';
@@ -648,7 +649,21 @@ export function createBrowserWorkspace(
             const id = cell(row.data[csvIdentityColumn(table)]).trim();
             if (!id || (input.id !== undefined && id !== input.id)) continue;
             const rowKey = input.core ? table + ':source:' + index : row.rowKey;
-            records.push({ kind: 'table', table, rowKey, id, name: cell(row.data.name).trim(), data: select(row.data, keys) });
+            const entry: T.EntityRecord = {
+              kind: 'table',
+              table,
+              rowKey,
+              id,
+              name: cell(row.data.name).trim(),
+              data: select(row.data, keys),
+            };
+            const request = input.locate;
+            if (!input.core && request?.rowKey === rowKey && keys.includes(request.column)) {
+              const text = source.textFiles.get(source.manifest.modRoot + '/' + gameTablePaths[table])!;
+              const position = readGameCsv(text).locate(index, request.column);
+              if (position) entry.cell = position;
+            }
+            records.push(entry);
           }
         }
         for (const { kind, id, target, document } of source.entities.values()) {

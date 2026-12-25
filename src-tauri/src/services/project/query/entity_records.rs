@@ -4,8 +4,11 @@ use super::super::sources::core;
 use super::entities::{visit_core_specs, visit_local_specs};
 use crate::domain::entity_definitions;
 use crate::errors::{AppError, AppResult};
+use crate::models::file_content::CsvDocument;
+use crate::models::file_value::text_position;
 use crate::models::{
-    CsvTableKey, EntityKind, EntityRecord, EntityRecordSelection, EntityRecordTarget,
+    CsvTableKey, EntityCellPosition, EntityKind, EntityRecord, EntityRecordSelection,
+    EntityRecordTarget,
 };
 use serde_json::{Map, Value};
 
@@ -46,6 +49,23 @@ struct Records<'a> {
     entries: Vec<EntityRecord>,
 }
 
+fn locate_cell(source: &CsvDocument, index: usize, field: &str) -> Option<EntityCellPosition> {
+    let cells = &source.records.get(index)?.cells;
+    // Projection zips the physical cells with the header. The last present duplicate wins.
+    let (_, span) = source
+        .content
+        .header
+        .iter()
+        .zip(cells)
+        .rfind(|(name, _)| *name == field)?;
+    let (line, column) = text_position(&source.source[..span.start]);
+    Some(EntityCellPosition {
+        line,
+        column,
+        raw: source.source[span.clone()].to_string(),
+    })
+}
+
 impl Records<'_> {
     fn local(&mut self, session: &mut ProjectSession) -> AppResult<()> {
         for (&table, fields) in &self.selection.tables {
@@ -54,9 +74,20 @@ impl Records<'_> {
             }
             csv_tables::ensure_registered_table_rows(session, table)?;
             let spec = model::csv_table_spec(table);
+            let source = csv_tables::registered_session_table(session, table)?
+                .source
+                .as_deref();
             for row in csv_tables::loaded_registered_csv_rows(session, table)? {
                 if !row.is_comment {
-                    self.row(spec, fields, &row.data, || row.row_key.clone());
+                    self.row(
+                        spec,
+                        fields,
+                        &row.data,
+                        || row.row_key.clone(),
+                        source
+                            .zip(row.source_row)
+                            .map(|(file, index)| (&file.document, index)),
+                    );
                 }
             }
         }
@@ -74,9 +105,13 @@ impl Records<'_> {
             if let Some(csv) = core::load_core_csv_table(root, spec.rel_path)? {
                 for (index, row) in csv.rows.iter().enumerate() {
                     if !row.is_comment {
-                        self.row(spec, fields, &row.data, || {
-                            format!("{}:source:{index}", table.as_str())
-                        });
+                        self.row(
+                            spec,
+                            fields,
+                            &row.data,
+                            || format!("{}:source:{index}", table.as_str()),
+                            None,
+                        );
                     }
                 }
             }
@@ -130,6 +165,7 @@ impl Records<'_> {
         fields: &[String],
         data: &Map<String, Value>,
         row_key: impl FnOnce() -> String,
+        source: Option<(&CsvDocument, usize)>,
     ) {
         let Some(raw) = data.get(spec.entity_id_field).and_then(Value::as_str) else {
             return;
@@ -146,6 +182,14 @@ impl Records<'_> {
         {
             return;
         }
+        let row_key = row_key();
+        let cell = self.selection.locate.as_ref().and_then(|request| {
+            if request.row_key != row_key || !fields.contains(&request.column) {
+                return None;
+            }
+            let (document, index) = source?;
+            locate_cell(document, index, &request.column)
+        });
         self.entries.push(EntityRecord {
             id: id.to_owned(),
             name: model::string_from_row(data, "name").unwrap_or_default(),
@@ -155,7 +199,8 @@ impl Records<'_> {
                 .collect(),
             target: EntityRecordTarget::Table {
                 table: spec.key,
-                row_key: row_key(),
+                row_key,
+                cell,
             },
         });
     }
@@ -168,8 +213,55 @@ mod tests {
     use crate::services::project::session::open_project_session_traced;
     use crate::services::project::test_support::project_workspace;
     use crate::services::project_sync::release_project_session;
-    use serde_json::json;
+    use serde_json::{Value, json};
     use std::fs;
+
+    #[test]
+    fn cell_locations_use_the_saved_row_and_last_present_column() {
+        let work = project_workspace("entity_cell");
+        let local = work.join("mods/local");
+        fs::create_dir_all(local.join("data/weapons")).unwrap();
+        fs::write(
+            local.join("mod_info.json"),
+            r#"{"id":"local","name":"Local"}"#,
+        )
+        .unwrap();
+        fs::write(
+            local.join("data/weapons/weapon_data.csv"),
+            "id,OPs,name,OPs\r\n#one,1,Ignore,2\r\ngun,1,\"a\r\n星🚀\",\"1.50\"\r\ngun,12.5\r\n",
+        )
+        .unwrap();
+        let manifest =
+            open_project_session_traced(&local, None, &mut PerformanceTrace::new("entity.cell"))
+                .unwrap();
+        let query = |input: Value| {
+            let selection = serde_json::from_value(input).unwrap();
+            serde_json::to_value(query_entity_records(&manifest.session_id, &selection).unwrap())
+                .unwrap()
+        };
+        let mut request = json!({"core":false,"id":"gun","tables":{"weapons":["OPs"]},"files":{}});
+        let rows = query(request.clone());
+        assert_eq!(rows[0]["data"]["OPs"], "1.50");
+        assert_eq!(rows[1]["data"]["OPs"], "12.5");
+        assert!(rows[0].get("cell").is_none());
+        request["locate"] = json!({"rowKey":rows[0]["rowKey"],"column":"OPs"});
+        let first = query(request.clone());
+        assert_eq!(
+            first[0]["cell"],
+            json!({"line":4,"column":6,"raw":"\"1.50\""})
+        );
+        assert!(first[1].get("cell").is_none());
+        request["locate"]["rowKey"] = rows[1]["rowKey"].clone();
+        assert_eq!(
+            query(request.clone())[1]["cell"],
+            json!({"line":5,"column":5,"raw":"12.5"})
+        );
+        request["locate"]["column"] = json!("name");
+        assert!(query(request)[1].get("cell").is_none());
+        assert_eq!(text_position("before\rsecond\r\nthird\n🚀"), (4, 3));
+        release_project_session(&manifest.session_id).unwrap();
+        work.close().unwrap();
+    }
 
     #[test]
     fn physical_fields_keep_duplicate_rows_and_nested_references_without_arming_targets() {

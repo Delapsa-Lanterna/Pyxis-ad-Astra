@@ -2,6 +2,7 @@ import type { CsvRow, CsvRowRecord } from '@/shared/types';
 import { cell } from '@/shared/lib/starsector';
 
 interface RowLayout {
+  start: number;
   values: string[];
   raw: string[];
   ending: string;
@@ -58,14 +59,23 @@ export function readGameCsv(text: string, previous?: readonly CsvRowRecord[]) {
       const isComment = raw[0]?.replace(/^\r+/, '').startsWith('#') ?? false;
       const data = Object.fromEntries(header.slice(0, values.length).map((key, index) => [key, values[index]!]));
       const row = { data, isComment };
-      layouts.set(previous?.[rows.length]?.rowKey ?? row, { values, raw, isComment, ending: text.slice(stop, i + 1) });
+      layouts.set(previous?.[rows.length]?.rowKey ?? row, { start, values, raw, isComment, ending: text.slice(stop, i + 1) });
       rows.push(row);
       values = [];
       raw = [];
       start = column;
     } else value += char;
   }
-  const table = { header: [...header], rows, render };
+  const table = { header: [...header], rows, render, locate };
+  function locate(index: number, field: string) {
+    const layout = layouts.get(previous?.[index]?.rowKey ?? rows[index]!);
+    if (!layout?.raw.length) return undefined;
+    const column = header.lastIndexOf(field, layout.raw.length - 1);
+    if (column < 0) return undefined;
+    const start = layout.raw.slice(0, column).reduce((at, raw) => at + raw.length + 1, layout.start);
+    const lines = text.slice(0, start).split(/\r\n|\r|\n/);
+    return { line: lines.length, column: lines.at(-1)!.length + 1, raw: layout.raw[column]! };
+  }
   function render(next: readonly (CsvRow | CsvRowRecord)[] = table.rows): string {
     const changed = table.header.length !== header.length;
     // A later field can extend a short row across a duplicate column. Resolve the final width from right to left.

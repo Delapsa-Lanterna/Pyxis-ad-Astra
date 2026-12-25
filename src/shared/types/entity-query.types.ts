@@ -25,12 +25,14 @@ export type EntityLocationEntry = EntityLocationTarget & { id: string; name: str
 export type EntityRecordKind = Exclude<EntityKind, 'mission'>;
 export interface EntityRecordSelection {
   core: boolean;
+  locate?: { rowKey: string; column: string };
   id?: string;
   tables: Partial<Record<CsvTableKey, string[]>>;
   files: Partial<Record<EntityRecordKind, string[]>>;
 }
 export type EntityRecord = { id: string; name: string; data: RowData } & (
-  { kind: 'table'; table: CsvTableKey; rowKey: string } | { kind: 'file'; entityKind: EntityRecordKind; relPath: string }
+  | { kind: 'table'; table: CsvTableKey; rowKey: string; cell?: { line: number; column: number; raw: string } }
+  | { kind: 'file'; entityKind: EntityRecordKind; relPath: string }
 );
 
 export interface QueryEntityListPayload {
