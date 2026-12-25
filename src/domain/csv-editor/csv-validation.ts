@@ -8,10 +8,10 @@ import type {
   FieldProblem,
 } from '@/shared/types';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
-import { cell } from '@/shared/lib/starsector';
+import { cell, csvIdentityColumn } from '@/shared/lib/starsector';
 import { csvDirtyCells } from './csv-dirty';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
-import { csvRowProblems } from './csv-row-validation';
+import { checkCsvRows, csvRowProblems } from './csv-row-validation';
 import { csvValidationRequest, isCsvBusinessRow } from './csv-rule-context';
 
 interface CsvValidationDefinition {
@@ -103,6 +103,7 @@ export function csvValidationRows(state: CsvTableState): CsvDraftRow[] {
   });
 }
 interface CsvValidationSnapshot {
+  table: CsvTableKey;
   rows: CsvDraftRow[];
   request: CsvValidationRequest;
   key: string;
@@ -110,17 +111,48 @@ interface CsvValidationSnapshot {
 export function csvValidationSnapshot(state: CsvTableState, previous?: CsvValidationSnapshot | null): CsvValidationSnapshot | null {
   if (state.validationRows === null) return null;
   const rows = csvValidationRows(state);
-  if (previous && stableDeepEqual(previous.rows, rows)) return previous;
-  const request = csvValidationRequest(state.table, rows);
-  return { rows, request, key: JSON.stringify(request) };
+  const table = state.table;
+  if (previous?.table === table && previous.rows.length === rows.length) {
+    const before: CsvDraftRow[] = [],
+      after: CsvDraftRow[] = [];
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]!,
+        original = previous.rows[i]!;
+      if (row === original) continue;
+      if (stableDeepEqual(original, row)) rows[i] = original;
+      else {
+        before.push(original);
+        after.push(row);
+      }
+    }
+    if (!after.length) return previous;
+    // Requests are unions of row requirements. Compare just the changed part when it is cheaper.
+    if (after.length * 2 < rows.length && stableDeepEqual(csvValidationRequest(table, before), csvValidationRequest(table, after)))
+      return { ...previous, rows };
+  }
+  const request = csvValidationRequest(table, rows);
+  return { table, rows, request, key: JSON.stringify(request) };
 }
 export function csvTableIssues(
   state: CsvTableState,
   snapshot = csvValidationSnapshot(state),
   context = state.validationContext,
 ): FieldProblem[] {
-  if (!snapshot) return [];
-  const { rows, key } = snapshot;
+  return csvDocumentChecks(state, snapshot, null, context)?.issues ?? [];
+}
+interface CsvDocumentChecks {
+  checked: ReturnType<typeof checkCsvRows>;
+  identities: FieldProblem[];
+  issues: FieldProblem[];
+}
+export function csvDocumentChecks(
+  state: CsvTableState,
+  snapshot: CsvValidationSnapshot | null,
+  previous?: CsvDocumentChecks | null,
+  context = state.validationContext,
+): CsvDocumentChecks | null {
+  if (!snapshot) return null;
+  const { rows, key, table } = snapshot;
   const deferred =
     state.table === 'skills'
       ? new Set(
@@ -131,7 +163,23 @@ export function csvTableIssues(
             .map((row) => cell(row.data.id)),
         )
       : undefined;
-  return csvTableProblems(state.table, rows, state.header, state.validationKey === key ? context : null, deferred);
+  const checked = checkCsvRows(table, rows, state.header, state.validationKey === key ? context : null, deferred, previous?.checked);
+  const identity = csvIdentityColumn(table);
+  const stableIdentities =
+    previous?.checked.table === table &&
+    previous.checked.rows.length === rows.length &&
+    rows.every((row, index) => {
+      const before = previous.checked.rows[index]!;
+      return (
+        row === before ||
+        (row.rowKey === before.rowKey &&
+          row.isComment === before.isComment &&
+          row.data[identity] === before.data[identity] &&
+          (table !== 'descriptions' || row.data.type === before.data.type))
+      );
+    });
+  const identities = stableIdentities ? previous.identities : csvValidationDefinitions[table].validate(rows);
+  return { checked, identities, issues: identities.concat(checked.issues) };
 }
 export function csvTableProblems(
   table: CsvTableKey,

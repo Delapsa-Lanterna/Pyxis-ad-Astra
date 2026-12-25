@@ -1,19 +1,43 @@
 import type { CsvDraftRow, CsvTableKey, CsvValidationContext, DeepReadonly, FieldProblem } from '@/shared/types';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { createCsvColumnValidator } from '@/domain/schema/csv-value-validation';
+import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import { cell } from '@/shared/lib/starsector';
 import { isRowData } from '@/shared/lib/row-data';
 import { CSV_SPEC_KINDS, DESCRIPTION_KINDS, isCsvBusinessRow } from './csv-rule-context';
+
+interface CheckedRows {
+  table: CsvTableKey;
+  header: readonly string[];
+  context: DeepReadonly<CsvValidationContext> | null;
+  deferredSpecs: ReadonlySet<string>;
+  rows: readonly CsvDraftRow[];
+  byRow: FieldProblem[][];
+  issues: FieldProblem[];
+}
 
 export function csvRowProblems(
   table: CsvTableKey,
   rows: readonly CsvDraftRow[],
   header: readonly string[],
   context: DeepReadonly<CsvValidationContext> | null,
-  deferredSpecs: ReadonlySet<string> = new Set(),
+  deferredSpecs?: ReadonlySet<string>,
 ): FieldProblem[] {
+  return checkCsvRows(table, rows, header, context, deferredSpecs).issues;
+}
+
+export function checkCsvRows(
+  table: CsvTableKey,
+  rows: readonly CsvDraftRow[],
+  header: readonly string[],
+  context: DeepReadonly<CsvValidationContext> | null,
+  deferredSpecs: ReadonlySet<string> = new Set(),
+  previous?: CheckedRows,
+): CheckedRows {
   const issues: FieldProblem[] = [],
-    definitions = getCsvColumnSchemas(table),
+    byRow: FieldProblem[][] = [];
+  const result = { table, rows, header: header.slice(), context, deferredSpecs, byRow, issues };
+  const definitions = getCsvColumnSchemas(table),
     columns = definitions
       .filter((column) => header.includes(column.key) || column.required)
       .map((column) => ({ column, validate: createCsvColumnValidator(column) })),
@@ -21,7 +45,20 @@ export function csvRowProblems(
   const add = (severity: FieldProblem['severity'], code: string, path: string, message: string) =>
     issues.push({ severity, code: `csv.${code}`, path, message });
   const business = rows.map((row) => isCsvBusinessRow(row, table));
-  if (!business.includes(true)) return issues;
+  if (!business.includes(true)) return result;
+  // Self-references depend on all active IDs, even when the referring row did not change.
+  const reusable =
+    previous &&
+    previous.table === table &&
+    previous.context === context &&
+    stableDeepEqual(previous.header, header) &&
+    (!context ||
+      !columns.some(({ column }) => column.source === `csv:${table}.id`) ||
+      (previous.rows.length === rows.length &&
+        rows.every((row, index) => {
+          const before = previous.rows[index]!;
+          return row === before || (business[index] === isCsvBusinessRow(before, table) && cell(row.data.id) === cell(before.data.id));
+        })));
   const noHints: ReadonlySet<string> = new Set();
   let blueprintTags: Set<string> | undefined;
   // Each source membership set is shared by all references in this validation call.
@@ -47,15 +84,24 @@ export function csvRowProblems(
   rows.forEach((row, index) => {
     if (!business[index]) return;
     const data = row.data,
-      id = cell(data.id),
-      hints = data.hints
-        ? new Set(
-            cell(data.hints)
-              .split(',')
-              .map((v) => v.trim())
-              .filter(Boolean),
-          )
-        : noHints;
+      id = cell(data.id);
+    if (reusable && previous.rows[index] === row && previous.deferredSpecs.has(id) === deferredSpecs.has(id)) {
+      const retained = previous.byRow[index];
+      if (retained) {
+        byRow[index] = retained;
+        for (const issue of retained) issues.push(issue);
+      }
+      return;
+    }
+    const start = issues.length;
+    const hints = data.hints
+      ? new Set(
+          cell(data.hints)
+            .split(',')
+            .map((v) => v.trim())
+            .filter(Boolean),
+        )
+      : noHints;
     const text = (key: string) => cell(data[key]),
       num = (key: string) => Number(text(key).replace(/[fFdD]$/, '')),
       yes = (key: string) => text(key).toLowerCase() === 'true';
@@ -285,8 +331,9 @@ export function csvRowProblems(
       if (id && kinds && context && !kinds.some((kind) => context.entities[`${kind}:${id}`]))
         problem('id', '当前类型的同名实体未找到，请确认 descriptionId 或脚本对该描述的引用。', 'warning', 'description_reference');
     }
+    if (issues.length > start) byRow[index] = issues.slice(start);
   });
-  return issues;
+  return result;
 }
 
 function formatStringError(text: string): string | null {

@@ -100,6 +100,7 @@ export async function saveCsvChanges(options: TableSaveOptions): Promise<CsvSave
     if (!current()) return { status: 'noop' };
     if (problems.validation.value?.key !== key) return await saveCsvChanges(options);
     tables.acceptTableValidation(identity, key, context);
+    problems.recheckAll();
     const issues = [...problems.issues.value];
     if (issues.some((issue) => issue.severity === 'error')) refuse();
     const patches = patchesFor(document),

@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { TABLE_KEYS, type CsvTableKey } from '@/shared/types';
+import { csvIdentityColumn } from '@/shared/lib/starsector';
 import { csvDraftRow, csvTableIndex } from '@/test/fixtures/csv-row';
 import { sessionUpdateFixture } from '@/test/fixtures/write-result';
 import { useCsvEditorStore } from '@/stores/csv-editor.store';
-import { csvTableIssues as allTableIssues, csvValidationDefinitions, csvValidationSnapshot } from './csv-validation';
+import { csvDocumentChecks, csvTableIssues as allTableIssues, csvValidationDefinitions, csvValidationSnapshot } from './csv-validation';
 const csvTableIssues: typeof allTableIssues = (state) => allTableIssues(state).filter((issue) => issue.code === 'csv.identity_duplicate');
 import {
   applyCsvDraftEdit,
@@ -17,6 +18,7 @@ import {
   moveCsvRowDraft,
   replaceCsvTableDraft,
   setCsvCellValueDraft,
+  writeCsvRangeDraft,
 } from './csv-table-draft';
 
 beforeEach(() => setActivePinia(createPinia()));
@@ -158,6 +160,115 @@ describe('CSV table-specific validation', () => {
     );
     expect(csvValidationSnapshot(state, snapshot)).toBe(snapshot);
     expect(severity()).toBe('error');
+  });
+  it('only revalidates an edited row and refreshes a changed column set and source', () => {
+    const state = document();
+    state.header = ['id', 'name', 'mass', 'shield type'];
+    const rows = Array.from({ length: 10 }, (_, index) =>
+      csvDraftRow({ id: 's' + index, name: 'Demo', mass: '3', 'shield type': 'NONE' }, 'k' + index),
+    );
+    replaceCsvTableDraft(state, rows);
+    let touched = 0;
+    Object.defineProperty(state.validationRows![0]!.data, 'mass', {
+      enumerable: true,
+      get: () => {
+        touched++;
+        return 'bad';
+      },
+    });
+    const first = csvValidationSnapshot(state)!;
+    const initial = csvDocumentChecks(state, first)!;
+    expect(touched).toBeGreaterThan(0);
+    const reads = touched;
+    setCsvCellValueDraft(state, 'k3', 'name', '');
+    const second = csvValidationSnapshot(state, first)!;
+    expect(second.request).toBe(first.request);
+    const edited = csvDocumentChecks(state, second, initial)!;
+    expect(edited.identities).toBe(initial.identities);
+    expect(edited.issues[0]).toBe(initial.issues[0]);
+    expect(edited.issues).toContainEqual(expect.objectContaining({ path: 'k3/name' }));
+    expect(touched).toBe(reads);
+    state.header.splice(1, 1);
+    const newColumns = csvDocumentChecks(state, second, edited)!;
+    expect(newColumns.issues.some((i) => i.path === 'k3/name')).toBe(false);
+    expect(touched).toBeGreaterThan(reads);
+    state.validationKey = second.key;
+    state.validationContext = { complete: true, entities: {}, files: {}, sources: {}, classes: {} };
+    const newSources = csvDocumentChecks(state, second, newColumns)!;
+    expect(newSources.issues.filter((i) => i.code === 'csv.spec_missing')).toHaveLength(10);
+    expect(newSources.issues).toEqual(allTableIssues(state));
+  });
+  it('rechecks untouched self-references when the target becomes a comment', () => {
+    const state = document('industries');
+    state.header = ['id', 'upgrade'];
+    replaceCsvTableDraft(state, [csvDraftRow({ id: 'a', upgrade: 'b' }, 'a'), csvDraftRow({ id: 'b' }, 'b')]);
+    const snapshot = csvValidationSnapshot(state)!;
+    state.validationKey = snapshot.key;
+    state.validationContext = { complete: true, entities: {}, classes: {}, files: {}, sources: { 'external:csv:industries.id': [] } };
+    const initial = csvDocumentChecks(state, snapshot)!;
+    expect(initial.issues.some((i) => i.code === 'csv.reference_missing')).toBe(false);
+    const edit = setCsvCellValueDraft(state, 'b', 'id', '#b');
+    const changed = csvValidationSnapshot(state, snapshot)!;
+    expect(changed.key).toBe(snapshot.key);
+    const checked = csvDocumentChecks(state, changed, initial)!;
+    expect(checked.issues).toContainEqual(expect.objectContaining({ code: 'csv.reference_missing', path: 'a/upgrade' }));
+    applyCsvDraftEdit(state, edit.historyEdit!, 'undo');
+    expect(csvDocumentChecks(state, csvValidationSnapshot(state, changed), checked)!.issues).toEqual(initial.issues);
+  });
+  it.each(TABLE_KEYS)('matches complete validation and source queries throughout mixed edits to %s', (table) => {
+    const state = document(table),
+      identity = csvIdentityColumn(table);
+    const columns = csvValidationDefinitions[table].columns;
+    const field = table === 'descriptions' ? 'type' : (columns.find((c) => c !== identity) ?? 'note');
+    state.header = [...new Set([identity, ...columns, field])];
+    replaceCsvTableDraft(
+      state,
+      Array.from({ length: 7 }, (_, i) => csvDraftRow({ [identity]: 'a' + i, [field]: 'SHIP' }, 'original-' + i)),
+    );
+    let seed = 617;
+    const pick = (length: number) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return Math.floor((seed / 4294967296) * length);
+    };
+    let snapshot = csvValidationSnapshot(state)!;
+    let previous = csvDocumentChecks(state, snapshot);
+    const compare = () => {
+      snapshot = csvValidationSnapshot(state, snapshot)!;
+      const full = csvValidationSnapshot(state)!;
+      expect(snapshot.request).toEqual(full.request);
+      expect(snapshot.key).toBe(full.key);
+      expect(snapshot.rows).toEqual(full.rows);
+      previous = csvDocumentChecks(state, snapshot, previous);
+      expect(previous!.issues).toEqual(allTableIssues(state, full));
+    };
+    for (let step = 0; step < 40; step++) {
+      const index = pick(state.rowOrder.length),
+        key = state.rowOrder[index]!;
+      const result = [
+        () => setCsvCellValueDraft(state, key, identity, ['#note', 'a1', '', 'a' + step][pick(4)]!),
+        () => setCsvCellValueDraft(state, key, field, step % 2 ? 'SHIP' : 'WEAPON'),
+        () =>
+          writeCsvRangeDraft(
+            state,
+            state.rowOrder.slice(index, index + 2),
+            [identity, field],
+            [
+              ['a1', ''],
+              ['a2', 'SHIP'],
+            ],
+          ),
+        () => insertCsvRowsDraft(state, [state.rows[key]!], index).result,
+        () => moveCsvRowDraft(state, key, pick(state.rowOrder.length)),
+        () => deleteCsvRowDraft(state, key),
+      ][step % 6]!();
+      compare();
+      if (result.historyEdit) {
+        expect(applyCsvDraftEdit(state, result.historyEdit, 'undo')).toBe(true);
+        compare();
+        expect(applyCsvDraftEdit(state, result.historyEdit, 'redo')).toBe(true);
+        compare();
+      }
+    }
   });
   it('tracks copy, movement, edits, deletion and history', () => {
     const state = document();

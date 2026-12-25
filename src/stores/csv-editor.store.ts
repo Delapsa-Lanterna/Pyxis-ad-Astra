@@ -35,6 +35,7 @@ import {
   type DeepReadonly,
   type CsvSearchField,
   type CsvValidationContext,
+  type FieldProblem,
 } from '@/shared/types';
 import { recordQueuedLog, shouldQueueLog, infoLog } from '@/shared/runtime/app-log-queue';
 import { logFields } from '@/shared/lib/log-fields';
@@ -71,7 +72,7 @@ import {
 } from '@/domain/csv-editor/csv-table-draft';
 
 import { createEditorProblems } from '@/shared/runtime/editor-problems';
-import { csvTableIssues, csvValidationSnapshot } from '@/domain/csv-editor/csv-validation';
+import { csvDocumentChecks, csvValidationSnapshot } from '@/domain/csv-editor/csv-validation';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
 
 interface CsvTableActions extends DocumentEditorActions<CsvTableTarget> {
@@ -81,7 +82,22 @@ interface CsvTableActions extends DocumentEditorActions<CsvTableTarget> {
 function createTableProblems(document: CsvTableState, inputs: FieldInputs) {
   // Display, source requests and save validation must use the same projection for a document revision.
   const validation = computed<ReturnType<typeof csvValidationSnapshot>>((previous) => csvValidationSnapshot(document, previous));
-  return markRaw({ ...createEditorProblems(inputs, () => csvTableIssues(document, validation.value)), validation });
+  const revision = ref(0);
+  const checks = computed<{ revision: number; result: ReturnType<typeof csvDocumentChecks> }>((previous) => ({
+    revision: revision.value,
+    result: csvDocumentChecks(document, validation.value, previous?.revision === revision.value ? previous.result : null),
+  }));
+  const issues = computed<FieldProblem[]>((previous) => {
+    const next = checks.value.result?.issues ?? [];
+    return previous && stableDeepEqual(previous, next) ? previous : next;
+  });
+  return markRaw({
+    ...createEditorProblems(inputs, () => issues.value),
+    validation,
+    recheckAll: () => {
+      revision.value++;
+    },
+  });
 }
 interface CsvTableRuntime extends CsvTableState {
   problems: ReturnType<typeof createTableProblems> | null;
