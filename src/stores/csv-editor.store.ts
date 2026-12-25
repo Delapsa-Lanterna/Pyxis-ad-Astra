@@ -37,7 +37,7 @@ import {
   type CsvValidationContext,
   type FieldProblem,
 } from '@/shared/types';
-import { recordQueuedLog, shouldQueueLog, infoLog } from '@/shared/runtime/app-log-queue';
+import { LOG_BATCH_SIZE, recordQueuedLog, shouldQueueLog, infoLog } from '@/shared/runtime/app-log-queue';
 import { logFields } from '@/shared/lib/log-fields';
 import { defineStore } from 'pinia';
 import { computed, markRaw, reactive, ref, shallowReactive, type Raw, type ComputedRef } from 'vue';
@@ -420,8 +420,33 @@ export const useCsvEditorStore = defineStore('csv-editor', () => {
     pushCsvTableEdit(modRoot, table, result.historyEdit, result.historyLabel);
   }
 
-  function recordCsvEdit(modRoot: string, table: CsvTableKey, entry: CsvTableHistoryEntry, direction: string) {
-    const document = stateMap.get(modRoot)!.documents[table];
+  function recordCsvEdit(modRoot: string, table: CsvTableKey, entry: CsvTableHistoryEntry, direction: 'edit' | 'undo' | 'redo') {
+    if (!shouldQueueLog('info')) return;
+    const state = stateMap.get(modRoot)!,
+      document = state.documents[table];
+    // A single history action must not fill the window's log queue before it can flush.
+    if (entry.edit.type === 'batch' && entry.edit.edits.length > LOG_BATCH_SIZE) {
+      const { summary, edits } = entry.edit;
+      recordQueuedLog({
+        level: 'info',
+        code: 'tables.batch',
+        message: null,
+        path: document.baseVersions[0]?.path ?? null,
+        line: null,
+        fields: logFields({
+          modRoot,
+          sessionId: state.sessionId,
+          table,
+          operationId: entry.id,
+          direction,
+          members: edits.length,
+          ...summary,
+          created: direction === 'undo' ? summary.deleted : summary.created,
+          deleted: direction === 'undo' ? summary.created : summary.deleted,
+        }),
+      });
+      return;
+    }
     const edits = (entry.edit.type === 'batch' ? entry.edit.edits : [entry.edit]).filter((step) =>
       shouldQueueLog(direction === 'edit' && (step.type === 'cell-value-set' || step.type === 'row-moved') ? 'debug' : 'info'),
     );
@@ -449,7 +474,7 @@ export const useCsvEditorStore = defineStore('csv-editor', () => {
         line: null,
         fields: logFields({
           modRoot,
-          sessionId: stateMap.get(modRoot)!.sessionId,
+          sessionId: state.sessionId,
           table,
           operationId: entry.id,
           direction,

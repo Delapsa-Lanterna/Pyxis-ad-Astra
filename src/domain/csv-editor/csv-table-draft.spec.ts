@@ -106,6 +106,83 @@ describe('CSV keyed baseline, order and draft acceptance', () => {
     await appLogQueue.flush();
     expect(records.at(-1)!.fields).toMatchObject({ id: 'row-4', previousIndex: '3', nextIndex: '2' });
   });
+  it.each(['info', 'debug'] as const)('keeps the log available across large paste, undo and redo at %s', async (level) => {
+    const document = fixture(1).state.documents.ships;
+    const records: AppLogEntry[] = [],
+      failed = vi.fn();
+    await appLogQueue.flush();
+    appLogQueue.install(async (batch) => {
+      records.push(...batch);
+    }, failed);
+    appLogQueue.setLevel(level);
+    try {
+      const tables = useCsvEditorStore(),
+        target = { sessionId: 'session', modRoot: 'M:/mod', table: 'ships' as const };
+      const editor = tables.getTableEditor(target);
+      const values = Array.from({ length: 1100 }, (_, i) => ['id' + i, 'private text', '#new' + i]);
+      const keys = tables.updateRange(target, [key(0)], ['id', 'name', 'other'], values);
+      expect(keys).toHaveLength(1100);
+      expect(await editor.undo()).toBe(true);
+      expect(document.rowOrder).toEqual([key(0)]);
+      expect(await editor.redo()).toBe(true);
+      expect(document.rowOrder).toEqual(keys);
+      expect(document.rows[keys.at(-1)!]!.data.name).toBe('private text');
+      tables.deleteRows(target, [key(0)]);
+      await appLogQueue.flush();
+      expect(failed).not.toHaveBeenCalled();
+      expect(appLogQueue.status()).toMatchObject({ pending: 0, dropped: 0, error: '' });
+      const actions = records.filter((record) => record.code?.startsWith('tables.'));
+      expect(records.map((record) => record.code)).toEqual(
+        level === 'debug'
+          ? ['tables.batch', 'input.cancelled', 'tables.batch', 'input.cancelled', 'tables.batch', 'tables.row_deleted']
+          : ['tables.batch', 'tables.batch', 'tables.batch', 'tables.row_deleted'],
+      );
+      const summaries = actions.slice(0, 3).map((item) => item.fields!);
+      expect(new Set(summaries.map((fields) => fields.operationId)).size).toBe(1);
+      expect(summaries.map((fields) => [fields.direction, fields.created, fields.deleted])).toEqual([
+        ['edit', '1099', '0'],
+        ['undo', '0', '1099'],
+        ['redo', '1099', '0'],
+      ]);
+      for (const fields of summaries)
+        expect(fields).toMatchObject({
+          sessionId: 'session',
+          modRoot: target.modRoot,
+          table: 'ships',
+          rows: '1100',
+          cells: '3300',
+          members: '4399',
+          moved: '0',
+        });
+      expect(JSON.stringify(summaries)).not.toContain('private text');
+    } finally {
+      appLogQueue.setLevel('info');
+    }
+  });
+  it('keeps member records through one full log batch and summarizes larger moves and deletes', async () => {
+    fixture(70);
+    const records: AppLogEntry[] = [];
+    await appLogQueue.flush();
+    appLogQueue.install(async (batch) => {
+      records.push(...batch);
+    }, vi.fn());
+    const tables = useCsvEditorStore(),
+      target = { sessionId: 'session', modRoot: 'M:/mod', table: 'ships' as const };
+    const keys = Array.from({ length: 65 }, (_, i) => key(i));
+    tables.moveRows(target, keys, 70);
+    tables.deleteRows(target, keys);
+    expect(await tables.getTableEditor(target).undo()).toBe(true);
+    tables.deleteRows(target, keys.slice(1));
+    await appLogQueue.flush();
+    const actions = records.filter((record) => record.code?.startsWith('tables.'));
+    expect(actions.slice(0, 3).map((item) => item.fields)).toMatchObject([
+      { direction: 'edit', moved: '65', rows: '65' },
+      { direction: 'edit', deleted: '65' },
+      { direction: 'undo', created: '65' },
+    ]);
+    expect(actions.slice(3)).toHaveLength(64);
+    expect(actions.at(-1)!.fields).toMatchObject({ members: '64', member: '64' });
+  });
   it.each([0, 2, 6])('moves disjoint rows together at boundary %s and reverses exactly', (boundary) => {
     const { state } = fixture(6),
       document = state.documents.ships;

@@ -22,6 +22,7 @@ function runtimeContext(): RuntimeLogContext {
   return values;
 }
 
+export const LOG_BATCH_SIZE = 64;
 const LEVEL_RANK = Object.fromEntries(APP_LOG_LEVELS.map((level, index) => [level, index])) as Record<AppLogLevel, number>;
 
 export function createAppLogQueue() {
@@ -59,7 +60,7 @@ export function createAppLogQueue() {
     if (!deliver || !pending.length || error) return Promise.resolve();
     inFlight = (async () => {
       while (pending.length && !error) {
-        const batch = pending.splice(0, 64);
+        const batch = pending.splice(0, LOG_BATCH_SIZE);
         sending = batch.length;
         try {
           await deliver!(batch);
@@ -89,7 +90,7 @@ export function createAppLogQueue() {
         sequence: String(++sequence),
       },
     });
-    if (pending.length >= 64) void flush();
+    if (pending.length >= LOG_BATCH_SIZE) void flush();
     else
       timer ??= setTimeout(() => {
         timer = undefined;

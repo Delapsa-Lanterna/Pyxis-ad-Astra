@@ -42,6 +42,7 @@ export interface CsvBatchEdit {
   tab: CsvTableKey;
   rowKey: string;
   edits: CsvSingleEdit[];
+  summary: { rows: number; cells: number; created: number; deleted: number; moved: number };
 }
 export type CsvDraftEdit = CsvSingleEdit | CsvBatchEdit;
 

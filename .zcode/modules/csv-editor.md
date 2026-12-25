@@ -69,7 +69,7 @@ CSV 文档编辑模块管理整表文件的领域规则、运行态、展示、�
 - `src/services/window.service.ts`：窗口 command 的类型化签名与参数装配。
 - `src/shared/lib/starsector/rows.ts`：表格行显示标识与关联规格标识。
 - `src/shared/lib/starsector/tables.ts`：游戏表格名称。
-- `src/shared/runtime/app-log-queue.ts`：行实际挂载、输入提交及驻留生命周期的详细记录。
+- `src/shared/runtime/app-log-queue.ts`：批量操作日志上限、行实际挂载、输入提交及驻留生命周期的详细记录。
 - `src/shared/runtime/editor-problems.ts`：文档问题聚合、原文错误优先、保存失败及问题区展示请求。
 - `src/shared/runtime/retained-list.ts`：按行键同步交接挂载身份，同批到达的窗口行统一解析，输入锚点独立保留。
 - `src/shared/runtime/use-layout-frame.ts`：网格视口与输入锚点更新的帧合并及作用域释放。
@@ -263,6 +263,7 @@ CSV 文档编辑模块管理整表文件的领域规则、运行态、展示、�
 - 前端新增行只允许使用临时 new key，保存后以后端 `rowKey` map 替换。
 - 单元格编辑必须在动作提交边界一次性写值与登记历史；中间输入参与未保存判定，行脏标记只允许表达已提交行差异。
 - 历史栈严禁持久化，仅在内存按会话存在。
+- 批量动作在历史建立时统计涉及的不同记录数与各类变更数量。超过窗口单批日志容量的编辑、撤销、重做各记一条 INFO 摘要，沿用同一操作编号，新增与删除按执行方向统计。容量以内按详细级别记录各成员。
 - 已有来源的保存、删除与改名必须消费实际已加载路径；改名保留原目录，来源缺失消费所属默认创建构造。
 - 当前展示目标必须消费工作区的当前项目投影，异步动作捕获并持续消费所属 Mod 根与 session。
 - 拖动必须归网格实例，指针取消、Escape、目标变化、基线交接及卸载释放所属捕获、插入目标与帧循环。

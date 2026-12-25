@@ -260,6 +260,29 @@ export function deleteCsvRowDraft(state: CsvTableState, rowKey: string): CsvDraf
   applyRowEdits(state, [result.historyEdit], 'redo');
   return result;
 }
+function batchHistory(state: CsvTableState, rowKey: string, edits: CsvSingleEdit[]): CsvDraftEdit {
+  const rows = new Set<string>();
+  const summary = { rows: 0, cells: 0, created: 0, deleted: 0, moved: 0 };
+  for (const edit of edits) {
+    rows.add(edit.rowKey);
+    switch (edit.type) {
+      case 'cell-value-set':
+        summary.cells++;
+        break;
+      case 'row-created':
+        summary.created++;
+        break;
+      case 'row-deleted':
+        summary.deleted++;
+        break;
+      case 'row-moved':
+        summary.moved++;
+        break;
+    }
+  }
+  summary.rows = rows.size;
+  return { type: 'batch', tab: state.table, rowKey, edits, summary };
+}
 export function writeCsvRangeDraft(state: CsvTableState, rowKeys: string[], columns: string[], values: string[][]): CsvDraftResult {
   const edits: CsvSingleEdit[] = [];
   const appended = Math.max(0, values.length - rowKeys.length);
@@ -291,7 +314,7 @@ export function writeCsvRangeDraft(state: CsvTableState, rowKeys: string[], colu
         ]
           .filter(Boolean)
           .join('，'),
-        historyEdit: { type: 'batch', tab: state.table, rowKey: rowKeys[0]!, edits },
+        historyEdit: batchHistory(state, rowKeys[0]!, edits),
       }
     : { changed: false };
 }
@@ -300,7 +323,7 @@ function csvRowBatch(state: CsvTableState, edits: CsvSingleEdit[], label: string
     ? {
         changed: true,
         historyLabel: label + ' ' + edits.length + ' 行',
-        historyEdit: { type: 'batch', tab: state.table, rowKey: edits[0]!.rowKey, edits },
+        historyEdit: batchHistory(state, edits[0]!.rowKey, edits),
       }
     : { changed: false };
 }
