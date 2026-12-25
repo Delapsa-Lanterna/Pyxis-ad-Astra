@@ -10,6 +10,8 @@ use crate::services::project::PerformanceTrace;
 use crate::services::project::test_support::project_workspace;
 use crate::services::{project_save, write_transactions};
 use crate::test_support::TestWorkspace;
+#[cfg(windows)]
+use crate::test_support::file_formats;
 use crate::test_support::work_counts;
 use pyxis_java_analysis::versions::DEFAULT_LANGUAGE;
 use std::env;
@@ -62,9 +64,7 @@ fn java_config_preserves_last_complete_model() {
         fingerprint: "next".into(),
         ..Default::default()
     };
-    crate::test_support::file_formats::check_config_publication(&entry.file, || {
-        persist(&entry, &next)
-    });
+    file_formats::check_config_publication(&entry.file, || persist(&entry, &next));
     let loaded: StoredProject =
         serde_json::from_str(&io::read_utf8_no_bom(&entry.file).unwrap()).unwrap();
     assert_eq!(loaded.fingerprint, next.fingerprint);

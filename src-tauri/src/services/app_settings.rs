@@ -382,6 +382,8 @@ mod tests {
     #[cfg(test)]
     use crate::test_support;
     use crate::test_support::TestWorkspace;
+    #[cfg(windows)]
+    use crate::test_support::file_formats;
     #[cfg(test)]
     use crate::test_support::work_counts;
     use serde_json::Value;
@@ -457,9 +459,9 @@ mod tests {
         save_settings(&root, &initial).unwrap();
         let next = AppSettings {
             ignore_editor_warnings: !initial.ignore_editor_warnings,
-            ..initial.clone()
+            ..initial
         };
-        crate::test_support::file_formats::check_config_publication(&settings_path(&root), || {
+        file_formats::check_config_publication(&settings_path(&root), || {
             save_settings(&root, &next)
         });
         assert_eq!(load_settings(&root).unwrap(), next);

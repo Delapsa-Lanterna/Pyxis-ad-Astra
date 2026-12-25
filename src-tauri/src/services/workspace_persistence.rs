@@ -67,6 +67,8 @@ mod tests {
     use super::*;
     use crate::io::write_utf8_no_bom;
     use crate::models::PersistedMod;
+    #[cfg(windows)]
+    use crate::test_support::file_formats;
     use crate::test_support::{TestWorkspace, work_counts};
     use std::collections::BTreeMap;
 
@@ -87,10 +89,9 @@ mod tests {
             starsector_root: Some("D:/星区".into()),
             ..Default::default()
         };
-        crate::test_support::file_formats::check_config_publication(
-            &root.join(WORKSPACE_FILE),
-            || save_workspace(&root, &next),
-        );
+        file_formats::check_config_publication(&root.join(WORKSPACE_FILE), || {
+            save_workspace(&root, &next)
+        });
         assert_eq!(
             load_workspace(&root).unwrap().starsector_root,
             next.starsector_root

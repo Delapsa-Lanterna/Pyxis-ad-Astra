@@ -15,14 +15,17 @@ use crate::models::{
 };
 use crate::services::{prepare_csv_associated_specs, save_csv_patch_snapshot};
 use serde_json::Value;
+#[cfg(windows)]
+use std::fs::{self, File};
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::Path;
 use std::slice;
+#[cfg(windows)]
+use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
 
 #[cfg(windows)]
 pub(crate) fn check_config_publication(path: &Path, save: impl Fn() -> AppResult<()>) {
-    use std::fs::{self, File};
-    use std::os::windows::fs::OpenOptionsExt;
-    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
     let parent = path.parent().unwrap();
     let stream = path.with_file_name(format!(
         "{}:fixture",
