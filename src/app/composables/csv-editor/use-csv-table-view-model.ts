@@ -34,7 +34,7 @@ import { useFieldInputActions } from '@/app/composables/use-field-input-actions'
 import { queryCsvValidation } from '@/services/csv-table.service';
 import { hasCsvValidationInvalidation } from '@/domain/csv-editor/csv-rule-context';
 import { currentWindowLabel } from '@/windows/current.window';
-import { formatError } from '@/shared/lib/errors';
+import { AppError, formatError } from '@/shared/lib/errors';
 import { waitForRead } from '@/shared/runtime/read-request';
 
 export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost, locateRow: (rowKey: string) => void) {
@@ -272,6 +272,25 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost,
     if (captured) host.setColumnWidth(captured, key, Math.max(40, width));
   }
 
+  async function completeSavedIndex(captured: CsvTableTarget, index: DeepReadonly<CsvTableIndex>, signal: AbortSignal) {
+    // Off-screen input and history still need complete records when a queued write used a newer file.
+    let current = index;
+    while (!signal.aborted) {
+      const keys = tables.savedTableRowDemand(captured, current);
+      if (!keys.length) break;
+      const rows = [...current.rows];
+      const batchSize = rowBatchSize.value;
+      for (let offset = 0; offset < keys.length; offset += batchSize) {
+        const read = await queryTableRows(captured.sessionId, captured.table, keys.slice(offset, offset + batchSize), signal);
+        if (!stableDeepEqual(read.baseVersions, index.baseVersions))
+          throw new AppError('CSV 文件已更新，请重新同步表格', { code: 'csv.external_update' });
+        for (const row of read.rows) rows.push(row);
+      }
+      current = { ...index, rows };
+    }
+    return current;
+  }
+
   const stopQueryInvalidation = observeSavedContent(
     (event) => {
       const captured = target.value;
@@ -320,19 +339,18 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost,
           const accepted = await reads.consume(
             'index',
             { ...captured, requestId: event.result.requestId },
-            (signal) =>
-              trackIndexRead(
-                queryTableIndex(
-                  captured.sessionId,
-                  captured.table,
-                  range.start === 0 ? range.count : 0,
-                  filtered ? view.searchText : null,
-                  view.searchField,
-                  signal,
-                  baseline,
-                ),
+            (signal) => {
+              const request = queryTableIndex(
+                captured.sessionId,
+                captured.table,
+                range.start === 0 ? range.count : 0,
+                filtered ? view.searchText : null,
+                view.searchField,
                 signal,
-              ),
+                baseline,
+              );
+              return trackIndexRead(fromSave ? request.then((index) => completeSavedIndex(captured, index, signal)) : request, signal);
+            },
             {
               ready: (index) => {
                 if (identity !== targetKey.value || state !== tables.getCsvModState(captured.modRoot)) return;
@@ -346,7 +364,8 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost,
           );
           if (!accepted || disposed || identity !== targetKey.value || state !== tables.getCsvModState(captured.modRoot)) return;
           if (opening) await restoreSearch();
-          if (lastRange.start > 0 && !disposed && identity === targetKey.value) await loadTableWindow(lastRange.start, lastRange.count);
+          if ((lastRange.start > 0 || (fromSave && filtered)) && !disposed && identity === targetKey.value)
+            await loadTableWindow(lastRange.start, lastRange.count);
         });
       }
       if (

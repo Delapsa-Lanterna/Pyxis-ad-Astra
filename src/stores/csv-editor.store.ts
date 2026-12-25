@@ -204,9 +204,33 @@ export const useCsvEditorStore = defineStore('csv-editor', () => {
     }
   }
 
+  function replacesSavedRows(document: CsvTableRuntime, index: DeepReadonly<CsvTableIndex>) {
+    return (
+      document.validationRows !== index.validationRows &&
+      (document.pendingIndex !== null || !stableDeepEqual(document.baseVersions, index.baseVersions))
+    );
+  }
+
+  function savedTableRowDemand(target: CsvTableTarget, index: DeepReadonly<CsvTableIndex>) {
+    const state = stateMap.get(target.modRoot)!;
+    const document = state.documents[target.table];
+    if (!replacesSavedRows(document, index)) return [];
+    const retained = new Set(Object.keys(document.dirty));
+    if (state.currentTab === target.table && state.selectedRowKey) retained.add(state.selectedRowKey);
+    if (state.editing?.table === target.table) retained.add(state.editing.rowKey);
+    for (const { edit } of [...document.history.undoStack, ...document.history.redoStack]) {
+      for (const step of edit.type === 'batch' ? edit.edits : [edit]) {
+        if (step.type === 'cell-value-set') retained.add(step.rowKey);
+      }
+    }
+    if (!retained.size) return [];
+    for (const row of index.rows) retained.delete(row.rowKey);
+    return retained.size ? index.validationRows.filter((row) => retained.has(row.rowKey)).map((row) => row.rowKey) : [];
+  }
+
   function acceptSavedTableIndex(target: CsvTableTarget, index: DeepReadonly<CsvTableIndex>, filtered = false) {
     const document = stateMap.get(target.modRoot)!.documents[target.table];
-    acceptSavedCsvTableIndex(document, index, filtered);
+    acceptSavedCsvTableIndex(document, index, filtered, replacesSavedRows(document, index));
     document.pendingIndex = null;
     markRaw(document.validationRows!);
   }
@@ -673,6 +697,7 @@ export const useCsvEditorStore = defineStore('csv-editor', () => {
     discardTableDraftForReload,
     applyTableIndex,
     acceptSavedTableIndex,
+    savedTableRowDemand,
     applyTableRows,
     markTableExternalUpdate,
     clearTableExternalUpdate,

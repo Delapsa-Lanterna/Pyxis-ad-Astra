@@ -543,6 +543,82 @@ describe('CSV index and keyed content owner', () => {
       expect(document.pendingIndex).toBeNull();
     },
   );
+  it('refreshes only protected off-screen records when a queued save was merged onto another version', async () => {
+    const vm = harness();
+    await flushPromises();
+    await vm.loadTableWindow(0, 2);
+    const store = useCsvEditorStore(),
+      state = store.getCsvModState(target.modRoot)!,
+      document = state.documents.ships;
+    const update = (index: number, value: string) => store.updateCellValue({ ...target, rowKey: 'key-' + index, column: 'name' }, value);
+    update(171, 'Typing');
+    update(172, 'Redo');
+    const editor = store.getTableEditor(target);
+    await editor.undo();
+    store.selectRowByKey(target, 'key-173');
+    store.setActiveCell({ ...target, rowKey: 'key-174', column: 'name' }, target.modRoot);
+    for (let i = 170; i <= 174; i++) rows[i]!.data.custom = 'peer-' + i;
+    document.pendingIndex = { requestId: 'merged', reuse: false };
+    const event = committedChangeFixture(savedWriteFixture(), target.sessionId, target.modRoot);
+    event.result.requestId = 'merged';
+    mocks.affected.mockReturnValueOnce(true);
+    mocks.rows.mockClear();
+    await dispatchProjectChangeFixture(event);
+    expect(mocks.rows.mock.calls.map((call) => call[2])).toEqual([['key-171', 'key-172', 'key-173', 'key-174']]);
+    expect(document.rows['key-170']).toBeUndefined();
+    expect(document.baselineRows['key-170']).toBeUndefined();
+    expect(document.rows['key-171']!.data).toMatchObject({ name: 'Typing', custom: 'peer-171' });
+    expect(document.baselineRows['key-171']!.data).toMatchObject({ name: 'Name 171', custom: 'peer-171' });
+    expect(document.dirty).toEqual({ 'key-171': { action: 'upsert', cells: { name: 'Typing' } } });
+    expect(document.rows['key-173']!.data.custom).toBe('peer-173');
+    expect(document.rows['key-174']!.data.custom).toBe('peer-174');
+    expect(state.selectedRowKey).toBe('key-173');
+    expect(state.editing?.rowKey).toBe('key-174');
+    await editor.redo();
+    expect(document.rows['key-172']!.data).toMatchObject({ name: 'Redo', custom: 'peer-172' });
+    await vm.loadTableWindow(170, 5);
+    expect(mocks.rows.mock.calls[1]![2]).toEqual(['key-170']);
+    expect(document.rows['key-170']!.data.custom).toBe('peer-170');
+  });
+  it('keeps the current input and prior baseline if an off-screen read sees a still newer version', async () => {
+    const vm = harness();
+    await flushPromises();
+    await vm.loadTableWindow(0, 2);
+    const store = useCsvEditorStore(),
+      document = store.getCsvModState(target.modRoot)!.documents.ships;
+    store.updateCellValue({ ...target, rowKey: 'key-99', column: 'name' }, 'Typing');
+    const original = document.validationRows;
+    const event = committedChangeFixture(savedWriteFixture(), target.sessionId, target.modRoot);
+    document.pendingIndex = { requestId: 'merged', reuse: false };
+    mocks.affected.mockReturnValueOnce(true);
+    mocks.rows.mockResolvedValueOnce({ ...readRows(['key-99']), baseVersions: [{ path: 'ships.csv', fingerprint: 'next' }] });
+    await expect(dispatchProjectChangeFixture(event)).rejects.toMatchObject({ code: 'csv.external_update' });
+    expect(document.validationRows).toBe(original);
+    expect(document.baselineRows['key-99']!.data.name).toBe('Name 99');
+    expect(document.rows['key-99']!.data.name).toBe('Typing');
+    expect(document.pendingIndex).toEqual({ requestId: 'merged', reuse: false });
+  });
+  it('includes a second off-screen edit made while protected rows are loading', async () => {
+    const vm = harness();
+    await flushPromises();
+    await vm.loadTableWindow(0, 2);
+    const store = useCsvEditorStore(),
+      document = store.getCsvModState(target.modRoot)!.documents.ships;
+    store.updateCellValue({ ...target, rowKey: 'key-80', column: 'name' }, 'First');
+    document.pendingIndex = { requestId: 'merged', reuse: false };
+    mocks.affected.mockReturnValueOnce(true);
+    mocks.rows.mockClear();
+    mocks.rows.mockImplementationOnce(async (_session, _table, keys) => {
+      store.updateCellValue({ ...target, rowKey: 'key-81', column: 'name' }, 'Second');
+      rows[81]!.data.custom = 'another';
+      return readRows(keys);
+    });
+    await dispatchProjectChangeFixture(committedChangeFixture(savedWriteFixture(), target.sessionId, target.modRoot));
+    expect(mocks.rows.mock.calls.map((call) => call[2])).toEqual([['key-80'], ['key-81']]);
+    expect(document.rows['key-80']!.data.name).toBe('First');
+    expect(document.rows['key-81']!.data).toMatchObject({ name: 'Second', custom: 'another' });
+    expect(document.baselineRows['key-81']!.data).toMatchObject({ name: 'Name 81', custom: 'another' });
+  });
   it('accepts its saved index once and completes saving without a second viewport read', async () => {
     const vm = harness();
     await flushPromises();

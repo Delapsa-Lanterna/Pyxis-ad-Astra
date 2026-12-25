@@ -122,7 +122,16 @@ function acceptValidationRows(state: CsvTableState, rows: DeepReadonly<CsvDraftR
   if (!previous || previous.length !== next.length || next.some((row, i) => row !== previous[i])) state.validationRows = next;
 }
 
-export function acceptSavedCsvTableIndex(state: CsvTableState, index: DeepReadonly<CsvTableIndex>, filtered = false) {
+export function acceptSavedCsvTableIndex(state: CsvTableState, index: DeepReadonly<CsvTableIndex>, filtered = false, reloaded = false) {
+  if (reloaded) {
+    // The validation projection omits custom columns. Keep complete rows only when this read covers them.
+    const refreshed = new Set(index.rows.map((row) => row.rowKey));
+    for (const key of Object.keys(state.baselineRows)) {
+      if (refreshed.has(key) || state.dirty[key]) continue;
+      delete state.rows[key];
+      delete state.baselineRows[key];
+    }
+  }
   for (const entry of index.rows) {
     const before = state.baselineRows[entry.rowKey];
     const current = state.rows[entry.rowKey];
