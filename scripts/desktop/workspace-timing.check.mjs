@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import ts from 'typescript';
 import { installWorkspaceTiming, summarizeWorkspaceTiming } from './workspace-timing.mjs';
+import { summarizePickerSave } from './cases/picker-performance.mjs';
 
 async function csvAudit() {
   const source = await readFile(new URL('../../src/test/desktop/csv-audit.ts', import.meta.url), 'utf8');
@@ -93,6 +94,39 @@ test('request identities correlate timings and concurrent backend intervals coun
     'workspace.driverObservation': 20,
     'workspace.backendBusy': 45,
   });
+});
+
+test('picker saves separate page acceptance from late driver reads and check each action independently', () => {
+  const states = ['未保存', '保存中', '已保存'];
+  const install = { states, action: 100, ready: 360, observed: 855 };
+  const clear = { states, action: 1000, ready: 1190, observed: 1200 };
+  const calls = [
+    { command: 'prepare_joint_edit', start: 110, duration: 75 },
+    { command: 'save_project', start: 250, duration: 80 },
+    { command: 'prepare_joint_edit', start: 1020, duration: 40 },
+    { command: 'save_project', start: 1070, duration: 90 },
+  ];
+  assert.deepEqual(summarizePickerSave(install, calls), {
+    beforeWrite: 150,
+    prepare: 75,
+    write: 80,
+    accept: 30,
+    ready: 260,
+    driverObservation: 495,
+  });
+  assert.deepEqual(summarizePickerSave(clear, calls), {
+    beforeWrite: 70,
+    prepare: 40,
+    write: 90,
+    accept: 30,
+    ready: 190,
+    driverObservation: 10,
+  });
+  const bothOnInstall = calls.map((call) => (call.start === 1070 ? { ...call, start: 255 } : call));
+  assert.throws(() => summarizePickerSave(install, bothOnInstall), assert.AssertionError);
+  assert.throws(() => summarizePickerSave(clear, bothOnInstall), assert.AssertionError);
+  assert.throws(() => summarizePickerSave({ ...install, states: ['未保存', '保存中', '未保存', '已保存'] }, calls), assert.AssertionError);
+  assert.throws(() => summarizePickerSave({ ...install, ready: 310 }, calls), assert.AssertionError);
 });
 
 test('page readiness precedes driver observation and releases frame and click observers', () => {

@@ -6,6 +6,54 @@ import { openImmersiveWindow, until } from '../runtime.mjs';
 import { createTestRun } from '../../shared/test-report.mjs';
 import { performanceScenarios } from '../../shared/performance-scenarios.mjs';
 
+/** @typedef {{command:string,catalog?:string,start:number,duration:number,failure?:string}} CommandSample */
+/** @typedef {{action:number,ready:number,observed:number,states:string[]}} PickerSave */
+
+function observePickerSave() {
+  const { document, MutationObserver, performance } = globalThis;
+  const status = /** @type {HTMLElement} */ (document.querySelector('.immersive-meta-status[role="status"]'));
+  const sample = /** @type {PickerSave} */ ({ action: 0, ready: 0, observed: 0, states: [] });
+  function record() {
+    const state = status.textContent.trim();
+    if (sample.states.at(-1) === state) return;
+    sample.states.push(state);
+    if (state === '已保存') sample.ready = performance.now();
+  }
+  const observer = new MutationObserver(record);
+  function click() {
+    sample.action = performance.now();
+    record();
+    observer.observe(status, { subtree: true, childList: true, characterData: true });
+  }
+  document.addEventListener('click', click, { once: true, capture: true });
+  return () => {
+    sample.observed = performance.now();
+    observer.disconnect();
+    document.removeEventListener('click', click, true);
+    return sample;
+  };
+}
+
+/** @param {PickerSave} sample @param {CommandSample[]} calls */
+export function summarizePickerSave({ states, action, ready, observed }, calls) {
+  assert.deepEqual(states, ['未保存', '保存中', '已保存']);
+  const active = calls.filter((call) => call.start >= action && call.start <= observed);
+  const writes = active.filter((call) => call.command === 'save_project');
+  assert.equal(writes.length, 1, JSON.stringify(active));
+  const [write] = writes;
+  assert.ok(write && !write.failure, JSON.stringify(write));
+  const accept = ready - (write.start + write.duration);
+  assert.ok(accept >= 0 && observed >= ready);
+  return {
+    beforeWrite: write.start - action,
+    prepare: active.filter((call) => call.command === 'prepare_joint_edit').reduce((sum, call) => sum + call.duration, 0),
+    write: write.duration,
+    accept,
+    ready: ready - action,
+    driverObservation: observed - ready,
+  };
+}
+
 /** @param {import('playwright').Locator} list @param {'weapons'|'wings'|'hullmods'} kind @param {string[]} ids */
 async function scrollCandidates(list, kind, ids) {
   const scene = performanceScenarios.find((entry) => entry.id === kind);
@@ -91,22 +139,30 @@ export async function pickerPerformance({ launch, fixture, check, options, runs 
   const { editor, session, viewport, firstOpen } = await openImmersiveWindow(app, root);
   const list = editor.locator(kind === 'hullmods' ? '.variant-hullmod-list' : '.variant-picker-list');
   const variantPath = join(fixture.mod, 'data/variants/sample.variant');
+  const saves = /** @type {{iteration:number,install:PickerSave,clear:PickerSave,calls:CommandSample[]}[]} */ ([]);
   async function saveVariant() {
-    await editor.getByRole('button', { name: '保存', exact: true }).click();
-    await editor.getByRole('status').filter({ hasText: '已保存' }).waitFor();
-    return JSON.parse(await readFile(variantPath, 'utf8'));
+    const probe = await editor.evaluateHandle(observePickerSave);
+    let timing;
+    try {
+      await editor.getByRole('button', { name: '保存', exact: true }).click();
+      await editor.getByRole('status').filter({ hasText: '已保存' }).waitFor();
+    } finally {
+      timing = await probe.evaluate((stop) => stop());
+      await probe.dispose();
+    }
+    return { timing, disk: JSON.parse(await readFile(variantPath, 'utf8')) };
   }
   const run = createTestRun({
     scenario: kind,
     parameters: { entries: options.count },
     units: { entries: 'entries', displayed: 'entries', peak: 'entries' },
     execution: 'native',
-    completion: '候选绘制完成，核对选择和清空后的写盘内容、提交及目录查询次数，释放窗口与目标',
+    completion: '候选绘制完成，核对选择和清空后的保存状态、独立提交、写盘内容及目录查询次数，释放窗口与目标',
     environment: { ...app.environment, ...viewport },
     warmup: options.warmup,
     rounds: options.rounds,
     samples: [],
-    resources: { released: false, firstOpen },
+    resources: { released: false, firstOpen, saves },
   });
   runs.push(run);
   try {
@@ -158,7 +214,7 @@ export async function pickerPerformance({ launch, fixture, check, options, runs 
         await list.waitFor({ state: 'hidden' });
         metrics.select = performance.now() - selected;
         metrics.close = performance.now() - closed;
-        const disk = await saveVariant();
+        const { disk, timing: install } = await saveVariant();
         if (kind === 'weapons')
           assert.ok(
             disk.weaponGroups.some((/** @type {{weapons:Record<string,string>}} */ group) => Object.values(group.weapons).includes(id)),
@@ -167,17 +223,27 @@ export async function pickerPerformance({ launch, fixture, check, options, runs 
         await editor.getByRole('button', { name: '清空装配', exact: true }).click();
         await editor.getByRole('dialog').getByRole('button', { name: '清空装配', exact: true }).click();
         await editor.getByRole('status').filter({ hasText: '未保存' }).waitFor();
-        const cleared = await saveVariant();
+        const { disk: cleared, timing: clear } = await saveVariant();
         assert.deepEqual(cleared.weaponGroups, []);
         assert.deepEqual(cleared.wings, kind === 'wings' ? [''] : []);
         assert.deepEqual(cleared.hullMods, []);
-        const calls = /** @type {{command:string,catalog?:string}[]} */ (
-          await editor.evaluate(() => Reflect.get(globalThis, '__immersiveCalls').splice(0))
-        );
+        const calls = /** @type {CommandSample[]} */ (await editor.evaluate(() => Reflect.get(globalThis, '__immersiveCalls').splice(0)));
         const writes = calls.filter((call) => call.command === 'save_project').length;
         const reads = calls.filter((call) => call.catalog === kind).length;
         assert.equal(writes, 2, JSON.stringify(calls));
         if (iteration > 0) assert.equal(reads, 0, JSON.stringify(calls));
+        saves.push({
+          iteration,
+          install,
+          clear,
+          calls: calls.filter((call) => call.command === 'prepare_joint_edit' || call.command === 'save_project'),
+        });
+        for (const [phase, timing] of Object.entries({ install, clear }))
+          for (const [part, ms] of Object.entries(summarizePickerSave(timing, calls))) {
+            const key = phase + '.' + part;
+            metrics[key] = ms;
+            run.units[key] = 'ms';
+          }
         metrics.saves = writes;
         metrics.catalogReads = reads;
         run.samples.push({
@@ -188,6 +254,8 @@ export async function pickerPerformance({ launch, fixture, check, options, runs 
             { name: '候选数量', pass: true, actual: catalog.count, expected: options.count },
             { name: '逐屏候选顺序、位置和装配点数', pass: true, actual: metrics.displayed, expected: options.count },
             { name: '装配与清空各提交一次', pass: true, actual: writes, expected: 2 },
+            { name: '装配保存状态', pass: true, actual: install.states.join(' → '), expected: '未保存 → 保存中 → 已保存' },
+            { name: '清空保存状态', pass: true, actual: clear.states.join(' → '), expected: '未保存 → 保存中 → 已保存' },
             ...(iteration > 0 ? [{ name: '复用已加载候选', pass: true, actual: reads, expected: 0 }] : []),
             { name: '选中装配写盘', pass: true, actual: id, expected: id },
           ],
