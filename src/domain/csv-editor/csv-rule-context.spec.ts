@@ -1,14 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { csvValidationRequest, hasCsvValidationInvalidation as affects } from './csv-rule-context';
-import { hasSourceInvalidation } from '@/services/source-catalog.service';
+import { csvValidationRequest } from './csv-rule-context';
+import { hasCsvValidationInvalidation } from '@/services/csv-table.service';
 import { savedWriteFixture } from '@/test/fixtures/write-result';
 import type { CsvValidationRequest, EntityKind } from '@/shared/types';
 
 function request(kind: EntityKind = 'ship'): CsvValidationRequest {
   return { entities: [{ kind, id: 'sample' }], sources: [], files: [], classes: [] };
 }
-const hasCsvValidationInvalidation = (scope: Parameters<typeof affects>[0], input: CsvValidationRequest) =>
-  affects(scope, input, (source) => hasSourceInvalidation(scope, source));
 describe('CSV validation dependency scope', () => {
   it.each(['hullmods', 'industries', 'abilities', 'specialItems', 'submarkets', 'marketConditions'] as const)(
     'refreshes every script field in %s for file and directory changes',
@@ -62,6 +60,33 @@ describe('CSV validation dependency scope', () => {
   ] as const)('refreshes %s validation for its %s dependency', (kind, dependency, relPath) => {
     const scope = savedWriteFixture().invalidation;
     scope.entities = [{ kind: dependency, id: 'sample' }];
+    scope.resources = [{ source: 'mod', relPath }];
+    expect(hasCsvValidationInvalidation(scope, request(kind))).toBe(true);
+  });
+  it('retains a local variant across unrelated saves and follows renames, wildcard and layer changes', () => {
+    const input = request('variant');
+    const scope = savedWriteFixture().invalidation;
+    scope.entities = [{ kind: 'variant', id: 'other' }];
+    scope.resources = [{ source: 'mod', relPath: 'data/variants/other.variant' }];
+    expect(hasCsvValidationInvalidation(scope, input)).toBe(false);
+    for (const source of ['core', 'reference'] as const) {
+      scope.resources = [{ source, relPath: 'data/variants/other.variant' }];
+      expect(hasCsvValidationInvalidation(scope, input)).toBe(true);
+    }
+    scope.resources = [{ source: 'mod', relPath: 'data/variants/other.variant' }];
+    scope.entities.push({ kind: 'variant', id: 'sample' });
+    expect(hasCsvValidationInvalidation(scope, input)).toBe(true);
+    scope.entities = [{ kind: 'variant', id: null }];
+    expect(hasCsvValidationInvalidation(scope, input)).toBe(true);
+  });
+  it.each([
+    ['variant', 'ship', 'data/hulls/hull.ship'],
+    ['variant', 'skin', 'data/hulls/skins/hull.skin'],
+    ['skin', 'ship', 'data/hulls/hull.ship'],
+    ['weapon', 'projectile', 'data/weapons/proj/shot.proj'],
+  ] as const)('follows indirect %s dependencies when %s has a different ID', (kind, dependency, relPath) => {
+    const scope = savedWriteFixture().invalidation;
+    scope.entities = [{ kind: dependency, id: 'different' }];
     scope.resources = [{ source: 'mod', relPath }];
     expect(hasCsvValidationInvalidation(scope, request(kind))).toBe(true);
   });

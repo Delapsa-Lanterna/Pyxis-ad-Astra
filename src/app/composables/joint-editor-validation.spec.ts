@@ -8,9 +8,14 @@ import { jointObject, createJointProblemFilter } from '@/domain/joint-edit';
 import { variantJointFixture } from '@/test/fixtures/joint-edit/variant-joint-edit';
 import { validateJointFiles, createJointFileValidation } from './joint-editor-validation';
 import { sessionUpdateFixture } from '@/test/fixtures/write-result';
+import type * as CsvTableServiceModule from '@/services/csv-table.service';
 
 const reads = vi.hoisted(() => ({ index: vi.fn(), context: vi.fn(), graph: vi.fn() }));
-vi.mock('@/services/csv-table.service', () => ({ queryTableIndex: reads.index, queryCsvValidation: reads.context }));
+vi.mock('@/services/csv-table.service', async (importOriginal) => ({
+  ...(await importOriginal<typeof CsvTableServiceModule>()),
+  queryTableIndex: reads.index,
+  queryCsvValidation: reads.context,
+}));
 vi.mock('@/services/joint-edit.service', () => ({ queryJointEditPreview: reads.graph }));
 const context = (): CsvValidationContext => ({
   complete: true,
@@ -98,6 +103,9 @@ describe('joint file validation', () => {
     await validation.validate(snapshot, {}, undefined, [], snapshot);
     const invalidation = sessionUpdateFixture('s', 'M:/mod').content.invalidation;
     invalidation.entities = [{ kind: 'variant', id: 'unrelated' }];
+    expect(validation.affected(snapshot, invalidation)).toBe(false);
+    invalidation.entities = [{ kind: 'weapon', id: 'three' }];
+    invalidation.resources = [{ source: 'mod', relPath: 'data/weapons/three.wpn' }];
     expect(validation.affected(snapshot, invalidation)).toBe(false);
     invalidation.entities = [{ kind: 'weapon', id: 'two' }];
     invalidation.resources = [{ source: 'mod', relPath: 'data/weapons/two.wpn' }];

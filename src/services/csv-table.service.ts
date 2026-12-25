@@ -33,7 +33,8 @@ import { queryResourceDataUrls } from '@/services/resource-media.service';
 
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import { csvValidationDefinitions } from '@/domain/csv-editor/csv-validation';
-import { hasCsvValidationInvalidation } from '@/domain/csv-editor/csv-rule-context';
+import { hasCsvValidationFileChange } from '@/domain/csv-editor/csv-rule-context';
+import { hasSourceInvalidation } from '@/services/source-catalog.service';
 import { infoLog } from '@/shared/runtime/app-log-queue';
 import { logIdentity } from '@/shared/lib/log-fields';
 import { csvIdentityColumn, cell } from '@/shared/lib/starsector';
@@ -63,15 +64,18 @@ const readRowResources = {
   invalidates: () => false,
 } satisfies SessionQueryDefinition<Omit<CsvTableRowsPayload, 'sessionId'> & { drafts: CsvRowRecord[] }, CsvRowResources>;
 
+export function hasCsvValidationInvalidation(invalidation: ProjectInvalidation, request: CsvValidationRequest): boolean {
+  return (
+    invalidation.session ||
+    request.sources.some((source) => hasSourceInvalidation(invalidation, source)) ||
+    hasCsvValidationFileChange(invalidation, request)
+  );
+}
+
 const readValidation = new CachedSessionQuery<CsvValidationRequest, CsvValidationContext>({
   queryKind: 'csv-table-window',
   load: ({ sessionId, parameters }) => invokeCommand('query_csv_validation', { payload: { sessionId, ...parameters } }),
-  invalidates: (parameters, invalidation) =>
-    hasCsvValidationInvalidation(
-      invalidation,
-      parameters,
-      () => invalidation.resources.length > 0 || invalidation.queryScopes.some((scope) => scope.kind === 'csv-source-options'),
-    ),
+  invalidates: (parameters, invalidation) => hasCsvValidationInvalidation(invalidation, parameters),
 });
 export function queryCsvValidation(sessionId: string, request: CsvValidationRequest, signal?: AbortSignal) {
   return readValidation.read(sessionId, request, signal);

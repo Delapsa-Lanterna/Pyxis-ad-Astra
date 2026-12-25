@@ -19,9 +19,9 @@ import { composeJson } from '@/domain/json-composition';
 import { entityContentIdField } from '@/domain/project/entity-definitions';
 import { jointObject } from '@/domain/joint-edit';
 import { csvTableProblems } from '@/domain/csv-editor/csv-validation';
-import { CSV_SPEC_KINDS, csvValidationRequest, hasCsvValidationInvalidation } from '@/domain/csv-editor/csv-rule-context';
+import { CSV_SPEC_KINDS, csvValidationRequest } from '@/domain/csv-editor/csv-rule-context';
 import { cell } from '@/shared/lib/starsector';
-import { queryCsvValidation, queryTableIndex } from '@/services/csv-table.service';
+import { hasCsvValidationInvalidation, queryCsvValidation, queryTableIndex } from '@/services/csv-table.service';
 import { shipSpecIssues } from '@/domain/spec-editor/ship/spec-ship-fields';
 import { weaponSpecIssues } from '@/domain/spec-editor/weapon/spec-weapon-fields';
 import { projectileSpecIssues } from '@/domain/spec-editor/projectile/spec-projectile-fields';
@@ -54,12 +54,7 @@ export function createJointFileValidation() {
     affected: (snapshot: JointEditSnapshot, invalidation: ProjectInvalidation) =>
       invalidation.session ||
       snapshot.records.some((record) => record.target.kind === 'csv' && invalidation.tables.includes(record.target.table)) ||
-      Boolean(
-        dependencies &&
-        hasCsvValidationInvalidation(invalidation, dependencies, (source) =>
-          invalidation.queryScopes.some((scope) => scope.kind === 'csv-source-options' && scope.source === source),
-        ),
-      ),
+      Boolean(dependencies && hasCsvValidationInvalidation(invalidation, dependencies)),
   };
 }
 

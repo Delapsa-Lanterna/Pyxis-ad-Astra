@@ -107,6 +107,28 @@ const cases: Array<{
     value: {},
   },
   {
+    name: 'csv-validation:entity',
+    read: () => queryCsvValidation(session, { entities: [{ kind: 'variant', id: 'sample_fighter' }], sources: [], files: [], classes: [] }),
+    matching: {
+      ...empty,
+      entities: [{ kind: 'variant', id: 'sample_fighter' }],
+      resources: [{ source: 'mod', relPath: 'data/variants/fighter.variant' }],
+    },
+    unrelated: {
+      ...empty,
+      entities: [{ kind: 'variant', id: 'sample_variant' }],
+      resources: [{ source: 'mod', relPath: 'data/variants/sample.variant' }],
+    },
+    value: { complete: true, entities: {}, sources: {}, files: {}, classes: {} },
+  },
+  {
+    name: 'csv-validation:source',
+    read: () => queryCsvValidation(session, { entities: [], sources: ['csv:ships.id'], files: [], classes: [] }),
+    matching: scope('csv-source-options', { table: 'ships' }),
+    unrelated: scope('csv-source-options', { table: 'weapons' }),
+    value: { complete: true, entities: {}, sources: {}, files: {}, classes: {} },
+  },
+  {
     name: 'csv-table-window',
     read: () => queryTableIndex(session, 'ships', 50, null, 'id-name'),
     matching: scope('csv-table-window', { table: 'ships' }),
@@ -221,6 +243,7 @@ describe('business-owned query invalidation', () => {
     cases.filter(
       ({ name }) =>
         name.startsWith('config:') ||
+        name.startsWith('csv-validation:') ||
         name.startsWith('joint-edit-catalog:') ||
         ['entity-detail', 'entity-list', 'csv-table-window', 'csv-row-preview', 'csv-source-options', 'hull-references'].includes(name),
     ),

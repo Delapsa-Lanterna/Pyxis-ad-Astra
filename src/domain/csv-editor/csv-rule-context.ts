@@ -19,19 +19,7 @@ export function isCsvBusinessRow(row: CsvDraftRow, table: CsvTableKey): boolean 
   const id = cell(row.data[csvIdentityColumn(table)]);
   return !row.isComment && id !== '' && (table !== 'skills' || !id.startsWith('#'));
 }
-export function hasCsvValidationInvalidation(
-  invalidation: ProjectInvalidation,
-  request: CsvValidationRequest,
-  sourceAffected: (source: string) => boolean,
-): boolean {
-  if (invalidation.session || request.sources.some(sourceAffected)) return true;
-  const kinds = new Set(request.entities.map((entity) => entity.kind));
-  if (kinds.has('variant')) {
-    kinds.add('ship');
-    kinds.add('skin');
-  }
-  if (kinds.has('skin')) kinds.add('ship');
-  if (kinds.has('weapon')) kinds.add('projectile');
+export function hasCsvValidationFileChange(invalidation: ProjectInvalidation, request: CsvValidationRequest): boolean {
   const affects = (path: string) =>
     invalidation.resources.some(({ relPath }) => pathBelongsToRoot(path, relPath) || pathBelongsToRoot(relPath, path));
   if (request.files.some(affects)) return true;
@@ -46,11 +34,27 @@ export function hasCsvValidationInvalidation(
       invalidation.resources.some(({ relPath }) => relPath.endsWith('.jar') || pathBelongsToRoot('jars', relPath)))
   )
     return true;
-  if (kinds.has('skill') && affects('data/characters/skills')) return true;
-  return (
-    invalidation.entities.some((entity) => kinds.has(entity.kind)) &&
-    invalidation.resources.some(({ relPath }) => !relPath.endsWith('.csv') || relPath === 'data/world/factions/factions.csv')
-  );
+  if (affects('data/characters/skills') && request.entities.some(({ kind }) => kind === 'skill')) return true;
+  if (
+    !invalidation.entities.length ||
+    !invalidation.resources.some(({ relPath }) => !relPath.endsWith('.csv') || relPath === 'data/world/factions/factions.csv')
+  )
+    return false;
+  const changed = new Map<EntityKind, Set<string | null>>();
+  for (const { kind, id } of invalidation.entities) {
+    const ids = changed.get(kind);
+    if (ids) ids.add(id);
+    else changed.set(kind, new Set([id]));
+  }
+  // External layers compose by relative path. Only local direct references are fully identified by their requested ID.
+  const layered = invalidation.resources.some(({ source }) => source !== 'mod');
+  return request.entities.some(({ kind, id }) => {
+    if (kind === 'variant' && changed.has('skin')) return true;
+    if ((kind === 'variant' || kind === 'skin') && changed.has('ship')) return true;
+    if (kind === 'weapon' && changed.has('projectile')) return true;
+    const ids = changed.get(kind);
+    return !!ids && (layered || ids.has(null) || ids.has(id));
+  });
 }
 export function csvValidationRequest(table: CsvTableKey, rows: readonly CsvDraftRow[]): CsvValidationRequest {
   const columns = getCsvColumnSchemas(table).filter(

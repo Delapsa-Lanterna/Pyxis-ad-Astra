@@ -1,6 +1,13 @@
 import { csvDraftSearchKeys } from '@/domain/csv-editor/csv-search';
 import { hasSourceInvalidation, querySourceOptionCatalog } from '@/services/source-catalog.service';
-import { hasTableInvalidation, queryTableRowPreviewDataUrl, queryTableIndex, queryTableRows } from '@/services/csv-table.service';
+import {
+  hasCsvValidationInvalidation,
+  hasTableInvalidation,
+  queryCsvValidation,
+  queryTableRowPreviewDataUrl,
+  queryTableIndex,
+  queryTableRows,
+} from '@/services/csv-table.service';
 import { relativePathFromRoot } from '@/shared/lib/paths';
 import { useContextMenuScope } from '@/app/composables/use-context-menu';
 import { refreshProjectSourcePaths, observeSavedContent, sessionContentUpdate } from '@/orchestrators/project-sync.orchestrator';
@@ -31,8 +38,6 @@ import type {
   SaveAcceptanceTask,
 } from '@/shared/types';
 import { useFieldInputActions } from '@/app/composables/use-field-input-actions';
-import { queryCsvValidation } from '@/services/csv-table.service';
-import { hasCsvValidationInvalidation } from '@/domain/csv-editor/csv-rule-context';
 import { currentWindowLabel } from '@/windows/current.window';
 import { AppError, formatError } from '@/shared/lib/errors';
 import { waitForRead } from '@/shared/runtime/read-request';
@@ -382,11 +387,7 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost,
           ),
         );
       const request = validation.value?.request;
-      if (
-        request &&
-        (!state?.documents[captured.table].validationContext ||
-          hasCsvValidationInvalidation(update.invalidation, request, (source) => hasSourceInvalidation(update.invalidation, source)))
-      )
+      if (request && (!state?.documents[captured.table].validationContext || hasCsvValidationInvalidation(update.invalidation, request)))
         tasks.push(() => {
           reads.revoke('project', 'validation');
           validationPending = null;
