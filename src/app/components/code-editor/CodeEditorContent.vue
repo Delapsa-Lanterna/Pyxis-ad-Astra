@@ -176,7 +176,7 @@
       <n-button v-if="analysis.problem.value" size="tiny" @click="run(analysis.start)">重试分析</n-button>
       <span
         >{{ documents.length }} 个文件<template v-if="active && !showOverview">
-          · {{ active.session.saving.value ? '保存中' : active.dirty.value ? '未保存' : '已保存' }} · 行 {{ position.line }}，列
+          · {{ active.session.savingStatus.value ? '保存中' : active.dirty.value ? '未保存' : '已保存' }} · 行 {{ position.line }}，列
           {{ position.column }}</template
         ></span
       >

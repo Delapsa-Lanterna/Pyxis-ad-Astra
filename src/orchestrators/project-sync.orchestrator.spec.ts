@@ -232,6 +232,87 @@ describe('ordered save consumption', () => {
     expect(content).toHaveBeenCalledTimes(5);
   });
 
+  it.each([false, true])('tracks only local handoff after the command, keeping later edits %s', async (later) => {
+    const session = useEditTargetDraftSession<{ speed: number }, { id: string }>({
+      emptyValue: { speed: 0 },
+      targetKey: (target) => target.id,
+      load: () => ({ target: { id: 'a' }, value: { speed: 80 }, baseVersions: [], meta: null }),
+      beginSave: beginSavedWrite,
+      save: async (target, _value, _versions, _original, request) => {
+        const result = (await invokeSave(request!)) as WriteResult<{ speed: number }>;
+        return { target, value: result.content!.value, baseVersions: result.baseVersions, meta: null, requestId: request!.id };
+      },
+    });
+    const release = await startProjectSync();
+    session.loadBaseForTarget({ target: { id: 'a' }, value: { speed: 80 }, baseVersions: [], meta: null });
+    const resume = pauseProjectDisplay();
+    try {
+      session.setDraft({ speed: 100 });
+      useProjectSyncStore().setWaiting(root, true);
+      expect(session.savingStatus.value).toBe(false);
+      const writing = session.saveDraft();
+      expect(session.savingStatus.value).toBe(true);
+      await flushPromises();
+      const id = [...nativeWaits.keys()][0]!;
+      const saved = event(100, 'main');
+      saved.result.requestId = id;
+      nativeWaits.get(id)!(saved.result);
+      await writing;
+      expect(session.saving.value).toBe(false);
+      expect(await session.waitForSave()).toBe(true);
+      expect(session.savingStatus.value).toBe(true);
+      if (later) session.setDraft({ speed: 120 });
+      mocks.receive!({ kind: 'saved', requestId: id, event: saved });
+      useProjectSyncStore().setWaiting(root, false);
+      await flushPromises();
+      expect(session.savingStatus.value).toBe(true);
+      expect(session.baselineSnapshot.value!.value.speed).toBe(80);
+    } finally {
+      resume();
+    }
+    await flushPromises();
+    expect(session.savingStatus.value).toBe(false);
+    expect(session.baselineSnapshot.value!.value.speed).toBe(100);
+    expect(session.draftValue.value.speed).toBe(later ? 120 : 100);
+    expect(session.dirty.value).toBe(later);
+    session.dispose();
+    release();
+  });
+  it('ends the local indicator before unrelated consumers and releases cancelled requests', async () => {
+    let finish!: () => void;
+    const receiving = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    await listenSavedContent(() => receiving);
+    const operation = beginSavedWrite(invokeSave, () => []);
+    expect(operation.isAccepting()).toBe(true);
+    await flushPromises();
+    const saved = event(100);
+    saved.result.requestId = operation.id;
+    deliver(saved);
+    await operation.result;
+    await flushPromises();
+    expect(operation.isAccepting()).toBe(false);
+    expect(useProjectSyncStore().pending).toHaveLength(1);
+    finish();
+    await flushPromises();
+    expect(useProjectSyncStore().pending).toHaveLength(0);
+    const cancelled = beginSavedWrite(
+      async () => null,
+      () => [],
+    );
+    await cancelled.result;
+    expect(cancelled.isAccepting()).toBe(false);
+    const failed = beginSavedWrite(
+      async () => {
+        throw new Error('declined');
+      },
+      () => [],
+    );
+    await expect(failed.result).rejects.toThrow('declined');
+    expect(failed.isAccepting()).toBe(false);
+  });
+
   it('accepts captured content once after save completion and retains a later draft', async () => {
     const session = useEditTargetDraftSession<{ speed: number }, { id: string }>({
       emptyValue: { speed: 0 },
@@ -437,7 +518,9 @@ describe('ordered save consumption', () => {
     await finished;
     await flushPromises();
     expect(order).toEqual([]);
+    expect(operation.isAccepting()).toBe(false);
     await retryPendingWrites();
+    expect(operation.isAccepting()).toBe(false);
     expect(accept).toHaveBeenCalledTimes(2);
     expect(order).toEqual(['source', 'content']);
     expect(useProjectSyncStore().pending).toHaveLength(0);
@@ -631,6 +714,7 @@ describe('ordered save consumption', () => {
     await flushPromises();
     release();
     await Promise.all([first, second]);
+    expect(operation.isAccepting()).toBe(false);
     expect(useProjectSyncStore().pending).toHaveLength(0);
     expect(useProjectSyncStore().blocked).toHaveLength(0);
     expect(mocks.unregister).toHaveBeenCalledOnce();

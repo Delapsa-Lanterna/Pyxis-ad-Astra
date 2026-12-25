@@ -149,7 +149,7 @@ async function locateProblem(issue: FieldProblem) {
     feedback.error(error, '定位联合字段失败');
   }
 }
-const { saving, loading, ready, handoffLocked, externalUpdateNotice } = joint;
+const { savingStatus: saving, loading, ready, handoffLocked, externalUpdateNotice } = joint;
 // Project writes gate the next save. The loaded panel still owns its active field and viewport.
 const canSave = computed(() => ready.value && !useProjectSyncStore().isWaiting(modRoot) && !vm.variantActionPending.value);
 const dirty = computed(() => joint.dirty.value || vm.variantActionPending.value);

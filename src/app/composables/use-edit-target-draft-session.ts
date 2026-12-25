@@ -64,6 +64,7 @@ export interface EditTargetDraftSession<TValue, TTarget, TMeta = unknown> {
   loading: Ref<boolean>;
   ready: Readonly<Ref<boolean>>;
   saving: Ref<boolean>;
+  savingStatus: Readonly<Ref<boolean>>;
   inputs: FieldInputs;
   applyExternalForTarget: (snapshot: EditTargetSnapshot<TValue, TTarget, TMeta>, fromSave?: boolean) => SnapshotAcceptance;
   adoptIdentity: (
@@ -110,6 +111,8 @@ export function useEditTargetDraftSession<TValue, TTarget, TMeta = unknown>(
   const reads = createReadOwner();
   const loading = ref(false);
   const saving = ref(false);
+  const accepting = shallowRef<() => boolean>();
+  const savingStatus = computed(() => saving.value || !!accepting.value?.());
   const baselineSnapshot = computed(() => session.baseValue.value);
   const pendingSnapshot = computed(() => session.pendingExternalValue.value);
   const ready = computed(() => baselineSnapshot.value !== null && sameTarget(baselineSnapshot.value.target));
@@ -162,6 +165,7 @@ export function useEditTargetDraftSession<TValue, TTarget, TMeta = unknown>(
 
   function loadBaseForTarget(snapshot: Snapshot, revoke = true) {
     if (revoke) revokeReads();
+    if (!sameTarget(snapshot.target)) accepting.value = undefined;
     currentTarget.value = snapshot.target;
     currentTargetKey.value = options.targetKey(snapshot.target);
     session.loadBase(snapshot);
@@ -342,6 +346,7 @@ export function useEditTargetDraftSession<TValue, TTarget, TMeta = unknown>(
     };
     const operation = options.beginSave!((request) => Promise.resolve(write(target, submitted, versions, original, request)), tasks);
     submittedRequestId = operation.id;
+    accepting.value = operation.isAccepting;
     return finishSave(operation.result);
   }
 
@@ -370,6 +375,7 @@ export function useEditTargetDraftSession<TValue, TTarget, TMeta = unknown>(
   }
   function clearTarget() {
     submittedRequestId = null;
+    accepting.value = undefined;
     pendingDraftBeforeLoad = null;
     lifetime++;
     revokeReads();
@@ -397,6 +403,7 @@ export function useEditTargetDraftSession<TValue, TTarget, TMeta = unknown>(
     loading,
     ready,
     saving,
+    savingStatus,
     inputs,
     hasPendingExternalValue: computed(() => pendingSnapshot.value !== null),
     pendingExternalValue: computed(() => pendingSnapshot.value?.value ?? null),

@@ -44,7 +44,6 @@ export function useJointEditSession(
   } = {},
 ) {
   let finalCheck: { values: Record<string, JointValue>; issues: FieldProblem[] } | null = null;
-  let acceptingSave = false;
   const saveProblems = shallowRef<readonly FieldProblem[]>([]);
   const dismissSaveProblems = () => {
     saveProblems.value = [];
@@ -121,22 +120,13 @@ export function useJointEditSession(
     save: async (_root, values, _versions, _original, request) => {
       dismissSaveProblems();
       finalCheck = null;
-      acceptingSave = true;
       const baseline = session.baselineSnapshot.value!;
-      const result = await actions
-        .save(
-          { baseline: baseline.meta.snapshot, values: overrideValues ? { ...values, ...overrideValues } : values },
-          overrideIntent,
-          request,
-        )
-        .catch((error) => {
-          acceptingSave = false;
-          throw error;
-        });
-      if (!result) {
-        acceptingSave = false;
-        return;
-      }
+      const result = await actions.save(
+        { baseline: baseline.meta.snapshot, values: overrideValues ? { ...values, ...overrideValues } : values },
+        overrideIntent,
+        request,
+      );
+      if (!result) return;
       const snapshot = result.content?.value;
       return {
         target: snapshot.root,
@@ -165,7 +155,6 @@ export function useJointEditSession(
         submitted,
       ),
     acceptSaved: async (snapshot) => {
-      acceptingSave = false;
       if (finalCheck && stableDeepEqual(finalCheck.values, snapshot.value))
         checked.value = {
           snapshot: session.baselineSnapshot.value!.meta.snapshot,
@@ -197,7 +186,7 @@ export function useJointEditSession(
   function checkProblems() {
     reads.revoke('consumer', 'validation');
     const snapshot = session.baselineSnapshot.value?.meta.snapshot;
-    if (!snapshot || !options.validate || session.saving.value || acceptingSave) return;
+    if (!snapshot || !options.validate || session.savingStatus.value) return;
     if (checked.value?.snapshot === snapshot && stableDeepEqual(checked.value.values, session.draftValue.value)) return;
     const values = cloneQuerySnapshot(session.draftValue.value);
     reads.schedule('validation', () => {
@@ -210,7 +199,7 @@ export function useJointEditSession(
     });
   }
   watch([session.context, session.draftValue], refreshProblems);
-  watch(session.saving, checkProblems);
+  watch(session.savingStatus, checkProblems);
   const isBlocking = (issue: FieldProblem) =>
     Boolean(
       session.baselineSnapshot.value && jointProblemBlocks(session.baselineSnapshot.value.meta.snapshot, session.draftValue.value, issue),

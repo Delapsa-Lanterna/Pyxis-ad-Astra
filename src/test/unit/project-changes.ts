@@ -1,4 +1,5 @@
 import { afterEach } from 'vitest';
+import { ref } from 'vue';
 import type { CommittedWriteEvent, ProjectInvalidation, SessionContentUpdate, WriteResult } from '@/shared/types';
 import { savedWriteFixture, sessionUpdateFixture } from '@/test/fixtures/write-result';
 import { getActivePinia } from 'pinia';
@@ -14,6 +15,7 @@ export function beginSavedWrite<T>(
   accept: (value: Exclude<T, void | null>) => SaveAcceptanceTask[],
   complete?: (value: T) => unknown,
 ) {
+  const accepting = ref(true);
   const written = write({ id: 'fixture-save' });
   let id = 'fixture-save';
   let tasks: SaveAcceptanceTask[] | undefined;
@@ -24,6 +26,7 @@ export function beginSavedWrite<T>(
       tasks ??= [
         ...accept(value as Exclude<T, void | null>),
         async () => {
+          accepting.value = false;
           await complete?.(value);
         },
       ];
@@ -35,13 +38,18 @@ export function beginSavedWrite<T>(
     return value;
   };
   const content = finish();
-  void content.catch(() => undefined);
+  void content
+    .finally(() => {
+      accepting.value = false;
+    })
+    .catch(() => undefined);
   savedContentWorks.push({ content, retryContent: finish });
   return {
     get id() {
       return id;
     },
     result: written,
+    isAccepting: () => accepting.value,
     content,
     retryContent: finish,
   };

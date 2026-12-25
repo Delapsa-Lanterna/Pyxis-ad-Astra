@@ -417,7 +417,7 @@ export function useTextEditorViewModel(params: TextEditorViewModelParams) {
     targetColumn,
     text,
     loading: draftSession.loading,
-    saving: draftSession.saving,
+    saving: draftSession.savingStatus,
     waitForSave: draftSession.waitForSave,
     dirty,
     handoffLocked: computed(() => false),

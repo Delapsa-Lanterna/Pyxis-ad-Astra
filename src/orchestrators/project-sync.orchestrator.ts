@@ -1,3 +1,4 @@
+import { shallowReactive } from 'vue';
 import { dialogBody, dialogGroup, dialogFiles } from '@/shared/ui/dialog-content';
 import { debugLog, infoLog } from '@/shared/runtime/app-log-queue';
 import { logIdentity } from '@/shared/lib/log-fields';
@@ -81,7 +82,14 @@ function consumers() {
   if (window) return window;
   const content = new Set<SavedContentHandler>(),
     identity = new Set<SaveHandler>();
-  window = { core: new Set(), content, identity, ready: Promise.resolve(), processing: Promise.resolve(), sources: new Map() };
+  window = {
+    core: new Set(),
+    content,
+    identity,
+    ready: Promise.resolve(),
+    processing: Promise.resolve(),
+    sources: shallowReactive(new Map()),
+  };
   windows.set(sync, window);
   const registration = window;
   registration.ready = registerSaveWindow((delivery) => {
@@ -244,7 +252,6 @@ async function consume(entry: PendingContentSync): Promise<void> {
         if (Array.isArray(next)) entry.tasks.unshift(...next);
       }
       if (windows.get(sync) !== window) return;
-      window.sources.delete(entry.id);
       sync.complete(entry.id);
       debugLog('save.accepted', () => ({
         requestId: entry.id,
@@ -310,6 +317,11 @@ export async function startProjectSync(feedback?: AppFeedback) {
   };
 }
 
+// Retain only the registration lookup, never the write promise and its content in a live editor.
+function sourceAcceptance(sources: SaveConsumers['sources'], sync: ReturnType<typeof useProjectSyncStore>, id: string) {
+  return () => sources.has(id) && !sync.blocked.some((work) => work.requestId === id);
+}
+
 export function beginSavedWrite<T>(
   write: (request: SaveCommandRequest) => Promise<T>,
   accept: (value: Exclude<T, void | null>) => SaveAcceptanceTask[],
@@ -328,6 +340,9 @@ export function beginSavedWrite<T>(
         const value = await written;
         return value ? accept(value as Exclude<T, void | null>) : [];
       },
+      () => {
+        window.sources.delete(id);
+      },
     ],
   });
   const written = window.ready.then(() => {
@@ -343,7 +358,7 @@ export function beginSavedWrite<T>(
       window.sources.delete(id);
     },
   );
-  return { id, result };
+  return { id, result, isAccepting: sourceAcceptance(window.sources, sync, id) };
 }
 
 export async function settleSavedContent(modRoot: string) {

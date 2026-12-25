@@ -108,6 +108,7 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
       receipt: null,
     },
   });
+  const accepting = shallowRef<() => boolean>();
   const pendingSnapshot = shallowRef<JsonDocumentSnapshot | null>(null);
   const context = shallowRef<EditContext>({ targetKey: currentTargetKey.value!, baselineGeneration: 1, handoff: 'load' });
   const composition = computed(() => baselineSnapshot.value.meta.composition);
@@ -311,6 +312,7 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
         ],
       );
       submittedRequestId = task.id;
+      accepting.value = task.isAccepting;
       const snapshot = await task.result;
       if (snapshot) feedback.success('当前 JSON 文档已保存', { paths: snapshot.baseVersions.map((version) => version.path) });
       return snapshot ?? null;
@@ -395,7 +397,7 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
     targetKey: currentTargetKey,
     inputs,
     dirty,
-    saving: computed(() => saving.value || commands.isSaveQueued(participant)),
+    saving: computed(() => saving.value || !!accepting.value?.() || commands.isSaveQueued(participant)),
     canUndo: computed(() => {
       void revision.value;
       return document.history.undoStack.length > 0 || inputs.dirty.value;

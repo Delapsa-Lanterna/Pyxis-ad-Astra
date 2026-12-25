@@ -12,6 +12,7 @@ export interface SaveCommandRequest {
 export interface SaveTask<T> {
   id: string;
   result: Promise<T>;
+  isAccepting: () => boolean;
 }
 
 let sequence = 0;

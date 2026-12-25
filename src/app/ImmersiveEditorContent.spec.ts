@@ -75,6 +75,7 @@ function fixture() {
       problems,
       dirty: ref(true),
       saving: ref(false),
+      savingStatus: ref(false),
       loading: ref(false),
       ready: ref(true),
       handoffLocked: ref(false),
@@ -110,6 +111,25 @@ function fixture() {
   return { wrapper, vm, panel, snapshot, problems, inputs, key, toggleStat };
 }
 describe('immersive project saves', () => {
+  it.each([false, true])('shows saving through local acceptance and reports later edits %s', async (later) => {
+    const own = fixture();
+    try {
+      const status = () => own.wrapper.get('[role=status]').text();
+      own.vm.joint.saving.value = true;
+      own.vm.joint.savingStatus.value = true;
+      await flushPromises();
+      expect(status()).toBe('保存中');
+      own.vm.joint.saving.value = false;
+      await flushPromises();
+      expect(status()).toBe('保存中');
+      own.vm.joint.dirty.value = later;
+      own.vm.joint.savingStatus.value = false;
+      await flushPromises();
+      expect(status()).toBe(later ? '未保存' : '已保存');
+    } finally {
+      own.wrapper.unmount();
+    }
+  });
   it('keeps the live field and selection while only the project save action waits', async () => {
     const own = fixture();
     try {

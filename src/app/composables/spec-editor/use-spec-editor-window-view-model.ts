@@ -77,6 +77,7 @@ export function useSpecEditorWindowViewModel(
     setup: Promise<void> | null = null;
   let closePrepared = false,
     refreshQueued = false;
+  const accepting = shallowRef<() => boolean>();
   const projection = computed(() => {
     void revision.value;
     return document.value ? requireRowData(document.value.projection, '规格内容无效') : {};
@@ -326,6 +327,7 @@ export function useSpecEditorWindowViewModel(
         ],
       );
       submittedId = task.id;
+      accepting.value = task.isAccepting;
       try {
         return await task.result;
       } catch (error) {
@@ -481,7 +483,7 @@ export function useSpecEditorWindowViewModel(
     previewValue: computed(() => editorData.value?.spec ?? {}),
     draftDirty,
     saving,
-    draftSaving: saving,
+    draftSaving: computed(() => saving.value || !!accepting.value?.()),
     handoffLocked: computed(() => false),
     canSaveSpec: computed(() => baseline.value !== null && !useProjectSyncStore().isWaiting(params.modRoot)),
     externalUpdateNotice: computed(() => (pending.value ? '外部版本已更新，当前未保存草稿已保留。' : '')),
