@@ -75,6 +75,13 @@ pub struct CsvTableRowsRead {
     pub table: CsvTableKey,
     pub rows: Vec<CsvRowRecord>,
 }
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CsvSavedRows {
+    pub previous_version: FileVersion,
+    #[serde(flatten)]
+    pub saved: CsvTableRowsRead,
+}
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CsvTableIndexPayload {

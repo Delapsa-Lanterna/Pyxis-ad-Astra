@@ -34,6 +34,7 @@ beforeEach(() => {
     savedWriteFixture(
       {
         table,
+        previousVersion: { path: table + '.csv', fingerprint: null },
         baseVersions: [],
         rows: patches
           .filter((patch) => patch.action === 'upsert')

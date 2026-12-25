@@ -86,11 +86,13 @@ pub fn require_csv_version_scope(
     session: &str,
     table: CsvTableKey,
     supplied: &[FileVersion],
-) -> AppResult<()> {
+) -> AppResult<FileVersion> {
     let handle = session_handle(session)?;
     let session = lock_ready_session(&handle)?;
     let table = csv_tables::registered_session_table(&session, table)?;
-    require_versions(&[version_for_path(&session, &table.path)], supplied)
+    let version = version_for_path(&session, &table.path);
+    require_versions(std::slice::from_ref(&version), supplied)?;
+    Ok(version)
 }
 pub(in crate::services::project) struct EntityTargetIndex {
     kind: EntityKind,

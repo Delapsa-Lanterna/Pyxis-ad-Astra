@@ -1,6 +1,7 @@
 import type {
   CsvTableIndex,
   CsvTableRowsRead,
+  CsvSavedRows,
   CsvRowPreview,
   CsvRowResources,
   CsvTableIndexPayload,
@@ -99,7 +100,7 @@ export function saveCsvPatch(
   rowOrder: CsvRowOrderEntry[] | null = null,
   originalRows: Record<string, CsvDraftRow> = {},
   request?: SaveCommandRequest,
-): Promise<WriteResult<CsvTableRowsRead>> {
+): Promise<WriteResult<CsvSavedRows>> {
   request ??= { id: crypto.randomUUID() };
   const requestId = request.id;
   const definitions = new Map(getCsvColumnSchemas(table).map((column) => [column.key, column]));
@@ -169,13 +170,20 @@ export async function queryTableIndex(
   search: string | null,
   searchField: CsvSearchField,
   signal?: AbortSignal,
-  origin?: EntityFileLocation | DeepReadonly<Pick<CsvTableIndex, 'baseVersions' | 'validationRows'>>,
+  origin?: EntityFileLocation | DeepReadonly<Pick<CsvTableIndex, 'baseVersions' | 'validationRows' | 'header'>>,
 ): Promise<DeepReadonly<CsvTableIndex>> {
   const parameters = { table, initialCount, search, searchField };
   if (origin && 'validationRows' in origin) {
-    // The search cache owns only keys. A matching document lends its validation rows to this read.
+    // Only the query owns the key list. A full-table read also confirms every position before borrowing the document's rows.
     const index = await readTableIndex.read(sessionId, { ...parameters, validationColumns: [] }, signal);
-    if (stableDeepEqual(index.baseVersions, origin.baseVersions)) return { ...index, validationRows: origin.validationRows };
+    if (
+      stableDeepEqual(index.baseVersions, origin.baseVersions) &&
+      stableDeepEqual(index.header, origin.header) &&
+      (search?.trim() ||
+        (index.rowKeys.length === origin.validationRows.length &&
+          index.rowKeys.every((key, i) => key === origin.validationRows[i]!.rowKey)))
+    )
+      return { ...index, validationRows: origin.validationRows };
   }
   return readTableIndex.read(
     sessionId,

@@ -68,6 +68,7 @@ vi.mock('@/orchestrators/project-sync.orchestrator', async (importOriginal) => {
               target: { kind: 'csv' as const, table: call[2] },
               value: {
                 table: call[2],
+                previousVersion: call[6][0] ?? { path: 'ships.csv', fingerprint: null },
                 baseVersions: result.baseVersions,
                 rows: patches
                   .filter((patch) => patch.action === 'upsert')
@@ -877,6 +878,46 @@ describe('table-save orchestrator', () => {
     expect(completeSavedWrite).toHaveBeenCalledTimes(2);
   });
 
+  it.each(['same', 'merged', 'later', 'ordered'] as const)(
+    'associates a reusable projection with the exact saving operation: %s',
+    async (outcome) => {
+      const tables = useCsvEditorStore(),
+        manifest = buildManifest();
+      useProjectStore().manifests.set(MOD_ROOT, manifest);
+      const document = hydrateActiveTable().documents.ships;
+      const target = { sessionId: SESSION_ID, modRoot: MOD_ROOT, table: 'ships' as const };
+      const version = (fingerprint: string) => ({ path: 'ships.csv', fingerprint });
+      document.baseVersions = [version('opened')];
+      replaceCsvTableDraft(document, [
+        csvDraftRow({ id: 'npc1', hullName: 'A' }, 'first'),
+        csvDraftRow({ id: 'npc2', hullName: 'B' }, 'second'),
+      ]);
+      tables.updateCellValue({ ...target, rowKey: 'second', column: 'hullName' }, 'Edited');
+      if (outcome === 'ordered') tables.moveRows(target, ['second'], 0);
+      writeCsvPatch.mockResolvedValueOnce(
+        writeResult({
+          requestId: 'current',
+          baseVersions: [version(outcome === 'later' ? 'later' : 'saved')],
+          content: {
+            target: { kind: 'csv', table: 'ships' },
+            value: {
+              table: 'ships',
+              previousVersion: version(outcome === 'merged' ? 'intermediate' : 'opened'),
+              baseVersions: [version('saved')],
+              rows: [{ rowKey: 'second', data: { id: 'npc2', hullName: 'Edited' }, isComment: false }],
+            },
+          },
+        }),
+      );
+      await expect(saveCsvChanges({ table: 'ships', manifest, selectAssociatedSpecs: async () => [] })).resolves.toMatchObject({
+        status: 'saved',
+      });
+      await savedContentWorks.at(-1)!.content;
+      expect(document.pendingIndex).toEqual({ requestId: 'current', reuse: outcome === 'same' });
+      expect(document.dirty).toEqual({});
+      expect(writeCsvPatch).toHaveBeenCalledTimes(1);
+    },
+  );
   it('submits business content and accepts the saved row baseline', async () => {
     const tables = useCsvEditorStore();
     const project = useProjectStore();

@@ -305,6 +305,18 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost,
           const opening = !windowReady.value;
           const range = opening ? firstRange : lastRange;
           const filtered = !opening && Boolean(view.searchText.trim());
+          const document = state?.documents[captured.table];
+          const pending = document?.pendingIndex;
+          const baseline =
+            !opening &&
+            !filtered &&
+            fromSave &&
+            event.reason === 'save' &&
+            pending?.reuse &&
+            pending.requestId === event.result.requestId &&
+            document?.validationRows
+              ? { baseVersions: document.baseVersions, validationRows: document.validationRows, header: document.header }
+              : undefined;
           const accepted = await reads.consume(
             'index',
             { ...captured, requestId: event.result.requestId },
@@ -317,6 +329,7 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost,
                   filtered ? view.searchText : null,
                   view.searchField,
                   signal,
+                  baseline,
                 ),
                 signal,
               ),
@@ -463,8 +476,8 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost,
     const field = view.searchField;
     const document = state.documents[captured.table];
     const baseline =
-      !initialCount && document.validationRows
-        ? { baseVersions: document.baseVersions, validationRows: document.validationRows }
+      !initialCount && !document.pendingIndex && document.validationRows
+        ? { baseVersions: document.baseVersions, validationRows: document.validationRows, header: document.header }
         : undefined;
     const order = filtered ? [...document.rowOrder] : [];
     const drafts = filtered

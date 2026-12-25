@@ -94,6 +94,10 @@ export interface CsvTableRowsRead {
   rows: CsvRowRecord[];
 }
 
+export interface CsvSavedRows extends CsvTableRowsRead {
+  previousVersion: FileVersion;
+}
+
 export interface CsvTableIndexPayload {
   source?: EntityFileLocation;
   sessionId: ProjectSessionId;

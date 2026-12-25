@@ -515,6 +515,34 @@ describe('CSV index and keyed content owner', () => {
     expect(vm.gridModel.value.rowKeys).toEqual(['key-0']);
     expect(vm.gridModel.value.rowsByKey['key-0']!.data.id).toBe('later');
   });
+  it.each(['own', 'other', 'foreign', 'merged', 'filtered', 'undo'] as const)(
+    'lends the validation projection only to the owning unfiltered save: %s',
+    async (kind) => {
+      const vm = harness();
+      await flushPromises();
+      if (kind === 'filtered') {
+        await vm.setSearchText('id-0');
+        await flushPromises();
+      }
+      const document = useCsvEditorStore().getCsvModState(target.modRoot)!.documents.ships;
+      const previous = document.validationRows;
+      document.pendingIndex = { requestId: 'local', reuse: kind !== 'merged' };
+      mocks.affected.mockReturnValueOnce(true);
+      mocks.index.mockClear();
+      const event = committedChangeFixture(savedWriteFixture(), target.sessionId, target.modRoot);
+      event.result.requestId = kind === 'other' ? 'other' : 'local';
+      if (kind === 'foreign') event.originWindowLabel = 'another';
+      if (kind === 'undo') event.reason = 'undo';
+      await dispatchProjectChangeFixture(event);
+      expect(mocks.index).toHaveBeenCalledTimes(1);
+      const origin = mocks.index.mock.calls[0]![6];
+      if (kind === 'own') {
+        expect(origin).toMatchObject({ baseVersions: versions, header: ['id', 'name'] });
+        expect(origin && 'validationRows' in origin && origin.validationRows).toBe(previous);
+      } else expect(origin).toBeUndefined();
+      expect(document.pendingIndex).toBeNull();
+    },
+  );
   it('accepts its saved index once and completes saving without a second viewport read', async () => {
     const vm = harness();
     await flushPromises();

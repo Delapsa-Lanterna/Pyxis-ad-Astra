@@ -177,6 +177,7 @@ export type {
   CsvTableIndex,
   CsvTableIndexPayload,
   CsvTableRowsRead,
+  CsvSavedRows,
   CsvTableRowsPayload,
   CsvRowPreviewPayload,
 } from '@/shared/types/tables.types';

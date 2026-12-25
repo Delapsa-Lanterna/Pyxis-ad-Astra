@@ -88,6 +88,7 @@ interface CsvTableRuntime extends CsvTableState {
   inputs: Raw<FieldInputs>;
   history: UndoStackState<CsvTableHistoryEntry>;
   readGeneration: number;
+  pendingIndex: { requestId: string; reuse: boolean } | null;
   saving: boolean;
   saveActions: Raw<Pick<DocumentEditorActions<CsvTableTarget>, 'save' | 'waitForSave' | 'saving'>> | null;
   editor: Raw<CsvTableActions> | null;
@@ -123,6 +124,7 @@ function createCsvModRuntime(target: { sessionId: string; modRoot: string }, lim
           inputs: markRaw(createFieldInputs(ref(JSON.stringify([target.sessionId, target.modRoot, table])))),
           history: createUndoStackState<CsvTableHistoryEntry>(limit),
           readGeneration: 0,
+          pendingIndex: null,
           saving: false,
           saveActions: null,
           editor: null,
@@ -189,6 +191,7 @@ export const useCsvEditorStore = defineStore('csv-editor', () => {
       query = !filtered && state.searchText.trim() ? document.queryRowKeys : undefined;
     const versions = document.baseVersions;
     const result = applyCsvTableIndexDraft(document, index, filtered, getTableInputs(target.modRoot, target.table).dirty.value);
+    if (result.changed) document.pendingIndex = null;
     if (result.changed && !stableDeepEqual(versions, document.baseVersions)) {
       clearCsvTableHistory(target.modRoot, target.table);
       document.inputs.cancel();
@@ -202,8 +205,10 @@ export const useCsvEditorStore = defineStore('csv-editor', () => {
   }
 
   function acceptSavedTableIndex(target: CsvTableTarget, index: DeepReadonly<CsvTableIndex>, filtered = false) {
-    acceptSavedCsvTableIndex(stateMap.get(target.modRoot)!.documents[target.table], index, filtered);
-    markRaw(stateMap.get(target.modRoot)!.documents[target.table].validationRows!);
+    const document = stateMap.get(target.modRoot)!.documents[target.table];
+    acceptSavedCsvTableIndex(document, index, filtered);
+    document.pendingIndex = null;
+    markRaw(document.validationRows!);
   }
 
   function applyTableRows(target: CsvTableTarget, rows: DeepReadonly<CsvTableRowsRead>) {

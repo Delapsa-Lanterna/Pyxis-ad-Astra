@@ -5,6 +5,7 @@ import type {
   CsvTableIndex,
   CsvTableRowsPayload,
   CsvTableRowsRead,
+  CsvSavedRows,
   CsvRowKeyMapping,
   FileVersion,
 } from '@/shared/types';
@@ -100,6 +101,17 @@ export function applyGameCsvPatches(original: readonly CsvRowRecord[], input: Cs
   return { rows, keyMap, saved };
 }
 
-export function savedGameCsv(input: CsvSave, rows: CsvRowRecord[], saved: Set<string>, version: FileVersion): CsvTableRowsRead {
-  return { table: input.table, rows: structuredClone(rows.filter((row) => saved.has(row.rowKey))), baseVersions: [version] };
+export function savedGameCsv(
+  input: CsvSave,
+  rows: CsvRowRecord[],
+  saved: Set<string>,
+  previousVersion: FileVersion,
+  version: FileVersion,
+): CsvSavedRows {
+  return {
+    table: input.table,
+    previousVersion,
+    rows: structuredClone(rows.filter((row) => saved.has(row.rowKey))),
+    baseVersions: [version],
+  };
 }

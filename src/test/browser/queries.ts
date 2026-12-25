@@ -562,6 +562,7 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
         renamedDescription = true;
       }
     const path = project.manifest.modRoot + '/' + gameTablePaths[input.table];
+    const previousVersion = project.version(path);
     const { rows, keyMap, saved } = applyGameCsvPatches(table.rows, input, () => project.nextCsvRowKey(input.table));
     const file = project.textFiles.has(path) ? readGameCsv(project.textFiles.get(path)!, table.rows) : createGameCsv(table.header);
     const standard = getCsvColumnSchemas(input.table).map((column) => column.key);
@@ -602,7 +603,7 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
     }
     project.textFiles.set(path, text);
     if (descriptionText !== null) project.textFiles.set(descriptionPath, descriptionText);
-    const result = project.write<T.CsvTableRowsRead | null>(
+    const result = project.write<T.CsvSavedRows | null>(
       null,
       { kind: 'csv', table: input.table },
       [
@@ -622,7 +623,7 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
     result.keyMap = keyMap;
     result.content = {
       target: { kind: 'csv', table: input.table },
-      value: savedGameCsv(input, project.tables.get(input.table)!.rows, saved, project.version(path)),
+      value: savedGameCsv(input, project.tables.get(input.table)!.rows, saved, previousVersion, project.version(path)),
     };
     return result;
   }

@@ -168,7 +168,12 @@ describe('browser sample service', () => {
     expect(reopened.rows[3]!.data.name).toBe('Saved');
     expect(saved.content).toEqual({
       target: { kind: 'csv', table: 'ships' },
-      value: { table: 'ships', rows: [reopened.rows[0], reopened.rows[3]], baseVersions: reopened.baseVersions },
+      value: {
+        table: 'ships',
+        previousVersion: { path: model.manifest.tableSummaries.ships.path, fingerprint: '0' },
+        rows: [reopened.rows[0], reopened.rows[3]],
+        baseVersions: reopened.baseVersions,
+      },
     });
     expect(reopened.baseVersions).toEqual(saved.baseVersions);
   });

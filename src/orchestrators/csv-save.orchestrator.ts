@@ -104,6 +104,7 @@ export async function saveCsvChanges(options: TableSaveOptions): Promise<CsvSave
     if (issues.some((issue) => issue.severity === 'error')) refuse();
     const patches = patchesFor(document),
       rowOrder = hasCsvRowOrderChanges(document) ? [...document.rowOrder] : null;
+    const header = [...document.header];
     const versions = deepClone(document.baseVersions),
       originals = Object.fromEntries(
         patches.flatMap(({ rowKey }) => {
@@ -226,12 +227,26 @@ export async function saveCsvChanges(options: TableSaveOptions): Promise<CsvSave
             }
             return { ...patch, row: row.data, isComment: row.isComment };
           });
+          // Every unchanged row must still come from the version used by the writer.
+          const sameBaseline =
+            !document.externalUpdatePending &&
+            !document.pendingIndex &&
+            rowOrder === null &&
+            !keyMap.length &&
+            !associated.length &&
+            patches.length === actual.rows.length &&
+            stableDeepEqual(header, document.header) &&
+            stableDeepEqual(document.baseVersions, [actual.previousVersion]);
           tables.commitTableSave(identity, accepted, keyMap, rowOrder, history);
           const path = normalizeFsPath(joinRootRelativePath(modRoot, manifest.tableSummaries[table].path));
           document.baseVersions = result.baseVersions.filter(
             (version) =>
               normalizeFsPath(isAbsoluteFsPath(version.path) ? version.path : joinRootRelativePath(modRoot, version.path)) === path,
           );
+          document.pendingIndex = {
+            requestId: result.requestId ?? operation.id,
+            reuse: sameBaseline && stableDeepEqual(actual.baseVersions, document.baseVersions),
+          };
         },
       ],
     );

@@ -5,8 +5,9 @@ use crate::io::{self, FileChangeSetBuilder, FsRootBoundary};
 use crate::models::file_content::SaveLayout;
 use crate::models::{
     AssociatedSpecWrite, CsvRowKeyMapping, CsvRowOrderEntry, CsvRowPatch, CsvRowPatchAction,
-    CsvRowRecord, CsvSave, CsvTableCreate, CsvTableKey, CsvTableRowsRead, EntityLinkedRecord,
-    FileVersion, JsonWriteOptions, SaveEdit, WriteContentTarget, WriteResult, windows_path_key,
+    CsvRowRecord, CsvSave, CsvSavedRows, CsvTableCreate, CsvTableKey, CsvTableRowsRead,
+    EntityLinkedRecord, FileVersion, JsonWriteOptions, SaveEdit, WriteContentTarget, WriteResult,
+    windows_path_key,
 };
 #[cfg(test)]
 use crate::parsers;
@@ -313,7 +314,8 @@ pub fn prepare_csv_save(input: &mut CsvSave, _edits: &[SaveEdit]) -> AppResult<(
     Ok(())
 }
 pub fn write_csv_request(input: CsvSave) -> AppResult<WriteResult<Value>> {
-    entity_targets::require_csv_version_scope(
+    // A queued patch can be applied on top of another accepted save.
+    let previous_version = entity_targets::require_csv_version_scope(
         &input.session_id,
         input.table,
         &input.base_versions,
@@ -382,7 +384,10 @@ pub fn write_csv_request(input: CsvSave) -> AppResult<WriteResult<Value>> {
     };
     Ok(result.with_content(
         WriteContentTarget::Csv { table: input.table },
-        serde_json::to_value(output)?,
+        serde_json::to_value(CsvSavedRows {
+            previous_version,
+            saved: output,
+        })?,
     ))
 }
 
@@ -729,6 +734,85 @@ mod tests {
         assert_eq!(read_utf8_no_bom(&csv_path).unwrap(), csv);
         assert_eq!(read_utf8_no_bom(&spec_path).unwrap(), spec);
         assert!(!root.join("data/weapons/new.wpn").exists());
+        release_project_session(&manifest.session_id).unwrap();
+        root.close().unwrap();
+    }
+
+    #[test]
+    fn saved_rows_report_the_version_used_to_apply_each_patch() {
+        let root = project_workspace("csv_patch_versions");
+        fs::create_dir_all(root.join("data/hulls")).unwrap();
+        let path = root.join("data/hulls/ship_data.csv");
+        write_utf8_no_bom(&path, "id,name,mass\na,Alpha,100\nb,Beta,200\n").unwrap();
+        let mut trace = PerformanceTrace::new("project.openSession");
+        let manifest = open_project_session_traced(&root, None, &mut trace).unwrap();
+        let window = query_csv_table_window(
+            &manifest.session_id,
+            CsvTableKey::Ships,
+            0,
+            20,
+            None,
+            CsvSearchField::IdName,
+        )
+        .unwrap();
+        let patch = |column: &str, value: &str| {
+            let mut row = window.rows[1].data.clone();
+            row.insert(column.into(), Value::String(value.into()));
+            CsvSave {
+                row_order: None,
+                session_id: manifest.session_id.clone(),
+                mod_root: manifest.mod_root.clone(),
+                base_versions: window.base_versions.clone(),
+                table: CsvTableKey::Ships,
+                patches: vec![CsvRowPatch {
+                    row_key: window.rows[1].row_key.clone(),
+                    action: CsvRowPatchAction::Upsert,
+                    row,
+                    columns: vec![column.into()],
+                    comment_changed: false,
+                    is_comment: false,
+                    insert_at: None,
+                }],
+                associated_specs: vec![],
+                json_write: Default::default(),
+            }
+        };
+        let mut queued = patch("mass", "250");
+        let first =
+            project_save::execute_save_action(SaveAction::SaveCsvPatch(patch("name", "Revised")))
+                .unwrap();
+        let middle = io::file_version(&path).unwrap();
+        let receipt = first.content.unwrap().value;
+        assert_eq!(
+            receipt["previousVersion"],
+            serde_json::to_value(&window.base_versions[0]).unwrap()
+        );
+        assert_eq!(
+            receipt["baseVersions"][0]["fingerprint"],
+            serde_json::to_value(&middle.fingerprint).unwrap()
+        );
+        assert_ne!(middle.fingerprint, queued.base_versions[0].fingerprint);
+        prepare_csv_save(&mut queued, &[]).unwrap();
+        let second = project_save::execute_save_action(SaveAction::SaveCsvPatch(queued)).unwrap();
+        let receipt = second.content.unwrap().value;
+        assert_eq!(
+            receipt["previousVersion"]["fingerprint"],
+            serde_json::to_value(&middle.fingerprint).unwrap()
+        );
+        assert_eq!(
+            receipt["baseVersions"][0]["fingerprint"],
+            serde_json::to_value(io::file_version(&path).unwrap().fingerprint).unwrap()
+        );
+        assert_eq!(receipt["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(receipt["rows"][0]["rowKey"], window.rows[1].row_key);
+        assert_eq!(
+            receipt["rows"][0]["data"],
+            serde_json::json!({"id":"b","name":"Revised","mass":"250"})
+        );
+        assert_eq!(
+            read_utf8_no_bom(&path).unwrap(),
+            "id,name,mass\na,Alpha,100\nb,Revised,250\n"
+        );
         release_project_session(&manifest.session_id).unwrap();
         root.close().unwrap();
     }

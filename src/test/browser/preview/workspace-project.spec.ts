@@ -608,7 +608,7 @@ describe('complete browser workspace fixtures', () => {
     };
     const saved = (await workspace.invoke('main', 'save_project', {
       request: { id: 'physical-rows', edits: [], action: { kind: 'save_csv_patch', input } },
-    })) as T.WriteResult<T.CsvTableRowsRead>;
+    })) as T.WriteResult<T.CsvSavedRows>;
     const expected = original.replace('\r\n', '\r\n#disabled,off,side\r\n').replace('before\r\n', 'after\r\n,,\r\n');
     expect(project.textFiles.get(path)).toBe(expected);
     const current = await read();
@@ -620,6 +620,7 @@ describe('complete browser workspace fixtures', () => {
     ]);
     expect(saved.content!.value).toEqual({
       table: 'weapons',
+      previousVersion: before.baseVersions[0],
       rows: [current.rows[0], current.rows[5], current.rows[6]],
       baseVersions: [project.version(path)],
     });
@@ -774,7 +775,8 @@ describe('complete browser workspace fixtures', () => {
         },
       ],
     };
-    const result = (await workspace.invoke('main', 'save_csv_patch', { payload })) as T.WriteResult<T.CsvTableRowsRead>;
+    const result = (await workspace.invoke('main', 'save_csv_patch', { payload })) as T.WriteResult<T.CsvSavedRows>;
+    expect(result.content!.value.previousVersion).toEqual({ path, fingerprint: null });
     const created = (await workspace.invoke('main', 'query_csv_table_index', { payload: options })) as T.CsvTableIndex;
     expect(created.rows[0]).toMatchObject({ data: { id: 'first', name: 'First' }, rowKey: result.keyMap[0]!.nextKey });
     expect(created.rows).toEqual(result.content!.value.rows);

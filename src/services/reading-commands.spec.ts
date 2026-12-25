@@ -127,8 +127,9 @@ describe('formal reading protocols', () => {
   it('shares only search keys and uses the version of each validation baseline', async () => {
     const baseVersions = [{ path: 'ships.csv', fingerprint: 'same' }];
     const row = { rowKey: 'row', isComment: false, data: { id: 'match' } };
-    const baseline = { baseVersions, validationRows: [row] };
-    const index = { baseVersions, rowKeys: [row.rowKey], rows: [], validationRows: [] };
+    const header = ['id'];
+    const baseline = { baseVersions, header, validationRows: [row] };
+    const index = { baseVersions, header, rowKeys: [row.rowKey], rows: [], validationRows: [] };
     invoke.mockResolvedValueOnce(index).mockResolvedValueOnce({ ...index, validationRows: [row] });
     const search = (origin: typeof baseline) => queryTableIndex(sessionId, 'ships', 0, 'match', 'id', undefined, origin);
     const [first, second] = await Promise.all([search(baseline), search(baseline)]);
@@ -136,7 +137,7 @@ describe('formal reading protocols', () => {
     expect(second.rowKeys).toEqual([row.rowKey]);
     expect(index.validationRows).toEqual([]);
     expect(invoke).toHaveBeenCalledOnce();
-    const older = { baseVersions: [{ path: 'ships.csv', fingerprint: 'older' }], validationRows: [] };
+    const older = { baseVersions: [{ path: 'ships.csv', fingerprint: 'older' }], header, validationRows: [] };
     expect((await search(older)).validationRows).toEqual([row]);
     expect(invoke.mock.calls.map((call) => call[1].payload.validationColumns)).toEqual([
       [],
@@ -147,6 +148,32 @@ describe('formal reading protocols', () => {
     expect((await search(baseline)).validationRows).toBe(baseline.validationRows);
     expect(invoke).toHaveBeenCalledTimes(3);
   });
+  it.each(['same', 'version', 'header', 'order', 'count'] as const)(
+    'confirms the whole saved table before sharing validation rows: %s',
+    async (change) => {
+      const baseVersions = [{ path: 'ships.csv', fingerprint: 'same' }],
+        header = ['id'];
+      const rows = ['a', 'b'].map((id) => ({ rowKey: id, isComment: false, data: { id } }));
+      const origin = { baseVersions, header, validationRows: rows };
+      const authoritative = {
+        table: 'ships',
+        baseVersions: change === 'version' ? [{ path: 'ships.csv', fingerprint: 'later' }] : baseVersions,
+        header: change === 'header' ? ['name', 'id'] : header,
+        rowKeys: change === 'order' ? ['b', 'a'] : change === 'count' ? ['a'] : ['a', 'b'],
+        rows: [rows[0]],
+        validationRows: [],
+      };
+      const reread = authoritative.rowKeys.map((id) => ({ rowKey: id, isComment: false, data: { id: 'read-' + id } }));
+      invoke.mockResolvedValueOnce(authoritative).mockResolvedValueOnce({ ...authoritative, validationRows: reread });
+      const current = await queryTableIndex(sessionId, 'ships', 1, null, 'id-name', undefined, origin);
+      expect(current.validationRows).toBe(change === 'same' ? rows : reread);
+      expect(current.rowKeys).toEqual(authoritative.rowKeys);
+      expect(authoritative.validationRows).toEqual([]);
+      expect(invoke.mock.calls.map((call) => call[1].payload.validationColumns)).toEqual(
+        change === 'same' ? [[]] : [[], getCsvColumnSchemas('ships').map((column) => column.key)],
+      );
+    },
+  );
   it('isolates search fields in the cache and shares identical searches', async () => {
     invoke.mockResolvedValue({ rows: [] });
     for (const field of ['id-name', 'id', 'name', 'tags'] as const) {

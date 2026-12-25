@@ -360,8 +360,9 @@ export function createBrowserModel(
     rows.length = 0;
     for (const row of applied.rows) rows.push(row);
     manifest.tableSummaries.ships.totalRows = rows.length;
-    const version = { path: manifest.tableSummaries.ships.path, fingerprint: String(saveCount + 1) };
-    const result = receipt(savedGameCsv(payload, rows, applied.saved, version), { kind: 'csv', table: payload.table });
+    const previousVersion = { path: manifest.tableSummaries.ships.path, fingerprint: String(saveCount) };
+    const version = { path: previousVersion.path, fingerprint: String(saveCount + 1) };
+    const result = receipt(savedGameCsv(payload, rows, applied.saved, previousVersion, version), { kind: 'csv', table: payload.table });
     result.keyMap = applied.keyMap;
     result.baseVersions = [version];
     result.invalidation.queryScopes = [{ kind: 'csv-table-window', table: 'ships', source: null, entity: null, resource: null }];
