@@ -22,7 +22,7 @@ import {
 import { composeJson } from '@/domain/json-composition';
 import { jsonEntitySavedData } from '@/domain/json-editor/json-file-records';
 import { jsonFileFixture, jsonWriteFixture } from '@/test/fixtures/json-file';
-import { projectJsonValue } from '@/domain/json-document';
+import { jsonSourceField, projectJsonValue } from '@/domain/json-document';
 import { jointObject } from '@/domain/joint-edit';
 
 const sessionRequestCases = workspaceRoots.flatMap((modRoot) =>
@@ -203,6 +203,7 @@ describe('complete browser workspace fixtures', () => {
       workspace.invoke('main', 'read_json_document', { payload: { ...payload, relPath } }) as Promise<T.JsonDocumentFile | null>;
     const refresh = () => workspace.invoke('main', 'prepare_json_source_recovery', { payload }) as Promise<T.JsonRecoveryPlan>;
     const file = (await read())!;
+    expect(file.document.source).toBe(project.textFiles.get(path));
     expect(projectJsonValue(file.document.content)).toEqual(JSON.parse(project.textFiles.get(path)!));
     expect(file.baseVersions).toEqual([project.version(path)]);
     const changed = { ...(projectJsonValue(file.document.content) as T.RowData), fixtureRefresh: true };
@@ -212,6 +213,7 @@ describe('complete browser workspace fixtures', () => {
     const plan = await refresh();
     const composition = misc ? project.model.miscFiles.find((entry) => entry.kind === misc.kind)?.composition : entity?.composition;
     expect(plan.composition).toEqual(composition ?? null);
+    expect(plan.documents[key]!.source).toBe(project.textFiles.get(path));
     expect(projectJsonValue(plan.documents[key]!.content)).toEqual(changed);
     expect(plan.currentSources[key]).toEqual(changed);
     expect(plan.baseVersions).toEqual([project.version(path)]);
@@ -1892,6 +1894,40 @@ describe('complete browser workspace fixtures', () => {
     expect(workspace.locations.clients.size).toBe(0);
   });
 
+  it('uses the text editor source for entity positions before and after a write and replay', () => {
+    const workspace = createBrowserWorkspace();
+    const project = workspace.projects.find((item) => item.entities.has(item.entityKey('weapon', 'Kratogen_flint')))!;
+    const current = () => project.entities.get(project.entityKey('weapon', 'Kratogen_flint'))!;
+    const path = current().target.write.path;
+    function check() {
+      const file = current().document!;
+      const source = project.textFiles.get(path)!;
+      expect(file.source).toBe(source);
+      const pos = jsonSourceField(file, ['projectileSpecId'])!;
+      const line = source.split(/\r\n?|\n/)[pos.line - 1]!;
+      expect(pos.line).toBeGreaterThan(1);
+      expect(line.slice(pos.column - 1)).toMatch(/^"Kratogen_flint_shot"/);
+      expect(pos.raw).toBe('"Kratogen_flint_shot"');
+    }
+    check();
+    const data = current().data as T.RowData;
+    project.saveEntity(current().target, { ...data, spec: { label: '中文🚀', ...(data.spec as T.RowData) } });
+    check();
+    project.undo();
+    check();
+  });
+  it('retains numeric keys, escaped literals and exact byte spans from a formatted file', () => {
+    const source = '{\r\n "星🚀": [1, {"a\\"b": -1.50e+2}], "5": true,\n "0": "\\u0061" } \n';
+    const file = jsonFileFixture(JSON.parse(source), source);
+    expect(jsonSourceField(file, ['星🚀', '1', 'a"b'])).toEqual({
+      line: 2,
+      column: source.split('\n')[1]!.indexOf('-1.50') + 1,
+      raw: '-1.50e+2',
+    });
+    expect(jsonSourceField(file, ['5'])!.raw).toBe('true');
+    expect(jsonSourceField(file, ['0'])!.raw).toBe('"\\u0061"');
+    expect(jsonSourceField(file, [])!.raw).toBe(source.trim());
+  });
   it('uses the registered weapon role and falls back only to the matching description type', () => {
     const workspace = createBrowserWorkspace(),
       project = workspace.projects[1]!;

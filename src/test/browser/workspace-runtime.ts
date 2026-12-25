@@ -876,16 +876,24 @@ export function createBrowserWorkspace(
         const spec = projectJsonValue(input.document.content) as T.RowData;
         const data = input.target.kind === 'weapon' ? { ...(entity!.data as T.RowData), spec } : spec;
         const saved = receiver.saveEntity(input.target, data);
-        result = { ...saved, content: { target: { kind: 'spec', target: input.target }, value: jsonFileFixture(spec) } };
+        result = {
+          ...saved,
+          content: {
+            target: { kind: 'spec', target: input.target },
+            value: jsonFileFixture(spec, receiver.textFiles.get(input.target.write.path)!),
+          },
+        };
         break;
       }
       case 'save_mod_info': {
         const input = args.payload as T.ModInfoSave;
         const modInfo = projectJsonValue(input.document.content) as T.RowData;
         receiver.textFiles.set(receiver.manifest.modRoot + '/mod_info.json', JSON.stringify(modInfo, null, 2) + '\n');
-        result = receiver.write(jsonFileFixture(modInfo), { kind: 'json', origin: { kind: 'modInfo' } }, [
-          receiver.manifest.modRoot + '/mod_info.json',
-        ]);
+        result = receiver.write(
+          jsonFileFixture(modInfo, receiver.textFiles.get(receiver.manifest.modRoot + '/mod_info.json')!),
+          { kind: 'json', origin: { kind: 'modInfo' } },
+          [receiver.manifest.modRoot + '/mod_info.json'],
+        );
         break;
       }
       case 'query_hull_references': {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { jsonFileFixture } from '@/test/fixtures/json-file';
-import { createJsonDocument } from './json-document';
+import { createJsonDocument, jsonSourceField } from './json-document';
 import { generatedTarget, prepareValue } from '@/domain/schema/game-number';
 import type { JsonFileContent, FileSpan, FileValue } from '@/shared/types';
 
@@ -14,6 +14,23 @@ function document(content: FileValue, source = '{}'): JsonFileContent {
     },
   };
 }
+it.each(['\n', '\r\n', '\r'])('maps nested source bytes to the UTF-16 position after %j and non-ASCII keys', (breakText) => {
+  const file = jsonFileFixture({ label: '星🚀', items: [{ 'A.B': '装配' }] });
+  const start = file.source.indexOf('"装配"');
+  const before = file.source;
+  const offset = new TextEncoder().encode(breakText).length;
+  file.source = breakText + file.source;
+  for (const node of file.original.nodes) {
+    node.span.start += offset;
+    node.span.end += offset;
+  }
+  expect(jsonSourceField(file, ['items', '0', 'A.B'])).toEqual({ line: 2, column: start + 1, raw: '"装配"' });
+  expect(jsonSourceField(file, ['items', '0'])?.raw).toBe('{"A.B":"装配"}');
+  expect(jsonSourceField(file, ['items', '1'])).toBeNull();
+  expect(jsonSourceField(file, ['label', 'child'])).toBeNull();
+  expect(createJsonDocument(file).raw(['items', '0', 'A.B'])).toBe(before.slice(start, start + 4));
+});
+
 it('keeps whole-file intent outside the value across capture, concurrent edits and undo', () => {
   const sparse = { __replaceBase: { custom: 23 }, name: 'local' };
   const source = document(prepareValue(sparse).value);

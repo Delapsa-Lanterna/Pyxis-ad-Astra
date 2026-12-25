@@ -255,7 +255,7 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
     return text === undefined
       ? null
       : ({
-          document: jsonFileFixture(JSON.parse(text) as T.JsonValue),
+          document: jsonFileFixture(JSON.parse(text) as T.JsonValue, text),
           baseVersions: [project.version(path)],
         } satisfies T.JsonDocumentFile);
   }
@@ -271,7 +271,7 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
     if (command === 'delete_misc_config') project.textFiles.delete(path);
     else project.textFiles.set(path, JSON.stringify(data, null, 2) + '\n');
     return project.write(
-      data === null ? null : jsonFileFixture(data),
+      data === null ? null : jsonFileFixture(data, project.textFiles.get(path)!),
       { kind: 'json', origin: { kind: 'miscConfig', file: payload.kind as T.MiscConfigKind } },
       [path],
     );

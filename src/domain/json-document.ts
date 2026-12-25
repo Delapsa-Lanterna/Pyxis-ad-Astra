@@ -9,7 +9,7 @@ import {
 } from '@/domain/edit-session';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import { floatValue, prepareValue } from '@/domain/schema/game-number';
-import type { JsonValue, RowData } from '@/shared/types';
+import type { DeepReadonly, JsonValue, RowData } from '@/shared/types';
 import type {
   FilePath,
   FileText,
@@ -95,7 +95,33 @@ function replaceValue(root: FileValue, path: FilePath, value: FileValue): FileVa
   throw new Error('Document file path traverses a scalar');
 }
 
-const sameText = (left: FileText, right: FileText) => stableDeepEqual(left, right);
+const sameText = (left: DeepReadonly<FileText>, right: DeepReadonly<FileText>) => stableDeepEqual(left, right);
+function originalSpan(file: DeepReadonly<JsonFileContent>, path: DeepReadonly<FilePath>) {
+  let id = file.original.root;
+  for (const part of path) {
+    const kind = file.original.nodes[id]!.kind;
+    const next =
+      kind.kind === 'object'
+        ? kind.value.find((field) => sameText(field.key, part))?.value
+        : kind.kind === 'array'
+          ? kind.value.elements[Number(part)]
+          : undefined;
+    if (next === undefined) return null;
+    id = next;
+  }
+  return file.original.nodes[id]!.span;
+}
+
+/** Source spans count UTF-8 bytes. Editor line and column positions start at one and count UTF-16 units. */
+export function jsonSourceField(file: DeepReadonly<JsonFileContent>, path: DeepReadonly<FilePath>) {
+  const span = originalSpan(file, path);
+  if (!span) return null;
+  const bytes = new TextEncoder().encode(file.source);
+  const decoder = new TextDecoder();
+  const lines = decoder.decode(bytes.subarray(0, span.start)).split(/\r\n|\r|\n/);
+  return { line: lines.length, column: lines.at(-1)!.length + 1, raw: decoder.decode(bytes.subarray(span.start, span.end)) };
+}
+
 function fieldsByKey(node?: DocumentNode): Map<string, DocumentNode> | undefined {
   // Encoded keys retain the distinction between text and UTF-16 unit arrays.
   return node?.content.kind === 'object' ? new Map(node.content.value.map(([key, child]) => [JSON.stringify(key), child])) : undefined;
@@ -385,14 +411,7 @@ export function createJsonDocument(initial: JsonFileContent | null, options: Jso
     // A canvas gesture can update the displayed number before its document commit.
     if (!node?.source || !file || baselineNodes.get(node.id) !== node) return null;
     if (displayed !== undefined && projectValue(node) !== displayed) return null;
-    let id = file.original.root;
-    for (const part of node.source) {
-      const kind = file.original.nodes[id]!.kind;
-      if (kind.kind === 'object') id = kind.value.find((field) => sameText(field.key, part))!.value;
-      else if (kind.kind === 'array') id = kind.value.elements[Number(part)]!;
-      else throw new Error('Source path traverses a scalar');
-    }
-    const span = file.original.nodes[id]!.span;
+    const span = originalSpan(file, node.source)!;
     const sourceBytes = bytes.get(file) ?? new TextEncoder().encode(file.source);
     bytes.set(file, sourceBytes);
     return decoder.decode(sourceBytes.subarray(span.start, span.end));

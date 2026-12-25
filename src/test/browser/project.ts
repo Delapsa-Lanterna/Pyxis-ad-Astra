@@ -188,7 +188,7 @@ export function createWorkspaceProject(root: string, index: number, files = game
         id,
         data,
         target,
-        document: jsonFileFixture(spec),
+        document: jsonFileFixture(spec, text),
         composition: null,
         baseVersions: [version(path)],
         resourceRefs: resources(kind, id, spec),
@@ -209,7 +209,7 @@ export function createWorkspaceProject(root: string, index: number, files = game
           id,
           target,
           data: { descriptor, text: textFiles.get(directory + 'mission_text.txt')!, list },
-          document: jsonFileFixture(descriptor),
+          document: jsonFileFixture(descriptor, text),
           composition: null,
           baseVersions: [version(path)],
           resourceRefs: resources('mission', id, { icon: 'data/missions/' + id + '/' + descriptor.icon }),
@@ -234,15 +234,19 @@ export function createWorkspaceProject(root: string, index: number, files = game
     model.miscFiles.splice(
       0,
       model.miscFiles.length,
-      ...MISC_CONFIG_DEFINITIONS.filter(({ path }) => textFiles.has(root + '/' + path)).map(({ kind, path }) => ({
-        kind,
-        path: root + '/' + path,
-        relPath: path,
-        data: JSON.parse(textFiles.get(root + '/' + path)!) as T.RowData,
-        document: jsonFileFixture(JSON.parse(textFiles.get(root + '/' + path)!) as T.RowData),
-        composition: { layers: [], excluded: [], replace: false },
-        baseVersions: [version(root + '/' + path)],
-      })),
+      ...MISC_CONFIG_DEFINITIONS.filter(({ path }) => textFiles.has(root + '/' + path)).map(({ kind, path }) => {
+        const text = textFiles.get(root + '/' + path)!;
+        const data = JSON.parse(text) as T.RowData;
+        return {
+          kind,
+          path: root + '/' + path,
+          relPath: path,
+          data,
+          document: jsonFileFixture(data, text),
+          composition: { layers: [], excluded: [], replace: false },
+          baseVersions: [version(root + '/' + path)],
+        };
+      }),
     );
     refreshLayers();
   }
@@ -570,11 +574,22 @@ export function createWorkspaceProject(root: string, index: number, files = game
           nexerelin,
           indexRows: index!.rows,
           entityData: deleting ? null : kind === 'faction' ? { file: data } : data,
-          document: deleting ? null : jsonFileFixture(kind === 'mission' ? data.descriptor! : data),
+          document: deleting
+            ? null
+            : jsonFileFixture(
+                kind === 'mission' ? data.descriptor! : data,
+                textFiles.get(next.write.path + (kind === 'mission' ? '/descriptor.json' : ''))!,
+              ),
         }
       : deleting
         ? null
-        : { id, data, document: jsonFileFixture(data), path: next.write.path, relPath: next.write.relPath };
+        : {
+            id,
+            data,
+            document: jsonFileFixture(data, textFiles.get(next.write.path)!),
+            path: next.write.path,
+            relPath: next.write.relPath,
+          };
     const result = write(value, { kind: 'json', origin }, touched);
     if (!deleting && (!indexed || (existing && previous !== id)))
       result.identityChanges.push({
