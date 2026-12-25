@@ -300,6 +300,31 @@ pub fn save_entity_spec(
     request: &JsonWrite,
     options: &JsonWriteOptions,
 ) -> AppResult<WriteResult<JsonFileContent>> {
+    write_entity_file(
+        session_id,
+        target,
+        next,
+        request,
+        options,
+        |after, document| {
+            Ok((
+                WriteContentTarget::Spec {
+                    target: Box::new(after.clone()),
+                },
+                JsonFileContent::from(document),
+            ))
+        },
+    )
+}
+
+pub(super) fn write_entity_file<T>(
+    session_id: &str,
+    target: &EntityEditTarget,
+    next: &str,
+    request: &JsonWrite,
+    options: &JsonWriteOptions,
+    prepare: impl FnOnce(&EntityEditTarget, &JsonSource) -> AppResult<(WriteContentTarget, T)>,
+) -> AppResult<WriteResult<T>> {
     let mut builder = FileChangeSetBuilder::new(Path::new(&target.write.root))?;
     let handle = session_handle(session_id)?;
     let mut session = lock_session(&handle)?;
@@ -333,19 +358,13 @@ pub fn save_entity_spec(
             model::csv_table_spec(key).rel_path,
             Some(output.document.source.to_string()),
         )?;
-        outputs.push((key, table, output));
+        outputs.push(table.prepare(output));
     }
     replace_paths::stage_replace_paths(&mut builder, options)?;
-    let target = WriteContentTarget::Spec {
-        target: Box::new(staged.identity.after.clone()),
-    };
-    let mut result = WriteResult::from_content(
-        builder.apply()?,
-        target,
-        JsonFileContent::from(&staged.document),
-    );
-    for (table, draft, actual) in outputs {
-        draft.accept(&mut session, table, actual)?;
+    let (target, content) = prepare(&staged.identity.after, &staged.document)?;
+    let mut result = WriteResult::from_content(builder.apply()?, target, content);
+    for output in outputs {
+        output.accept(&mut session);
     }
     result.identity_changes.push(staged.identity);
     Ok(result)

@@ -156,11 +156,8 @@ pub fn save_misc_config(
     let target = WriteContentTarget::Json {
         origin: JsonDocumentOrigin::MiscConfig { file: input.kind },
     };
-    Ok(WriteResult::from_content(
-        builder.apply()?,
-        target,
-        serde_json::to_value(JsonFileContent::from(&actual))?,
-    ))
+    let content = serde_json::to_value(JsonFileContent::from(&actual))?;
+    Ok(WriteResult::from_content(builder.apply()?, target, content))
 }
 pub fn delete_misc_config(
     root: &str,

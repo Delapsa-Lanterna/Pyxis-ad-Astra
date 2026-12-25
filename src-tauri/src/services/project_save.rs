@@ -9,6 +9,7 @@ use crate::services::project::PerformanceTrace;
 use crate::services::project::write::{
     config_entity, csv_patch, entity_write::content, joint_edit, json_recovery,
 };
+use crate::services::write_transactions::WriteTransaction;
 use crate::services::{
     json_file, misc_config, project, project_sync, text_editor, text_file_editing,
     write_transactions,
@@ -16,7 +17,7 @@ use crate::services::{
 use serde::Serialize;
 #[cfg(test)]
 use serde::de::DeserializeOwned;
-use serde_json::{Result as JsonResult, Value, json};
+use serde_json::{Value, json};
 use tauri::async_runtime;
 
 pub async fn submit_project_save(
@@ -110,19 +111,22 @@ fn prepare_save_action(
 pub(crate) fn execute_save_action(mut action: SaveAction) -> AppResult<WriteResult<Value>> {
     match action {
         SaveAction::ApplyFileChangeSet(input) => {
-            return json_result(write_transactions::replay(
-                &input.session_id,
-                &input.mod_root,
-                input.direction,
-                input.entry_id,
-                input.revision,
-            )?);
+            return map_result_content(
+                write_transactions::replay(
+                    &input.session_id,
+                    &input.mod_root,
+                    input.direction,
+                    input.entry_id,
+                    input.revision,
+                )?,
+                |()| Ok(Value::Null),
+            );
         }
         SaveAction::RefreshProjectSources(input) => {
-            return json_result(project::refresh_root_sources(
-                &input.session_id,
-                input.sources,
-            )?);
+            return map_result_content(
+                project::refresh_root_sources(&input.session_id, input.sources)?,
+                |()| Ok(Value::Null),
+            );
         }
         _ => {}
     }
@@ -134,43 +138,42 @@ pub(crate) fn execute_save_action(mut action: SaveAction) -> AppResult<WriteResu
     trace.record_stage("transaction", timer, Vec::new);
     let timer = trace.timer();
     let (result, label) = match action {
-        SaveAction::DeployJavaArtifact(input) => {
-            (json_result(deployment::write(&input)?)?, "部署 Java 产物")
-        }
+        SaveAction::DeployJavaArtifact(input) => (
+            json_result(&transaction, deployment::write(&input)?)?,
+            "部署 Java 产物",
+        ),
         SaveAction::SaveEditorSpec(input) => (
-            json_result(content::write_spec_request(&input)?)?,
+            json_result(&transaction, content::write_spec_request(&input)?)?,
             "保存编辑器规格",
         ),
         SaveAction::SaveTextFile(input) => (
-            json_result(text_file_editing::save_text_file(
-                &input.mod_root,
-                &input.path,
-                input.text,
-            )?)?,
+            json_result(
+                &transaction,
+                text_file_editing::save_text_file(&input.mod_root, &input.path, input.text)?,
+            )?,
             "保存文本",
         ),
         SaveAction::SaveTextBatch(input) => (
-            json_result(text_file_editing::save_text_batch(input)?)?,
+            json_result(&transaction, text_file_editing::save_text_batch(input)?)?,
             "保存文本批次",
         ),
         SaveAction::TranscodeFileToUtf8(input) => (
-            json_result(text_editor::transcode_file_to_utf8(
-                &input.mod_root,
-                &input.path,
-                &input.encoding,
-            )?)?,
+            json_result(
+                &transaction,
+                text_editor::transcode_file_to_utf8(&input.mod_root, &input.path, &input.encoding)?,
+            )?,
             "转换文本编码",
         ),
         SaveAction::CreateCsvTable(input) => (
-            json_result(csv_patch::create_table_file(&input)?)?,
+            json_result(&transaction, csv_patch::create_table_file(&input)?)?,
             "创建 CSV 配置文件",
         ),
         SaveAction::SaveCsvPatch(input) => (
-            json_result(csv_patch::write_csv_request(input)?)?,
+            json_result(&transaction, csv_patch::write_csv_request(input)?)?,
             "保存 CSV",
         ),
         SaveAction::SaveJointEdit(input) => (
-            json_result(joint_edit::save_joint_edit(&input)?)?,
+            json_result(&transaction, joint_edit::save_joint_edit(&input)?)?,
             "联合保存",
         ),
         SaveAction::SaveModInfo(input) => (config_entity::save_mod_info(&input)?, "保存 Mod 信息"),
@@ -193,10 +196,10 @@ pub(crate) fn execute_save_action(mut action: SaveAction) -> AppResult<WriteResu
             "创建装配",
         ),
         SaveAction::DeleteVariantEntity(input) => (
-            json_result(json_file::delete_entity_request(
-                &input,
-                EntityKind::Variant,
-            )?)?,
+            json_result(
+                &transaction,
+                json_file::delete_entity_request(&input, EntityKind::Variant)?,
+            )?,
             "删除装配",
         ),
         SaveAction::SaveSkinEntity(input) => (json_file::write_skin_request(&input)?, "保存皮肤"),
@@ -205,22 +208,24 @@ pub(crate) fn execute_save_action(mut action: SaveAction) -> AppResult<WriteResu
             "创建皮肤",
         ),
         SaveAction::DeleteSkinEntity(input) => (
-            json_result(json_file::delete_entity_request(&input, EntityKind::Skin)?)?,
+            json_result(
+                &transaction,
+                json_file::delete_entity_request(&input, EntityKind::Skin)?,
+            )?,
             "删除皮肤",
         ),
         SaveAction::RecreateJsonSources(input) => (
-            json_result(json_recovery::restore_source_request(&input)?)?,
+            json_result(&transaction, json_recovery::restore_source_request(&input)?)?,
             "重新创建 JSON 来源",
         ),
         SaveAction::SaveMiscConfig(input) => {
             (misc_config::write_misc_request(&input)?, "保存杂项配置")
         }
         SaveAction::DeleteMiscConfig(input) => (
-            json_result(misc_config::delete_misc_config(
-                &input.mod_root,
-                input.kind,
-                &input.base_versions,
-            )?)?,
+            json_result(
+                &transaction,
+                misc_config::delete_misc_config(&input.mod_root, input.kind, &input.base_versions)?,
+            )?,
             "删除杂项配置",
         ),
         SaveAction::ApplyFileChangeSet(_) | SaveAction::RefreshProjectSources(_) => {
@@ -230,12 +235,17 @@ pub(crate) fn execute_save_action(mut action: SaveAction) -> AppResult<WriteResu
     trace.record_stage("write", timer, Vec::new);
     transaction.commit(result, label)
 }
-fn json_result<T: Serialize>(result: WriteResult<T>) -> AppResult<WriteResult<Value>> {
-    map_result_content(result, serde_json::to_value)
+fn json_result<T: Serialize>(
+    transaction: &WriteTransaction,
+    result: WriteResult<T>,
+) -> AppResult<WriteResult<Value>> {
+    map_result_content(result, |value| {
+        transaction.receipt(|| Ok(serde_json::to_value(&value)?))
+    })
 }
 fn map_result_content<T, U>(
     result: WriteResult<T>,
-    convert: impl FnOnce(T) -> JsonResult<U>,
+    convert: impl FnOnce(T) -> AppResult<U>,
 ) -> AppResult<WriteResult<U>> {
     Ok(WriteResult {
         java_project_change: result.java_project_change,
@@ -259,7 +269,9 @@ fn map_result_content<T, U>(
 }
 #[cfg(test)]
 pub fn execute_typed_save<T: DeserializeOwned>(action: SaveAction) -> AppResult<WriteResult<T>> {
-    map_result_content(execute_save_action(action)?, serde_json::from_value)
+    map_result_content(execute_save_action(action)?, |value| {
+        Ok(serde_json::from_value(value)?)
+    })
 }
 
 #[cfg(test)]

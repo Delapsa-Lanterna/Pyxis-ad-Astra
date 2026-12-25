@@ -7,6 +7,7 @@ export interface ErrorLocation {
 }
 
 export interface ErrorDiagnostic {
+  committedStage?: 'cleanup' | 'receipt' | 'versions' | 'history' | 'projection' | 'identity' | 'delivery';
   code: string;
   message: string;
   location: ErrorLocation | null;

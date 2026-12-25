@@ -1,5 +1,5 @@
 use super::{app_settings, file_history, project};
-use crate::errors::AppResult;
+use crate::errors::{AppResult, CommittedStage};
 use crate::io::{self, FsRootBoundary, RootWriteLock};
 use crate::models::windows_path_key;
 use crate::models::{
@@ -46,6 +46,9 @@ pub fn begin(
     Ok(transaction)
 }
 impl WriteTransaction {
+    pub(crate) fn receipt<T>(&self, prepare: impl FnMut() -> AppResult<T>) -> AppResult<T> {
+        io::retry_committed(&self.root, CommittedStage::Receipt, prepare)
+    }
     pub fn commit<T>(self, mut result: WriteResult<T>, label: &str) -> AppResult<WriteResult<T>> {
         let mut trace = PerformanceTrace::new("project.commit");
         let timer = trace.timer();
@@ -67,7 +70,9 @@ impl WriteTransaction {
             .map(|version| (windows_path_key(&version.path), version))
             .collect::<BTreeMap<_, _>>();
         for change in &result.changes {
-            let version = io::version_after_change(change)?;
+            let version = io::retry_committed(&self.root, CommittedStage::Versions, || {
+                io::version_after_change(change)
+            })?;
             versions.insert(windows_path_key(&version.path), version);
         }
         for version in versions.values_mut() {
@@ -77,19 +82,23 @@ impl WriteTransaction {
                     .iter()
                     .any(|change| Path::new(&change.after_path).starts_with(&version.path))
             {
-                *version = io::file_version(Path::new(&version.path))?;
+                *version = io::retry_committed(&self.root, CommittedStage::Versions, || {
+                    io::file_version(Path::new(&version.path))
+                })?;
             }
         }
         result.base_versions = versions.into_values().collect();
         trace.record_stage("versions", timer, Vec::new);
         let timer = trace.timer();
         if self.session_id.is_some() {
-            result.history = file_history::record_write(
-                &self.root,
-                &result.changes,
-                &result.identity_changes,
-                label,
-            )?;
+            result.history = io::retry_committed(&self.root, CommittedStage::History, || {
+                file_history::record_write(
+                    &self.root,
+                    &result.changes,
+                    &result.identity_changes,
+                    label,
+                )
+            })?;
         }
         trace.record_stage("history", timer, Vec::new);
         let timer = trace.timer();
@@ -101,7 +110,9 @@ impl WriteTransaction {
         trace.record_stage("projection", timer, Vec::new);
         let timer = trace.timer();
         if let Some(session) = self.session_id.as_deref() {
-            let actual = services::query_identity_versions(session, &result.identity_changes)?;
+            let actual = io::retry_committed(&self.root, CommittedStage::Identity, || {
+                services::query_identity_versions(session, &result.identity_changes)
+            })?;
             if !actual.is_empty() {
                 result.base_versions = actual;
             }
@@ -140,7 +151,11 @@ pub fn replay(
     result.base_versions = result
         .changes
         .iter()
-        .map(io::version_after_change)
+        .map(|change| {
+            io::retry_committed(&transaction.root, CommittedStage::Versions, || {
+                io::version_after_change(change)
+            })
+        })
         .collect::<AppResult<_>>()?;
     result.identity_changes = entry
         .identity_changes
@@ -153,13 +168,17 @@ pub fn replay(
             },
         })
         .collect();
-    result.history = file_history::accept_replay(&transaction.root, direction, entry)?;
+    result.history = io::retry_committed(&transaction.root, CommittedStage::History, || {
+        file_history::accept_replay(&transaction.root, direction, &entry)
+    })?;
     result.session_updates = session_updates::refresh_committed_sessions(
         &transaction.root,
         Some(session),
         &result.changes,
     )?;
-    let versions = services::query_identity_versions(session, &result.identity_changes)?;
+    let versions = io::retry_committed(&transaction.root, CommittedStage::Identity, || {
+        services::query_identity_versions(session, &result.identity_changes)
+    })?;
     if !versions.is_empty() {
         result.base_versions = versions;
     }
@@ -176,9 +195,9 @@ mod tests {
     use super::*;
     #[cfg(test)]
     use crate::commands;
-    #[cfg(test)]
-    use crate::io::FileChangeSetBuilder;
     use crate::io::file_version;
+    #[cfg(test)]
+    use crate::io::{BLOCK_COMMIT, FILE_STEP, FileChangeSetBuilder};
     #[cfg(test)]
     use crate::models::{
         CloseProjectSessionPayload, CsvRowPatch, CsvRowPatchAction, CsvSave, CsvSearchField,
@@ -192,6 +211,14 @@ mod tests {
     use crate::services::{project, project_save};
     use crate::{io, services};
     use std::fs;
+    #[cfg(windows)]
+    use std::fs::File;
+    #[cfg(windows)]
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::sync::Arc;
+    #[cfg(windows)]
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn committed_projection_is_built_once_per_affected_session_and_reused() {
@@ -267,6 +294,7 @@ mod tests {
             &root,
             move |error| {
                 assert_eq!(error.code(), "parse.json_syntax");
+                assert_eq!(error.committed_stage(),Some(CommittedStage::Projection));
                 assert_eq!(
                     file_formats::read_json_value(&check_root.join("data/variants/next.variant"))?
                         .get("variantId"),
@@ -498,6 +526,176 @@ mod tests {
             [0, 255, 128]
         );
         release_project_session(&manifest.session_id).unwrap();
+        root.close().unwrap();
+    }
+
+    #[test]
+    fn commit_and_both_replay_directions_resume_only_the_interrupted_step() {
+        let root = project_workspace("commit_resume");
+        let path = root.join("notes.txt");
+        fs::write(&path, "A").unwrap();
+        let manifest = project::open_project_session_traced(
+            &root,
+            None,
+            &mut PerformanceTrace::new("project.openSession"),
+        )
+        .unwrap();
+        let session = &manifest.session_id;
+        let mod_root = &manifest.mod_root;
+        let stages = [
+            CommittedStage::Versions,
+            CommittedStage::History,
+            CommittedStage::Projection,
+            CommittedStage::Identity,
+        ];
+        for (index, value) in ["B", "A", "B"].into_iter().enumerate() {
+            let history = query_file_history(session, mod_root).unwrap();
+            let before = history.revision;
+            let file = path.clone();
+            let root_key = mod_root.clone();
+            let count = Arc::new(AtomicUsize::new(0));
+            let step = count.clone();
+            let writes = Arc::new(AtomicUsize::new(0));
+            let published = writes.clone();
+            FILE_STEP.with(|hook| {
+                *hook.borrow_mut() = Some(Box::new(move |_, _| {
+                    published.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                }))
+            });
+            BLOCK_COMMIT.with(|pending| *pending.borrow_mut() = stages.to_vec());
+            let receipt = io::with_write_retry(
+                &root,
+                move |error| {
+                    let at = step.fetch_add(1, Ordering::SeqCst);
+                    assert_eq!(error.committed_stage(), Some(stages[at]));
+                    assert_eq!(error.code(), "fixture.stage_failure");
+                    assert_eq!(fs::read(&file)?, value.as_bytes());
+                    let actual = file_history::snapshot_for_root(&root_key)?;
+                    assert_eq!(actual.revision, before + u64::from(at >= 2));
+                    Ok(())
+                },
+                || {
+                    if index == 0 {
+                        let payload = TextSave {
+                            session_id: Some(session.clone()),
+                            mod_root: mod_root.clone(),
+                            path: path.to_string_lossy().into_owned(),
+                            text: value.into(),
+                            base_versions: vec![file_version(&path)?],
+                        };
+                        let transaction = begin(&payload, &payload.base_versions)?;
+                        let written = text_file_editing::save_text_file(
+                            mod_root,
+                            &payload.path,
+                            payload.text,
+                        )?;
+                        transaction.commit(written, "write notes")
+                    } else if index == 1 {
+                        replay(
+                            session,
+                            mod_root,
+                            FileChangeReplayDirection::Undo,
+                            history.undo_stack[0].id,
+                            before,
+                        )
+                    } else {
+                        replay(
+                            session,
+                            mod_root,
+                            FileChangeReplayDirection::Redo,
+                            history.redo_stack[0].id,
+                            before,
+                        )
+                    }
+                },
+            )
+            .unwrap();
+            FILE_STEP.with(|hook| *hook.borrow_mut() = None);
+            assert_eq!(writes.load(Ordering::SeqCst), 1);
+            assert_eq!(count.load(Ordering::SeqCst), stages.len());
+            assert_eq!(receipt.base_versions, vec![file_version(&path).unwrap()]);
+            assert_eq!(receipt.history.revision, before + 1);
+            assert_eq!(receipt.history.undo_stack.len(), usize::from(index != 1));
+            assert_eq!(receipt.history.redo_stack.len(), usize::from(index == 1));
+        }
+        release_project_session(session).unwrap();
+        root.close().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn busy_directory_member_resumes_version_read_before_recording_history() {
+        let root = project_workspace("commit_locked");
+        let folder = root.join("notes");
+        fs::create_dir(&folder).unwrap();
+        let changed = folder.join("a.txt");
+        let other = folder.join("b.txt");
+        fs::write(&changed, "before").unwrap();
+        fs::write(&other, "other").unwrap();
+        let manifest = project::open_project_session_traced(
+            &root,
+            None,
+            &mut PerformanceTrace::new("project.openSession"),
+        )
+        .unwrap();
+        let session = &manifest.session_id;
+        let mod_root = &manifest.mod_root;
+        let lock = Arc::new(Mutex::new(None));
+        let handle = lock.clone();
+        let actual = changed.clone();
+        let key = mod_root.clone();
+        let expected = other.clone();
+        let receipt = io::with_write_retry(
+            &root,
+            move |error| {
+                assert_eq!(error.committed_stage(), Some(CommittedStage::Versions));
+                assert_eq!(error.code(), "io.unexpected");
+                assert_eq!(
+                    Path::new(error.location().unwrap().path.as_ref().unwrap()).file_name(),
+                    expected.file_name()
+                );
+                assert_eq!(fs::read(&actual)?, b"after");
+                assert!(file_history::snapshot_for_root(&key)?.undo_stack.is_empty());
+                drop(
+                    handle
+                        .lock()
+                        .unwrap()
+                        .take()
+                        .expect("one blocked directory read"),
+                );
+                Ok(())
+            },
+            || {
+                let payload = TextSave {
+                    session_id: Some(session.clone()),
+                    mod_root: mod_root.clone(),
+                    path: changed.to_string_lossy().into_owned(),
+                    text: "after".into(),
+                    base_versions: vec![file_version(&folder)?],
+                };
+                let transaction = begin(&payload, &payload.base_versions)?;
+                let written =
+                    text_file_editing::save_text_file(mod_root, &payload.path, payload.text)?;
+                *lock.lock().unwrap() =
+                    Some(File::options().read(true).share_mode(0).open(&other)?);
+                transaction.commit(written, "write in directory")
+            },
+        )
+        .unwrap();
+        assert!(lock.lock().unwrap().is_none());
+        assert_eq!(receipt.history.undo_stack.len(), 1);
+        assert!(
+            receipt
+                .base_versions
+                .contains(&file_version(&folder).unwrap())
+        );
+        assert!(
+            receipt
+                .base_versions
+                .contains(&file_version(&changed).unwrap())
+        );
+        release_project_session(session).unwrap();
         root.close().unwrap();
     }
 

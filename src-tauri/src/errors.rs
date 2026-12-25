@@ -23,9 +23,23 @@ pub struct ErrorLocation {
     pub column: Option<usize>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CommittedStage {
+    Cleanup,
+    Receipt,
+    Versions,
+    History,
+    Projection,
+    Identity,
+    Delivery,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ErrorDiagnostic {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub committed_stage: Option<CommittedStage>,
     pub code: String,
     pub message: String,
     pub location: Option<Box<ErrorLocation>>,
@@ -82,6 +96,11 @@ impl From<ReadFailure> for AppError {
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
+    #[error("{source}")]
+    Committed {
+        stage: CommittedStage,
+        source: Box<AppError>,
+    },
     #[error("{source}")]
     FormatSource { text: String, source: Box<AppError> },
     #[error("{}", problem_messages(.issues))]
@@ -140,7 +159,9 @@ impl AppError {
         match self {
             Self::Validation { code, .. } => code,
             Self::Message { code, .. } => code,
-            Self::Context { source, .. } | Self::FormatSource { source, .. } => source.code(),
+            Self::Committed { source, .. }
+            | Self::Context { source, .. }
+            | Self::FormatSource { source, .. } => source.code(),
             Self::Located { source, .. } => source.code(),
             Self::Io(_) => "io.unexpected",
             Self::Csv(_) => "parse.csv",
@@ -159,7 +180,9 @@ impl AppError {
                 issues.first().and_then(|issue| issue.location.as_deref())
             }
             Self::Located { location, .. } => Some(location),
-            Self::Context { source, .. } | Self::FormatSource { source, .. } => source.location(),
+            Self::Committed { source, .. }
+            | Self::Context { source, .. }
+            | Self::FormatSource { source, .. } => source.location(),
             _ => None,
         }
     }
@@ -196,8 +219,19 @@ impl AppError {
         }
     }
 
+    pub fn committed_stage(&self) -> Option<CommittedStage> {
+        match self {
+            Self::Committed { stage, .. } => Some(*stage),
+            Self::Context { source, .. }
+            | Self::Located { source, .. }
+            | Self::FormatSource { source, .. } => source.committed_stage(),
+            _ => None,
+        }
+    }
+
     pub fn diagnostic(&self) -> ErrorDiagnostic {
         ErrorDiagnostic {
+            committed_stage: self.committed_stage(),
             code: self.code().to_string(),
             message: self.to_string(),
             location: self.location().cloned().map(Box::new),
@@ -224,9 +258,9 @@ impl AppError {
     fn validation_issues(&self) -> Option<&[FieldProblem]> {
         match self {
             Self::Validation { issues, .. } => Some(issues),
-            Self::Context { source, .. } | Self::Located { source, .. } => {
-                source.validation_issues()
-            }
+            Self::Committed { source, .. }
+            | Self::Context { source, .. }
+            | Self::Located { source, .. } => source.validation_issues(),
             _ => None,
         }
     }
@@ -259,16 +293,18 @@ impl AppError {
     fn conflicting_target(&self) -> Option<&EntityEditTarget> {
         match self {
             Self::EntityTargetExists { target } => Some(target),
-            Self::Context { source, .. } | Self::Located { source, .. } => {
-                source.conflicting_target()
-            }
+            Self::Committed { source, .. }
+            | Self::Context { source, .. }
+            | Self::Located { source, .. } => source.conflicting_target(),
             _ => None,
         }
     }
     fn source_text(&self) -> Option<&str> {
         match self {
             Self::FormatSource { text, .. } => Some(text),
-            Self::Context { source, .. } | Self::Located { source, .. } => source.source_text(),
+            Self::Committed { source, .. }
+            | Self::Context { source, .. }
+            | Self::Located { source, .. } => source.source_text(),
             _ => None,
         }
     }
@@ -283,6 +319,9 @@ impl Serialize for AppError {
         state.serialize_field("code", self.code())?;
         state.serialize_field("message", &self.to_string())?;
         state.serialize_field("location", &self.location())?;
+        if let Some(stage) = self.committed_stage() {
+            state.serialize_field("committedStage", &stage)?;
+        }
         if let Some(text) = self.source_text() {
             state.serialize_field("text", text)?;
         }

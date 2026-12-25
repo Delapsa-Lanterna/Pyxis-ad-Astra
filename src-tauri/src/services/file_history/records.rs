@@ -90,6 +90,7 @@ pub(crate) fn record_write(
     let mut histories = lock_histories()?;
     let history = histories.entry(windows_path_key(root)).or_default();
     if !changes.is_empty() {
+        let limit = history_limit()?;
         history.revision += 1;
         history.undo.push(HistoryEntry {
             identity_changes: identities.to_vec(),
@@ -107,7 +108,7 @@ pub(crate) fn record_write(
             changes: history_changes(changes),
         });
         history.redo.clear();
-        trim_history(history, history_limit()?);
+        trim_history(history, limit);
     }
     Ok(snapshot(history))
 }
@@ -152,24 +153,23 @@ pub(crate) fn prepare_replay(
 pub(crate) fn accept_replay(
     root: &str,
     direction: FileChangeReplayDirection,
-    entry: HistoryEntry,
+    entry: &HistoryEntry,
 ) -> AppResult<FileHistorySnapshot> {
     let mut histories = lock_histories()?;
     let history = histories
         .get_mut(&windows_path_key(root))
-        .expect("queued history remains registered");
-    match direction {
-        FileChangeReplayDirection::Undo => {
-            history.undo.pop();
-            history.redo.push(entry);
-        }
-        FileChangeReplayDirection::Redo => {
-            history.redo.pop();
-            history.undo.push(entry);
-        }
+        .ok_or_else(history_conflict)?;
+    let limit = history_limit()?;
+    let (from, to) = match direction {
+        FileChangeReplayDirection::Undo => (&mut history.undo, &mut history.redo),
+        FileChangeReplayDirection::Redo => (&mut history.redo, &mut history.undo),
+    };
+    if from.last().map(|item| item.summary.id) != Some(entry.summary.id) {
+        return Err(history_conflict());
     }
+    to.push(from.pop().expect("the replayed entry is still on top"));
     history.revision += 1;
-    trim_history(history, history_limit()?);
+    trim_history(history, limit);
     Ok(snapshot(history))
 }
 
@@ -256,7 +256,7 @@ mod tests {
                 saved.revision,
             )
             .unwrap();
-            let undone = accept_replay(&alias, FileChangeReplayDirection::Undo, prepared).unwrap();
+            let undone = accept_replay(&alias, FileChangeReplayDirection::Undo, &prepared).unwrap();
             assert_eq!(snapshot_for_root(&root).unwrap().redo_stack.len(), 1);
             let prepared = prepare_replay(
                 &root,
@@ -265,7 +265,7 @@ mod tests {
                 undone.revision,
             )
             .unwrap();
-            accept_replay(&alias, FileChangeReplayDirection::Redo, prepared).unwrap();
+            accept_replay(&alias, FileChangeReplayDirection::Redo, &prepared).unwrap();
             assert_eq!(snapshot_for_root(&root).unwrap().undo_stack.len(), 1);
             clear_root_history(&alias).unwrap();
             assert!(snapshot_for_root(&root).unwrap().undo_stack.is_empty());
@@ -326,7 +326,7 @@ mod tests {
             saved.revision,
         )
         .unwrap();
-        let undone = accept_replay(&root, FileChangeReplayDirection::Undo, prepared).unwrap();
+        let undone = accept_replay(&root, FileChangeReplayDirection::Undo, &prepared).unwrap();
         assert!(undone.undo_stack.is_empty());
         assert_eq!(undone.redo_stack.len(), 1);
         let unchanged = record_write(&root, &[], &[], "unchanged").unwrap();
@@ -339,7 +339,7 @@ mod tests {
             undone.revision,
         )
         .unwrap();
-        let redone = accept_replay(&root, FileChangeReplayDirection::Redo, prepared).unwrap();
+        let redone = accept_replay(&root, FileChangeReplayDirection::Redo, &prepared).unwrap();
         assert_eq!(redone.undo_stack.len(), 1);
         assert!(redone.redo_stack.is_empty());
         let cleared = clear_root_history(&root).unwrap();

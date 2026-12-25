@@ -134,6 +134,8 @@ pub fn save_faction_entity(input: IndexedConfigSave) -> AppResult<WriteResult<Va
     if let Some(companion) = companion {
         content["nexerelin"] = serde_json::to_value(companion)?;
     }
+    let prepared = index.row_index.is_some().then(|| index.table.prepare(csv));
+    let mut session = lock_session(&handle)?;
     let mut result = WriteResult::from_content(
         builder.apply()?,
         WriteContentTarget::Json {
@@ -141,11 +143,8 @@ pub fn save_faction_entity(input: IndexedConfigSave) -> AppResult<WriteResult<Va
         },
         content,
     );
-    if index.row_index.is_some() {
-        let mut session = lock_session(&handle)?;
-        index
-            .table
-            .accept_named(&mut session, "faction-index", csv)?;
+    if let Some(prepared) = prepared {
+        prepared.accept(&mut session);
     }
     result
         .identity_changes
@@ -181,15 +180,16 @@ pub fn delete_faction(input: &IndexedConfigDelete) -> AppResult<WriteResult<Valu
         builder.text_file(&target.write.rel_path, None)?;
         nexerelin::remove(&mut builder, &input.session_id, &target.id)?;
     }
+    let prepared = actual.map(|source| index.prepare(source));
+    let mut session = lock_session(&handle)?;
     let result = WriteResult::from_changes(builder.apply()?).with_content(
         WriteContentTarget::Json {
             origin: (&target).into(),
         },
         Value::Null,
     );
-    if let Some(actual) = actual {
-        let mut session = lock_session(&handle)?;
-        index.accept_named(&mut session, "faction-index", actual)?;
+    if let Some(prepared) = prepared {
+        prepared.accept(&mut session);
     }
     Ok(result)
 }

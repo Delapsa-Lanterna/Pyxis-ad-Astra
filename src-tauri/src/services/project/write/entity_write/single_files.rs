@@ -3,7 +3,6 @@ use crate::domain::entity_definitions::{self, EntitySpecDefinition};
 use crate::domain::entity_identity;
 use crate::errors::{AppError, AppResult};
 use crate::io::FileChangeSetBuilder;
-use crate::models::file_content::JsonSource;
 use crate::models::file_value::Value as FileValue;
 use crate::models::{
     EntityKind, EntityTargetState, JsonFileDelete, JsonFileSave, WriteContentTarget, WriteResult,
@@ -14,7 +13,6 @@ use crate::services::project::sources::{core, json_documents};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::sync::Arc;
 
 pub fn spec_entity_definition(kind: EntityKind) -> AppResult<&'static EntitySpecDefinition> {
     entity_definitions::entity_spec_definition(kind)
@@ -58,36 +56,32 @@ pub fn save_file_entity(input: &JsonFileSave, kind: EntityKind) -> AppResult<Wri
         input.previous_id.as_deref().unwrap_or(next),
     )?
     .target;
-    let result = content::save_entity_spec(
+    content::write_entity_file(
         &input.session_id,
         &before,
         next,
         &input.document,
         &input.json_write,
-    )?;
-    let after = &result.identity_changes[0].after;
-    let saved = &result.content.as_ref().expect("specification output").value;
-    let actual = JsonSource {
-        text: Arc::from(saved.source.as_str()),
-        content: saved.content.clone(),
-    };
-    let value = if kind == EntityKind::Variant {
-        serde_json::to_value(json_documents::build_variant_file(
-            Path::new(&input.mod_root),
-            &after.write.rel_path,
-            &actual,
-        )?)?
-    } else {
-        serde_json::to_value(json_documents::build_skin_file(
-            Path::new(&input.mod_root),
-            &after.write.rel_path,
-            &actual,
-        )?)?
-    };
-    let target = WriteContentTarget::Json {
-        origin: after.into(),
-    };
-    Ok(result.with_content(target, value))
+        |after, actual| {
+            let value = if kind == EntityKind::Variant {
+                serde_json::to_value(json_documents::build_variant_file(
+                    Path::new(&input.mod_root),
+                    &after.write.rel_path,
+                    actual,
+                )?)?
+            } else {
+                serde_json::to_value(json_documents::build_skin_file(
+                    Path::new(&input.mod_root),
+                    &after.write.rel_path,
+                    actual,
+                )?)?
+            };
+            let target = WriteContentTarget::Json {
+                origin: after.into(),
+            };
+            Ok((target, value))
+        },
+    )
 }
 
 pub fn create_json_entity_file(

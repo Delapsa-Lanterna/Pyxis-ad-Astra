@@ -94,12 +94,13 @@ pub fn save_mod_info(input: &ModInfoSave) -> AppResult<WriteResult<Value>> {
         source.as_ref(),
         &input.document,
     )?;
+    let content = serde_json::to_value(JsonFileContent::from(&actual))?;
     Ok(WriteResult::from_content(
         builder.apply()?,
         WriteContentTarget::Json {
             origin: JsonDocumentOrigin::ModInfo,
         },
-        serde_json::to_value(JsonFileContent::from(&actual))?,
+        content,
     ))
 }
 pub fn write_indexed_request(input: IndexedConfigSave) -> AppResult<WriteResult<Value>> {
@@ -258,6 +259,8 @@ fn save_mission(input: IndexedConfigSave) -> AppResult<WriteResult<Value>> {
         entity_data: json!({"descriptor":actual.content.to_json()?,"text":text}),
         document: Some(JsonFileContent::from(&actual)),
     })?;
+    let prepared = index.prepare(csv);
+    let mut session = lock_session(&handle)?;
     let mut result = WriteResult::from_content(
         builder.apply()?,
         WriteContentTarget::Json {
@@ -265,10 +268,7 @@ fn save_mission(input: IndexedConfigSave) -> AppResult<WriteResult<Value>> {
         },
         value,
     );
-    {
-        let mut session = lock_session(&handle)?;
-        index.accept_named(&mut session, "missions", csv)?;
-    }
+    prepared.accept(&mut session);
     result
         .identity_changes
         .push(EntityIdentityChange { before, after });
@@ -382,6 +382,8 @@ pub fn delete_indexed_request(input: IndexedConfigDelete) -> AppResult<WriteResu
     if input.delete_target {
         builder.delete_directory(format!("data/missions/{}", input.id))?;
     }
+    let prepared = index.prepare(actual);
+    let mut session = lock_session(&handle)?;
     let result = WriteResult::from_changes(builder.apply()?).with_content(
         WriteContentTarget::Json {
             origin: JsonDocumentOrigin::Entity {
@@ -394,10 +396,7 @@ pub fn delete_indexed_request(input: IndexedConfigDelete) -> AppResult<WriteResu
         },
         Value::Null,
     );
-    {
-        let mut session = lock_session(&handle)?;
-        index.accept_named(&mut session, "missions", actual)?;
-    }
+    prepared.accept(&mut session);
     Ok(result)
 }
 

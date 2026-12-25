@@ -1,4 +1,4 @@
-use crate::errors::{AppError, AppResult, ErrorDiagnostic};
+use crate::errors::{AppError, AppResult, CommittedStage, ErrorDiagnostic};
 use crate::io::RootWriteLock;
 use crate::models::java_project::JavaProjectChange;
 use crate::models::{
@@ -230,11 +230,25 @@ pub fn register(
             window.channel.send(delivery.clone())?;
         }
     }
-    for root in saves.roots.keys().filter(|root| window.belongs_to(root)) {
+    for (root, queue) in saves
+        .roots
+        .iter()
+        .filter(|(root, _)| window.belongs_to(root))
+    {
         window.channel.send(ProjectSyncDelivery::Waiting {
             mod_root: root.clone(),
             waiting: true,
         })?;
+        if let Some(entry) = queue.front()
+            && let Some(diagnostic) = &entry.progress.blocked
+        {
+            window.channel.send(ProjectSyncDelivery::Blocked {
+                request_id: entry.task.id.clone(),
+                mod_root: root.clone(),
+                session_id: entry.task.session_id.clone(),
+                diagnostic: diagnostic.clone(),
+            })?;
+        }
     }
     saves.windows.insert(label.to_string(), window);
     let confirmations = saves
@@ -311,17 +325,43 @@ pub fn execute_queued<T: Serialize>(
     };
     let started = Instant::now();
     let recovery = task.clone();
-    let mut result = io::with_write_retry(
+    let result = io::with_write_retry(
         Path::new(event_root),
         move |error| wait_retry(&recovery, error),
-        || loop {
-            match action(&identities, &versions) {
-                Err(AppError::SaveSourcesMissing { paths }) => {
-                    confirm_sources(task, paths.clone())?;
-                    io::accept_source_recreation(&task.root, paths)?;
+        || {
+            let mut written = loop {
+                match action(&identities, &versions) {
+                    Err(AppError::SaveSourcesMissing { paths }) => {
+                        confirm_sources(task, paths.clone())?;
+                        io::accept_source_recreation(&task.root, paths)?;
+                    }
+                    result => break result?,
                 }
-                result => break result,
+            };
+            match java_project::invalidate(event_root, &written.invalidation.paths) {
+                Ok(change) => written.java_project_change = change,
+                Err(error) => diagnostics::failure(
+                    "java_project.invalidation_failed",
+                    error,
+                    json!({"modRoot": event_root}),
+                ),
             }
+            // Serializing a receipt can block. Keep the root lease, never the shared queue lock.
+            let serialize = || {
+                Ok(serde_json::to_value(CommittedWriteEvent {
+                    origin_window_label: &task.owner,
+                    mod_root: event_root,
+                    session_id,
+                    reason,
+                    result: &written,
+                })?)
+            };
+            let event = if reason == "refresh" {
+                io::retry_write(&task.root, serialize)?
+            } else {
+                io::retry_committed(&task.root, CommittedStage::Delivery, serialize)?
+            };
+            Ok((written, event))
         },
     );
     diagnostics::debug("project.queue_read", || {
@@ -332,18 +372,8 @@ pub fn execute_queued<T: Serialize>(
             started.elapsed().as_millis()
         )
     });
-    if let Ok(written) = &mut result {
-        match java_project::invalidate(event_root, &written.invalidation.paths) {
-            Ok(change) => written.java_project_change = change,
-            Err(error) => diagnostics::failure(
-                "java_project.invalidation_failed",
-                error,
-                json!({"modRoot": event_root}),
-            ),
-        }
-    }
     let mut saves = saves()?;
-    let result = match result {
+    let (result, event) = match result {
         Ok(result) => result,
         Err(error) => {
             saves.finish(&task.root);
@@ -367,13 +397,6 @@ pub fn execute_queued<T: Serialize>(
             entry.progress.versions.push(version.clone());
         }
     }
-    let event = serde_json::to_value(CommittedWriteEvent {
-        origin_window_label: &task.owner,
-        mod_root: event_root,
-        session_id,
-        reason,
-        result: &result,
-    })?;
     for window in saves.windows.values().filter(|window| {
         window.belongs_to(&task.root) && (reason != "refresh" || !result.session_updates.is_empty())
     }) {
@@ -467,10 +490,14 @@ fn wait_retry(task: &SaveTask, error: &AppError) -> AppResult<()> {
         saves = wait_changed(saves)?;
     }
     if saves.progress(task).abandoned {
-        return Err(AppError::message(
-            "write.recovery_abandoned",
-            "用户已放弃恢复保存前内容",
-        ));
+        let abandoned = AppError::message("write.recovery_abandoned", "已按用户选择结束保存恢复");
+        return Err(match error.committed_stage() {
+            Some(stage) => AppError::Committed {
+                stage,
+                source: Box::new(abandoned),
+            },
+            None => abandoned,
+        });
     }
     Ok(())
 }
@@ -704,6 +731,7 @@ mod tests {
     use crate::test_support::{self, SOURCE_WATCH_TEST_QUEUE as TEST_QUEUE};
     #[cfg(test)]
     use crate::{io, services};
+    use serde::{Serializer, ser::Error as _};
     use serde_json::Value;
     #[cfg(test)]
     use std::cell::Cell;
@@ -1752,6 +1780,88 @@ mod tests {
             Ok(WriteResult::<()>::from_changes(Vec::new()))
         })
         .unwrap();
+    }
+
+    #[test]
+    fn serialization_recovery_reaches_new_subscribers_and_unblocks_the_queue() {
+        struct Interrupted(Cell<bool>);
+        impl Serialize for Interrupted {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                if self.0.replace(false) {
+                    return Err(S::Error::custom("blocked receipt"));
+                }
+                serializer.serialize_str("complete")
+            }
+        }
+        let _serial = TEST_QUEUE.lock().unwrap();
+        for end in [false, true] {
+            let root = project_workspace("resume_delivery");
+            let text = root.to_string_lossy().into_owned();
+            let first = window("delivery-first");
+            let queued = enqueue("delivery-first", "interrupted".into(), &text, None).unwrap();
+            let next = enqueue("delivery-first", "next".into(), &text, None).unwrap();
+            let writing = text.clone();
+            let worker = thread::spawn(move || {
+                let mut writes = 0;
+                let result = execute_queued(&queued, &writing, None, "save", |_, _| {
+                    writes += 1;
+                    assert_eq!(writes, 1);
+                    let actual = text_file_editing::save_text_file(
+                        &writing,
+                        &Path::new(&writing).join("file.txt").to_string_lossy(),
+                        "one write".into(),
+                    )?;
+                    Ok(actual.with_content(
+                        WriteContentTarget::Csv {
+                            table: CsvTableKey::Ships,
+                        },
+                        Interrupted(Cell::new(true)),
+                    ))
+                });
+                assert_eq!(writes, 1);
+                result.map(|_| ())
+            });
+            let failed = delivery_for_request(&first, "blocked", "interrupted");
+            assert_eq!(failed["diagnostic"]["committedStage"], "delivery");
+            assert_eq!(failed["diagnostic"]["message"], "blocked receipt");
+            assert_eq!(fs::read(root.join("file.txt")).unwrap(), b"one write");
+            release_window("delivery-first").unwrap();
+            let second = window("delivery-second");
+            assert_eq!(
+                delivery_for_request(&second, "blocked", "interrupted"),
+                failed
+            );
+            assert_eq!(
+                wait_projects(slice::from_ref(&text))
+                    .unwrap_err()
+                    .committed_stage,
+                Some(CommittedStage::Delivery)
+            );
+            if end {
+                abandon(slice::from_ref(&text)).unwrap();
+                let error = worker.join().unwrap().unwrap_err();
+                assert_eq!(error.committed_stage(), Some(CommittedStage::Delivery));
+                assert_eq!(error.code(), "write.recovery_abandoned");
+            } else {
+                retry("interrupted").unwrap();
+                worker.join().unwrap().unwrap();
+                let saved = delivery_for_request(&second, "saved", "interrupted");
+                assert_eq!(saved["event"]["result"]["content"]["value"], "complete");
+            }
+            let following = execute_queued(&next, &text, None, "save", |_, _| {
+                Ok(WriteResult::from_changes(Vec::new()))
+            });
+            assert_eq!(following.is_err(), end);
+            assert_project_idle(&text);
+            assert_eq!(fs::read(root.join("file.txt")).unwrap(), b"one write");
+            assert!(
+                second
+                    .try_iter()
+                    .all(|event| event["requestId"] != "interrupted")
+            );
+            release_window("delivery-second").unwrap();
+            root.close().unwrap();
+        }
     }
 
     #[test]

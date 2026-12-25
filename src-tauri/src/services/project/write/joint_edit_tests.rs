@@ -8,8 +8,8 @@ use crate::test_support::file_formats::read_csv_table as read_csv_data;
 use super::*;
 #[cfg(test)]
 use crate::domain::entity_construction;
-use crate::errors::AppResult;
-use crate::io::write_utf8_no_bom;
+use crate::errors::{AppResult, CommittedStage};
+use crate::io::{BLOCK_COMMIT, write_utf8_no_bom};
 use crate::models::{
     FileChangeReplayDirection, JointEditDraft, JointEditQuery, JointEditRoot, JointSourceCreate,
     JointVariantCatalogKind, ResourceOwnerKind, WeaponSpecClass,
@@ -32,7 +32,7 @@ use crate::test_support::{TestWorkspace, isolated_test};
 #[cfg(test)]
 use crate::{io, services};
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 #[cfg(windows)]
 #[cfg(test)]
@@ -358,6 +358,59 @@ fn readonly_dependency_version_changes_reject_the_captured_save() {
             .undo_stack
             .is_empty()
     );
+    cleanup(dir, &root);
+}
+
+#[test]
+fn joint_receipt_resumes_after_publication_without_applying_the_edit_twice() {
+    let (dir, root) = fixture();
+    let snapshot = query_joint_edit(&root).unwrap();
+    let key = snapshot.bindings["spec"].clone();
+    let mut input = payload(snapshot);
+    services::prepare_joint_save(
+        &mut input,
+        &[file_formats::replace_edit(
+            vec![key.clone(), "value".into(), "hullName".into()],
+            &json!("One save"),
+        )],
+        &[],
+    )
+    .unwrap();
+    let path = dir.join("data/hulls/a.ship");
+    let session = root.session_id.clone();
+    let mod_root = root.mod_root.clone();
+    BLOCK_COMMIT.with(|stages| stages.borrow_mut().push(CommittedStage::Receipt));
+    let written: WriteResult<JointEditSnapshot> = io::with_write_retry(
+        &dir,
+        move |error| {
+            assert_eq!(error.committed_stage(), Some(CommittedStage::Receipt));
+            assert_eq!(
+                file_formats::read_json_value(&path)?["hullName"],
+                "One save"
+            );
+            assert!(
+                query_file_history(&session, &mod_root)?
+                    .undo_stack
+                    .is_empty()
+            );
+            Ok(())
+        },
+        || project_save::execute_typed_save(SaveAction::SaveJointEdit(Box::new(input))),
+    )
+    .unwrap();
+    assert!(BLOCK_COMMIT.with(|pending| pending.borrow().is_empty()));
+    assert_eq!(written.history.undo_stack.len(), 1);
+    assert_eq!(written.changes.len(), 1);
+    let saved = written.content.unwrap().value;
+    let record = saved
+        .records
+        .iter()
+        .find(|record| record.key == key)
+        .unwrap();
+    let JointValue::Present(data) = &record.value else {
+        panic!("the prepared ship remains in the receipt")
+    };
+    assert_eq!(data["hullName"], "One save");
     cleanup(dir, &root);
 }
 

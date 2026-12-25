@@ -1,4 +1,4 @@
-use super::super::model::{ProjectSession, SessionCsvRow};
+use super::super::model::{ProjectSession, SessionCsvRow, SessionCsvTable};
 #[cfg(test)]
 use super::super::sources::project_csv;
 use super::super::sources::project_csv_row;
@@ -31,8 +31,8 @@ pub(in crate::services::project) struct CsvTableDraft {
     pub original_rows: Arc<Vec<SessionCsvRow>>,
     pub next_row_seq: u64,
     pub source: Arc<CsvSource>,
-    #[cfg(test)]
-    pub table: Option<CsvTableKey>,
+    pub key: String,
+    pub path: String,
 }
 impl CsvTableDraft {
     pub fn read(session: &ProjectSession, table: CsvTableKey) -> AppResult<Self> {
@@ -54,8 +54,8 @@ impl CsvTableDraft {
             original_rows,
             next_row_seq: state.next_row_seq,
             source,
-            #[cfg(test)]
-            table: CsvTableKey::from_key(key),
+            key: key.into(),
+            path: state.path.clone(),
         })
     }
     pub fn request(&self, layout: SaveLayout) -> AppResult<CsvWrite> {
@@ -181,7 +181,7 @@ impl CsvTableDraft {
     }
     pub fn output(&self, layout: SaveLayout) -> AppResult<Arc<CsvSource>> {
         #[cfg(test)]
-        if let Some(table) = self.table {
+        if let Some(table) = CsvTableKey::from_key(&self.key) {
             RENDERS.with(|counts| *counts.borrow_mut().entry(table).or_default() += 1);
         }
         self.source
@@ -189,20 +189,8 @@ impl CsvTableDraft {
             .map(Arc::new)
             .map_err(Into::into)
     }
-    pub fn accept(
-        self,
-        session: &mut ProjectSession,
-        table: CsvTableKey,
-        actual: Arc<CsvSource>,
-    ) -> AppResult<()> {
-        self.accept_named(session, table.as_str(), actual)
-    }
-    pub fn accept_named(
-        self,
-        session: &mut ProjectSession,
-        key: &str,
-        actual: Arc<CsvSource>,
-    ) -> AppResult<()> {
+    /// Match the rendered cells to the draft identities without publishing them to the session.
+    pub fn prepare(self, actual: Arc<CsvSource>) -> PreparedCsvTable {
         let content = &actual.document.content;
         let previous = &self.source.document.content;
         let same_header = previous.header == content.header;
@@ -226,14 +214,37 @@ impl CsvTableDraft {
                 }
             })
             .collect();
-        let state = csv_tables::session_table_mut(session, key)?;
-        state.header.clone_from(&actual.document.content.header);
-        state.rows = Some(Arc::new(rows));
-        state.row_index = None;
-        state.next_row_seq = self.next_row_seq;
-        state.source = Some(actual);
-        state.missing_baseline = false;
-        Ok(())
+        PreparedCsvTable {
+            key: self.key,
+            path: self.path,
+            rows,
+            next_row_seq: self.next_row_seq,
+            source: actual,
+        }
+    }
+}
+
+pub(in crate::services::project) struct PreparedCsvTable {
+    key: String,
+    path: String,
+    pub rows: Vec<SessionCsvRow>,
+    next_row_seq: u64,
+    source: Arc<CsvSource>,
+}
+impl PreparedCsvTable {
+    pub fn accept(self, session: &mut ProjectSession) {
+        session.csv_tables.insert(
+            self.key,
+            Arc::new(SessionCsvTable {
+                missing_baseline: false,
+                path: self.path,
+                header: self.source.document.content.header.clone(),
+                rows: Some(Arc::new(self.rows)),
+                row_index: None,
+                next_row_seq: self.next_row_seq,
+                source: Some(self.source),
+            }),
+        );
     }
 }
 
@@ -288,7 +299,8 @@ mod tests {
             rows,
             next_row_seq: 7,
             source,
-            table: None,
+            key: String::new(),
+            path: String::new(),
         };
         assert_eq!(
             &*draft
@@ -358,7 +370,8 @@ mod tests {
             rows,
             next_row_seq: 3,
             source,
-            table: None,
+            key: String::new(),
+            path: String::new(),
         };
         draft.rows[0]
             .data_mut()
@@ -424,9 +437,7 @@ mod tests {
             actual.document.source.as_ref(),
             "id,name,custom\nbase,Changed,001\n#note,Comment,007\n"
         );
-        draft
-            .accept(&mut session, CsvTableKey::Ships, actual)
-            .unwrap();
+        draft.prepare(actual).accept(&mut session);
         let rows = session.csv_tables["ships"].rows.as_ref().unwrap();
         assert_eq!(rows[0].row_key, previous[1].row_key);
         assert_eq!(rows[0].source_row, Some(0));
@@ -445,9 +456,7 @@ mod tests {
         draft.header.swap(1, 2);
         let actual = draft.output(SaveLayout::PreserveStructure).unwrap();
         let projected = project_csv(&actual, Path::new("ships.csv"));
-        draft
-            .accept(&mut session, CsvTableKey::Ships, actual)
-            .unwrap();
+        draft.prepare(actual).accept(&mut session);
         let rows = session.csv_tables["ships"].rows.as_ref().unwrap();
         assert_eq!(rows[0].data["custom"], "Comment");
         assert_eq!(rows[0].data["name"], "007");
@@ -496,14 +505,18 @@ mod tests {
                 serde_json::to_value(&session.csv_tables["ships"]).unwrap(),
                 before
             );
+            let prepared = draft.prepare(actual);
+            assert_eq!(prepared.rows.last().unwrap().row_key, next_key);
+            assert_eq!(
+                serde_json::to_value(&session.csv_tables["ships"]).unwrap(),
+                before
+            );
             let changes = builder.apply().unwrap();
             assert_eq!(
                 serde_json::to_value(&session.csv_tables["ships"]).unwrap(),
                 before
             );
-            draft
-                .accept(&mut session, CsvTableKey::Ships, actual)
-                .unwrap();
+            prepared.accept(&mut session);
 
             let state = &session.csv_tables["ships"];
             let rows = state.rows.as_ref().unwrap();

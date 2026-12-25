@@ -91,6 +91,44 @@ describe('write synchronization notice', () => {
     expect(wrapper.get('.ui-notice > div > div').text()).toBe(status.root + '：unavailable');
     wrapper.unmount();
   });
+  it('reports each remaining step on the original request after disk publication', async () => {
+    const { sync, entry, wrapper } = mountNotice();
+    sync.complete(entry.id);
+    for (const [stage, text] of [
+      ['cleanup', '清理临时目录'],
+      ['receipt', '确认保存内容'],
+      ['versions', '核对文件版本'],
+      ['history', '登记文件历史'],
+      ['projection', '更新项目数据'],
+      ['identity', '核对实体版本'],
+      ['delivery', '发送窗口通知'],
+    ] as const) {
+      sync.setBlocked({
+        kind: 'blocked',
+        requestId: 'same-write',
+        modRoot: 'M:/mod',
+        sessionId: 's1',
+        diagnostic: {
+          code: 'io.unexpected',
+          message: 'disk handle',
+          committedStage: stage,
+          location: { path: 'M:/mod/a.ship', line: null, column: null },
+        },
+      });
+      await flushPromises();
+      expect(sync.blocked.map((task) => task.phase)).toEqual(['committed']);
+      expect(wrapper.text()).toContain('1 项保存等待继续处理');
+      expect(wrapper.text()).toContain('M:/mod/a.ship：文件已写入，等待' + text);
+      expect(wrapper.get('pre').text()).toBe('disk handle');
+      mocks.retry.mockImplementationOnce(async () => sync.setWaiting('M:/mod', true));
+      await wrapper.get('button').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('[role="status"]').exists()).toBe(false);
+    }
+    sync.setWaiting('M:/mod', false);
+    expect(mocks.retry).toHaveBeenCalledTimes(7);
+    wrapper.unmount();
+  });
   it('shows the failed path and the remaining restoration steps', () => {
     const { sync, wrapper } = mountNotice();
     sync.setBlocked({

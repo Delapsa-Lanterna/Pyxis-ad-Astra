@@ -8,7 +8,7 @@ import { useFileHistoryStore } from '@/stores/file-history.store';
 import { useProjectSyncStore, type PendingWriteSync, type PendingContentSync } from '@/stores/project-sync.store';
 import type { SaveAcceptanceTask, AppFeedback, ReferenceSource, ProjectSyncDelivery } from '@/shared/types';
 import { markSessionReady, acceptReferenceRevision, setReferenceReadiness } from '@/services/project-readiness.service';
-import { AppError, errorDiagnosticOf } from '@/shared/lib/errors';
+import { AppError, errorDiagnosticOf, formatError } from '@/shared/lib/errors';
 import type { InvalidatedResourceScope, CommittedWriteEvent, SessionContentUpdate, EntityEditTarget } from '@/shared/types';
 import {
   registerSaveWindow,
@@ -191,6 +191,7 @@ function consumers() {
       debugLog('save.blocked', () => ({
         ...logIdentity(delivery),
         errorCode: delivery.diagnostic.code,
+        committedStage: delivery.diagnostic.committedStage ?? '',
         error: delivery.diagnostic.message,
       }));
       sync.setBlocked(delivery);
@@ -427,7 +428,7 @@ export async function settleProjectSaves(scope: CloseScope, feedback?: AppFeedba
           ...pending.map((task) =>
             dialogGroup(
               task.modRoot,
-              task.diagnostic.message,
+              task.diagnostic.committedStage ? formatError(task.diagnostic) : task.diagnostic.message,
               ...(task.diagnostic.location?.path ? ['涉及文件：', dialogFiles([task.diagnostic.location.path])] : []),
               '请求：' + task.requestId,
             ),

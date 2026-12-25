@@ -249,24 +249,14 @@ pub fn save_csv_patch_snapshot(
                 model::csv_table_spec(CsvTableKey::Descriptions).rel_path,
                 Some(actual.document.source.to_string()),
             )?;
-            Ok::<_, AppError>((draft, actual))
+            Ok::<_, AppError>(draft.prepare(actual))
         })
         .transpose()?;
     replace_paths::stage_replace_paths(&mut builder, options)?;
-    let changes = builder.apply()?;
-    for (kind, record, version) in read {
-        Arc::make_mut(&mut session.source_versions)
-            .insert(record.location.rel_path.clone(), version);
-        associated_specs::accept_read_record(&mut session, kind, record);
-    }
-    if let Some((draft, actual)) = description {
-        draft.accept(&mut session, CsvTableKey::Descriptions, actual)?;
-    }
-    draft.accept(&mut session, table, actual)?;
-    let mut result = WriteResult::new(changes, mapping, None);
+    let prepared = draft.prepare(actual);
     if !identities.is_empty() {
         let mut linked = HashMap::new();
-        for row in csv_tables::loaded_registered_csv_rows(&session, table)? {
+        for row in &prepared.rows {
             if !row.is_comment
                 && let Some(id) = row.data.get("id").and_then(Value::as_str)
             {
@@ -282,8 +272,19 @@ pub fn save_csv_patch_snapshot(
                         row_key: (*key).clone(),
                     });
         }
-        result.identity_changes = identities;
     }
+    let changes = builder.apply()?;
+    for (kind, record, version) in read {
+        Arc::make_mut(&mut session.source_versions)
+            .insert(record.location.rel_path.clone(), version);
+        associated_specs::accept_read_record(&mut session, kind, record);
+    }
+    if let Some(description) = description {
+        description.accept(&mut session);
+    }
+    prepared.accept(&mut session);
+    let mut result = WriteResult::new(changes, mapping, None);
+    result.identity_changes = identities;
     Ok(result)
 }
 pub fn create_table_file(input: &CsvTableCreate) -> AppResult<WriteResult> {
@@ -456,7 +457,8 @@ mod tests {
             rows: mem::take(rows),
             next_row_seq: *sequence,
             source: Arc::new(game::read_csv(b"").unwrap()),
-            table: Some(table),
+            key: table.as_str().into(),
+            path: String::new(),
         };
         let mapping = apply_rows(table, &mut draft, patches)?;
         *rows = draft.rows;

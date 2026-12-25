@@ -66,11 +66,29 @@ export class MediaReadError extends AppError {
   }
 }
 
+const pendingSteps = {
+  cleanup: '清理临时目录',
+  receipt: '确认保存内容',
+  versions: '核对文件版本',
+  history: '登记文件历史',
+  projection: '更新项目数据',
+  identity: '核对实体版本',
+  delivery: '发送窗口通知',
+} satisfies Record<NonNullable<ErrorDiagnostic['committedStage']>, string>;
+
 function wireDiagnostic(error: unknown): ErrorDiagnostic | null {
   if (typeof error !== 'object' || error === null) return null;
   const candidate = error as Partial<ErrorDiagnostic>;
   if (typeof candidate.code !== 'string' || typeof candidate.message !== 'string') return null;
-  return { code: candidate.code, message: candidate.message, location: candidate.location ?? null, fileTarget: candidate.fileTarget };
+  return {
+    code: candidate.code,
+    message: candidate.message,
+    location: candidate.location ?? null,
+    fileTarget: candidate.fileTarget,
+    ...(candidate.committedStage && Object.hasOwn(pendingSteps, candidate.committedStage)
+      ? { committedStage: candidate.committedStage }
+      : {}),
+  };
 }
 
 export function errorDiagnosticOf(error: unknown): ErrorDiagnostic {
@@ -81,6 +99,7 @@ export function errorDiagnosticOf(error: unknown): ErrorDiagnostic {
       message: source?.message ?? error.message,
       location: error.location ?? source?.location ?? null,
       fileTarget: error.fileTarget ?? source?.fileTarget,
+      committedStage: source?.committedStage,
     };
   }
   const wire = wireDiagnostic(error);
@@ -116,7 +135,10 @@ export function formatError(error: unknown): string {
     return error.command ? source : joinErrorMessages(error.message, source);
   }
   const diagnostic = errorDiagnosticOf(error);
-  return commandErrorCopy(diagnostic.code) ?? diagnostic.message;
+  const message = commandErrorCopy(diagnostic.code) ?? diagnostic.message;
+  if (!diagnostic.committedStage) return message;
+  if (diagnostic.code === 'write.recovery_abandoned') return '文件已写入，已结束保存恢复';
+  return '文件已写入，等待' + pendingSteps[diagnostic.committedStage] + '。' + message;
 }
 
 export function errorContextOf(error: unknown): Record<string, string | undefined> {

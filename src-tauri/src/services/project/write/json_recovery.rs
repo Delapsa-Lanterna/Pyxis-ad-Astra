@@ -1,5 +1,5 @@
 use crate::domain::entity_definitions;
-use crate::errors::{AppError, AppResult};
+use crate::errors::{AppError, AppResult, CommittedStage};
 use crate::io::{self, FileChangeSetBuilder, FsRootBoundary};
 use crate::models::file_content::{JsonSource, SaveLayout};
 use crate::models::file_value::Value as FileValue;
@@ -117,7 +117,7 @@ pub fn restore_source_request(
             }
             let actual = table.output(SaveLayout::PreserveStructure)?;
             builder.text_file(relative, Some(actual.document.source.to_string()))?;
-            tables.push((key, table, actual));
+            tables.push(table.prepare(actual));
         } else if relative.ends_with("mission_text.txt") {
             let text = input
                 .baseline
@@ -166,12 +166,17 @@ pub fn restore_source_request(
             builder.text_file(relative, Some(actual.text.to_string()))?;
         }
     }
-    let changes = builder.apply()?;
-    for (key, table, actual) in tables {
+    let changes = {
         let mut session = lock_session(&handle)?;
-        table.accept_named(&mut session, key, actual)?;
-    }
-    let actual = json_recovery::prepare_json_source_recovery(plan.request)?;
+        let changes = builder.apply()?;
+        for table in tables {
+            table.accept(&mut session);
+        }
+        changes
+    };
+    let actual = io::retry_committed(&input.mod_root, CommittedStage::Receipt, || {
+        json_recovery::prepare_json_source_recovery(plan.request.clone())
+    })?;
     let target = WriteContentTarget::Recovery {
         origin: actual.request.origin.clone(),
     };

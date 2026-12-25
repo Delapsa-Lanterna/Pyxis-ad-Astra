@@ -17,6 +17,7 @@ export function useProjectSyncViewModel() {
   );
   const sourceCount = computed(() => sync.sourceIssues.length);
   const blockedCount = computed(() => sync.blocked.filter((work) => work.phase === 'preparing').length);
+  const committedCount = computed(() => sync.blocked.filter((work) => work.phase === 'committed').length);
   const issues = computed(() => [
     ...sync.blocked.map((work) => ({
       id: work.requestId,
@@ -48,6 +49,7 @@ export function useProjectSyncViewModel() {
     sourceCount,
     scanningSources: computed(() => sync.scanningSources),
     blockedCount,
+    committedCount,
     issues,
     retrying: computed(() => retrying.value || sync.scanningSources > 0),
     retry,

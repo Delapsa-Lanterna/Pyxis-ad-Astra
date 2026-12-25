@@ -1,4 +1,4 @@
-use crate::errors::{AppError, AppResult};
+use crate::errors::{AppError, AppResult, CommittedStage};
 use crate::io::{FsRootBoundary, PathReadBatch, validate_safe_relative_path, validate_walk_entry};
 use crate::models::file_content::{CsvSource, JsonSource};
 use crate::models::{
@@ -226,12 +226,52 @@ pub fn retry_write<T>(root: &str, mut action: impl FnMut() -> AppResult<T>) -> A
             Err(error) => {
                 let retry = active_write_lease(root).and_then(|lease| lease.retry.clone());
                 match retry {
-                    Some(retry) => retry(&error)?,
+                    Some(retry) => {
+                        retry(&error)?;
+                        reset_write_reads(root);
+                    }
                     None => return Err(error),
                 }
             }
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static BLOCK_COMMIT: RefCell<Vec<CommittedStage>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Keep the published change on the current stack and resume only the unfinished operation.
+pub(crate) fn retry_committed<T>(
+    root: &str,
+    stage: CommittedStage,
+    mut action: impl FnMut() -> AppResult<T>,
+) -> AppResult<T> {
+    retry_write(root, || {
+        #[cfg(test)]
+        if BLOCK_COMMIT.with(|stages| {
+            let mut stages = stages.borrow_mut();
+            if stages.first() == Some(&stage) {
+                stages.remove(0);
+                true
+            } else {
+                false
+            }
+        }) {
+            return Err(AppError::Committed {
+                stage,
+                source: Box::new(AppError::message(
+                    "fixture.stage_failure",
+                    "commit step unavailable",
+                )),
+            });
+        }
+        action().map_err(|source| AppError::Committed {
+            stage,
+            source: Box::new(source),
+        })
+    })
 }
 
 impl Drop for RootWriteLease {
@@ -466,6 +506,10 @@ impl FileChangeSetBuilder {
         }
     }
 
+    pub(crate) fn staged_changes(&self) -> &[FileChangeRecord] {
+        &self.changes
+    }
+
     pub fn apply(self) -> AppResult<Vec<FileChangeRecord>> {
         self._write_lock
             .apply_changes(&self.changes, FileChangeReplayDirection::Redo)?;
@@ -638,12 +682,17 @@ fn apply_transaction_changes(
     })();
     let committed = result.is_ok();
     for (index, mut directory) in directories {
-        let cleanup = retry_write(&lease.root, || {
+        let release = || {
             lease.files.lock().expect("owned source capture").clear();
             lease.paths.clear();
             let boundary = validate_change_root(&lease.root)?;
             directory.release(&boundary, &changes[index], committed)
-        });
+        };
+        let cleanup = if committed {
+            retry_committed(&lease.root, CommittedStage::Cleanup, release)
+        } else {
+            retry_write(&lease.root, release)
+        };
         if let Err(error) = cleanup {
             result = Err(match result {
                 Ok(()) => AppError::context("目录已发布，清理临时目录失败", error),
@@ -1253,7 +1302,7 @@ type FileStep = Box<dyn FnMut(usize, &FileChangeRecord) -> AppResult<()>>;
 
 #[cfg(test)]
 thread_local! {
-    static FILE_STEP: RefCell<Option<FileStep>> = const { RefCell::new(None) };
+    pub(crate) static FILE_STEP: RefCell<Option<FileStep>> = const { RefCell::new(None) };
 }
 
 #[cfg(test)]
@@ -1560,6 +1609,10 @@ mod tests {
                 &root,
                 move |error| {
                     assert_eq!(error.code(), "write.version_conflict");
+                    assert_eq!(
+                        error.committed_stage(),
+                        (stage == Step::Published).then_some(CommittedStage::Cleanup)
+                    );
                     assert_eq!(blocked.fetch_add(1, Ordering::SeqCst), 0);
                     let foreign = entries.lock().unwrap().take().unwrap();
                     assert_eq!(fs::read(&foreign)?, b"external");

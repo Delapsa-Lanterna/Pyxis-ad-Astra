@@ -29,6 +29,14 @@ describe('error diagnostic projections', () => {
     expect(errorDiagnosticOf(error)).toEqual(error);
     expect(extractFileReferenceFromError(error)).toMatchObject({ path: error.location.path, message: copy });
   });
+  it('keeps the completed disk handoff and its diagnostic through the command boundary', () => {
+    const blocked = { ...diagnostic, committedStage: 'history' };
+    const error = new AppError('保存失败', { command: 'submit_project_save', cause: blocked });
+    expect(errorDiagnosticOf(error)).toEqual(blocked);
+    expect(formatError(error)).toBe('文件已写入，等待登记文件历史。JSON 语法错误');
+    expect(formatError({ ...blocked, code: 'write.recovery_abandoned' })).toBe('文件已写入，已结束保存恢复');
+    expect(formatError({ ...blocked, committedStage: '__proto__' })).toBe('JSON 语法错误');
+  });
   it.each(['constructor', '__proto__', 'toString'])('keeps an unmapped code %s as its raw diagnostic', (code) => {
     expect(formatError({ code, message: 'Raw unknown detail', location: null })).toBe('Raw unknown detail');
   });

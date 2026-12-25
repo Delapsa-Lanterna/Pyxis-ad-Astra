@@ -45,7 +45,7 @@ export const useProjectSyncStore = defineStore('project-sync', () => {
         modRoot: work.event ? work.event.modRoot : work.modRoot,
         sessionId: work.event ? work.event.sessionId : work.sessionId,
         sessionIds: work.event ? work.event.result.sessionUpdates.map((update) => update.sessionId) : [],
-        phase: 'tasks' in work ? 'content' : 'preparing',
+        phase: 'tasks' in work ? 'content' : work.error?.committedStage ? 'committed' : 'preparing',
         diagnostic: work.error!,
       })),
   );

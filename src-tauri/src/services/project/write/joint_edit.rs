@@ -27,7 +27,7 @@ use crate::services::project::session::{
 };
 use crate::services::project::write::entity_write::replace_paths;
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -558,13 +558,13 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
             model::csv_table_spec(key).rel_path,
             Some(actual.document.source.to_string()),
         )?;
-        outputs.insert(key, (draft, actual));
+        outputs.insert(key, draft.prepare(actual));
     }
     replace_paths::stage_replace_paths(&mut builder, &input.json_write)?;
     for change in &mut identities {
         if let Some(table) = entity_definitions::entity_spec_definition(change.after.kind)
             .and_then(|definition| definition.csv_table)
-            && let Some((draft, _)) = outputs.get(&table)
+            && let Some(draft) = outputs.get(&table)
         {
             change.after.linked_record = draft
                 .rows
@@ -578,11 +578,6 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
                     row_key: row.row_key.clone(),
                 });
         }
-    }
-    let changes = builder.apply()?;
-    let written = outputs.keys().copied().collect::<BTreeSet<_>>();
-    for (key, (draft, actual)) in outputs {
-        draft.accept(&mut session, key, actual)?;
     }
     for record in &mut saved.records {
         match &mut record.target {
@@ -599,8 +594,11 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
                 row_key,
                 identity,
                 write,
-            } if written.contains(table) => {
-                let rows = csv_tables::loaded_registered_csv_rows(&session, *table)?;
+            } => {
+                let Some(output) = outputs.get(table) else {
+                    continue;
+                };
+                let rows = &output.rows;
                 let key = key_map
                     .iter()
                     .find(|entry| entry.previous_key == *row_key)
@@ -643,7 +641,8 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
             _ => {}
         }
     }
-    let changed = changes
+    let changed = builder
+        .staged_changes()
         .iter()
         .map(io::version_after_change)
         .collect::<AppResult<Vec<_>>>()?
@@ -714,6 +713,10 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
     let target = WriteContentTarget::Joint {
         root: saved.root.clone(),
     };
+    let changes = builder.apply()?;
+    for output in outputs.into_values() {
+        output.accept(&mut session);
+    }
     let mut result = WriteResult::from_content(changes, target, saved);
     result.identity_changes = identities;
     result.key_map = key_map;

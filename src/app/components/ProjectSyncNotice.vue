@@ -1,6 +1,11 @@
 <template>
-  <div v-if="failedCount || blockedCount || externalCount || sourceCount || scanningSources" class="ui-notice" role="status">
+  <div
+    v-if="failedCount || blockedCount || committedCount || externalCount || sourceCount || scanningSources"
+    class="ui-notice"
+    role="status"
+  >
     <div v-if="blockedCount">{{ blockedCount }} 项保存恢复等待处理。</div>
+    <div v-if="committedCount">{{ committedCount }} 项保存等待继续处理。</div>
     <div v-if="failedCount">内容已保存，{{ failedCount }} 项同步待完成。</div>
     <div v-if="externalCount">{{ externalCount }} 项外部内容更新待完成。</div>
     <div v-if="sourceCount">{{ sourceCount }} 项外部来源等待恢复。</div>
@@ -17,5 +22,6 @@
 </template>
 <script setup lang="ts">
 import { useProjectSyncViewModel } from '@/app/composables/use-project-sync-view-model';
-const { failedCount, externalCount, sourceCount, scanningSources, blockedCount, issues, retrying, retry } = useProjectSyncViewModel();
+const { failedCount, externalCount, sourceCount, scanningSources, blockedCount, committedCount, issues, retrying, retry } =
+  useProjectSyncViewModel();
 </script>
