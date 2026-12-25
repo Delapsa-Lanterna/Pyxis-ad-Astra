@@ -28,7 +28,13 @@ import { useFieldInputActions } from '@/app/composables/use-field-input-actions'
 import { useQueryReadOwner } from '@/app/composables/use-query-read-owner';
 import { useJsonDocumentIdentity } from './use-json-document-identity';
 import { useJsonSourceRecovery } from './use-json-source-recovery';
-import { loadJsonDocument, saveJsonDocument, type JsonDocumentSnapshot, type JsonDocumentWriter } from './json-document-capabilities';
+import {
+  loadJsonDocument,
+  readSavedComposition,
+  saveJsonDocument,
+  type JsonDocumentSnapshot,
+  type JsonDocumentWriter,
+} from './json-document-capabilities';
 import { useJsonEditorStore } from '@/stores/json-editor.store';
 import { useSettingsStore } from '@/stores/settings.store';
 import { useSaveCommandStore, type SaveParticipant } from '@/stores/save-command.store';
@@ -291,8 +297,14 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
       const task = beginSavedWrite(
         (request) => writer(target, submitted, baseline.baseVersions, baseline.value, captured, request),
         (snapshot) => [
-          () => {
+          async () => {
             if (disposed) return;
+            const entity = snapshot.target.entity;
+            if (entity && entity.write.relPath !== target.entity?.write.relPath) {
+              const composition = await readSavedComposition(snapshot.target.sessionId, entity);
+              if (disposed) return;
+              snapshot = { ...snapshot, meta: { ...snapshot.meta, composition } };
+            }
             document.accept(
               preserveDraft ? { ...captured, root: document.state.baseline } : captured,
               snapshot.meta.document,

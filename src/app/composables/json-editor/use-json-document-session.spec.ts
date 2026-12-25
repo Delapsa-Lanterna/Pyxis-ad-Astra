@@ -1,4 +1,5 @@
 import { defineComponent } from 'vue';
+import { releaseNativeWindowTargets } from '@/services/window.service';
 import type * as JsonSaveOrchestratorModule from '@/orchestrators/json-save.orchestrator';
 import type * as JsonFileServiceModule from '@/services/json-file.service';
 import type * as JsonRecoveryServiceModule from '@/services/json-recovery.service';
@@ -838,6 +839,40 @@ describe('complete JSON document runtime', () => {
     expect(a.dirty.value).toBe(false);
     expect(b.dirty.value).toBe(true);
   });
+  it.each([JSON_DOCUMENT_DEFINITIONS.factions, JSON_DOCUMENT_DEFINITIONS.variants])(
+    '$kind retries only the failed composition read after a committed rename',
+    async (definition) => {
+      const doc = document(definition);
+      edit(doc, definition, 'Submitted', 'next');
+      const failure = new Error('composition unavailable');
+      mocks.read.mockRejectedValueOnce(failure);
+      const written = await doc.save();
+      expect(written.status).toBe('saved');
+      expect(feedback.success).toHaveBeenCalledOnce();
+      const handoff = savedContentWorks.at(-1)!;
+      await expect(handoff.content).rejects.toBe(failure);
+      expect(doc.saving.value).toBe(false);
+      const target = entities.get('s1:' + definition.kind + ':next')!;
+      target.composition = { layers: [], excluded: ['actual'], replace: false };
+      edit(doc, definition, 'Later');
+      await handoff.retryContent();
+      expect(mocks.read.mock.calls.map(([sessionId, kind, id]) => [sessionId, kind, id])).toEqual([
+        ['s1', definition.kind, 'next'],
+        ['s1', definition.kind, 'next'],
+      ]);
+      expect(doc.target.value!.id).toBe('next');
+      expect(doc.composition.value?.excluded).toEqual(['actual']);
+      expect(jsonDocumentContent(definition.kind, doc.draftValue.value).displayName).toBe('Later');
+      expect(doc.dirty.value).toBe(true);
+      await doc.undo();
+      expect(jsonDocumentContent(definition.kind, doc.draftValue.value).displayName).toBe('Submitted');
+      expect(doc.dirty.value).toBe(false);
+      expect(mocks.saveIndexed.mock.calls.length + mocks.saveFile.mock.calls.length).toBe(1);
+      expect(releaseNativeWindowTargets).toHaveBeenCalledExactlyOnceWith('fixture-save');
+      expect(feedback.success).toHaveBeenCalledOnce();
+    },
+  );
+
   it.each([false, true])('adopts the actual composition after saving with path change=%s', async (renamed) => {
     const definition = JSON_DOCUMENT_DEFINITIONS.factions;
     const initial = record(definition);

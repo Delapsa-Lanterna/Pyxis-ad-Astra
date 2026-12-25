@@ -211,10 +211,6 @@ export async function saveJsonDocument(
     kind === 'mod-info' || kind === 'misc-config'
       ? null
       : (receipt.identityChanges.find((change) => change.before.kind === kind && change.before.id === id)?.after ?? target.entity);
-  if (entity && entity.write.relPath !== target.entity!.write.relPath) {
-    const record = await querySessionEntity(sessionId, entity.kind, entity.id);
-    composition = record?.composition ? cloneQuerySnapshot<JsonComposition>(record.composition) : undefined;
-  }
   return {
     target: { ...target, id: nextId, entity },
     value,
@@ -222,6 +218,11 @@ export async function saveJsonDocument(
     requestId: receipt.requestId,
     meta: { document: actual, nexerelin, composition, receipt },
   };
+}
+
+export async function readSavedComposition(sessionId: string, entity: NonNullable<ConfigDocumentTarget['entity']>) {
+  const record = await querySessionEntity(sessionId, entity.kind, entity.id);
+  return record?.composition ? cloneQuerySnapshot<JsonComposition>(record.composition) : undefined;
 }
 
 export async function createJsonDocument(
