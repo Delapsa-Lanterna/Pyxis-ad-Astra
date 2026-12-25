@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { csvValidationRequest } from './csv-rule-context';
-import { hasCsvValidationInvalidation } from '@/services/csv-table.service';
+import { csvValidationRequest, hasCsvValidationInvalidation } from './csv-rule-context';
 import { savedWriteFixture } from '@/test/fixtures/write-result';
 import type { CsvValidationRequest, EntityKind } from '@/shared/types';
 
@@ -89,6 +88,25 @@ describe('CSV validation dependency scope', () => {
     scope.entities = [{ kind: dependency, id: 'different' }];
     scope.resources = [{ source: 'mod', relPath }];
     expect(hasCsvValidationInvalidation(scope, request(kind))).toBe(true);
+  });
+  it('shares config and catalog scope matching with field options', () => {
+    const scope = savedWriteFixture().invalidation;
+    const input = request();
+    input.sources = ['config:hullStyles'];
+    scope.resources = [{ source: 'core', relPath: 'data/config/engine_styles.json' }];
+    expect(hasCsvValidationInvalidation(scope, input)).toBe(false);
+    scope.resources = [{ source: 'mod', relPath: 'data/config' }];
+    expect(hasCsvValidationInvalidation(scope, input)).toBe(true);
+    scope.resources = [];
+    input.sources = ['csv:ships.id'];
+    scope.queryScopes = [{ kind: 'csv-source-options', table: 'ships', source: 'csv:ships.name', entity: null, resource: null }];
+    expect(hasCsvValidationInvalidation(scope, input)).toBe(false);
+    scope.queryScopes = [{ kind: 'csv-source-options', table: null, source: 'csv:ships.id', entity: null, resource: null }];
+    expect(hasCsvValidationInvalidation(scope, input)).toBe(true);
+    scope.queryScopes = [];
+    input.sources = [];
+    scope.session = true;
+    expect(hasCsvValidationInvalidation(scope, input)).toBe(true);
   });
   it('refreshes matching source catalogs, image paths and script archives', () => {
     const scope = savedWriteFixture().invalidation;

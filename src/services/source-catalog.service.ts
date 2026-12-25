@@ -1,14 +1,8 @@
-import type {
-  SourceOptionGroup,
-  InvalidatedQueryScope,
-  SourceCatalogPayload,
-  ImageSourceOptionsPayload,
-  DeepReadonly,
-} from '@/shared/types';
+import type { SourceOptionGroup, SourceCatalogPayload, ImageSourceOptionsPayload, DeepReadonly } from '@/shared/types';
 
 import type { ProjectInvalidation } from '@/shared/types';
 
-import { CONFIG_FIELD_SOURCES, isConfigFieldSource, parseCsvFieldSource } from '@/domain/schema/schema-source-definitions';
+import { matchesFieldSourceInvalidation } from '@/domain/schema/schema-source-definitions';
 import { invokeCommand } from '@/shared/runtime/command.runtime';
 import { pathBelongsToRoot } from '@/shared/lib/paths';
 import { CachedSessionQuery, readLiveSessionQuery, type SessionQueryDefinition } from '@/services/query-cache.service';
@@ -57,19 +51,5 @@ export function hasSourceInvalidation(
   source: string | Pick<ImageSourceOptionsPayload, 'directories' | 'missionId'>,
 ): boolean {
   if (typeof source !== 'string') return hasImageSourceInvalidation(invalidation, source.directories, source.missionId);
-  return (
-    invalidation.session ||
-    invalidation.queryScopes.some((scope) => matchesSourceOptionsScope(scope, source)) ||
-    (isConfigFieldSource(source) &&
-      invalidation.resources.some(
-        ({ relPath }) =>
-          relPath === '' || relPath === CONFIG_FIELD_SOURCES[source] || CONFIG_FIELD_SOURCES[source].startsWith(relPath + '/'),
-      ))
-  );
-}
-function matchesSourceOptionsScope(scope: InvalidatedQueryScope, source: string | null): boolean {
-  if (scope.kind !== 'csv-source-options') return false;
-  if (scope.source) return scope.source === source;
-  if (scope.table) return parseCsvFieldSource(source)?.table === scope.table;
-  return true;
+  return invalidation.session || matchesFieldSourceInvalidation(invalidation, source);
 }

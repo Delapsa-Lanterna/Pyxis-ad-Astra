@@ -294,6 +294,7 @@ fn csv_row_matches(
 
 #[cfg(test)]
 mod tests {
+    use crate::services::project::sources;
     use crate::services::project_sync::release_project_session;
 
     use super::*;
@@ -358,10 +359,7 @@ mod tests {
         assert_eq!(selected.validation_rows[0].data["OPs"], "12");
         assert_eq!(selected.validation_rows[1].data["OPs"], "2");
         assert!(!selected.validation_rows[2].data.contains_key("OPs"));
-        let current = crate::services::project::sources::project_csv(
-            &io::read_csv_data(&path).unwrap(),
-            &path,
-        );
+        let current = sources::project_csv(&io::read_csv_data(&path).unwrap(), &path);
         assert_eq!(selected.header, current.header);
         assert_eq!(selected.validation_rows.len(), current.rows.len());
         for (index, (row, mut expected)) in selected

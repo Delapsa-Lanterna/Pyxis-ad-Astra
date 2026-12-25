@@ -13,6 +13,7 @@ use crate::models::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::slice;
 
 pub(crate) fn location(root: &str, relative: &str) -> EntityFileLocation {
     EntityFileLocation {
@@ -91,7 +92,7 @@ pub fn require_csv_version_scope(
     let session = lock_ready_session(&handle)?;
     let table = csv_tables::registered_session_table(&session, table)?;
     let version = version_for_path(&session, &table.path);
-    require_versions(std::slice::from_ref(&version), supplied)?;
+    require_versions(slice::from_ref(&version), supplied)?;
     Ok(version)
 }
 pub(in crate::services::project) struct EntityTargetIndex {

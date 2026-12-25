@@ -49,6 +49,7 @@
 - `src/shared/lib/starsector/value.ts`：JSON 值复制。
 - `src/shared/types/core-assets.types.ts`：发现字段协议。
 - `src/shared/types/json.types.ts`：JSON 数据形状。
+- `src/shared/types/project-session.types.ts`：字段来源对应的查询范围和变更资源。
 - `src/shared/types/tables.types.ts`：正式表键。
 
 ## 边界

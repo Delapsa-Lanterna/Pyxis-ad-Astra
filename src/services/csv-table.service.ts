@@ -33,8 +33,7 @@ import { queryResourceDataUrls } from '@/services/resource-media.service';
 
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import { csvValidationDefinitions } from '@/domain/csv-editor/csv-validation';
-import { hasCsvValidationFileChange } from '@/domain/csv-editor/csv-rule-context';
-import { hasSourceInvalidation } from '@/services/source-catalog.service';
+import { hasCsvValidationInvalidation } from '@/domain/csv-editor/csv-rule-context';
 import { infoLog } from '@/shared/runtime/app-log-queue';
 import { logIdentity } from '@/shared/lib/log-fields';
 import { csvIdentityColumn, cell } from '@/shared/lib/starsector';
@@ -63,14 +62,6 @@ const readRowResources = {
   // Grid drafts capture image identities; the media owner handles file invalidation.
   invalidates: () => false,
 } satisfies SessionQueryDefinition<Omit<CsvTableRowsPayload, 'sessionId'> & { drafts: CsvRowRecord[] }, CsvRowResources>;
-
-export function hasCsvValidationInvalidation(invalidation: ProjectInvalidation, request: CsvValidationRequest): boolean {
-  return (
-    invalidation.session ||
-    request.sources.some((source) => hasSourceInvalidation(invalidation, source)) ||
-    hasCsvValidationFileChange(invalidation, request)
-  );
-}
 
 const readValidation = new CachedSessionQuery<CsvValidationRequest, CsvValidationContext>({
   queryKind: 'csv-table-window',

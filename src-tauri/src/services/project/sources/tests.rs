@@ -31,6 +31,8 @@ use crate::test_support::{self, TestWorkspace};
 #[cfg(test)]
 use std::fs;
 #[cfg(windows)]
+use std::fs::File;
+#[cfg(windows)]
 use std::io::Write;
 use std::slice;
 #[cfg(windows)]
@@ -559,7 +561,7 @@ fn joint_parent_version_matches() {
 fn source_batch_waits_for_the_complete_table_and_shares_its_bytes() {
     let root = project_workspace("source_writer_release");
     let path = root.join("sample.csv");
-    let mut writer = fs::File::create(&path).unwrap();
+    let mut writer = File::create(&path).unwrap();
     writer.write_all(b"id,name\none,First\n").unwrap();
     let batch = SourceReadBatch::default();
     let mut reader = SourceReader::new(&root).unwrap();
@@ -591,7 +593,7 @@ fn source_batch_waits_for_the_complete_table_and_shares_its_bytes() {
 fn source_batch_reports_busy_paths_and_accepts_an_intentionally_empty_table() {
     let root = project_workspace("source_writer_busy");
     let path = root.join("sample.csv");
-    let writer = fs::File::create(&path).unwrap();
+    let writer = File::create(&path).unwrap();
     let mut reader = SourceReader::new(&root).unwrap();
     let batch = SourceReadBatch::default();
     reader.use_batch(&batch);

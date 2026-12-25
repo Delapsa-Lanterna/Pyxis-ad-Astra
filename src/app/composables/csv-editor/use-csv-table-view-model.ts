@@ -1,7 +1,7 @@
 import { csvDraftSearchKeys } from '@/domain/csv-editor/csv-search';
 import { hasSourceInvalidation, querySourceOptionCatalog } from '@/services/source-catalog.service';
+import { hasCsvValidationInvalidation } from '@/domain/csv-editor/csv-rule-context';
 import {
-  hasCsvValidationInvalidation,
   hasTableInvalidation,
   queryCsvValidation,
   queryTableRowPreviewDataUrl,

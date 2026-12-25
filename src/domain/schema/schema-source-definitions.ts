@@ -1,4 +1,4 @@
-import { TABLE_KEYS, type CsvTableKey } from '@/shared/types';
+import { TABLE_KEYS, type CsvTableKey, type ProjectInvalidation, type InvalidatedQueryScope } from '@/shared/types';
 
 export const CONFIG_FIELD_SOURCES = {
   'config:sounds': 'data/config/sounds.json',
@@ -36,4 +36,21 @@ export function parseCsvFieldSource(source: string | undefined | null): ParsedCs
 
 export function isCsvFieldSource(source: string | undefined | null): boolean {
   return Boolean(parseCsvFieldSource(source));
+}
+
+export function matchesFieldSourceInvalidation(invalidation: ProjectInvalidation, source: string): boolean {
+  return (
+    invalidation.queryScopes.some((scope) => matchesSourceOptionsScope(scope, source)) ||
+    (isConfigFieldSource(source) &&
+      invalidation.resources.some(
+        ({ relPath }) =>
+          relPath === '' || relPath === CONFIG_FIELD_SOURCES[source] || CONFIG_FIELD_SOURCES[source].startsWith(relPath + '/'),
+      ))
+  );
+}
+function matchesSourceOptionsScope(scope: InvalidatedQueryScope, source: string): boolean {
+  if (scope.kind !== 'csv-source-options') return false;
+  if (scope.source) return scope.source === source;
+  if (scope.table) return parseCsvFieldSource(source)?.table === scope.table;
+  return true;
 }

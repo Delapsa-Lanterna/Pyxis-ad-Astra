@@ -9,6 +9,8 @@ use base64::engine::general_purpose::STANDARD;
 use std::collections::BTreeMap;
 use std::fs;
 #[cfg(windows)]
+use std::fs::File;
+#[cfg(windows)]
 use std::io::Read;
 #[cfg(windows)]
 use std::os::windows::fs::OpenOptionsExt;
@@ -177,7 +179,7 @@ pub(crate) fn read_changed_bytes(
     const POLL: Duration = Duration::from_millis(10);
     read_source_bytes(path, || {
         // Refuse a concurrent writer only during the byte copy. Readers and renames stay shareable.
-        let mut options = fs::File::options();
+        let mut options = File::options();
         options
             .read(true)
             .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE);

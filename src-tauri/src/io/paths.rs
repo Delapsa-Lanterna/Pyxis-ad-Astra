@@ -354,7 +354,7 @@ mod tests {
     use super::FsRootBoundary;
     #[cfg(windows)]
     #[cfg(test)]
-    use crate::io::paths::{canonical_path, recheck_source_path};
+    use crate::io::paths::{PathReadBatch, canonical_path, recheck_source_path};
     use crate::io::write_utf8_no_bom;
     use crate::test_support::TestWorkspace;
     #[cfg(windows)]
@@ -547,7 +547,7 @@ mod tests {
         fs::write(outside.join("entry.ship"), b"outside").unwrap();
         {
             let boundary = FsRootBoundary::new(&root, "source root").unwrap();
-            let _capture = io::PathReadBatch::new(boundary.root());
+            let _capture = PathReadBatch::new(boundary.root());
             let authorized = boundary
                 .resolve_relative("data/live/entry.ship", "source file")
                 .unwrap();

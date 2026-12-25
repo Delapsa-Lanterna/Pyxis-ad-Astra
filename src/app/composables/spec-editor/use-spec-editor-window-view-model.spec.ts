@@ -6,6 +6,7 @@ import type { JsonFileContent } from '@/shared/types';
 import SchemaReferenceInput from '@/app/components/field-editor/SchemaReferenceInput.vue';
 import SchemaValueInput from '@/app/components/field-editor/SchemaValueInput.vue';
 import type * as SpecEditorServiceModule from '@/services/spec-editor.service';
+import type * as SpecEditorIdentityModule from '@/orchestrators/spec-editor-identity.orchestrator';
 import { selectDialogOption } from '@/test/unit/dialog-text';
 import { retargetEntityWindow } from '@/orchestrators/spec-editor-identity.orchestrator';
 import { releaseNativeWindowTargets, reserveNativeWindowTargets } from '@/services/window.service';
@@ -88,7 +89,7 @@ vi.mock('@/services/spec-weapon-editor.service', () => ({
 }));
 vi.mock('@/services/spec-projectile-editor.service', () => ({ querySpecProjectileEditorData: vi.fn() }));
 vi.mock('@/orchestrators/spec-editor-identity.orchestrator', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/orchestrators/spec-editor-identity.orchestrator')>()),
+  ...(await importOriginal<typeof SpecEditorIdentityModule>()),
   retargetEntityWindow: vi.fn(async () => {}),
 }));
 vi.mock('@/orchestrators/project-sync.orchestrator', async () => ({

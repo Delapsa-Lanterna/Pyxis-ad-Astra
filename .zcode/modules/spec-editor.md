@@ -57,6 +57,7 @@ Spec 编辑器基础模块提供规格窗口宿主、共同输入契约和业务
 - `src/domain/schema/`：字段与列资产加载、游戏数字解释、来源声明、校验及目标格式准备。
 - `src/orchestrators/entity-write.orchestrator.ts`：实体保存的文件名选择。
 - `src/orchestrators/project-sync.orchestrator.ts`：窗口内保存消费过程和内容维护者交接。
+- `src/orchestrators/window-identity.orchestrator.ts`：按规格身份意图预约文本路径和规格编辑目标。
 - `src/orchestrators/window-target-focus.orchestrator.ts`：冲突目标、已加载路径与规格或文本窗口聚焦的动作。
 - `src/services/entity-query.service.ts`：四类查询定义、正式请求与实体失效选择。
 - `src/services/source-catalog.service.ts`：规格字段的正式候选目录读取。
