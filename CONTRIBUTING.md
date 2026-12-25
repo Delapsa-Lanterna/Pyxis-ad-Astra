@@ -18,8 +18,8 @@
 开发环境如下，版本要求见 [package.json](package.json) 与 [rust-toolchain.toml](rust-toolchain.toml)：
 
 - 操作系统：Windows。
-- Node.js (含 npm)：`^22.13.0 || >=24.0.0`。
-- Rust：`1.99.1`，MSVC 工具链。
+- Node.js `24.24.0`、npm `12.2.3`。
+- Rust：`1.101.0`，MSVC 工具链。
 
 ### 安装与启动
 
