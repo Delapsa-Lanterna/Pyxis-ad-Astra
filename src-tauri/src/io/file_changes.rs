@@ -892,45 +892,64 @@ fn publish_file(temporary: &Path, target: &Path, replace: bool) -> Result<(), Er
     if !replace {
         return move_new(&prepared);
     }
-    // Keep delete sharing throughout publication. An explicit destination displaces the old
-    // file by rename, avoiding ReplaceFile's implicit temporary-name deletion (ERROR 1175).
+    // Hold delete access through the entire handoff, including removal of the displaced file.
     let _source = File::options().access_mode(DELETE).open(target)?;
-    let (previous, reservation) = reserve_temporary(target)?;
-    drop(reservation);
-    let displaced = wide(&previous);
-    let success = unsafe {
-        ReplaceFileW(
-            output.as_ptr(),
-            prepared.as_ptr(),
-            displaced.as_ptr(),
-            0,
-            ptr::null(),
-            ptr::null(),
-        )
-    };
-    let failure = (success == 0).then(Error::last_os_error);
-    // With ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 the original is at the named destination.
-    if failure.as_ref().and_then(Error::raw_os_error)
-        == Some(ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 as i32)
-    {
-        move_new(&displaced).map_err(|error| {
+    with_replacement_path(target, |previous| {
+        let displaced = wide(previous);
+        let success = unsafe {
+            ReplaceFileW(
+                output.as_ptr(),
+                prepared.as_ptr(),
+                displaced.as_ptr(),
+                0,
+                ptr::null(),
+                ptr::null(),
+            )
+        };
+        if success != 0 {
+            return Ok(());
+        }
+        let failure = Error::last_os_error();
+        // Only this result leaves the original at the supplied backup path.
+        if failure.raw_os_error() == Some(ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 as i32) {
+            move_new(&displaced).map_err(|error| {
+                Error::other(format!(
+                    "{failure}，恢复被替换文件失败 ({}): {error}",
+                    previous.display()
+                ))
+            })?;
+        }
+        Err(failure)
+    })
+}
+
+#[cfg(windows)]
+fn with_replacement_path(
+    target: &Path,
+    replace: impl FnOnce(&Path) -> Result<(), Error>,
+) -> Result<(), Error> {
+    // ReplaceFileW must rename into a vacant path. Even a shared attributes handle on a
+    // placeholder file blocks the rename (ERROR 1175), so reserve its parent instead.
+    let (directory, ()) = reserve_temporary(target, |path| fs::create_dir(path))?;
+    let previous = directory.join("original");
+    let result = replace(&previous);
+    if result.is_ok() {
+        fs::remove_file(&previous).map_err(|error| {
             Error::other(format!(
-                "恢复被替换文件失败 ({}): {error}",
+                "清理替换文件失败 ({}): {error}",
                 previous.display()
             ))
         })?;
-    } else if let Err(error) = fs::remove_file(&previous)
-        && error.kind() != ErrorKind::NotFound
-    {
-        return Err(Error::other(format!(
-            "清理替换文件失败 ({}): {error}",
-            previous.display()
-        )));
     }
-    match failure {
-        Some(error) => Err(error),
-        None => Ok(()),
+    // A failed restore or an external file must survive cleanup.
+    if let Err(error) = fs::remove_dir(&directory) {
+        let cleanup = format!("清理替换目录失败 ({}): {error}", directory.display());
+        return Err(Error::other(match result {
+            Ok(()) => cleanup,
+            Err(failure) => format!("{failure}，{cleanup}"),
+        }));
     }
+    result
 }
 
 #[cfg(not(windows))]
@@ -943,13 +962,16 @@ fn publish_file(temporary: &Path, target: &Path, replace: bool) -> Result<(), Er
     }
 }
 
-fn reserve_temporary(path: &Path) -> Result<(PathBuf, File), Error> {
+fn reserve_temporary<T>(
+    path: &Path,
+    create: impl Fn(&Path) -> Result<T, Error>,
+) -> Result<(PathBuf, T), Error> {
     static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
     loop {
         let sequence = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
         let temporary = path.with_file_name(format!(".pyxis-{}-{sequence}.tmp", process::id()));
-        match File::create_new(&temporary) {
-            Ok(file) => return Ok((temporary, file)),
+        match create(&temporary) {
+            Ok(resource) => return Ok((temporary, resource)),
             Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error),
         }
@@ -961,8 +983,8 @@ fn publish_bytes(
     bytes: &[u8],
     prepare: impl FnOnce() -> AppResult<bool>,
 ) -> AppResult<()> {
-    let (temporary, mut file) =
-        reserve_temporary(path).map_err(|error| AppError::from(error).at_path(path))?;
+    let (temporary, mut file) = reserve_temporary(path, |path| File::create_new(path))
+        .map_err(|error| AppError::from(error).at_path(path))?;
     let prepared = file.write_all(bytes).and_then(|_| file.sync_all());
     drop(file);
     let published = prepared
@@ -1241,6 +1263,10 @@ mod tests {
     #[cfg(test)]
     use std::time::Instant;
     use std::{fs, thread};
+    #[cfg(windows)]
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES,
+    };
 
     #[test]
     fn renamed_directory_is_removed_and_original_tree_restored_after_later_failure() {
@@ -1375,6 +1401,66 @@ mod tests {
             last = value;
         }
         root.close().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn replacement_reserves_a_vacant_path_while_the_parent_is_observed() {
+        let root = project_workspace("observed_replacement");
+        let target = root.join("data.txt");
+        fs::write(&target, "before").unwrap();
+        let mut observer = None;
+        with_replacement_path(&target, |previous| {
+            let parent = previous.parent().unwrap();
+            assert_eq!(parent.parent(), Some(root.as_ref()));
+            assert!(parent.is_dir());
+            observer = Some(
+                File::options()
+                    .access_mode(FILE_READ_ATTRIBUTES)
+                    .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+                    .open(parent)?,
+            );
+            assert!(!previous.try_exists()?);
+            fs::rename(&target, previous)?;
+            fs::write(&target, "after")
+        })
+        .unwrap();
+        drop(observer);
+        assert_eq!(fs::read(&target).unwrap(), b"after");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        root.close().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn replacement_cleanup_preserves_foreign_files_and_the_original_failure() {
+        for failed in [false, true] {
+            let root = project_workspace("replacement_cleanup");
+            let target = root.join("data.txt");
+            fs::write(&target, "before").unwrap();
+            let mut external = PathBuf::new();
+            let error = with_replacement_path(&target, |previous| {
+                external = previous.with_file_name("other.txt");
+                fs::write(&external, "external")?;
+                if failed {
+                    return Err(Error::other("replacement blocked"));
+                }
+                fs::rename(&target, previous)?;
+                fs::write(&target, "after")
+            })
+            .unwrap_err()
+            .to_string();
+            let parent = external.parent().unwrap();
+            assert!(error.contains(parent.to_string_lossy().as_ref()));
+            assert_eq!(error.contains("replacement blocked"), failed);
+            assert_eq!(fs::read(&external).unwrap(), b"external");
+            assert_eq!(fs::read_dir(parent).unwrap().count(), 1);
+            assert_eq!(
+                fs::read_to_string(&target).unwrap(),
+                if failed { "before" } else { "after" }
+            );
+            root.close().unwrap();
+        }
     }
 
     #[cfg(windows)]
