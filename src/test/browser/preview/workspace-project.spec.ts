@@ -1042,6 +1042,66 @@ describe('complete browser workspace fixtures', () => {
     expect(workspace.state.mods[0]!.version).toBe(formatModVersion(original.version));
   });
 
+  it('reads each distinct validation identity once per source and follows composed weapon and skin references', async () => {
+    const { workspace, project } = await createSessionRequest(workspaceRoots[0]!, 'main');
+    const core = workspace.projects[0]!;
+    const local = [...project.entities.values()].find(({ kind }) => kind === 'weapon')!;
+    const shot = [...core.entities.values()].find(
+      ({ kind, id }) => kind === 'projectile' && !project.entities.has(project.entityKey(kind, id)),
+    )!;
+    const path = coreRoot + '/' + local.target.write.relPath;
+    const layer = {
+      source: { ...local.target.write, source: 'core' as const, root: coreRoot, path },
+      version: { path, fingerprint: '1' },
+      data: { projectileSpecId: shot.id },
+      replace: false,
+    };
+    (local.data as T.RowData).spec = { id: local.id };
+    local.composition = { layers: [layer], excluded: [], replace: false };
+    const skin = core.entities.get(core.entityKey('skin', 'wolf_d_pirates'))!;
+    const variant = [...project.entities.values()].find(({ kind }) => kind === 'variant')!;
+    variant.data = { variantId: variant.id, hullId: skin.id };
+    const { sessionId, modRoot } = project.manifest;
+    project.textFiles.set(modRoot + '/src/test/Outer.java', 'class Outer {}');
+    project.textFiles.set(modRoot + '/test/Binary.class', '');
+    const entities = [local, variant, local].map(({ kind, id }) => ({ kind, id }));
+    const scans = project.sources().map((source) => vi.spyOn(source.entities, 'values'));
+    const reads = project.sources().map((source) => vi.spyOn(source.entities, 'get'));
+    const context = (await workspace.invoke('main', 'query_csv_validation', {
+      payload: {
+        sessionId,
+        entities,
+        sources: [],
+        files: ['__proto__'],
+        classes: ['__proto__', 'test.Outer$Nested', 'test.Binary', 'test.Missing'],
+      },
+    })) as T.CsvValidationContext;
+    expect(context.entities).toEqual({
+      ['weapon:' + local.id]: { id: local.id, projectileSpecId: shot.id },
+      ['projectile:' + shot.id]: shot.data,
+      ['variant:' + variant.id]: variant.data,
+      ['skin:' + skin.id]: skin.data,
+      'ship:wolf': core.entities.get(core.entityKey('ship', 'wolf'))!.data,
+    });
+    expect(scans.map((spy) => spy.mock.calls.length)).toEqual([0, 0]);
+    expect(reads[0]!.mock.calls.map(([key]) => key)).toEqual([
+      'weapon:' + local.id,
+      'variant:' + variant.id,
+      'projectile:' + shot.id,
+      'ship:' + skin.id,
+      'skin:' + skin.id,
+      'ship:wolf',
+    ]);
+    expect(Object.entries(context.files)).toEqual([['__proto__', false]]);
+    expect(Object.entries(context.classes)).toEqual([
+      ['__proto__', false],
+      ['test.Outer$Nested', true],
+      ['test.Binary', true],
+      ['test.Missing', false],
+    ]);
+    expect(entities).toHaveLength(3);
+  });
+
   it('resolves variant options from the current hull names and the actual thumbnail owners', async () => {
     const workspace = createBrowserWorkspace(),
       local = workspace.projects[1]!;

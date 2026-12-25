@@ -357,23 +357,32 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
   const sources = project.sources();
   if (command === 'query_csv_validation') {
     const request = payload as unknown as T.CsvValidationRequest;
-    const context: T.CsvValidationContext = { complete: true, entities: {}, sources: {}, files: {}, classes: {} };
+    const context: T.CsvValidationContext = {
+      complete: true,
+      entities: {},
+      sources: {},
+      files: Object.create(null),
+      classes: Object.create(null),
+    };
     const pending = [...request.entities];
     const seen = new Set<string>();
-    while (pending.length) {
-      const { kind, id } = pending.shift()!,
-        key = `${kind}:${id}`;
+    for (const { kind, id } of pending) {
+      const key = project.entityKey(kind, id);
       if (seen.has(key)) continue;
       seen.add(key);
-      const record = sources.flatMap((source) => [...source.entities.values()]).find((entry) => entry.kind === kind && entry.id === id);
-      if (!record) continue;
-      const data = record.data as T.RowData,
-        local = kind === 'weapon' || kind === 'skill' ? (data.spec as T.RowData) : data;
-      context.entities[key] = composeJson(local, record.composition ?? undefined);
-      if (kind === 'weapon' && local.projectileSpecId) pending.push({ kind: 'projectile', id: String(local.projectileSpecId) });
-      if (kind === 'variant' && local.hullId)
-        pending.push({ kind: 'ship', id: String(local.hullId) }, { kind: 'skin', id: String(local.hullId) });
-      if (kind === 'skin' && local.baseHullId) pending.push({ kind: 'ship', id: String(local.baseHullId) });
+      for (const source of sources) {
+        const record = source.entities.get(key);
+        if (!record) continue;
+        const data = record.data as T.RowData,
+          local = kind === 'weapon' || kind === 'skill' ? (data.spec as T.RowData) : data;
+        const spec = composeJson(local, record.composition ?? undefined);
+        context.entities[key] = spec;
+        if (kind === 'weapon' && typeof spec.projectileSpecId === 'string') pending.push({ kind: 'projectile', id: spec.projectileSpecId });
+        if (kind === 'variant' && typeof spec.hullId === 'string')
+          pending.push({ kind: 'ship', id: spec.hullId }, { kind: 'skin', id: spec.hullId });
+        if (kind === 'skin' && typeof spec.baseHullId === 'string') pending.push({ kind: 'ship', id: spec.baseHullId });
+        break;
+      }
     }
     for (const source of request.sources)
       context.sources[source] = (gameQuery(project, 'query_csv_source_options', { source }) as T.SourceOptionGroup[]).flatMap((group) =>
@@ -382,16 +391,19 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
     for (const source of ['csv:industries.id', 'csv:commodities.id'])
       if (request.sources.includes(source)) {
         const table = source === 'csv:industries.id' ? 'industries' : 'commodities';
-        context.sources[`external:${source}`] = sources
-          .filter((source) => source !== project)
-          .flatMap((source) =>
-            source.tables
-              .get(table)!
-              .rows.filter((row) => !row.isComment)
-              .map((row) => String(row.data.id ?? '')),
-          );
+        const external = new Set<string>();
+        for (const owner of sources) {
+          if (owner === project) continue;
+          for (const { isComment, data } of owner.tables.get(table)!.rows)
+            if (!isComment && typeof data.id === 'string') external.add(data.id);
+        }
+        context.sources[`external:${source}`] = [...external].sort();
       }
-    for (const path of request.files) context.files[path] = sources.some((source) => gameImages.has(source.manifest.modRoot + '/' + path));
+    for (const path of request.files)
+      context.files[path] = sources.some(({ manifest, textFiles }) => {
+        const file = manifest.modRoot + '/' + path;
+        return gameImages.has(file) || textFiles.has(file);
+      });
     if (request.entities.some((entity) => entity.kind === 'skill'))
       for (const source of sources) {
         const text = source.textFiles.get(source.manifest.modRoot + '/data/characters/skills/aptitude_data.csv');
@@ -399,10 +411,16 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
           for (const { data, isComment } of readGameCsv(text).rows)
             if (!isComment && data.id) context.sources[`aptitudeEffect:${data.id}`] ??= [cell(data.effect_skill_id)];
       }
-    for (const name of request.classes)
+    for (const name of request.classes) {
+      const binary = name.replaceAll('.', '/'),
+        source = binary.split('$')[0] + '.java';
       context.classes[name] =
         name.startsWith('com.fs.starfarer.') ||
-        sources.some((source) => source.textFiles.has(source.manifest.modRoot + '/' + name.replaceAll('.', '/') + '.java'));
+        sources.some(({ manifest, textFiles }) => {
+          const root = manifest.modRoot + '/';
+          return textFiles.has(root + source) || textFiles.has(root + 'src/' + source) || textFiles.has(root + binary + '.class');
+        });
+    }
     return context;
   }
   const groups = sources.map((source) => ({
