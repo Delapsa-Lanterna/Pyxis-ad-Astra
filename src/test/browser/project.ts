@@ -1,3 +1,4 @@
+import settingsExclusions from '../../../schemas/settings-exclusions.json';
 import { nexerelinFactionPath } from '@/domain/json-editor/json-config-entities';
 import { associatedSpecKind } from '@/domain/csv-editor/associated-specs';
 import type * as T from '@/shared/types';
@@ -54,6 +55,7 @@ export function createWorkspaceProject(root: string, index: number, files = game
   const entityKey = (kind: T.EntityKind, id: string) => kind + ':' + id;
   let revision = 1;
   let sources: () => GameSource[];
+  let layerSources: () => GameSource[] = () => [];
   const history: T.FileHistorySnapshot = { revision: 0, undoStack: [], redoStack: [] };
   const snapshots: Map<string, string>[] = [];
   const redos: Map<string, string>[] = [];
@@ -187,10 +189,7 @@ export function createWorkspaceProject(root: string, index: number, files = game
         data,
         target,
         document: jsonFileFixture(spec),
-        composition:
-          Array.isArray(manifest.modInfo?.replace) && manifest.modInfo.replace.includes(target.write.relPath)
-            ? { replace: true, layers: [], excluded: [] }
-            : null,
+        composition: null,
         baseVersions: [version(path)],
         resourceRefs: resources(kind, id, spec),
       });
@@ -245,6 +244,49 @@ export function createWorkspaceProject(root: string, index: number, files = game
         baseVersions: [version(root + '/' + path)],
       })),
     );
+    refreshLayers();
+  }
+  function replaces(manifest: T.ProjectManifest, relPath: string) {
+    const replace = manifest.modInfo?.replace;
+    return (
+      relPath !== 'data/config/settings.json' &&
+      Array.isArray(replace) &&
+      replace.some((path) => typeof path === 'string' && path.replaceAll('\\', '/') === relPath)
+    );
+  }
+  function readComposition(relPath: string, layers = layerSources()): T.JsonComposition {
+    return {
+      replace: replaces(manifest, relPath),
+      excluded: relPath === 'data/config/settings.json' ? settingsExclusions : [],
+      layers: layers.flatMap((entry): T.JsonSourceLayer[] => {
+        const { modRoot, sessionId } = entry.manifest;
+        const path = modRoot + '/' + relPath;
+        const text = entry.textFiles.get(path);
+        if (text === undefined) return [];
+        const source: T.EntityFileLocation = { root: modRoot, relPath, path, source: 'core' };
+        if (modRoot !== coreRoot) {
+          source.source = 'reference';
+          source.reference = { sessionId, modRoot };
+        }
+        return [
+          {
+            source,
+            version: entry.version(path),
+            data: JSON.parse(text) as T.RowData,
+            replace: replaces(entry.manifest, relPath),
+          },
+        ];
+      }),
+    };
+  }
+  function refreshLayers() {
+    const layers = layerSources();
+    for (const entity of entities.values()) {
+      if (entity.kind === 'mission') continue;
+      const content = readComposition(entity.target.write.relPath, layers);
+      entity.composition = content.replace || content.layers.length ? content : null;
+    }
+    for (const file of model.miscFiles) file.composition = readComposition(file.relPath, layers);
   }
   function linkVariantSprites() {
     for (const entity of entities.values()) {
@@ -564,8 +606,20 @@ export function createWorkspaceProject(root: string, index: number, files = game
     saveJoint,
     document,
     sources: () => sources(),
-    setSources(value: () => GameSource[]) {
+    refreshLayers,
+    readComposition,
+    setSources(value: () => GameSource[], layers?: () => GameSource[]) {
       sources = value;
+      layerSources =
+        layers ??
+        (() => {
+          const others = value().filter((entry) => entry !== project);
+          return [
+            ...others.filter((entry) => entry.manifest.modRoot === coreRoot),
+            ...others.filter((entry) => entry.manifest.modRoot !== coreRoot),
+          ];
+        });
+      refreshLayers();
       linkVariantSprites();
     },
   };

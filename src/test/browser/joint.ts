@@ -125,9 +125,10 @@ export function buildGameJoint(
     records.set(key, {
       key,
       document: entity.document,
-      composition: entity.composition
-        ? { ...entity.composition, replace: entity.composition.replace || replacePaths.includes(target.write.relPath) }
-        : undefined,
+      composition:
+        source === project && entity.composition
+          ? { ...entity.composition, replace: entity.composition.replace || replacePaths.includes(target.write.relPath) }
+          : undefined,
       target: { kind: 'spec', target },
       source: target.source,
       sourceVersion: entity.baseVersions[0]!,

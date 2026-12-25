@@ -200,6 +200,88 @@ describe('complete browser workspace fixtures', () => {
     expect(projectJsonValue(file.document.content)).toEqual(data);
     expect(file.baseVersions).toEqual(result.baseVersions);
   });
+  it('uses all enabled catalogs but only earlier saved JSON layers, including after reordering and a write', async () => {
+    const workspace = createBrowserWorkspace();
+    const core = workspace.projects[0]!,
+      first = workspace.projects[1]!,
+      owner = workspace.projects[2]!,
+      last = workspace.projects[3]!;
+    const settings = 'data/config/settings.json';
+    const ship = [...owner.entities.values()].find((entry) => entry.kind === 'ship')!;
+    const rel = ship.target.write.relPath;
+    for (const [entry, label] of [
+      [core, 'base'],
+      [first, 'before'],
+      [last, 'after'],
+    ] as const) {
+      entry.textFiles.set(
+        entry.manifest.modRoot + '/' + settings,
+        JSON.stringify({ fps: label, colors: [label], enabled: false, zero: 0, none: null }),
+      );
+      entry.textFiles.set(entry.manifest.modRoot + '/' + rel, JSON.stringify({ hullId: ship.id, inherited: label }));
+    }
+    const receiver = owner.manifest.sessionId,
+      a = first.manifest.sessionId,
+      b = last.manifest.sessionId;
+    const snapshots: T.ReferenceSources[] = [];
+    await workspace.invoke('main', 'register_save_window', {
+      channel: {
+        onmessage: (event: T.ProjectSyncDelivery) => {
+          if (event.kind === 'references') snapshots.push(event.snapshot);
+        },
+      },
+    });
+    const set = (sessionIds: string[], order: string[]) => workspace.invoke('main', 'set_reference_sources', { sessionIds, order });
+    const read = async () => {
+      const file = (await workspace.invoke('main', 'query_misc_config_file', {
+        payload: { sessionId: receiver, kind: 'settings' },
+      })) as T.MiscConfigFile;
+      expect(file.composition.excluded).toHaveLength(30);
+      const obj = composeJson(file.data as T.RowData, file.composition);
+      const record = (await workspace.invoke('main', 'query_entity', {
+        payload: { sessionId: receiver, kind: 'ship', id: ship.id },
+      })) as T.EntityData;
+      return {
+        settings: obj,
+        spec: composeJson(record.data as T.RowData, record.composition!),
+        sources: file.composition.layers.map((l) => l.source.root),
+      };
+    };
+    await set([a, receiver, b], [a, receiver, b]);
+    expect(snapshots.at(-1)!.order).toEqual([a, receiver, b]);
+    expect(owner.sources()).toEqual([owner, first, last, core]);
+    expect(await read()).toMatchObject({
+      settings: { colors: ['base', 'before'], enabled: false, zero: 0, none: null, fps: 'base' },
+      spec: { inherited: 'before' },
+      sources: [coreRoot, first.manifest.modRoot],
+    });
+    await set([b, a], [b, a, receiver]);
+    expect(owner.sources()).toEqual([owner, last, first, core]);
+    expect(await read()).toMatchObject({ settings: { colors: ['base', 'after', 'before'] }, spec: { inherited: 'before' } });
+    await workspace.invoke('main', 'save_project', {
+      request: {
+        id: 'write-settings',
+        edits: [],
+        action: {
+          kind: 'save_misc_config',
+          input: {
+            sessionId: a,
+            modRoot: first.manifest.modRoot,
+            kind: 'settings',
+            document: jsonWriteFixture({ colors: ['written'], fps: 9 }),
+          },
+        },
+      },
+    });
+    expect(await read()).toMatchObject({ settings: { colors: ['base', 'after', 'written'], fps: 'base' } });
+    expect(snapshots.at(-1)!.order).toEqual([b, a, receiver]);
+    first.manifest.modInfo!.replace = [rel.replaceAll('/', '\\'), settings];
+    await set([a, b], [a, b, receiver]);
+    expect((await read()).spec).toEqual({ hullId: ship.id, inherited: 'before' });
+    expect((await read()).settings.colors).toEqual(['base', 'written', 'after']);
+    await set([], [receiver, b, a]);
+    expect(await read()).toMatchObject({ settings: { colors: ['base'] }, spec: { inherited: 'base' }, sources: [coreRoot] });
+  });
   it('retains the source input revision across consecutive saves and late window registration', async () => {
     const { workspace, project, label } = await createSessionRequest(workspaceRoots[0]!, 'owner');
     const updates: T.ReferenceSources[] = [];

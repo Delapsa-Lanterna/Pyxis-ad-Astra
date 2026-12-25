@@ -62,7 +62,12 @@ export function createBrowserWorkspace(
   let referenceSnapshot: T.ReferenceSources = { revision: 0, sources: references };
   let projects = buildProjects();
   function connectProjectSources() {
-    projects.forEach((entry) => entry.setSources(() => sourceList(entry)));
+    projects.forEach((entry) =>
+      entry.setSources(
+        () => sourceList(entry),
+        () => compositionSources(entry),
+      ),
+    );
   }
   connectProjectSources();
   const windows = new Map<
@@ -140,6 +145,17 @@ export function createBrowserWorkspace(
       projects[0]!,
     ].filter((entry, index, all) => all.indexOf(entry) === index);
   }
+  function compositionSources(receiver: ReturnType<typeof project>) {
+    const { order = [] } = referenceSnapshot;
+    const index = order.indexOf(receiver.manifest.sessionId);
+    const preceding = references.filter(({ sessionId }) => {
+      const position = order.indexOf(sessionId);
+      return sessionId !== receiver.manifest.sessionId && (index < 0 || position < 0 || position < index);
+    });
+    return [projects[0]!, ...preceding.map(({ sessionId }) => project(sessionId))].filter(
+      (source, i, all) => source !== receiver && all.indexOf(source) === i,
+    );
+  }
   function javaSources(receiver: ReturnType<typeof project>) {
     return [
       receiver,
@@ -151,7 +167,7 @@ export function createBrowserWorkspace(
         .sources.filter((root) => [...source.textFiles.keys()].some((path) => pathBelongsToRoot(path, root))),
     }));
   }
-  function publishReferences(change?: T.JavaProjectChange, publisher?: string) {
+  function publishReferences(change?: T.JavaProjectChange, publisher?: string, order = referenceSnapshot.order) {
     const result = savedWriteFixture();
     if (change) result.javaProjectChange = change;
     result.sessionUpdates = projects.map((entry) => ({
@@ -159,7 +175,8 @@ export function createBrowserWorkspace(
       content: { manifest: structuredClone(entry.manifest), invalidation: { ...result.invalidation, session: true } },
     }));
     const previous = referenceSnapshot;
-    referenceSnapshot = { revision: ++revision, sources: references };
+    referenceSnapshot = { revision: ++revision, sources: references, order };
+    for (const receiver of projects) if (receiver.manifest.sessionId !== publisher) receiver.refreshLayers();
     if (publisher) {
       const scope = previous.retainedScope;
       referenceSnapshot.retainedScope = scope?.sessionId === publisher ? scope : { sessionId: publisher, revision: previous.revision };
@@ -562,7 +579,11 @@ export function createBrowserWorkspace(
           const { sessionId, modRoot } = project(id).manifest;
           return { sessionId, modRoot };
         });
-        publishReferences({ modRoot: null, sessions: [], sourcePaths: [], configuration: true });
+        publishReferences(
+          { modRoot: null, sessions: [], sourcePaths: [], configuration: true },
+          undefined,
+          (args.order ?? args.sessionIds) as string[],
+        );
         return;
       case 'read_settings':
         return { revision, value: settings, performanceMonitorActive: false };

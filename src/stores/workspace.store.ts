@@ -47,24 +47,59 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const activeSessionId = computed(() => activeManifest.value?.sessionId ?? null);
   const isModView = computed(() => ['mod-overview', 'file-history', 'json-editor', 'table', 'file-browser'].includes(currentView.value));
   const loadedModList = computed(() => [...mods.value.values()]);
-  const referenceableModRoots = computed(() => {
+  const referenceDependents = computed(() => {
     const ready = loadedModList.value.filter((mod) => mod.status === 'ready');
-    const dependencyIds = new Set<string>();
+    const dependents = new Map<string, Set<string>>();
     for (const mod of ready) {
       const dependencies = project.getManifest(mod.modRoot)?.modInfo?.dependencies;
-      if (Array.isArray(dependencies))
-        for (const dependency of dependencies)
-          if (isRowData(dependency) && typeof dependency.id === 'string') dependencyIds.add(dependency.id);
+      if (!Array.isArray(dependencies)) continue;
+      for (const dependency of dependencies) {
+        if (!isRowData(dependency) || typeof dependency.id !== 'string') continue;
+        const roots = dependents.get(dependency.id) ?? new Set<string>();
+        roots.add(mod.modRoot);
+        dependents.set(dependency.id, roots);
+      }
     }
-    return new Set(
-      ready
-        .filter((mod) => {
-          const id = project.getManifest(mod.modRoot)?.modInfo?.id;
-          return mod.referenceable ?? (typeof id === 'string' && dependencyIds.has(id));
-        })
-        .map((mod) => mod.modRoot),
-    );
+    const byRoot = new Map<string, Set<string>>();
+    for (const mod of ready) {
+      const id = project.getManifest(mod.modRoot)?.modInfo?.id;
+      const roots = typeof id === 'string' && dependents.get(id);
+      if (roots) byRoot.set(mod.modRoot, roots);
+    }
+    return byRoot;
   });
+  const referenceableModRoots = computed(
+    () =>
+      new Set(
+        loadedModList.value
+          .filter((mod) => mod.status === 'ready' && (mod.referenceable ?? referenceDependents.value.has(mod.modRoot)))
+          .map((mod) => mod.modRoot),
+      ),
+  );
+  const referenceStatus = ref<'ready' | 'pending' | 'failed'>('ready');
+  const referenceRetry = ref(0);
+  const referencePlan = computed(() => {
+    const sessions = loadedModList.value
+      .filter((mod) => mod.status === 'ready')
+      .map(({ modRoot }) => ({ modRoot, sessionId: project.getSessionId(modRoot)! }));
+    return {
+      order: sessions.map(({ sessionId }) => sessionId),
+      sources: sessions.filter(({ modRoot }) => referenceableModRoots.value.has(modRoot)),
+    };
+  });
+  function referenceOrder(root: string) {
+    const { order, sources } = referencePlan.value;
+    const position = order.indexOf(project.getSessionId(root)!);
+    const others = sources.filter((entry) => entry.modRoot !== root);
+    const core = project.getManifest(root)?.coreAvailable ? ['原版'] : [];
+    const local = mods.value.get(root)!.displayName;
+    const label = ({ modRoot }: { modRoot: string }) => mods.value.get(modRoot)!.displayName;
+    const earlier = new Set(order.slice(0, position));
+    return {
+      lookup: [local, ...others.map(label), ...core],
+      layers: [...core, ...others.filter(({ sessionId }) => earlier.has(sessionId)).map(label), local],
+    };
+  }
   const loadedModCount = computed(() => mods.value.size);
   const hasLoadedMods = computed(() => mods.value.size > 0);
   const hasGameWorkspace = computed(() => gameOverview.value !== null);
@@ -319,6 +354,14 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     loadedModCount,
     loadedModList,
     referenceableModRoots,
+    referenceDependents,
+    referenceStatus,
+    referencePlan,
+    referenceOrder,
+    referenceRetry,
+    retryReferences: () => {
+      referenceRetry.value++;
+    },
     modOpeningFailureList,
     modOpeningFailures,
     mods,

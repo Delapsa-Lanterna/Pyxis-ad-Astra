@@ -33,6 +33,20 @@
         <span v-else class="mod-tab-status" :class="coreStatus" :title="modStatusLabel(coreStatus)"
       /></span>
     </button>
+    <button
+      v-if="modTabs.length"
+      type="button"
+      class="mod-tabs-references ui-button ui-control-button ui-control-row ui-text-soft"
+      aria-haspopup="dialog"
+      :aria-expanded="referencesOpen"
+      @click="referencesOpen = true"
+    >
+      引用顺序
+      <strong v-if="workspace.referenceStatus === 'failed'">更新失败</strong>
+      <span v-else-if="workspace.referenceStatus === 'pending'">应用中</span>
+      <strong v-else>{{ workspace.referenceableModRoots.size }}</strong>
+    </button>
+    <WorkspaceReferences v-if="referencesOpen && modTabs.length" :mods="modTabs" @close="referencesOpen = false" />
     <div class="mod-tabs-list ui-control-row ui-layout-row ui-layout-shrink" role="tablist">
       <div
         v-for="mod in modTabs"
@@ -78,6 +92,7 @@
 </template>
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import WorkspaceReferences from './workspace/WorkspaceReferences.vue';
 import { pathBasename } from '@/shared/lib/paths';
 import { modStatusLabel } from '@/domain/workspace/mod-status';
 import { useWorkspaceNavigationActions } from '@/app/composables/use-workspace-navigation-actions';
@@ -107,6 +122,7 @@ const coreStatus = computed(() => {
   return statuses.includes('error') ? 'error' : statuses.includes('loading') ? 'loading' : 'ready';
 });
 const modTabs = computed(() => workspace.loadedModList.filter((mod) => pathBasename(mod.modRoot).toLowerCase() !== 'starsector-core'));
+const referencesOpen = ref(false);
 const draggedRoot = ref<string | null>(null);
 const dropTarget = ref<{ root: string; after: boolean } | null>(null);
 

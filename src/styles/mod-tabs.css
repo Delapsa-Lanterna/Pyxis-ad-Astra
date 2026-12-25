@@ -5,6 +5,42 @@
   padding: 0 4px;
   border-bottom: 1px solid var(--color-border);
 }
+.mod-tabs-references {
+  flex: none;
+  gap: 4px;
+  padding: 0 8px;
+  height: 24px;
+  border-radius: 4px;
+}
+.mod-tabs-references:hover,
+.mod-tabs-references[aria-expanded='true'] {
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+.reference-order {
+  border-radius: 6px;
+  padding: 12px;
+}
+.reference-actions {
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.reference-actions > strong {
+  flex: none;
+}
+.reference-receiver {
+  flex: 1;
+  min-width: 140px;
+}
+.reference-item {
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border);
+}
+.reference-item > .ui-content-column {
+  flex: 1 1 200px;
+}
 .mod-tabs-list {
   flex: 1;
   gap: 4px;

@@ -96,7 +96,7 @@ function resolveEntity(receiver: WorkspaceProject, kind: T.EntityKind, id: strin
           : { ...resource, source: 'reference', reference: { sessionId: source.manifest.sessionId, modRoot: source.manifest.modRoot } },
       ]),
     );
-    return presentEntity(receiver, { ...entity, target, resourceRefs });
+    return presentEntity(receiver, { ...entity, target, resourceRefs, composition: null });
   }
   return null;
 }
@@ -297,7 +297,10 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
         if (!record) continue;
         const data = record.data as T.RowData,
           local = kind === 'weapon' || kind === 'skill' ? (data.spec as T.RowData) : data;
-        const spec = composeJson(local, record.composition ?? undefined);
+        const spec =
+          source === project
+            ? composeJson(local, record.composition ?? undefined)
+            : composeJson({}, { ...project.readComposition(record.target.write.relPath), replace: false });
         context.entities[key] = spec;
         if (kind === 'weapon' && typeof spec.projectileSpecId === 'string') pending.push({ kind: 'projectile', id: spec.projectileSpecId });
         if (kind === 'variant' && typeof spec.hullId === 'string')

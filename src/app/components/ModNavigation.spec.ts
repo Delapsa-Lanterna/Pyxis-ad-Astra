@@ -6,6 +6,9 @@ import { modNavigationPanelKey, createModNavigationPanel } from '@/app/composabl
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { useCoreAssetsStore } from '@/stores/core-assets.store';
 import { useDraftSessionsStore } from '@/stores/draft-sessions.store';
+import { editorUiStubs } from '@/test/unit/ui-stubs';
+import { useProjectStore } from '@/stores/project.store';
+import { sessionUpdateFixture } from '@/test/fixtures/write-result';
 import ModNavigation from './ModNavigation.vue';
 import ModTabsBar from './ModTabsBar.vue';
 
@@ -68,6 +71,80 @@ describe('workspace navigation controls', () => {
     );
     expect(button.get('svg').element.nextElementSibling).toBe(light.element);
     view.unmount();
+  });
+  it('shows the current lookup and composition order and edits references without changing the active page', async () => {
+    const workspace = useWorkspaceStore();
+    const project = useProjectStore();
+    const add = (id: string, dependencies: string[] = []) => {
+      const modRoot = 'M:/' + id;
+      if (!workspace.mods.has(modRoot)) workspace.registerMod({ modRoot, displayName: id, version: '', status: 'ready' });
+      project.registerProjectManifest({
+        ...sessionUpdateFixture(id, modRoot).content.manifest,
+        coreAvailable: true,
+        modInfo: { id, dependencies: dependencies.map((id) => ({ id })) },
+      });
+    };
+    add('navigation', ['one', 'one', 'two']);
+    add('one');
+    add('two');
+    workspace.moveMod('M:/one', 'M:/navigation', false);
+    workspace.activateModTable('M:/navigation');
+    const view = mount(ModTabsBar, {
+      props: { refreshActions },
+      global: { stubs: { ...editorUiStubs, 'n-modal': { template: '<section><slot/></section>' } } },
+    });
+    try {
+      const entry = view.get('.mod-tabs-references');
+      expect(entry.text()).toContain('2');
+      await entry.trigger('click');
+      expect(entry.attributes('aria-expanded')).toBe('true');
+      const summary = () => view.get('.reference-order').text();
+      const row = (name: string) => view.get('[aria-label="' + name + '"]');
+      const act = (name: string, text: string) =>
+        row(name)
+          .findAll('button')
+          .find((button) => button.text() === text)!;
+      expect(summary()).toContain('Navigation → one → two → 原版');
+      expect(summary()).toContain('原版 → one → Navigation');
+      expect(row('one').text()).toContain('自动开启，依赖方：Navigation');
+      expect(row('one').text()).not.toContain('Navigation、Navigation');
+      expect(act('one', '上移').attributes()).toHaveProperty('disabled');
+      expect(act('two', '下移').attributes()).toHaveProperty('disabled');
+      await act('two', '上移').trigger('click');
+      expect(summary()).toContain('原版 → one → two → Navigation');
+      await act('two', '关闭').trigger('click');
+      expect(summary()).toContain('Navigation → one → 原版');
+      expect(act('two', '关闭').attributes('aria-pressed')).toBe('true');
+      await act('one', '下移').trigger('click');
+      await act('two', '自动').trigger('click');
+      expect(summary()).toContain('原版 → two → one → Navigation');
+      await act('Navigation', '开启').trigger('click');
+      expect(summary()).toContain('Navigation → two → one → 原版');
+      expect(workspace.toPersistedState().mods.map((m) => [m.modRoot, m.referenceable])).toEqual([
+        ['M:/two', undefined],
+        ['M:/one', undefined],
+        ['M:/navigation', true],
+      ]);
+      await view.get('select').setValue(JSON.stringify('M:/one'));
+      expect(summary()).toContain('one → two → Navigation → 原版');
+      expect(summary()).toContain('原版 → two → one');
+      workspace.updateModStatus('M:/two', 'loading');
+      await flushPromises();
+      expect(act('two', '自动').attributes()).toHaveProperty('disabled');
+      expect(summary()).toContain('原版 → one');
+      expect(workspace.currentView).toBe('table');
+      expect(workspace.activeModRoot).toBe('M:/navigation');
+      workspace.referenceStatus = 'pending';
+      await flushPromises();
+      expect(summary()).toContain('正在应用引用顺序');
+      workspace.referenceStatus = 'failed';
+      await flushPromises();
+      expect(summary()).toContain('引用顺序更新失败');
+      await view.get('[role=alert] button').trigger('click');
+      expect(workspace.referenceRetry).toBe(1);
+    } finally {
+      view.unmount();
+    }
   });
   it('commits a dropped tab order and preserves flags, selection and cancelled drags', async () => {
     const workspace = useWorkspaceStore();

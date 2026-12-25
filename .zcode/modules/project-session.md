@@ -31,6 +31,7 @@
 
 ### 消费
 
+- `schemas/settings-exclusions.json`：游戏设置的补充来源须跳过的字段名。
 - `src-tauri/src/app_data_dir.rs`：持久化来源索引所属的工具私有目录解析。
 - `src-tauri/src/domain/csv_column_order.rs`：从唯一 CSV schema 提取标准列并维护补列顺序。
 - `src-tauri/src/domain/json_composition.rs`：正式来源组合消费的游戏 JSON 纯规则。
@@ -44,6 +45,7 @@
 - `src-tauri/src/models/serde_fields.rs`：会话输入字段的空值转换与非空字符串归一化。
 - `src-tauri/src/parsers/alex_csv.rs`：game 公开入口所导出的 CSV 内容读取与简单写出实现。
 - `src-tauri/src/parsers/game/`：游戏 JSON/CSV 的正式读取入口、文档方法、数值及文本格式能力。
+- `src-tauri/src/parsers/tool_json.rs`：内嵌排除清单的标准 JSON 读取。
 - `src-tauri/src/services/app_settings.rs`：正式快照、revision、串行写盘、目录回调结果接纳及装配传入的运行参数提交动作。
 - `src-tauri/src/services/project/performance.rs`：ProjectSession 阶段计时。
 - `src-tauri/src/services/project/sources/`：成套来源内容、版本与解析成果读取。

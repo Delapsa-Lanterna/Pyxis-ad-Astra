@@ -190,6 +190,44 @@ describe('workspace shell listener lifecycle', () => {
     wrapper.unmount();
   });
 
+  it('holds the latest publication pending and can explicitly republish a failed removal', async () => {
+    const wrapper = mountShell();
+    await flushPromises();
+    const workspace = useWorkspaceStore();
+    const modRoot = 'M:/source';
+    useProjectStore().registerProjectManifest(sessionUpdateFixture('source', modRoot).content.manifest);
+    let finish!: () => void;
+    const first = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    let fail!: (error: Error) => void;
+    mocks.publish.mockReturnValueOnce(first).mockImplementationOnce(
+      () =>
+        new Promise<void>((_, reject) => {
+          fail = reject;
+        }),
+    );
+    workspace.registerMod({ modRoot, displayName: 'source', version: '', status: 'ready', referenceable: true });
+    await flushPromises();
+    expect(workspace.referenceStatus).toBe('pending');
+    workspace.setModReferenceable(modRoot, false);
+    await flushPromises();
+    expect(mocks.publish).toHaveBeenCalledTimes(1);
+    finish();
+    await flushPromises();
+    expect(mocks.publish).toHaveBeenNthCalledWith(2, [], ['source']);
+    expect(workspace.referenceStatus).toBe('pending');
+    const error = new Error('Unavailable');
+    fail(error);
+    await flushPromises();
+    expect(workspace.referenceStatus).toBe('failed');
+    expect(feedback.error).toHaveBeenCalledWith(error, '更新引用来源失败');
+    workspace.retryReferences();
+    await flushPromises();
+    expect(mocks.publish).toHaveBeenNthCalledWith(3, [], ['source']);
+    expect(workspace.referenceStatus).toBe('ready');
+    wrapper.unmount();
+  });
   it('publishes changed reference sequences and releases the shell after startup', async () => {
     mocks.restore.mockImplementation(async () => {});
     const wrapper = mountShell();

@@ -19,7 +19,6 @@ import { buildModOpeningFailure, modOpeningFailureNotice } from '@/domain/projec
 import { AppError, formatError } from '@/shared/lib/errors';
 import { useCsvSaveParticipants } from '@/app/composables/csv-editor/use-csv-save-participants';
 import { publishReferenceSources } from '@/orchestrators/project-sync.orchestrator';
-import { useProjectStore } from '@/stores/project.store';
 
 // Main-window-only bootstrap: startup restore, workspace-state persistence and
 // window save events run once per application shell, never per page component.
@@ -38,25 +37,25 @@ export function useWorkspaceShellLifecycle(
   let workspacePersistence: WorkspacePersistenceWatcher | null = null;
   let disposed = false;
   let publishing = Promise.resolve();
-  watch(
-    () => {
-      const sessions = workspace.loadedModList
-        .filter((mod) => mod.status === 'ready')
-        .map((mod) => ({ sessionId: useProjectStore().getSessionId(mod.modRoot)!, modRoot: mod.modRoot }));
-      return {
-        order: sessions.map((session) => session.sessionId),
-        sources: sessions.filter((session) => workspace.referenceableModRoots.has(session.modRoot)),
-      };
-    },
-    ({ sources, order }, previous) => {
-      // Tab order only selects preceding layers while a reference source exists.
-      if (!sources.length && !previous.sources.length) return;
-      if (JSON.stringify([sources, order]) === JSON.stringify([previous.sources, previous.order])) return;
-      publishing = publishing
-        .then(() => (disposed ? undefined : publishReferenceSources(sources, order)))
-        .catch((error) => feedback.error(error, '更新引用来源失败'));
-    },
-  );
+  let latest = 0;
+  watch([() => workspace.referencePlan, () => workspace.referenceRetry], ([plan, retry], [previous, attempted]) => {
+    const { sources, order } = plan;
+    // Tab order only selects preceding layers while a reference source exists.
+    if (retry === attempted && ((!sources.length && !previous.sources.length) || JSON.stringify(plan) === JSON.stringify(previous))) return;
+    const request = ++latest;
+    workspace.referenceStatus = 'pending';
+    publishing = publishing.then(async () => {
+      if (disposed) return;
+      try {
+        await publishReferenceSources(sources, order);
+        if (!disposed && latest === request) workspace.referenceStatus = 'ready';
+      } catch (error) {
+        if (disposed) return;
+        if (latest === request) workspace.referenceStatus = 'failed';
+        feedback.error(error, '更新引用来源失败');
+      }
+    });
+  });
 
   onMounted(async () => {
     recordLogBestEffort({

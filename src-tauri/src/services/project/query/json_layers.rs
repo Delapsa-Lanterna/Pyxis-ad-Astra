@@ -8,12 +8,13 @@ use crate::models::file_content::JsonFileContent;
 use crate::models::{
     EntityFileLocation, JsonComposition, JsonSourceLayer, ResourceSource, windows_path_key,
 };
+use crate::parsers;
 #[cfg(test)]
 use crate::test_support::work_counts;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 pub(crate) fn read_json_document(
     session_id: &str,
@@ -146,7 +147,13 @@ impl JsonLayerBatch {
             }
         }
         let excluded = if relative == "data/config/settings.json" {
-            "vsync refreshRate fps devMode godMode playtestingMode colorblindMode resolutionOverride forceAspectRatio autoturnMode showEnemyWaypoints windowLocationX windowLocationY undecoratedWindow enableSoundFilters allowAnyJavaVersion allowForceQuitInIronMode useDefaultMouseCursor queryMaxAASamples maxAASamples aaSamplesOverride screenScaleOverride refreshRateOverride baseMemoryRequired maxMemoryFractionOfTotal minMemoryMB maxMemoryMB allowJVMRestartFromLauncher allowJVMRestartFromLauncherInDevMode requireTypingDeleteToDeleteSave".split_whitespace().map(str::to_owned).collect()
+            static EXCLUDED: LazyLock<Vec<String>> = LazyLock::new(|| {
+                parsers::parse_persisted_json(include_str!(
+                    "../../../../../schemas/settings-exclusions.json"
+                ))
+                .expect("bundled game settings exclusions")
+            });
+            EXCLUDED.clone()
         } else {
             Vec::new()
         };
