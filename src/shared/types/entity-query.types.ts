@@ -1,5 +1,5 @@
 import type { CsvTableKey, EntityEditTarget, EntityKind, FileVersion, ResourceRef } from './project-identity.types';
-import type { JsonValue } from './json.types';
+import type { JsonValue, RowData } from './json.types';
 import type { JsonComposition } from './json-composition.types';
 import type { JsonFileContent } from './file-content.types';
 
@@ -21,6 +21,17 @@ export interface QueryEntityPayload {
 export type EntityLocationTarget =
   { kind: 'table'; table: CsvTableKey; rowKey: string } | { kind: 'skin' | 'variant' | 'faction' | 'mission' } | { kind: 'projectile' };
 export type EntityLocationEntry = EntityLocationTarget & { id: string; name: string };
+
+export type EntityRecordKind = Exclude<EntityKind, 'mission'>;
+export interface EntityRecordSelection {
+  core: boolean;
+  id?: string;
+  tables: Partial<Record<CsvTableKey, string[]>>;
+  files: Partial<Record<EntityRecordKind, string[]>>;
+}
+export type EntityRecord = { id: string; name: string; data: RowData } & (
+  { kind: 'table'; table: CsvTableKey; rowKey: string } | { kind: 'file'; entityKind: EntityRecordKind; relPath: string }
+);
 
 export interface QueryEntityListPayload {
   sessionId: string;

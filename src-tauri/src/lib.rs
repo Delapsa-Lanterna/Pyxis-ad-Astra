@@ -208,6 +208,7 @@ pub fn run() {
                     commands::prepare_joint_edit,
                     commands::query_entity_list,
                     commands::query_entity_locations,
+                    commands::query_entity_records,
                     commands::query_draft_resources,
                     commands::query_engine_render_assets,
                     commands::query_resource_data_urls,

@@ -6,6 +6,7 @@ import { capabilityBoundaryRule } from '../../capabilities/capability-boundary.m
 /** @type {Parameters<typeof testCapabilities>[0]} */
 const cases = [
   ['close-save', 'src/app/composables/use-app-close-participant.ts', 'src/orchestrators/project-sync.orchestrator.ts', 'runCloseSave'],
+  ['entity-records', 'src/app/composables/use-workspace-entity-relations.ts', 'src/services/entity-query.service.ts', 'queryEntityRecords'],
   [
     'entity-locations',
     'src/app/composables/use-workspace-entity-search.ts',

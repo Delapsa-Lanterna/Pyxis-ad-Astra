@@ -1,7 +1,8 @@
 use crate::errors::AppError;
 use crate::models::{
     EntityData, EntityIdentityIntent, EntityIdentityIntentPayload, EntityLocationEntry,
-    EntityLocationsPayload, EntityTargetSnapshot, QueryEntityListPayload, QueryEntityPayload,
+    EntityLocationsPayload, EntityRecord, EntityRecordsPayload, EntityTargetSnapshot,
+    QueryEntityListPayload, QueryEntityPayload,
 };
 use crate::services;
 
@@ -15,6 +16,11 @@ pub fn query_entity_locations(
     payload: EntityLocationsPayload,
 ) -> Result<Vec<EntityLocationEntry>, AppError> {
     services::query_entity_locations(&payload.session_id)
+}
+
+#[command_macros::command(async)]
+pub fn query_entity_records(payload: EntityRecordsPayload) -> Result<Vec<EntityRecord>, AppError> {
+    services::query_entity_records(&payload.session_id, &payload.selection)
 }
 
 #[command_macros::command(async)]

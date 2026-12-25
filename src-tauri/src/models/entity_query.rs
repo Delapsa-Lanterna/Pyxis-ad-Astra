@@ -4,7 +4,7 @@ use super::{
 };
 use crate::models::file_content::JsonFileContent;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -39,6 +39,49 @@ pub struct EntityLocationsPayload {
     pub session_id: ProjectSessionId,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EntityRecordsPayload {
+    pub session_id: ProjectSessionId,
+    #[serde(flatten)]
+    pub selection: EntityRecordSelection,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EntityRecordSelection {
+    pub core: bool,
+    pub id: Option<String>,
+    pub tables: BTreeMap<CsvTableKey, Vec<String>>,
+    pub files: BTreeMap<EntityKind, Vec<String>>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct EntityRecord {
+    pub id: String,
+    pub name: String,
+    pub data: Map<String, Value>,
+    #[serde(flatten)]
+    pub target: EntityRecordTarget,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum EntityRecordTarget {
+    Table {
+        table: CsvTableKey,
+        row_key: String,
+    },
+    File {
+        entity_kind: EntityKind,
+        rel_path: String,
+    },
+}
+
 #[derive(Debug, Serialize)]
 pub struct EntityLocationEntry {
     pub id: String,
@@ -68,6 +111,21 @@ mod tests {
     #[cfg(test)]
     use crate::models::{EntityEditTarget, EntityFileLocation, EntityTargetState, ResourceSource};
     use serde_json::{Map, json};
+
+    #[test]
+    fn entity_fields_accept_session_and_projected_keys() {
+        let input: EntityRecordsPayload = serde_json::from_value(json!({
+            "sessionId":"sample","core":true,"tables":{"ships":["armor rating"]},"files":{"ship":["builtInWeapons"]}
+        })).unwrap();
+        assert_eq!(input.session_id, "sample");
+        assert!(input.selection.core);
+        assert_eq!(
+            input.selection.tables[&CsvTableKey::Ships],
+            ["armor rating"]
+        );
+        assert_eq!(input.selection.files[&EntityKind::Ship], ["builtInWeapons"]);
+        assert_eq!(input.selection.id, None);
+    }
 
     #[test]
     fn entity_data_serializes_empty_resource_refs_explicitly() {

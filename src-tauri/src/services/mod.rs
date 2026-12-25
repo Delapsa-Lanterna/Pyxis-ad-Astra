@@ -37,6 +37,7 @@ pub(crate) use project::query::csv_window::{
 pub(crate) use project::query::entities::{
     query_entity, query_entity_list, query_entity_locations,
 };
+pub(crate) use project::query::entity_records::query_entity_records;
 pub(crate) use project::query::entity_targets::{
     query_entity_edit_target, query_entity_identity_intent, query_file_entity_target,
     query_identity_versions,

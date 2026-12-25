@@ -5,6 +5,7 @@ import { querySourceOptionCatalog, queryImageSourceOptions } from './source-cata
 import { querySessionHullReferences } from './hull-reference.service';
 import {
   queryEntityLocations,
+  queryEntityRecords,
   querySessionEntity,
   querySessionEntityList,
   querySessionEntityEditTarget,
@@ -72,6 +73,12 @@ const cases: Array<[string, () => Promise<unknown>, object, unknown]> = [
     { groups: [], hullNames: {}, sprites: {}, builtInWeaponSlots: {} },
   ],
   ['query_entity', () => querySessionEntity(sessionId, 'ship', 'demo'), { sessionId, kind: 'ship', id: 'demo' }, null],
+  [
+    'query_entity_records',
+    () => queryEntityRecords(sessionId, { core: false, id: 'demo', tables: { ships: ['armor rating'] }, files: {} }),
+    { sessionId, core: false, id: 'demo', tables: { ships: ['armor rating'] }, files: {} },
+    [],
+  ],
   ['query_entity_locations', () => queryEntityLocations(sessionId), { sessionId }, []],
   ['query_entity_list', () => querySessionEntityList(sessionId, 'ship'), { sessionId, kind: 'ship' }, []],
   [

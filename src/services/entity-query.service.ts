@@ -2,6 +2,8 @@ import { matchesEntityQueryScope } from '@/domain/project/query-scopes';
 import type {
   EntityData,
   EntityLocationEntry,
+  EntityRecord,
+  EntityRecordSelection,
   EntityTargetSnapshot,
   EntityIdentityIntent,
   QueryEntityPayload,
@@ -43,6 +45,29 @@ const locations = new CachedSessionQuery<Record<string, never>, EntityLocationEn
 
 export function queryEntityLocations(sessionId: string, signal?: AbortSignal) {
   return locations.read(sessionId, {}, signal);
+}
+
+const records = new CachedSessionQuery<EntityRecordSelection, EntityRecord[]>({
+  queryKind: 'entity-list',
+  load: ({ sessionId, parameters }) => invokeCommand('query_entity_records', { payload: { sessionId, ...parameters } }),
+  invalidates: ({ tables, files, core, id }, changes) => {
+    const matches = (entry: ProjectInvalidation['entities'][number]) =>
+      Object.hasOwn(files, entry.kind) && (!id || !entry.id || entry.id === id);
+    return (
+      changes.tables.some((table) => Object.hasOwn(tables, table)) ||
+      changes.entities.some(matches) ||
+      (core && changes.resources.some(({ source }) => source === 'core')) ||
+      changes.queryScopes.some((scope) =>
+        scope.kind === 'csv-table-window'
+          ? !scope.table || Object.hasOwn(tables, scope.table)
+          : (scope.kind === 'entity-list' || scope.kind === 'entity-detail') && (!scope.entity || matches(scope.entity)),
+      )
+    );
+  },
+});
+
+export function queryEntityRecords(sessionId: string, selection: EntityRecordSelection, signal?: AbortSignal) {
+  return records.read(sessionId, selection, signal);
 }
 
 const readEditTarget = {

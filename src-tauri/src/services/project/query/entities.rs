@@ -11,7 +11,6 @@ use crate::models::{
     CsvTableKey, EntityData, EntityKind, EntityLocationEntry, EntityLocationTarget, ResourceSource,
 };
 use crate::services::project::sources::core;
-use crate::services::project::sources::documents::LoadedSpecRecord;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -216,27 +215,58 @@ pub fn query_entity_list(session_id: &str, kind: EntityKind) -> AppResult<Vec<En
     Ok(records)
 }
 
-fn local_spec_paths(session: &ProjectSession, kind: EntityKind) -> BTreeMap<String, String> {
+pub(super) fn visit_local_specs(
+    session: &ProjectSession,
+    kind: EntityKind,
+    mut visit: impl FnMut(&str, &str, &Value),
+) {
     if let Some(records) = session.spec_records(kind) {
-        return records
-            .iter()
-            .filter(|(_, record)| record.location.source == ResourceSource::Mod)
-            .map(|(id, record)| (id.clone(), record.location.rel_path.clone()))
-            .collect();
+        for (id, file) in records {
+            if file.location.source == ResourceSource::Mod {
+                visit(id, &file.location.rel_path, &file.data);
+            }
+        }
+    } else if kind == EntityKind::Variant {
+        for file in session.variant_files.iter() {
+            visit(&file.variant_id, &file.rel_path, &file.data);
+        }
+    } else if kind == EntityKind::Skin {
+        for file in session.skin_files.iter() {
+            visit(&file.skin_hull_id, &file.rel_path, &file.data);
+        }
     }
-    match kind {
-        EntityKind::Variant => session
-            .variant_files
-            .iter()
-            .map(|file| (file.variant_id.clone(), file.rel_path.clone()))
-            .collect(),
-        EntityKind::Skin => session
-            .skin_files
-            .iter()
-            .map(|file| (file.skin_hull_id.clone(), file.rel_path.clone()))
-            .collect(),
-        _ => BTreeMap::new(),
+}
+
+pub(super) fn visit_core_specs(
+    root: &str,
+    kind: EntityKind,
+    mut visit: impl FnMut(&str, &str, &Value),
+) -> AppResult<()> {
+    let files = match kind {
+        EntityKind::Variant => {
+            for file in core::load_core_variant_files(root)?.iter() {
+                visit(&file.variant_id, &file.rel_path, &file.data);
+            }
+            return Ok(());
+        }
+        EntityKind::Skin => {
+            for file in core::load_core_skin_files(root)?.iter() {
+                visit(&file.skin_hull_id, &file.rel_path, &file.data);
+            }
+            return Ok(());
+        }
+        EntityKind::Mission => return Ok(()),
+        EntityKind::Ship => core::load_core_ship_files(root)?,
+        EntityKind::Weapon => core::load_core_weapon_specs(root)?,
+        EntityKind::Projectile => core::load_core_projectile_specs(root)?,
+        EntityKind::System => core::load_core_system_files(root)?,
+        EntityKind::Skill => core::load_core_skill_files(root)?,
+        EntityKind::Faction => core::load_core_faction_files(root)?,
+    };
+    for (id, file) in files.iter() {
+        visit(id, &file.location.rel_path, &file.data);
     }
+    Ok(())
 }
 
 /// Returns physical spec identities across the session's authorized sources.
@@ -244,38 +274,17 @@ pub(in crate::services::project) fn entity_spec_paths(
     session: &ProjectSession,
     kind: EntityKind,
 ) -> AppResult<BTreeMap<String, String>> {
-    let paths = |records: &BTreeMap<String, LoadedSpecRecord>| {
-        records
-            .iter()
-            .map(|(id, record)| (id.clone(), record.location.rel_path.clone()))
-            .collect::<BTreeMap<_, _>>()
+    let mut available = BTreeMap::new();
+    let mut remember = |id: &str, path: &str, _: &Value| {
+        available.insert(id.to_owned(), path.to_owned());
     };
-    let mut available = if let Some(root) = &session.manifest.starsector_root {
-        match kind {
-            EntityKind::Ship => paths(core::load_core_ship_files(root)?.as_ref()),
-            EntityKind::Weapon => paths(core::load_core_weapon_specs(root)?.as_ref()),
-            EntityKind::Projectile => paths(core::load_core_projectile_specs(root)?.as_ref()),
-            EntityKind::System => paths(core::load_core_system_files(root)?.as_ref()),
-            EntityKind::Skill => paths(core::load_core_skill_files(root)?.as_ref()),
-            EntityKind::Faction => paths(core::load_core_faction_files(root)?.as_ref()),
-            EntityKind::Variant => core::load_core_variant_files(root)?
-                .iter()
-                .map(|file| (file.variant_id.clone(), file.rel_path.clone()))
-                .collect(),
-            EntityKind::Skin => core::load_core_skin_files(root)?
-                .iter()
-                .map(|file| (file.skin_hull_id.clone(), file.rel_path.clone()))
-                .collect(),
-            EntityKind::Mission => BTreeMap::new(),
-        }
-    } else {
-        BTreeMap::new()
-    };
-
-    for view in session.references.iter().rev() {
-        available.extend(local_spec_paths(&view.session, kind));
+    if let Some(root) = &session.manifest.starsector_root {
+        visit_core_specs(root, kind, &mut remember)?;
     }
-    available.extend(local_spec_paths(session, kind));
+    for view in session.references.iter().rev() {
+        visit_local_specs(&view.session, kind, &mut remember);
+    }
+    visit_local_specs(session, kind, remember);
     available.retain(|id, _| entity_definitions::csv_id_active(kind, id));
     Ok(available)
 }

@@ -633,6 +633,42 @@ export function createBrowserWorkspace(
           overview: null,
           warnings: [],
         };
+      case 'query_entity_records': {
+        const input = payload as unknown as T.EntityRecordSelection;
+        const source = input.core ? projects[0]! : receiver;
+        const records: T.EntityRecord[] = [];
+        function select(data: T.RowData, keys: string[]) {
+          return Object.fromEntries(keys.filter((key) => Object.hasOwn(data, key)).map((key) => [key, data[key]!]));
+        }
+        for (const [table, value] of source.tables) {
+          const keys = input.tables[table];
+          if (!keys) continue;
+          for (const [index, row] of value.rows.entries()) {
+            if (!isCsvBusinessRow(row, table)) continue;
+            const id = cell(row.data[csvIdentityColumn(table)]).trim();
+            if (!id || (input.id !== undefined && id !== input.id)) continue;
+            const rowKey = input.core ? table + ':source:' + index : row.rowKey;
+            records.push({ kind: 'table', table, rowKey, id, name: cell(row.data.name).trim(), data: select(row.data, keys) });
+          }
+        }
+        for (const { kind, id, target, document } of source.entities.values()) {
+          if (kind === 'mission' || (input.id !== undefined && id !== input.id)) continue;
+          const keys = input.files[kind];
+          if (!keys) continue;
+          const data = projectJsonValue(document!.content) as T.RowData;
+          const name =
+            kind === 'ship' || kind === 'skin' ? data.hullName : kind === 'faction' || kind === 'variant' ? data.displayName : data.name;
+          records.push({
+            kind: 'file',
+            entityKind: kind,
+            relPath: target.write.relPath,
+            id,
+            name: cell(name).trim(),
+            data: select(data, keys),
+          });
+        }
+        return structuredClone(records);
+      }
       case 'query_entity_locations': {
         const entries: T.EntityLocationEntry[] = [];
         for (const [table, value] of receiver.tables) {

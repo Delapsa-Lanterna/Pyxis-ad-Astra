@@ -11,8 +11,9 @@
 - `src-tauri/src/commands/entity_query.rs`：实体、目标及身份意图查询 command。
 - `src-tauri/src/services/project/query/entities.rs`：按实际来源装配详情与列表。
 - `src-tauri/src/services/project/query/entity_presentation.rs`：实体是否参与组合的判定及对外内容、目标和资源呈现装配。
+- `src-tauri/src/services/project/query/entity_records.rs`：本地或原版的按列、字段和 ID 投影。
 - `src-tauri/src/services/project/query/entity_targets.rs`：实际编辑目标、身份意图及正式版本范围。
-- `src/services/entity-query.service.ts`：实体定位目录、详情、列表、目标及身份意图的查询定义与失效选择。
+- `src/services/entity-query.service.ts`：实体定位目录、实体字段投影、详情、列表、目标及身份意图的查询定义与失效选择。
 
 ### 消费
 
@@ -44,6 +45,7 @@
 
 - 后端按登记的实体种类和实际来源交付只读内容、目标与版本。
 - 实体定位目录按会话交付本地业务表行、皮肤、装配、势力、战役和弹体的名称与身份；表行包含所属表和正式行键，按表格和实体变化失效。
+- 实体字段投影按需读取单个已就绪项目的本地或原版物理记录，仅交付身份、名称及选定字段，保留同 ID 的多条业务行和嵌套值。表行使用本地正式行键或原版来源序号，规格、装配、皮肤和势力使用文件身份及相对路径。此读取独立于编辑目标登记、图片解析和快速定位目录。
 - 实体列表一次准备实际来源和关联记录，前端业务 mapper 交付所属可写快照。
 - EntityListEntry 交付正式列表内容，查询按资源产品和批量目标共同装配 EntityData。
 - 实体查询拥有参数、返回和失效规则，会话缓存拥有共享请求和就绪结果。

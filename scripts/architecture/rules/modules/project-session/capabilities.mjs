@@ -63,7 +63,7 @@ export const projectCapabilities = [
     },
     {
       capability: 'session-query-load',
-      names: ['querySessionEntity', 'querySessionEntityList', 'queryEntityLocations'],
+      names: ['querySessionEntity', 'querySessionEntityList', 'queryEntityLocations', 'queryEntityRecords'],
       owners: readOwners,
     },
     { capability: 'session-identity-intent', names: ['querySessionEntityIdentityIntent'], owners: [{ layer: 'services' }] },

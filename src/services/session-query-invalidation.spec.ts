@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { queryMiscConfigFiles, queryMiscConfigFile } from './misc-config.service';
 import {
   querySessionEntity,
+  queryEntityRecords,
   querySessionEntityList,
   querySessionEntityEditTarget,
   querySessionEntityIdentityIntent,
@@ -85,6 +86,27 @@ const cases: Array<{
     value: null,
   },
   { name: 'entity-detail', read: () => querySessionEntity(session, 'ship', 'demo'), matching: detail, unrelated, value: null },
+  {
+    name: 'entity-records:table',
+    read: () => queryEntityRecords(session, { core: false, tables: { weapons: ['OPs'] }, files: {} }),
+    matching: { ...empty, tables: ['weapons'] },
+    unrelated: { ...empty, tables: ['wings'] },
+    value: [],
+  },
+  {
+    name: 'entity-records:file',
+    read: () => queryEntityRecords(session, { core: false, id: 'demo', tables: {}, files: { ship: ['builtInWeapons'] } }),
+    matching: detail,
+    unrelated,
+    value: [],
+  },
+  {
+    name: 'entity-records:core',
+    read: () => queryEntityRecords(session, { core: true, tables: {}, files: { ship: ['builtInWeapons'] } }),
+    matching: { ...empty, resources: [{ source: 'core', relPath: 'data/hulls' }] },
+    unrelated: { ...empty, resources: [{ source: 'mod', relPath: 'graphics' }] },
+    value: [],
+  },
   {
     name: 'entity-list',
     read: () => querySessionEntityList(session, 'ship'),
@@ -243,6 +265,7 @@ describe('business-owned query invalidation', () => {
     cases.filter(
       ({ name }) =>
         name.startsWith('config:') ||
+        name.startsWith('entity-records:') ||
         name.startsWith('csv-validation:') ||
         name.startsWith('joint-edit-catalog:') ||
         ['entity-detail', 'entity-list', 'csv-table-window', 'csv-row-preview', 'csv-source-options', 'hull-references'].includes(name),

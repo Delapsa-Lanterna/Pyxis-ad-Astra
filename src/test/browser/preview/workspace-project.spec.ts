@@ -114,6 +114,54 @@ describe('complete browser workspace fixtures', () => {
     project.textFiles.set(modRoot + '/' + relPath, 'edited');
     expect((await search('TXT')).entries.find((entry) => entry.relPath === relPath)!.sizeBytes).toBe(6);
   });
+  it('projects only selected physical fields from one source and preserves duplicate rows and weapon slots', async () => {
+    const local = workspaceRoots[0]!;
+    const files = new Map([[local + '/mod_info.json', '{"id":"local"}']]);
+    for (const root of [local, coreRoot]) {
+      const cost = root === local ? '1.5' : '13';
+      files.set(
+        root + '/data/weapons/weapon_data.csv',
+        'id,name,OPs,custom\n#gun,Comment,0,keep\n,Empty,0,keep\ngun,First,' + cost + ',keep\ngun,Second,2,keep\n',
+      );
+      files.set(root + '/data/weapons/gun.wpn', '{"id":"gun","projectileSpecId":"shot","turretSprite":"image.png"}');
+      files.set(
+        root + '/data/variants/sample.variant',
+        '{"variantId":"sample","hullId":"ship","weaponGroups":[{"weapons":{"A":"gun","B":"gun"}}]}',
+      );
+    }
+    const workspace = createBrowserWorkspace('light', () =>
+      [coreRoot, local].map((root, index) => createWorkspaceProject(root, index, files)),
+    );
+    const sessionId = workspace.projects[1]!.manifest.sessionId;
+    for (const core of [false, true]) {
+      const selection = {
+        core,
+        tables: { weapons: ['OPs'], hullmods: ['cost_frigate'] },
+        files: { variant: ['weaponGroups'], weapon: ['projectileSpecId'] },
+      } satisfies T.EntityRecordSelection;
+      const query = (id?: string) =>
+        workspace.invoke('main', 'query_entity_records', { payload: { sessionId, ...selection, id } }) as Promise<T.EntityRecord[]>;
+      const records = await query();
+      expect(records).toHaveLength(4);
+      expect(records[0]!.data).toEqual({ OPs: core ? '13' : '1.5' });
+      const rows = records.filter((record) => record.kind === 'table');
+      expect(rows).toHaveLength(2);
+      expect(rows[0]!.rowKey).not.toBe(rows[1]!.rowKey);
+      expect(records).toContainEqual({
+        kind: 'file',
+        entityKind: 'weapon',
+        relPath: 'data/weapons/gun.wpn',
+        name: '',
+        id: 'gun',
+        data: { projectileSpecId: 'shot' },
+      });
+      const groups = records.find((entry) => entry.id === 'sample')!.data;
+      expect(groups).toEqual({ weaponGroups: [{ weapons: { A: 'gun', B: 'gun' } }] });
+      expect(await query('gun')).toHaveLength(3);
+      groups.weaponGroups = [];
+      expect((await query('sample'))[0]!.data.weaponGroups).toHaveLength(1);
+    }
+  });
   it('locates local CSV rows and JSON files by the identities owned by the sample session', async () => {
     const { workspace, project } = await createSessionRequest(workspaceRoots[0]!, 'main');
     const entries = (await workspace.invoke('main', 'query_entity_locations', {

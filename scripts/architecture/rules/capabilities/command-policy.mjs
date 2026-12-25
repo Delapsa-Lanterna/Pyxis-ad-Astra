@@ -78,6 +78,7 @@ export const commandOwners = {
     'query_entity_identity_intent',
     'query_entity_list',
     'query_entity_locations',
+    'query_entity_records',
   ],
   'src/services/csv-table.service.ts': [
     'query_csv_table_index',

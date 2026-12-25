@@ -194,6 +194,9 @@ export type {
 export type {
   EntityData,
   EntityLocationEntry,
+  EntityRecord,
+  EntityRecordKind,
+  EntityRecordSelection,
   EntityLocationTarget,
   QueryEntityPayload,
   QueryEntityListPayload,
