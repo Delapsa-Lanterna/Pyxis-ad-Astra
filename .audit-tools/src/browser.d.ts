@@ -1,4 +1,3 @@
-import type * as Vis from 'vis-network';
 declare global {
   interface Document {
     getElementById(
@@ -25,10 +24,6 @@ declare global {
         | 'metrics'
         | 'identity',
     ): HTMLElement;
-  }
-  interface Window {
-    vis: typeof Vis;
-    dagre: typeof import('@dagrejs/dagre');
   }
 }
 export {};

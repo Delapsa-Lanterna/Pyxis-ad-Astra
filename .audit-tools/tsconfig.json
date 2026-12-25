@@ -1,5 +1,6 @@
 {
   "extends": "../tsconfig.browser-scripts.json",
   "compilerOptions": { "types": ["node", "emscripten"] },
-  "include": ["src/**/*.mjs", "src/**/*.d.ts", "test/**/*.mjs"]
+  "include": ["src/**/*.mjs", "src/**/*.d.ts", "test/**/*.mjs"],
+  "exclude": ["src/report-client.mjs", "src/report-layout.mjs", "test/report-layout.test.mjs"]
 }

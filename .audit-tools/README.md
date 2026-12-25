@@ -7,7 +7,7 @@
 ## 环境与命令
 
 本工程是主仓库的 npm workspace，Node.js 环境、TypeScript、Node 类型与 Playwright 由根 `package.json` 和唯一的根 `package-lock.json` 管理，安装入口为根目录 `npm ci`。
-类型配置继承主仓库 `tsconfig.browser-scripts.json` 及其严格基础，源码和测试共同检查；Emscripten 类型提供 WASM 依赖的宿主声明。格式与 ESLint 消费主仓库配置，根 `typecheck`、`lint` 和 `lint:full` 覆盖本工程。
+类型配置继承主仓库 `tsconfig.browser-scripts.json` 及其严格基础，Node 脚本使用 NodeNext，浏览器报告及布局测试使用 `tsconfig.client.json` 的 Bundler 解析。Vite 将图布局与交互脚本打包内联到报告页面。Emscripten 类型提供 WASM 依赖的宿主声明。格式与 ESLint 消费主仓库配置，根 `typecheck`、`lint` 和 `lint:full` 覆盖本工程。
 原生环境沿用项目 Rust 工具链及 Windows MSVC 构建工具。
 Graphify 环境使用 Python 3.12。所有命令均可从任意工作目录调用。
 
@@ -30,10 +30,10 @@ Graphify 环境使用 Python 3.12。所有命令均可从任意工作目录调�
 `view` 在 `http://127.0.0.1:8766/` 提供最新成功报告。
 没有已发布报告时，页面显示扫描状态并提供手动生成入口；扫描进行中或失败时，已有成功报告继续可读。
 
-前端语义引擎使用主仓库 TypeScript、@vue/language-core 3.3.13 和 @volar/typescript 2.4.28；dependency-cruiser 18.6.0 解析资源关系。Rust 语义引擎为 rust-analyzer 0.3.3105，2026-11-02 发行包，SHA-256 固定。
+前端语义引擎使用主仓库 TypeScript、@vue/language-core 和 @volar/typescript，dependency-cruiser 解析资源关系。Rust 语义引擎使用 `src/rust-semantic.mjs` 固定的 rust-analyzer 发行包和 SHA-256。
 前端引用及调用签名消费官方 checker；Vue 模板和生成声明消费官方源码映射；Rust 位置消费 tree-sitter-rust 0.24.2 的官方 WASM，发行文件 SHA-256 固定。
 Rust 名称、类型、绑定、调用、字段与导入目标统一消费 rust-analyzer LSIF；源码语法树只维护位置、条件、装配、协议和项目规范，模块关系及可视布局由后处理交付。
-Graphify 0.9.90 提供探索聚类。
+Graphify 提供探索聚类。
 依赖版本由 package lock 和 Graphify requirements lock 固定。
 
 ## 数据与证据

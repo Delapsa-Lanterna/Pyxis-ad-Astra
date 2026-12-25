@@ -70,17 +70,20 @@ it('retains the mounted editor while overview changes and releases it once', asy
     },
   });
   const wrapper = mount(CodeWorkspaceLayout, {
+    attachTo: document.body,
     props: { active: true, results: false, tree: false, outline: false, overview: false },
     slots: { text: content, overview: 'Code overview' },
     global: { stubs: { NSplit: { template: '<div><slot name="1"/><slot name="2"/></div>' } } },
   });
   try {
     const input = wrapper.get('input').element;
+    expect(wrapper.get('input').isVisible()).toBe(true);
     await wrapper.setProps({ overview: true });
     expect(wrapper.text()).toContain('Code overview');
     expect(wrapper.get('input').isVisible()).toBe(false);
     await wrapper.setProps({ overview: false });
     expect(wrapper.get('input').element).toBe(input);
+    expect(wrapper.get('input').isVisible()).toBe(true);
     expect(created).toBe(1);
     expect(released).toBe(0);
   } finally {

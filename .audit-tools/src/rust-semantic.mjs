@@ -3,9 +3,9 @@ import { join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execute, hash, runtimeRoot, writeJson } from './runtime.mjs';
 
-export const semanticVersion = '0.3.3105';
-const release = '2026-11-02';
-const archiveHash = '5450a3735c601f047dc9ca46a01add55c4ac7ef450ae5e710d249a26d65f5632';
+export const semanticVersion = '0.3.3162';
+const release = '2026-12-21';
+const archiveHash = '7017954a289487bf62a7d72a95f122ad70278a24bbbb8914b30492bb73ab7138';
 export const semanticExecutable = join(runtimeRoot, 'tools/rust-analyzer/rust-analyzer.exe');
 
 /** Installs the pinned semantic engine into the tool-owned runtime. */

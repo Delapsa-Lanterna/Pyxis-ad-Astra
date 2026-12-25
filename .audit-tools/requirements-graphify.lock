@@ -1,7 +1,8 @@
-graphifyy==0.9.90
+graphifyy==0.9.133
 networkx==3.7
-numpy==2.5.4
-RapidFuzz==3.14.6
+numpy==2.5.5
+PyYAML==6.0.5
+RapidFuzz==4.0.1
 tree-sitter==0.25.2
 tree-sitter-bash==0.25.1
 tree-sitter-c==0.24.2
@@ -23,7 +24,7 @@ tree-sitter-powershell==0.26.4
 tree-sitter-python==0.25.0
 tree-sitter-ruby==0.23.1
 tree-sitter-rust==0.24.2
-tree-sitter-scala==0.26.2
+tree-sitter-scala==0.26.15
 tree-sitter-swift==0.7.4
 tree-sitter-typescript==0.23.2
 tree-sitter-verilog==1.0.3

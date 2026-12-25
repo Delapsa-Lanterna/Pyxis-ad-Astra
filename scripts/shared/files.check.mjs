@@ -141,7 +141,7 @@ test('parallel collections read each ignore file once per walk', () => {
     import {mock} from 'node:test';
     import * as fs from 'node:fs/promises';
     const counts=new Map();
-    mock.module('node:fs/promises',{namedExports:{...fs,readFile:async(path,...args)=>{
+    mock.module('node:fs/promises',{exports:{...fs,readFile:async(path,...args)=>{
       const key=String(path);if(key.endsWith('.gitignore'))counts.set(key,(counts.get(key)||0)+1);
       return fs.readFile(path,...args);
     }}});

@@ -95,6 +95,7 @@ export const fullConfig = [
           './tsconfig.browser-scripts.json',
           './tsconfig.desktop-scripts.json',
           './.audit-tools/tsconfig.json',
+          './.audit-tools/tsconfig.client.json',
         ],
         tsconfigRootDir: import.meta.dirname,
         extraFileExtensions: ['.vue'],

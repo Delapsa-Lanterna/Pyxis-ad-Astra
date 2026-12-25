@@ -33,7 +33,7 @@ export async function collectRepoPaths(root, include, includeDirectories = false
 async function collectPaths(root, dir, include, includeDirectories, scopes) {
   const entries = await readdir(dir, { withFileTypes: true });
   if (entries.some((entry) => entry.name === '.gitignore' && entry.isFile()))
-    scopes = [...scopes, { root: dir, rules: ignore.default().add(await readFile(join(dir, '.gitignore'), 'utf8')) }];
+    scopes = [...scopes, { root: dir, rules: ignore().add(await readFile(join(dir, '.gitignore'), 'utf8')) }];
   const files = [];
   for (const entry of entries) {
     // Git metadata and the independent audit workspace remain outside the application checks.

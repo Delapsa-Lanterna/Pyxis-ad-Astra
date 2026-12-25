@@ -220,7 +220,7 @@ test('setup commands pin default/optional engines and resolve independently of c
 });
 
 test('maintained tool sources, tests, manifests and documentation use UTF-8 without BOM', async () => {
-  const paths = ['README.md', 'package.json', 'requirements-graphify.lock', 'audit.cmd', 'tsconfig.json'];
+  const paths = ['README.md', 'package.json', 'requirements-graphify.lock', 'audit.cmd', 'tsconfig.json', 'tsconfig.client.json'];
   for (const directory of ['src', 'test'])
     for (const entry of await readdir(join(toolRoot, directory), { withFileTypes: true }))
       if (entry.isFile()) paths.push(directory + '/' + entry.name);

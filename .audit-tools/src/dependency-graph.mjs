@@ -1,43 +1,11 @@
-import graphlib from 'graphlib';
-import dagre from '@dagrejs/dagre';
-/** @param {import('./model.mjs').DependencyGraph} view */
-export function dependencyPositions(view) {
-  const graph = new dagre.graphlib.Graph();
-  graph.setGraph({
-    rankdir: 'TB',
-    acyclicer: 'greedy',
-    ranker: 'network-simplex',
-    ranksep: 110,
-    nodesep: 55,
-    edgesep: 16,
-    marginx: 30,
-    marginy: 30,
-  });
-  graph.setDefaultEdgeLabel(() => ({}));
-  for (const node of [...view.nodes].sort((a, b) => a.id.localeCompare(b.id)))
-    graph.setNode(node.id, { width: Math.min(220, Math.max(100, node.label.length * 14 + 28)), height: 48 });
-  for (const edge of view.edges) graph.setEdge(edge.source, edge.target, { weight: 1, minlen: 1 });
-  dagre.layout(graph);
-  const bottom = Math.max(0, ...graph.nodes().map((id) => graph.node(id).y));
-  return new Map(
-    view.nodes.map((node) => {
-      const point = graph.node(node.id);
-      return [
-        node.id,
-        {
-          x: point.x,
-          y: /** @type {import('@dagrejs/dagre').Edge[]} */ (graph.outEdges(node.id)).length ? point.y : bottom,
-        },
-      ];
-    }),
-  );
-}
+import { Graph, alg } from '@dagrejs/graphlib';
+
 /** @param {import('./model.mjs').DependencyGraph} view */
 export function layeredDependencies(view) {
-  const graph = new graphlib.Graph({ directed: true });
+  const graph = new Graph({ directed: true });
   for (const node of view.nodes) graph.setNode(node.id);
   for (const edge of view.edges) graph.setEdge(edge.source, edge.target);
-  const components = graphlib.alg.tarjan(graph).map((members) => members.sort());
+  const components = alg.tarjan(graph).map((members) => members.sort());
   const owners = new Map(components.flatMap((members, index) => members.map((id) => [id, index])));
   const groups = components.map((members, index) => ({ id: String(index), members, level: -1 }));
   const links = new Map();
@@ -120,7 +88,7 @@ export function projectDependencies(files, edges, mode) {
 
 /** @param {{source: string, target: string}[]} edges @param {string} kind */
 export function cycles(edges, kind) {
-  const graph = new graphlib.Graph({ directed: true });
+  const graph = new Graph({ directed: true });
   for (const { source, target } of edges) {
     if (source === target) continue;
     graph.setNode(source);
@@ -129,7 +97,7 @@ export function cycles(edges, kind) {
   }
   /** @type {{kind: string, members: string[], chain: string[]}[]} */
   const result = [];
-  for (const members of graphlib.alg.tarjan(graph)) {
+  for (const members of alg.tarjan(graph)) {
     if (members.length < 2) continue;
     members.sort();
     const allowed = new Set(members),

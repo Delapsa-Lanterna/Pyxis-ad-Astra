@@ -68,7 +68,7 @@
 
 ## 从源码运行
 
-开发环境：Windows、Node.js `^22.13.0 || >=24.0.0` (含 npm)、Rust `1.99.1` 与 MSVC C++ 构建工具。
+开发环境：Windows、Node.js `24.24.0`、npm `12.2.3`、Rust `1.101.0` 与 MSVC C++ 构建工具。
 Rust 版本由 [rust-toolchain.toml](rust-toolchain.toml) 固定，依赖与命令见 [package.json](package.json)。
 
 安装依赖并启动桌面开发模式：

@@ -240,7 +240,7 @@ test('setup registers the pinned engine through its own implementation', () => {
   assert.ok(command);
   assert.equal(command.command, process.execPath);
   assert.equal(command.args[0], join(toolRoot, 'src/rust-semantic.mjs'));
-  assert.equal(semanticVersion, '0.3.3105');
+  assert.equal(semanticVersion, '0.3.3162');
 });
 
 test('source tokens use UTF-16 positions with non-ASCII text and supplementary characters', async () => {

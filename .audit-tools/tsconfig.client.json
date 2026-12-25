@@ -1,0 +1,9 @@
+{
+  "extends": "../tsconfig.browser-scripts.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "types": ["node", "vite/client"]
+  },
+  "include": ["src/browser.d.ts", "src/report-client.mjs", "src/report-layout.mjs", "test/report-layout.test.mjs"]
+}

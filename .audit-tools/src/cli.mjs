@@ -65,6 +65,7 @@ export async function main(args) {
           'test',
           'package.json',
           'tsconfig.json',
+          'tsconfig.client.json',
           'README.md',
         ],
         [
@@ -78,6 +79,7 @@ export async function main(args) {
           '0',
         ],
         ['types', join(projectRoot, 'node_modules/typescript/bin/tsc'), '--noEmit'],
+        ['client-types', join(projectRoot, 'node_modules/typescript/bin/tsc'), '-p', 'tsconfig.client.json'],
         ['tests', null, '--test', 'test/*.test.mjs'],
       ];
       for (const [name, script, ...parameters] of checks) {

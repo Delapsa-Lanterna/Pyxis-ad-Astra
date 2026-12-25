@@ -234,15 +234,14 @@ export async function verifyBrowserUI(page, output, report) {
         hull = project.entities.get('ship:' + value.hullId),
         groups = value.weaponGroups ?? [];
       if (!hull || groups.length < 2) continue;
-      const occupied = new Set(groups.flatMap((group /** @type {{weapons:Record<string,string>}} */) => Object.keys(group.weapons ?? {})));
+      const occupied = new Set(groups.flatMap((group) => Object.keys(group.weapons ?? {})));
       for (let index = 0; index < groups.length; index++) {
         const slots = /** @type {Array<{id:string,type:string,size:string,mount:string}>} */ (hull.data.weaponSlots);
         const slot = slots.find(
-          (slot /** @type {{id:string,type:string,size:string,mount:string}} */) =>
-            !occupied.has(slot.id) && slot.mount !== 'HIDDEN' && !['SYSTEM', 'DECORATIVE', 'STATION_MODULE'].includes(slot.type),
+          (slot) => !occupied.has(slot.id) && slot.mount !== 'HIDDEN' && !['SYSTEM', 'DECORATIVE', 'STATION_MODULE'].includes(slot.type),
         );
         if (!slot) continue;
-        const weapon = project.tables.get('weapons')?.rows.find((row /** @type {{data:Record<string,unknown>}} */) => {
+        const weapon = project.tables.get('weapons')?.rows.find((row) => {
           const weaponEntity = project.entities.get('weapon:' + String(row.data.id));
           const spec = /** @type {{size:string,type:string}|undefined} */ (weaponEntity?.data.spec);
           return (

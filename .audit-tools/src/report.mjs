@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { build } from 'vite';
 import { hash, toolRoot, writeJson } from './runtime.mjs';
 import { OVERVIEW_SCHEMA_VERSION } from './model.mjs';
 import { declaredDependencies } from './analyze.mjs';
@@ -128,27 +128,28 @@ function overview(report) {
 
 /** @param {string} [directory] */
 export async function renderShell(directory) {
-  const [template, css, client, library, graph, graphLibrary, layoutLibrary] = await Promise.all([
+  const [template, css, bundle] = await Promise.all([
     readFile(join(toolRoot, 'src/report.html'), 'utf8'),
     readFile(join(toolRoot, 'src/report.css'), 'utf8'),
-    readFile(join(toolRoot, 'src/report-client.mjs'), 'utf8'),
-    readFile(fileURLToPath(import.meta.resolve('vis-network/standalone/umd/vis-network.min.js')), 'utf8'),
-    readFile(join(toolRoot, 'src/dependency-graph.mjs'), 'utf8'),
-    readFile(fileURLToPath(import.meta.resolve('graphlib/dist/graphlib.min.js')), 'utf8'),
-    readFile(fileURLToPath(import.meta.resolve('@dagrejs/dagre/dist/dagre.min.js')), 'utf8'),
+    build({
+      root: toolRoot,
+      configFile: false,
+      publicDir: false,
+      logLevel: 'error',
+      build: {
+        write: false,
+        lib: { entry: join(toolRoot, 'src/report-client.mjs'), formats: ['es'] },
+        rolldownOptions: { output: { codeSplitting: false } },
+      },
+    }),
   ]);
+  const result = Array.isArray(bundle) ? bundle[0] : bundle;
+  if (!result || !('output' in result) || result.output.length !== 1) throw new Error('Expected a single embedded audit client');
+  const client = result.output[0].code;
   const html = template
-    .replace('/* AUDIT_STYLE */', css)
-    .replace('/* AUDIT_LIBRARY */', () => (library + '\n' + graphLibrary + '\n' + layoutLibrary).replaceAll('</script', '<\\/script'))
+    .replace('/* AUDIT_STYLE */', () => css)
     .replace('/* AUDIT_DATA */', '{}')
-    .replace('/* AUDIT_CLIENT */', () =>
-      client.replace(/^import .* from '\.\/dependency-graph\.mjs';\r?\n/m, () =>
-        graph
-          .replace(/^import graphlib from 'graphlib';\r?\n/m, 'const graphlib = window.graphlib;\n')
-          .replace(/^import dagre from '@dagrejs\/dagre';\r?\n/m, 'const dagre = window.dagre;\n')
-          .replaceAll('export function', 'function'),
-      ),
-    );
+    .replace('/* AUDIT_CLIENT */', () => client.replaceAll(/<\/script/gi, '<\\/script'));
   if (directory) await writeFile(join(directory, 'index.html'), html, 'utf8');
   return html;
 }

@@ -1,4 +1,6 @@
-import { layeredDependencies, dependencyPositions } from './dependency-graph.mjs';
+import { DataSet, Network } from 'vis-network/standalone';
+import { dependencyPositions } from './report-layout.mjs';
+import { layeredDependencies } from './dependency-graph.mjs';
 /** @type {(id: string) => HTMLElement} */
 const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
 /** @type {{reportId: string, overview: import('./model.mjs').ReportOverview, graph: import('./model.mjs').DependencyGraph, graphSource: import('./model.mjs').DependencyGraph, selected: string, selectedFile: string, issuePage: number, issueTotal: number, filePage: number, fileTotal: number, timer: number, detailVersion: number, moduleCache: Map<string, import('./model.mjs').ModuleDetail>}} */
@@ -157,11 +159,11 @@ const throttleInput = (callback, delay = 250) => {
   };
 };
 
-/** @type {import('vis-network').DataSet<import('vis-network').Node>} */
-let graphNodes = new window.vis.DataSet();
-/** @type {import('vis-network').DataSet<import('vis-network').Edge>} */
-let graphEdges = new window.vis.DataSet();
-const network = new window.vis.Network(
+/** @type {DataSet<import('vis-network').Node>} */
+let graphNodes = new DataSet();
+/** @type {DataSet<import('vis-network').Edge>} */
+let graphEdges = new DataSet();
+const network = new Network(
   byId('graph'),
   { nodes: graphNodes, edges: graphEdges },
   {
@@ -259,8 +261,8 @@ function setGraph(graph, fit = false) {
     };
   });
   if (changed) {
-    graphNodes = new window.vis.DataSet(nodes);
-    graphEdges = new window.vis.DataSet(edges);
+    graphNodes = new DataSet(nodes);
+    graphEdges = new DataSet(edges);
     network.setData({ nodes: graphNodes, edges: graphEdges });
   } else {
     graphNodes.update(nodes);

@@ -46,7 +46,7 @@ export async function checkMockSources(files, root) {
       .map((call) => ({ file, ...call }));
   });
   if (!mocks.length) return [];
-  const config = await resolveConfig({ root, configLoader: 'runner' }, 'build', 'test');
+  const config = await resolveConfig({ root, configLoader: 'native' }, 'build', 'test');
   const environment = new BuildEnvironment('client', config),
     resolveModule = createIdResolver(config);
   /** @type {import('./architecture/diagnostics.mjs').Diagnostic[]} */

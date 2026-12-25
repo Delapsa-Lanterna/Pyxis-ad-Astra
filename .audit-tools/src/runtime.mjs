@@ -1,6 +1,6 @@
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -553,21 +553,12 @@ export async function serve(root, port = 8766, options = {}) {
 
 /** @param {boolean} graphify */
 export function setupCommands(graphify) {
-  const npmEntry = realpathSync(
-    /** @type {string} */ (
-      execFileSync(process.platform === 'win32' ? 'where.exe' : 'which', [process.platform === 'win32' ? 'npm.cmd' : 'npm'], {
-        encoding: 'utf8',
-      })
-        .trim()
-        .split(/\r?\n/)[0]
-    ),
-  );
-  const npmCli = process.platform === 'win32' ? join(dirname(npmEntry), 'node_modules/npm/bin/npm-cli.js') : npmEntry;
+  const windows = process.platform === 'win32';
   const commands = [
     {
       name: 'npm',
-      command: process.execPath,
-      args: [npmCli, 'ci', '--ignore-scripts'],
+      command: windows ? 'cmd.exe' : 'npm',
+      args: windows ? ['/d', '/s', '/c', 'npm.cmd ci --ignore-scripts'] : ['ci', '--ignore-scripts'],
       cwd: projectRoot,
     },
     {
@@ -585,13 +576,18 @@ export function setupCommands(graphify) {
     {
       name: 'chromium',
       command: process.execPath,
-      args: [join(projectRoot, 'node_modules/playwright/cli.js'), 'install', 'chromium'],
+      args: [join(projectRoot, 'node_modules/playwright/cli.js'), 'install', '--only-shell', 'chromium'],
       cwd: toolRoot,
     },
   ];
   if (graphify)
     commands.push(
-      { name: 'venv', command: 'python', args: ['-m', 'venv', join(runtimeRoot, 'python')], cwd: toolRoot },
+      {
+        name: 'venv',
+        command: windows ? 'py' : 'python3.12',
+        args: [...(windows ? ['-3.12'] : []), '-m', 'venv', join(runtimeRoot, 'python')],
+        cwd: toolRoot,
+      },
       {
         name: 'graphify',
         command: python,

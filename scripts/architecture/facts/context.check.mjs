@@ -46,15 +46,15 @@ test('repository collection reads each source once and all rules reuse the parse
     import * as vue from 'vue/compiler-sfc';
     const reads = new Map(), scripts = new Map(), components = new Map();
     const increment = (counts, key) => counts.set(key, (counts.get(key) ?? 0) + 1);
-    mock.module('node:fs/promises', { namedExports: { ...files, readFile: async (...args) => {
+    mock.module('node:fs/promises', { exports: { ...files, readFile: async (...args) => {
       increment(reads, resolve(String(args[0])));
       return files.readFile(...args);
     } } });
-    mock.module('typescript', { defaultExport: { ...ts, createSourceFile: (...args) => {
+    mock.module('typescript', { exports: { default: { ...ts, createSourceFile: (...args) => {
       increment(scripts, args[0]);
       return ts.createSourceFile(...args);
-    } } });
-    mock.module('vue/compiler-sfc', { namedExports: { parse: (...args) => {
+    } } } });
+    mock.module('vue/compiler-sfc', { exports: { parse: (...args) => {
       increment(components, args[1].filename);
       return vue.parse(...args);
     } } });

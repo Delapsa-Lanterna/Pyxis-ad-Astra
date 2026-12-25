@@ -15,13 +15,7 @@
         @update:value="setSearch($event, search.field)"
       >
         <template #suffix>
-          <n-dropdown
-            trigger="click"
-            :value="search.field"
-            :options="searchOptions"
-            :render-icon="searchIcon"
-            @select="setSearch(search.text, $event)"
-          >
+          <n-dropdown trigger="click" :value="search.field" :options="searchOptions" :render-icon="searchIcon" @select="selectSearchField">
             <n-button text size="tiny" :title="'搜索项: ' + searchLabels[search.field]" aria-label="选择搜索项">
               <svg class="json-entity-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
             </n-button>
@@ -129,6 +123,9 @@ const emit = defineEmits<{ select: [id: string]; retry: [] }>();
 const settings = useSettingsStore();
 const searchLabels = { 'id-name': 'ID/名称', id: 'ID', name: '名称' };
 const searchOptions = Object.entries(searchLabels).map(([key, label]) => ({ key, label }));
+function selectSearchField(field: keyof typeof searchLabels) {
+  return props.setSearch(props.search.text, field);
+}
 const searchIcon = (option: { key?: string | number }) =>
   option.key === props.search.field
     ? h('svg', { class: 'json-entity-icon', viewBox: '0 0 24 24', 'aria-hidden': true }, h('path', { d: 'm5 12 4 4L19 6' }))

@@ -9,14 +9,17 @@ jobs:
   java-analysis:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
+      - name: Install project npm
+        shell: bash
+        run: npm install --global --ignore-scripts "$(node -p 'require("./package.json").packageManager')"
       - name: Read Java build toolchain
         id: java-build
         run: node -e "const fs=require('node:fs');const versions=require('./src-tauri/java-analysis/versions.json');fs.appendFileSync(process.env.GITHUB_OUTPUT,'version='+versions.buildJdk+'\n')"
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: zulu
           java-version: ${{ steps.java-build.outputs.version }}
@@ -26,10 +29,10 @@ jobs:
         run: |
           $rustToolchainVersion = (Select-String -LiteralPath rust-toolchain.toml -Pattern '^channel = "([^"]+)"$').Matches[0].Groups[1].Value
           "version=$rustToolchainVersion" >> $env:GITHUB_OUTPUT
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.version }}
-          components: rustfmt, clippy
+          components: rustfmt, clippy, rust-src
       - run: npm ci
       - run: npm run build:java-analysis
       - name: Verify checked-in Java analysis resources
@@ -48,12 +51,15 @@ jobs:
   check:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: npm
+      - name: Install project npm
+        shell: bash
+        run: npm install --global --ignore-scripts "$(node -p 'require("./package.json").packageManager')"
 
       - name: Read Rust toolchain
         id: rust-toolchain
@@ -61,12 +67,12 @@ jobs:
         run: |
           $rustToolchainVersion = (Select-String -LiteralPath rust-toolchain.toml -Pattern '^channel = "([^"]+)"$').Matches[0].Groups[1].Value
           "version=$rustToolchainVersion" >> $env:GITHUB_OUTPUT
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.version }}
-          components: rustfmt, clippy
+          components: rustfmt, clippy, rust-src
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
 
@@ -82,8 +88,8 @@ jobs:
       - name: Architecture, styles, identifier length and encoding checks
         run: npm run lint:checks
 
-      - name: Typecheck
-        run: npm run typecheck
+      - name: Typecheck tests and tools
+        run: npm run typecheck:tools
 
       - name: Checker tests
         run: npm run test:checks
@@ -92,7 +98,7 @@ jobs:
         run: npm run test:resources
 
       - name: Frontend tests
-        run: npm run test --reporter=default
+        run: npm run test
 
       - name: Rust clippy
         run: npm run lint:rust

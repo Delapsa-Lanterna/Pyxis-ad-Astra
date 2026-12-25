@@ -58,15 +58,24 @@ export async function scan(root, options = {}, storage = { runtimeRoot, outputRo
   const runtime = storage.runtimeRoot,
     output = storage.outputRoot;
   if (options.dryRun) {
+    const manifest = JSON.parse(await readFile(join(toolRoot, 'package.json'), 'utf8'));
+    const project = JSON.parse(await readFile(join(projectRoot, 'package.json'), 'utf8'));
+    const optional = [];
+    if (options.graphify) {
+      const requirements = await readFile(join(toolRoot, 'requirements-graphify.lock'), 'utf8');
+      const graphifyVersion = /^graphifyy==(.+)$/m.exec(requirements)?.[1];
+      if (!graphifyVersion) throw new Error('Missing graphifyy version in requirements-graphify.lock');
+      optional.push('graphify@' + graphifyVersion);
+    }
     console.log(
       JSON.stringify(
         {
           root,
           engines: [
-            'typescript@6.0.3 + vue-language-tools@3.3.13',
-            'dependency-cruiser@18.6.0 resources',
+            'typescript@' + project.devDependencies.typescript + ' + vue-language-tools@' + manifest.dependencies['@vue/language-core'],
+            'dependency-cruiser@' + manifest.dependencies['dependency-cruiser'] + ' resources',
             'rust-analyzer@' + semanticVersion,
-            ...(options.graphify ? ['graphify@0.9.90'] : []),
+            ...optional,
           ],
           runtimeRoot: runtime,
           outputRoot: output,
