@@ -1,5 +1,7 @@
 use crate::errors::{AppError, AppResult};
-use crate::io::{FsRootBoundary, read_utf8_no_bom, validate_safe_absolute_path, write_utf8_no_bom};
+use crate::io::{
+    FsRootBoundary, publish_config_file, read_utf8_no_bom, validate_safe_absolute_path,
+};
 use crate::models::{AppSettings, CacheLimits, SettingsSnapshot};
 #[cfg(test)]
 use crate::services::app_lifecycle::resolve_existing_log_directory;
@@ -265,8 +267,7 @@ pub fn save_settings(app_data_dir: &Path, settings: &AppSettings) -> AppResult<(
     let path = settings_path(app_data_dir);
     let text = serde_json::to_string_pretty(settings)
         .map_err(|error| AppError::context("序列化配置文件失败".to_string(), error.into()))?;
-    write_utf8_no_bom(&path, &text)?;
-    Ok(())
+    publish_config_file(&path, text)
 }
 
 fn validate_settings(settings: &AppSettings) -> AppResult<()> {
@@ -369,6 +370,7 @@ pub fn settings_path(app_data_dir: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::io::write_utf8_no_bom;
     #[cfg(test)]
     use crate::models::{
         AccentPreset, AppLogLevel, AppSettings, AppTheme, EditMode, PersistedWorkspace,
@@ -447,6 +449,23 @@ mod tests {
         assert_eq!(work_counts::count("read", &dir.join("workspace.json")), 0);
         dir.close().unwrap();
     }
+    #[cfg(windows)]
+    #[test]
+    fn settings_publish_preserves_last_complete_preferences() {
+        let root = TestWorkspace::new("settings_publication");
+        let initial = AppSettings::default();
+        save_settings(&root, &initial).unwrap();
+        let next = AppSettings {
+            ignore_editor_warnings: !initial.ignore_editor_warnings,
+            ..initial.clone()
+        };
+        crate::test_support::file_formats::check_config_publication(&settings_path(&root), || {
+            save_settings(&root, &next)
+        });
+        assert_eq!(load_settings(&root).unwrap(), next);
+        root.close().unwrap();
+    }
+
     #[test]
     fn editing_preferences_roundtrip_through_saved_settings() {
         let root = TestWorkspace::new("file_watch_setting");

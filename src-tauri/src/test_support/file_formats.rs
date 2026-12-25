@@ -18,6 +18,48 @@ use serde_json::Value;
 use std::path::Path;
 use std::slice;
 
+#[cfg(windows)]
+pub(crate) fn check_config_publication(path: &Path, save: impl Fn() -> AppResult<()>) {
+    use std::fs::{self, File};
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+    let parent = path.parent().unwrap();
+    let stream = path.with_file_name(format!(
+        "{}:fixture",
+        path.file_name().unwrap().to_str().unwrap()
+    ));
+    fs::write(&stream, b"metadata").unwrap();
+    let created = fs::metadata(path).unwrap().created().unwrap();
+    let before = fs::read(path).unwrap();
+    // Permit in-place truncation but deny replacing a file still owned by another process.
+    let reader = File::options()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .open(path)
+        .unwrap();
+    let failure = save().unwrap_err();
+    assert!(
+        failure
+            .location()
+            .unwrap()
+            .path
+            .as_deref()
+            .unwrap()
+            .ends_with(path.file_name().unwrap().to_str().unwrap())
+    );
+    assert_eq!(fs::read(path).unwrap(), before);
+    serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(fs::read_dir(parent).unwrap().count(), 1);
+    drop(reader);
+    save().unwrap();
+    let after = fs::read(path).unwrap();
+    assert_ne!(after, before);
+    serde_json::from_slice::<Value>(&after).unwrap();
+    assert_eq!(fs::metadata(path).unwrap().created().unwrap(), created);
+    assert_eq!(fs::read(stream).unwrap(), b"metadata");
+    assert_eq!(fs::read_dir(parent).unwrap().count(), 1);
+}
+
 pub(crate) fn read_json_value(path: &Path) -> AppResult<Value> {
     io::read_json_file(path)?
         .content

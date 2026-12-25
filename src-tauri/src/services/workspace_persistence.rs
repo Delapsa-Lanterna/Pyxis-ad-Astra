@@ -1,5 +1,5 @@
 use crate::errors::{AppError, AppResult};
-use crate::io::{FsRootBoundary, read_utf8_no_bom, write_utf8_no_bom};
+use crate::io::{FsRootBoundary, publish_config_file, read_utf8_no_bom};
 use crate::models::PersistedWorkspace;
 use crate::{app_data_dir, parsers};
 use std::fs;
@@ -59,8 +59,7 @@ pub fn save_workspace(app_data_dir: &Path, state: &PersistedWorkspace) -> AppRes
     })?;
     let path = app_data_dir.join(WORKSPACE_FILE);
     let json = serde_json::to_string_pretty(state)?;
-    write_utf8_no_bom(&path, &json)?;
-    Ok(())
+    publish_config_file(&path, json)
 }
 
 #[cfg(test)]
@@ -77,6 +76,26 @@ mod tests {
         let result = load_workspace(&dir).unwrap();
         assert!(result.mods.is_empty());
         dir.close().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn workspace_publish_preserves_last_complete_session() {
+        let root = TestWorkspace::new("workspace_publication");
+        save_workspace(&root, &PersistedWorkspace::default()).unwrap();
+        let next = PersistedWorkspace {
+            starsector_root: Some("D:/星区".into()),
+            ..Default::default()
+        };
+        crate::test_support::file_formats::check_config_publication(
+            &root.join(WORKSPACE_FILE),
+            || save_workspace(&root, &next),
+        );
+        assert_eq!(
+            load_workspace(&root).unwrap().starsector_root,
+            next.starsector_root
+        );
+        root.close().unwrap();
     }
 
     #[test]

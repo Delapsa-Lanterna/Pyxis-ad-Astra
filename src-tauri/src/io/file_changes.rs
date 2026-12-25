@@ -470,6 +470,15 @@ impl FileChangeSetBuilder {
     }
 }
 
+/// Private settings have no project history but need the same version checks, publication and rollback.
+pub(crate) fn publish_config_file(path: &Path, text: String) -> AppResult<()> {
+    let mut builder =
+        FileChangeSetBuilder::new(path.parent().expect("configuration file has a parent"))?;
+    builder.stage(build_text_change(path, Some(text))?);
+    builder.apply()?;
+    Ok(())
+}
+
 pub fn resolve_change_paths(
     root: &str,
     mut changes: Vec<FileChangeRecord>,

@@ -103,5 +103,5 @@ pub(super) fn fingerprint(
 }
 pub(super) fn persist(entry: &JavaProject, stored: &StoredProject) -> AppResult<()> {
     fs::create_dir_all(entry.file.parent().expect("configuration file parent"))?;
-    io::write_utf8_no_bom(&entry.file, &serde_json::to_string_pretty(stored)?)
+    io::publish_config_file(&entry.file, serde_json::to_string_pretty(stored)?)
 }

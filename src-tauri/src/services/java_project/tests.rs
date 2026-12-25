@@ -52,6 +52,25 @@ fn register_fixture(root: &Path, project: &Arc<JavaProject>) -> String {
     key
 }
 
+#[cfg(windows)]
+#[test]
+fn java_config_preserves_last_complete_model() {
+    let root = TestWorkspace::new("java_configuration_publication");
+    let entry = fixture(&root);
+    persist(&entry, &StoredProject::default()).unwrap();
+    let next = StoredProject {
+        fingerprint: "next".into(),
+        ..Default::default()
+    };
+    crate::test_support::file_formats::check_config_publication(&entry.file, || {
+        persist(&entry, &next)
+    });
+    let loaded: StoredProject =
+        serde_json::from_str(&io::read_utf8_no_bom(&entry.file).unwrap()).unwrap();
+    assert_eq!(loaded.fingerprint, next.fingerprint);
+    root.close().unwrap();
+}
+
 #[test]
 fn configuration_roundtrip_isolated_paths_and_actual_target() {
     let work = TestWorkspace::new("java_project_configuration");
