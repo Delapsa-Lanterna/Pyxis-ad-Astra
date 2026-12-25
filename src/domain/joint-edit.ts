@@ -235,7 +235,7 @@ export interface JointIdentitySnapshot {
   records: Array<Pick<JointEditRecord, 'key' | 'target' | 'value' | 'composition'>>;
 }
 
-/** Resolve the record correspondence once for a draft and both directions of its history. */
+/** Resolve identities once. Each projection owns its values, including nested dictionaries and arrays. */
 export function prepareJointRebase(
   before: JointIdentitySnapshot,
   after: JointEditSnapshot,
@@ -271,6 +271,10 @@ export function prepareJointRebase(
     }
     // A newly replaced file has no inherited fields. Replay earlier sparse states as their effective content.
     const materialize = previous.composition && !previous.composition.replace && next?.composition?.replace;
+    const identityFields =
+      target.kind === 'csv' && next?.target.kind === 'csv'
+        ? Object.entries(next.target.identity).filter(([field, id]) => target.identity[field] !== id)
+        : [];
     const identity = (value: JointValue): JointValue => {
       if (value.state !== 'present' || !isRowData(value.value)) return value;
       let data = materialize ? composeJson(value.value, previous.composition) : value.value;
@@ -278,9 +282,12 @@ export function prepareJointRebase(
         const field = entityContentIdField(change.after.kind);
         if (data[field] === change.before.id)
           data = { ...data, [field]: next?.target.kind === 'spec' ? next.target.target.id : change.after.id };
-      } else if (target.kind === 'csv' && next?.target.kind === 'csv') {
-        for (const [field, id] of Object.entries(next.target.identity))
-          if (data[field] !== id && data[field] === target.identity[field]) data = { ...data, [field]: id };
+      } else if (target.kind === 'csv') {
+        for (const [field, id] of identityFields)
+          if (data[field] === target.identity[field]) {
+            if (data === value.value) data = deepClone(data);
+            data[field] = id;
+          }
       }
       if (target.kind === 'spec' && target.target.kind === 'variant') {
         for (const rename of changes)
@@ -346,18 +353,19 @@ function rebaseValue(base: JointValue, local: JointValue, current: JointValue): 
 
 // The accepted copy already owns its nested dictionaries. Replay only the edits in this history state.
 function replayFields(base: RowData, local: RowData, accepted: RowData) {
-  for (const key of new Set([...Object.keys(base), ...Object.keys(local)])) {
+  for (const key of Object.keys(base)) {
     if (!Object.hasOwn(local, key)) {
       delete accepted[key];
       continue;
     }
-    const previous = Object.hasOwn(base, key) ? base[key] : undefined;
+    const previous = base[key];
     const next = local[key]!;
     if (stableDeepEqual(previous, next)) continue;
     const current = accepted[key];
     if (isRowData(previous) && isRowData(next) && isRowData(current)) replayFields(previous, next, current);
     else accepted[key] = deepClone(next);
   }
+  for (const key of Object.keys(local)) if (!Object.hasOwn(base, key)) accepted[key] = deepClone(local[key]!);
 }
 
 export function applyJointConflictChoices(prepared: JointEditPrepared, choices: JointConflictChoice[]): Record<string, JointValue> {

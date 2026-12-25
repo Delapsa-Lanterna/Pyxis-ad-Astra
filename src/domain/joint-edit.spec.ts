@@ -127,6 +127,33 @@ describe('joint edit field and physical target projection', () => {
     if (result.csv!.state === 'present') expect(result.csv!.value).not.toHaveProperty('cargo');
     expect(result.csv).not.toBe(record.value);
   });
+  it('resolves renamed row fields once and keeps later local identity edits separate', () => {
+    const before = shipJointFixture();
+    const row = before.records.find((record) => record.key === 'description')!;
+    row.value = present({ id: 'lasher', type: 'SHIP', text1: 'before' });
+    const after = structuredClone(before);
+    const saved = after.records.find((record) => record.key === 'description')!;
+    if (saved.target.kind !== 'csv') throw new Error('CSV fixture');
+    saved.value = present({ id: 'renamed', type: 'SHIP', text1: 'before', text2: 'disk' });
+    let reads = 0;
+    Object.defineProperty(saved.target, 'identity', {
+      get() {
+        reads++;
+        return { id: 'renamed', type: 'SHIP' };
+      },
+    });
+    const map = prepareJointRebase(before, after, [], []);
+    const source = { id: 'lasher', type: 'SHIP', text1: 'later' };
+    for (const id of ['lasher', 'draft', 'lasher']) {
+      const local = { ...source, id };
+      const result = map({ description: present(local) });
+      expect(result.description).toEqual(present({ id: id === 'lasher' ? 'renamed' : id, type: 'SHIP', text1: 'later', text2: 'disk' }));
+      expect(local).toEqual({ ...source, id });
+    }
+    expect(reads).toBe(1);
+    expect(row.value).toEqual(present({ id: 'lasher', type: 'SHIP', text1: 'before' }));
+    expect(saved.value).toEqual(present({ id: 'renamed', type: 'SHIP', text1: 'before', text2: 'disk' }));
+  });
   it('replays restored fields in baseline order after the accepted file drops them', () => {
     const before = shipJointFixture();
     before.records[0]!.value = present({ armor: 55, id: 'ship', name: 'unit' });

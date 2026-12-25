@@ -49,10 +49,11 @@ export function useSnapshotHistory<T>(
     pushUndoEntry(stack, entry, { clearRedo: false });
     return clone(entry.after);
   }
+  // The mapper returns an independent snapshot for each side of the entry.
   function rebase(map: (value: T) => T) {
     for (const entry of [...stack.undoStack, ...stack.redoStack]) {
-      entry.before = clone(map(entry.before));
-      entry.after = clone(map(entry.after));
+      entry.before = map(entry.before);
+      entry.after = map(entry.after);
     }
   }
   function dispose() {

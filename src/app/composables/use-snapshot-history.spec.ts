@@ -39,6 +39,31 @@ describe('snapshot history context', () => {
     expect(history.redo()).toEqual({ id: 'new', value: 2 });
     scope.stop();
   });
+  it('takes ownership of each mapped snapshot and isolates values returned from both stacks', () => {
+    const context = ref<EditContext | null>({ targetKey: 'one', baselineGeneration: 1, handoff: 'load' });
+    let copies = 0;
+    const history = useSnapshotHistory<number[]>(context, ref(3), (value) => {
+      copies++;
+      return value.slice();
+    });
+    history.push([1], [2]);
+    history.push([2], [3]);
+    expect(history.undo()).toEqual([2]);
+    expect(copies).toBe(5);
+    context.value = { targetKey: 'two', baselineGeneration: 2, handoff: 'identity' };
+    history.rebase((value) => [...value, 4]);
+    expect(copies).toBe(5);
+    const previous = history.undo()!;
+    previous.push(8);
+    expect(history.redo()).toEqual([2, 4]);
+    const next = history.redo()!;
+    next.push(9);
+    expect(history.undo()).toEqual([2, 4]);
+    expect(history.undo()).toEqual([1, 4]);
+    expect(history.redo()).toEqual([2, 4]);
+    expect(history.redo()).toEqual([3, 4]);
+    history.dispose();
+  });
   it('records text before and after, ignores equal actions and clears redo on a new edit', () => {
     const { history, scope } = harness<string>();
     history.push('a', 'a');

@@ -530,7 +530,9 @@ export function useImmersiveEditorRuntime<TPanel extends ImmersivePanel>(
       await retargetImmersiveWindow(next);
       const previous = snapshot.value;
       const nextValues = joint.valuesOf(next);
-      const map = previous ? prepareJointRebase(previous, next, event.result.identityChanges, event.result.keyMap) : () => nextValues;
+      const map = previous
+        ? prepareJointRebase(previous, next, event.result.identityChanges, event.result.keyMap)
+        : () => cloneQuerySnapshot(nextValues);
       if (
         joint.adoptIdentity(
           target,
