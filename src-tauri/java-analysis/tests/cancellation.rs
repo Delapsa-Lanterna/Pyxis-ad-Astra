@@ -1,3 +1,4 @@
+use hex::encode;
 use pyxis_java_analysis::transfer::TransferControl;
 use pyxis_java_analysis::versions::PROTOCOL_VERSION;
 use pyxis_java_analysis::{Artifact, Error, Package, dependencies};
@@ -55,7 +56,7 @@ fn cancellation_releases_pending_requests_and_retry_reuses_verified_files() {
         path: path.into(),
         url: format!("http://{address}{url}"),
         bytes: 7,
-        sha256: format!("{:x}", Sha256::digest(b"library")),
+        sha256: encode(Sha256::digest(b"library")),
     };
     let mut package = Package {
         version: "fixture".into(),

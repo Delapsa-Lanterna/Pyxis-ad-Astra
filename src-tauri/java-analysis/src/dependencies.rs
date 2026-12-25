@@ -3,6 +3,7 @@ use crate::paths::relative;
 use crate::transfer::{TransferControl, TransferProgress};
 use crate::versions::{PROTOCOL_VERSION, REQUIRED_JAVA};
 use crate::{Result, invalid};
+use hex::encode;
 use reqwest::redirect::Policy;
 use reqwest::{Client, Url};
 use sha2::{Digest, Sha256};
@@ -26,7 +27,7 @@ fn digest<R: Read>(reader: &mut R) -> Result<(u64, String)> {
         bytes += count as u64;
         hash.update(&buffer[..count]);
     }
-    Ok((bytes, format!("{:x}", hash.finalize())))
+    Ok((bytes, encode(hash.finalize())))
 }
 
 pub(crate) fn matches_file(path: &Path, bytes: u64, hash: &str) -> Result<()> {

@@ -17,6 +17,7 @@ use crate::models::{ProjectManifest, windows_path_case, windows_path_key};
 use crate::parsers;
 use crate::services::project;
 use configuration::{StoredProject, build_path, paths, persist};
+use hex::encode;
 use sha2::{Digest, Sha256};
 use snapshot::describe;
 use std::collections::{BTreeMap, BTreeSet};
@@ -72,7 +73,7 @@ fn entry(session: &str) -> AppResult<Arc<JavaProject>> {
             "Java project configuration unavailable",
         )
     })?;
-    let file = root.join(format!("{:x}.json", Sha256::digest(key.as_bytes())));
+    let file = root.join(format!("{}.json", encode(Sha256::digest(key.as_bytes()))));
     let stored = if file.is_file() {
         parsers::parse_persisted_json(&io::read_utf8_no_bom(&file)?)?
     } else {

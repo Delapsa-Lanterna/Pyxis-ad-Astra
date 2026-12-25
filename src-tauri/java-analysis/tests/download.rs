@@ -1,3 +1,4 @@
+use hex::encode;
 use pyxis_java_analysis::versions::PROTOCOL_VERSION;
 use pyxis_java_analysis::{Artifact, Package, dependencies};
 use sha2::{Digest, Sha256};
@@ -39,7 +40,7 @@ fn download_failures_retain_staging_and_retry_share_one_local_fixture() {
             path: "lib/dep.jar".into(),
             url: format!("http://{address}/dep.jar"),
             bytes: 7,
-            sha256: format!("{:x}", Sha256::digest(b"library")),
+            sha256: encode(Sha256::digest(b"library")),
         }],
     };
     assert!(dependencies::install(&root, &package).is_err());
@@ -48,7 +49,7 @@ fn download_failures_retain_staging_and_retry_share_one_local_fixture() {
     assert!(dependencies::install(&root, &package).is_err());
     assert!(root.join("fixture.staging").exists());
     assert!(!root.join("fixture.staging/lib/dep.jar").exists());
-    package.artifacts[0].sha256 = format!("{:x}", Sha256::digest(b"library"));
+    package.artifacts[0].sha256 = encode(Sha256::digest(b"library"));
     let directory = dependencies::install(&root, &package).unwrap();
     worker.join().unwrap();
     assert_eq!(fs::read(directory.join("lib/dep.jar")).unwrap(), b"library");

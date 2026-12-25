@@ -5,6 +5,7 @@ use crate::models::java_project::{
     GradleModel, JavaBuildResult, JavaProjectSettings, JavaTaskResult,
 };
 use crate::models::{FileVersion, ProjectManifest};
+use hex::encode;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -99,7 +100,7 @@ pub(super) fn fingerprint(
         hash.update(file.as_bytes());
         hash.update(fs::read(file)?);
     }
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(encode(hash.finalize()))
 }
 pub(super) fn persist(entry: &JavaProject, stored: &StoredProject) -> AppResult<()> {
     fs::create_dir_all(entry.file.parent().expect("configuration file parent"))?;

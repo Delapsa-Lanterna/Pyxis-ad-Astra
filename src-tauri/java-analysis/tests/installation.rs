@@ -1,3 +1,4 @@
+use hex::encode;
 use pyxis_java_analysis::dependencies::{import, inspect, remove};
 use pyxis_java_analysis::versions::PROTOCOL_VERSION;
 use pyxis_java_analysis::{Artifact, Builtin, Engine, Manifest, Package, PackageFile};
@@ -33,11 +34,11 @@ fn archive(path: &Path, entries: &[(&str, &[u8])]) -> Package {
             path: "dependency.jar".into(),
             url: "https://example.invalid/dependency.jar".into(),
             bytes: 18,
-            sha256: format!("{:x}", Sha256::digest(b"fixture-dependency")),
+            sha256: encode(Sha256::digest(b"fixture-dependency")),
         }],
         bundles: vec!["dependency.jar".into()],
         bytes: bytes.len() as u64,
-        sha256: format!("{:x}", Sha256::digest(bytes)),
+        sha256: encode(Sha256::digest(bytes)),
     }
 }
 
@@ -51,7 +52,7 @@ fn valid_archive(path: &Path) -> Package {
         files: vec![PackageFile {
             path: "dependency.jar".into(),
             bytes: launcher.len() as u64,
-            sha256: format!("{:x}", Sha256::digest(launcher)),
+            sha256: encode(Sha256::digest(launcher)),
         }],
     };
     let json = serde_json::to_vec(&manifest).unwrap();
@@ -203,7 +204,7 @@ fn pins_builtin_host_and_dependencies_before_starting_java() {
         files: vec![PackageFile {
             path: "host.jar".into(),
             bytes: 4,
-            sha256: format!("{:x}", Sha256::digest(b"host")),
+            sha256: encode(Sha256::digest(b"host")),
         }],
     };
     host.dependencies.version = "2.0.0".into();
