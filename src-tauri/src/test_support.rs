@@ -10,6 +10,8 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs as windows_fs;
 #[cfg(windows)]
 use std::os::windows::fs::MetadataExt;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::{MAIN_SEPARATOR, MAIN_SEPARATOR_STR, Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -17,6 +19,8 @@ use std::sync::{Arc, Mutex};
 use std::{env, fs, process, thread};
 #[cfg(windows)]
 use windows_sys::Win32;
+#[cfg(windows)]
+use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 pub(crate) mod file_formats;
 pub(crate) mod work_counts;
@@ -140,6 +144,7 @@ impl TestWorkspace {
         let link = workspace.join(relative);
         fs::create_dir_all(link.parent().expect("junction has an owned parent"))?;
         let output = Command::new("cmd")
+            .creation_flags(CREATE_NO_WINDOW)
             .args(["/c", "mklink", "/J"])
             .arg(link.to_string_lossy().replace('/', "\\"))
             .arg(outside.to_string_lossy().replace('/', "\\"))

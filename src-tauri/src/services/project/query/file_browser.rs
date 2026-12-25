@@ -6,11 +6,11 @@ use crate::parsers::game::text;
 use chrono::{DateTime, Utc};
 use std::collections::BTreeMap;
 use std::fs;
-use std::fs::Metadata;
-#[cfg(windows)]
-use std::os::windows::fs::MetadataExt;
+use std::io::Error;
 use std::path::Path;
-use walkdir::WalkDir;
+#[cfg(windows)]
+use walkdir::os::windows::MetadataExt;
+use walkdir::{Metadata, WalkDir, symlink_metadata};
 
 fn boundary(session: &str) -> AppResult<FsRootBoundary> {
     let handle = session_handle(session)?;
@@ -55,15 +55,18 @@ fn read_directory(root: &FsRootBoundary, directory: Option<&str>) -> AppResult<F
         .map(|directory| root.resolve_relative(directory, "browser directory"))
         .transpose()?
         .unwrap_or_else(|| root.root().to_path_buf());
-    let entries = fs::read_dir(&path)
-        .map_err(|error| AppError::from(error).at_path(&path))?
+    let entries = WalkDir::new(&path)
+        .min_depth(1)
+        .max_depth(1)
+        .follow_root_links(false)
+        .follow_links(false)
+        .into_iter()
         .map(|child| {
-            let child = child?;
-            let path = child.path();
+            let child = child.map_err(|error| AppError::from(Error::from(error)).at_path(&path))?;
             let metadata = child
                 .metadata()
-                .map_err(|error| AppError::from(error).at_path(&path))?;
-            Ok(entry(root, &path, &metadata))
+                .map_err(|error| AppError::from(Error::from(error)).at_path(child.path()))?;
+            Ok(entry(root, child.path(), &metadata))
         })
         .collect::<AppResult<_>>()?;
     Ok(FileDirectory {
@@ -87,6 +90,7 @@ fn search_files(
         .unwrap_or_else(|| root.root().to_path_buf());
     let mut walker = WalkDir::new(&scope)
         .min_depth(1)
+        .follow_root_links(false)
         .follow_links(false)
         .into_iter();
     // WalkDir visits parents first. Keep only unmatched ancestors of the current branch.
@@ -96,7 +100,7 @@ fn search_files(
         .take_while(|parent| *parent != root.root())
     {
         let metadata =
-            fs::symlink_metadata(parent).map_err(|error| AppError::from(error).at_path(parent))?;
+            symlink_metadata(parent).map_err(|error| AppError::from(error).at_path(parent))?;
         parents.push((0, entry(root, parent, &metadata)));
     }
     let mut result = BTreeMap::new();
@@ -442,6 +446,7 @@ mod tests {
         assert_eq!(linked.kind, FileKind::Restricted);
         assert_eq!(linked.size_bytes, None);
         assert!(read_directory(&boundary, Some("data/linked")).is_err());
+        assert!(search_files(&boundary, "external", Some("data/linked")).is_err());
         assert!(
             search_files(&boundary, "external", None)
                 .unwrap()
