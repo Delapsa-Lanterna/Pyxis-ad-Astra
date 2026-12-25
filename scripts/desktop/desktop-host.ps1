@@ -1,4 +1,5 @@
-param([string]$Executable,[string]$Log,[string]$Arguments='',[string]$VerifyDesktop,[switch]$IsolatedDesktop)
+param([string]$Executable,[string]$Log,[string]$Arguments='',[string]$VerifyDesktop,[switch]$IsolatedDesktop,[switch]$UserDesktop)
+if($IsolatedDesktop -and $UserDesktop){throw "Select only one desktop mode"}
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System;
@@ -123,4 +124,4 @@ public static class DesktopHost {
 }
 '@
 if($VerifyDesktop){[DesktopHost]::VerifyReleased($VerifyDesktop);exit 0}
-exit [DesktopHost]::Run($Executable,$Log,$Arguments,$IsolatedDesktop.IsPresent)
+exit [DesktopHost]::Run($Executable,$Log,$Arguments,(-not $UserDesktop.IsPresent))

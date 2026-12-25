@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Output,[switch]$WaitForClose,[switch]$ForeignTimer)
+param([Parameter(Mandatory)][string]$Output,[switch]$WaitForClose,[switch]$ForeignTimer,[switch]$UserDesktop)
 $ErrorActionPreference='Stop'
 Add-Type -TypeDefinition @'
 using System;
@@ -37,15 +37,18 @@ public static class DesktopProbe {
         if(!GetUserObjectInformationW(desktop,2,name,1024,out needed))throw new Win32Exception();
         return name.ToString();
     }
-    public static object Run(bool waitForClose,bool foreignTimer) {
+    public static object Run(bool waitForClose,bool foreignTimer,bool userDesktop) {
         IntPtr input=OpenInputDesktop(0,false,1);
         if(input==IntPtr.Zero)throw new Win32Exception();
         try {
+            string desktop=Name(GetThreadDesktop(GetCurrentThreadId()));
+            if(!userDesktop && (!desktop.StartsWith("PyxisTesting-",StringComparison.Ordinal) || desktop==Name(input)))
+                throw new InvalidOperationException("Expected an isolated test desktop");
             IntPtr window=CreateWindowExW(0,"STATIC","Desktop focus probe",0x00cf0000,0,0,400,300,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero);
             if(window==IntPtr.Zero)throw new Win32Exception();
             try {
                 ShowWindow(window,1);bool foreground=SetForegroundWindow(window);SetFocus(window);
-                var result=new { desktop=Name(GetThreadDesktop(GetCurrentThreadId())),inputDesktop=Name(input),threadFocus=GetFocus()==window,foregroundAccepted=foreground };
+                var result=new { desktop,inputDesktop=Name(input),threadFocus=GetFocus()==window,foregroundAccepted=foreground };
                 if(waitForClose){
                     if(SetTimer(window,new UIntPtr(1),10000,IntPtr.Zero)==UIntPtr.Zero)throw new Win32Exception();
                     if(foreignTimer&&!PostThreadMessageW(GetCurrentThreadId(),0x0113,new UIntPtr(2),IntPtr.Zero))throw new Win32Exception();
@@ -63,4 +66,4 @@ public static class DesktopProbe {
     }
 }
 '@
-[IO.File]::WriteAllText($Output,([DesktopProbe]::Run($WaitForClose.IsPresent,$ForeignTimer.IsPresent)|ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText($Output,([DesktopProbe]::Run($WaitForClose.IsPresent,$ForeignTimer.IsPresent,$UserDesktop.IsPresent)|ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false))

@@ -25,9 +25,11 @@ const { values } = parseArgs({
     phase: { type: 'string', default: 'all' },
     screenshots: { type: 'boolean' },
     'isolated-desktop': { type: 'boolean' },
+    'user-desktop': { type: 'boolean' },
     'dry-run': { type: 'boolean' },
   },
 });
+if (values['user-desktop'] && values['isolated-desktop']) throw Error('Select only one desktop mode');
 const options = {
   suite: values.suite,
   exe: resolve(values.exe ?? executable),
@@ -42,7 +44,7 @@ const options = {
   shape: values.shape,
   phase: values.phase,
   screenshots: values.screenshots ?? false,
-  isolatedDesktop: values['isolated-desktop'] ?? false,
+  isolatedDesktop: !values['user-desktop'],
 };
 if (values['dry-run'])
   console.log(

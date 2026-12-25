@@ -95,6 +95,8 @@ jobs:
         run: npm run test:checks
 
       - name: Test file resource lifecycle
+        env:
+          PYXIS_TEST_USER_DESKTOP: '1'
         run: npm run test:resources
 
       - name: Frontend tests

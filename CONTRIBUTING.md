@@ -166,7 +166,7 @@ npm.cmd run test:browser-testbed -- --check-ui
 npm.cmd run build:desktop
 ```
 
-独立可执行文件位于 `src-tauri/target/desktop-testing/release/pyxis-ad-astra.exe`，调试端口为 `9233`。Tauri 构建前运行正式 `build` 流程一次；测试运行器以普通用户权限在当前用户桌面启动应用，`--isolated-desktop` 使用独立 Windows 桌面。
+独立可执行文件位于 `src-tauri/target/desktop-testing/release/pyxis-ad-astra.exe`，调试端口为 `9233`。Tauri 构建前运行正式 `build` 流程一次；测试运行器以普通用户权限在独立 Windows 桌面启动应用。
 
 ### 自动执行
 
@@ -199,7 +199,8 @@ Java 工程场景使用 `JAVA_PROJECT_TEST_JAVA` 指定完整 JDK (至少 17)，
 ### 执行参数
 
 - `--exe <可执行文件>`：指定使用相同桌面测试配置构建的应用。
-- `--isolated-desktop`：在独立 Windows 桌面内运行应用及子窗口，用户输入桌面保持原状；默认窗口显示在当前用户桌面。
+- `--isolated-desktop`：默认模式，在独立 Windows 桌面内运行应用及子窗口。
+- `--user-desktop`：在当前用户桌面显示窗口并测试焦点。资源测试仅在 `PYXIS_TEST_USER_DESKTOP=1` 时追加当前桌面场景，GitHub Windows CI 显式启用该选项。
 - `--mod <目录>`：工作区打开验收按原路径打开指定 Mod；其它测量套件复制该 Mod 作为本次样本。
 - `--game <目录>`：指定工作区打开或来源性能使用的游戏根；工作区验收同时提供 Mod 时先打开游戏目录，再打开目标 Mod。
 - `--soak 600`：来源性能测量在固定轮次之后执行 600 秒混合负载；`0` 表示仅测固定轮次。

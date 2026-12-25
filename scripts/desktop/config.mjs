@@ -11,7 +11,7 @@ export const stores = 'document.querySelector("#app").__vue_app__.config.globalP
 export const invoke = 'window.__TAURI_INTERNALS__.invoke';
 
 /** @param {boolean} [isolatedDesktop] */
-export async function desktopConfiguration(isolatedDesktop = false) {
+export async function desktopConfiguration(isolatedDesktop = true) {
   const config = JSON.parse(await readFile(configPath, 'utf8'));
   const port = Number(String(config.app.windows[0].additionalBrowserArgs).split('--remote-debugging-port=')[1]?.split(' ')[0]);
   return {

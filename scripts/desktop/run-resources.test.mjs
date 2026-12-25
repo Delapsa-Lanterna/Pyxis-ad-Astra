@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { readFile, access, writeFile } from 'node:fs/promises';
+import { readFile, access, writeFile, mkdir } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
@@ -16,21 +16,23 @@ import { createServer as createHttpServer } from 'node:http';
 
 const execute = promisify(execFile);
 const runner = resolve('scripts/desktop/run.mjs');
+const desktops = process.env.PYXIS_TEST_USER_DESKTOP === '1' ? [true, false] : [true];
 
-for (const isolatedDesktop of [false, true])
-  for (const phase of ['ready', 'starting', 'foreign-timer'])
+for (const isolatedDesktop of desktops)
+  for (const phase of ['ready', 'starting', 'foreign-timer', ...(isolatedDesktop ? ['deadline'] : [])])
     test(`native windows retain focus and close on the ${isolatedDesktop ? 'isolated' : 'user'} desktop (${phase})`, async () => {
       const work = await TestWorkspace.create(tmpdir(), 'desktop-close');
       try {
         const executable = (await execute('pwsh', ['-NoProfile', '-Command', '[Environment]::ProcessPath'])).stdout.trim();
         const log = work.path('native.log');
+        const started = performance.now();
         const child = spawn(
           'pwsh',
           [
             '-NoProfile',
             '-File',
             'scripts/desktop/desktop-host.ps1',
-            ...(isolatedDesktop ? ['-IsolatedDesktop'] : []),
+            isolatedDesktop ? '-IsolatedDesktop' : '-UserDesktop',
             '-Executable',
             executable,
             '-Log',
@@ -40,7 +42,8 @@ for (const isolatedDesktop of [false, true])
               '" -Output "' +
               work.path('probe.json') +
               '" -WaitForClose' +
-              (phase === 'foreign-timer' ? ' -ForeignTimer' : ''),
+              (isolatedDesktop ? '' : ' -UserDesktop') +
+              (phase === 'foreign-timer' || phase === 'deadline' ? ' -ForeignTimer' : ''),
           ],
           { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] },
         );
@@ -61,6 +64,14 @@ for (const isolatedDesktop of [false, true])
             return output.includes('DESKTOP_START ');
           }, 'native process ready');
           if (phase !== 'starting') await until(async () => (await readFile(log, 'utf8')).includes('PROBE_READY'), 'native window ready');
+          if (phase === 'deadline') {
+            await until(() => child.exitCode !== null, 'probe close deadline', 20000);
+            assert.equal(await finished, 1);
+            assert.match(await readFile(log, 'utf8'), /Owned window did not close/);
+            assert.ok(performance.now() - started >= 10000);
+            await absent(work.path('probe.json'));
+            return;
+          }
           child.stdin.end('close\n');
           assert.equal(await finished, 0, output + '\n' + (await readFile(log, 'utf8')));
           const probe = JSON.parse(await readFile(work.path('probe.json'), 'utf8'));
@@ -87,25 +98,6 @@ for (const isolatedDesktop of [false, true])
         await work.close();
       }
     });
-
-test('native probe retains its own close deadline after another thread timer', async () => {
-  const work = await TestWorkspace.create(tmpdir(), 'desktop-deadline');
-  try {
-    const started = performance.now();
-    await assert.rejects(
-      execute(
-        'pwsh',
-        ['-NoProfile', '-File', 'scripts/desktop/desktop-probe.ps1', '-Output', work.path('probe.json'), '-WaitForClose', '-ForeignTimer'],
-        { windowsHide: true, timeout: 20000 },
-      ),
-      { code: 1, stdout: /PROBE_READY/, stderr: /Owned window did not close/ },
-    );
-    assert.ok(performance.now() - started >= 10000);
-    await absent(work.path('probe.json'));
-  } finally {
-    await work.close();
-  }
-});
 
 test('CDP target discovery reports an unavailable WebView and releases its connection', async () => {
   const server = createHttpServer((_request, response) => {
@@ -152,18 +144,13 @@ async function absent(path) {
   await assert.rejects(access(path), { code: 'ENOENT' });
 }
 
-for (const isolatedDesktop of [false, true])
-  test(`desktop dry runs expose the ${isolatedDesktop ? 'isolated' : 'user'} desktop and preserve explicit outputs`, async () => {
+for (const mode of ['', '--isolated-desktop', '--user-desktop'])
+  test(`desktop dry run preserves explicit outputs (${mode || 'default'})`, async () => {
+    const isolatedDesktop = mode !== '--user-desktop';
     const work = await TestWorkspace.create(tmpdir(), 'desktop-dry');
     try {
       const output = work.path('report.json');
-      const result = await execute(process.execPath, [
-        runner,
-        '--dry-run',
-        '--output',
-        output,
-        ...(isolatedDesktop ? ['--isolated-desktop'] : []),
-      ]);
+      const result = await execute(process.execPath, [runner, '--dry-run', '--output', output, ...(mode ? [mode] : [])]);
       const config = JSON.parse(result.stdout);
       assert.equal(config.identifier, 'com.delapsa-lanterna.pyxis-ad-astra.desktop-testing');
       assert.equal(config.port, 9233);
@@ -177,6 +164,13 @@ for (const isolatedDesktop of [false, true])
       await work.close();
     }
   });
+
+test('desktop selection rejects conflicting modes before startup', async () => {
+  await assert.rejects(execute(process.execPath, [runner, '--dry-run', '--isolated-desktop', '--user-desktop']), {
+    code: 1,
+    stderr: /Select only one desktop mode/,
+  });
+});
 
 test('desktop output conflicts preserve the existing report and its ownership', async () => {
   const work = await TestWorkspace.create(tmpdir(), 'desktop-report');
@@ -206,33 +200,35 @@ test('desktop preparation failures retain matching JSON and Markdown diagnostics
   }
 });
 
-for (const isolatedDesktop of [false, true])
+for (const isolatedDesktop of desktops)
   test(`desktop startup failure releases the ${isolatedDesktop ? 'isolated' : 'user'} desktop run and private directories`, async () => {
     const work = await TestWorkspace.create(tmpdir(), 'desktop-startup');
     const { identifier } = await desktopConfiguration();
     try {
       const output = work.path('report.json');
+      const roaming = work.path('roaming');
+      const local = work.path('local');
+      await Promise.all([mkdir(roaming), mkdir(local)]);
       await assert.rejects(
-        execute(process.execPath, [
-          runner,
-          '--exe',
-          process.execPath,
-          '--output',
-          output,
-          ...(isolatedDesktop ? ['--isolated-desktop'] : []),
-        ]),
+        execute(process.execPath, [runner, '--exe', process.execPath, '--output', output, ...(isolatedDesktop ? [] : ['--user-desktop'])], {
+          windowsHide: true,
+          env: { ...process.env, APPDATA: roaming, LOCALAPPDATA: local },
+        }),
         { code: 1 },
       );
       const report = JSON.parse(await readFile(output, 'utf8'));
       assert.equal(report.pass, false);
       assert.equal(report.resourcesReleased, true);
-      assert.ok(report.errors.some((/** @type {string} */ error) => error.includes('exited before the WebView')));
+      assert.ok(
+        report.errors.some((/** @type {string} */ error) => error.includes('exited before the WebView')),
+        report.errors.join('\n'),
+      );
       assert.equal(report.nativeDesktops.length, 1);
       if (isolatedDesktop) assert.match(report.nativeDesktops[0].name, /^PyxisTesting-/);
       else assert.equal(report.nativeDesktops[0].name, '');
       assert.equal(report.nativeDesktops[0].released, true);
-      await absent(resolve(process.env.APPDATA ?? '', identifier));
-      await absent(resolve(process.env.LOCALAPPDATA ?? '', identifier));
+      await absent(resolve(roaming, identifier));
+      await absent(resolve(local, identifier));
     } finally {
       await work.close();
     }

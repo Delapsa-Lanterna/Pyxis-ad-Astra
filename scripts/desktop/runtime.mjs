@@ -145,7 +145,7 @@ export async function startDesktop(options) {
         '-NoProfile',
         '-File',
         resolve(root, 'scripts/desktop/desktop-host.ps1'),
-        ...(options.isolatedDesktop ? ['-IsolatedDesktop'] : []),
+        config.isolation === 'win32-desktop' ? '-IsolatedDesktop' : '-UserDesktop',
         '-Executable',
         options.exe,
         '-Log',
