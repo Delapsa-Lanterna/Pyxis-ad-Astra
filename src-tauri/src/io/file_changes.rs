@@ -31,6 +31,9 @@ use windows_sys::Win32::Storage::FileSystem::{
     DELETE, MOVEFILE_WRITE_THROUGH, MoveFileExW, ReplaceFileW,
 };
 
+mod directory;
+use directory::DirectoryPublication;
+
 static ROOT_WRITE_COORDINATORS: LazyLock<Mutex<BTreeMap<String, Weak<RootWriteCoordinator>>>> =
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
 
@@ -618,6 +621,46 @@ fn apply_transaction_changes(
         ),
     };
     let changes = &directed;
+    let mut directories = BTreeMap::new();
+    let mut result = (|| {
+        // Stage all trees before changing a mission list or any other public path.
+        for (index, change) in changes.iter().enumerate() {
+            if matches!(change.kind, FileChangeKind::Directory) {
+                lease.paths.clear();
+                validate_change_boundary(&lease.root, change)?;
+                directories
+                    .entry(index)
+                    .or_insert(DirectoryPublication::reserve(change)?)
+                    .prepare(change)?;
+            }
+        }
+        apply_steps(changes, lease, &mut directories)
+    })();
+    let committed = result.is_ok();
+    for (index, mut directory) in directories {
+        let cleanup = retry_write(&lease.root, || {
+            lease.files.lock().expect("owned source capture").clear();
+            lease.paths.clear();
+            let boundary = validate_change_root(&lease.root)?;
+            directory.release(&boundary, &changes[index], committed)
+        });
+        if let Err(error) = cleanup {
+            result = Err(match result {
+                Ok(()) => AppError::context("目录已发布，清理临时目录失败", error),
+                Err(failure) => AppError::context(format!("清理临时目录失败: {error}"), failure),
+            });
+        }
+    }
+    lease.files.lock().expect("owned source capture").clear();
+    lease.paths.clear();
+    result
+}
+
+fn apply_steps(
+    changes: &[FileChangeRecord],
+    lease: &RootWriteLease,
+    directories: &mut BTreeMap<usize, DirectoryPublication>,
+) -> AppResult<()> {
     let rollback = changes
         .iter()
         .map(|change| {
@@ -632,9 +675,12 @@ fn apply_transaction_changes(
                 after_exists: change.before_exists,
                 after_text: change.before_text.clone(),
                 after_data_base64: change.before_data_base64.clone(),
-                after_files: change.before_files.clone(),
+                // Directory rollback moves the displaced tree, including metadata, back to its original name.
+                after_files: Vec::new(),
             };
-            if change.before_path == change.after_path {
+            if matches!(change.kind, FileChangeKind::Directory)
+                || change.before_path == change.after_path
+            {
                 return vec![original];
             }
             if same_physical_path(
@@ -674,7 +720,9 @@ fn apply_transaction_changes(
             // A conflict observed before applying a step belongs to the external writer.
             lease.paths.clear();
             validate_change_boundary(&lease.root, change)?;
-            apply_one(change, &mut started, || verify_step(lease, change, change))
+            apply_one(change, directories.get_mut(&index), &mut started, || {
+                verify_step(lease, change, change)
+            })
         })();
         if let Err(error) = applied {
             lease.files.lock().expect("owned source capture").clear();
@@ -693,6 +741,11 @@ fn apply_transaction_changes(
                     let restored = (|| {
                         lease.files.lock().expect("owned source capture").clear();
                         lease.paths.clear();
+                        if let Some(directory) = directories.get_mut(&applied_index) {
+                            let change = &changes[applied_index];
+                            validate_change_boundary(&lease.root, change)?;
+                            return directory.restore(change);
+                        }
                         validate_change_boundary(&lease.root, original)?;
                         let current = build_current_state(Path::new(&original.after_path))?;
                         if matches_output(&current, original)
@@ -713,7 +766,7 @@ fn apply_transaction_changes(
                                 return Err(version_conflict(&original.after_path));
                             }
                         }
-                        apply_one(original, &mut false, || {
+                        apply_file_change(original, &mut false, || {
                             verify_step(lease, original, &current)
                         })
                     })();
@@ -757,13 +810,9 @@ fn apply_transaction_changes(
                     }
                 }
             }
-            lease.files.lock().expect("owned source capture").clear();
-            lease.paths.clear();
             return Err(changeset_apply_error(error, &restore_errors));
         }
     }
-    lease.files.lock().expect("owned source capture").clear();
-    lease.paths.clear();
     Ok(())
 }
 
@@ -814,7 +863,7 @@ pub fn require_change_source(change: &FileChangeRecord) -> AppResult<()> {
     Ok(())
 }
 
-fn validate_change_boundary(root: &str, change: &FileChangeRecord) -> AppResult<()> {
+fn validate_change_root(root: &str) -> AppResult<FsRootBoundary> {
     let root_path = Path::new(root);
     let metadata = fs::symlink_metadata(root_path)
         .map_err(|error| AppError::from(error).at_path(root_path))?;
@@ -822,7 +871,11 @@ fn validate_change_boundary(root: &str, change: &FileChangeRecord) -> AppResult<
     if !metadata.is_dir() {
         return Err(AppError::message("path.not_directory", "保存根目录已变化").at_path(root_path));
     }
-    let boundary = FsRootBoundary::new(Path::new(root), "save root")?;
+    FsRootBoundary::new(root_path, "save root")
+}
+
+fn validate_change_boundary(root: &str, change: &FileChangeRecord) -> AppResult<()> {
+    let boundary = validate_change_root(root)?;
     boundary.resolve_absolute(Path::new(&change.before_path), "save source")?;
     if change.before_path != change.after_path {
         boundary.resolve_absolute_target(Path::new(&change.after_path), "save destination")?;
@@ -861,12 +914,15 @@ fn validate_relative_path(path: &str) -> AppResult<&Path> {
 
 fn apply_one(
     change: &FileChangeRecord,
+    directory: Option<&mut DirectoryPublication>,
     started: &mut bool,
     verify: impl FnOnce() -> AppResult<bool>,
 ) -> AppResult<()> {
     match change.kind {
         FileChangeKind::File => apply_file_change(change, started, verify),
-        FileChangeKind::Directory => apply_directory_change(change, started, verify()?),
+        FileChangeKind::Directory => directory
+            .expect("directory was staged before publishing")
+            .publish(change, started, verify),
     }
 }
 
@@ -1062,39 +1118,6 @@ fn apply_file_change(
     })
 }
 
-fn apply_directory_change(
-    change: &FileChangeRecord,
-    started: &mut bool,
-    exists: bool,
-) -> AppResult<()> {
-    let path = Path::new(&change.after_path);
-    if exists {
-        if change.before_path != change.after_path {
-            rename_source(Path::new(&change.before_path), path)?;
-            *started = true;
-        }
-        validate_walk_entry(path, "directory change")?;
-        *started = true;
-        fs::remove_dir_all(path)?;
-    }
-    if change.after_exists {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::create_dir(path)?;
-        *started = true;
-        for file in &change.after_files {
-            let rel = validate_relative_path(&file.rel_path)?;
-            let target = path.join(rel);
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            restore_snapshot_file(&target, file)?;
-        }
-    }
-    Ok(())
-}
-
 fn build_current_state(path: &Path) -> AppResult<FileChangeRecord> {
     if path.exists() {
         validate_walk_entry(path, "current changeset state")?;
@@ -1205,7 +1228,7 @@ fn snapshot_file_content(path: &Path) -> AppResult<(Option<String>, Option<Strin
 
 fn restore_snapshot_file(path: &Path, file: &FileSnapshot) -> AppResult<()> {
     if file.is_directory() {
-        fs::create_dir_all(path)?;
+        fs::create_dir(path).map_err(|error| AppError::from(error).at_path(path))?;
         return Ok(());
     }
     if let Some(text) = &file.text {
@@ -1235,6 +1258,7 @@ thread_local! {
 
 #[cfg(test)]
 mod tests {
+    use super::directory::{DIRECTORY_STEP, Step};
     use crate::test_support::file_formats;
 
     use crate::services::file_history::query_file_history;
@@ -1276,6 +1300,303 @@ mod tests {
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES,
     };
+
+    #[test]
+    fn directory_publication_preserves_complete_trees_at_every_failure() {
+        for stage in
+            (0..4)
+                .map(Step::Member)
+                .chain([Step::Prepared, Step::Displaced, Step::Published])
+        {
+            let root = project_workspace("directory_publication");
+            let original = root.join("old");
+            fs::create_dir_all(original.join("images/empty")).unwrap();
+            fs::write(original.join("images/icon.bin"), [0, 255, 7]).unwrap();
+            fs::write(original.join("descriptor.json"), "before").unwrap();
+            #[cfg(windows)]
+            fs::write(original.join("descriptor.json:fixture"), "metadata").unwrap();
+            fs::write(root.join("mission_list.csv"), "old").unwrap();
+            let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+            builder
+                .text_file("mission_list.csv", Some("new".into()))
+                .unwrap();
+            let mut members = builder.directory_files("old").unwrap();
+            assert_eq!(members.len(), 4);
+            members
+                .iter_mut()
+                .find(|item| item.rel_path == "descriptor.json")
+                .unwrap()
+                .text = Some("after".into());
+            builder.rename_directory("old", "new", members).unwrap();
+            let parent = root.to_path_buf();
+            DIRECTORY_STEP.with(|hook| {
+                *hook.borrow_mut() = Some(Box::new(move |area, at| {
+                    if at != stage {
+                        return Ok(());
+                    }
+                    let source = if matches!(at, Step::Displaced | Step::Published) {
+                        area.join("original")
+                    } else {
+                        parent.join("old")
+                    };
+                    assert_eq!(fs::read(source.join("descriptor.json"))?, b"before");
+                    assert_eq!(fs::read(source.join("images/icon.bin"))?, [0, 255, 7]);
+                    assert!(source.join("images/empty").is_dir());
+                    if matches!(at, Step::Member(_)) {
+                        assert_eq!(fs::read(parent.join("mission_list.csv"))?, b"old");
+                        assert!(!parent.join("new").exists());
+                    } else {
+                        let next = if at == Step::Published {
+                            parent.join("new")
+                        } else {
+                            area.join("next")
+                        };
+                        assert_eq!(fs::read(next.join("descriptor.json"))?, b"after");
+                        assert_eq!(fs::read(next.join("images/icon.bin"))?, [0, 255, 7]);
+                        assert!(next.join("images/empty").is_dir());
+                    }
+                    Err(AppError::message(
+                        "fixture.directory_failure",
+                        "injected directory failure",
+                    ))
+                }));
+            });
+            let result = builder.apply();
+            DIRECTORY_STEP.with(|hook| *hook.borrow_mut() = None);
+            let error = result.unwrap_err();
+            assert_eq!(
+                error.code(),
+                "fixture.directory_failure",
+                "{stage:?}: {error}"
+            );
+            assert_eq!(fs::read_dir(&root).unwrap().count(), 2, "{stage:?}");
+            assert_eq!(fs::read(root.join("mission_list.csv")).unwrap(), b"old");
+            assert_eq!(
+                fs::read(original.join("descriptor.json")).unwrap(),
+                b"before"
+            );
+            assert_eq!(
+                fs::read(original.join("images/icon.bin")).unwrap(),
+                [0, 255, 7]
+            );
+            assert!(original.join("images/empty").is_dir());
+            #[cfg(windows)]
+            assert_eq!(
+                fs::read(original.join("descriptor.json:fixture")).unwrap(),
+                b"metadata"
+            );
+            root.close().unwrap();
+        }
+    }
+
+    #[test]
+    fn directory_handoff_keeps_unowned_files_during_rename_and_recovery() {
+        for stage in [Step::Prepared, Step::Displaced, Step::Published] {
+            let root = project_workspace("directory_foreign");
+            fs::create_dir(root.join("old")).unwrap();
+            fs::write(root.join("old/file.txt"), "old").unwrap();
+            let external = root.join(if stage == Step::Prepared {
+                "old/external.txt"
+            } else if stage == Step::Displaced {
+                "new"
+            } else {
+                "new/external.txt"
+            });
+            let late = external.clone();
+            DIRECTORY_STEP.with(|hook| {
+                *hook.borrow_mut() = Some(Box::new(move |_, at| {
+                    if at == stage {
+                        fs::write(&late, "foreign")?;
+                        if stage == Step::Published {
+                            return Err(AppError::message(
+                                "fixture.directory_failure",
+                                "injected directory failure",
+                            ));
+                        }
+                    }
+                    Ok(())
+                }));
+            });
+            let paused = Arc::new(AtomicUsize::new(0));
+            let blocked = paused.clone();
+            let file = external.clone();
+            let result = with_write_retry(
+                &root,
+                move |error| {
+                    assert_eq!(stage, Step::Published, "{error}");
+                    assert_eq!(blocked.fetch_add(1, Ordering::SeqCst), 0);
+                    assert_eq!(fs::read(&file)?, b"foreign");
+                    fs::rename(
+                        &file,
+                        file.parent()
+                            .unwrap()
+                            .parent()
+                            .unwrap()
+                            .join("retained.txt"),
+                    )?;
+                    Ok(())
+                },
+                || {
+                    let mut builder = FileChangeSetBuilder::new(&root)?;
+                    let mut files = builder.directory_files("old")?;
+                    files[0].text = Some("new".into());
+                    builder.rename_directory("old", "new", files)?;
+                    builder.apply()
+                },
+            );
+            DIRECTORY_STEP.with(|hook| *hook.borrow_mut() = None);
+            let error = result.unwrap_err();
+            assert_eq!(
+                error.code(),
+                match stage {
+                    Step::Prepared => "write.version_conflict",
+                    Step::Displaced => "spec.target_exists",
+                    _ => "fixture.directory_failure",
+                },
+                "{stage:?}: {error}"
+            );
+            assert_eq!(fs::read(root.join("old/file.txt")).unwrap(), b"old");
+            assert_eq!(
+                paused.load(Ordering::SeqCst),
+                usize::from(stage == Step::Published)
+            );
+            let kept = if stage == Step::Published {
+                root.join("retained.txt")
+            } else {
+                external
+            };
+            assert_eq!(fs::read(kept).unwrap(), b"foreign");
+            assert!(fs::read_dir(&root).unwrap().all(|item| {
+                !item
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".pyxis-")
+            }));
+            root.close().unwrap();
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn busy_second_directory_restores_first_and_keeps_both_originals() {
+        let root = project_workspace("two_missions");
+        let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+        for name in ["a", "b"] {
+            let directory = root.join(name);
+            fs::create_dir(&directory).unwrap();
+            fs::write(directory.join("descriptor.json"), name).unwrap();
+            fs::write(directory.join("descriptor.json:fixture"), "original").unwrap();
+            let mut files = builder.directory_files(name).unwrap();
+            files[0].text = Some("after".into());
+            builder
+                .rename_directory(name, &format!("{name}2"), files)
+                .unwrap();
+        }
+        let locked = File::options()
+            .read(true)
+            .share_mode(1)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(root.join("b"))
+            .unwrap();
+        let published = Arc::new(AtomicUsize::new(0));
+        let observed = published.clone();
+        DIRECTORY_STEP.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move |_, stage| {
+                if stage == Step::Published {
+                    observed.fetch_add(1, Ordering::SeqCst);
+                }
+                Ok(())
+            }))
+        });
+        let result = builder.apply();
+        DIRECTORY_STEP.with(|hook| *hook.borrow_mut() = None);
+        drop(locked);
+        assert!(result.is_err());
+        assert_eq!(published.load(Ordering::SeqCst), 1);
+        for name in ["a", "b"] {
+            assert_eq!(
+                fs::read(root.join(name).join("descriptor.json")).unwrap(),
+                name.as_bytes()
+            );
+            assert_eq!(
+                fs::read(root.join(name).join("descriptor.json:fixture")).unwrap(),
+                b"original"
+            );
+        }
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+        root.close().unwrap();
+    }
+
+    #[test]
+    fn directory_cleanup_waits_for_foreign_entries_without_republishing() {
+        for stage in [Step::Prepared, Step::Published] {
+            let root = project_workspace("directory_cleanup");
+            fs::create_dir(root.join("old")).unwrap();
+            fs::write(root.join("old/file.txt"), "old").unwrap();
+            let entries = Arc::new(Mutex::new(None));
+            let retained = entries.clone();
+            DIRECTORY_STEP.with(|hook| {
+                *hook.borrow_mut() = Some(Box::new(move |area, at| {
+                    if at == stage {
+                        let foreign = area
+                            .join(if at == Step::Prepared {
+                                "next"
+                            } else {
+                                "original"
+                            })
+                            .join("external.txt");
+                        assert!(retained.lock().unwrap().is_none());
+                        fs::write(&foreign, "external")?;
+                        *retained.lock().unwrap() = Some(foreign);
+                    }
+                    Ok(())
+                }))
+            });
+            let parent = root.to_path_buf();
+            let paused = Arc::new(AtomicUsize::new(0));
+            let blocked = paused.clone();
+            let result = with_write_retry(
+                &root,
+                move |error| {
+                    assert_eq!(error.code(), "write.version_conflict");
+                    assert_eq!(blocked.fetch_add(1, Ordering::SeqCst), 0);
+                    let foreign = entries.lock().unwrap().take().unwrap();
+                    assert_eq!(fs::read(&foreign)?, b"external");
+                    let active = if stage == Step::Prepared {
+                        "old"
+                    } else {
+                        "new"
+                    };
+                    assert_eq!(
+                        fs::read(parent.join(active).join("file.txt"))?,
+                        active.as_bytes()
+                    );
+                    fs::rename(foreign, parent.join("retained.txt"))?;
+                    Ok(())
+                },
+                || {
+                    let mut builder = FileChangeSetBuilder::new(&root)?;
+                    let mut files = builder.directory_files("old")?;
+                    files[0].text = Some("new".into());
+                    builder.rename_directory("old", "new", files)?;
+                    builder.apply()
+                },
+            );
+            DIRECTORY_STEP.with(|hook| *hook.borrow_mut() = None);
+            if stage == Step::Prepared {
+                assert_eq!(result.unwrap_err().code(), "write.version_conflict");
+                assert_eq!(fs::read(root.join("old/file.txt")).unwrap(), b"old");
+            } else {
+                result.unwrap();
+                assert_eq!(fs::read(root.join("new/file.txt")).unwrap(), b"new");
+            }
+            assert_eq!(paused.load(Ordering::SeqCst), 1);
+            assert_eq!(fs::read(root.join("retained.txt")).unwrap(), b"external");
+            assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+            root.close().unwrap();
+        }
+    }
 
     #[test]
     fn renamed_directory_is_removed_and_original_tree_restored_after_later_failure() {
@@ -1321,7 +1642,12 @@ mod tests {
             };
             change.after_path = after.to_string_lossy().into_owned();
             let mut started = false;
-            let error = apply_one(&change, &mut started, || {
+            let mut prepared = directory.then(|| {
+                let mut staged = DirectoryPublication::reserve(&change).unwrap();
+                staged.prepare(&change).unwrap();
+                staged
+            });
+            let error = apply_one(&change, prepared.as_mut(), &mut started, || {
                 require_change_source(&change)?;
                 fs::write(&after, "external")?;
                 Ok(true)
@@ -1329,6 +1655,10 @@ mod tests {
             .unwrap_err();
             assert_eq!(error.code(), "spec.target_exists");
             assert!(!started);
+            if let Some(mut staged) = prepared {
+                let boundary = FsRootBoundary::new(&root, "renamed directory").unwrap();
+                staged.release(&boundary, &change, false).unwrap();
+            }
             assert_eq!(fs::read(&after).unwrap(), b"external");
             if directory {
                 assert!(before.is_dir())

@@ -11,6 +11,7 @@
 - `src-tauri/src/io/csv_files.rs`：CSV 文件读写与路径上下文。
 - `src-tauri/src/io/faction_index.rs`：索引引用的实际根与父链授权。
 - `src-tauri/src/io/file_changes.rs`：changeset 构建、应用与回放。
+- `src-tauri/src/io/file_changes/directory.rs`：目录预建、切换、原树恢复与临时内容清理。
 - `src-tauri/src/io/file_versions.rs`：规范路径版本采集与指纹核对。
 - `src-tauri/src/io/json_files.rs`：JSON 文件读取及匹配版本交付。
 - `src-tauri/src/io/mod.rs`：底层文件、路径及 changeset 能力导出。
@@ -71,6 +72,7 @@
 - `write_utf8_no_bom` 必须按调用方提供的文本原样写入 UTF-8 字节；换行、缩进与序列化规则归各格式 renderer。
 - 写入必须携带读取版本凭据并在出队执行时比较；冲突返回 `write.version_conflict` 和目标路径，严禁写入或推进历史。
 - 目录快照与版本必须覆盖全部子目录、普通文件及文件内容；改名、删除、恢复及回放保留空目录。
+- 目录写入在首个正式步骤前完成同父目录预建。切换前复核新旧内容，整树移交旧目录并保留到同批步骤完成。失败逆序恢复原目录，清理只移除已核对的临时内容和空目录。
 - 同一 canonical 根的写入必须按 FIFO 执行，嵌套同步写服务共享事务租约；不同根独立执行，锁序为根租约、session 状态、缓存。
 - 纯文本读取必须严格解码 UTF-8 或明确源编码，结构化文本交给所属格式解码，写出统一采用 UTF-8。
 - 构造、应用、失败恢复、版本校验与回放必须共同消费双路径；撤销同时反转路径、存在状态与内容快照。
