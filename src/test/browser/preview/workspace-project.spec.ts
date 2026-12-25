@@ -561,8 +561,10 @@ describe('complete browser workspace fixtures', () => {
       ',hold\r\n\r\n,,\r\n"#literal",literal,"with\r\n\r\nlines"\r\nActive,' +
       id +
       ',before\r\n';
+    const literal = modRoot + '/data/weapons/literal.wpn';
+    project.textFiles.set(literal, JSON.stringify({ id: 'literal' }));
     project.textFiles.set(path, original);
-    project.write(null, { kind: 'csv', table: 'weapons' }, [path]);
+    project.write(null, { kind: 'csv', table: 'weapons' }, [path, literal]);
     const read = async () =>
       workspace.invoke('main', 'query_csv_table_index', {
         payload: { sessionId, table: 'weapons', validationColumns: ['name', 'id'], initialCount: 15, search: null, searchField: 'id-name' },
@@ -1100,6 +1102,165 @@ describe('complete browser workspace fixtures', () => {
       ['test.Missing', false],
     ]);
     expect(entities).toHaveLength(3);
+  });
+
+  it('keeps the first source and row for each literal ID and resolves catalog tokens separately', async () => {
+    const { workspace, project } = await createSessionRequest(workspaceRoots[0]!, 'main');
+    const core = workspace.projects[0]!,
+      other = workspace.projects[2]!;
+    const { sessionId } = project.manifest;
+    await workspace.invoke('main', 'set_reference_sources', { sessionIds: [other.manifest.sessionId] });
+    const rows = (...data: T.RowData[]) => data.map((data, i) => ({ rowKey: String(i), data, isComment: data.name === '#disabled' }));
+    let reads = 0;
+    project.tables.get('industries')!.rows = rows(
+      { name: '#disabled', id: 'comment', tags: 'disabled' },
+      {
+        get id() {
+          reads++;
+          return 'first';
+        },
+        name: '第一项',
+        image: 'graphics/a.png',
+        tags: 'new_tag, command, , farming, command',
+      },
+      { id: 'first', name: 'duplicate', image: 'graphics/b.png', tags: 'extra' },
+      { id: 'music', name: 'music' },
+      { id: '  exact, value ', displayName: '保留原文' },
+      { id: '   ' },
+    );
+    other.tables.get('industries')!.rows = rows(
+      { id: 'first', tags: 'extra' },
+      { id: 'other', name: '引用', image: 'graphics/c.png', tags: 'new_tag, added' },
+    );
+    core.tables.get('industries')!.rows = rows(
+      { id: 'other' },
+      { id: 'core', name: '原版', tags: 'added, last' },
+      { name: '#disabled', id: 'comment' },
+    );
+    const read = async (source: string) =>
+      (await workspace.invoke('main', 'query_csv_source_options', { payload: { sessionId, source } })) as T.SourceOptionGroup[];
+    expect(reads).toBe(0);
+    const groups = await read('csv:industries.id');
+    expect(reads).toBe(1);
+    expect(groups.map(({ origin, options }) => [origin, options.map(({ value, label }) => [value, label])])).toEqual([
+      [
+        'mod',
+        [
+          ['first', '第一项 (first)'],
+          ['music', 'music'],
+          ['  exact, value ', '保留原文 (  exact, value )'],
+        ],
+      ],
+      ['reference', [['other', '引用 (other)']]],
+      ['core', [['core', '原版 (core)']]],
+    ]);
+    expect(groups[0]!.options[0]!.resourceRef).toMatchObject({ key: 'icon', relPath: 'graphics/a.png', source: 'mod' });
+    expect(groups[1]!.options[0]!.resourceRef).toMatchObject({
+      key: 'icon',
+      relPath: 'graphics/c.png',
+      source: 'reference',
+      reference: groups[1]!.reference,
+    });
+    const tags = await read('industries.tags');
+    expect(tags[0]!.options.map(({ value }) => value)).toEqual(['command', 'farming', 'new_tag', 'extra']);
+    expect(tags[1]!.options.map(({ value }) => value)).toEqual(['added']);
+    expect(tags[2]!.options[0]).toMatchObject({
+      value: 'codex_unlockable',
+      label: 'codex_unlockable (数据百科待解锁)',
+      description: expect.any(String),
+    });
+    expect(tags[2]!.options.at(-1)!.value).toBe('last');
+    const all = tags.flatMap((group) => group.options);
+    expect(new Set(all.map((option) => option.value)).size).toBe(all.length);
+    expect(all.every((option) => option.resourceRef === null && option.value !== 'disabled')).toBe(true);
+    const context = (await workspace.invoke('main', 'query_csv_validation', {
+      payload: {
+        sessionId,
+        entities: [],
+        files: [],
+        classes: [],
+        sources: ['csv:industries.id'],
+      },
+    })) as T.CsvValidationContext;
+    expect(context.sources).toEqual({
+      'csv:industries.id': ['first', 'music', '  exact, value ', 'other', 'core'],
+      'external:csv:industries.id': ['core', 'first', 'other'],
+    });
+  });
+
+  it('preserves concrete tag values beside numbered templates, blueprint descriptions and skin options', async () => {
+    const { workspace, project } = await createSessionRequest(workspaceRoots[0]!, 'main');
+    const { sessionId } = project.manifest;
+    const read = async (source: string) =>
+      ((await workspace.invoke('main', 'query_csv_source_options', { payload: { sessionId, source } })) as T.SourceOptionGroup[]).flatMap(
+        (group) => group.options,
+      );
+    const row = project.tables.get('weapons')!.rows[0]!;
+    row.data.tags = 'kinetic07, kinetic100, substrate_2147483647, package_tag';
+    project.tables.get('specialItems')!.rows.push({
+      rowKey: 'sample',
+      isComment: false,
+      data: { id: 'package', tags: 'x, package_bp', 'plugin params': 'package_tag', name: '工业包', desc: '蓝图说明' },
+    });
+    const tags = await read('csv:weapons.tags');
+    const tag = (value: string) => tags.find((option) => option.value === value);
+    expect(tag('kinetic07')).toMatchObject({ label: 'kinetic07 (动能 7)', description: expect.any(String) });
+    expect(tag('kinetic100')).toMatchObject({ label: 'kinetic100', description: null });
+    expect(tag('substrate_2147483647')!.label).toContain('2147483647)');
+    expect(tag('package_tag')).toMatchObject({ label: 'package_tag (工业包)', description: '蓝图说明' });
+    expect(tag('kinetic*')).toMatchObject({ origin: 'core', templateValue: 'kinetic0', templateMax: 99 });
+    expect(tags.filter((option) => option.templateValue)).toHaveLength(11);
+    const core = workspace.projects[0]!,
+      skin = core.entities.get(core.entityKey('skin', 'wolf_d_pirates'))!;
+    (skin.data as T.RowData).tags = [' extra_skin '];
+    expect((await read('ships.tags')).find((option) => option.value === 'extra_skin')).toMatchObject({ origin: 'core', resourceRef: null });
+    expect((await read('csv:ships.id')).find((option) => option.value === skin.id)).toMatchObject({
+      label: '野狼 (P) (wolf_d_pirates)',
+      resourceRef: { key: 'thumbnail', ownerKind: 'skin', ownerId: skin.id, source: 'core' },
+    });
+    const factions = await read('csv:factions.id');
+    expect(factions.find((option) => option.origin === 'core')!.resourceRef).toMatchObject({ ownerKind: 'faction', key: 'crest' });
+    expect(await read('projectiles.id')).toEqual(await read('csv:projectiles.id'));
+  });
+
+  it('limits row previews to their own table and shares native thumbnail order with the weapon picker', async () => {
+    const { workspace, project } = await createSessionRequest(workspaceRoots[0]!, 'main');
+    const { sessionId } = project.manifest;
+    const read = async (table: T.CsvTableKey, rowKey: string) =>
+      ((await workspace.invoke('main', 'query_csv_row_preview', { payload: { sessionId, table, rowKey } })) as T.CsvRowPreview).resourceRef;
+    const weapons = project.tables.get('weapons')!.rows;
+    const row = weapons[0]!,
+      id = String(row.data.id);
+    const weapon = project.entities.get(project.entityKey('weapon', id))!;
+    const sprite = { ownerKind: 'weapon' as const, ownerId: id, source: 'mod' as const };
+    weapon.resourceRefs = {
+      hardpointSprite: { ...sprite, key: 'hardpointSprite', relPath: 'body.png' },
+      turretGunSprite: { ...sprite, key: 'turretGunSprite', relPath: 'gun.png' },
+    };
+    expect(await read('weapons', row.rowKey)).toEqual({ ...sprite, key: 'sprite', relPath: 'body.png' });
+    expect(project.model.catalog('weapons').find((option) => option.id === id)!.resourceRefs.icon).toEqual(
+      await read('weapons', row.rowKey),
+    );
+    weapons.push({ rowKey: 'extra', isComment: false, data: { id: 'missing-weapon' } });
+    const groups = (await workspace.invoke('main', 'query_csv_source_options', {
+      payload: { sessionId, source: 'weapons.id' },
+    })) as T.SourceOptionGroup[];
+    const options = groups.flatMap((group) => group.options);
+    expect(options.some((option) => option.value === 'missing-weapon')).toBe(false);
+    expect(options.find((option) => option.value === id)!.resourceRef).toEqual(await read('weapons', row.rowKey));
+    for (const table of ['descriptions', 'wings', 'simOpponents'] as const) {
+      project.tables
+        .get(table)!
+        .rows.push({ rowKey: 'extra', isComment: false, data: { id, type: 'WEAPON', 'variant id': 'missing', variant: 'missing' } });
+      expect(await read(table, 'extra')).toBeNull();
+    }
+    project.tables.get('hullmods')!.rows.push({ rowKey: 'extra', isComment: false, data: { id, sprite: '  ' } });
+    expect(await read('hullmods', 'extra')).toMatchObject({
+      ownerKind: 'hullmods',
+      ownerId: id,
+      key: 'icon',
+      relPath: 'graphics/hullmods/generic_mod.png',
+    });
   });
 
   it('resolves variant options from the current hull names and the actual thumbnail owners', async () => {

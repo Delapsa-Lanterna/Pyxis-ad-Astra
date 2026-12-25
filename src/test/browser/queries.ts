@@ -6,7 +6,7 @@ import { applyGameCsvPatches, gameCsvIndex, gameCsvRows, savedGameCsv } from './
 import { isCsvBusinessRow } from '@/domain/csv-editor/csv-rule-context';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { cell } from '@/shared/lib/starsector';
-import { CONFIG_FIELD_SOURCES, isConfigFieldSource, parseCsvFieldSource } from '@/domain/schema/schema-source-definitions';
+import { gameSourceOptions, rowPreview, tableIcon, weaponThumbnail } from './source-options';
 import { createShipSpec, createSystemSpec, createSkillSpec } from '@/domain/entity-write/spec-construction';
 import { createWeaponSpec } from '@/domain/entity-write/spec-construction';
 import { miscConfigDefinition } from '@/domain/misc-config';
@@ -16,20 +16,8 @@ import { composeJson } from '@/domain/json-composition';
 import { isRowData } from '@/shared/lib/row-data';
 import { normalizeFsPath } from '@/shared/lib/paths';
 import { rendersLoadedMissiles } from '@/shared/lib/starsector/weapon-render-order';
-import { WEAPON_SPRITE_FIELDS } from '@/shared/lib/starsector/weapon-sprite-fields';
 import { jsonFileFixture } from '../fixtures/json-file';
 import { projectJsonValue } from '@/domain/json-document';
-const iconFields: Partial<Record<T.CsvTableKey, string>> = {
-  hullmods: 'sprite',
-  shipSystems: 'icon',
-  industries: 'image',
-  skills: 'icon',
-  abilities: 'icon',
-  commodities: 'icon',
-  specialItems: 'icon',
-  submarkets: 'icon',
-  marketConditions: 'icon',
-};
 export const gameCommands = new Set([
   'read_json_document',
   'query_csv_table_index',
@@ -230,8 +218,8 @@ export function gameCatalog(project: WorkspaceProject, kind: T.JointVariantCatal
         const resourceRefs = weapon?.resourceRefs ?? source.resources(kind === 'hullmods' ? 'hullmods' : 'ship', id, data);
         let projectile: T.JointPreviewSpec | null = null;
         if (spec) {
-          const icon = WEAPON_SPRITE_FIELDS.find((field) => resourceRefs[field]);
-          if (icon) resourceRefs.icon = { ...resourceRefs[icon]!, key: 'sprite' };
+          const icon = weaponThumbnail(resourceRefs);
+          if (icon) resourceRefs.icon = icon;
           const projectileId = spec.projectileSpecId;
           if (rendersLoadedMissiles(spec, false) && typeof projectileId === 'string') {
             if (!projectiles.has(projectileId)) projectiles.set(projectileId, catalogSpec('projectile', projectileId));
@@ -258,72 +246,6 @@ export function gameCatalog(project: WorkspaceProject, kind: T.JointVariantCatal
         };
       });
   });
-}
-
-function variantSourceOptions(
-  groups: { source: GameSource; origin: T.ResourceSource; reference: T.ReferenceSource }[],
-): T.SourceOptionGroup[] {
-  const seen = new Set<string>();
-  const result: T.SourceOptionGroup[] = [];
-  const catalogs = groups.map((group) => {
-    const names = new Map<string, string>();
-    for (const { data, isComment } of group.source.tables.get('ships')!.rows) {
-      if (isComment) continue;
-      const id = cell(data.id),
-        name = cell(data.name).trim();
-      if (group.origin === 'core' ? !name : names.has(id)) continue;
-      names.set(id, name);
-    }
-    return { ...group, names };
-  });
-  for (const { source, origin, reference, names } of catalogs) {
-    const options: T.SourceOption[] = [];
-    const available = catalogs.filter((entry) => origin === 'mod' || entry.origin === origin || entry.origin === 'core');
-    for (const entity of source.entities.values()) {
-      if (entity.kind !== 'variant' || seen.has(entity.id)) continue;
-      seen.add(entity.id);
-      const variant = entity.data as T.RowData;
-      const hullId = String(variant.hullId);
-      let id = hullId,
-        name = '';
-      let resourceRef: T.ResourceRef | null = null;
-      let ownerKind: T.ResourceOwnerKind = 'ship';
-      const visited = new Set<string>();
-      while (id) {
-        if (visited.has(id)) throw Error('循环船体皮肤引用: ' + hullId);
-        visited.add(id);
-        // A local table can rename an inherited hull while its sprite still belongs to the original source.
-        if (origin === 'mod') name ||= names.get(id) ?? '';
-        const owner = available.find(
-          ({ source: candidate }) =>
-            candidate.entities.has(candidate.entityKey('skin', id)) || candidate.entities.has(candidate.entityKey('ship', id)),
-        );
-        if (!owner) break;
-        const hull =
-          owner.source.entities.get(owner.source.entityKey('skin', id)) ?? owner.source.entities.get(owner.source.entityKey('ship', id))!;
-        const spec = hull.data as T.RowData;
-        if (id === hullId) ownerKind = hull.kind === 'skin' ? 'skin' : 'ship';
-        name ||= owner.names.get(id) || cell(spec.hullName).trim();
-        const sprite = hull.resourceRefs.sprite;
-        if (!resourceRef && sprite && spec.spriteName) {
-          resourceRef = {
-            ...sprite,
-            source: owner.origin,
-            ownerKind,
-            ownerId: hullId,
-            key: 'thumbnail',
-            ...(owner.origin === 'reference' ? { reference: owner.reference } : {}),
-          };
-        }
-        id = cell(spec.baseHullId);
-      }
-      const label = name || hullId,
-        display = cell(variant.displayName).trim();
-      options.push({ value: entity.id, label: display ? label + ' (' + display + ')' : label, resourceRef, origin, description: null });
-    }
-    if (options.length) result.push({ origin, ...(origin === 'reference' ? { reference } : {}), options });
-  }
-  return result;
 }
 
 export function gameQuery(project: WorkspaceProject, command: string, payload: Record<string, unknown>): unknown {
@@ -736,37 +658,20 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
     return { styles, resources, versions: [] };
   }
   if (command === 'query_csv_row_resources') {
-    const table = payload.table as T.CsvTableKey,
-      field = iconFields[table];
+    const table = payload.table as T.CsvTableKey;
     const byKey = new Map(project.tables.get(table)!.rows.map((row) => [row.rowKey, row]));
     for (const row of payload.drafts as T.CsvRowRecord[]) byKey.set(row.rowKey, row);
     return Object.fromEntries(
       (payload.rowKeys as string[]).map((key) => {
         const row = byKey.get(key)!;
-        const id = String(row.data.id ?? '');
-        const data = { ...row.data, [field!]: row.data[field!] || (table === 'hullmods' ? 'graphics/hullmods/generic_mod.png' : '') };
-        const resource = project.resources(table as T.ResourceOwnerKind, id, data)[table === 'hullmods' ? 'icon' : field!];
-        return [key, row.isComment || !id || !resource ? null : { ...resource, source: 'mod', key: 'icon' }];
+        return [key, row.isComment ? null : tableIcon(groups[0]!, table, row.data)];
       }),
     );
   }
   if (command === 'query_csv_row_preview') {
-    const row = project.tables.get(payload.table as T.CsvTableKey)!.rows.find((row) => row.rowKey === payload.rowKey);
-    if (!row || !isCsvBusinessRow(row, payload.table as T.CsvTableKey)) return { resourceRef: null };
-    const id = String(row.data.id);
-    if (payload.table === 'wings') return { resourceRef: project.graph('wing', id).hull!.sprite };
-    if (payload.table === 'simOpponents') return { resourceRef: project.graph('variant', String(row.data['variant id'])).hull!.sprite };
-    const table = payload.table as T.ResourceOwnerKind,
-      field = iconFields[table as T.CsvTableKey];
-    if (field) {
-      const resource = project.resources(table, id, row.data)[table === 'hullmods' ? 'icon' : field];
-      return { resourceRef: resource ? { ...resource, key: 'icon' } : null };
-    }
-    const entity = sources.flatMap((source) => [...source.entities.values()]).find((entity) => entity.id === id);
-    return {
-      resourceRef:
-        entity?.resourceRefs.sprite ?? entity?.resourceRefs.turretSprite ?? project.resources('hullmods', id, row.data).icon ?? null,
-    };
+    const table = payload.table as T.CsvTableKey;
+    const row = project.tables.get(table)!.rows.find((row) => row.rowKey === payload.rowKey);
+    return { resourceRef: row && isCsvBusinessRow(row, table) ? rowPreview(groups, table, row) : null };
   }
   if (command === 'query_image_source_options')
     return groups.map(({ source, origin, reference }) => ({
@@ -778,50 +683,6 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
         .filter((path) => (payload.directories as string[]).some((directory) => path.startsWith(directory + '/')))
         .map((value) => ({ label: value.split('/').at(-1), value, origin, description: null, resourceRef: null })),
     }));
-  if (command === 'query_csv_source_options') {
-    const query = String(payload.source);
-    if (query === 'csv:variants.variantId' || query === 'variants.variantId') return variantSourceOptions(groups);
-    const parsed = parseCsvFieldSource(query);
-    return groups.map(({ source, origin, reference }) => {
-      const data = isConfigFieldSource(query)
-        ? (JSON.parse(source.textFiles.get(source.manifest.modRoot + '/' + CONFIG_FIELD_SOURCES[query]) ?? '{}') as T.RowData)
-        : {};
-      const entityKind = query === 'csv:projectiles.id' ? 'projectile' : query === 'hull:ids' ? 'ship' : null;
-      const entries = entityKind
-        ? [...source.entities.values()].filter(({ kind }) => kind === entityKind).map(({ id }) => ({ value: id, label: id }))
-        : parsed
-          ? source.tables
-              .get(parsed.table)!
-              .rows.filter(({ data, isComment }) => !isComment && data[parsed.column] !== undefined && data[parsed.column] !== '')
-              .map(({ data }) => ({
-                value: String(data[parsed.column]),
-                label: String(
-                  parsed.column === 'id' || parsed.column === 'variant id' ? (data.name ?? data[parsed.column]) : data[parsed.column],
-                ),
-              }))
-          : Object.keys(query === 'config:designTypes' ? ((data.designTypeColors as T.RowData) ?? {}) : data).map((value) => ({
-              value,
-              label: value,
-            }));
-      return {
-        origin,
-        ...(origin === 'reference' ? { reference } : {}),
-        options: [...new Map(entries.filter(({ value }) => value !== 'music').map((entry) => [entry.value, entry])).values()].map(
-          (entry) => {
-            const table = parsed?.table,
-              row = table && source.tables.get(table)!.rows.find(({ data, isComment }) => !isComment && data.id === entry.value);
-            const field = table && iconFields[table];
-            let resource =
-              row && field
-                ? source.resources(table as T.ResourceOwnerKind, entry.value, row.data)[field === 'sprite' ? 'icon' : field]
-                : null;
-            if (resource && resource.source !== 'core')
-              resource = { ...resource, source: origin, ...(origin === 'reference' ? { reference } : {}) };
-            return { ...entry, origin, description: null, resourceRef: resource ?? null };
-          },
-        ),
-      };
-    });
-  }
+  if (command === 'query_csv_source_options') return gameSourceOptions(groups, String(payload.source));
   throw Error('Unsupported game dataset query: ' + command);
 }
