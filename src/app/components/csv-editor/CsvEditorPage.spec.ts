@@ -64,7 +64,7 @@ beforeEach(() => {
   mocks.query.mockResolvedValue(record());
 });
 afterEach(() => wrapper?.unmount());
-async function mountWorkspace(transitions = false, details: Component | boolean = true) {
+async function mountWorkspace(transitions = false, details: Component | boolean = true, editor: Component | boolean = true) {
   wrapper = mount(
     defineComponent({
       setup() {
@@ -81,7 +81,7 @@ async function mountWorkspace(transitions = false, details: Component | boolean 
           'n-modal': { template: '<div><slot /></div>' },
           transition: !transitions,
           'n-input': NInput,
-          CsvTableEditor: true,
+          CsvTableEditor: editor,
           CsvRowDetails: details,
         },
       },
@@ -90,6 +90,54 @@ async function mountWorkspace(transitions = false, details: Component | boolean 
   await flushPromises();
 }
 describe('table workspace controls', () => {
+  it('cycles toolbar, grid and details including a collapsed detail panel and a rejected edit', async () => {
+    const active = ref<HTMLInputElement>(),
+      clearActiveCell = vi.fn();
+    const table = defineComponent({
+      setup(_, { expose }) {
+        expose({
+          clearActiveCell,
+          focusGrid: () => {
+            active.value!.focus();
+            return true;
+          },
+        });
+        return () => h('input', { ref: active });
+      },
+    });
+    await mountWorkspace(false, true, table);
+    const search = wrapper.get<HTMLInputElement>('.top-search-input input').element;
+    const toggle = wrapper.get<HTMLButtonElement>('.csv-details-toggle').element;
+    const details = wrapper.get('#csv-detail-panel').element;
+    async function cycle(reverse = false) {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'F6', shiftKey: reverse, bubbles: true, cancelable: true }),
+      );
+      await flushPromises();
+      return document.activeElement;
+    }
+    search.focus();
+    expect(await cycle()).toBe(active.value);
+    const dirty = ref(true),
+      focus = vi.fn();
+    const inputs = useCsvEditorStore().getTableInputs(target.modRoot, target.table);
+    const remove = inputs.register({ key: 'cell', label: 'Name', dirty, commit: () => '请检查名称', cancel: vi.fn(), focus });
+    expect(await cycle()).toBe(active.value);
+    expect(clearActiveCell).not.toHaveBeenCalled();
+    expect(focus).toHaveBeenCalledOnce();
+    expect(mocks.error).toHaveBeenCalledOnce();
+    remove();
+    expect(await cycle()).toBe(details);
+    expect(await cycle()).toBe(search);
+    expect(await cycle(true)).toBe(details);
+    expect(await cycle(true)).toBe(active.value);
+    expect(await cycle(true)).toBe(search);
+    toggle.click();
+    await flushPromises();
+    expect(await cycle(true)).toBe(toggle);
+    expect(await cycle(true)).toBe(active.value);
+    expect(await cycle()).toBe(toggle);
+  });
   it('reviews pending input, finds the previous value and closes without changing history', async () => {
     await mountWorkspace();
     const tables = useCsvEditorStore(),

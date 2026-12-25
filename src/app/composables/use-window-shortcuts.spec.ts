@@ -31,6 +31,23 @@ afterEach(() => {
 });
 
 describe('useWindowShortcuts plain keys', () => {
+  it('moves between regions inside an input and respects IME, modifiers, repeats and dialogs', () => {
+    const cycleRegion = vi.fn();
+    mountDispatch({ cycleRegion });
+    const input = document.createElement('input');
+    document.body.append(input);
+    expect(press('F6', {}, input).defaultPrevented).toBe(true);
+    expect(press('F6', { shiftKey: true }, input).defaultPrevented).toBe(true);
+    expect(press('F6', { repeat: true }, input).defaultPrevented).toBe(true);
+    for (const option of ['isComposing', 'ctrlKey', 'metaKey', 'altKey']) {
+      expect(press('F6', { [option]: true }, input).defaultPrevented).toBe(false);
+    }
+    const dialog = document.createElement('div');
+    dialog.setAttribute('aria-modal', 'true');
+    document.body.append(dialog);
+    expect(press('F6', {}, input).defaultPrevented).toBe(false);
+    expect(cycleRegion.mock.calls).toEqual([[false], [true]]);
+  });
   it('dispatches plain key handlers and prevents the default behavior', () => {
     const alpha = vi.fn();
     mountDispatch({ keys: { a: alpha } });

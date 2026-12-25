@@ -15,6 +15,7 @@ export interface WindowShortcutHandlers extends ShortcutKeyOptions {
   // contenteditable targets; a hit always prevents the default behavior.
   keys?: Record<string, (event: KeyboardEvent) => void>;
   keyScope?: (event: KeyboardEvent) => boolean;
+  cycleRegion?: (reverse: boolean) => void;
 }
 
 export function useWindowShortcuts(handlers: WindowShortcutHandlers) {
@@ -25,6 +26,11 @@ export function useWindowShortcuts(handlers: WindowShortcutHandlers) {
     if (event.defaultPrevented || !eventEffectNotPerformed(event)) return;
     if (!event.isComposing && handlers.priority?.(event)) {
       event.preventDefault();
+      return;
+    }
+    if (handlers.cycleRegion && event.key === 'F6' && !event.isComposing && !event.ctrlKey && !event.metaKey && !event.altKey && !modal()) {
+      event.preventDefault();
+      if (!event.repeat) handlers.cycleRegion(event.shiftKey);
       return;
     }
     const command = shortcutCommandFromKeyEvent(event, handlers);

@@ -23,6 +23,7 @@
     :selected-row-key="view.selectedRowKey"
     :reorder-disabled-reason="csvTable.reorderDisabledReason.value"
     :reorder-context="csvTable.reorderContext.value"
+    @leave-grid="$emit('leave-grid', $event)"
     @request-window="csvTable.loadTableWindow"
     @resize-column="csvTable.setColumnWidth"
     @select-row="tables.selectRowByKey(target, $event)"
@@ -48,10 +49,15 @@ import { useFieldEditMode } from '@/app/composables/field-editor/use-field-edit-
 const props = defineProps<{ csvTable: CsvTableViewModel }>();
 const tables = useCsvEditorStore();
 const view = props.csvTable.model.view;
-defineEmits<{ undo: []; redo: [] }>();
+defineEmits<{ undo: []; redo: []; 'leave-grid': [reverse: boolean] }>();
 const target = props.csvTable.target.value!;
 const grid = useTemplateRef<InstanceType<typeof CsvGrid>>('grid');
-defineExpose({ deleteRows: () => grid.value!.deleteRows(), locate: (row: string, column?: string) => grid.value!.locate(row, column) });
+defineExpose({
+  focusGrid: () => !view.currentTableLocked && grid.value!.focusGrid(),
+  clearActiveCell: () => grid.value!.clearActiveCell(),
+  deleteRows: () => grid.value!.deleteRows(),
+  locate: (row: string, column?: string) => grid.value!.locate(row, column),
+});
 const inputs = tables.getTableInputs(target.modRoot, target.table);
 provideCsvTableInputs({
   target,

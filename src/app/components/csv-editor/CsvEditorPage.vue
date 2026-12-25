@@ -1,6 +1,6 @@
 <template>
   <section class="csv-editor-page ui-content-fill ui-content-contained ui-layout-grid ui-layout-stretch">
-    <header class="topbar page-header ui-content-surface">
+    <header ref="toolbar" tabindex="-1" aria-label="表格工具栏" class="topbar page-header ui-content-surface">
       <div class="view-heading page-identity">
         <h1 class="view-title page-title ui-text-truncate">{{ MODULE_LABELS[view.currentTab] }}</h1>
         <div class="view-meta page-description">{{ view.tableInfo }}</div>
@@ -10,6 +10,7 @@
         <div class="top-action-group action-group">
           <n-input
             :value="view.searchText"
+            :input-props="{ 'aria-label': '搜索表格', 'aria-keyshortcuts': 'F6 Shift+F6' }"
             :disabled="searchDisabled"
             class="top-search-input"
             clearable
@@ -85,19 +86,21 @@
       class="content-grid ui-content-contained ui-layout-grid ui-layout-stretch"
       :class="{ 'csv-details-collapsed': !detailPaneExpanded }"
     >
-      <div class="table-content ui-content-column ui-content-contained">
+      <div ref="gridPanel" class="table-content ui-content-column ui-content-contained">
         <CsvTableEditor
           ref="tableEditor"
           :key="csvTable.targetKey.value"
           :csv-table="csvTable"
+          @leave-grid="leaveGrid"
           @undo="host.dispatchHistoryCommand('undo', feedback)"
           @redo="host.dispatchHistoryCommand('redo', feedback)"
         />
       </div>
       <button
+        ref="detailsToggle"
         class="csv-details-toggle ui-panel-toggle ui-button ui-control-button ui-control-reset"
         type="button"
-        :title="detailPaneExpanded ? '收起详情栏' : '展开详情栏'"
+        :title="(detailPaneExpanded ? '收起详情栏' : '展开详情栏') + '，F6 切换区域'"
         :aria-label="detailPaneExpanded ? '收起详情栏' : '展开详情栏'"
         :aria-expanded="detailPaneExpanded"
         aria-controls="csv-detail-panel"
@@ -106,6 +109,9 @@
       <Transition name="editor-collapse"
         ><aside
           id="csv-detail-panel"
+          ref="details"
+          tabindex="-1"
+          aria-label="详情栏，F6 切换区域"
           v-show="detailPaneExpanded"
           class="csv-detail-panel ui-content-column ui-content-contained ui-content-surface-muted"
         >
@@ -125,6 +131,7 @@
 <script setup lang="ts">
 import { computed, h, ref, useTemplateRef, watch } from 'vue';
 import CsvChangesDialog from './CsvChangesDialog.vue';
+import { useWindowShortcuts } from '@/app/composables/use-window-shortcuts';
 import { useFieldInputActions } from '@/app/composables/use-field-input-actions';
 import { NDropdown } from 'naive-ui/es/dropdown';
 import CsvTableEditor from '@/app/components/csv-editor/CsvTableEditor.vue';
@@ -163,6 +170,42 @@ const csvTable = useCsvTableViewModel(model, host, (rowKey) => tableEditor.value
 
 const review = ref(false);
 const { commitBefore } = useFieldInputActions(problems.inputs, feedback);
+const toolbar = useTemplateRef<HTMLElement>('toolbar');
+const gridPanel = useTemplateRef<HTMLElement>('gridPanel');
+const details = useTemplateRef<HTMLElement>('details');
+const detailsToggle = useTemplateRef<HTMLButtonElement>('detailsToggle');
+
+function focusToolbar() {
+  const header = toolbar.value;
+  (header?.querySelector<HTMLInputElement>('input:not(:disabled)') ?? header)?.focus();
+}
+function leaveGrid(reverse: boolean) {
+  if (reverse) focusToolbar();
+  else detailsToggle.value?.focus();
+}
+function focusDetails() {
+  (detailPaneExpanded.value ? details.value : detailsToggle.value)?.focus();
+}
+useWindowShortcuts({
+  cycleRegion(reverse) {
+    const active = document.activeElement;
+    const inGrid = gridPanel.value?.contains(active);
+    const inDetails = details.value?.contains(active) || active === detailsToggle.value;
+    void commitBefore(() => {
+      if (!tableEditor.value) return;
+      if (inGrid) {
+        tableEditor.value.clearActiveCell();
+        if (reverse) focusToolbar();
+        else focusDetails();
+        return;
+      }
+      const visitGrid = inDetails ? reverse : !reverse;
+      if (visitGrid && tableEditor.value.focusGrid()) return;
+      if (inDetails) focusToolbar();
+      else focusDetails();
+    });
+  },
+});
 function reviewChanges() {
   return commitBefore(() => {
     review.value = true;

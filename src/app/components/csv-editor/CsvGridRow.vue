@@ -17,6 +17,7 @@
     >
       <button
         class="csv-row-handle ui-control-reset"
+        tabindex="-1"
         type="button"
         aria-label="拖动调整行序，Ctrl+左键拖动复制整行"
         @pointerdown.left.prevent.stop="$emit('start-row-drag', row.rowKey, $event)"

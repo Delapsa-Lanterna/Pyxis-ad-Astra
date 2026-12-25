@@ -27,6 +27,8 @@
       <div
         class="data-table ui-text-small"
         role="grid"
+        aria-label="表格，F6 切换区域"
+        aria-keyshortcuts="F6 Shift+F6"
         :aria-rowcount="model.rowKeys.length + 1"
         :aria-colcount="model.columns.length + 1"
         :style="tableStyle"
@@ -39,6 +41,8 @@
           @resize-column="forwardResizeColumn"
         />
         <CsvGridBody
+          :tabindex="model.rowKeys.length && model.columns.length ? 0 : -1"
+          @focus.self="focusGrid"
           :entries="viewport.entries"
           :columns="renderColumns"
           :is-dirty="isDirty"
@@ -60,7 +64,9 @@
         ref="selectionInput"
         class="csv-cell-selection-input"
         tabindex="-1"
-        aria-label="选中单元格，F2 编辑"
+        :aria-label="selectionLabel"
+        aria-description="F2 编辑，方向键移动，Esc 收起选区，F6 切换区域"
+        aria-keyshortcuts="F2 Escape F6 Shift+F6"
         spellcheck="false"
         @compositionstart="composing = true"
         @compositionend="finishComposition"
@@ -89,6 +95,7 @@
 </template>
 
 <script setup lang="ts">
+import { cell } from '@/shared/lib/starsector';
 import { scrollToNearest } from '@/app/components/editors/common/editor-collapse';
 import { useLayoutFrame } from '@/shared/runtime/use-layout-frame';
 import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from 'vue';
@@ -133,6 +140,7 @@ const emit = defineEmits<{
   'request-window': [start: number, count: number];
   'resize-column': [key: string, width: number];
   'select-row': [rowKey: string | null];
+  'leave-grid': [reverse: boolean];
   undo: [];
   redo: [];
 }>();
@@ -238,6 +246,19 @@ function cellAnchor(rowKey: string, column: string) {
     ) ?? null
   );
 }
+const selectionLabel = computed(() => {
+  const key = props.selectedRowKey,
+    column = selectedColumn.value;
+  if (!key || !column) return '';
+  const { rowKeys, columns, rowsByKey } = props.model;
+  const index = columns.findIndex((entry) => entry.key === column),
+    label = columns[index]?.schema?.label;
+  const field = label && label !== column ? label + ' (' + column + ')' : column;
+  const row = rowsByKey[key];
+  const value = row ? cell(row.data[column]) || '空白' : '正在读取';
+  const status = props.isDirty(key, column) ? '已修改' : '未修改';
+  return `第 ${rowKeys.indexOf(key) + 1} 行，第 ${index + 1} 列，${field}，${value}，${status}`;
+});
 const selectedRowMounted = computed(() =>
   Boolean(
     selectedColumn.value && viewport.entries.value.some((entry) => entry.kind === 'item' && entry.item.rowKey === props.selectedRowKey),
@@ -369,7 +390,21 @@ function locate(rowKey: string, column?: string) {
   emit('select-row', rowKey);
   locationRevision.value++;
 }
-defineExpose({ deleteRows, locate });
+function focusGrid() {
+  const { rowKeys, columns } = props.model;
+  if (!rowKeys.length || !columns.length || composing) return false;
+  const key = props.selectedRowKey && rowKeys.includes(props.selectedRowKey) ? props.selectedRowKey : rowKeys[0]!;
+  const column = selectedColumn.value ?? columns[0]!.key;
+  if (!selectedColumn.value || key !== props.selectedRowKey) {
+    range.select(key, column);
+    selectedColumn.value = column;
+    emit('select-row', key);
+  }
+  locationRevision.value++;
+  void focusSelection(true);
+  return true;
+}
+defineExpose({ deleteRows, locate, focusGrid, clearActiveCell });
 
 watch(
   () => [props.model.rowKeys, props.model.columns],
@@ -565,10 +600,13 @@ function moveSelection(key: string, reverse: boolean, extend = false) {
       nextColumn = b.left + (key === 'Tab' ? next % width : Math.floor(next / height));
     } else if (key === 'Tab') {
       const position = row * columns.length + column + direction;
-      if (position >= 0 && position < rows.length * columns.length) {
-        nextRow = Math.floor(position / columns.length);
-        nextColumn = position % columns.length;
+      if (position < 0 || position >= rows.length * columns.length) {
+        clearActiveCell();
+        emit('leave-grid', reverse);
+        return;
       }
+      nextRow = Math.floor(position / columns.length);
+      nextColumn = position % columns.length;
     } else if (key === 'Enter' || key === 'ArrowDown' || key === 'ArrowUp') {
       nextRow = Math.max(0, Math.min(rows.length - 1, row + (key === 'ArrowUp' ? -1 : key === 'ArrowDown' ? 1 : direction)));
     } else nextColumn = Math.max(0, Math.min(columns.length - 1, column + (key === 'ArrowLeft' ? -1 : 1)));
@@ -639,6 +677,7 @@ useWindowShortcuts({
     }
     if (event.key === 'Escape' && selected) {
       range.cancel();
+      range.select(props.selectedRowKey, selectedColumn.value);
       return true;
     }
     if (event.ctrlKey || event.metaKey || event.altKey) return false;
