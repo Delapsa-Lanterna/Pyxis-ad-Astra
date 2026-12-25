@@ -29,6 +29,7 @@ use std::cell::Cell;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Arc;
 
 #[cfg(test)]
 thread_local! {
@@ -267,6 +268,7 @@ pub(in crate::services::project) fn query_joint_edit_values(
         })
         .cloned()
         .collect();
+    let wings = graph.tables.remove(&CsvTableKey::Wings);
     let mut records = graph.records.into_values().collect::<Vec<_>>();
     let graph_count = records.len();
     let mut variant_ids = parent_ids.clone();
@@ -397,7 +399,7 @@ pub(in crate::services::project) fn query_joint_edit_values(
             );
         }
     }
-    let references = reference_catalog(&session, &records, &index)?;
+    let references = reference_catalog(&session, &records, &index, wings)?;
     for record in &mut records {
         if let Some(owners) = references.get(&record.key) {
             record.referenced_by = owners.iter().cloned().collect();
@@ -727,7 +729,7 @@ fn variant_catalog(
             module_hull: None,
             id,
             label,
-            data: Value::Object(row.data),
+            data: Value::Object(Arc::unwrap_or_clone(row.data)),
             spec,
             spec_source,
             spec_version,
@@ -1277,7 +1279,10 @@ impl JointGraph<'_> {
         let catalog = &self.tables[&table];
         let identity_key = serde_json::to_string(&identity)?;
         let found = catalog.rows.get(&identity_key);
-        let value = self.projected_value(&key, found.map(|row| Value::Object(row.data.clone())));
+        let value = self.projected_value(
+            &key,
+            found.map(|row| Value::Object(row.data.as_ref().clone())),
+        );
         let source = found.map(|row| row.source.clone());
         let source_version = found.map(|row| row.version.clone());
         let row_key = found
@@ -1780,6 +1785,7 @@ fn reference_catalog(
     session: &ProjectSession,
     records: &[JointEditRecord],
     index: &JointHullIndex<'_>,
+    wings: Option<JointCsvIndex>,
 ) -> AppResult<BTreeMap<String, BTreeSet<String>>> {
     let current = records
         .iter()
@@ -1966,7 +1972,10 @@ fn reference_catalog(
                 );
             }
         }
-        let wings = JointCsvIndex::load(session, CsvTableKey::Wings)?;
+        let wings = match wings {
+            Some(index) => index,
+            None => JointCsvIndex::load(session, CsvTableKey::Wings)?,
+        };
         for row in wings.rows.values() {
             if let (Some(id), Some(variant)) = (
                 row.data.get("id").and_then(Value::as_str),
@@ -1979,8 +1988,15 @@ fn reference_catalog(
             }
         }
     }
-    let direct = references.clone();
-    references.retain(|key, _| records.iter().any(|record| record.key == *key));
+    let direct = references;
+    let mut references = records
+        .iter()
+        .filter_map(|record| {
+            direct
+                .get(&record.key)
+                .map(|owners| (record.key.clone(), owners.clone()))
+        })
+        .collect::<BTreeMap<_, _>>();
     for owners in references.values_mut() {
         let mut pending = owners.iter().cloned().collect::<Vec<_>>();
         while let Some(owner) = pending.pop() {
@@ -2000,7 +2016,7 @@ fn reference_catalog(
 
 struct JointCsvRow {
     row_key: String,
-    data: Map<String, Value>,
+    data: Arc<Map<String, Value>>,
     source: EntityFileLocation,
     version: FileVersion,
 }
@@ -2014,22 +2030,20 @@ impl JointCsvIndex {
         let relative = csv_table_spec(table).rel_path;
         let boundary = FsRootBoundary::new(Path::new(&session.manifest.mod_root), "joint CSV")?;
         let path = boundary.resolve_relative(relative, "joint CSV")?;
+        #[cfg(test)]
+        work_counts::record("joint-csv-index", &path);
         let write = location(ResourceSource::Mod, boundary.root(), relative);
         let (version, mod_rows) = if path
             .try_exists()
             .map_err(|error| AppError::from(error).at_path(&path))?
         {
-            let (version, source) = io::read_versioned_csv(&path)?;
-            let csv = project_csv(&source, &path);
-            let (_, rows, _) = csv_tables::table_snapshot_from_csv(
-                &session.csv_tables[table.as_str()],
-                table,
-                csv,
-            )?;
-            (version, rows)
+            csv_tables::read_versioned_table_rows(session, table, &path)?
         } else {
             let (_, rows, _) = csv_tables::read_table_snapshot(session, table)?;
-            (versions::version_for_path(session, relative), rows)
+            (
+                versions::version_for_path(session, relative),
+                Arc::new(rows),
+            )
         };
         let mut catalog = Self {
             write: write.clone(),
@@ -2096,7 +2110,7 @@ impl JointCsvIndex {
                 .entry(serde_json::to_string(&identity)?)
                 .or_insert_with(|| JointCsvRow {
                     row_key: row.row_key.clone(),
-                    data: row.data.as_ref().clone(),
+                    data: row.data.clone(),
                     source: source.clone(),
                     version: version.clone(),
                 });

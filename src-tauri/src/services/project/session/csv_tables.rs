@@ -6,7 +6,7 @@ use crate::domain::csv_column_order;
 use crate::errors::{AppError, AppResult};
 use crate::io;
 use crate::models::file_content::{CsvContent, CsvSource};
-use crate::models::{CsvRow, CsvTable, CsvTableKey, EntitySummaries};
+use crate::models::{CsvRow, CsvTable, CsvTableKey, EntitySummaries, FileVersion};
 use crate::parsers::game;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -257,6 +257,24 @@ pub(crate) fn ensure_session_table_rows(session: &mut ProjectSession, key: &str)
     Arc::make_mut(&mut session.source_versions).insert(relative, version);
     Ok(())
 }
+pub(in crate::services::project) fn read_versioned_table_rows(
+    session: &ProjectSession,
+    table: CsvTableKey,
+    path: &Path,
+) -> AppResult<(FileVersion, Arc<Vec<SessionCsvRow>>)> {
+    let state = registered_session_table(session, table)?;
+    let (version, bytes) = io::read_versioned_bytes(path)?;
+    if let (Some(source), Some(rows)) = (&state.source, &state.rows)
+        && source.document.source.as_bytes() == bytes
+    {
+        io::capture_csv(&version, source.clone());
+        return Ok((version, rows.clone()));
+    }
+    let source = io::parse_csv_data(&version, &bytes)?;
+    let (_, rows, _) = table_snapshot_from_csv(state, table, project_csv(&source, path))?;
+    Ok((version, Arc::new(rows)))
+}
+
 /// A disk refresh matches business identities only; saves carry their explicit row mapping.
 pub(in crate::services::project) fn table_snapshot_from_csv(
     state: &SessionCsvTable,

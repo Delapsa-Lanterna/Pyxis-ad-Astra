@@ -1224,6 +1224,39 @@ fn variant_weapon_catalog_sources() {
 }
 
 #[test]
+fn weapon_catalog_reuses_only_the_rows_for_verified_file_bytes() {
+    let (dir, mut root) = fixture();
+    root.kind = JointEditKind::Variant;
+    root.id = "var".into();
+    let path = dir.join("data/weapons/weapon_data.csv");
+    let read = || {
+        services::query_variant_catalog(&root, JointVariantCatalogKind::Weapons, None)
+            .unwrap()
+            .catalog
+            .entries
+            .remove(0)
+    };
+    let original = read();
+    let reads = work_counts::count("read", &path);
+    let parses = work_counts::count("parse", &path);
+    let same = read();
+    assert_eq!(same.source_version, original.source_version);
+    assert_eq!(same.data, original.data);
+    assert_eq!(work_counts::count("read", &path), reads + 1);
+    assert_eq!(work_counts::count("parse", &path), parses);
+    fs::write(&path, "id,name,damage/shot\nweapon,Update,13\n").unwrap();
+    let update = read();
+    assert_eq!(work_counts::count("read", &path), reads + 2);
+    assert_eq!(work_counts::count("parse", &path), parses + 1);
+    assert_eq!(update.data["damage/shot"], "13");
+    assert_eq!(update.data["name"], "Update");
+    assert_ne!(update.source_version, original.source_version);
+    assert_eq!(update.source_version, io::file_version(&path).unwrap());
+    assert_eq!(original.data["damage/shot"], "12");
+    cleanup(dir, &root);
+}
+
+#[test]
 fn weapon_catalog_keeps_current_disk_values_and_versions_together() {
     let (dir, mut root) = fixture();
     root.kind = JointEditKind::Variant;
@@ -1762,7 +1795,10 @@ fn variant_weapon_groups_project_last_assignment_and_keep_original_references() 
 #[test]
 fn wing_sources_and_fitted_weapons() {
     let (dir, root) = wing_fixture();
+    let path = dir.join("data/hulls/wing_data.csv");
+    let prepared = work_counts::count("joint-csv-index", &path);
     let snapshot = query_joint_edit(&root).unwrap();
+    assert_eq!(work_counts::count("joint-csv-index", &path), prepared + 1);
     let hull = snapshot.hull.as_ref().unwrap();
     assert_eq!(
         snapshot.variants[&snapshot.bindings["variant"]].weapons,
