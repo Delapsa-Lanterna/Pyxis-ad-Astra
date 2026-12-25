@@ -1,4 +1,4 @@
-import { computed, ref, shallowReactive, watch, type Ref } from 'vue';
+import { computed, ref, shallowReactive, shallowRef, watch, type Ref, type ShallowRef } from 'vue';
 import { defineStore } from 'pinia';
 import { stableStringify } from '@/shared/lib/stable-compare';
 import type { FieldInputs } from '@/shared/runtime/field-inputs';
@@ -41,7 +41,16 @@ export const useSaveCommandStore = defineStore('save-command', () => {
   const participants = shallowReactive(new Map<number, SaveParticipant>());
   let participantSequence = 0;
   const editTargets = computed(() => [...participants.values()].flatMap((participant) => participant.editing?.targets.value ?? []));
-  const requests = shallowReactive(new Map<SaveParticipant, Promise<DocumentSaveResult>>());
+  // Reactive collection keys would retain queried editors after their registration is released.
+  const requests = new WeakMap<SaveParticipant, ShallowRef<Promise<DocumentSaveResult> | null>>();
+  function requestSlot(participant: SaveParticipant) {
+    let slot = requests.get(participant);
+    if (!slot) {
+      slot = shallowRef<Promise<DocumentSaveResult> | null>(null);
+      requests.set(participant, slot);
+    }
+    return slot;
+  }
   let transitionSequence = 0;
   const closePrepared = ref(false);
   // A cached array of callbacks would keep released editors alive until another close.
@@ -88,8 +97,8 @@ export const useSaveCommandStore = defineStore('save-command', () => {
       .sort((left, right) => JSON.stringify(left.editing!.targets.value).localeCompare(JSON.stringify(right.editing!.targets.value)));
   }
   function requestSave(participant: SaveParticipant, run = participant.editing!.save): Promise<DocumentSaveResult> {
-    const pending = requests.get(participant);
-    if (pending) return pending;
+    const slot = requestSlot(participant);
+    if (slot.value) return slot.value;
     if (useProjectSyncStore().isWaiting(participant.modRoot.value)) return Promise.resolve({ status: 'cancelled' });
     const finish = beginDebug('save', () => ({
       target: participant.targetKey.value ?? '',
@@ -110,18 +119,20 @@ export const useSaveCommandStore = defineStore('save-command', () => {
           throw error;
         },
       )
-      .finally(() => requests.delete(participant));
-    requests.set(participant, result);
+      .finally(() => {
+        slot.value = null;
+      });
+    slot.value = result;
     return result;
   }
   function isSaveQueued(participant: SaveParticipant) {
-    return requests.has(participant);
+    return requestSlot(participant).value !== null;
   }
   function waitForParticipant(participant: SaveParticipant) {
     const sync = useProjectSyncStore();
     const blocked = () => sync.blocked.some((work) => normalizeFsPath(work.modRoot) === normalizeFsPath(participant.modRoot.value!));
     if (blocked()) return Promise.resolve(false);
-    const request = requests.get(participant);
+    const request = requestSlot(participant).value;
     const waiting = request
       ? request.then(
           (result) => result.status !== 'cancelled',
@@ -142,13 +153,13 @@ export const useSaveCommandStore = defineStore('save-command', () => {
   function hasPendingSave(modRoot?: string | null) {
     return [...participants.values()].some(
       (participant) =>
-        (requests.has(participant) || participant.saving.value) && (modRoot == null || participant.modRoot.value === modRoot),
+        (isSaveQueued(participant) || participant.saving.value) && (modRoot == null || participant.modRoot.value === modRoot),
     );
   }
   function waitForSaves(modRoot?: string | null, targetKey?: string | null): Promise<boolean> | undefined {
     const pending = [...participants.values()].filter(
       (participant) =>
-        (requests.has(participant) || participant.saving.value) &&
+        (isSaveQueued(participant) || participant.saving.value) &&
         (modRoot == null || participant.modRoot.value === modRoot) &&
         (targetKey == null || participant.targetKey.value === targetKey),
     );

@@ -1,6 +1,6 @@
 import { createPinia, setActivePinia } from 'pinia';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 import { createFieldInputs } from '@/shared/runtime/field-inputs';
 
 import { useSaveCommandStore, type SaveParticipant } from './save-command.store';
@@ -200,6 +200,28 @@ describe('document save queue', () => {
     expect(commands.participantsForSession('s', 'M:/one')).toHaveLength(1);
     release();
     expect(commands.participantsForSession('s', 'M:/one')).toHaveLength(0);
+  });
+  it('tracks pending work per participant through coalescing, release and the next save', async () => {
+    const commands = useSaveCommandStore();
+    const gate = deferred<DocumentSaveResult>();
+    const first = participant('first', () => gate.promise);
+    const other = participant('second', async () => ({ status: 'noop' }));
+    const calls = vi.fn(() => commands.isSaveQueued(first.participant));
+    const changes: boolean[] = [];
+    const stop = watch(calls, (value) => changes.push(value), { flush: 'sync', immediate: true });
+    await other.save();
+    expect(calls).toHaveBeenCalledOnce();
+    const request = first.save(),
+      joined = first.save();
+    expect(first.participant.editing!.save).toHaveBeenCalledOnce();
+    first.release();
+    expect(commands.isSaveQueued(first.participant)).toBe(true);
+    gate.resolve({ status: 'noop' });
+    await Promise.all([request, joined]);
+    await first.save();
+    expect(changes).toEqual([false, true, false, true, false]);
+    stop();
+    other.release();
   });
   it('records queue and completion state at debug level without input values', async () => {
     const entries: string[] = [];
