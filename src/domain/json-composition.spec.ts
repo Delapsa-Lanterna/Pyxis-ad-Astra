@@ -27,6 +27,63 @@ function sources(base: RowData): JsonComposition {
   };
 }
 describe('game JSON composition', () => {
+  it('tracks an upstream whole-file override instead of a coincidentally present local field', () => {
+    const composition = sources({ code: 'a', onlyHere: true });
+    const middle = sources({ code: 'b', list: [{ id: 1 }] }).layers[0]!;
+    middle.source.root = 'M:/middle';
+    middle.replace = true;
+    composition.layers.push(middle, sources({ code: 'c' }).layers[0]!);
+    const local = { code: 'd', list: ['core_clearArray', { id: 4 }] };
+    expect(composeJson(local, composition)).toEqual(middle.data);
+    for (const path of [['code'], ['list', '0', 'id']]) {
+      expect(compositionOrigin(local, composition, path)).toBe('middle');
+      expect(hasRestorableCompositionValue(local, composition, path)).toBe(false);
+    }
+    expect(compositionOrigin(local, composition, ['onlyHere'])).toBeNull();
+    expect(compositionOrigin(local, { ...composition, replace: true }, ['code'])).toBeNull();
+  });
+  it('resolves excluded paths at the first layer, preserves array entry fields, and stops at a scalar ancestor', () => {
+    const composition = sources({ nested: { fps: 60 }, other: { n: 1 }, list: [{ fps: 60 }] });
+    composition.layers[0]!.source.source = 'core';
+    const next = sources({ nested: { fps: 75 }, other: null, list: [{ fps: 75 }] }).layers[0]!;
+    composition.layers.push(next);
+    composition.excluded = ['fps'];
+    const local = { nested: { fps: 120 }, list: [{ fps: 120 }] };
+    expect(composeJson(local, composition)).toEqual({ nested: { fps: 60 }, other: null, list: [{ fps: 60 }, { fps: 75 }, { fps: 120 }] });
+    expect(compositionOrigin(local, composition, ['nested', 'fps'])).toBe('原版');
+    expect(hasRestorableCompositionValue(local, composition, ['nested', 'fps'])).toBe(false);
+    expect(compositionOrigin(local, composition, ['other', 'n'])).toBeNull();
+    expect(compositionOrigin(local, composition, ['list', '0', 'fps'])).toBe('原版');
+    expect(compositionOrigin(local, composition, ['list', '1', 'fps'])).toBe('base');
+    expect(compositionOrigin(local, composition, ['list', '2', 'fps'])).toBeNull();
+    expect(compositionOrigin(local, composition, ['list', '0', 'absent'])).toBeNull();
+    expect(hasRestorableCompositionValue(local, composition, ['list', '0', 'fps'])).toBe(false);
+    expect(hasRestorableCompositionValue(local, composition, ['list'])).toBe(true);
+  });
+  it('never reads unrelated siblings to resolve a local override, including a numeric object key', () => {
+    const local = {
+      weights: { '0': false },
+      get unrelated(): string {
+        throw new Error('unrelated branch');
+      },
+    };
+    const composition = sources({ weights: { '0': null } });
+    expect(compositionOrigin(local, composition, ['weights', '0'])).toBeNull();
+    expect(hasRestorableCompositionValue(local, composition, ['weights', '0'])).toBe(true);
+  });
+  it('locates nested rows by the source array offset after clears and color replacement', () => {
+    const composition = sources({ items: [{ a: 'first' }], buttonColor: [1, 2, 3, 4] });
+    const next = sources({ items: ['core_clearArray', { a: 'after' }], buttonColor: [0, 0, 0] }).layers[0]!;
+    next.source.root = 'M:/after';
+    composition.layers.push(next);
+    const local = { items: [{ a: 'own' }] };
+    expect(composeJson(local, composition)).toEqual({ items: [{ a: 'after' }, { a: 'own' }], buttonColor: [0, 0, 0] });
+    expect(compositionOrigin(local, composition, ['items', '0', 'a'])).toBe('after');
+    expect(compositionOrigin(local, composition, ['items', '1', 'a'])).toBeNull();
+    expect(compositionOrigin(local, composition, ['buttonColor', '0'])).toBe('after');
+    expect(compositionOrigin(local, composition, ['buttonColor', '3'])).toBeNull();
+    expect(hasRestorableCompositionValue(local, composition, ['items', '0', 'a'])).toBe(false);
+  });
   it('locates a wide inherited array and its first local addition', () => {
     const composition = sources({ items: Array<string>(150000).fill('inherited') });
     const local = { items: ['local'] };

@@ -76,49 +76,67 @@ export function setCompositionValue(local: RowData, path: readonly string[], val
   return result;
 }
 
-export function compositionOrigin(local: RowData, composition: JsonComposition, path: string[]): string | null {
-  const arrayIndex = path.findIndex((key, index) => {
-    if (!/^\d+$/.test(key)) return false;
-    const parent = path.slice(0, index);
-    return (
-      Array.isArray(compositionValue(local, parent)) ||
-      composition.layers.some((layer) => Array.isArray(compositionValue(layer.data, parent)))
-    );
-  });
-  if (arrayIndex >= 0 && !composition.replace) {
-    const parent = path.slice(0, arrayIndex),
-      index = Number(path[arrayIndex]);
-    const inputs = [
-      ...composition.layers.map((layer) => ({
-        data: layer.data,
-        label: layer.source.source === 'core' ? '原版' : layer.source.root.split(/[/\\]/).at(-1)!,
-      })),
-      { data: local, label: null },
-    ];
-    let length = 0,
-      label: string | null = null;
-    for (const [layer, input] of inputs.entries()) {
-      const value = compositionValue(input.data, parent);
-      if (!Array.isArray(value)) continue;
-      if (arrayReplaces(parent.at(-1)!, length, value)) {
-        length = 0;
-        label = null;
-      }
-      const count = value.length - (layer ? arrayStart(value) : 0);
-      if (index >= length && index < length + count) label = input.label;
-      length += count;
+type SourceLayer = JsonComposition['layers'][number];
+type PathInput = { value: JsonValue; layer: SourceLayer | null };
+
+// Arrays append or replace whole items. Their displayed indices are never paths to overrides of inherited fields.
+function arraySource(inputs: PathInput[], base: SourceLayer, path: string[], depth: number) {
+  const index = Number(path[depth + 1]);
+  let length = 0,
+    source: SourceLayer | null = null;
+  for (const { value, layer } of inputs) {
+    if (!Array.isArray(value)) continue;
+    if (layer !== base && arrayReplaces(path[depth]!, length, value)) {
+      length = 0;
+      source = null;
     }
-    return label;
+    const start = layer === base ? 0 : arrayStart(value);
+    const offset = index - length + start;
+    if (offset >= start && offset < value.length) {
+      source =
+        layer && compositionValue(layer.data, [...path.slice(0, depth + 1), String(offset), ...path.slice(depth + 2)]) !== undefined
+          ? layer
+          : null;
+    }
+    length += value.length - start;
   }
-  if (composition.replace || compositionValue(local, path) !== undefined) return null;
-  const source = composition.layers.findLast((layer) => compositionValue(layer.data, path) !== undefined);
-  return source ? (source.source.source === 'core' ? '原版' : source.source.root.split(/[/\\]/).at(-1)!) : null;
+  return source;
+}
+
+// Follow only the selected path. Rebuilding the whole document for each field also visits unrelated values and drafts.
+function compositionField(local: RowData, composition: JsonComposition, path: string[]) {
+  const base = composition.layers[0];
+  const empty = { source: null, restore: false };
+  if (!base || composition.replace || !path.length) return empty;
+  const override = composition.layers.findLast((layer) => layer.replace);
+  if (override) return compositionValue(override.data, path) === undefined ? empty : { source: override, restore: false };
+
+  let inputs: PathInput[] = composition.layers.map((layer) => ({ value: layer.data, layer }));
+  inputs.push({ value: local, layer: null });
+  for (const [depth, key] of path.entries()) {
+    const next: PathInput[] = [];
+    const excluded = composition.excluded.includes(key);
+    for (const { value, layer } of inputs) {
+      if (excluded && layer !== base) continue;
+      if (isRowData(value) && Object.hasOwn(value, key)) next.push({ value: value[key]!, layer });
+    }
+    const last = next.at(-1);
+    if (!last) return empty;
+    if (depth === path.length - 1) return { source: last.layer, restore: last.layer === null && next.length > 1 };
+    if (Array.isArray(last.value)) return { source: arraySource(next, base, path, depth), restore: false };
+    if (!isRowData(last.value)) return empty;
+    inputs = next;
+  }
+  return empty;
+}
+
+export function compositionOrigin(local: RowData, composition: JsonComposition, path: string[]): string | null {
+  const { source: layer } = compositionField(local, composition, path);
+  return layer ? (layer.source.source === 'core' ? '原版' : layer.source.root.split(/[/\\]/).at(-1)!) : null;
 }
 
 export function hasRestorableCompositionValue(local: RowData, composition: JsonComposition, path: string[]): boolean {
-  if (compositionValue(local, path) === undefined) return false;
-  const restored = composeJson(setCompositionValue(local, path, undefined), composition);
-  return compositionValue(restored, path) !== undefined;
+  return compositionField(local, composition, path).restore;
 }
 
 /** Materializes one file when a requested removal or replacement cannot be encoded by merging. */

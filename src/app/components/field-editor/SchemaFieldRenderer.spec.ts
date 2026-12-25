@@ -1,6 +1,7 @@
 import { EDIT_MODES } from '@/shared/types';
 import { defineComponent } from 'vue';
 import SchemaScalarInput from '@/app/components/field-editor/SchemaScalarInput.vue';
+import NumberValueInput from '@/shared/ui/NumberValueInput.vue';
 import SchemaCollectionInput from '@/app/components/field-editor/SchemaCollectionInput.vue';
 import SchemaReferenceInput from '@/app/components/field-editor/SchemaReferenceInput.vue';
 import type { AppFeedback } from '@/shared/types';
@@ -149,6 +150,33 @@ describe('SchemaFieldRenderer smart mode', () => {
     expect(action.get('svg').attributes('aria-hidden')).toBe('true');
     await action.trigger('click');
     expect(apply).toHaveBeenCalledExactlyOnceWith(['field'], undefined);
+  });
+  it.each(['excluded', 'replace'])('only offers restoration of an effective local override with %s settings', async (rule) => {
+    const local = { field: 120 },
+      apply = vi.fn();
+    const sources: JsonComposition = {
+      layers: [
+        {
+          source: { source: 'core', root: 'M:/game', path: 'M:/game/file.json', relPath: 'file.json' },
+          version: { path: 'M:/game/file.json', fingerprint: 'read' },
+          data: { field: 60 },
+          replace: rule === 'replace',
+        },
+      ],
+      excluded: rule === 'excluded' ? ['field'] : [],
+      replace: false,
+    };
+    const value = composeJson(local, sources).field;
+    const wrapper = mountField(fieldFixture('float'), value, {
+      runtimeContext: { sessionId: 'own', modRoot: 'M:/sample', composition: { local: () => local, sources: () => sources, apply } },
+    });
+    expect(value).toBe(60);
+    expect(wrapper.getComponent(NumberValueInput).props()).toMatchObject({ sourceOrigin: '原版', inheritedValue: 60, value: undefined });
+    expect(wrapper.get('input').attributes('placeholder')).toBe('60');
+    expect(wrapper.find('button[aria-label="使用引用值"]').exists()).toBe(false);
+    expect(wrapper.find('button[aria-label="移除字段"]').exists()).toBe(false);
+    expect(apply).not.toHaveBeenCalled();
+    expect(local).toEqual({ field: 120 });
   });
   it('hides reference restore when no source layer supplies the field', () => {
     const field = mountField(fieldFixture('string'), 'local', {
