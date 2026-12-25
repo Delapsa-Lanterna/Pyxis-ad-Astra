@@ -13,7 +13,7 @@ use crate::services::{file_history, java_analysis, java_project, project, window
 #[cfg(test)]
 use crate::test_support::TestWorkspace;
 use crate::{diagnostics, io};
-use delivery::DeliveryObserver;
+use delivery::{DeliveryObserver, PreparedDelivery};
 use serde::Serialize;
 use serde_json::{Value, json};
 #[cfg(test)]
@@ -410,6 +410,10 @@ pub fn execute_queued<T: Serialize>(
                     json!({"modRoot": event_root}),
                 ),
             }
+            // A watcher may observe our own write. Keep its queue position and versions, but there is no window event.
+            if reason == "refresh" && written.session_updates.is_empty() {
+                return Ok((written, None));
+            }
             // Serializing a receipt can block. Keep the root lease, never the shared queue lock.
             let serialize = || {
                 delivery::prepare_frames(
@@ -429,7 +433,7 @@ pub fn execute_queued<T: Serialize>(
             } else {
                 io::retry_committed(&task.root, CommittedStage::Delivery, serialize)?
             };
-            Ok((written, event))
+            Ok((written, Some(event)))
         },
     );
     diagnostics::debug("project.queue_read", || {
@@ -448,7 +452,7 @@ pub fn execute_queued<T: Serialize>(
             return Err(error);
         }
     };
-    let locked = event.lock_start();
+    let locked = event.as_ref().and_then(PreparedDelivery::lock_start);
     for entry in saves
         .roots
         .get_mut(&task.root)
@@ -466,20 +470,26 @@ pub fn execute_queued<T: Serialize>(
             entry.progress.versions.push(version.clone());
         }
     }
-    for (label, window) in saves.windows.iter().filter(|(_, window)| {
-        window.belongs_to(&task.root) && (reason != "refresh" || !result.session_updates.is_empty())
-    }) {
-        if let Err(error) = event.send(label, window) {
-            diagnostics::failure(
-                "save.result_delivery_failed",
-                error,
-                json!({"requestId":task.id,"modRoot":task.root,"sessionId":task.session_id}),
-            );
+    if let Some(frame) = &mut event {
+        for (label, window) in saves
+            .windows
+            .iter()
+            .filter(|(_, window)| window.belongs_to(&task.root))
+        {
+            if let Err(error) = frame.send(label, window) {
+                diagnostics::failure(
+                    "save.result_delivery_failed",
+                    error,
+                    json!({"requestId":task.id,"modRoot":task.root,"sessionId":task.session_id}),
+                );
+            }
         }
     }
     saves.finish(&task.root);
     drop(saves);
-    event.record(&task.id, locked, observer);
+    if let Some(frame) = event {
+        frame.record(&task.id, locked, observer);
+    }
     Ok(result)
 }
 
@@ -1839,6 +1849,45 @@ mod tests {
             Ok(WriteResult::<()>::from_changes(Vec::new()))
         })
         .unwrap();
+    }
+
+    #[test]
+    fn unchanged_refresh_skips_encoding_and_leaves_the_following_write_visible() {
+        struct Observe<'a>(&'a Cell<bool>);
+        impl Serialize for Observe<'_> {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                self.0.set(true);
+                serializer.serialize_unit()
+            }
+        }
+        let _serial = TEST_QUEUE.lock().unwrap();
+        let owner = "refresh-observer";
+        let root = project_workspace("unchanged_refresh");
+        let path = root.to_string_lossy();
+        let receive = window(owner);
+        let refresh = enqueue(owner, "refresh-unchanged".into(), &path, None).unwrap();
+        let save = enqueue(owner, "save-after-refresh".into(), &path, None).unwrap();
+        let encoded = Cell::new(false);
+        execute_queued(&refresh, &path, None, "refresh", |_, _| {
+            Ok(WriteResult::from_changes(Vec::new()).with_content(
+                WriteContentTarget::Csv {
+                    table: CsvTableKey::Ships,
+                },
+                Observe(&encoded),
+            ))
+        })
+        .unwrap();
+        assert!(!encoded.get());
+        assert!(receive.try_iter().all(|event| event["kind"] != "saved"));
+        execute_queued(&save, &path, None, "save", |_, _| {
+            Ok(WriteResult::<()>::from_changes(Vec::new()))
+        })
+        .unwrap();
+        let delivery = delivery_for_request(&receive, "saved", "save-after-refresh");
+        assert_eq!(delivery["event"]["reason"], "save");
+        assert_project_idle(&path);
+        release_window(owner).unwrap();
+        root.close().unwrap();
     }
 
     #[test]

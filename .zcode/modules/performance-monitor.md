@@ -66,7 +66,7 @@
 3. `queryOutcomes` 按窗口、查询、命中方式和结束状态列出次数及累计毫秒数。`windows` 按窗口实例维护 `environment.caches` 的当前用量及 `cachePeaks` 的逐项采样峰值。
 4. 缓存变化作为独立计数器进入有界时间线，实例释放时交付归零记录。查询缓存计量条目和在途数，驻留缓存计量活跃与闲置条目、预算字节和逐出次数。
 5. `backendMedia` 记录导出时的后端媒体占用。`windowCaches` 汇总仍打开的窗口，`crossWindowDuplicates` 按 data URL 和解码图像分别统计同内容跨窗口的额外副本与字节，每种内容在每个窗口计一次；`bytesAtClose` 记录销毁时最后交付的预算字节。
-6. `saveDeliveries` 按 `request` 关联各窗的 `save.send` 和 `save.decode` 及项目的 `save.publish`。发送记录交付状态、UTF-8 JSON 字节与包含全部文本时的字节，解码记录前端解析时间和实际接收字节。发布区间覆盖共享队列锁内的结果登记和发送，`encodeMs` 单独记录锁外编码耗时。项目合计仅计算通道发送成功的消息，`repeatedTextBytes` 按同一批文件正文的额外副本累计原文 UTF-8 字节。
+6. `saveDeliveries` 按 `request` 关联各窗的 `save.send` 和 `save.decode` 及项目的 `save.publish`。发送记录交付状态、UTF-8 JSON 字节与包含全部文本时的字节，解码记录前端解析时间和实际接收字节。发布区间覆盖共享队列锁内的结果登记和发送，`encodeMs` 单独记录锁外编码耗时。来源刷新仅在产生会话更新时进入交付统计。项目合计仅计算通道发送成功的消息，`repeatedTextBytes` 按同一批文件正文的额外副本累计原文 UTF-8 字节。
 
 ### 外部 CPU 采样
 
