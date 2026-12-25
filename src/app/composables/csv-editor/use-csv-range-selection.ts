@@ -108,7 +108,7 @@ export function useCsvRangeSelection(options: {
     if (rowsMode.value) return selectedKeys.value.has(options.model().rowKeys[index]!) ? `0:${options.model().columns.length - 1}` : '';
     return b && index >= b.top && index <= b.bottom ? `${b.left}:${b.right}` : '';
   }
-  function setRows(keys: string[], preserveAnchor = false) {
+  function setRows(keys: readonly string[], preserveAnchor = false) {
     revision.value++;
     rowSelection.value = keys.map((key) => point(key, options.model().columns[0]!.key));
     if (!preserveAnchor) rowAnchor.value = rowSelection.value[0] ?? null;

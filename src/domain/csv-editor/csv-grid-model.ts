@@ -66,7 +66,7 @@ export function csvRenderColumns(
 }
 
 export interface CsvGridModel extends CsvGridColumns {
-  rowKeys: string[];
+  rowKeys: readonly string[];
   rowsByKey: Record<string, CsvRowRecord>;
 }
 

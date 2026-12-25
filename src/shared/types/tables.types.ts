@@ -14,9 +14,9 @@ export interface CsvTableState {
   validationRows: CsvRowRecord[] | null;
   validationContext: DeepReadonly<CsvValidationContext> | null;
   validationKey: string;
-  rowOrder: string[];
-  baselineRowOrder: string[];
-  queryRowKeys?: string[];
+  rowOrder: readonly string[];
+  baselineRowOrder: readonly string[];
+  queryRowKeys?: readonly string[];
   baseVersions: FileVersion[];
   rows: Record<string, CsvDraftRow>;
   baselineRows: Record<string, CsvDraftRow>;

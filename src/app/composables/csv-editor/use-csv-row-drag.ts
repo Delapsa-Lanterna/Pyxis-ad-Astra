@@ -5,7 +5,7 @@ import { useWindowShortcuts } from '@/app/composables/use-window-shortcuts';
 
 export function useCsvRowDrag(options: {
   panel: Readonly<Ref<HTMLElement | null>>;
-  rowKeys: Readonly<Ref<string[]>>;
+  rowKeys: Readonly<Ref<readonly string[]>>;
   disabled: (copy: boolean) => string;
   context: () => string;
   inputs: FieldInputs;

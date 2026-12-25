@@ -91,8 +91,8 @@ export function applyCsvTableIndexDraft(
       }
     }
     if (changedOrder) {
-      state.baselineRowOrder = [...order];
-      state.rowOrder = [...order];
+      state.baselineRowOrder = Object.freeze([...order]);
+      state.rowOrder = state.baselineRowOrder;
     }
   }
   if (filtered) state.queryRowKeys = [...record.rowKeys];
@@ -137,8 +137,9 @@ export function acceptSavedCsvTableIndex(state: CsvTableState, index: DeepReadon
       if (!state.dirty[key]) delete state.rows[key];
       delete state.baselineRows[key];
     }
-    if (!hasCsvRowOrderChanges(state)) state.rowOrder = [...order];
-    state.baselineRowOrder = order;
+    const clean = !hasCsvRowOrderChanges(state);
+    state.baselineRowOrder = immutableOrder(order, state.rowOrder);
+    if (clean) state.rowOrder = state.baselineRowOrder;
   }
   state.validationRows = cloneQuerySnapshot<CsvDraftRow[]>(index.validationRows);
   if (!stableDeepEqual(state.header, index.header)) state.header = [...index.header];
@@ -167,6 +168,10 @@ function acceptRows(state: CsvTableState, record: DeepReadonly<CsvTableRowsRead>
 }
 export function hasCsvTableDraftChanges(state: CsvTableState): boolean {
   return Object.keys(state.dirty).length > 0 || hasCsvRowOrderChanges(state);
+}
+// Reuse a matching immutable sequence so clean checks do not traverse the whole table on each edit.
+function immutableOrder(keys: string[], current: readonly string[]) {
+  return stableDeepEqual(keys, current) ? current : Object.freeze(keys);
 }
 export function hasCsvRowOrderChanges(state: CsvTableState): boolean {
   return !stableDeepEqual(state.rowOrder, state.baselineRowOrder);
@@ -224,7 +229,7 @@ export function setCsvCellValueDraft(state: CsvTableState, rowKey: string, col: 
 }
 export function createCsvRowDraft(state: CsvTableState, selectedRowKey: string | null, now: number): CsvDraftResult {
   const tab = state.table,
-    visible = csvVisibleRowKeys(state);
+    visible = state.queryRowKeys;
   const selectedIndex = selectedRowKey === null ? -1 : state.rowOrder.indexOf(selectedRowKey);
   const rowIndex = selectedIndex < 0 ? state.rowOrder.length : selectedIndex + 1;
   const id = 'new_' + tab + '_' + now;
@@ -236,10 +241,10 @@ export function createCsvRowDraft(state: CsvTableState, selectedRowKey: string |
   if ('id' in row.data) row.data.id = id;
   if ('name' in row.data) row.data.name = id;
   state.rows[row.rowKey] = row;
-  state.rowOrder.splice(rowIndex, 0, row.rowKey);
-  if (state.queryRowKeys) {
+  state.rowOrder = Object.freeze(state.rowOrder.toSpliced(rowIndex, 0, row.rowKey));
+  if (visible) {
     const index = selectedRowKey ? visible.indexOf(selectedRowKey) : -1;
-    visible.splice(index < 0 ? visible.length : index + 1, 0, row.rowKey);
+    state.queryRowKeys = visible.toSpliced(index < 0 ? visible.length : index + 1, 0, row.rowKey);
   }
   markRowDirty(state, row);
   updateCounts(state);
@@ -301,7 +306,7 @@ function csvRowBatch(state: CsvTableState, edits: CsvSingleEdit[], label: string
       }
     : { changed: false };
 }
-export function moveCsvRowsDraft(state: CsvTableState, keys: string[], boundary: number): CsvDraftResult {
+export function moveCsvRowsDraft(state: CsvTableState, keys: readonly string[], boundary: number): CsvDraftResult {
   const selected = new Set(keys);
   let position = 0;
   const edits: Extract<CsvSingleEdit, { type: 'row-moved' }>[] = [];
@@ -334,7 +339,7 @@ function insertRowEdits(state: CsvTableState, rows: Pick<CsvDraftRow, 'data' | '
   applyRowEdits(state, edits, 'redo');
   return edits;
 }
-export function deleteCsvRowsDraft(state: CsvTableState, keys: string[]): CsvDraftResult {
+export function deleteCsvRowsDraft(state: CsvTableState, keys: readonly string[]): CsvDraftResult {
   const selected = new Set(keys);
   const edits: CsvRowEdit[] = [];
   state.rowOrder.forEach((rowKey, rowIndex) => {
@@ -381,7 +386,7 @@ function applyRowEdits(state: CsvTableState, edits: CsvRowEdit[], direction: 'un
     next.push(key);
   }
   place();
-  state.rowOrder = next;
+  state.rowOrder = immutableOrder(next, state.baselineRowOrder);
   if (visible) state.queryRowKeys = next.filter((key) => visible.has(key));
   updateCounts(state);
 }
@@ -404,7 +409,7 @@ export function applyCsvDraftEdit(state: CsvTableState, edit: CsvDraftEdit, dire
 }
 export function discardCsvTableWindowForReloadDraft(state: CsvTableState): void {
   state.rows = deepClone(state.baselineRows);
-  state.rowOrder = [...state.baselineRowOrder];
+  state.rowOrder = state.baselineRowOrder;
   state.dirty = {};
   state.externalUpdatePending = false;
   updateCounts(state);
@@ -412,13 +417,13 @@ export function discardCsvTableWindowForReloadDraft(state: CsvTableState): void 
 export function markCsvTableSavedDraft(state: CsvTableState): void {
   state.validationRows = state.rowOrder.map((key) => projectValidationRow(state.table, state.rows[key]!));
   state.baselineRows = deepClone(state.rows);
-  state.baselineRowOrder = [...state.rowOrder];
+  state.baselineRowOrder = state.rowOrder;
   state.dirty = {};
   state.externalUpdatePending = false;
 }
 export function replaceCsvTableDraft(state: CsvTableState, rows: CsvDraftRow[]): void {
   state.rows = Object.fromEntries(rows.map((row) => [row.rowKey, deepClone(row)]));
-  state.rowOrder = rows.map((row) => row.rowKey);
+  state.rowOrder = Object.freeze(rows.map((row) => row.rowKey));
   delete state.queryRowKeys;
   markCsvTableSavedDraft(state);
   updateCounts(state);
@@ -438,7 +443,7 @@ export function applySavedCsvRowKeyMapDraft(state: CsvTableState, keyMap: CsvRow
   }
   for (const field of ['rowOrder', 'baselineRowOrder', 'queryRowKeys'] as const) {
     const order = state[field];
-    if (order?.some((key) => mapped.has(key))) state[field] = order.map((key) => mapped.get(key) ?? key);
+    if (order?.some((key) => mapped.has(key))) state[field] = Object.freeze(order.map((key) => mapped.get(key) ?? key));
   }
   for (const { previousKey, nextKey } of keyMap) {
     const dirty = state.dirty[previousKey];
@@ -480,7 +485,8 @@ export function commitCsvTableSaveDraft(
   applySavedCsvRowKeyMapDraft(state, keyMap);
   if (submittedOrder) {
     const mapped = new Map(keyMap.map((entry) => [entry.previousKey, entry.nextKey]));
-    state.baselineRowOrder = submittedOrder.map((key) => mapped.get(key) ?? key);
+    const order = submittedOrder.map((key) => mapped.get(key) ?? key);
+    state.baselineRowOrder = immutableOrder(order, state.rowOrder);
   }
   state.externalUpdatePending = false;
   updateCounts(state);

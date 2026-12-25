@@ -97,6 +97,7 @@ interface CsvModRuntime extends Omit<CsvModState, 'documents'> {
   documents: Record<CsvTableKey, CsvTableRuntime>;
 }
 function createCsvModRuntime(target: { sessionId: string; modRoot: string }, limit: number): CsvModRuntime {
+  const emptyOrder = Object.freeze([]);
   return {
     sessionId: target.sessionId,
     documents: Object.fromEntries(
@@ -109,8 +110,8 @@ function createCsvModRuntime(target: { sessionId: string; modRoot: string }, lim
           validationContext: null,
           validationKey: '',
           problems: null,
-          rowOrder: [],
-          baselineRowOrder: [],
+          rowOrder: emptyOrder,
+          baselineRowOrder: emptyOrder,
           baseVersions: [],
           rows: {},
           baselineRows: {},
@@ -283,7 +284,7 @@ export const useCsvEditorStore = defineStore('csv-editor', () => {
     return csvRowTargetOf(result);
   }
 
-  function updateRange(target: CsvTableTarget, rowKeys: string[], columns: string[], values: string[][]) {
+  function updateRange(target: CsvTableTarget, rowKeys: readonly string[], columns: string[], values: string[][]) {
     const state = stateMap.get(target.modRoot)!;
     const keys = [...rowKeys];
     pushCsvDraftResult(target.table, writeCsvRangeDraft(state.documents[target.table], keys, columns, values), target.modRoot);
@@ -299,7 +300,7 @@ export const useCsvEditorStore = defineStore('csv-editor', () => {
     );
   }
 
-  function moveRows(target: CsvTableTarget, keys: string[], boundary: number) {
+  function moveRows(target: CsvTableTarget, keys: readonly string[], boundary: number) {
     if (rowDragDisabled(target)) return;
     const state = stateMap.get(target.modRoot)!;
     const result = moveCsvRowsDraft(state.documents[target.table], keys, boundary);
@@ -311,7 +312,7 @@ export const useCsvEditorStore = defineStore('csv-editor', () => {
     pushCsvDraftResult(target.table, result, target.modRoot);
     return keys;
   }
-  function copyRows(target: CsvTableTarget, keys: string[], boundary: number) {
+  function copyRows(target: CsvTableTarget, keys: readonly string[], boundary: number) {
     const document = stateMap.get(target.modRoot)!.documents[target.table];
     const copied = insertRows(
       target,
@@ -328,7 +329,7 @@ export const useCsvEditorStore = defineStore('csv-editor', () => {
     );
     return copied;
   }
-  function deleteRows(target: CsvTableTarget, keys: string[]) {
+  function deleteRows(target: CsvTableTarget, keys: readonly string[]) {
     const state = stateMap.get(target.modRoot)!;
     pushCsvDraftResult(target.table, deleteCsvRowsDraft(state.documents[target.table], keys), target.modRoot);
     if (state.currentTab === target.table && keys.includes(state.selectedRowKey!)) state.selectedRowKey = null;
@@ -380,7 +381,7 @@ export const useCsvEditorStore = defineStore('csv-editor', () => {
       shouldQueueLog(direction === 'edit' && (step.type === 'cell-value-set' || step.type === 'row-moved') ? 'debug' : 'info'),
     );
     if (!edits.length) return;
-    const position = (order: string[]) => {
+    const position = (order: readonly string[]) => {
       if (edits.length === 1) return (key: string) => order.indexOf(key);
       const positions = new Map(order.map((key, index) => [key, index]));
       return (key: string) => positions.get(key) ?? -1;

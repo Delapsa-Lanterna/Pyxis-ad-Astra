@@ -120,6 +120,40 @@ describe('CSV keyed baseline, order and draft acceptance', () => {
     applyCsvDraftEdit(document, result.historyEdit!, 'redo');
     expect(document.rowOrder.slice(at, at + 2)).toEqual(selected);
   });
+  it('publishes the same immutable order for a clean grid, including a filtered insertion and its undo', () => {
+    const { state, index } = fixture(5000, [0, 4999]);
+    const document = state.documents.ships;
+    const original = document.baselineRowOrder;
+    expect(Object.isFrozen(original)).toBe(true);
+    expect(document.rowOrder).toBe(original);
+    expect(original).not.toBe(index.rowKeys);
+    document.queryRowKeys = [key(4999)];
+    const visible = document.queryRowKeys;
+    const created = createCsvRowDraft(document, key(4999), 1).historyEdit!;
+    expect(document.rowOrder).not.toBe(original);
+    expect(document.rowOrder.at(-1)).toBe(created.rowKey);
+    expect(original).toHaveLength(5000);
+    expect(visible).toEqual([key(4999)]);
+    expect(document.queryRowKeys).toEqual([key(4999), created.rowKey]);
+    applyCsvDraftEdit(document, created, 'undo');
+    expect(document.rowOrder).toBe(original);
+    expect(document.queryRowKeys).toEqual([key(4999)]);
+    expect(hasCsvTableDraftChanges(document)).toBe(false);
+  });
+  it('reuses the submitted order only when the last two keys still match', () => {
+    const { state } = fixture(5000, []);
+    const document = state.documents.ships;
+    moveCsvRowDraft(document, key(4999), 4998);
+    const submitted = document.rowOrder;
+    commitCsvTableSaveDraft(document, [], [], [...submitted]);
+    expect(document.baselineRowOrder).toBe(submitted);
+    const later = moveCsvRowDraft(document, key(4999), 4999).historyEdit!;
+    expect(document.baselineRowOrder.at(-1)).toBe(key(4998));
+    expect(hasCsvRowOrderChanges(document)).toBe(true);
+    applyCsvDraftEdit(document, later, 'undo');
+    expect(document.rowOrder).toBe(submitted);
+    expect(hasCsvRowOrderChanges(document)).toBe(false);
+  });
   it('publishes one complete order for each bulk action and replay', () => {
     const { state } = fixture(6);
     const document = state.documents.ships;
@@ -562,6 +596,7 @@ describe('CSV keyed baseline, order and draft acceptance', () => {
     expect(state.documents.ships.rows[key(9)]).toBe(row);
     expect(row.data).toBe(data);
     expect(state.documents.ships.rowOrder).toEqual([key(0), key(9)]);
+    expect(state.documents.ships.rowOrder).toBe(state.documents.ships.baselineRowOrder);
     expect(hasCsvTableDraftChanges(state.documents.ships)).toBe(false);
   });
   it('retains a submitted creation undone during saving as a deletion against the saved baseline', () => {
