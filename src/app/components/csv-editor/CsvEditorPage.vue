@@ -41,6 +41,14 @@
           </n-input>
         </div>
         <div class="top-action-group action-group">
+          <n-button
+            :disabled="view.currentTableLocked || !subject"
+            aria-label="关联与使用位置"
+            title="关联与使用位置"
+            @pointerdown.left.prevent
+            @click="inspect"
+            >关联</n-button
+          >
           <n-button :disabled="view.currentTableLocked || !model.state.value" @click="actions.addNewRow">新建</n-button>
           <n-button type="error" ghost :disabled="view.currentTableLocked || !view.selectedRowKey" @click="deleteRows">删除</n-button>
         </div>
@@ -150,8 +158,9 @@ import { useCsvEditorActions } from '@/app/composables/csv-editor/use-csv-editor
 import { useCsvEditorModel } from '@/app/composables/csv-editor/use-csv-editor-model';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import type { CsvEditorHost } from '@/app/composables/csv-editor/csv-editor-context';
-import type { FieldProblem, CsvTableTarget } from '@/shared/types';
-import { MODULE_LABELS } from '@/shared/lib/starsector';
+import type { FieldProblem, CsvTableTarget, RelationSubject } from '@/shared/types';
+import { isCsvBusinessRow } from '@/domain/csv-editor/csv-rule-context';
+import { MODULE_LABELS, cell, csvIdentityColumn } from '@/shared/lib/starsector';
 import { csvSearchOptions, csvSearchPlaceholder } from '@/domain/csv-editor/csv-search';
 
 const settings = useSettingsStore();
@@ -159,6 +168,21 @@ const props = defineProps<{ target: CsvTableTarget; host: CsvEditorHost }>();
 const host = props.host;
 const model = useCsvEditorModel(computed(() => props.target));
 const view = model.view;
+const emit = defineEmits<{ inspect: [subject: RelationSubject] }>();
+const subject = computed<RelationSubject | null>(() => {
+  const row = view.selectedRowRecord;
+  const { sessionId, table } = props.target;
+  if (!row || !isCsvBusinessRow(row, table)) return null;
+  return {
+    sessionId,
+    entry: { kind: 'table', table, rowKey: row.rowKey, id: cell(row.data[csvIdentityColumn(table)]), name: cell(row.data.name) },
+  };
+});
+function inspect() {
+  return commitBefore(() => {
+    if (subject.value) emit('inspect', subject.value);
+  });
+}
 const problems = useCsvEditorStore().getTableProblems(props.target);
 const feedback = useAppFeedback(() => ({
   paths: [props.target.modRoot, ...(model.state.value?.documents[props.target.table].baseVersions.map((version) => version.path) ?? [])],
@@ -172,7 +196,9 @@ const tableEditor = useTemplateRef<InstanceType<typeof CsvTableEditor>>('tableEd
 async function deleteRows() {
   if (!(await tableEditor.value!.deleteRows())) await actions.deleteSelectedRow();
 }
-const csvTable = useCsvTableViewModel(model, host, (rowKey) => tableEditor.value!.locate(rowKey));
+const csvTable = useCsvTableViewModel(model, host, (rowKey, column) =>
+  tableEditor.value!.locate(rowKey, column ?? csvIdentityColumn(props.target.table)),
+);
 
 const review = ref(false);
 const { commitBefore } = useFieldInputActions(problems.inputs, feedback);

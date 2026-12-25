@@ -26,6 +26,7 @@
 - `src/orchestrators/project-sync.orchestrator.ts`：有序内容失效、重读、失败重试和释放。
 - `src/services/resource-media.service.ts`：唯一持有媒体读取、合批、租约、响应式结果、闲置预算和失效。
 - `src/services/source-catalog.service.ts`：正式字段与图片候选读取。
+- `src/shared/runtime/async-control.ts`：当前表单内按需加载控件的就绪等待。
 - `src/shared/runtime/field-inputs.ts`：原文登记和字段提交。
 - `src/shared/runtime/focus-field-input.ts`：结构输入焦点恢复。
 - `src/shared/types/source-catalog.types.ts`：来源分组与选项协议。
@@ -57,7 +58,7 @@
 
 ## 规范
 
-- 字段问题定位必须按所属文档和完整路径展开已有分组，首次挂载与保留输入共同消费既有展开状态，异步定位仅接纳当前文档及输入寿命。
+- 问题和引用定位按所属文档与完整路径展开已有分组，等待当前表单内的异步控件完成挂载，复核文档和输入寿命后聚焦。字典值声明引用来源时聚焦值控件，键声明引用时保留键控件定位。
 - 模式切换确认必须列出实际待提交字段；确认只允许取消所属控件原文，退出保留当前模式与输入。
 - 身份字段的静态必填声明必须保留；局部覆盖状态由当前草稿的本地身份交付；字段标签与全部递归输入共同允许必填缺省，已提供内容校验类型、格式和取值约束。
 - 组合字段必须分别消费本地值与引用值，缺省本地文本以暗色占位显示引用内容；来源名称必须在对应控件内右对齐显示。

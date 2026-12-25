@@ -1,6 +1,7 @@
 <template>
   <LocationDialog
     v-model:search="search"
+    :show="!covered"
     title="定位实体"
     label="查找实体"
     placeholder="输入名称、ID、类别或 Mod 名称"
@@ -11,7 +12,13 @@
     @close="emit('close')"
     @locate="emit('locate', $event)"
   >
-    <template v-if="failed.size" #action><n-button size="tiny" @click="retry">重试</n-button></template>
+    <template #action="{ match }">
+      <div class="action-group">
+        <n-button v-if="failed.size" size="tiny" @click="retry">重试</n-button>
+        <n-button v-if="match && match.entry.kind !== 'mission'" size="tiny" @click="emit('inspect', match)">关联与使用位置</n-button>
+        <span v-else>方向键选择，Enter 打开</span>
+      </div>
+    </template>
     <template #default="{ match }">
       {{ match.category }} · {{ match.entry.name || match.entry.id }}
       <code v-if="match.entry.name" class="ui-code"> · {{ match.entry.id }}</code>
@@ -25,7 +32,8 @@ import LocationDialog from '@/app/components/editors/common/LocationDialog.vue';
 import { useWorkspaceEntitySearch } from '@/app/composables/use-workspace-entity-search';
 import type { WorkspaceSearchMatch } from '@/domain/workspace/entity-locations';
 
-const emit = defineEmits<{ close: []; locate: [match: WorkspaceSearchMatch] }>();
+defineProps<{ covered?: boolean }>();
+const emit = defineEmits<{ inspect: [match: WorkspaceSearchMatch]; close: []; locate: [match: WorkspaceSearchMatch] }>();
 const { search, matches, pending, failed, projects, retry } = useWorkspaceEntitySearch();
 const status = computed(() => {
   if (!projects.value.length) return '请先打开 Mod';

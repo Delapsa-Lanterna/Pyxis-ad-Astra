@@ -42,7 +42,7 @@ import { currentWindowLabel } from '@/windows/current.window';
 import { AppError, formatError } from '@/shared/lib/errors';
 import { waitForRead } from '@/shared/runtime/read-request';
 
-export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost, locateRow: (rowKey: string) => void) {
+export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost, locateRow: (rowKey: string, column?: string) => void) {
   const tables = useCsvEditorStore();
   const project = useProjectStore();
   const view = model.view;
@@ -576,7 +576,8 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost,
       );
       if (!accepted || host.entityLocation.value !== location || targetKey.value !== JSON.stringify(captured)) return;
     }
-    locateRow(location.rowKey);
+    if (location.field) locateRow(location.rowKey, location.field);
+    else locateRow(location.rowKey);
     host.completeEntityLocation(location);
   }
   watch(

@@ -18,6 +18,7 @@
 - `src/app/composables/use-main-window-shortcuts.ts`：主窗口保存与工作区历史命令装配。
 - `src/app/composables/use-mod-navigation-panel.ts`：Mod 导航面板的宽窄布局、展开、焦点和监听释放。
 - `src/app/composables/use-workspace-csv-editor-host.ts`：当前 CSV 完整目标、有效游戏根、持久列宽与实体定位交接。
+- `src/app/composables/use-workspace-entity-relations.ts`：关联所需的来源范围、只读字段快照、本地草稿投影及失效交接。
 - `src/app/composables/use-workspace-entity-search.ts`：当前项目与已载入项目的目录读取、草稿投影和失败重试。
 - `src/app/composables/use-workspace-file-history-view-model.ts`：工作区历史页的读取寿命、菜单、确认及用户动作。
 - `src/app/composables/use-workspace-json-editor-host.ts`：当前 JSON 页面目标、定位完成回执及已解析基础船体的导航交接。
@@ -49,10 +50,16 @@
 - `src/app/composables/use-window-close-state.ts`：窗口操作锁、具名关闭请求、内容参与登记和卸载释放。
 - `src/app/composables/use-window-shortcuts.ts`：窗口键盘监听、命中路由及关闭屏蔽。
 - `src/domain/csv-editor/associated-spec-candidates.ts`：表格草稿、操作历史、关联规格及展示投影。
+- `src/domain/csv-editor/associated-specs.ts`：表格与规格的配套种类。
 - `src/domain/csv-editor/csv-rule-context.ts`：定位目录中的表格草稿消费正式业务行判定。
+- `src/domain/json-composition.ts`：有序数组下标与字典键的路径解析。
+- `src/domain/json-document.ts`：物理字段原文与行列位置。
+- `src/domain/json-editor/json-document-definitions.ts`：活动文档的本地实体内容。
 - `src/domain/misc-config.ts`：按杂项配置选择解析活动 CSV 目标。
 - `src/domain/mod-creation/new-mod-template.ts`：模板与校验，拥有 ID/名称/版本规则与 mod-info 默认值。
+- `src/domain/project/entity-definitions.ts`：实体内容的身份键。
 - `src/domain/project/load-diagnostics.ts`：加载警告与打开失败的诊断投影。
+- `src/domain/schema/`：实体与表格字段声明、来源和集合结构。
 - `src/orchestrators/core-assets.orchestrator.ts`：显式响应式根输入、根代次、共享 Promise、接纳与失败日志。
 - `src/orchestrators/file-history-replay.orchestrator.ts`：明确目标的回放计划、复核及实际结果。
 - `src/orchestrators/mod-creation.orchestrator.ts`：最小 Mod 骨架的实际创建结果。
@@ -79,7 +86,8 @@
 - `src/stores/project-sync.store.ts`：当前待办、错误和项目等待状态。
 - `src/stores/project.store.ts`：按 Mod 根查询正式清单与 session，当前项目投影消费原清单引用。
 - `src/stores/save-command.store.ts`：文档保存句柄、进行中动作、等待与关闭交接登记。
-- `src/windows/spec-editor.window.ts`：定位弹体后按所属项目身份打开规格窗口。
+- `src/windows/spec-editor.window.ts`：按所属项目身份打开规格窗口。
+- `src/windows/text-editor.window.ts`：按真实源路径及行列打开使用位置。
 
 ### 关联
 
@@ -181,7 +189,9 @@
 - 来源切换的成功、取消及关闭错误必须各完成一次最终快照；写盘错误交付正在等待该任务的关闭。
 - 子窗口关闭取消或保存失败必须保留所属 Mod 运行态；主窗口关闭等待全部会话的窗口生命周期交接。
 - 标题栏或 Ctrl+P 按已载入项目查找名称、ID、类别和 Mod 名称，当前项目优先、精确命中优先；表格结果合入本地草稿。打开结果前等待保存、提交当前输入并复核会话。
-- 实体定位请求必须由工作区持有并消费完整 session、Mod、种类、实体 ID 和所属行键，目标页面在读取、精确选择和滚动时消费请求；导航离开或 session 变化释放请求。
+- 表格业务行、装配、皮肤、势力与实体搜索结果可查看配套记录、引用对象和使用位置。搜索交接保留关键词与选择。关系仅按已加载项目及可用原版的结构化 ID 字段和专用规则展开一层，保留物理文件中的分组、字典键、数组下标及同 ID 各处使用。
+- 作者在主窗口查看本项目时合入表格和 JSON 本地草稿，跨项目解析按引用顺序读取已保存记录。未找到的引用、指向改名前 ID 的位置及同 ID 多个命中分别标明。来源发布等待或失败期间暂停关系交付。
+- 实体定位请求由工作区持有完整 session、Mod、种类、实体 ID、所属行键和可选字段路径。打开原版后先以新会话复核行及对应字段。规格使用位置按实际来源核对物理路径和字段原文位置，目标页面在读取、精确选择和聚焦后消费请求。导航离开或 session 变化释放请求。
 - 导航、窗口关闭、Mod 移除及工作区关闭必须先重试所属待同步结果；失败保持当前编辑面，成功后重新判定 dirty。
 - 工作区恢复必须同时核对工作区代次及窗口壳接纳权；关闭撤销所属代次，迟到快照严禁建立运行态，迟到 session 由目录打开 owner 清理。
 - 当前 Mod 根唯一归工作区，当前清单与 session 由项目清单按根派生；清单替换或移除直接更新所属投影。

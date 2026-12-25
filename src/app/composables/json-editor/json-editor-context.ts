@@ -15,6 +15,7 @@ export interface JsonEditorHost {
   locateBaseHull: (origin: ConfigDocumentTarget, hull: { id: string; rowKey: string }) => void;
 }
 export interface JsonEditorContext extends Pick<JsonEditorHost, 'entityLocation' | 'completeEntityLocation' | 'revealDocument'> {
+  locateField?: (field: string, accepts: () => boolean) => Promise<void> | undefined;
   active: Readonly<Ref<boolean>>;
   modRoot: Readonly<Ref<string | null>>;
   sessionId: Readonly<Ref<string | null>>;

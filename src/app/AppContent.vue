@@ -9,7 +9,13 @@
     ><template #tabs><ModTabsBar :refresh-actions="actions" @remove-mod="actions.confirmRemoveMod" /></template
     ><template #navigation><ModNavigation /></template
     ><template #notice>
-      <WorkspaceEntitySearch v-if="searchOpen" @close="searchOpen = false" @locate="locateEntity" />
+      <WorkspaceEntitySearch
+        v-if="searchOpen"
+        :covered="!!relations"
+        @inspect="inspect"
+        @close="searchOpen = false"
+        @locate="locateEntity" />
+      <WorkspaceEntityRelations v-if="relations" :subject="relations" :back="searchOpen" @close="relations = null" @locate="locateRecord" />
       <div v-if="actions.openingDirectory.value || actions.refreshingWorkspace.value" class="ui-notice" role="status">
         <div v-if="actions.openingDirectory.value">正在打开目录…</div>
         <div v-if="actions.refreshingWorkspace.value">正在刷新工作区…</div>
@@ -36,6 +42,7 @@
       :key="JSON.stringify(csvHost.target.value)"
       :target="csvHost.target.value"
       :host="csvHost"
+      @inspect="inspect"
       v-model:detail-pane-expanded="detailPaneExpanded"
     /><WorkspaceModOverview v-else-if="workspace.currentView === 'mod-overview' && workspace.activeManifest" /><WorkspaceFileHistory
       v-else-if="workspace.currentView === 'file-history' && workspace.activeManifest"
@@ -53,12 +60,14 @@
       :key="JSON.stringify(jsonHost.pageTarget.value)"
       :target="jsonHost.pageTarget.value"
       :host="jsonHost"
+      @inspect="inspect"
       ><template #csv="{ deleteFile }">
         <CsvEditorPage
           v-if="csvHost.target.value"
           :key="JSON.stringify(csvHost.target.value)"
           :target="csvHost.target.value"
           :host="csvHost"
+          @inspect="inspect"
           v-model:detail-pane-expanded="detailPaneExpanded"
         >
           <template #file-actions><n-button type="error" secondary @click="deleteFile">删除文件</n-button></template>
@@ -74,7 +83,7 @@ import { useCsvEditorStore } from '@/stores/csv-editor.store';
 import { selectCsvAssociatedSpecs } from '@/app/composables/csv-editor/csv-associated-spec-selection';
 import { useWorkspaceCsvEditorHost } from '@/app/composables/use-workspace-csv-editor-host';
 import { useContextMenuScope } from '@/app/composables/use-context-menu';
-import { computed, defineAsyncComponent, onMounted, onUnmounted, provide, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onMounted, onUnmounted, provide, ref, shallowRef, watch } from 'vue';
 import { createModNavigationPanel, modNavigationPanelKey } from '@/app/composables/use-mod-navigation-panel';
 import MainWindowFrame from '@/app/components/MainWindowFrame.vue';
 import TitleBar from '@/app/TitleBar.vue';
@@ -98,6 +107,10 @@ import { useProjectStore } from '@/stores/project.store';
 import { debugLog } from '@/shared/runtime/app-log-queue';
 import { setRuntimeErrorContext } from '@/app/runtime-error-monitor';
 
+import type { RelationSubject } from '@/shared/types';
+import type { RecordLocation } from '@/domain/workspace/entity-relations';
+
+const WorkspaceEntityRelations = defineAsyncComponent(() => import('@/app/components/workspace/WorkspaceEntityRelations.vue'));
 const WorkspaceEntitySearch = defineAsyncComponent(() => import('@/app/components/workspace/WorkspaceEntitySearch.vue'));
 const OverviewPage = defineAsyncComponent(() => import('@/app/components/OverviewPage.vue'));
 const SettingsPage = defineAsyncComponent(() => import('@/app/components/SettingsPage.vue'));
@@ -126,6 +139,15 @@ const actions = useWorkspaceShellActions(feedback);
 const flushWorkspace = useWorkspaceShellLifecycle(feedback, (candidates) => selectCsvAssociatedSpecs(feedback, candidates));
 const saveCommand = useSaveCommandStore();
 const searchOpen = ref(false);
+const relations = shallowRef<RelationSubject | null>(null);
+function inspect({ sessionId, entry }: RelationSubject) {
+  relations.value = { sessionId, entry };
+}
+function locateRecord(location: RecordLocation, field?: string) {
+  searchOpen.value = false;
+  relations.value = null;
+  navigation.locateRecord(location, field);
+}
 function showSearch() {
   searchOpen.value = true;
 }

@@ -889,6 +889,22 @@ describe('JSON common workspace and form', () => {
     expect(wrapper!.findAll('.editor-actions button').map((button) => button.text())).not.toContain('沉浸式编辑器');
     expect(mocks.openImmersive).not.toHaveBeenCalled();
   });
+  it.each(['variants', 'skins', 'factions'] as const)(
+    'hands the current %s identity to the relation viewer after committing the field',
+    async (page) => {
+      await mountPage(page);
+      await nameInput().setValue('New');
+      const actions = wrapper!.findAll('.editor-actions button');
+      await actions.find((action) => action.text() === '关联')!.trigger('click');
+      await flushPromises();
+      const kind = page === 'skins' ? 'skin' : page === 'variants' ? 'variant' : 'faction';
+      expect(wrapper!.getComponent(JsonEditorPage).emitted('inspect')).toEqual([
+        [{ sessionId: 's1', entry: { id: 'a', kind, name: 'New' } }],
+      ]);
+      expect(useJsonEditorStore().active!.dirty.value).toBe(true);
+      expect(mocks.openImmersive).not.toHaveBeenCalled();
+    },
+  );
   it('reports a skin immersive open failure once', async () => {
     const error = new Error('open failed');
     mocks.openImmersive.mockRejectedValueOnce(error);
@@ -952,6 +968,44 @@ describe('JSON common workspace and form', () => {
     expect(mocks.feedback.info).toHaveBeenCalledExactlyOnceWith('船体 "hull" 来自' + (source === 'core' ? '原版' : '其他 Mod') + '。', {
       paths: ['M:/one', 'M:/game/data/hulls/ship_data.csv'],
     });
+  });
+  it.each([
+    ['variants', 'variant', 'displayName'],
+    ['skins', 'skin', 'hullName'],
+    ['factions', 'faction', 'displayName'],
+  ] as const)('focuses a %s field once the selected summary has a document', async (page, kind, field) => {
+    await mountPage(page);
+    const scroll = vi.fn();
+    const previous = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scroll });
+    onTestFinished(() => {
+      if (previous) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', previous);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    });
+    let finish!: () => void;
+    mocks.read.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve(jsonEntityFixture(kind, 'b', 'Located'));
+        }),
+    );
+    const location = { sessionId: 's1', modRoot: 'M:/one', kind, id: 'b', field };
+    const workspace = useWorkspaceStore();
+    workspace.entityLocation = location;
+    await flushPromises();
+    expect(workspace.entityLocation).toBe(location);
+    expect(scroll).not.toHaveBeenCalled();
+    finish();
+    await flushPromises();
+    expect(workspace.entityLocation).toBeNull();
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(nameInput().element.value).toBe('Located');
+    expect(document.activeElement).toBe(nameInput().element);
+    nameInput().element.blur();
+    workspace.entityLocation = { ...location };
+    await flushPromises();
+    expect(document.activeElement).toBe(nameInput().element);
+    expect(scroll).toHaveBeenCalledTimes(2);
   });
   it.each(['variants', 'skins'] as const)('%s locates and scrolls to an exact entity while retaining another draft', async (page) => {
     const kind = page === 'skins' ? 'skin' : 'variant';

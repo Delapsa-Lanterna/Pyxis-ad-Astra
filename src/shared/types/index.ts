@@ -238,6 +238,7 @@ export type {
   ModOpeningFailureFile,
   WorkspaceView,
   WorkspaceEntityLocation,
+  RelationSubject,
 } from '@/shared/types/workspace.types';
 export type {
   PersistedMod,

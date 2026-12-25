@@ -172,21 +172,39 @@ export function useJsonEditorViewModel(definition: JsonDocumentDefinition, conte
       ? rows
       : rows.sort((a, b) => a.companion.localeCompare(b.companion) || a.key.localeCompare(b.key));
   });
-  watch([items, context.entityLocation, active], async () => {
+  const requested = computed(() => {
     const location = context.entityLocation.value;
-    if (
-      !active.value ||
-      !location ||
-      location.sessionId !== sessionId.value ||
-      location.modRoot !== modRoot.value ||
-      location.kind !== kind ||
-      !items.value.some((item) => item.key === location.id)
-    )
-      return;
-    search.text = '';
-    await selection.select(location.id, () => !disposed && active.value && context.entityLocation.value === location);
-    if (!disposed && active.value && selectedId.value === location.id) context.completeEntityLocation(location);
+    return active.value &&
+      location &&
+      location.sessionId === sessionId.value &&
+      location.modRoot === modRoot.value &&
+      location.kind === kind &&
+      items.value.some((item) => item.key === location.id)
+      ? location
+      : null;
   });
+  watch(
+    requested,
+    async (location) => {
+      if (!location) return;
+      search.text = '';
+      const accepts = () => !disposed && requested.value === location;
+      await selection.select(location.id, accepts);
+      if (!location.field && accepts() && selectedId.value === location.id) context.completeEntityLocation(location);
+    },
+    { immediate: true },
+  );
+  // A selected summary may still be waiting for the full document and its form.
+  watch(
+    [requested, current, selectedId],
+    async ([location, document, id]) => {
+      if (!location?.field || location.id !== id || document?.target.value?.id !== id) return;
+      const accepts = () => !disposed && requested.value === location && selectedId.value === id && current.value === document;
+      await context.locateField?.(location.field, accepts);
+      if (accepts()) context.completeEntityLocation(location);
+    },
+    { flush: 'post' },
+  );
   function trackListRead<T>(work: Promise<T>, signal: AbortSignal) {
     const waiting = waitForRead(work, { sessionId: sessionId.value, kind }, signal);
     listReads.add(waiting);

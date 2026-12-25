@@ -8,7 +8,7 @@
       v-bind="
         row.group
           ? { name: row.id, title: row.field.label, class: 'schema-section', 'data-field-path': row.path }
-          : { field: row.field, path: row.path }
+          : { field: row.field, path: row.path, 'data-reference-value': row.dynamic && !array && row.field.source ? '' : undefined }
       "
       :class="{ 'ui-retained-hidden': !row.visible }"
     >

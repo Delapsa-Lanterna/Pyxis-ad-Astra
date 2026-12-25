@@ -22,6 +22,7 @@
     />
     <slot v-if="showCsv" name="csv" :delete-file="deleteCsvFile" />
     <JsonDocumentEditor
+      ref="editor"
       v-else-if="current"
       :key="current.viewId"
       :definition="definition"
@@ -31,6 +32,7 @@
       :discard-deleted-target="discardDeletedTarget"
       :remove="remove"
       :locate-base-hull="host.locateBaseHull"
+      @inspect="emit('inspect', $event)"
     />
     <section v-else-if="selectedFile" class="editor-content empty-state ui-layout-grid ui-content-scroll ui-content-surface-muted">
       <div class="ui-field-stack ui-layout-shrink">
@@ -60,7 +62,8 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, useTemplateRef } from 'vue';
+import type { RelationSubject } from '@/shared/types';
 import { appendFileReferenceLocation, extractFileReferenceFromError, formatError } from '@/shared/lib/errors';
 import { useProjectStore } from '@/stores/project.store';
 import { useCoreSchema } from '@/app/composables/use-core-schema';
@@ -70,7 +73,9 @@ import type { JsonEditorHost, JsonEditorPageTarget } from '@/app/composables/jso
 import JsonDocumentList from './JsonDocumentList.vue';
 import JsonDocumentEditor from './JsonDocumentEditor.vue';
 const props = defineProps<{ target: JsonEditorPageTarget; host: JsonEditorHost }>();
+const emit = defineEmits<{ inspect: [subject: RelationSubject] }>();
 const project = useProjectStore();
+const editor = useTemplateRef('editor');
 const definition = JSON_DOCUMENT_DEFINITIONS[props.target.page];
 void useCoreSchema().loadCoreFields();
 const {
@@ -106,6 +111,7 @@ const {
   sessionId: computed(() => props.target.sessionId),
   manifest: computed(() => project.getManifest(props.target.modRoot) ?? null),
   entityLocation: props.host.entityLocation,
+  locateField: (field, current) => editor.value?.locateField(field, current),
   revealDocument: props.host.revealDocument,
   completeEntityLocation: props.host.completeEntityLocation,
   active: computed(() => {

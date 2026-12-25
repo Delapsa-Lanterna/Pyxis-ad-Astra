@@ -19,9 +19,17 @@
       :external-update-notice="document.externalUpdateNotice.value"
       @load-external="document.loadPendingExternal"
     >
-      <template #actions
-        ><n-button v-if="definition.file?.immersiveKind" @click="openImmersive">沉浸式编辑器</n-button
-        ><n-button v-if="definition.kind === 'skin'" :disabled="!canNavigateBaseHull" @click="navigateToBaseHull">跳转到船体</n-button
+      <template #actions>
+        <n-button v-if="definition.file?.immersiveKind" @click="openImmersive">沉浸式编辑器</n-button>
+        <n-button v-if="definition.kind === 'skin'" :disabled="!canNavigateBaseHull" @click="navigateToBaseHull">跳转到船体</n-button>
+        <n-button
+          v-if="['variant', 'skin', 'faction'].includes(definition.kind)"
+          aria-label="关联与使用位置"
+          title="关联与使用位置"
+          :disabled="actionsLocked"
+          @pointerdown.left.prevent
+          @click="inspect"
+          >关联</n-button
         ><n-button v-if="definition.kind !== 'mod-info'" secondary type="error" @click="confirmDelete">删除</n-button
         ><n-button :disabled="!document.canUndo.value" @click="replay('undo')">撤销</n-button
         ><n-button :disabled="!document.canRedo.value" @click="replay('redo')">重做</n-button
@@ -111,7 +119,8 @@ import { dialogBody, dialogFiles } from '@/shared/ui/dialog-content';
 import { computed, h, nextTick, ref, useTemplateRef } from 'vue';
 import EditorProblems from '@/shared/ui/EditorProblems.vue';
 import { useSettingsStore } from '@/stores/settings.store';
-import type { FieldProblem } from '@/shared/types';
+import { useFieldInputActions } from '@/app/composables/use-field-input-actions';
+import type { FieldProblem, RelationSubject } from '@/shared/types';
 import { nexerelinFactionPath } from '@/domain/json-editor/json-config-entities';
 import { miscConfigDefinition } from '@/domain/misc-config';
 import { provideFieldInputs } from '@/shared/runtime/field-inputs';
@@ -140,6 +149,15 @@ const props = defineProps<{
 }>();
 const feedback = useAppFeedback();
 const commands = useSaveCommandStore();
+const emit = defineEmits<{ inspect: [subject: RelationSubject] }>();
+const { commitBefore } = useFieldInputActions(props.document.inputs, feedback);
+function inspect() {
+  return commitBefore(() => {
+    const target = props.document.target.value;
+    if (target && (target.kind === 'variant' || target.kind === 'skin' || target.kind === 'faction'))
+      emit('inspect', { sessionId: target.sessionId, entry: { kind: target.kind, id: target.id, name: title.value } });
+  });
+}
 const fileWaiting = computed(() => useProjectSyncStore().isWaiting(props.document.target.value?.modRoot));
 const { canNavigateBaseHull, navigateToBaseHull, previews, schemaRuntimeContext, openImmersive } = useJsonDocumentView(
   props.document,
@@ -161,19 +179,28 @@ const form = useTemplateRef('form');
 const companionForm = useTemplateRef('companionForm');
 const companionExpanded = ref<(string | number)[]>(['nexerelin']);
 const companionContext = computed(() => ({ ...schemaRuntimeContext.value, composition: undefined, partial: true }));
-async function locateProblem(issue: FieldProblem) {
+function locateProblem(issue: FieldProblem) {
+  return revealField(issue, issue.location?.field);
+}
+defineExpose({ locateField: (path: string, accepts: () => boolean) => revealField({ path }, path, accepts) });
+async function revealField(
+  issue: Pick<FieldProblem, 'path'> & Partial<Pick<FieldProblem, 'code'>>,
+  path?: string,
+  accepts: () => boolean = () => true,
+) {
   const companion = issue.path.startsWith('nexerelin');
   fieldSearch.value = '';
   modifiedOnly.value = false;
   if (companion) {
     companionExpanded.value = ['nexerelin'];
-    await nextTick();
   }
+  await nextTick();
+  if (!accepts()) return;
   const selectedForm = companion ? companionForm : form;
   const view = selectedForm.value!;
   const target = props.document.targetKey.value,
     admitted = props.document.inputs.captureContext();
-  const current = () => selectedForm.value === view && admitted() && target === props.document.targetKey.value;
+  const current = () => accepts() && selectedForm.value === view && admitted() && target === props.document.targetKey.value;
   try {
     if (issue.code === 'field.input_invalid') {
       await nextTick();
@@ -183,7 +210,6 @@ async function locateProblem(issue: FieldProblem) {
     }
     if ((await props.document.inputs.commit()) === false) return;
     if (!current()) return;
-    const path = issue.location?.field;
     const wrapped =
       !companion && !props.document.schema.value.root && ['faction', 'mod-info', 'misc-config'].includes(props.definition.kind);
     await view.locate(path ? { ...issue, path: wrapped ? `file.${path}` : path } : issue, view.$el.parentElement, current);

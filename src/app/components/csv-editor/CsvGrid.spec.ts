@@ -241,6 +241,7 @@ describe('CsvGrid', () => {
     await flushPromises();
     expect(fixture.props.value.selectedRowKey).toBe('key-19');
     expect(grid.find('.csv-cell-selection-input').exists()).toBe(true);
+    expect(document.activeElement).toBe(grid.get('.csv-cell-selection-input').element);
     expect(HTMLElement.prototype.scrollTo).toHaveBeenLastCalledWith({ left: 0, top: 264, behavior: 'smooth' });
     wrapper!.getComponent(CsvGrid).vm.locate('key-19');
     await flushPromises();

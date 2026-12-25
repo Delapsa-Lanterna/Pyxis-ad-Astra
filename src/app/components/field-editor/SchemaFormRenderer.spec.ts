@@ -12,7 +12,8 @@ import { createPinia, setActivePinia } from 'pinia';
 import { vi } from 'vitest';
 import { initializeSettingsStore } from '@/stores/settings.store';
 import { createSettingsFixture } from '@/test/fixtures/settings';
-import { editorUiStubs } from '@/test/unit/ui-stubs';
+import { editorUiStubs, nInput } from '@/test/unit/ui-stubs';
+import { defineAsyncControl } from '@/shared/runtime/async-control';
 
 vi.mock('@/app/composables/use-app-feedback', () => ({ useAppFeedback: () => ({ choose: vi.fn<AppFeedback['choose']>() }) }));
 
@@ -54,6 +55,82 @@ function mountForm(modelValue: RowData, allowExtraFields?: boolean) {
 enableAutoUnmount(afterEach);
 
 describe('SchemaFormRenderer', () => {
+  it.each([true, false])('waits for lazy controls and focuses only a current request (%s)', async (current) => {
+    setActivePinia(createPinia());
+    initializeSettingsStore(createSettingsFixture());
+    const scroll = vi.fn();
+    const previousScroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scroll });
+    let finish!: () => void;
+    const input = defineAsyncControl(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve(nInput);
+        }),
+    );
+    const form = mount(SchemaFormRenderer, {
+      attachTo: document.body,
+      props: { schema, modelValue: { name: 'value' } },
+      global: { components: { ...editorUiStubs, 'n-input': input } },
+    });
+    try {
+      let accepts = true;
+      const location = form.vm.locate({ path: 'name' }, form.element as HTMLElement, () => accepts);
+      await nextTick();
+      expect(form.find('input').exists()).toBe(false);
+      accepts = current;
+      finish();
+      await location;
+      await nextTick();
+      expect(document.activeElement === form.get('input').element).toBe(current);
+      expect(scroll).toHaveBeenCalledTimes(current ? 1 : 0);
+    } finally {
+      if (previousScroll) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', previousScroll);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    }
+  });
+  it.each([true, false])('targets the reference on the declared dictionary side (value %s)', async (byValue) => {
+    setActivePinia(createPinia());
+    initializeSettingsStore(createSettingsFixture());
+    const previous = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
+    const map: FileSchema = {
+      ...schema,
+      sections: [
+        {
+          id: 'main',
+          label: 'Map',
+          fields: [
+            {
+              key: 'map',
+              label: 'Map',
+              type: 'object',
+              allowExtraFields: true,
+              keySchema: { key: 'key', label: 'Key', type: 'enum', ...(byValue ? { options: ['port'] } : { source: 'csv:weapons.id' }) },
+              valueSchema: byValue
+                ? { key: 'weapon', label: 'Weapon', type: 'enum', source: 'csv:weapons.id' }
+                : { key: 'weight', label: 'Weight', type: 'integer' },
+            },
+          ],
+        },
+      ],
+    };
+    const form = mount(SchemaFormRenderer, {
+      attachTo: document.body,
+      props: { schema: map, modelValue: { map: { port: byValue ? 'gun' : 1 } } },
+      global: { components: editorUiStubs },
+    });
+    try {
+      await form.vm.locate({ path: 'map["port"]' }, form.element as HTMLElement, () => true);
+      const row = form.get('[data-field-path*=port]');
+      const target = row.get<HTMLSelectElement>(byValue ? ':scope > .field-control select' : '.field-map-key-editor').element;
+      expect(target.value).toBe(JSON.stringify(byValue ? 'gun' : 'port'));
+      expect(document.activeElement).toBe(target);
+    } finally {
+      if (previous) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', previous);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    }
+  });
   it('reveals nested unmounted groups, focuses their field and preserves raw input on repeated navigation', async () => {
     setActivePinia(createPinia());
     initializeSettingsStore(createSettingsFixture());

@@ -647,6 +647,14 @@ describe('CSV index and keyed content owner', () => {
     }
     expect(mocks.rows).not.toHaveBeenCalled();
   });
+  it('preserves the column when a reference points into an unloaded row', async () => {
+    harness();
+    await flushPromises();
+    useWorkspaceStore().entityLocation = { ...target, kind: 'table', id: 'id-900', rowKey: 'key-900', field: 'name' };
+    await flushPromises();
+    expect(mocks.locate).toHaveBeenCalledExactlyOnceWith('key-900', 'name');
+    expect(useWorkspaceStore().entityLocation).toBeNull();
+  });
   it('locates an unloaded exact row and keeps an existing draft', async () => {
     harness();
     await flushPromises();

@@ -389,6 +389,7 @@ function locate(rowKey: string, column?: string) {
   selectedColumn.value = props.model.columns.some((entry) => entry.key === column) ? column! : null;
   emit('select-row', rowKey);
   locationRevision.value++;
+  if (selectedColumn.value) void focusSelection(true);
 }
 function focusGrid() {
   const { rowKeys, columns } = props.model;

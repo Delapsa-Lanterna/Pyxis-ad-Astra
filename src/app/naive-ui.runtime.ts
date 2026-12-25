@@ -1,4 +1,5 @@
-import { defineAsyncComponent, type App, type Component } from 'vue';
+import type { App, Component } from 'vue';
+import { defineAsyncControl } from '@/shared/runtime/async-control';
 import { NButton } from 'naive-ui/es/button';
 import { NConfigProvider } from 'naive-ui/es/config-provider';
 import { NDialogProvider } from 'naive-ui/es/dialog';
@@ -31,5 +32,5 @@ export function installNaiveUi(app: App): void {
 }
 
 function registerAsyncNaiveComponent(app: App, name: string, loader: () => Promise<Component>): void {
-  app.component(name, defineAsyncComponent(loader));
+  app.component(name, defineAsyncControl(loader));
 }

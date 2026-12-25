@@ -1,6 +1,6 @@
 <template>
   <n-modal
-    :show="true"
+    :show="show !== false"
     preset="dialog"
     class="app-dialog"
     content-class="ui-content-column"
@@ -64,15 +64,19 @@
 import { computed, useId, toRef, ref, useTemplateRef, watch } from 'vue';
 import { useWindowShortcuts } from '@/app/composables/use-window-shortcuts';
 
-const props = defineProps<{
-  title: string;
-  label: string;
-  placeholder: string;
-  status: string;
-  matches: readonly T[];
-  matchKey: (match: T) => string;
-  matchTitle: (match: T) => string;
-}>();
+const props = withDefaults(
+  defineProps<{
+    show?: boolean | undefined;
+    title: string;
+    label: string;
+    placeholder: string;
+    status: string;
+    matches: readonly T[];
+    matchKey: (match: T) => string;
+    matchTitle: (match: T) => string;
+  }>(),
+  { show: true },
+);
 const search = defineModel<string>('search', { required: true });
 const matches = toRef(props, 'matches');
 const emit = defineEmits<{ close: []; locate: [match: T] }>();

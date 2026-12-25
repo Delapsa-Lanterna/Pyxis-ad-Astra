@@ -58,6 +58,7 @@ import type { RowData } from '@/shared/types';
 import type { FieldEditorContext } from '@/domain/field-editor/field-editor-context';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import { isRowData } from '@/shared/lib/row-data';
+import { useControlReadiness } from '@/shared/runtime/async-control';
 import { useFieldInputs } from '@/shared/runtime/field-inputs';
 import type { FieldSchema, FileSchema, SectionSchema, SchemaFieldUpdate } from '@/domain/schema/schema.types';
 import {
@@ -130,6 +131,7 @@ const extraKeys = computed<string[]>(() => extraJsonFieldKeys(extraModelValue.va
 const showExtraFields = computed(() => (mode.value === 'smart' ? props.schema.allowExtraFields === true : extraKeys.value.length > 0));
 
 const inputs = useFieldInputs();
+const controlsReady = useControlReadiness();
 const query = computed(() => props.search?.trim().toLowerCase() ?? '');
 const filterCollapsed = reactive(new Set<string>());
 watch([query, () => Boolean(props.modifiedFrom)], () => filterCollapsed.clear(), { flush: 'sync' });
@@ -200,7 +202,7 @@ function updateExpandedNames(names: (string | number)[]) {
 }
 
 defineExpose({
-  async locate(issue: FieldProblem, root: HTMLElement, current: () => boolean) {
+  async locate(issue: Pick<FieldProblem, 'path'>, root: HTMLElement, current: () => boolean) {
     const path = compositionPath(issue.path);
     for (const section of sections.value)
       if (section.fields.some((field) => compositionPath(field.key).every((part, i) => path[i] === part)))
@@ -216,6 +218,7 @@ defineExpose({
       await nextTick();
     }
     await waitForEditorCollapse(root);
+    await controlsReady();
     if (!current()) return;
     const targets = [...root.querySelectorAll<HTMLElement>('[data-field-path]')];
     const target = targets
@@ -225,10 +228,10 @@ defineExpose({
       })
       .sort((left, right) => compositionPath(right.dataset.fieldPath!).length - compositionPath(left.dataset.fieldPath!).length)[0];
     target?.scrollIntoView({ block: 'nearest' });
-    (target?.matches('input,textarea,button,[tabindex]')
-      ? target
-      : target?.querySelector<HTMLElement>('input,textarea,button,[tabindex]')
-    )?.focus();
+    // A dictionary key may itself be a picker. Focus the side that declares the reference.
+    const control = target?.hasAttribute('data-reference-value') ? target.querySelector<HTMLElement>(':scope > .field-control') : target;
+    const selector = 'input,textarea,select,button,[tabindex]';
+    (control?.matches(selector) ? control : control?.querySelector<HTMLElement>(selector))?.focus();
   },
 });
 

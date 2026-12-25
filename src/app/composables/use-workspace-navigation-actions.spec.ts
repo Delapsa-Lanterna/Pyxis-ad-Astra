@@ -6,6 +6,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   codeEditor: vi.fn(async () => []),
   openMod: vi.fn(),
+  entity: vi.fn(),
+  records: vi.fn(),
+  text: vi.fn(),
   feedback: {
     success: vi.fn(),
     info: vi.fn(),
@@ -24,6 +27,8 @@ const mocks = vi.hoisted(() => ({
     activateModTab: vi.fn(),
   },
 }));
+vi.mock('@/services/entity-query.service', () => ({ queryEntityRecords: mocks.records, querySessionEntity: mocks.entity }));
+vi.mock('@/windows/text-editor.window', () => ({ openTextEditorWindow: mocks.text }));
 vi.mock('@/services/code-editor.service', () => ({ openCodeEditor: mocks.codeEditor }));
 
 vi.mock('@/orchestrators/workspace-opening.orchestrator', () => ({ openWorkspaceMod: mocks.openMod }));
@@ -52,6 +57,7 @@ import { useSaveCommandStore } from '@/stores/save-command.store';
 import { useCoreAssetsStore } from '@/stores/core-assets.store';
 import { gameCoreDirectoryPath } from '@/shared/lib/paths';
 import { sessionUpdateFixture } from '@/test/fixtures/write-result';
+import { jsonFileFixture } from '@/test/fixtures/json-file';
 
 describe('useWorkspaceNavigationActions', () => {
   it('opens an empty project window with the captured identity while retaining the page', async () => {
@@ -70,6 +76,93 @@ describe('useWorkspaceNavigationActions', () => {
     setActivePinia(createPinia());
     vi.clearAllMocks();
     mocks.openMod.mockResolvedValue({ type: 'mod-loaded', warnings: [] });
+  });
+
+  it('opens the requested nested spec value by original offset and discards a late read after navigation', async () => {
+    const sessionId = 'w',
+      modRoot = 'M:/spec';
+    useProjectStore().registerProjectManifest(sessionUpdateFixture(sessionId, modRoot).content.manifest);
+    const record = {
+      kind: 'file' as const,
+      entityKind: 'ship' as const,
+      id: 'one',
+      name: 'One',
+      relPath: 'data/hulls/one.ship',
+      data: { builtInWeapons: { A: 'gun', B: 'gun' } },
+    };
+    const project = { sessionId, modRoot, name: 'W', records: [record], lookup: [modRoot] };
+    const path = modRoot + '/' + record.relPath;
+    const document = jsonFileFixture({ hullName: '星🚀', ...record.data });
+    const source = { target: { source: { path } }, document };
+    mocks.entity.mockResolvedValueOnce(source);
+    const nav = useWorkspaceNavigationActions();
+    const location = { project, record, originalId: record.id, draft: false };
+    nav.locateRecord(location, 'builtInWeapons["B"]');
+    await flushPromises();
+    expect(mocks.entity).toHaveBeenCalledExactlyOnceWith(sessionId, 'ship', 'one');
+    expect(mocks.text).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ sessionId, modRoot, path, line: 1, column: document.source.lastIndexOf('"gun"') + 1 }),
+    );
+    let finish!: (value: unknown) => void;
+    mocks.entity.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    nav.locateRecord(location, 'builtInWeapons["A"]');
+    nav.navigateToModTable(modRoot, 'ships');
+    finish(source);
+    await flushPromises();
+    expect(mocks.text).toHaveBeenCalledTimes(1);
+    expect(mocks.feedback.error).not.toHaveBeenCalled();
+  });
+
+  it('rebinds the same occurrence of a Core row to an opened session and rejects a changed source', async () => {
+    const modRoot = gameCoreDirectoryPath('M:/game');
+    useProjectStore().registerProjectManifest(sessionUpdateFixture('opened', modRoot).content.manifest);
+    const record = {
+      kind: 'table' as const,
+      table: 'weapons' as const,
+      id: 'gun',
+      name: 'Second',
+      rowKey: 'weapons:source:6',
+      data: { OPs: '1.5' },
+    };
+    const records = [{ ...record, name: 'First', rowKey: 'weapons:source:4' }, record];
+    const project = { sessionId: 'reader', modRoot, name: 'Core', records, lookup: [modRoot], openCore: 'M:/game' };
+    const location = { project, record, originalId: 'gun', draft: false };
+    const rows = records.map((row, index) => ({ ...row, rowKey: 'stable-' + index }));
+    mocks.records.mockResolvedValueOnce(rows);
+    const nav = useWorkspaceNavigationActions();
+    nav.locateRecord(location, 'OPs');
+    await flushPromises();
+    expect(mocks.openMod).toHaveBeenCalledExactlyOnceWith(modRoot, 'M:/game');
+    expect(mocks.records).toHaveBeenCalledExactlyOnceWith('opened', { id: 'gun', core: false, tables: { weapons: ['OPs'] }, files: {} });
+    expect(useWorkspaceStore().entityLocation).toMatchObject({ sessionId: 'opened', rowKey: 'stable-1', field: 'OPs' });
+    mocks.records.mockResolvedValueOnce([rows[1]]);
+    nav.locateRecord(location, 'OPs');
+    await flushPromises();
+    expect(mocks.navigation.navigateToModTable).toHaveBeenCalledOnce();
+    expect(mocks.feedback.info).toHaveBeenCalledOnce();
+  });
+
+  it('routes a renamed JSON draft through the original list identity and keeps its field path', () => {
+    const sessionId = 'fleet',
+      modRoot = 'M:/fleet';
+    useProjectStore().registerProjectManifest(sessionUpdateFixture(sessionId, modRoot).content.manifest);
+    const record = {
+      kind: 'file' as const,
+      entityKind: 'variant' as const,
+      id: 'new',
+      name: 'One',
+      relPath: 'data/variants/old.variant',
+      data: {},
+    };
+    const project = { sessionId, modRoot, name: 'W', records: [record], lookup: [modRoot] };
+    const field = 'weaponGroups[1]["weapons"]["B"]';
+    useWorkspaceNavigationActions().locateRecord({ project, record, originalId: 'old', draft: true }, field);
+    expect(mocks.navigation.navigateToModJson).toHaveBeenCalledExactlyOnceWith(modRoot, 'variants');
+    expect(useWorkspaceStore().entityLocation).toEqual({ sessionId, modRoot, kind: 'variant', id: 'old', field });
   });
 
   it('rechecks a located session after the active save finishes', async () => {
