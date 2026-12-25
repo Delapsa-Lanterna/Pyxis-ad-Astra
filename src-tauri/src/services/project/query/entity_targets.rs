@@ -340,7 +340,7 @@ pub(in crate::services::project) fn batch_target(
     Ok(index.describe(session, id))
 }
 
-pub(in crate::services) fn identity_versions(
+pub(crate) fn query_identity_versions(
     session_id: &str,
     identities: &[EntityIdentityChange],
 ) -> AppResult<Vec<FileVersion>> {

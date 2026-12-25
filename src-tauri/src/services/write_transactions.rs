@@ -6,8 +6,8 @@ use crate::models::{
     EntityIdentityChange, FileChangeRecord, FileChangeReplayDirection, FileVersion,
     SessionModScope, WriteResult,
 };
+use crate::services;
 use crate::services::project::PerformanceTrace;
-use crate::services::project::query::entity_targets;
 #[cfg(test)]
 use crate::services::text_file_editing;
 use std::collections::BTreeMap;
@@ -101,7 +101,7 @@ impl WriteTransaction {
         trace.record_stage("projection", timer, Vec::new);
         let timer = trace.timer();
         if let Some(session) = self.session_id.as_deref() {
-            let actual = entity_targets::identity_versions(session, &result.identity_changes)?;
+            let actual = services::query_identity_versions(session, &result.identity_changes)?;
             if !actual.is_empty() {
                 result.base_versions = actual;
             }
@@ -159,7 +159,7 @@ pub fn replay(
         Some(session),
         &result.changes,
     )?;
-    let versions = entity_targets::identity_versions(session, &result.identity_changes)?;
+    let versions = services::query_identity_versions(session, &result.identity_changes)?;
     if !versions.is_empty() {
         result.base_versions = versions;
     }

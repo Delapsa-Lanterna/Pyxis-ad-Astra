@@ -39,6 +39,7 @@ pub(crate) use project::query::entities::{
 };
 pub(crate) use project::query::entity_targets::{
     query_entity_edit_target, query_entity_identity_intent, query_file_entity_target,
+    query_identity_versions,
 };
 pub(crate) use project::query::file_browser::{
     query_file_directory, query_file_search, query_file_text_target,
