@@ -12,7 +12,7 @@ import type {
 import type { CsvColumnSchema, FieldSchema, SchemaFieldUpdate } from '@/domain/schema/schema.types';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { parseCsvValue } from '@/domain/schema/csv-value-validation';
-import { gameInt32, readGameDouble, readGameInt32 } from '@/domain/schema/game-number';
+import { loadedEquipmentOp, readGameDouble, readGameInt32 } from '@/domain/schema/game-number';
 import { applySchemaFieldUpdate, getNestedValue, schemaStringValue } from '@/domain/schema/schema-values';
 import { entityContentIdField } from '@/domain/project/entity-definitions';
 import { jointObject, jointReplacement, jointEditValue } from '@/domain/joint-edit';
@@ -130,7 +130,7 @@ export function immersiveNumber(csv: Readonly<RowData>, key: string, fallback: n
 // The two spreadsheets feed different types into the same float cost and rounding step.
 export function equipmentOpCost(table: 'weapons' | 'wings', csv: Readonly<RowData>): number {
   const raw = table === 'weapons' ? readGameInt32(schemaStringValue(csv.OPs)) : readGameDouble(schemaStringValue(csv['op cost']));
-  return Math.max(0, gameInt32(Math.round(Math.fround(raw ?? 0))));
+  return loadedEquipmentOp(raw ?? 0);
 }
 
 export function equipmentOpIssue(table: 'weapons' | 'wings', csv: Readonly<RowData>, cost: number): string {

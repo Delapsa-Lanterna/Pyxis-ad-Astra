@@ -11,13 +11,13 @@ function parseDouble(input: string): number | null {
   const mantissa = match[2]!,
     point = mantissa.indexOf('.');
   const digits = mantissa.replace('.', '').replace(/^0+/, '');
-  if (!digits) return 0;
+  if (!digits) return match[1] === '-' ? -0 : 0;
   const integer = BigInt(`0x${digits}`),
     length = integer.toString(2).length;
   const exponent = Number(match[3]) - (point < 0 ? 0 : (mantissa.length - point - 1) * 4);
   const high = length - 1 + exponent;
   if (high > 1023) return match[1] === '-' ? -Infinity : Infinity;
-  if (high < -1075) return 0;
+  if (high < -1075) return match[1] === '-' ? -0 : 0;
   const precision = high >= -1022 ? 53 : high + 1075;
   const shift = Math.max(0, length - precision);
   let significant = integer >> BigInt(shift);
@@ -53,6 +53,10 @@ export function gameInt32(value: number): number {
 export function readGameInt32(input: string): number | null {
   const value = readGameDouble(input);
   return value === null ? null : gameInt32(value);
+}
+/** Both weapon and wing costs are rounded after conversion to a single-precision value. */
+export function loadedEquipmentOp(value: number): number {
+  return Math.max(0, gameInt32(Math.round(Math.fround(value))));
 }
 export function readGameInteger(input: string): number | null {
   const text = input.trim().replace(/[fFdD]$/, '');
