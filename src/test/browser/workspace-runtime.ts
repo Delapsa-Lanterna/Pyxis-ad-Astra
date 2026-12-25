@@ -128,6 +128,9 @@ export function createBrowserWorkspace(
   let onWindows = () => {};
   const project = (sessionId: string) => projects.find((entry) => entry.manifest.sessionId === sessionId)!;
   const roots = new Map<string, string>();
+  function sessionRoot({ sessionId, modRoot }: T.ReferenceSource) {
+    return roots.get(sessionId) ?? modRoot;
+  }
   function addWindow(label: string, context: T.ManagedWindowContext | null) {
     windows.set(label, { context, status: { dirty: false, saving: false }, ready: false, generation: ++generation });
     onWindows();
@@ -171,10 +174,13 @@ export function createBrowserWorkspace(
   function publishReferences(change?: T.JavaProjectChange, publisher?: string, order = referenceSnapshot.order) {
     const result = savedWriteFixture();
     if (change) result.javaProjectChange = change;
-    result.sessionUpdates = projects.map((entry) => ({
-      ...sessionUpdateFixture(entry.manifest.sessionId, entry.manifest.modRoot),
-      content: { manifest: structuredClone(entry.manifest), invalidation: { ...result.invalidation, session: true } },
-    }));
+    result.sessionUpdates = projects.map(({ manifest }) => {
+      const modRoot = sessionRoot(manifest);
+      return {
+        ...sessionUpdateFixture(manifest.sessionId, modRoot),
+        content: { manifest: { ...manifest, modRoot }, invalidation: { ...result.invalidation, session: true } },
+      };
+    });
     const previous = referenceSnapshot;
     referenceSnapshot = { revision: ++revision, sources: references, order };
     for (const receiver of projects) if (receiver.manifest.sessionId !== publisher) receiver.refreshLayers();
@@ -202,7 +208,8 @@ export function createBrowserWorkspace(
     reason: 'save' | 'refresh' = 'save',
     requestId = 'external-' + ++revision,
   ) {
-    const { sessionId, modRoot } = receiver.manifest;
+    const { sessionId } = receiver.manifest,
+      modRoot = sessionRoot(receiver.manifest);
     const change = javaProject.changed(receiver, result.invalidation.paths);
     if (change) result.javaProjectChange = change;
     for (const [window, channel] of channels) {
@@ -577,15 +584,15 @@ export function createBrowserWorkspace(
         return;
       case 'set_reference_sources':
         references = (args.sessionIds as string[]).map((id) => {
-          const { sessionId, modRoot } = project(id).manifest;
-          return { sessionId, modRoot };
+          const { manifest } = project(id);
+          return { sessionId: id, modRoot: sessionRoot(manifest) };
         });
         publishReferences(
           { modRoot: null, sessions: [], sourcePaths: [], configuration: true },
           undefined,
           (args.order ?? args.sessionIds) as string[],
         );
-        return;
+        return referenceSnapshot.revision;
       case 'read_settings':
         return { revision, value: settings, performanceMonitorActive: false };
       case 'save_settings':
@@ -1079,7 +1086,7 @@ export function createBrowserWorkspace(
       const saved = result as T.WriteResult;
       saved.sessionUpdates.forEach((update) => {
         update.sessionId = sessionId;
-        update.modRoot = roots.get(sessionId) ?? receiver.manifest.modRoot;
+        update.modRoot = sessionRoot(receiver.manifest);
         update.content.manifest = { ...receiver.manifest, modRoot: update.modRoot };
       });
       notify(label, receiver, saved, command === 'refresh_project_sources' ? 'refresh' : 'save', request.id);

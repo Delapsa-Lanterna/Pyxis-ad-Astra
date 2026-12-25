@@ -47,7 +47,7 @@ export function registerSaveWindow(receive: (delivery: ProjectSyncDelivery) => v
 }
 
 export function setReferenceSources(sessionIds: string[], order: string[] = sessionIds) {
-  return invokeCommand<void>('set_reference_sources', { sessionIds, order });
+  return invokeCommand<number>('set_reference_sources', { sessionIds, order });
 }
 
 export function abandonProjectSaves(modRoots: string[]) {

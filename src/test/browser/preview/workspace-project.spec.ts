@@ -1600,6 +1600,17 @@ describe('complete browser workspace fixtures', () => {
       payload: { modRoot: gameRoot + '\\starsector-core' },
     })) as { modRoot: string; sessionId: string };
     expect(manifest).toMatchObject({ modRoot: gameRoot + '\\starsector-core', sessionId: workspace.projects[0]!.manifest.sessionId });
+    const messages: T.ProjectSyncDelivery[] = [];
+    await workspace.invoke('main', 'register_save_window', {
+      channel: { onmessage: (item: T.ProjectSyncDelivery) => messages.push(item) },
+    });
+    const revision = await workspace.invoke('main', 'set_reference_sources', { sessionIds: [manifest.sessionId] });
+    const delivery = messages.at(-1)!;
+    const source = { sessionId: manifest.sessionId, modRoot: manifest.modRoot };
+    expect(delivery).toMatchObject({ kind: 'references', snapshot: { revision, sources: [source] } });
+    if (delivery.kind !== 'references') throw new Error(delivery.kind);
+    const update = delivery.event!.result.sessionUpdates.find((item) => item.sessionId === manifest.sessionId)!;
+    expect(update).toMatchObject({ ...source, content: { manifest } });
   });
 
   it.each((['ships', 'weapons', 'wings'] as const).flatMap((table) => workspaceRoots.map((modRoot) => ({ table, modRoot }))))(

@@ -113,6 +113,7 @@ export function useWorkspaceShellLifecycle(
 
   onUnmounted(() => {
     disposed = true;
+    if (workspace.referenceStatus === 'pending') workspace.referenceStatus = 'failed';
     debugLog('window.shell_unmounted', () => ({
       version: __APP_VERSION__,
       modRoot: workspace.activeModRoot ?? '',

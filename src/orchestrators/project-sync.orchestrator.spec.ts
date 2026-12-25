@@ -55,6 +55,7 @@ import {
   publishReferenceSources,
   observeCoreContent,
 } from './project-sync.orchestrator';
+import { currentReferenceRevision } from '@/services/project-readiness.service';
 import { useProjectSyncStore } from '@/stores/project-sync.store';
 import { useProjectStore } from '@/stores/project.store';
 import { useFileHistoryStore } from '@/stores/file-history.store';
@@ -222,6 +223,7 @@ describe('ordered save consumption', () => {
     expect(receive).toHaveBeenCalledTimes(0);
   });
   it('waits for source saves before publishing the captured reference order', async () => {
+    mocks.references.mockResolvedValueOnce(0);
     await publishReferenceSources([
       { sessionId: 'source-b', modRoot: 'M:/beta' },
       { sessionId: 'source-c', modRoot: 'M:/gamma' },
@@ -928,6 +930,68 @@ describe('ordered save consumption', () => {
     sync.receive({ id: 'other', event: event(2), tasks: [], running: null, error: null });
     sync.complete('already-ended');
     expect(sync.pending.map((work) => work.id)).toEqual(['other']);
+  });
+
+  it.each([true, false])('waits for the requested revision and its acceptance, command first %s', async (commandFirst) => {
+    const release = await startProjectSync();
+    onTestFinished(release);
+    const revision = currentReferenceRevision() + 2;
+    let finish!: () => void, received!: () => void;
+    const receipt = new Promise<number>((resolve) => {
+      finish = () => resolve(revision);
+    });
+    const applied = new Promise<void>((resolve) => {
+      received = resolve;
+    });
+    const handler = vi.fn(() => applied);
+    await listenSavedContent(handler);
+    mocks.references.mockReturnValueOnce(receipt);
+    const complete = vi.fn();
+    const publishing = publishReferenceSources([]).then(complete);
+    await flushPromises();
+    if (commandFirst) finish();
+    mocks.receive!({ kind: 'references', snapshot: { revision: revision - 1, sources: [] }, event: null });
+    await flushPromises();
+    expect(complete).not.toHaveBeenCalled();
+    const update = event();
+    update.reason = 'refresh';
+    update.sessionId = null;
+    update.modRoot = '';
+    mocks.receive!({ kind: 'references', snapshot: { revision, sources: [] }, event: update });
+    await flushPromises();
+    expect(handler).toHaveBeenCalledOnce();
+    if (!commandFirst) finish();
+    await flushPromises();
+    expect(complete).not.toHaveBeenCalled();
+    received();
+    await publishing;
+    expect(complete).toHaveBeenCalledOnce();
+  });
+
+  it('reports a failed receipt instead of marking reference publication ready', async () => {
+    const release = await startProjectSync();
+    onTestFinished(release);
+    const revision = currentReferenceRevision() + 1;
+    await listenSavedContent(() => {
+      throw new Error('reference projection interrupted');
+    });
+    mocks.references.mockResolvedValueOnce(revision);
+    const blocked = expect(publishReferenceSources([])).rejects.toMatchObject({
+      message: expect.stringContaining('reference projection interrupted'),
+    });
+    await flushPromises();
+    mocks.receive!({ kind: 'references', snapshot: { revision, sources: [] }, event: event() });
+    await blocked;
+    expect(useProjectSyncStore().blocked.map((task) => task.requestId)).toEqual(['references:' + revision]);
+  });
+
+  it('ends a pending reference publication on window release', async () => {
+    const release = await startProjectSync();
+    mocks.references.mockResolvedValueOnce(currentReferenceRevision() + 1);
+    const waiting = expect(publishReferenceSources([])).rejects.toMatchObject({ code: 'reference.window_destroyed' });
+    await flushPromises();
+    release();
+    await waiting;
   });
 
   it('window release ends all source waiters and releases its content work', async () => {

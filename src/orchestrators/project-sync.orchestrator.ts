@@ -1,4 +1,4 @@
-import { shallowReactive, watch } from 'vue';
+import { shallowReactive, shallowRef, type ShallowRef, watch } from 'vue';
 import { dialogBody, dialogGroup, dialogFiles } from '@/shared/ui/dialog-content';
 import { debugLog, infoLog } from '@/shared/runtime/app-log-queue';
 import { logIdentity } from '@/shared/lib/log-fields';
@@ -45,6 +45,7 @@ interface SaveConsumers {
   content: Set<SavedContentHandler>;
   identity: Set<SaveHandler>;
   ready: Promise<void>;
+  references: ShallowRef<number | null>;
   processing: Promise<void>;
   sources: Map<string, { receive: () => SaveAcceptanceTask[]; fail: (error: unknown) => void }>;
 }
@@ -55,11 +56,28 @@ export async function publishReferenceSources(
   sources: readonly Pick<ReferenceSource, 'sessionId' | 'modRoot'>[],
   order = sources.map((source) => source.sessionId),
 ) {
+  const window = consumers(),
+    sync = useProjectSyncStore();
+  await window.ready;
   await waitProjectSaves(sources.map((source) => source.modRoot));
-  await setReferenceSources(
+  const revision = await setReferenceSources(
     sources.map((source) => source.sessionId),
     order,
   );
+  // Command completion and channel delivery can arrive in either order. A later snapshot also supersedes this order.
+  if (window.references.value !== null && window.references.value < revision) {
+    await new Promise<void>((resolve) => {
+      const stop = watch(window.references, (received) => {
+        if (received !== null && received < revision) return;
+        stop();
+        resolve();
+      });
+    });
+  }
+  await window.processing;
+  if (window.references.value === null) throw new AppError('引用接收窗口已释放', { code: 'reference.window_destroyed' });
+  const failure = sync.pending.find((task) => task.id === 'references:' + window.references.value)?.error;
+  if (failure) throw failure;
 }
 
 export function pauseProjectDisplay() {
@@ -130,6 +148,7 @@ function consumers() {
     content,
     identity,
     ready: Promise.resolve(),
+    references: shallowRef<number | null>(0),
     processing: Promise.resolve(),
     sources: shallowReactive(new Map()),
   };
@@ -174,6 +193,8 @@ function consumers() {
     }
     let unchangedSessionId: string | undefined;
     if (delivery.kind === 'references') {
+      if (registration.references.value === null) return;
+      registration.references.value = Math.max(registration.references.value, delivery.snapshot.revision);
       const accepted = acceptReferenceRevision(delivery.snapshot);
       if (!accepted || !delivery.event) return;
       unchangedSessionId = accepted.unchangedSessionId;
@@ -340,6 +361,7 @@ export async function startProjectSync(feedback?: AppFeedback) {
   await window.ready;
   return () => {
     windows.delete(sync);
+    window.references.value = null;
     const ended = new AppError('保存交接窗口已释放', { code: 'write.window_destroyed' });
     for (const source of window.sources.values()) source.fail(ended);
     window.sources.clear();

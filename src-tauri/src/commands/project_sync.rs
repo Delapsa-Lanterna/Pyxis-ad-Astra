@@ -34,7 +34,7 @@ pub fn set_reference_sources(
     window: WebviewWindow,
     session_ids: Vec<String>,
     order: Vec<String>,
-) -> Result<(), AppError> {
+) -> Result<u64, AppError> {
     if window.label() != "main" {
         return Err(AppError::message(
             "reference.owner_mismatch",
@@ -42,10 +42,10 @@ pub fn set_reference_sources(
         ));
     }
     project::set_reference_order(order)?;
-    project_sync::publish_references(
-        project::set_reference_sources(&session_ids)?,
-        project::reference_updates()?,
-    )
+    let snapshot = project::set_reference_sources(&session_ids)?;
+    let revision = snapshot.revision;
+    project_sync::publish_references(snapshot, project::reference_updates()?)?;
+    Ok(revision)
 }
 
 #[command_macros::command]

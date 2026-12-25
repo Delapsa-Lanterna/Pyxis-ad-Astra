@@ -15,7 +15,7 @@ use crate::test_support::TestWorkspace;
 use crate::{diagnostics, io};
 use delivery::DeliveryObserver;
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
 #[cfg(test)]
 use source_changes::{SOURCE_WATCHES, consume_core_batch, consume_source_batch};
 #[cfg(test)]
@@ -83,6 +83,37 @@ struct ProjectSaves {
     roots: BTreeMap<String, VecDeque<QueuedSave>>,
 }
 impl ProjectSaves {
+    fn notify_references(
+        &mut self,
+        snapshot: ReferenceSources,
+        event: &Value,
+        publisher: Option<&str>,
+    ) -> AppResult<()> {
+        if snapshot.revision < self.references.revision {
+            return Ok(());
+        }
+        let mut status = Ok(());
+        for (label, window) in &self.windows {
+            if let Err(error) = window.send(ProjectSyncDelivery::References {
+                snapshot: snapshot.clone(),
+                event: Some(event.clone()),
+            }) {
+                // A publishing window waits for its own delivery. A failed subscriber must not interrupt other windows or writes.
+                if publisher == Some(label.as_str()) {
+                    status = Err(error);
+                } else {
+                    diagnostics::failure(
+                        "references.notification_failed",
+                        error,
+                        json!({"revision":snapshot.revision,"window":label}),
+                    );
+                }
+            }
+        }
+        self.references = snapshot;
+        status
+    }
+
     fn registered_root(&self, root: &str) -> String {
         let requested = windows_path_key(root);
         self.roots
@@ -463,6 +494,7 @@ pub fn publish_references(
             configuration: true,
             ..Default::default()
         }),
+        Some("main"),
     )
 }
 
@@ -475,6 +507,7 @@ pub(crate) fn publish_reference_changes<T>(
             snapshot,
             project::reference_updates()?,
             result.java_project_change.clone(),
+            None,
         )?;
     }
     Ok(())
@@ -484,6 +517,7 @@ fn deliver_references(
     snapshot: ReferenceSources,
     updates: Vec<CommittedSessionUpdate>,
     change: Option<JavaProjectChange>,
+    publisher: Option<&str>,
 ) -> AppResult<()> {
     let analysis = if change.as_ref().is_some_and(|change| change.configuration) {
         java_analysis::refresh_registered_references()
@@ -500,23 +534,7 @@ fn deliver_references(
         reason: "refresh",
         result: &result,
     })?;
-    let mut saves = saves()?;
-    if snapshot.revision < saves.references.revision {
-        return Ok(());
-    }
-    for window in saves.windows.values() {
-        if let Err(error) = window.send(ProjectSyncDelivery::References {
-            snapshot: snapshot.clone(),
-            event: Some(event.clone()),
-        }) {
-            diagnostics::failure(
-                "references.notification_failed",
-                error,
-                json!({"revision":snapshot.revision}),
-            );
-        }
-    }
-    saves.references = snapshot;
+    saves()?.notify_references(snapshot, &event, publisher)?;
     analysis
 }
 
@@ -1903,6 +1921,48 @@ mod tests {
             release_window("delivery-second").unwrap();
             root.close().unwrap();
         }
+    }
+
+    #[test]
+    fn reference_publisher_gets_delivery_errors_without_stopping_subscribers() {
+        let mut saves = ProjectSaves::default();
+        let (send, receive) = mpsc::channel();
+        let main = SaveWindow {
+            root: None,
+            core_root: None,
+            file_text: false,
+            channel: Channel::new(|_| Err(Error::Io(ErrorKind::BrokenPipe.into()))),
+        };
+        saves.windows.insert("main".into(), main.clone());
+        saves.windows.insert(
+            "other".into(),
+            SaveWindow {
+                channel: Channel::new(move |_| {
+                    send.send(()).unwrap();
+                    Ok(())
+                }),
+                ..main
+            },
+        );
+        let snapshot = ReferenceSources {
+            revision: 4,
+            ..Default::default()
+        };
+        assert!(
+            saves
+                .notify_references(snapshot.clone(), &json!({}), Some("main"))
+                .is_err()
+        );
+        assert_eq!(saves.references.revision, 4);
+        receive.try_recv().unwrap();
+        // Ordinary source changes do not wait for a publisher's receipt.
+        saves.notify_references(snapshot, &json!({}), None).unwrap();
+        receive.try_recv().unwrap();
+        saves
+            .notify_references(ReferenceSources::default(), &json!({}), Some("main"))
+            .unwrap();
+        assert_eq!(saves.references.revision, 4);
+        assert!(receive.try_recv().is_err());
     }
 
     #[test]
