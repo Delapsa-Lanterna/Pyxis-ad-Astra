@@ -1247,7 +1247,9 @@ describe('complete browser workspace fixtures', () => {
     })) as T.SourceOptionGroup[];
     const options = groups.flatMap((group) => group.options);
     expect(options.some((option) => option.value === 'missing-weapon')).toBe(false);
-    expect(options.find((option) => option.value === id)!.resourceRef).toEqual(await read('weapons', row.rowKey));
+    const selected = options.find((option) => option.value === id)!;
+    expect(selected.label).toBe(String(row.data.name) + ' (' + id + ')');
+    expect(selected.resourceRef).toEqual(await read('weapons', row.rowKey));
     for (const table of ['descriptions', 'wings', 'simOpponents'] as const) {
       project.tables
         .get(table)!

@@ -313,8 +313,14 @@ export async function verifyBrowserUI(browser, url, output) {
     await main.getByRole('button', { name: '撤销', exact: true }).click();
     assert.equal(await group(groupName).locator('.field-map-key-editor').count(), variantPlan.originalEntries);
     await main.getByRole('button', { name: '重做', exact: true }).click();
-    await group(groupName).locator('.n-base-selection').last().click();
-    await main.locator('.n-base-select-menu').getByText(variantPlan.weaponName, { exact: true }).click();
+    const weapon = group(groupName)
+      .locator('.schema-field:not(.field-group)')
+      .filter({ has: main.getByText(variantPlan.slot.id, { exact: true }) })
+      .locator('.field-control .n-base-selection');
+    const weaponLabel = variantPlan.weaponName + ' (' + variantPlan.weaponId + ')';
+    await weapon.click();
+    await main.locator('.n-base-select-menu').getByText(weaponLabel, { exact: true }).click();
+    await weapon.getByText(weaponLabel, { exact: true }).waitFor();
     await main.getByRole('button', { name: '保存', exact: true }).click();
     await page.waitForFunction(
       ({ variantId, index, slotId, weaponId }) =>
@@ -323,7 +329,7 @@ export async function verifyBrowserUI(browser, url, output) {
         ] === weaponId,
       { variantId: variantPlan.variantId, index: variantPlan.index, slotId: variantPlan.slot.id, weaponId: variantPlan.weaponId },
     );
-    checks.push({ formalVariant: 'source slot, compatible weapon, undo, redo, save', pass: true, slot: variantPlan.slot.id });
+    checks.push({ formalVariant: 'source slot, compatible weapon, undo, redo, save', pass: true, slot: variantPlan.slot.id, weaponLabel });
     const routes = /** @type {{id:string,href:string,label:string}[]} */ (
       await page.evaluate(() => Reflect.get(globalThis, 'browserWorkspaceEntries'))
     );
