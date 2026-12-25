@@ -213,9 +213,16 @@ fn changed_file_entities(
             let ids = [old.as_ref(), new.as_ref()]
                 .into_iter()
                 .flatten()
-                .filter_map(|content| match content.get(spec.id_field) {
-                    Some(Value::Text(text)) => text.as_str().map(str::to_owned),
-                    _ => None,
+                .filter_map(|content| {
+                    let id = match content.get(spec.id_field) {
+                        Some(Value::Text(text)) => text.as_str(),
+                        _ => None,
+                    };
+                    if definition.kind == EntityKind::Variant {
+                        id.filter(|id| !id.trim().is_empty()).map(str::to_owned)
+                    } else {
+                        Some(models::file_content_id(id, Path::new(path)))
+                    }
                 })
                 .collect::<BTreeSet<_>>();
             result.extend(ids.into_iter().map(|id| InvalidatedEntityRef {
@@ -1204,6 +1211,63 @@ mod tests {
             )]
         );
         root.close().unwrap();
+    }
+
+    #[test]
+    fn weapon_changes_notify_both_the_loaded_filename_and_the_new_id() {
+        let root = project_workspace("invalidate_filename_weapon");
+        let path = root.join("data/weapons/probe.v2.wpn");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let old = r#"{"type":"BALLISTIC"}"#;
+        let new = r#"{"type":"BALLISTIC","id":"renamed"}"#;
+        write_utf8_no_bom(&path, old).unwrap();
+        let mut trace = PerformanceTrace::new("project.openSession");
+        let mut session = session::build_project_session(&root, None, &mut trace).unwrap();
+        assert!(session.weapon_specs.contains_key("probe.v2"));
+
+        write_utf8_no_bom(&path, new).unwrap();
+        let invalidation =
+            invalidate_session_changes(&mut session, &[file_change(&path, Some(old), Some(new))])
+                .unwrap();
+        assert!(!session.weapon_specs.contains_key("probe.v2"));
+        assert!(session.weapon_specs.contains_key("renamed"));
+        assert_eq!(
+            invalidation.entities,
+            vec![
+                invalidated_entity(EntityKind::Weapon, Some("probe.v2".into())),
+                invalidated_entity(EntityKind::Weapon, Some("renamed".into())),
+            ]
+        );
+        root.close().unwrap();
+    }
+
+    #[test]
+    fn spec_snapshots_use_filename_ids_only_for_sources_that_accept_them() {
+        for definition in entity_definitions::entity_definitions() {
+            let Some(spec) = definition.spec else {
+                continue;
+            };
+            let path = format!("{}/probe.v2{}", spec.dir, spec.extension);
+            let field = spec.id_field;
+            let next = format!(r#"{{"{field}":"renamed"}}"#);
+            let mut expected = Vec::new();
+            if definition.kind != EntityKind::Variant {
+                expected.push(invalidated_entity(definition.kind, Some("probe.v2".into())));
+            }
+            expected.push(invalidated_entity(definition.kind, Some("renamed".into())));
+            for prior in [
+                "{}".to_string(),
+                format!(r#"{{"{field}":""}}"#),
+                format!(r#"{{"{field}":null}}"#),
+                format!(r#"{{"{field}":2}}"#),
+            ] {
+                assert_eq!(
+                    changed_file_entities(&path, Some(&prior), Some(&next), None, None).unwrap(),
+                    expected,
+                    "{path} {prior}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -194,7 +194,7 @@ pub fn build_skin_file(root: &Path, relative: &str, source: &JsonSource) -> AppR
 fn skin_summary(root: &Path, relative: &str, source: &JsonSource) -> AppResult<SkinFile> {
     let data = source.content.to_json()?;
     Ok(SkinFile {
-        skin_hull_id: models::file_content_id(&data, "skinHullId", Path::new(relative)),
+        skin_hull_id: models::file_content_id(data["skinHullId"].as_str(), Path::new(relative)),
         base_hull_id: data["baseHullId"].as_str().unwrap_or_default().into(),
         path: io::forward_slash_path(&root.join(relative)),
         rel_path: relative.into(),

@@ -26,7 +26,7 @@ impl LoadedSpecRecord {
     ) -> AppResult<Self> {
         let document = reader.json_source(path)?;
         let data = document.content.to_json()?;
-        let id = models::file_content_id(&data, id_field, path);
+        let id = models::file_content_id(data[id_field].as_str(), path);
         Ok(Self {
             id,
             document,

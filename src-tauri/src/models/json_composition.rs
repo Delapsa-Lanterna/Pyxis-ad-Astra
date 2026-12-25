@@ -3,10 +3,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
 
-pub fn file_content_id(data: &Value, field: &str, path: &Path) -> String {
-    data.get(field)
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
+pub fn file_content_id(id: Option<&str>, path: &Path) -> String {
+    id.filter(|id| !id.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| {
             path.file_stem()
