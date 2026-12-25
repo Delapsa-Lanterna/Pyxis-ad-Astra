@@ -167,6 +167,17 @@ test('file browser targets and configuration registries have their own inputs', 
   assert.deepEqual(frontendLayerBoundaryRule.check(allowed), []);
 });
 
+test('JSON recovery loads through the query owner and keeps other service edges closed', () => {
+  for (const target of ['query-cache', 'workspace', 'project-readiness']) {
+    const context = architectureFixtures({
+      'src/services/json-recovery.service.ts': 'import {value} from "@/services/' + target + '.service";',
+      ['src/services/' + target + '.service.ts']: 'export const value = 1;',
+    });
+    const result = frontendLayerBoundaryRule.check(context);
+    assert.equal(result.length, target === 'query-cache' ? 0 : 1);
+  }
+});
+
 test('JSON editors consume explicit host inputs across implementation layers and import aliases', () => {
   for (const source of [
     'src/app/components/json-editor/JsonEditorPage.vue',

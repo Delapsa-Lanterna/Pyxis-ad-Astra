@@ -160,6 +160,7 @@ const serviceEdges = new Set([
   'json-entity -> entity-query',
   'json-file -> entity-query',
   'misc-config -> query-cache',
+  'json-recovery -> query-cache',
   'json-resource -> resource-media',
   'csv-table -> entity-query',
   'csv-table -> resource-media',

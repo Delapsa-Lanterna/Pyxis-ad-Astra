@@ -161,6 +161,7 @@ export const projectCapabilities = [
         { layer: 'services', domain: 'joint-edit' },
         { layer: 'services', domain: 'engine-assets' },
         { layer: 'services', domain: 'misc-config' },
+        { layer: 'services', domain: 'json-recovery' },
       ],
     },
     {

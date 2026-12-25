@@ -102,6 +102,7 @@ const cases = [
     'beginSavedWrite',
   ],
   ['query-cache-load', 'src/services/entity-query.service.ts', 'src/services/query-cache.service.ts', 'CachedSessionQuery'],
+  ['recovery-query-load', 'src/services/json-recovery.service.ts', 'src/services/query-cache.service.ts', 'readLiveSessionQuery'],
   ['live-query-load', 'src/services/entity-query.service.ts', 'src/services/query-cache.service.ts', 'readLiveSessionQuery'],
   ['source-query', 'src/app/composables/use-sample.ts', 'src/services/source-catalog.service.ts', 'querySourceOptionCatalog'],
   ['source-query', 'src/app/composables/use-sample.ts', 'src/services/source-catalog.service.ts', 'queryImageSourceOptions'],
