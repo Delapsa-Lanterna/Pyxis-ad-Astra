@@ -23,8 +23,9 @@
         <svg class="code-project-chevron ui-control-icon" :class="{ opened: entry.opened }" viewBox="0 0 16 16" aria-hidden="true">
           <path d="m6 4 4 4-4 4" />
         </svg>
-        <span class="ui-text-truncate">{{ entry.source.label }}</span
-        ><span v-if="entry.source.readOnly" class="code-readonly">引用，只读</span>
+        <span class="ui-text-truncate">{{ entry.source.label }}</span><span v-if="entry.source.readOnly" class="code-readonly"
+          >引用，只读</span
+        >
       </button>
       <div v-show="entry.opened" class="file-browser-tree" @keydown.enter.prevent="activateSelected(entry)">
         <p v-if="entry.browser.view.loading" role="status">正在搜索…</p>

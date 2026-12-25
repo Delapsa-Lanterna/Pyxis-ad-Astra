@@ -2,8 +2,7 @@
   <section v-if="snapshot" class="panel-card ui-layout-shrink ui-control-border ui-content-surface ui-layout-grid ui-layout-stretch">
     <h3 class="panel-section-title">工程配置</h3>
     <FieldRow readonly label="工程 Java">
-      <span v-if="snapshot.javaPath" class="ui-code ui-text-wrap">{{ snapshot.javaPath }}</span
-      ><span v-else>请在设置中选择 Java</span>
+      <span v-if="snapshot.javaPath" class="ui-code ui-text-wrap">{{ snapshot.javaPath }}</span><span v-else>请在设置中选择 Java</span>
       <template #hint><FieldHints description="在主窗口设置中配置。" /></template>
     </FieldRow>
     <FieldRow v-if="snapshot.mode !== 'gradle' || snapshot.choices.length" readonly label="生成的字节码"

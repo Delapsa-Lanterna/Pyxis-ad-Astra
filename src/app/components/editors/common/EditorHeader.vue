@@ -13,8 +13,7 @@
     <div v-if="$slots.actions" class="editor-actions action-group"><slot name="actions" /></div>
     <div v-if="$slots.default" class="editor-tools ui-layout-shrink"><slot /></div>
     <div v-if="externalUpdateNotice" class="ui-notice">
-      <span>{{ externalUpdateNotice }}</span
-      ><n-button size="tiny" @click="$emit('load-external')">载入外部版本</n-button>
+      <span>{{ externalUpdateNotice }}</span><n-button size="tiny" @click="$emit('load-external')">载入外部版本</n-button>
     </div>
   </header>
 </template>

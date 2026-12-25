@@ -36,8 +36,9 @@
             内容来自：<br /><code class="ui-code">{{ candidate.preparation.original.location.path }}</code>
           </p>
           <p v-if="candidate.preparation.original?.problem">
-            <code class="ui-code">{{ candidate.preparation.original.location.path }}</code
-            ><br />{{ candidate.preparation.original.problem }}
+            <code class="ui-code">{{ candidate.preparation.original.location.path }}</code><br />{{
+              candidate.preparation.original.problem
+            }}
           </p>
           <p>
             {{

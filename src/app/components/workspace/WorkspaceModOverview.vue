@@ -50,8 +50,7 @@
         :key="item.label"
         class="mod-overview-breakdown-row ui-text-small ui-layout-row ui-text-soft ui-layout-center"
       >
-        <span>{{ item.label }}</span
-        ><strong class="mod-overview-breakdown-row-value ui-emphasis ui-text-muted">{{ item.count }}</strong>
+        <span>{{ item.label }}</span><strong class="mod-overview-breakdown-row-value ui-emphasis ui-text-muted">{{ item.count }}</strong>
       </div>
     </div>
   </section>

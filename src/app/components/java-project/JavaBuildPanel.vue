@@ -102,8 +102,7 @@
         ></FieldRow
       >
       <p v-for="task in selectedTasks" :key="task.path" class="ui-text-reset ui-text-muted">
-        <span class="ui-code">{{ task.path }}</span
-        >{{ task.description ? ' · ' + task.description : '' }}
+        <span class="ui-code">{{ task.path }}</span>{{ task.description ? ' · ' + task.description : '' }}
       </p>
       <FieldRow label="附加任务与参数"
         ><n-input

@@ -28,8 +28,11 @@
       </div>
     </div>
     <div v-if="view.error" class="file-browser-error ui-control-between ui-text-small">
-      <span class="file-browser-error-label ui-layout-shrink ui-text-wrap">{{ view.error }}</span
-      ><n-button size="small" @click="actions.refresh">重试</n-button>
+      <span class="file-browser-error-label ui-layout-shrink ui-text-wrap">{{ view.error }}</span><n-button
+        size="small"
+        @click="actions.refresh"
+        >重试</n-button
+      >
     </div>
     <div class="file-browser-table ui-content-fill ui-control-border ui-content-surface">
       <div class="file-browser-table-content ui-layout-row ui-layout-stack">

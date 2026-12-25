@@ -73,8 +73,7 @@
           v-show="src"
           class="json-image-preview ui-text-muted ui-layout-grid ui-layout-shrink"
         >
-          <span class="ui-text-soft ui-text-small">{{ label }}</span
-          ><n-image
+          <span class="ui-text-soft ui-text-small">{{ label }}</span><n-image
             :src="src"
             :alt="title"
             class="ui-layout-stretch"

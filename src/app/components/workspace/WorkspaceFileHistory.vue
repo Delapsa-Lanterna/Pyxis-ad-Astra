@@ -40,8 +40,7 @@
                 <div class="file-history-entry-main-content ui-layout-grid ui-layout-shrink">
                   <strong
                     class="file-history-entry-main-value ui-emphasis ui-text-truncate ui-layout-shrink ui-text-normal ui-text-small"
-                    >{{ item.label }}</strong
-                  ><span class="file-history-entry-main-label ui-text-truncate ui-text-muted ui-layout-shrink">{{
+                    >{{ item.label }}</strong><span class="file-history-entry-main-label ui-text-truncate ui-text-muted ui-layout-shrink">{{
                     formatTimestamp(item.timestamp)
                   }}</span>
                 </div>
