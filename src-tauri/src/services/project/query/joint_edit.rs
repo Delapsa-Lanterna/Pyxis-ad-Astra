@@ -14,7 +14,7 @@ use crate::models::file_content::JsonFileContent;
 use crate::models::*;
 use crate::services::project::model::SessionCsvRow;
 use crate::services::project::query::{
-    entity_presentation as query_entity_presentation, entity_targets, hull_references,
+    entity_presentation as query_entity_presentation, hull_references,
 };
 use crate::services::project::resources::entity_references;
 use crate::services::project::resources::{resource_identity, table_references};
@@ -24,6 +24,7 @@ use crate::services::project::{ensure_project_session_mod_root, resources, versi
 #[cfg(test)]
 use crate::test_support::work_counts;
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 #[cfg(test)]
 use std::cell::Cell;
 use std::collections::btree_map::Entry;
@@ -276,13 +277,15 @@ pub(in crate::services::project) fn query_joint_edit_values(
         variant_ids.extend(renamed_variants(&records, values));
     }
     let mut sources = graph.sources;
+    let mut targets = graph.targets;
     let parents = session.variant_files.clone();
     if !variant_ids.is_empty() {
+        let known = parents
+            .iter()
+            .map(|parent| parent.rel_path.as_str())
+            .collect::<BTreeSet<_>>();
         for path in sources.discover("data/variants", &["variant"], true)? {
-            if !parents
-                .iter()
-                .any(|parent| parent.rel_path == sources.key(&path))
-            {
+            if !known.contains(sources.key(&path).as_str()) {
                 return Err(AppError::message(
                     "write.version_conflict",
                     "装配来源已新增，请刷新后重新确认改名",
@@ -300,7 +303,7 @@ pub(in crate::services::project) fn query_joint_edit_values(
         {
             (
                 file_version(Path::new(&parent.path))?,
-                parent.data.clone(),
+                Cow::Borrowed(&parent.data),
                 session.documents[&parent.rel_path].clone(),
             )
         } else {
@@ -313,12 +316,12 @@ pub(in crate::services::project) fn query_joint_edit_values(
             let (content, source) =
                 if session.source_versions.get(&parent.rel_path) == Some(&version) {
                     (
-                        parent.data.clone(),
+                        Cow::Borrowed(&parent.data),
                         session.documents[&parent.rel_path].clone(),
                     )
                 } else {
                     let source = sources.json_source(Path::new(&version.path))?;
-                    (source.content.to_json()?, source)
+                    (Cow::Owned(source.content.to_json()?), source)
                 };
             (version, content, source)
         };
@@ -332,7 +335,8 @@ pub(in crate::services::project) fn query_joint_edit_values(
         if records.iter().any(|record| record.key == key) {
             continue;
         }
-        let mut info = entity_targets::describe_entity_target(
+        let mut info = joint_target(
+            &mut targets,
             &mut session,
             EntityKind::Variant,
             &parent.variant_id,
@@ -352,7 +356,7 @@ pub(in crate::services::project) fn query_joint_edit_values(
             },
             source,
             source_version: Some(parent_version),
-            value: JointValue::Present(content),
+            value: JointValue::Present(content.into_owned()),
             base_versions: info.base_versions,
             resource_refs: BTreeMap::new(),
             referenced_by: vec!["module-parent".into()],
@@ -1254,6 +1258,19 @@ fn joint_sources(session: &ProjectSession) -> AppResult<SourceReader> {
     SourceReader::for_session(Path::new(&session.manifest.mod_root))
 }
 
+fn joint_target(
+    targets: &mut BTreeMap<EntityKind, EntityTargetIndex>,
+    session: &mut ProjectSession,
+    kind: EntityKind,
+    id: &str,
+) -> AppResult<EntityTargetSnapshot> {
+    let index = match targets.entry(kind) {
+        Entry::Occupied(entry) => entry.into_mut(),
+        Entry::Vacant(entry) => entry.insert(prepare_entity_targets(session, kind)?),
+    };
+    Ok(index.describe(session, id))
+}
+
 impl JointGraph<'_> {
     fn csv(
         &mut self,
@@ -1352,11 +1369,7 @@ impl JointGraph<'_> {
         if !self.visiting.insert((kind, id.into())) {
             return Ok(());
         }
-        if !self.targets.contains_key(&kind) {
-            self.targets
-                .insert(kind, prepare_entity_targets(self.session, kind)?);
-        }
-        let info = self.targets[&kind].describe(self.session, id);
+        let info = joint_target(&mut self.targets, self.session, kind, id)?;
         let mut target = info.target;
         if target.source.is_none() {
             target.source = self.core_source(kind, id)?;

@@ -886,6 +886,73 @@ fn variant_rename_all_mod_parents() {
 }
 
 #[test]
+fn variant_rename_tracks_each_parent_and_rejects_a_new_file() {
+    let (dir, mut root) = fixture();
+    release_project_session(&root.session_id).unwrap();
+    let variants = dir.join("data/variants");
+    for i in 0..24 {
+        let module = if i % 3 == 0 { "var" } else { "other" };
+        let id = format!("parent_{i}");
+        let file = variants.join(format!("slot_{i}.variant"));
+        write_utf8_no_bom(
+            &file,
+            &json!({"variantId":id,"hullId":"a","modules":[{"M":module}],"custom":i}).to_string(),
+        )
+        .unwrap();
+    }
+    let mut trace = PerformanceTrace::new("variant.parent.scope");
+    root.session_id = project::open_project_session_traced(&dir, None, &mut trace)
+        .unwrap()
+        .session_id;
+    root.kind = JointEditKind::Variant;
+    root.id = "var".into();
+    let draft = variant_rename_draft(query_joint_edit(&root).unwrap(), "new");
+    let snapshot = prepare_joint_edit(&draft).unwrap().snapshot;
+    for i in 0..24 {
+        let id = format!("parent_{i}");
+        let key = serde_json::to_string(&("spec", EntityKind::Variant, &id)).unwrap();
+        let matches = snapshot
+            .records
+            .iter()
+            .filter(|record| record.key == key)
+            .collect::<Vec<_>>();
+        if i % 3 != 0 {
+            assert!(matches.is_empty());
+            continue;
+        }
+        let [record] = matches.as_slice() else {
+            panic!("expected one record for {id}")
+        };
+        let JointValue::Present(data) = &record.value else {
+            panic!("parent must be present")
+        };
+        assert_eq!(data["custom"], i);
+        assert_eq!(data["variantId"], id);
+        let path = variants.join(format!("slot_{i}.variant"));
+        let version = io::file_version(&path).unwrap();
+        assert_eq!(record.source_version.as_ref(), Some(&version));
+        assert!(snapshot.base_versions.contains(&version));
+    }
+    let late = variants.join("late.variant");
+    write_utf8_no_bom(
+        &late,
+        r#"{"variantId":"late","hullId":"a","modules":{"M":"var"}}"#,
+    )
+    .unwrap();
+    let error = prepare_joint_edit(&draft).unwrap_err();
+    assert_eq!(error.code(), "write.version_conflict");
+    let detail = serde_json::to_value(error).unwrap();
+    assert!(
+        detail["location"]["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("late.variant")
+    );
+    assert!(!variants.join("new.variant").exists());
+    cleanup(dir, &root);
+}
+
+#[test]
 fn joint_variant_rename_parents() {
     let (dir, mut root) = fixture();
     write_utf8_no_bom(
