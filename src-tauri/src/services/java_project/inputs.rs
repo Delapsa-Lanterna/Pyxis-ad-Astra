@@ -1,3 +1,4 @@
+use super::configuration::walk_project;
 use super::configured_inputs;
 use crate::errors::{AppError, AppResult};
 use crate::io;
@@ -14,7 +15,6 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
-use walkdir::WalkDir;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct JavaInputExtras {
@@ -186,7 +186,7 @@ pub(super) fn source_files(roots: &[String]) -> AppResult<Vec<PathBuf>> {
     for root in roots.iter().filter(|root| Path::new(root).is_dir()) {
         #[cfg(test)]
         work_counts::record("java-source-walk", Path::new(root));
-        for entry in WalkDir::new(root).follow_links(false) {
+        for entry in walk_project(root) {
             let entry = entry
                 .map_err(|error| AppError::message("java_project.source", error.to_string()))?;
             if entry.file_type().is_file()
