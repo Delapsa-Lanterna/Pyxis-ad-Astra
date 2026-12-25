@@ -4,7 +4,7 @@ use crate::domain::{entity_construction, entity_definitions};
 use crate::io::{read_utf8_no_bom, write_utf8_no_bom};
 use crate::models::{
     AssociatedSpecCreateParams, AssociatedSpecMode, AssociatedSpecResolution, AssociatedSpecWrite,
-    CsvRowPatch, CsvRowPatchAction, CsvSave, CsvSearchField, EntityTargetState,
+    CsvRowPatch, CsvRowPatchAction, CsvSave, CsvSearchField, EntityLinkedRecord, EntityTargetState,
     FileChangeReplayDirection, ProjectManifest, SaveAction, WeaponSpecClass,
 };
 #[cfg(test)]
@@ -23,9 +23,9 @@ use crate::test_support::work_counts;
 #[cfg(test)]
 use crate::{io, services, test_support};
 use serde_json::json;
+use std::fmt::Write;
 #[cfg(test)]
 use std::fs;
-use std::slice;
 use std::slice::from_ref;
 
 fn cases() -> Vec<AssociatedSpecCreateParams> {
@@ -52,63 +52,59 @@ fn request(
     change: AssociatedSpecChange,
     mode: AssociatedSpecMode,
 ) -> CsvSave {
-    let table = match &change {
+    batch_request(manifest, vec![change], mode)
+}
+
+fn batch_request(
+    manifest: &ProjectManifest,
+    changes: Vec<AssociatedSpecChange>,
+    mode: AssociatedSpecMode,
+) -> CsvSave {
+    let table = match &changes[0] {
         AssociatedSpecChange::Create { create } | AssociatedSpecChange::Rename { create, .. } => {
             create.table()
         }
         _ => unreachable!(),
     };
-    let prepared =
-        prepare_csv_associated_specs(&manifest.session_id, table, slice::from_ref(&change))
-            .unwrap()
-            .remove(0);
+    let prepared = prepare_csv_associated_specs(&manifest.session_id, table, &changes).unwrap();
+    assert_eq!(prepared.len(), changes.len());
     let window = csv_window::query_csv_table_window(
         &manifest.session_id,
         table,
         0,
-        10,
+        changes.len(),
         None,
         CsvSearchField::IdName,
     )
     .unwrap();
-    let row_key = if matches!(change, AssociatedSpecChange::Rename { .. }) {
-        window.rows[0].row_key.clone()
-    } else {
-        format!("{}:new:0", table.as_str())
-    };
+    let mut patches = Vec::new();
+    let mut associated_specs = Vec::new();
     let mut base_versions = window.base_versions;
-    for version in &prepared.base_versions {
-        if !base_versions.iter().any(|base| base.path == version.path) {
-            base_versions.push(version.clone());
+    for (index, (change, prepared)) in changes.into_iter().zip(prepared).enumerate() {
+        for version in prepared.base_versions {
+            if !base_versions.iter().any(|base| base.path == version.path) {
+                base_versions.push(version);
+            }
         }
-    }
-    let id = change.id();
-    CsvSave {
-        row_order: None,
-        session_id: manifest.session_id.clone(),
-        mod_root: manifest.mod_root.clone(),
-        table,
-        base_versions,
-        patches: vec![CsvRowPatch {
-            columns: (json!({"id":id,"name":"CSV name","unknown":"007"})
-                .as_object()
-                .unwrap()
-                .clone())
-            .keys()
-            .cloned()
-            .collect(),
+        let row_key = if matches!(change, AssociatedSpecChange::Rename { .. }) {
+            window.rows[index].row_key.clone()
+        } else {
+            format!("{}:new:{index}", table.as_str())
+        };
+        let row = json!({"id":change.id(),"name":"CSV name","unknown":"007"})
+            .as_object()
+            .unwrap()
+            .clone();
+        patches.push(CsvRowPatch {
+            columns: row.keys().cloned().collect(),
             comment_changed: true,
-
             row_key,
             insert_at: None,
             action: CsvRowPatchAction::Upsert,
-            row: json!({"id":id,"name":"CSV name","unknown":"007"})
-                .as_object()
-                .unwrap()
-                .clone(),
+            row,
             is_comment: false,
-        }],
-        associated_specs: vec![AssociatedSpecWrite {
+        });
+        associated_specs.push(AssociatedSpecWrite {
             change,
             target: prepared.target,
             resolution: Some(AssociatedSpecResolution {
@@ -116,7 +112,16 @@ fn request(
                 original: prepared.original,
                 destination: prepared.destination,
             }),
-        }],
+        });
+    }
+    CsvSave {
+        row_order: None,
+        session_id: manifest.session_id.clone(),
+        mod_root: manifest.mod_root.clone(),
+        table,
+        base_versions,
+        patches,
+        associated_specs,
         json_write: Default::default(),
     }
 }
@@ -124,6 +129,101 @@ fn request(
 fn open(root: &Path) -> ProjectManifest {
     let mut trace = PerformanceTrace::new("associated.spec.fixture");
     project::open_project_session_traced(root, None, &mut trace).unwrap()
+}
+
+#[test]
+fn batch_rename_indexes_once_per_snapshot_and_preserves_every_link() {
+    for count in [1, 10, 100] {
+        let root = project_workspace("associated_batch_index");
+        let directory = root.join("data/weapons");
+        fs::create_dir_all(&directory).unwrap();
+        let table = directory.join("weapon_data.csv");
+        let mut source = String::from("id,name,unknown\n");
+        for index in 0..5000 {
+            writeln!(source, "old{index},Original,{index}").unwrap();
+        }
+        write_utf8_no_bom(&table, &source).unwrap();
+        let changes = (0..count)
+            .map(|index| {
+                let previous_id = format!("old{index}");
+                write_utf8_no_bom(
+                    &directory.join(format!("{previous_id}.wpn")),
+                    &format!("{{id:'{previous_id}',specClass:'projectile',custom:{index}}}\n"),
+                )
+                .unwrap();
+                AssociatedSpecChange::Rename {
+                    previous_id,
+                    create: AssociatedSpecCreateParams::Weapon {
+                        id: format!("next{index}"),
+                        spec_class: WeaponSpecClass::Projectile,
+                    },
+                }
+            })
+            .collect();
+        let manifest = open(&root);
+        let builds = || work_counts::count("entity-target-index", &root);
+        let before = builds();
+        let input = batch_request(&manifest, changes, AssociatedSpecMode::Overwrite);
+        assert_eq!(builds() - before, 1);
+        let links = input
+            .patches
+            .iter()
+            .map(|patch| patch.row_key.clone())
+            .collect::<Vec<_>>();
+        let saved = project_save::execute_save_action(SaveAction::SaveCsvPatch(input)).unwrap();
+        assert_eq!(builds() - before, 3);
+        assert_eq!(saved.history.undo_stack.len(), 1);
+        assert_eq!(saved.base_versions.len(), count + 1);
+        assert_eq!(saved.identity_changes.len(), count);
+        let rows = file_formats::read_csv_table(&table).unwrap().rows;
+        assert_eq!(rows.len(), 5000);
+        assert_eq!(rows[count].data["id"], format!("old{count}"));
+        for (index, identity) in saved.identity_changes.iter().enumerate() {
+            let id = format!("next{index}");
+            assert_eq!(identity.before.id, format!("old{index}"));
+            assert_eq!(identity.after.id, id);
+            assert_eq!(
+                identity.after.linked_record,
+                Some(EntityLinkedRecord::Csv {
+                    table: CsvTableKey::Weapons,
+                    row_key: links[index].clone(),
+                })
+            );
+            assert_eq!(rows[index].data["id"], id);
+            let data = file_formats::read_json_value(&directory.join(format!("{id}.wpn"))).unwrap();
+            assert_eq!(data["id"], id);
+            assert_eq!(data["custom"], index);
+            assert!(!directory.join(format!("old{index}.wpn")).exists());
+        }
+        let undo = write_transactions::replay(
+            &manifest.session_id,
+            &manifest.mod_root,
+            FileChangeReplayDirection::Undo,
+            saved.history.undo_stack[0].id,
+            saved.history.revision,
+        )
+        .unwrap();
+        assert_eq!(builds() - before, 4);
+        assert_eq!(read_utf8_no_bom(&table).unwrap(), source);
+        assert_eq!(undo.identity_changes.len(), count);
+        let redo = write_transactions::replay(
+            &manifest.session_id,
+            &manifest.mod_root,
+            FileChangeReplayDirection::Redo,
+            undo.history.redo_stack[0].id,
+            undo.history.revision,
+        )
+        .unwrap();
+        assert_eq!(builds() - before, 5);
+        assert_eq!(redo.base_versions, saved.base_versions);
+        assert_eq!(redo.identity_changes.len(), count);
+        for (restored, initial) in redo.identity_changes.iter().zip(&saved.identity_changes) {
+            assert_eq!(restored.before, initial.before);
+            assert_eq!(restored.after, initial.after);
+        }
+        release_project_session(&manifest.session_id).unwrap();
+        root.close().unwrap();
+    }
 }
 
 #[test]

@@ -7,10 +7,13 @@ use crate::domain::{entity_definitions, entity_identity, variant_modules};
 use crate::errors::{AppError, AppResult};
 use crate::io::{self, FsRootBoundary};
 use crate::models::{
-    CsvTableKey, EntityEditTarget, EntityFileLocation, EntityIdentityIntent, EntityKind,
-    EntityLinkedRecord, EntityTargetSnapshot, EntityTargetState, FileVersion, ResourceSource,
-    windows_path_key,
+    CsvTableKey, EntityEditTarget, EntityFileLocation, EntityIdentityChange, EntityIdentityIntent,
+    EntityKind, EntityLinkedRecord, EntityTargetSnapshot, EntityTargetState, FileVersion,
+    ResourceSource, windows_path_key,
 };
+#[cfg(test)]
+use crate::test_support::work_counts;
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::slice;
@@ -109,6 +112,8 @@ pub(in crate::services::project) fn prepare_entity_targets(
     kind: EntityKind,
 ) -> AppResult<EntityTargetIndex> {
     let root = session.manifest.mod_root.clone();
+    #[cfg(test)]
+    work_counts::record("entity-target-index", Path::new(&root));
     let mut sources = BTreeMap::new();
     match kind {
         EntityKind::Variant => {
@@ -322,6 +327,43 @@ impl EntityTargetIndex {
         }
     }
 }
+pub(in crate::services::project) fn batch_target(
+    targets: &mut BTreeMap<EntityKind, EntityTargetIndex>,
+    session: &mut ProjectSession,
+    kind: EntityKind,
+    id: &str,
+) -> AppResult<EntityTargetSnapshot> {
+    let index = match targets.entry(kind) {
+        Entry::Occupied(entry) => entry.into_mut(),
+        Entry::Vacant(entry) => entry.insert(prepare_entity_targets(session, kind)?),
+    };
+    Ok(index.describe(session, id))
+}
+
+pub(in crate::services) fn identity_versions(
+    session_id: &str,
+    identities: &[EntityIdentityChange],
+) -> AppResult<Vec<FileVersion>> {
+    if identities.is_empty() {
+        return Ok(Vec::new());
+    }
+    let handle = session_handle(session_id)?;
+    let mut session = lock_ready_session(&handle)?;
+    let mut indexes = BTreeMap::new();
+    let mut targets = Vec::with_capacity(identities.len());
+    let mut versions = BTreeMap::new();
+    for identity in identities {
+        let after = &identity.after;
+        let snapshot = batch_target(&mut indexes, &mut session, after.kind, &after.id)?;
+        targets.push(snapshot.target);
+        for version in snapshot.base_versions {
+            versions.insert(windows_path_key(&version.path), version);
+        }
+    }
+    remember_edit_targets(&mut session, targets.iter());
+    Ok(versions.into_values().collect())
+}
+
 pub(in crate::services::project) fn describe_entity_target(
     session: &mut ProjectSession,
     kind: EntityKind,
@@ -382,7 +424,8 @@ pub fn query_entity_identity_intent(
     let handle = session_handle(session_id)?;
     let mut session = lock_ready_session(&handle)?;
     (entity_definition(source.kind)?.prepare)(&mut session)?;
-    if describe_entity_target(&mut session, source.kind, &source.id)?.target != *source {
+    let targets = prepare_entity_targets(&mut session, source.kind)?;
+    if targets.describe(&session, &source.id).target != *source {
         return Err(AppError::message(
             "spec.target_changed",
             "实体目标已变化，请载入外部版本",
@@ -410,7 +453,7 @@ pub fn query_entity_identity_intent(
     let boundary = FsRootBoundary::new(Path::new(&session.manifest.mod_root), "identity root")?;
     let destination = boundary.resolve_relative_target(&relative, "identity destination")?;
     let same = io::same_physical_path(Path::new(&source.write.path), &destination);
-    let next_target = describe_entity_target(&mut session, source.kind, next)?.target;
+    let next_target = targets.describe(&session, next).target;
     let filename_taken = destination.exists()
         && !same
         && source.state == EntityTargetState::Existing

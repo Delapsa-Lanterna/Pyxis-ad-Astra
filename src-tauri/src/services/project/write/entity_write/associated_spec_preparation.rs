@@ -8,7 +8,7 @@ use crate::models::{
     EntityFileLocation, FileVersion, ResourceSource, windows_path_key,
 };
 use crate::parsers::game;
-use crate::services::project::query::entity_targets::describe_entity_target;
+use crate::services::project::query::entity_targets;
 use crate::services::project::session::{lock_ready_session, session_handle};
 use crate::services::project::sources::{SourceReader, core, documents};
 #[cfg(test)]
@@ -106,6 +106,9 @@ pub fn prepare_csv_associated_specs(
         .ok_or_else(|| AppError::message("table.no_associated_spec", "该表没有关联规格"))?;
     let handle = session_handle(session_id)?;
     let mut session = lock_ready_session(&handle)?;
+    if changes.is_empty() {
+        return Ok(Vec::new());
+    }
     let root = session.manifest.mod_root.clone();
     let mut reader = SourceReader::for_session(Path::new(&root))?;
     let known = session
@@ -170,6 +173,7 @@ pub fn prepare_csv_associated_specs(
             );
         }
     }
+    let targets = entity_targets::prepare_entity_targets(&mut session, definition.entity_kind)?;
     changes
         .iter()
         .map(|change| {
@@ -177,7 +181,7 @@ pub fn prepare_csv_associated_specs(
                 AssociatedSpecChange::Rename { previous_id, .. } => previous_id,
                 _ => change.id(),
             };
-            let info = describe_entity_target(&mut session, definition.entity_kind, id)?;
+            let info = targets.describe(&session, id);
             let original = if matches!(change, AssociatedSpecChange::Rename { .. }) {
                 let original = local
                     .get(id)

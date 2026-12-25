@@ -19,7 +19,7 @@ use crate::services::project::session::{
     csv_tables, csv_writes::CsvTableDraft, lock_session, session_handle,
 };
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::mem;
 use std::path::Path;
 use std::sync::Arc;
@@ -196,8 +196,10 @@ pub fn save_csv_patch_snapshot(
     let mut identities = Vec::new();
     let mut renames = Vec::new();
     let mut read = Vec::new();
+    let mut targets = BTreeMap::new();
     for spec in associated {
-        let current = entity_targets::describe_entity_target(
+        let current = entity_targets::batch_target(
+            &mut targets,
             &mut session,
             spec.target.kind,
             &spec.target.id,
@@ -262,18 +264,25 @@ pub fn save_csv_patch_snapshot(
     }
     draft.accept(&mut session, table, actual)?;
     let mut result = WriteResult::new(changes, mapping, None);
-    for mut identity in identities {
-        identity.after.linked_record = csv_tables::loaded_registered_csv_rows(&session, table)?
-            .iter()
-            .find(|row| {
-                !row.is_comment
-                    && row.data.get("id").and_then(Value::as_str) == Some(&identity.after.id)
-            })
-            .map(|row| EntityLinkedRecord::Csv {
-                table,
-                row_key: row.row_key.clone(),
-            });
-        result.identity_changes.push(identity);
+    if !identities.is_empty() {
+        let mut linked = HashMap::new();
+        for row in csv_tables::loaded_registered_csv_rows(&session, table)? {
+            if !row.is_comment
+                && let Some(id) = row.data.get("id").and_then(Value::as_str)
+            {
+                linked.entry(id).or_insert(&row.row_key);
+            }
+        }
+        for identity in &mut identities {
+            identity.after.linked_record =
+                linked
+                    .get(identity.after.id.as_str())
+                    .map(|key| EntityLinkedRecord::Csv {
+                        table,
+                        row_key: (*key).clone(),
+                    });
+        }
+        result.identity_changes = identities;
     }
     Ok(result)
 }
@@ -320,13 +329,14 @@ pub fn write_csv_request(input: CsvSave) -> AppResult<WriteResult<Value>> {
         input.table,
         &input.base_versions,
     )?;
+    let supplied = input
+        .base_versions
+        .iter()
+        .map(|version| windows_path_key(&version.path))
+        .collect::<HashSet<_>>();
     for spec in &input.associated_specs {
         let required = &spec.target.write.path;
-        if !input
-            .base_versions
-            .iter()
-            .any(|version| windows_path_key(&version.path) == windows_path_key(required))
-        {
+        if !supplied.contains(&windows_path_key(required)) {
             return Err(AppError::message(
                 "write.version_scope_missing",
                 "关联规格缺少读取版本凭据",

@@ -1,5 +1,5 @@
 use super::super::model::{ProjectSession, WEAPON_SPRITE_FIELDS, csv_table_spec, string_field};
-use super::super::query::entity_targets::{EntityTargetIndex, prepare_entity_targets};
+use super::super::query::entity_targets::{self, EntityTargetIndex};
 use super::super::session::{csv_tables, lock_ready_session, session_handle};
 use super::json_layers::JsonLayerBatch;
 use crate::domain::joint_hull::{JointHullIndex, description_id};
@@ -335,7 +335,7 @@ pub(in crate::services::project) fn query_joint_edit_values(
         if records.iter().any(|record| record.key == key) {
             continue;
         }
-        let mut info = joint_target(
+        let mut info = entity_targets::batch_target(
             &mut targets,
             &mut session,
             EntityKind::Variant,
@@ -1258,19 +1258,6 @@ fn joint_sources(session: &ProjectSession) -> AppResult<SourceReader> {
     SourceReader::for_session(Path::new(&session.manifest.mod_root))
 }
 
-fn joint_target(
-    targets: &mut BTreeMap<EntityKind, EntityTargetIndex>,
-    session: &mut ProjectSession,
-    kind: EntityKind,
-    id: &str,
-) -> AppResult<EntityTargetSnapshot> {
-    let index = match targets.entry(kind) {
-        Entry::Occupied(entry) => entry.into_mut(),
-        Entry::Vacant(entry) => entry.insert(prepare_entity_targets(session, kind)?),
-    };
-    Ok(index.describe(session, id))
-}
-
 impl JointGraph<'_> {
     fn csv(
         &mut self,
@@ -1369,7 +1356,7 @@ impl JointGraph<'_> {
         if !self.visiting.insert((kind, id.into())) {
             return Ok(());
         }
-        let info = joint_target(&mut self.targets, self.session, kind, id)?;
+        let info = entity_targets::batch_target(&mut self.targets, self.session, kind, id)?;
         let mut target = info.target;
         if target.source.is_none() {
             target.source = self.core_source(kind, id)?;
