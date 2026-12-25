@@ -96,7 +96,7 @@ pub fn prepare_json_source_recovery(request: JsonRecoveryRequest) -> AppResult<J
             .map_err(|error| AppError::from(error).at_path(&path))?
         {
             if key != "nexerelin" && (key != "index" || owns_index) {
-                missing.push(relative.clone());
+                missing.push(relative);
             }
             file_version(&path)?
         } else if key == "index" {

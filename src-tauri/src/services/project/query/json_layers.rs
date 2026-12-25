@@ -537,7 +537,7 @@ mod tests {
                 mod_root: manifest.mod_root.clone(),
                 kind,
                 base_versions: file.base_versions,
-                document: file_formats::json_write(&(data.clone())),
+                document: file_formats::json_write(&data),
                 json_write: Default::default(),
             }))
             .unwrap();

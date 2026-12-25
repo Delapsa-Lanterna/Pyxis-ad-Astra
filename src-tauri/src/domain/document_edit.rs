@@ -4,6 +4,192 @@ use crate::models::file_content::{DraftEdit, PreparedValue};
 use crate::models::file_value::{Text, Value};
 use std::sync::Arc;
 
+fn input_error(message: &str) -> AppError {
+    AppError::message("config.value_invalid", message)
+}
+
+impl DraftEdit {
+    fn path(&self) -> &[Text] {
+        match self {
+            Self::Replace { path, .. }
+            | Self::ArraySplice { path, .. }
+            | Self::ObjectSplice { path, .. }
+            | Self::Reorder { path, .. } => path,
+        }
+    }
+}
+
+/// Applies caller-owned edits to one exact source and prepares complete output data.
+#[derive(Clone, Debug)]
+pub struct JsonDraft {
+    baseline: Arc<JsonSource>,
+    content: Value,
+    target: JsonTarget,
+}
+impl JsonDraft {
+    pub fn open(source: Arc<JsonSource>) -> Self {
+        Self {
+            content: source.content.clone(),
+            baseline: source,
+            target: JsonTarget::source(Vec::new()),
+        }
+    }
+    pub fn modified(&self) -> bool {
+        !self.content.same_content_order(&self.baseline.content)
+            || moved(&self.target, &mut Vec::new())
+    }
+    pub fn replace(&mut self, path: &[String], value: PreparedValue) -> AppResult<()> {
+        self.edit(&DraftEdit::Replace {
+            path: path.iter().map(|part| Text::new(part.clone())).collect(),
+            value,
+        })
+    }
+    pub fn edit(&mut self, edit: &DraftEdit) -> AppResult<()> {
+        apply(&mut self.content, &mut self.target, edit)
+    }
+    pub fn request(&self, layout: SaveLayout) -> JsonWrite {
+        JsonWrite {
+            content: self.content.clone(),
+            target: if self.modified() {
+                self.target.clone()
+            } else {
+                JsonTarget::source(Vec::new())
+            },
+            layout,
+        }
+    }
+    pub fn save(&self, layout: SaveLayout) -> AppResult<Arc<JsonSource>> {
+        self.baseline
+            .write(&self.request(layout))
+            .map(Arc::new)
+            .map_err(Into::into)
+    }
+}
+
+fn moved(target: &JsonTarget, path: &mut Vec<Text>) -> bool {
+    if target.source.as_ref().is_some_and(|source| source != path) {
+        return true;
+    }
+    match &target.children {
+        Some(ChildFormats::Object(fields)) => fields.iter().any(|(key, child)| {
+            path.push(key.clone());
+            let changed = moved(child, path);
+            path.pop();
+            changed
+        }),
+        Some(ChildFormats::Array(items)) => items.iter().enumerate().any(|(index, child)| {
+            path.push(Text::new(index.to_string()));
+            let changed = moved(child, path);
+            path.pop();
+            changed
+        }),
+        None => false,
+    }
+}
+
+fn at<'a>(
+    mut value: &'a mut Value,
+    mut target: &'a mut JsonTarget,
+    path: &[Text],
+) -> AppResult<(&'a mut Value, &'a mut JsonTarget)> {
+    for part in path {
+        target.materialize(value);
+        (value, target) = match (value, target.children.as_mut()) {
+            (Value::Object(fields), Some(ChildFormats::Object(formats))) => {
+                let index = fields
+                    .iter()
+                    .position(|(key, _)| key == part)
+                    .ok_or_else(|| input_error("修改路径不属于当前文档"))?;
+                (&mut fields[index].1, &mut formats[index].1)
+            }
+            (Value::Array(items), Some(ChildFormats::Array(formats))) => {
+                let index = part
+                    .as_str()
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .filter(|i| *i < items.len())
+                    .ok_or_else(|| input_error("数组位置不属于当前文档"))?;
+                (&mut items[index], &mut formats[index])
+            }
+            _ => return Err(input_error("修改路径要求对象或数组")),
+        };
+    }
+    Ok((value, target))
+}
+
+fn apply(content: &mut Value, target: &mut JsonTarget, edit: &DraftEdit) -> AppResult<()> {
+    let (content, target) = at(content, target, edit.path())?;
+    match edit {
+        DraftEdit::Replace { value, .. } => {
+            *content = value.value.clone();
+            *target = value.target.clone();
+        }
+        DraftEdit::ArraySplice {
+            index,
+            delete,
+            insert,
+            ..
+        } => {
+            target.materialize(content);
+            let (Value::Array(items), Some(ChildFormats::Array(formats))) =
+                (content, &mut target.children)
+            else {
+                return Err(input_error("此操作要求数组"));
+            };
+            items.splice(
+                *index..index + delete,
+                insert.iter().map(|value| value.value.clone()),
+            );
+            formats.splice(
+                *index..index + delete,
+                insert.iter().map(|value| value.target.clone()),
+            );
+        }
+        DraftEdit::ObjectSplice {
+            index,
+            delete,
+            insert,
+            ..
+        } => {
+            target.materialize(content);
+            let (Value::Object(fields), Some(ChildFormats::Object(formats))) =
+                (content, &mut target.children)
+            else {
+                return Err(input_error("此操作要求对象"));
+            };
+            fields.splice(
+                *index..index + delete,
+                insert
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.value.clone())),
+            );
+            formats.splice(
+                *index..index + delete,
+                insert
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.target.clone())),
+            );
+        }
+        DraftEdit::Reorder { order, .. } => {
+            target.materialize(content);
+            match (content, &mut target.children) {
+                (Value::Object(items), Some(ChildFormats::Object(formats))) => {
+                    reorder(items, order);
+                    reorder(formats, order);
+                }
+                (Value::Array(items), Some(ChildFormats::Array(formats))) => {
+                    reorder(items, order);
+                    reorder(formats, order);
+                }
+                _ => return Err(input_error("此操作要求对象或数组")),
+            }
+        }
+    }
+    Ok(())
+}
+fn reorder<T: Clone>(items: &mut Vec<T>, order: &[usize]) {
+    *items = order.iter().map(|index| items[*index].clone()).collect();
+}
+
 #[cfg(test)]
 mod tests {
     #[cfg(test)]
@@ -347,190 +533,4 @@ mod tests {
             );
         }
     }
-}
-
-fn input_error(message: &str) -> AppError {
-    AppError::message("config.value_invalid", message)
-}
-
-impl DraftEdit {
-    fn path(&self) -> &[Text] {
-        match self {
-            Self::Replace { path, .. }
-            | Self::ArraySplice { path, .. }
-            | Self::ObjectSplice { path, .. }
-            | Self::Reorder { path, .. } => path,
-        }
-    }
-}
-
-/// Applies caller-owned edits to one exact source and prepares complete output data.
-#[derive(Clone, Debug)]
-pub struct JsonDraft {
-    baseline: Arc<JsonSource>,
-    content: Value,
-    target: JsonTarget,
-}
-impl JsonDraft {
-    pub fn open(source: Arc<JsonSource>) -> Self {
-        Self {
-            content: source.content.clone(),
-            baseline: source,
-            target: JsonTarget::source(Vec::new()),
-        }
-    }
-    pub fn modified(&self) -> bool {
-        !self.content.same_content_order(&self.baseline.content)
-            || moved(&self.target, &mut Vec::new())
-    }
-    pub fn replace(&mut self, path: &[String], value: PreparedValue) -> AppResult<()> {
-        self.edit(&DraftEdit::Replace {
-            path: path.iter().map(|part| Text::new(part.clone())).collect(),
-            value,
-        })
-    }
-    pub fn edit(&mut self, edit: &DraftEdit) -> AppResult<()> {
-        apply(&mut self.content, &mut self.target, edit)
-    }
-    pub fn request(&self, layout: SaveLayout) -> JsonWrite {
-        JsonWrite {
-            content: self.content.clone(),
-            target: if self.modified() {
-                self.target.clone()
-            } else {
-                JsonTarget::source(Vec::new())
-            },
-            layout,
-        }
-    }
-    pub fn save(&self, layout: SaveLayout) -> AppResult<Arc<JsonSource>> {
-        self.baseline
-            .write(&self.request(layout))
-            .map(Arc::new)
-            .map_err(Into::into)
-    }
-}
-
-fn moved(target: &JsonTarget, path: &mut Vec<Text>) -> bool {
-    if target.source.as_ref().is_some_and(|source| source != path) {
-        return true;
-    }
-    match &target.children {
-        Some(ChildFormats::Object(fields)) => fields.iter().any(|(key, child)| {
-            path.push(key.clone());
-            let changed = moved(child, path);
-            path.pop();
-            changed
-        }),
-        Some(ChildFormats::Array(items)) => items.iter().enumerate().any(|(index, child)| {
-            path.push(Text::new(index.to_string()));
-            let changed = moved(child, path);
-            path.pop();
-            changed
-        }),
-        None => false,
-    }
-}
-
-fn at<'a>(
-    mut value: &'a mut Value,
-    mut target: &'a mut JsonTarget,
-    path: &[Text],
-) -> AppResult<(&'a mut Value, &'a mut JsonTarget)> {
-    for part in path {
-        target.materialize(value);
-        (value, target) = match (value, target.children.as_mut()) {
-            (Value::Object(fields), Some(ChildFormats::Object(formats))) => {
-                let index = fields
-                    .iter()
-                    .position(|(key, _)| key == part)
-                    .ok_or_else(|| input_error("修改路径不属于当前文档"))?;
-                (&mut fields[index].1, &mut formats[index].1)
-            }
-            (Value::Array(items), Some(ChildFormats::Array(formats))) => {
-                let index = part
-                    .as_str()
-                    .and_then(|s| s.parse::<usize>().ok())
-                    .filter(|i| *i < items.len())
-                    .ok_or_else(|| input_error("数组位置不属于当前文档"))?;
-                (&mut items[index], &mut formats[index])
-            }
-            _ => return Err(input_error("修改路径要求对象或数组")),
-        };
-    }
-    Ok((value, target))
-}
-
-fn apply(content: &mut Value, target: &mut JsonTarget, edit: &DraftEdit) -> AppResult<()> {
-    let (content, target) = at(content, target, edit.path())?;
-    match edit {
-        DraftEdit::Replace { value, .. } => {
-            *content = value.value.clone();
-            *target = value.target.clone();
-        }
-        DraftEdit::ArraySplice {
-            index,
-            delete,
-            insert,
-            ..
-        } => {
-            target.materialize(content);
-            let (Value::Array(items), Some(ChildFormats::Array(formats))) =
-                (content, &mut target.children)
-            else {
-                return Err(input_error("此操作要求数组"));
-            };
-            items.splice(
-                *index..index + delete,
-                insert.iter().map(|value| value.value.clone()),
-            );
-            formats.splice(
-                *index..index + delete,
-                insert.iter().map(|value| value.target.clone()),
-            );
-        }
-        DraftEdit::ObjectSplice {
-            index,
-            delete,
-            insert,
-            ..
-        } => {
-            target.materialize(content);
-            let (Value::Object(fields), Some(ChildFormats::Object(formats))) =
-                (content, &mut target.children)
-            else {
-                return Err(input_error("此操作要求对象"));
-            };
-            fields.splice(
-                *index..index + delete,
-                insert
-                    .iter()
-                    .map(|(key, value)| (key.clone(), value.value.clone())),
-            );
-            formats.splice(
-                *index..index + delete,
-                insert
-                    .iter()
-                    .map(|(key, value)| (key.clone(), value.target.clone())),
-            );
-        }
-        DraftEdit::Reorder { order, .. } => {
-            target.materialize(content);
-            match (content, &mut target.children) {
-                (Value::Object(items), Some(ChildFormats::Object(formats))) => {
-                    reorder(items, order);
-                    reorder(formats, order);
-                }
-                (Value::Array(items), Some(ChildFormats::Array(formats))) => {
-                    reorder(items, order);
-                    reorder(formats, order);
-                }
-                _ => return Err(input_error("此操作要求对象或数组")),
-            }
-        }
-    }
-    Ok(())
-}
-fn reorder<T: Clone>(items: &mut Vec<T>, order: &[usize]) {
-    *items = order.iter().map(|index| items[*index].clone()).collect();
 }

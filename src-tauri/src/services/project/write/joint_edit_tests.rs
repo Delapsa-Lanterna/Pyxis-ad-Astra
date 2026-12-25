@@ -450,7 +450,7 @@ fn queued_joint_save_reuses_the_verified_graph() {
             &mut input,
             &[file_formats::replace_edit(
                 vec![key.clone(), "value".into(), field.into()],
-                &(value.clone()),
+                &value,
             )],
             &[],
         )

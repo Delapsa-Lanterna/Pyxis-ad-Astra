@@ -55,204 +55,6 @@ impl<'a> From<&'a JsonDocument> for JsonWriteSource<'a> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use crate::models::file_content::{
-        ChildFormats, JsonTarget, JsonWrite, OutputFormat, SaveLayout,
-    };
-    use crate::models::file_value::{Text, Value};
-    use crate::parsers::alex_json;
-    use crate::parsers::game;
-    fn saved(source: &str, next: &str) -> String {
-        let source = game::read_json(source.as_bytes()).unwrap();
-        let request = JsonWrite {
-            content: alex_json::parse(next).unwrap(),
-            target: JsonTarget::source(Vec::new()),
-            layout: SaveLayout::PreserveStructure,
-        };
-        source.write(&request).unwrap().text.to_string()
-    }
-    fn array_edit(source: &str, next: &str, origins: &[Option<usize>]) -> String {
-        let source = game::read_json(source.as_bytes()).unwrap();
-        let mut content = source.content.clone();
-        content.set(
-            "items",
-            alex_json::parse(&format!("{{items:{next}}}"))
-                .unwrap()
-                .get("items")
-                .unwrap()
-                .clone(),
-        );
-        let mut target = JsonTarget::source(Vec::new());
-        target.children = Some(ChildFormats::Object(vec![(
-            Text::new("items"),
-            JsonTarget {
-                source: Some(vec![Text::new("items")]),
-                output: OutputFormat::Value,
-                children: Some(ChildFormats::Array(
-                    origins
-                        .iter()
-                        .map(|origin| {
-                            origin.map_or_else(
-                                || JsonTarget::generated(OutputFormat::Value),
-                                |index| {
-                                    JsonTarget::source(vec![
-                                        Text::new("items"),
-                                        Text::new(index.to_string()),
-                                    ])
-                                },
-                            )
-                        })
-                        .collect(),
-                )),
-            },
-        )]));
-        source
-            .write(&JsonWrite {
-                content,
-                target,
-                layout: SaveLayout::PreserveStructure,
-            })
-            .unwrap()
-            .text
-            .to_string()
-    }
-    #[test]
-    fn root_identity_replacement_keeps_other_text_ranges() {
-        let source = "{id:'before', nested:{id:'child'}, amount:.5f} # tail";
-        assert_eq!(
-            saved(source, "{id:'after',nested:{id:'child'},amount:.5f}"),
-            "{id:\"after\", nested:{id:'child'}, amount:.5f} # tail"
-        );
-    }
-    #[test]
-    fn changes_one_value_and_keeps_comments_key_order_and_tail() {
-        let source = "{\r\n  # section\r\n  z: 'before', # inline\r\n  a: 2,\r\n}\r\ntail text";
-        let actual = saved(source, "{z:'after',a:2}");
-        assert_eq!(actual, source.replace("'before'", "\"after\""));
-    }
-    #[test]
-    fn semantic_noop_keeps_every_byte() {
-        let source = "{z:'before', a:2,} # tail\r\n";
-        assert_eq!(saved(source, "{z:'before',a:2}"), source);
-    }
-    #[test]
-    fn appends_new_fields_in_submitted_order() {
-        let actual = saved("{\n  z:1\n}\n", "{z:1,b:2,a:3}");
-        assert!(actual.find("\"b\":2").unwrap() < actual.find("\"a\":3").unwrap());
-        assert_eq!(
-            alex_json::parse(&actual).unwrap(),
-            alex_json::parse("{z:1,b:2,a:3}").unwrap()
-        );
-    }
-    #[test]
-    fn new_nested_object_uses_submitted_key_order() {
-        let actual = saved("{z:1}", "{z:1,nested:{b:2,a:3}}");
-        assert!(actual.contains("\"nested\":{\"b\":2,\"a\":3}"));
-    }
-    #[test]
-    fn removes_field_and_inline_comment_but_keeps_standalone_comment() {
-        let actual = saved(
-            "{\n  # section\n  remove:1, # inline\n  keep:2\n}\n",
-            "{keep:2}",
-        );
-        assert!(actual.contains("# section"));
-        assert!(!actual.contains("# inline"));
-        assert!(!actual.contains("remove:"));
-    }
-    #[test]
-    fn standalone_comment_between_field_and_separator_survives_deletion() {
-        let actual = saved(
-            "{\n  remove:1 # inline\n  # standalone\n  ,\n  keep:2\n}",
-            "{keep:2}",
-        );
-        assert!(actual.contains("# standalone"));
-        assert!(!actual.contains("# inline"));
-    }
-    #[test]
-    fn array_deletions_keep_only_standalone_comments_and_preserve_line_endings() {
-        let actual = array_edit(
-            "{ items:[\r\n  # section\r\n  'a', # inline\r\n  'b',\r\n],tail:true }",
-            "[]",
-            &[],
-        );
-        assert!(actual.contains("# section\r\n"));
-        assert!(!actual.contains("# inline"));
-        assert_eq!(
-            actual.bytes().filter(|v| *v == b'\n').count(),
-            actual.matches("\r\n").count()
-        );
-        assert!(actual.contains("tail:true"));
-    }
-    #[test]
-    fn appends_first_item_to_empty_multiline_array() {
-        let actual = array_edit("{\n  items:[\n  ]\n}", "[{id:'new'}]", &[None]);
-        assert_eq!(actual, "{\n  items:[\n    {\"id\":\"new\"}\n  ]\n}");
-    }
-    #[test]
-    fn array_insertions_and_deletions_preserve_retained_entry_text() {
-        for (next, origins) in [
-            ("['x','a','b','c']", vec![None, Some(0), Some(1), Some(2)]),
-            ("['a','x','b','c']", vec![Some(0), None, Some(1), Some(2)]),
-            ("['a','b','c','x']", vec![Some(0), Some(1), Some(2), None]),
-            ("['b','c']", vec![Some(1), Some(2)]),
-            ("['a','c']", vec![Some(0), Some(2)]),
-            ("['a','b']", vec![Some(0), Some(1)]),
-            ("[]", Vec::new()),
-        ] {
-            let actual = array_edit("{items:['a', 'b', 'c']}", next, &origins);
-            for index in origins.into_iter().flatten() {
-                let name = ['a', 'b', 'c'][index];
-                assert!(actual.contains(&format!("'{name}'")), "{actual}");
-            }
-        }
-    }
-    #[test]
-    fn reordered_items_keep_inline_comments_in_layout_slots() {
-        let source = "{items:[\n  {id:'a'}, # first\n  # fixed\n  {id:'b'}\n]}";
-        let actual = array_edit(source, "[{id:'b'},{id:'a'}]", &[Some(1), Some(0)]);
-        assert!(actual.find("{id:'b'}").unwrap() < actual.find("# first").unwrap());
-        assert!(actual.find("# fixed").unwrap() < actual.find("{id:'a'}").unwrap());
-    }
-    #[test]
-    fn changed_nested_array_item_keeps_unmodified_fields() {
-        let source = "{items:[{id:'a',slots:['A']},{id:'b',slots:['B']}],tail:true}";
-        let actual = array_edit(
-            source,
-            "[{id:'next',slots:['A']},{id:'b',slots:['B']},{id:'c',slots:[]}]",
-            &[Some(0), Some(1), None],
-        );
-        assert!(actual.contains("id:\"next\",slots:['A']"));
-        assert!(actual.contains("id:'b',slots:['B']"));
-        assert!(actual.contains("tail:true"));
-        let Value::Object(_) = alex_json::parse(&actual).unwrap() else {
-            panic!("saved root object")
-        };
-    }
-
-    #[test]
-    fn expanded_objects_keep_each_unmodified_numeric_spelling() {
-        let fields = (0..1024)
-            .map(|index| format!("k{index}:1e0"))
-            .collect::<Vec<_>>()
-            .join(",");
-        let source = game::read_json(format!("{{{fields}}}").as_bytes()).unwrap();
-        let mut content = source.content.clone();
-        content.set("k512", Value::Integer(2));
-        let actual = source
-            .write(&JsonWrite {
-                content,
-                target: JsonTarget::source(Vec::new()),
-                layout: SaveLayout::Expanded,
-            })
-            .unwrap();
-        assert_eq!(actual.text.matches(": 1e0").count(), 1023);
-        assert!(actual.text.contains("\"k512\": 2"));
-        assert_eq!(actual.content.get("k511"), Some(&Value::Float(1.0)));
-        assert_eq!(actual.content.get("k512"), Some(&Value::Integer(2)));
-    }
-}
-
 #[derive(Clone, Debug, Default)]
 pub enum ResolvedFormat {
     #[default]
@@ -1096,4 +898,202 @@ pub fn preserve_json(
     }
     out.push_str(&doc.source[cursor..]);
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::models::file_content::{
+        ChildFormats, JsonTarget, JsonWrite, OutputFormat, SaveLayout,
+    };
+    use crate::models::file_value::{Text, Value};
+    use crate::parsers::alex_json;
+    use crate::parsers::game;
+    fn saved(source: &str, next: &str) -> String {
+        let source = game::read_json(source.as_bytes()).unwrap();
+        let request = JsonWrite {
+            content: alex_json::parse(next).unwrap(),
+            target: JsonTarget::source(Vec::new()),
+            layout: SaveLayout::PreserveStructure,
+        };
+        source.write(&request).unwrap().text.to_string()
+    }
+    fn array_edit(source: &str, next: &str, origins: &[Option<usize>]) -> String {
+        let source = game::read_json(source.as_bytes()).unwrap();
+        let mut content = source.content.clone();
+        content.set(
+            "items",
+            alex_json::parse(&format!("{{items:{next}}}"))
+                .unwrap()
+                .get("items")
+                .unwrap()
+                .clone(),
+        );
+        let mut target = JsonTarget::source(Vec::new());
+        target.children = Some(ChildFormats::Object(vec![(
+            Text::new("items"),
+            JsonTarget {
+                source: Some(vec![Text::new("items")]),
+                output: OutputFormat::Value,
+                children: Some(ChildFormats::Array(
+                    origins
+                        .iter()
+                        .map(|origin| {
+                            origin.map_or_else(
+                                || JsonTarget::generated(OutputFormat::Value),
+                                |index| {
+                                    JsonTarget::source(vec![
+                                        Text::new("items"),
+                                        Text::new(index.to_string()),
+                                    ])
+                                },
+                            )
+                        })
+                        .collect(),
+                )),
+            },
+        )]));
+        source
+            .write(&JsonWrite {
+                content,
+                target,
+                layout: SaveLayout::PreserveStructure,
+            })
+            .unwrap()
+            .text
+            .to_string()
+    }
+    #[test]
+    fn root_identity_replacement_keeps_other_text_ranges() {
+        let source = "{id:'before', nested:{id:'child'}, amount:.5f} # tail";
+        assert_eq!(
+            saved(source, "{id:'after',nested:{id:'child'},amount:.5f}"),
+            "{id:\"after\", nested:{id:'child'}, amount:.5f} # tail"
+        );
+    }
+    #[test]
+    fn changes_one_value_and_keeps_comments_key_order_and_tail() {
+        let source = "{\r\n  # section\r\n  z: 'before', # inline\r\n  a: 2,\r\n}\r\ntail text";
+        let actual = saved(source, "{z:'after',a:2}");
+        assert_eq!(actual, source.replace("'before'", "\"after\""));
+    }
+    #[test]
+    fn semantic_noop_keeps_every_byte() {
+        let source = "{z:'before', a:2,} # tail\r\n";
+        assert_eq!(saved(source, "{z:'before',a:2}"), source);
+    }
+    #[test]
+    fn appends_new_fields_in_submitted_order() {
+        let actual = saved("{\n  z:1\n}\n", "{z:1,b:2,a:3}");
+        assert!(actual.find("\"b\":2").unwrap() < actual.find("\"a\":3").unwrap());
+        assert_eq!(
+            alex_json::parse(&actual).unwrap(),
+            alex_json::parse("{z:1,b:2,a:3}").unwrap()
+        );
+    }
+    #[test]
+    fn new_nested_object_uses_submitted_key_order() {
+        let actual = saved("{z:1}", "{z:1,nested:{b:2,a:3}}");
+        assert!(actual.contains("\"nested\":{\"b\":2,\"a\":3}"));
+    }
+    #[test]
+    fn removes_field_and_inline_comment_but_keeps_standalone_comment() {
+        let actual = saved(
+            "{\n  # section\n  remove:1, # inline\n  keep:2\n}\n",
+            "{keep:2}",
+        );
+        assert!(actual.contains("# section"));
+        assert!(!actual.contains("# inline"));
+        assert!(!actual.contains("remove:"));
+    }
+    #[test]
+    fn standalone_comment_between_field_and_separator_survives_deletion() {
+        let actual = saved(
+            "{\n  remove:1 # inline\n  # standalone\n  ,\n  keep:2\n}",
+            "{keep:2}",
+        );
+        assert!(actual.contains("# standalone"));
+        assert!(!actual.contains("# inline"));
+    }
+    #[test]
+    fn array_deletions_keep_only_standalone_comments_and_preserve_line_endings() {
+        let actual = array_edit(
+            "{ items:[\r\n  # section\r\n  'a', # inline\r\n  'b',\r\n],tail:true }",
+            "[]",
+            &[],
+        );
+        assert!(actual.contains("# section\r\n"));
+        assert!(!actual.contains("# inline"));
+        assert_eq!(
+            actual.bytes().filter(|v| *v == b'\n').count(),
+            actual.matches("\r\n").count()
+        );
+        assert!(actual.contains("tail:true"));
+    }
+    #[test]
+    fn appends_first_item_to_empty_multiline_array() {
+        let actual = array_edit("{\n  items:[\n  ]\n}", "[{id:'new'}]", &[None]);
+        assert_eq!(actual, "{\n  items:[\n    {\"id\":\"new\"}\n  ]\n}");
+    }
+    #[test]
+    fn array_insertions_and_deletions_preserve_retained_entry_text() {
+        for (next, origins) in [
+            ("['x','a','b','c']", vec![None, Some(0), Some(1), Some(2)]),
+            ("['a','x','b','c']", vec![Some(0), None, Some(1), Some(2)]),
+            ("['a','b','c','x']", vec![Some(0), Some(1), Some(2), None]),
+            ("['b','c']", vec![Some(1), Some(2)]),
+            ("['a','c']", vec![Some(0), Some(2)]),
+            ("['a','b']", vec![Some(0), Some(1)]),
+            ("[]", Vec::new()),
+        ] {
+            let actual = array_edit("{items:['a', 'b', 'c']}", next, &origins);
+            for index in origins.into_iter().flatten() {
+                let name = ['a', 'b', 'c'][index];
+                assert!(actual.contains(&format!("'{name}'")), "{actual}");
+            }
+        }
+    }
+    #[test]
+    fn reordered_items_keep_inline_comments_in_layout_slots() {
+        let source = "{items:[\n  {id:'a'}, # first\n  # fixed\n  {id:'b'}\n]}";
+        let actual = array_edit(source, "[{id:'b'},{id:'a'}]", &[Some(1), Some(0)]);
+        assert!(actual.find("{id:'b'}").unwrap() < actual.find("# first").unwrap());
+        assert!(actual.find("# fixed").unwrap() < actual.find("{id:'a'}").unwrap());
+    }
+    #[test]
+    fn changed_nested_array_item_keeps_unmodified_fields() {
+        let source = "{items:[{id:'a',slots:['A']},{id:'b',slots:['B']}],tail:true}";
+        let actual = array_edit(
+            source,
+            "[{id:'next',slots:['A']},{id:'b',slots:['B']},{id:'c',slots:[]}]",
+            &[Some(0), Some(1), None],
+        );
+        assert!(actual.contains("id:\"next\",slots:['A']"));
+        assert!(actual.contains("id:'b',slots:['B']"));
+        assert!(actual.contains("tail:true"));
+        let Value::Object(_) = alex_json::parse(&actual).unwrap() else {
+            panic!("saved root object")
+        };
+    }
+
+    #[test]
+    fn expanded_objects_keep_each_unmodified_numeric_spelling() {
+        let fields = (0..1024)
+            .map(|index| format!("k{index}:1e0"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let source = game::read_json(format!("{{{fields}}}").as_bytes()).unwrap();
+        let mut content = source.content.clone();
+        content.set("k512", Value::Integer(2));
+        let actual = source
+            .write(&JsonWrite {
+                content,
+                target: JsonTarget::source(Vec::new()),
+                layout: SaveLayout::Expanded,
+            })
+            .unwrap();
+        assert_eq!(actual.text.matches(": 1e0").count(), 1023);
+        assert!(actual.text.contains("\"k512\": 2"));
+        assert_eq!(actual.content.get("k511"), Some(&Value::Float(1.0)));
+        assert_eq!(actual.content.get("k512"), Some(&Value::Integer(2)));
+    }
 }

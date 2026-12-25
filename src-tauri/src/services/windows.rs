@@ -1745,7 +1745,7 @@ mod tests {
                     .unwrap()
                     .is_err()
             );
-            let next = state.receive_save(&child, "main", request.clone()).unwrap();
+            let next = state.receive_save(&child, "main", request).unwrap();
             state.finish_save(
                 "main",
                 next.request_id,

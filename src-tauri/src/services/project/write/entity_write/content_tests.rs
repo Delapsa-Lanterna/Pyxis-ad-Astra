@@ -665,7 +665,7 @@ fn inherited_faction_filename_choices_commit_index_and_history_together() {
             .unwrap();
             assert!(intent.inherits);
             assert!(!intent.filename_taken);
-            let mut versions = info.base_versions.clone();
+            let mut versions = info.base_versions;
             if !keep {
                 versions.push(intent.destination_version);
             }

@@ -726,7 +726,7 @@ mod tests {
                 rel_path: format!("graphics/ships/{name}"),
                 owner_kind: ResourceOwnerKind::Ship,
                 owner_id: "ship".to_string(),
-                key: name.clone(),
+                key: name,
             });
         }
 

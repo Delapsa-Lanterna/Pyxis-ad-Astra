@@ -280,7 +280,7 @@ mod tests {
                 mod_root: manifest.mod_root.clone(),
                 target: entity.target,
                 base_versions: entity.base_versions,
-                document: file_formats::json_write(&(data.clone())),
+                document: file_formats::json_write(&data),
                 json_write: JsonWriteOptions {
                     keep_filename: true,
                     ..Default::default()

@@ -461,7 +461,7 @@ fn directory_sources_preserve_registration_and_sparse_identity() {
                     project_save::execute_save_action(action).unwrap();
                     assert_eq!(file_formats::read_json_value(&file).unwrap(), data);
                     fs::remove_file(&file).unwrap();
-                    let plan = prepare_json_source_recovery(request.clone()).unwrap();
+                    let plan = prepare_json_source_recovery(request).unwrap();
                     assert_eq!(plan.missing_paths, [relative]);
                     let baseline = if kind == EntityKind::Faction {
                         json!({"file":data})
