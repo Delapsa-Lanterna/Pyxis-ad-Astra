@@ -44,11 +44,12 @@ export const useSaveCommandStore = defineStore('save-command', () => {
   const requests = shallowReactive(new Map<SaveParticipant, Promise<DocumentSaveResult>>());
   let transitionSequence = 0;
   const closePrepared = ref(false);
-  const closePreparations = computed(() =>
-    [...participants.values()].flatMap((participant) =>
+  // A cached array of callbacks would keep released editors alive until another close.
+  function closePreparations() {
+    return [...participants.values()].flatMap((participant) =>
       participant.editing?.draftSession.prepareClose ? [participant.editing.draftSession.prepareClose] : [],
-    ),
-  );
+    );
+  }
   const closeActions = new Set<Promise<unknown>>();
   function trackCloseAction<T>(action: Promise<T>): Promise<T> {
     closeActions.add(action);

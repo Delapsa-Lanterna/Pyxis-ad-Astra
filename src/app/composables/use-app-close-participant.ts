@@ -73,7 +73,7 @@ export function useAppCloseParticipant(options: WindowCloseParticipantOptions) {
         case 'prepare':
           operation.resume.push(pauseQueryReads());
           operation.resume.push(actions.prepareDisplay());
-          for (const prepare of commands.closePreparations) operation.resume.push(prepare());
+          for (const prepare of commands.closePreparations()) operation.resume.push(prepare());
           commands.closePrepared = true;
           await nextTick();
           operation.acceptsPreparedContent = commands.captureCloseState();

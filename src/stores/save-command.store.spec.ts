@@ -37,6 +37,18 @@ describe('useSaveCommandStore', () => {
     setActivePinia(createPinia());
   });
 
+  it('resolves the current close callbacks without caching released document owners', () => {
+    const commands = useSaveCommandStore();
+    const doc = participant('close', async () => ({ status: 'noop' }));
+    const first = () => async () => {};
+    const second = () => async () => {};
+    doc.participant.editing!.draftSession.prepareClose = first;
+    expect(commands.closePreparations()).toEqual([first]);
+    doc.participant.editing!.draftSession.prepareClose = second;
+    expect(commands.closePreparations()).toEqual([second]);
+    doc.release();
+    expect(commands.closePreparations()).toEqual([]);
+  });
   it('starts without an active save handler', () => {
     const store = useSaveCommandStore();
     expect(store.dispatchSaveCommand()).toBe(false);
