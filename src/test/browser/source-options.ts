@@ -2,6 +2,7 @@ import type * as T from '@/shared/types';
 import { cell } from '@/shared/lib/starsector';
 import type { WeaponSpriteField } from '@/shared/lib/starsector/weapon-sprite-fields';
 import { associatedSpecKind } from '@/domain/csv-editor/associated-specs';
+import { csvListValues } from '@/domain/csv-editor/csv-column-schema';
 import { isCsvBusinessRow } from '@/domain/csv-editor/csv-rule-context';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { valueCatalog } from '@/domain/schema/value-catalogs';
@@ -146,13 +147,6 @@ export function rowPreview(groups: Group[], table: T.CsvTableKey, row: T.CsvRowR
   return tableIcon(project, table, row.data, id);
 }
 
-function tokens(raw: string) {
-  return raw
-    .split(',')
-    .map((value) => value.trim())
-    .filter(Boolean);
-}
-
 type Metadata = { label: string; description: string | null };
 function blueprintNames(groups: Group[], group: Group) {
   const local = group.origin === 'reference' ? group : groups[0]!;
@@ -160,7 +154,7 @@ function blueprintNames(groups: Group[], group: Group) {
   const entries = new Map<string, Metadata>();
   for (const { source } of [...owners].reverse()) {
     for (const { isComment, data } of source.tables.get('specialItems')!.rows) {
-      if (isComment || !tokens(cell(data.tags)).includes('package_bp')) continue;
+      if (isComment || !csvListValues(cell(data.tags)).includes('package_bp')) continue;
       const tag = cell(data['plugin params']).trim(),
         label = cell(data.name).trim();
       if (tag && label) entries.set(tag, { label, description: cell(data.desc).trim() || null });
@@ -244,7 +238,7 @@ export function gameSourceOptions(groups: Group[], query: string) {
         const value = data[column];
         if (typeof value !== 'string' || !value.trim()) continue;
         if (column !== 'id') {
-          for (const token of tokens(value)) tag(token);
+          for (const token of csvListValues(value)) tag(token);
           continue;
         }
         if (seen.has(value)) continue;
