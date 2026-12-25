@@ -30,7 +30,13 @@ use crate::test_support::work_counts;
 use crate::test_support::{self, TestWorkspace};
 #[cfg(test)]
 use std::fs;
+#[cfg(windows)]
+use std::io::Write;
 use std::slice;
+#[cfg(windows)]
+use std::thread;
+#[cfg(windows)]
+use std::time::Duration;
 
 #[test]
 fn concurrent_source_forks_preserve_each_others_updated_cached_documents() {
@@ -545,6 +551,67 @@ fn joint_parent_version_matches() {
     assert!(record.base_versions.contains(expected));
     verify_versions(&manifest.mod_root, &snapshot.base_versions).unwrap();
     release_project_session(&manifest.session_id).unwrap();
+    root.close().unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn source_batch_waits_for_the_complete_table_and_shares_its_bytes() {
+    let root = project_workspace("source_writer_release");
+    let path = root.join("sample.csv");
+    let mut writer = fs::File::create(&path).unwrap();
+    writer.write_all(b"id,name\none,First\n").unwrap();
+    let batch = SourceReadBatch::default();
+    let mut reader = SourceReader::new(&root).unwrap();
+    reader.use_batch(&batch);
+    let waiting = batch.writer_wait.clone();
+    let complete = thread::spawn(move || {
+        let start = Instant::now();
+        while waiting.get().is_none() {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            thread::sleep(Duration::from_millis(1));
+        }
+        writer.write_all(b"two,Last\n").unwrap();
+    });
+    let version = reader.stage_version(&path).unwrap();
+    complete.join().unwrap();
+    assert_eq!(reader.csv(&path).unwrap().rows.len(), 2);
+    assert_eq!(work_counts::count("read", &path), 1);
+    assert_eq!(work_counts::count("parse", &path), 1);
+    let mut other = SourceReader::new(&root).unwrap();
+    other.use_batch(&batch);
+    assert_eq!(other.stage_version(&path).unwrap(), version);
+    assert_eq!(work_counts::count("read", &path), 1);
+    assert_eq!(version, file_version(&path).unwrap());
+    root.close().unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn source_batch_reports_busy_paths_and_accepts_an_intentionally_empty_table() {
+    let root = project_workspace("source_writer_busy");
+    let path = root.join("sample.csv");
+    let writer = fs::File::create(&path).unwrap();
+    let mut reader = SourceReader::new(&root).unwrap();
+    let batch = SourceReadBatch::default();
+    reader.use_batch(&batch);
+    let error = reader.stage_version(&path).unwrap_err();
+    assert_eq!(error.code(), "source.writer_busy");
+    assert_eq!(
+        error.location().unwrap().path.as_deref(),
+        path.canonicalize().unwrap().to_str()
+    );
+    assert!(batch.writer_wait.get().unwrap().elapsed() >= Duration::from_millis(500));
+    assert!(!reader.versions.contains_key("sample.csv"));
+    assert_eq!(work_counts::count("read", &path), 0);
+    drop(writer);
+    fs::write(&path, b"id,name\n").unwrap();
+    reader.use_batch(&SourceReadBatch::default());
+    let csv = reader.csv(&path).unwrap();
+    assert_eq!(csv.header, ["id", "name"]);
+    assert!(csv.rows.is_empty());
+    assert_eq!(work_counts::count("read", &path), 1);
+    assert_eq!(work_counts::count("parse", &path), 1);
     root.close().unwrap();
 }
 

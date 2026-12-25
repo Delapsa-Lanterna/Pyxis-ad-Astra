@@ -12,7 +12,11 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use std::sync::OnceLock;
 use std::sync::{Arc, LazyLock, Mutex};
+#[cfg(windows)]
+use std::time::Instant;
 use std::time::SystemTime;
 use walkdir::WalkDir;
 
@@ -55,6 +59,8 @@ pub(crate) struct SourceReadBatch {
     files: Arc<Mutex<BTreeMap<PathBuf, SharedFile>>>,
     paths: Arc<Mutex<BTreeMap<PathBuf, Vec<PathBuf>>>>,
     created: Arc<BTreeSet<PathBuf>>,
+    #[cfg(windows)]
+    writer_wait: Arc<OnceLock<Instant>>,
 }
 impl SourceReadBatch {
     /// Share the paths first reported as creations with every reader of this batch.
@@ -204,7 +210,14 @@ impl SourceReader {
     }
     fn disk_file(&self, path: &Path) -> AppResult<SharedFile> {
         let read = || {
-            io::read_authorized_bytes(path).map(|(version, bytes)| SharedFile {
+            #[cfg(windows)]
+            let result = match &self.batch {
+                Some(batch) => io::read_changed_bytes(path, &batch.writer_wait),
+                None => io::read_authorized_bytes(path),
+            };
+            #[cfg(not(windows))]
+            let result = io::read_authorized_bytes(path);
+            result.map(|(version, bytes)| SharedFile {
                 version,
                 bytes: Arc::from(bytes),
             })

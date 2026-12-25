@@ -66,6 +66,31 @@ describe('write synchronization notice', () => {
     expect(wrapper.find('[role="status"]').exists()).toBe(false);
     wrapper.unmount();
   });
+  it('keeps the affected source path visible while retrying the original root', async () => {
+    const { sync, entry, wrapper } = mountNotice();
+    sync.complete(entry.id);
+    const status = {
+      kind: 'sourceStatus' as const,
+      root: 'M:/mod',
+      source: 'mod' as const,
+      state: 'failed' as const,
+    };
+    const path = 'M:/mod/data/hulls/ship_data.csv';
+    sync.setSourceStatus({
+      ...status,
+      diagnostic: { code: 'source.writer_busy', message: 'sharing violation', location: { path, line: null, column: null } },
+    });
+    await flushPromises();
+    expect(wrapper.get('.ui-notice > div > div').text()).toBe(path + '：文件正被占用，已保留原内容。请在写入结束后重试');
+    expect(wrapper.get('pre').text()).toBe('sharing violation');
+    await wrapper.get('button').trigger('click');
+    await flushPromises();
+    expect(mocks.retrySource).toHaveBeenCalledExactlyOnceWith(status.root);
+    sync.setSourceStatus({ ...status, diagnostic: { code: 'source.watch_failed', message: 'unavailable', location: null } });
+    await flushPromises();
+    expect(wrapper.get('.ui-notice > div > div').text()).toBe(status.root + '：unavailable');
+    wrapper.unmount();
+  });
   it('shows the failed path and the remaining restoration steps', () => {
     const { sync, wrapper } = mountNotice();
     sync.setBlocked({

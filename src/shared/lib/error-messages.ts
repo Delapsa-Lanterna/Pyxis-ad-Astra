@@ -69,6 +69,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   'source.column_unknown': '来源引用的列不存在',
   'source.invalid': '来源引用格式不正确',
   'source.table_unknown': '来源引用的表格不存在',
+  'source.writer_busy': '文件正被占用，已保留原内容。请在写入结束后重试',
   'spec.dir_not_directory': 'spec 路径不是目录',
   'spec.extension_invalid': 'spec 文件扩展名不正确',
   'spec.file_not_object': 'spec 文件不是有效的 JSON 对象',

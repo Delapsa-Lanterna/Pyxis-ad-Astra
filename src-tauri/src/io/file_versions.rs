@@ -8,8 +8,22 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use std::collections::BTreeMap;
 use std::fs;
+#[cfg(windows)]
+use std::io::Read;
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use std::sync::OnceLock;
+#[cfg(windows)]
+use std::thread;
+#[cfg(windows)]
+use std::time::{Duration, Instant};
 use walkdir::WalkDir;
+#[cfg(windows)]
+use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
+#[cfg(windows)]
+use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ};
 
 pub fn file_version(path: &Path) -> AppResult<FileVersion> {
     let canonical = canonical_path(path, "versioned file")?;
@@ -149,15 +163,56 @@ pub fn read_versioned_bytes(path: &Path) -> AppResult<(FileVersion, Vec<u8>)> {
 }
 
 pub(crate) fn read_authorized_bytes(path: &Path) -> AppResult<(FileVersion, Vec<u8>)> {
+    read_source_bytes(path, || Ok(fs::read(path)?))
+}
+
+/// Reads a changed file without accepting a writer's truncated or partial contents.
+/// All readers of the physical source batch share the first contention deadline.
+#[cfg(windows)]
+pub(crate) fn read_changed_bytes(
+    path: &Path,
+    waiting: &OnceLock<Instant>,
+) -> AppResult<(FileVersion, Vec<u8>)> {
+    const LIMIT: Duration = Duration::from_millis(500);
+    const POLL: Duration = Duration::from_millis(10);
+    read_source_bytes(path, || {
+        // Refuse a concurrent writer only during the byte copy. Readers and renames stay shareable.
+        let mut options = fs::File::options();
+        options
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE);
+        let mut file = loop {
+            match options.open(path) {
+                Ok(file) => break file,
+                Err(error) if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) => {
+                    let elapsed = waiting.get_or_init(Instant::now).elapsed();
+                    if elapsed >= LIMIT {
+                        return Err(AppError::message(
+                            "source.writer_busy",
+                            format!("source file still in use: {error}"),
+                        ));
+                    }
+                    thread::sleep(POLL.min(LIMIT - elapsed));
+                    io::recheck_source_path(path)?;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        };
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    })
+}
+
+fn read_source_bytes(
+    path: &Path,
+    read: impl FnOnce() -> AppResult<Vec<u8>>,
+) -> AppResult<(FileVersion, Vec<u8>)> {
     if let Some(file) = io::captured_file(path) {
         return Ok(file);
     }
-    let bytes = fs::read(path).map_err(|error| {
-        AppError::context(
-            format!("读取文本文件失败 ({})", path.display()),
-            error.into(),
-        )
-        .at_path(path)
+    let bytes = read().map_err(|error| {
+        AppError::context(format!("读取文本文件失败 ({})", path.display()), error).at_path(path)
     })?;
     #[cfg(test)]
     csv_files::record_csv_disk_read(path);

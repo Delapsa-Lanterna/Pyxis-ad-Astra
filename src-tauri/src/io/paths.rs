@@ -266,6 +266,13 @@ fn nearest_existing_path(path: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+/// Checks the file and its ancestors again after waiting for a writer.
+/// A previously authorized parent may now point outside the captured root.
+#[cfg(windows)]
+pub(super) fn recheck_source_path(path: &Path) -> AppResult<()> {
+    reject_existing_path_links_in(path, "source file", None)
+}
+
 fn reject_existing_path_links(path: &Path, label: &str) -> AppResult<()> {
     reject_existing_path_links_in(path, label, path_capture(path).as_ref())
 }
@@ -347,7 +354,7 @@ mod tests {
     use super::FsRootBoundary;
     #[cfg(windows)]
     #[cfg(test)]
-    use crate::io::paths::canonical_path;
+    use crate::io::paths::{canonical_path, recheck_source_path};
     use crate::io::write_utf8_no_bom;
     use crate::test_support::TestWorkspace;
     #[cfg(windows)]
@@ -526,6 +533,32 @@ mod tests {
             assert_eq!(error.code(), "path.link_rejected");
         }
         fs::remove_dir(link).unwrap();
+        root.close().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn source_wait_rechecks_a_cached_parent_replaced_with_a_junction() {
+        let (root, outside, link) = TestWorkspace::junction("wait_recheck", "data/parked");
+        let directory = root.join("data/live");
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join("entry.ship");
+        fs::write(&path, b"original").unwrap();
+        fs::write(outside.join("entry.ship"), b"outside").unwrap();
+        {
+            let boundary = FsRootBoundary::new(&root, "source root").unwrap();
+            let _capture = io::PathReadBatch::new(boundary.root());
+            let authorized = boundary
+                .resolve_relative("data/live/entry.ship", "source file")
+                .unwrap();
+            recheck_source_path(&authorized).unwrap();
+            fs::remove_file(&path).unwrap();
+            fs::remove_dir(&directory).unwrap();
+            fs::rename(&link, &directory).unwrap();
+            let error = recheck_source_path(&authorized).unwrap_err();
+            assert_eq!(error.code(), "path.link_rejected");
+            fs::remove_dir(&directory).unwrap();
+        }
         root.close().unwrap();
     }
 

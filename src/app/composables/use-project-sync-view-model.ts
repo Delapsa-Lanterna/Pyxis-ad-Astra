@@ -26,7 +26,7 @@ export function useProjectSyncViewModel() {
     })),
     ...sync.sourceIssues.map((source) => ({
       id: source.root,
-      path: source.root,
+      path: source.diagnostic!.location?.path ?? source.root,
       message: formatError(source.diagnostic),
       diagnostic: source.diagnostic!.message,
     })),
