@@ -369,6 +369,24 @@ describe('variant base configuration projection', () => {
     expect(variant.stats.at(-1)!.display).toBe('800');
     expect(variantEditableRecords(snapshot)).toEqual(['variant']);
   });
+  it.each([
+    [2147483647, 4, 200, 2147484416],
+    [1, 30, 0.23, 7.900000095367432],
+    [11000, 30, 0.23, 11006.900390625],
+    [800, 16777217, 10, 167772960],
+    [0, 2147483647, 10, 21474836480],
+    [800, -2147483648, -1.25, 2684355328],
+  ] as const)('applies flat flux bonuses with game precision for %i plus %i times %f', (base, count, increment, expected) => {
+    const snapshot = variantJointFixture();
+    const variant = jointObject(snapshot.records.find((r) => r.key === 'variant')!.value);
+    const csv = jointObject(snapshot.records.find((r) => r.key === 'csv')!.value);
+    snapshot.referenceSettings.values = { fluxPerCapacitor: increment, dissipationPerVent: increment };
+    const panel = projectVariantPanel(snapshot, {
+      variant: { state: 'present', value: { ...variant, fluxCapacitors: count, fluxVents: count } },
+      csv: { state: 'present', value: { ...csv, 'max flux': String(base), 'flux dissipation': String(base) } },
+    }).variants[0]!;
+    expect(panel).toMatchObject({ capacity: expected, dissipation: expected, vents: count, capacitors: count });
+  });
   it('keeps zero plugin effects and uses configured flux increments', () => {
     const snapshot = variantJointFixture();
     const data = setVariantHullmod(jointObject(snapshot.records.find((record) => record.key === 'variant')!.value), 'rangefinder', 's');

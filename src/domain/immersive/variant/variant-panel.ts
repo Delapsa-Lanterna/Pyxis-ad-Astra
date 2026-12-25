@@ -131,6 +131,12 @@ export function variantOpSegments(used: number, total: number): { within: number
   return used > total ? { within: total / used, overflow: (used - total) / used } : { within: used / total, overflow: 0 };
 }
 
+// Ship multiplies the allocation by a float setting, then MutableStat applies the flat bonus to the hull value.
+function adjustedFlux(base: number, count: number, increment: number) {
+  const bonus = Math.fround(Math.fround(count) * Math.fround(increment));
+  return Math.fround(Math.fround(base) + bonus);
+}
+
 // JSONObject.getInt narrows stored Long values by their low bits, but saturates doubles and numeric strings.
 function fluxAllocation(record: JointEditRecord, variant: Readonly<RowData>, key: 'fluxVents' | 'fluxCapacitors') {
   const value = variant[key] ?? 0;
@@ -317,8 +323,8 @@ export function projectVariantPanel(
       const settings = graph.referenceSettings.values;
       const capacityBase = base('max flux'),
         dissipationBase = base('flux dissipation');
-      const capacity = capacityBase.value + capacitors * immersiveNumber(settings, 'fluxPerCapacitor', 200);
-      const dissipation = dissipationBase.value + vents * immersiveNumber(settings, 'dissipationPerVent', 10);
+      const capacity = adjustedFlux(capacityBase.value, capacitors, immersiveNumber(settings, 'fluxPerCapacitor', 200));
+      const dissipation = adjustedFlux(dissipationBase.value, vents, immersiveNumber(settings, 'dissipationPerVent', 10));
       const stat = (id: string, label: string, value: number, formula: string): ImmersiveStat => ({
         id: role + '/' + id,
         label,
