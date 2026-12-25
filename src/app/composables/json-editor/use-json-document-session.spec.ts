@@ -17,7 +17,7 @@ import { useJsonDocumentSession } from './use-json-document-session';
 import { useJsonEditorStore } from '@/stores/json-editor.store';
 import { useSaveCommandStore } from '@/stores/save-command.store';
 import { useProjectStore } from '@/stores/project.store';
-import { initializeSettingsStore } from '@/stores/settings.store';
+import { initializeSettingsStore, useSettingsStore } from '@/stores/settings.store';
 import { createSettingsFixture } from '@/test/fixtures/settings';
 import { jsonEntityFixture } from '@/test/fixtures/json-editor';
 import { jsonFileFixture } from '@/test/fixtures/json-file';
@@ -558,6 +558,40 @@ describe('complete JSON document runtime', () => {
     expect(useSaveCommandStore().editTargets.filter((target) => target.sessionId === 's1')).toEqual([]);
     expect(other.target.value!.sessionId).toBe('s2');
     expect(mocks.listeners.size).toBe(definition.kind === 'mod-info' ? 0 : 1);
+  });
+  it('trims existing active and inactive histories immediately without dropping redo', async () => {
+    const settings = useSettingsStore();
+    settings.setEditHistoryLimit(3);
+    const definition = JSON_DOCUMENT_DEFINITIONS.variants;
+    const docs = [document(definition, 'one'), document(definition, 'two')];
+    for (const doc of docs) {
+      doc.setActive(true, true);
+      for (const name of ['First', 'Second', 'Third']) edit(doc, definition, name);
+      expect(await doc.undo()).toBe(true);
+      doc.setActive(false);
+    }
+    docs[0]!.setActive(true, true);
+    settings.setEditHistoryLimit(1);
+    for (const doc of docs) {
+      expect(doc.canRedo.value).toBe(true);
+      expect(await doc.undo()).toBe(true);
+      expect(doc.draftValue.value.displayName).toBe('First');
+      expect(doc.canUndo.value).toBe(false);
+      expect(await doc.undo()).toBeNull();
+      expect(await doc.redo()).toBe(true);
+      expect(await doc.redo()).toBe(true);
+      expect(doc.draftValue.value.displayName).toBe('Third');
+      expect(await doc.undo()).toBe(true);
+      expect(await doc.undo()).toBeNull();
+    }
+    settings.setEditHistoryLimit(2);
+    for (const doc of docs) {
+      edit(doc, definition, 'Fourth');
+      edit(doc, definition, 'Fifth');
+      expect(await doc.undo()).toBe(true);
+      expect(await doc.undo()).toBe(true);
+      expect(doc.draftValue.value.displayName).toBe('Second');
+    }
   });
   it.each(definitions)('$kind retains newer edits and undo while accepting the actual written baseline', async (definition) => {
     const doc = document(definition);

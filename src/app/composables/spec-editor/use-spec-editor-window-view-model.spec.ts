@@ -403,6 +403,17 @@ describe('useSpecEditorWindowViewModel save gating', () => {
     mocks.feedback.choose.mockResolvedValue(null);
   });
 
+  it('applies a settings mirror change to the live document without replacing field state', async () => {
+    const vm = await initializedViewModel();
+    for (const hullName of ['One', 'Two', 'Three']) vm.updateEditorDraft({ ...vm.editorData.value!.spec, hullName });
+    const owner = vm.schemaRuntimeContext.value!.document!;
+    expect(owner.history.undoStack).toHaveLength(3);
+    useSettingsStore().setEditHistoryLimit(1);
+    expect(owner.history.undoStack).toHaveLength(1);
+    expect(vm.schemaRuntimeContext.value!.document).toBe(owner);
+    expect(vm.editorData.value!.spec.hullName).toBe('Three');
+  });
+
   it('keeps save available for loaded specs so each click can check or retry', async () => {
     const viewModel = await initializedViewModel();
     expect(viewModel.editorData.value).not.toBeNull();

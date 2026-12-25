@@ -1,4 +1,5 @@
 import { computed, ref, shallowRef, watch } from 'vue';
+import { setUndoStackLimit } from '@/domain/edit-session';
 import { createJsonDocument, projectJsonValue, type JsonDocument } from '@/domain/json-document';
 import { prepareValue } from '@/domain/schema/game-number';
 import { prepareSchemaAtPath } from '@/domain/schema/schema-values';
@@ -56,6 +57,13 @@ export function useSpecEditorWindowViewModel(
   const baseline = shallowRef<SpecEditorData | null>(null),
     pending = shallowRef<SpecEditorData | null>(null),
     document = shallowRef<JsonDocument | null>(null);
+  watch(
+    () => settings.editHistoryLimit,
+    (limit) => {
+      if (document.value) setUndoStackLimit(document.value.history, limit);
+    },
+    { flush: 'sync' },
+  );
   const revision = ref(0),
     saving = ref(false),
     loading = ref(false),

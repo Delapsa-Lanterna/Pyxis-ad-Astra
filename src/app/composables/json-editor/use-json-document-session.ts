@@ -1,4 +1,5 @@
 import { computed, effectScope, onScopeDispose, ref, shallowRef, watch } from 'vue';
+import { setUndoStackLimit } from '@/domain/edit-session';
 import { createJsonDocument } from '@/domain/json-document';
 import { prepareValue } from '@/domain/schema/game-number';
 import { prepareSchemaAtPath } from '@/domain/schema/schema-values';
@@ -95,6 +96,11 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
     companions: companionFiles(record.nexerelin),
     historyLimit: settings.editHistoryLimit,
   });
+  watch(
+    () => settings.editHistoryLimit,
+    (limit) => setUndoStackLimit(document.history, limit),
+    { flush: 'sync' },
+  );
   const revision = ref(0),
     active = ref(false),
     saving = ref(false),

@@ -65,6 +65,7 @@ JSON 文档编辑模块提供 Mod 信息、势力、战役、装配、舰船皮�
 - `src/app/composables/use-query-read-owner.ts`：所属读取票据与读取生命周期。
 - `src/app/composables/use-snapshot-history.ts`：按 EditContext 绑定的前后值撤销历史。
 - `src/app/composables/use-visible-resource-media.ts`：可视区媒体解析。
+- `src/domain/edit-session.ts`：现有文档撤销容量与历史裁剪。
 - `src/domain/entity-write/spec-construction.ts`：装配与皮肤的正式初始内容。
 - `src/domain/field-editor/`：字段上下文、候选选项及 CSV 来源的纯投影。
 - `src/domain/json-composition.ts`：前端内容组合、来源定位、稀疏编辑及覆盖撤销。
@@ -171,7 +172,7 @@ JSON 文档编辑模块提供 Mod 信息、势力、战役、装配、舰船皮�
 - Faction 的本地改名必须由编辑会话先接纳目标与实际基线，再共同更新列表及选择，保存期间的新输入保持原控件与所属会话。
 - JSON 保存成功反馈必须在写盘及同步完成后发出一次；待同步回执由文档生命周期持有并仅重试同步。
 - JSON 文档必须按 session、Mod 根、种类及正式目标绑定身份；全部已访问文档保留草稿、基线和快照历史至 session 关闭。
-- JSON 本地保存必须保留文档快照历史；保存后撤销更新内存草稿并按实际写盘基线重算 dirty。
+- 已访问文档在活动及停用时均按当前设置立即裁剪最早的撤销记录并保留重做记录。JSON 本地保存必须保留文档快照历史；保存后撤销更新内存草稿并按实际写盘基线重算 dirty。
 - Mission 与 Faction 的写入职责分别归任务目录 owner 与势力身份 owner；修改 ID 按所属格式执行完整改名。
 - Mission 列表消费索引顺序并按索引记录展示名称，所选项完成所属详情读取后建立文档；Faction 消费 ID 排序。
 - Mission 的本地改名必须由实际保存记录共同交接草稿基线、列表与选择；保存回调保留所属版本。
