@@ -1,4 +1,5 @@
 import { afterEach } from 'vitest';
+import type { SaveWindowHandoff } from '@/orchestrators/project-sync.orchestrator';
 import { ref } from 'vue';
 import type { CommittedWriteEvent, ProjectInvalidation, SessionContentUpdate, WriteResult } from '@/shared/types';
 import { savedWriteFixture, sessionUpdateFixture } from '@/test/fixtures/write-result';
@@ -13,6 +14,7 @@ export const savedContentWorks: Array<{ content: Promise<unknown>; retryContent:
 export function beginSavedWrite<T>(
   write: (request: SaveCommandRequest) => Promise<T>,
   accept: (value: Exclude<T, void | null>) => SaveAcceptanceTask[],
+  handoff?: SaveWindowHandoff,
   complete?: (value: T) => unknown,
 ) {
   const accepting = ref(true);
@@ -25,6 +27,8 @@ export function beginSavedWrite<T>(
     if (value) {
       tasks ??= [
         ...accept(value as Exclude<T, void | null>),
+        ...(handoff?.targets ?? []),
+        ...(handoff?.refresh ? [handoff.refresh] : []),
         async () => {
           accepting.value = false;
           await complete?.(value);
@@ -55,8 +59,11 @@ export function beginSavedWrite<T>(
   };
 }
 export function withSavedCompletion(complete: (value: unknown) => unknown) {
-  return <T>(write: Parameters<typeof beginSavedWrite<T>>[0], accept: Parameters<typeof beginSavedWrite<T>>[1]) =>
-    beginSavedWrite(write, accept, complete);
+  return <T>(
+    write: Parameters<typeof beginSavedWrite<T>>[0],
+    accept: Parameters<typeof beginSavedWrite<T>>[1],
+    handoff?: SaveWindowHandoff,
+  ) => beginSavedWrite(write, accept, handoff, complete);
 }
 export function observeSavedContentFixture(
   handler: (event: CommittedWriteEvent) => ReturnType<SaveAcceptanceTask>,

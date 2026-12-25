@@ -29,12 +29,17 @@ import type { SaveTask, SaveCommandRequest } from '@/shared/runtime/command.runt
 
 type SaveHandler = (event: CommittedWriteEvent) => ReturnType<SaveAcceptanceTask>;
 type CoreHandler = (root: string, sources: readonly InvalidatedResourceScope[]) => ReturnType<SaveAcceptanceTask>;
+export interface SaveWindowHandoff {
+  targets: Array<() => Promise<void>>;
+  refresh?: SaveAcceptanceTask;
+}
 interface SavedContentHandler {
   handler: SaveHandler;
   release?: (sessionId: string) => void;
 }
 interface SaveConsumers {
   core: Set<CoreHandler>;
+  targets: WeakSet<SaveAcceptanceTask>;
   feedback?: AppFeedback;
   content: Set<SavedContentHandler>;
   identity: Set<SaveHandler>;
@@ -76,6 +81,32 @@ export function sessionContentUpdate(event: CommittedWriteEvent, sessionId: stri
   return update?.content ?? null;
 }
 
+function mergeEarlierWrite(event: CommittedWriteEvent, previous: CommittedWriteEvent) {
+  const earlier = previous.result,
+    latest = event.result;
+  const paths = earlier.changes.flatMap((change) => [change.beforePath, change.afterPath]);
+  event.result = {
+    ...latest,
+    content: null,
+    identityChanges: [...earlier.identityChanges, ...latest.identityChanges],
+    sessionUpdates: latest.sessionUpdates.map((update) => {
+      const { content } = update;
+      const prior = sessionContentUpdate(previous, update.sessionId)?.invalidation;
+      return {
+        ...update,
+        content: {
+          ...content,
+          invalidation: {
+            ...content.invalidation,
+            session: true,
+            paths: [...new Set([...(prior?.paths ?? []), ...paths, ...content.invalidation.paths])],
+          },
+        },
+      };
+    }),
+  };
+}
+
 function consumers() {
   const sync = useProjectSyncStore();
   let window = windows.get(sync);
@@ -84,6 +115,7 @@ function consumers() {
     identity = new Set<SaveHandler>();
   window = {
     core: new Set(),
+    targets: new WeakSet(),
     content,
     identity,
     ready: Promise.resolve(),
@@ -129,19 +161,12 @@ function consumers() {
       sync.setSourceStatus(delivery);
       return;
     }
+    let unchangedSessionId: string | undefined;
     if (delivery.kind === 'references') {
       const accepted = acceptReferenceRevision(delivery.snapshot);
       if (!accepted || !delivery.event) return;
-      const { unchangedSessionId } = accepted;
-      let event = delivery.event;
-      if (
-        unchangedSessionId &&
-        !sync.pending.some((entry) => entry.error && entry.event?.modRoot === '' && sessionContentUpdate(entry.event, unchangedSessionId))
-      ) {
-        const sessionUpdates = event.result.sessionUpdates.filter((update) => update.sessionId !== unchangedSessionId);
-        event = { ...event, result: { ...event.result, sessionUpdates } };
-      }
-      delivery = { kind: 'saved', requestId: `references:${delivery.snapshot.revision}`, event };
+      unchangedSessionId = accepted.unchangedSessionId;
+      delivery = { kind: 'saved', requestId: `references:${delivery.snapshot.revision}`, event: delivery.event };
     }
     if (delivery.kind === 'missing') {
       void confirmMissingSources(registration, delivery).catch((error) => recordWindowEventHandlerError(error, 'save-confirmation'));
@@ -161,56 +186,51 @@ function consumers() {
       sync.setBlocked(delivery);
       return;
     }
-    const event = delivery.event;
-    event.result.requestId = delivery.requestId;
+    const { event, requestId } = delivery;
+    event.result.requestId = requestId;
     debugLog('save.delivered', () => ({
-      requestId: delivery.requestId,
+      requestId,
       reason: event.reason,
       modRoot: event.modRoot,
       sessionId: event.sessionId ?? '',
       changes: String(event.result.changes.length),
     }));
-    for (const previous of sync.pending) {
-      if (!previous.event) continue;
-      if (!previous.error) continue;
-      if (normalizeFsPath(previous.event.modRoot) !== normalizeFsPath(event.modRoot)) continue;
-      const earlier = previous.event.result;
-      event.result = {
-        ...event.result,
-        content: null,
-        identityChanges: [...earlier.identityChanges, ...event.result.identityChanges],
-        sessionUpdates: event.result.sessionUpdates.map((update) => ({
-          ...update,
-          content: {
-            ...update.content,
-            invalidation: {
-              ...update.content.invalidation,
-              paths: [...earlier.changes.flatMap((change) => [change.beforePath, change.afterPath]), ...update.content.invalidation.paths],
-              session: true,
-            },
-          },
-        })),
-      };
-      previous.tasks.length = 0;
-      registration.sources.delete(previous.id);
-      sync.complete(previous.id);
-    }
     const tasks: PendingWriteSync['tasks'] = [
       async () => {
         if (displayReady) await displayReady;
       },
+      () => {
+        // Earlier deliveries may have failed while this one waited for its turn.
+        const targets: SaveAcceptanceTask[] = [];
+        for (const previous of sync.pending) {
+          if (previous.id === requestId) break;
+          if (!previous.error || !previous.event || normalizeFsPath(previous.event.modRoot) !== normalizeFsPath(event.modRoot)) continue;
+          if (unchangedSessionId && sessionContentUpdate(previous.event, unchangedSessionId)) unchangedSessionId = undefined;
+          mergeEarlierWrite(event, previous.event);
+          targets.push(...previous.tasks.filter((task) => registration.targets.has(task)));
+          previous.tasks.length = 0;
+          registration.sources.delete(previous.id);
+          sync.complete(previous.id);
+        }
+        if (unchangedSessionId)
+          event.result = {
+            ...event.result,
+            sessionUpdates: event.result.sessionUpdates.filter((update) => update.sessionId !== unchangedSessionId),
+          };
+        const updates: SaveAcceptanceTask[] = [];
+        if (event.reason !== 'refresh' && event.sessionId)
+          updates.push(() => useFileHistoryStore().applySnapshot(event.modRoot, event.result.history));
+        for (const update of event.result.sessionUpdates)
+          updates.push(() => {
+            const current = useProjectStore().getManifest(update.modRoot);
+            if (current && current.sessionId !== update.sessionId) return;
+            markSessionReady(update.sessionId);
+            acceptContentUpdate(update.content);
+          });
+        return [...updates, ...targets];
+      },
     ];
-    if (event.reason !== 'refresh' && event.sessionId)
-      tasks.push(() => useFileHistoryStore().applySnapshot(event.modRoot, event.result.history));
-    for (let index = 0; index < event.result.sessionUpdates.length; index++)
-      tasks.push(async () => {
-        const update = event.result.sessionUpdates[index]!;
-        const current = useProjectStore().getManifest(update.modRoot);
-        if (current && current.sessionId !== update.sessionId) return;
-        markSessionReady(update.sessionId);
-        acceptContentUpdate(update.content);
-      });
-    const source = registration.sources.get(delivery.requestId);
+    const source = registration.sources.get(requestId);
     if (source) for (const task of source.receive()) tasks.push(task);
     for (const handler of identity)
       tasks.push(async () => {
@@ -225,7 +245,7 @@ function consumers() {
     }
     for (const owner of content) tasks.push(ownedTask(owner, () => owner.handler(event)));
     const entry: PendingWriteSync = {
-      id: delivery.requestId,
+      id: requestId,
       event,
       tasks,
       running: null,
@@ -240,11 +260,12 @@ function consumers() {
 async function consume(entry: PendingContentSync): Promise<void> {
   if (entry.running) return entry.running;
   const sync = useProjectSyncStore();
-  entry.error = null;
   // Only unfinished task remains in this list. A successful callback immediately relinquishes its position.
   const window = consumers();
   const operation = window.processing.then(async () => {
     try {
+      if (!entry.tasks.length) return;
+      entry.error = null;
       while (entry.tasks.length) {
         if (windows.get(sync) !== window) return;
         const next = await entry.tasks[0]!();
@@ -325,6 +346,7 @@ function sourceAcceptance(sources: SaveConsumers['sources'], sync: ReturnType<ty
 export function beginSavedWrite<T>(
   write: (request: SaveCommandRequest) => Promise<T>,
   accept: (value: Exclude<T, void | null>) => SaveAcceptanceTask[],
+  handoff?: SaveWindowHandoff,
 ): SaveTask<T> {
   const id = crypto.randomUUID();
   const window = consumers();
@@ -333,6 +355,8 @@ export function beginSavedWrite<T>(
   const released = new Promise<never>((_, reject) => {
     release = reject;
   });
+  const targets = handoff?.targets ?? [];
+  for (const task of targets) window.targets.add(task);
   window.sources.set(id, {
     fail: release,
     receive: () => [
@@ -340,6 +364,8 @@ export function beginSavedWrite<T>(
         const value = await written;
         return value ? accept(value as Exclude<T, void | null>) : [];
       },
+      ...targets,
+      ...(handoff?.refresh ? [handoff.refresh] : []),
       () => {
         window.sources.delete(id);
       },
@@ -491,6 +517,7 @@ export function retryPendingWrites() {
 async function retryRequests(requests: ReadonlyArray<{ requestId: string; modRoot: string }>): Promise<void> {
   const sync = useProjectSyncStore();
   for (const task of requests) {
+    if (!sync.blocked.some((work) => work.requestId === task.requestId)) continue;
     const content = sync.pending.find((entry) => entry.id === task.requestId);
     infoLog('save.retry_started', () => ({ requestId: task.requestId, modRoot: task.modRoot, phase: content ? 'content' : 'native' }));
     if (content) await consume(content);

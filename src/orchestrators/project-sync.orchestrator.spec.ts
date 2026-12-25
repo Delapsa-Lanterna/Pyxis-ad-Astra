@@ -438,6 +438,125 @@ describe('ordered save consumption', () => {
     expect(useProjectSyncStore().pending).toHaveLength(0);
   });
 
+  it.each([false, true])('supersedes a failed read when the next save is already queued and retry=%s', async (retry) => {
+    const seen: number[] = [];
+    const failed = new Error('first read');
+    const resume = await listenSavedContent((saved) => {
+      seen.push(saved.result.history.revision);
+      if (seen.length === 1) throw failed;
+    });
+    const sync = useProjectSyncStore();
+    const show = pauseProjectDisplay();
+    deliver(event(1));
+    if (!retry) deliver(event(2));
+    await show();
+    await flushPromises();
+    if (retry) {
+      expect(sync.blocked.map((task) => task.requestId)).toEqual(['request-1']);
+      deliver(event(2));
+    }
+    await retryPendingWrites();
+    await flushPromises();
+    expect(seen).toEqual([1, 2]);
+    expect(mocks.report).toHaveBeenCalledExactlyOnceWith(failed, 'save-delivery');
+    expect(mocks.query.mock.calls.at(-1)).toEqual(['s1', expect.objectContaining({ session: true })]);
+    expect(sync.pending).toHaveLength(0);
+    expect(mocks.retry).not.toHaveBeenCalled();
+    resume();
+  });
+
+  it('keeps the full reference update when the preceding read fails after publication', async () => {
+    const accept = vi.fn().mockRejectedValueOnce(new Error('read first'));
+    await listenSavedContent(accept);
+    const show = pauseProjectDisplay();
+    for (const revision of [209, 210]) {
+      const next = event(revision);
+      next.reason = 'refresh';
+      next.sessionId = null;
+      next.modRoot = '';
+      next.result.identityChanges = [];
+      mocks.receive!({
+        kind: 'references',
+        snapshot: { revision, sources: [], retainedScope: { sessionId: 's1', revision: 208 } },
+        event: next,
+      });
+    }
+    await show();
+    await flushPromises();
+    expect(
+      accept.mock.calls.map(([saved]) => saved.result.sessionUpdates.map((update: { sessionId: string }) => update.sessionId)),
+    ).toEqual([['s1'], ['s1']]);
+    expect(useProjectSyncStore().pending).toHaveLength(0);
+  });
+
+  it('carries only unfinished window steps across newer receipts and retries the latest content', async () => {
+    const order: string[] = [];
+    const transfer = vi.fn(async () => {
+      order.push('retarget');
+    });
+    const release = vi
+      .fn(async () => {
+        order.push('release');
+      })
+      .mockRejectedValueOnce(new Error('release one'))
+      .mockRejectedValueOnce(new Error('release two'))
+      .mockRejectedValueOnce(new Error('release three'));
+    const local = vi.fn();
+    const stale = vi.fn();
+    const operation = beginSavedWrite(invokeSave, () => [local], { targets: [transfer, release], refresh: stale });
+    await listenSavedContent((value) => {
+      order.push('read ' + value.result.history.revision);
+    });
+    const first = event(1, 'main');
+    first.result.requestId = operation.id;
+    await flushPromises();
+    deliver(first);
+    deliver(event(2));
+    deliver(event(3));
+    await operation.result;
+    await flushPromises();
+    const sync = useProjectSyncStore();
+    expect(sync.blocked.map((work) => work.requestId)).toEqual(['request-3']);
+    expect(operation.isAccepting()).toBe(false);
+    expect(order).toEqual(['retarget']);
+    await retryPendingWrites();
+    expect(order).toEqual(['retarget', 'release', 'read 3']);
+    expect(local).toHaveBeenCalledOnce();
+    expect(transfer).toHaveBeenCalledOnce();
+    expect(release).toHaveBeenCalledTimes(4);
+    expect(stale).not.toHaveBeenCalled();
+    expect(sync.pending).toHaveLength(0);
+  });
+
+  it('skips a replaced task while retrying a different project', async () => {
+    const calls: number[] = [];
+    const other = event(5);
+    other.modRoot = 'C:/mods/other';
+    let release!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await listenSavedContent(async (saved) => {
+      calls.push(saved.result.history.revision);
+      if (calls.length <= 2) throw new Error('read');
+      if (saved.modRoot === other.modRoot) await wait;
+    });
+    deliver(other);
+    deliver(event(1));
+    await flushPromises();
+    const sync = useProjectSyncStore();
+    expect(sync.blocked.map((it) => it.requestId)).toEqual(['request-5', 'request-1']);
+    const retry = retryPendingWrites();
+    await flushPromises();
+    deliver(event(2));
+    release();
+    await retry;
+    await flushPromises();
+    expect(calls).toEqual([5, 1, 5, 2]);
+    expect(mocks.retry).not.toHaveBeenCalled();
+    expect(sync.pending).toHaveLength(0);
+  });
+
   it('owns one channel per window and keeps content subscriptions independent', async () => {
     const first = vi.fn(),
       second = vi.fn();

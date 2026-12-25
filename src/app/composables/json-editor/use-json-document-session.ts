@@ -314,14 +314,16 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
             publish(snapshot, 'save');
             sourceMissing.value = false;
           },
-          (): Promise<void> => releaseNativeWindowTargets(task.id),
-          async () => {
-            if (refreshQueued) {
-              refreshQueued = false;
+        ],
+        {
+          targets: [(): Promise<void> => releaseNativeWindowTargets(task.id)],
+          refresh: async () => {
+            if (!disposed && refreshQueued) {
               await refreshAfterSave();
+              refreshQueued = false;
             }
           },
-        ],
+        },
       );
       submittedRequestId = task.id;
       accepting.value = task.isAccepting;

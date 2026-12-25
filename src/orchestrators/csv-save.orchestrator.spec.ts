@@ -78,6 +78,7 @@ vi.mock('@/orchestrators/project-sync.orchestrator', async (importOriginal) => {
           } as unknown as WriteResult;
         },
         accept,
+        undefined,
         (result) => completeSavedWrite({ modRoot: MOD_ROOT, sessionId: SESSION_ID, label: '保存 ships CSV', result }),
       ),
   };

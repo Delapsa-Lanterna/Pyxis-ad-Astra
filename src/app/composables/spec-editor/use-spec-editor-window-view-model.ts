@@ -318,13 +318,17 @@ export function useSpecEditorWindowViewModel(
             acceptedId = result.requestId;
             publish(data, 'save');
           },
-          async () => {
-            if (disposed || owner !== document.value) return;
-            const nextId = baseline.value!.target.id;
-            if (nextId !== target.id) await retargetEntityWindow(target.sessionId, target.modRoot, target.kind, nextId);
-          },
-          release,
         ],
+        {
+          targets: [
+            async () => {
+              if (disposed || owner !== document.value) return;
+              const nextId = baseline.value!.target.id;
+              if (nextId !== target.id) await retargetEntityWindow(target.sessionId, target.modRoot, target.kind, nextId);
+            },
+            release,
+          ],
+        },
       );
       submittedId = task.id;
       accepting.value = task.isAccepting;

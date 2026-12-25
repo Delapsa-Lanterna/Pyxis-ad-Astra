@@ -8,6 +8,7 @@ import { createFieldInputs } from '@/shared/runtime/field-inputs';
 import { useSaveCommandStore } from '@/stores/save-command.store';
 import { savedWriteFixture } from '@/test/fixtures/write-result';
 import type { AppFeedback, SaveAcceptanceTask } from '@/shared/types';
+import type { SaveWindowHandoff } from '@/orchestrators/project-sync.orchestrator';
 
 const mocks = vi.hoisted(() => ({
   complete: vi.fn(),
@@ -20,11 +21,15 @@ vi.mock('@/app/composables/use-app-feedback', () => ({ useAppFeedback: () => moc
 vi.mock('@/services/window.service', () => ({ releaseNativeWindowTargets: mocks.release }));
 vi.mock('@/orchestrators/project-sync.orchestrator', async () => ({
   ...(await import('@/test/unit/project-changes')),
-  beginSavedWrite: <T>(write: () => Promise<T>, accept: (value: Exclude<T, void | null>) => SaveAcceptanceTask[]) => {
+  beginSavedWrite: <T>(
+    write: () => Promise<T>,
+    accept: (value: Exclude<T, void | null>) => SaveAcceptanceTask[],
+    handoff?: SaveWindowHandoff,
+  ) => {
     const fixture = import('@/test/unit/project-changes');
     const written = write();
     const content = fixture.then(({ beginSavedWrite }) => {
-      const pending = beginSavedWrite(() => written, accept, mocks.complete);
+      const pending = beginSavedWrite(() => written, accept, handoff, mocks.complete);
       mocks.content = pending;
       return pending.content;
     });

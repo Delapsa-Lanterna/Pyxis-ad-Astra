@@ -154,12 +154,12 @@ export function useJsonListSelection(options: {
     writing.value = true;
     operation = (async () => {
       try {
-        const save = beginSavedWrite(params.write, () => [
-          (): Promise<void> => releaseNativeWindowTargets(save.id),
-          async () => {
+        const save = beginSavedWrite(params.write, () => [], {
+          targets: [(): Promise<void> => releaseNativeWindowTargets(save.id)],
+          refresh: async () => {
             if (current() && !(await params.accept())) throw new AppError('列表内容交接尚未完成', { code: 'write.content_incomplete' });
           },
-        ]);
+        });
         currentRequestId.value = save.id;
         await save.result;
         if (!current()) return false;
