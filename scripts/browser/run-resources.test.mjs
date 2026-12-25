@@ -4,7 +4,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { readFile, access } from 'node:fs/promises';
-import { checkLocation } from './runtime.mjs';
+import { chromium } from 'playwright';
+import { checkLocation, waitForLocation } from './runtime.mjs';
 import { TestWorkspace } from '../shared/test-workspace.mjs';
 
 const execute = promisify(execFile);
@@ -38,6 +39,62 @@ test('location failure retains prior checks and both diagnostics when a screensh
     report.errors.map((message) => message.split('\n')[0]),
     ['failed: Error: location failed', 'failed screenshot: Error: capture timed out'],
   );
+});
+
+test('location checks wait for routing even with a visible child, retain the failed address and continue', async () => {
+  const browser = await chromium.launch({ channel: process.platform === 'win32' ? 'msedge' : undefined });
+  const report = { checks: /** @type {import('../shared/test-report.mjs').TestCheck[]} */ ([]), errors: /** @type {string[]} */ ([]) };
+  const failures = /** @type {string[]} */ ([]);
+  try {
+    const context = await browser.newContext();
+    for (const name of ['code-window', 'spec-window', 'preview-window']) {
+      const page = await context.newPage();
+      try {
+        await page.setContent('<iframe data-window="window-1" srcdoc="<div class=titlebar>Editor</div>"></iframe>');
+        await page.frameLocator('iframe').locator('.titlebar').waitFor();
+        const result = checkLocation(
+          report,
+          name,
+          async () => {
+            await waitForLocation(page);
+            assert.equal(await page.locator('body').getAttribute('data-location-ready'), 'true');
+          },
+          async () => {
+            failures.push(name);
+          },
+        );
+        await page.evaluate((name) => {
+          if (name === 'spec-window') {
+            const error = globalThis.document.createElement('p');
+            error.id = 'browser-location-error';
+            error.textContent = '子窗口加载失败';
+            globalThis.document.body.prepend(error);
+          } else globalThis.document.body.dataset.locationReady = 'true';
+        }, name);
+        await result;
+      } finally {
+        await page.close();
+      }
+    }
+    assert.equal(context.pages().length, 0);
+    await context.close();
+    assert.equal(browser.contexts().length, 0);
+  } finally {
+    await browser.close();
+  }
+  assert.deepEqual(
+    report.checks.map(({ name, pass }) => [name, pass]),
+    [
+      ['code-window', true],
+      ['spec-window', false],
+      ['preview-window', true],
+    ],
+  );
+  assert.deepEqual(
+    report.errors.map((message) => message.split('\n')[0]),
+    ['spec-window: Error: 子窗口加载失败'],
+  );
+  assert.deepEqual(failures, ['spec-window']);
 });
 
 test('an unmatched performance selection fails with an explicit report', async () => {

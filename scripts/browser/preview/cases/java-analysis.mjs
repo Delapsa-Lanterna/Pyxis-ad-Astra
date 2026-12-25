@@ -20,7 +20,7 @@ export async function verifyJavaAnalysis(page, artifacts) {
       await page.setViewportSize({ width, height: 1000 });
       await page.evaluate((theme) => Reflect.get(globalThis, 'browserWorkspace').setAppearance({ theme }), theme);
       await card.scrollIntoViewIfNeeded();
-      await card.screenshot({ path: join(artifacts, `${theme}-${width}.png`) });
+      await card.screenshot({ path: join(artifacts, `${theme}-${width}.png`), animations: 'disabled' });
       const bounds = await card.boundingBox();
       assert.ok(bounds && bounds.width > 0 && bounds.width <= width);
       checks.push({ theme, width, bounds });

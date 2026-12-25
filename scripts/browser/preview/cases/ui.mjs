@@ -1,17 +1,7 @@
 import { appThemes } from '../../../shared/app-themes.mjs';
-import { waitForEditorPanel } from '../../runtime.mjs';
+import { checkLocation, waitForEditorPanel, waitForLocation } from '../../runtime.mjs';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
-
-/** @param {import('playwright').Page} page */
-function diagnostics(page) {
-  const errors = /** @type {string[]} */ ([]);
-  page.on('pageerror', (error) => errors.push(error.message));
-  page.on('console', (message) => {
-    if (['error', 'warning'].includes(message.type())) errors.push(message.type() + ': ' + message.text());
-  });
-  return errors;
-}
 
 /** @param {import('playwright').Page} page @param {string} output @param {string} scene @param {string} sample */
 async function appearanceMatrix(page, output, scene, sample) {
@@ -31,7 +21,7 @@ async function appearanceMatrix(page, output, scene, sample) {
       assert.equal(await page.locator('html').getAttribute('data-theme'), immersive ? 'dark' : theme, name);
       const area = await page.locator('#app').boundingBox();
       assert.ok(area && area.height > 0 && area.x >= 0 && area.width <= width, name + ': visible test area');
-      await page.screenshot({ path: output + '/' + name + '-' + theme + '-' + width + '.png' });
+      await page.screenshot({ path: output + '/' + name + '-' + theme + '-' + width + '.png', animations: 'disabled' });
       if (scene === 'pickers') await pickerDetailsCheck(page, sample !== 'hullmods' || width === 1280);
       checks.push({ name, theme, width, accent: 'green', pass: true });
     }
@@ -196,231 +186,242 @@ async function feedbackCheck(page) {
   await page.keyboard.press('Escape');
 }
 
-/** @param {import('playwright').Browser} browser @param {string} url @param {string} output */
-export async function verifyBrowserUI(browser, url, output) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1.5 });
-  const page = await context.newPage(),
-    errors = diagnostics(page);
-  const checks = /** @type {Record<string, unknown>[]} */ ([]);
+/**
+ * @param {import('playwright').Page} page
+ * @param {string} output
+ * @param {{checks:import('../../../shared/test-report.mjs').TestCheck[],errors:string[]}} report
+ */
+export async function verifyBrowserUI(page, output, report) {
+  const url = new URL('.', page.url()).href;
+  /** @param {Record<string,unknown>} value */
+  const record = (value) => report.checks.push({ name: 'workspace: ' + JSON.stringify(value), pass: true });
   await mkdir(output, { recursive: true });
-  try {
-    await page.goto(url, { waitUntil: 'commit' });
-    const main = page.frameLocator('iframe[data-window="main"]');
-    await main.getByRole('button', { name: '进入编辑' }).first().click();
-    await main.getByRole('button', { name: '打开原版' }).click();
-    await main.getByText('远行星号原版', { exact: true }).last().waitFor();
-    await main.getByText('正在加载 Mod', { exact: true }).waitFor({ state: 'detached' });
-    checks.push({ coreOpen: true });
-    await main.locator('.mod-tab').first().click();
-    await customColorCheck(page, 'browserWorkspace');
-    assert.equal(await page.locator('a[href*="1462"]').count(), 0);
-    await page.locator('.workbench-catalog > summary').click();
-    assert.equal(await page.locator('[data-scene-id]').count(), 7);
-    assert.equal(await page.locator('[data-navigation-id]').count(), 32);
-    await page.locator('.workbench-catalog > summary').click();
-    for (const button of await main.locator('.mod-navigation-button').all()) {
-      const previous = await main.locator('.mod-navigation-button.active').allTextContents();
-      await button.click();
-      if ((await button.innerText()) === '代码编辑器') {
-        await page.waitForFunction(() =>
-          [...Reflect.get(globalThis, 'browserWorkspace').windows.values()].some((entry) => entry.context?.kind === 'code-editor'),
+  const main = page.frameLocator('iframe[data-window="main"]');
+  await main.getByRole('button', { name: '进入编辑' }).first().click();
+  await main.getByRole('button', { name: '打开原版' }).click();
+  await main.getByText('远行星号原版', { exact: true }).last().waitFor();
+  await main.getByText('正在加载 Mod', { exact: true }).waitFor({ state: 'detached' });
+  record({ coreOpen: true });
+  await main.locator('.mod-tab').first().click();
+  await customColorCheck(page, 'browserWorkspace');
+  assert.equal(await page.locator('a[href*="1462"]').count(), 0);
+  await page.locator('.workbench-catalog > summary').click();
+  assert.equal(await page.locator('[data-scene-id]').count(), 7);
+  assert.equal(await page.locator('[data-navigation-id]').count(), 32);
+  await page.locator('.workbench-catalog > summary').click();
+  for (const button of await main.locator('.mod-navigation-button').all()) {
+    const previous = await main.locator('.mod-navigation-button.active').allTextContents();
+    await button.click();
+    if ((await button.innerText()) === '代码编辑器') {
+      await page.waitForFunction(() =>
+        [...Reflect.get(globalThis, 'browserWorkspace').windows.values()].some((entry) => entry.context?.kind === 'code-editor'),
+      );
+      assert.deepEqual(await main.locator('.mod-navigation-button.active').allTextContents(), previous);
+    } else assert.match((await button.getAttribute('class')) ?? '', /\bactive\b/);
+  }
+  record({ formalNavigation: 24 });
+  /** @type {{variantId:string,index:number,slot:{id:string,type:string,size:string,mount:string},weaponId:string,weaponName:string,originalEntries:number}} */
+  const variantPlan = await page.evaluate(() => {
+    const workspace =
+      /** @type {{projects:Array<{entities:Map<string,{kind:string,id:string,data:Record<string,unknown>}>,tables:Map<string,{rows:Array<{data:Record<string,unknown>}>}>}>}} */ (
+        Reflect.get(globalThis, 'browserWorkspace')
+      );
+    const project = workspace.projects[1];
+    if (!project) throw Error('Expected the registered Mod fixture project');
+    for (const entity of project.entities.values()) {
+      if (entity.kind !== 'variant') continue;
+      const value = /** @type {{hullId:string,weaponGroups:Array<{weapons:Record<string,string>}>}} */ (entity.data),
+        hull = project.entities.get('ship:' + value.hullId),
+        groups = value.weaponGroups ?? [];
+      if (!hull || groups.length < 2) continue;
+      const occupied = new Set(groups.flatMap((group /** @type {{weapons:Record<string,string>}} */) => Object.keys(group.weapons ?? {})));
+      for (let index = 0; index < groups.length; index++) {
+        const slots = /** @type {Array<{id:string,type:string,size:string,mount:string}>} */ (hull.data.weaponSlots);
+        const slot = slots.find(
+          (slot /** @type {{id:string,type:string,size:string,mount:string}} */) =>
+            !occupied.has(slot.id) && slot.mount !== 'HIDDEN' && !['SYSTEM', 'DECORATIVE', 'STATION_MODULE'].includes(slot.type),
         );
-        assert.deepEqual(await main.locator('.mod-navigation-button.active').allTextContents(), previous);
-      } else assert.match((await button.getAttribute('class')) ?? '', /\bactive\b/);
-    }
-    checks.push({ formalNavigation: 24 });
-    /** @type {{variantId:string,index:number,slot:{id:string,type:string,size:string,mount:string},weaponId:string,weaponName:string,originalEntries:number}} */
-    const variantPlan = await page.evaluate(() => {
-      const workspace =
-        /** @type {{projects:Array<{entities:Map<string,{kind:string,id:string,data:Record<string,unknown>}>,tables:Map<string,{rows:Array<{data:Record<string,unknown>}>}>}>}} */ (
-          Reflect.get(globalThis, 'browserWorkspace')
-        );
-      const project = workspace.projects[1];
-      if (!project) throw Error('Expected the registered Mod fixture project');
-      for (const entity of project.entities.values()) {
-        if (entity.kind !== 'variant') continue;
-        const value = /** @type {{hullId:string,weaponGroups:Array<{weapons:Record<string,string>}>}} */ (entity.data),
-          hull = project.entities.get('ship:' + value.hullId),
-          groups = value.weaponGroups ?? [];
-        if (!hull || groups.length < 2) continue;
-        const occupied = new Set(
-          groups.flatMap((group /** @type {{weapons:Record<string,string>}} */) => Object.keys(group.weapons ?? {})),
-        );
-        for (let index = 0; index < groups.length; index++) {
-          const slots = /** @type {Array<{id:string,type:string,size:string,mount:string}>} */ (hull.data.weaponSlots);
-          const slot = slots.find(
-            (slot /** @type {{id:string,type:string,size:string,mount:string}} */) =>
-              !occupied.has(slot.id) && slot.mount !== 'HIDDEN' && !['SYSTEM', 'DECORATIVE', 'STATION_MODULE'].includes(slot.type),
+        if (!slot) continue;
+        const weapon = project.tables.get('weapons')?.rows.find((row /** @type {{data:Record<string,unknown>}} */) => {
+          const weaponEntity = project.entities.get('weapon:' + String(row.data.id));
+          const spec = /** @type {{size:string,type:string}|undefined} */ (weaponEntity?.data.spec);
+          return (
+            spec &&
+            spec.size === slot.size &&
+            ((slot.type === 'MISSILE' && spec.type === 'MISSILE') ||
+              (slot.type === 'ENERGY' && spec.type === 'ENERGY') ||
+              (['BALLISTIC', 'HYBRID', 'COMPOSITE', 'SYNERGY', 'UNIVERSAL'].includes(slot.type) && spec.type === 'BALLISTIC'))
           );
-          if (!slot) continue;
-          const weapon = project.tables.get('weapons')?.rows.find((row /** @type {{data:Record<string,unknown>}} */) => {
-            const weaponEntity = project.entities.get('weapon:' + String(row.data.id));
-            const spec = /** @type {{size:string,type:string}|undefined} */ (weaponEntity?.data.spec);
-            return (
-              spec &&
-              spec.size === slot.size &&
-              ((slot.type === 'MISSILE' && spec.type === 'MISSILE') ||
-                (slot.type === 'ENERGY' && spec.type === 'ENERGY') ||
-                (['BALLISTIC', 'HYBRID', 'COMPOSITE', 'SYNERGY', 'UNIVERSAL'].includes(slot.type) && spec.type === 'BALLISTIC'))
-            );
-          });
-          if (weapon)
-            return {
-              variantId: entity.id,
-              index,
-              slot: { id: slot.id, type: slot.type, size: slot.size, mount: slot.mount },
-              weaponId: String(weapon.data.id),
-              weaponName: String(weapon.data.name),
-              originalEntries: Object.keys(groups[index]?.weapons ?? {}).length,
-            };
-        }
-      }
-      throw Error('No source variant has a free compatible hull slot');
-    });
-    await page.goto(new URL('?navigation=json%3Avariants', url.endsWith('/') ? url : url + '/').href, { waitUntil: 'commit' });
-    await main.locator(`.json-entity-list-item[data-entity-id="${variantPlan.variantId}"]`).click();
-    /** @param {string} name */
-    const group = (name) =>
-      main
-        .locator('.n-collapse-item')
-        .filter({ has: main.getByText(name, { exact: true }) })
-        .last();
-    const groupName = '武器组 ' + (variantPlan.index + 1);
-    if (!(await group(groupName).evaluate((node) => node.classList.contains('n-collapse-item--active'))))
-      await group(groupName).locator('.n-collapse-item__header-main').click();
-    await group(groupName).getByRole('button', { name: '+ 添加项', exact: true }).first().click();
-    /** @type {Record<string,string>} */ const sizeLabels = { SMALL: '小型', MEDIUM: '中型', LARGE: '大型' };
-    /** @type {Record<string,string>} */ const typeLabels = {
-      BALLISTIC: '实弹',
-      ENERGY: '能量',
-      MISSILE: '导弹',
-      HYBRID: '混合',
-      COMPOSITE: '复合',
-      SYNERGY: '协同',
-      UNIVERSAL: '通用',
-    };
-    /** @type {Record<string,string>} */ const mountLabels = { HARDPOINT: '固定', TURRET: '炮塔', HIDDEN: '隐藏' };
-    const slotLabel = [
-      variantPlan.slot.id,
-      typeLabels[variantPlan.slot.type] ?? variantPlan.slot.type,
-      sizeLabels[variantPlan.slot.size] ?? variantPlan.slot.size,
-      mountLabels[variantPlan.slot.mount] ?? variantPlan.slot.mount,
-    ].join(' · ');
-    await main.locator('.n-base-select-menu').getByText(slotLabel, { exact: true }).click();
-    const slotKeys = group(groupName).locator('.field-map-key-editor');
-    assert.equal(await slotKeys.count(), variantPlan.originalEntries + 1);
-    assert.ok((await slotKeys.allInnerTexts()).includes(variantPlan.slot.id));
-    await main.getByRole('button', { name: '撤销', exact: true }).click();
-    assert.equal(await group(groupName).locator('.field-map-key-editor').count(), variantPlan.originalEntries);
-    await main.getByRole('button', { name: '重做', exact: true }).click();
-    const weapon = group(groupName)
-      .locator('.schema-field:not(.field-group)')
-      .filter({ has: main.getByText(variantPlan.slot.id, { exact: true }) })
-      .locator('.field-control .n-base-selection');
-    const weaponLabel = variantPlan.weaponName + ' (' + variantPlan.weaponId + ')';
-    await weapon.click();
-    const weaponMenu = main.locator('.n-base-select-menu:visible');
-    const weaponSearch = weapon.locator('input');
-    await weaponSearch.fill('unlisted_weapon');
-    await weaponMenu.getByText('当前值', { exact: true }).waitFor();
-    await weaponMenu.getByText('unlisted_weapon', { exact: true }).waitFor();
-    await weaponSearch.press('Control+a');
-    await weaponSearch.press('Backspace');
-    await weaponMenu.getByText(weaponLabel, { exact: true }).click();
-    await weapon.getByText(weaponLabel, { exact: true }).waitFor();
-    await main.getByRole('button', { name: '保存', exact: true }).click();
-    await page.waitForFunction(
-      ({ variantId, index, slotId, weaponId }) =>
-        Reflect.get(globalThis, 'browserWorkspace').projects[1].entities.get('variant:' + variantId).data.weaponGroups[index].weapons[
-          slotId
-        ] === weaponId,
-      { variantId: variantPlan.variantId, index: variantPlan.index, slotId: variantPlan.slot.id, weaponId: variantPlan.weaponId },
-    );
-    checks.push({
-      formalVariant: 'source slot, clear search, compatible weapon, undo, redo, save',
-      pass: true,
-      slot: variantPlan.slot.id,
-      weaponLabel,
-    });
-    const routes = /** @type {{id:string,href:string,label:string}[]} */ (
-      await page.evaluate(() => Reflect.get(globalThis, 'browserWorkspaceEntries'))
-    );
-    for (const route of routes) {
-      const routePage = await context.newPage();
-      const routeErrors = diagnostics(routePage);
-      try {
-        await routePage.goto(new URL(route.href, url).href, { waitUntil: 'commit' });
-        const routeMain = routePage.frameLocator('iframe[data-window="main"]');
-        if (route.id === 'navigation-code-editor')
-          await routePage.frameLocator('iframe[data-window^="window-"]').locator('.code-editor').waitFor();
-        else if (route.id.startsWith('navigation-'))
-          await routeMain.locator('.mod-navigation-button.active').filter({ hasText: route.label }).waitFor();
-        else if (route.id.startsWith('global-'))
-          await routeMain.getByRole('heading', { name: route.id === 'global-settings' ? '设置' : '关于', exact: true }).waitFor();
-        else if (route.id.endsWith('-window')) {
-          const child = routePage.frameLocator('iframe[data-window^="window-"]');
-          await child.locator('.titlebar').waitFor();
-          if (route.id === 'spec-window') await waitForEditorPanel(child, 'spec', 'ship');
-          if (route.id === 'immersive-window') await waitForEditorPanel(child, 'immersive', 'variant');
-          if (route.id === 'text-window') await child.locator('.text-editor-page .cm-content').waitFor();
-          if (route.id === 'code-window') await child.locator('.code-editor .cm-content').waitFor();
-          if (route.id === 'preview-window') await child.locator('.preview-canvas-stage[aria-busy="false"]').waitFor();
-        } else await routeMain.getByRole('button', { name: '进入编辑' }).first().waitFor();
-        checks.push({ route: route.id, pass: true });
-      } finally {
-        await routePage.close();
-        errors.push(...routeErrors);
+        });
+        if (weapon)
+          return {
+            variantId: entity.id,
+            index,
+            slot: { id: slot.id, type: slot.type, size: slot.size, mount: slot.mount },
+            weaponId: String(weapon.data.id),
+            weaponName: String(weapon.data.name),
+            originalEntries: Object.keys(groups[index]?.weapons ?? {}).length,
+          };
       }
     }
-    await page.goto(url, { waitUntil: 'commit' });
-    await main.getByRole('button', { name: '进入编辑' }).first().waitFor();
-    await page.locator('.workbench-menu').first().locator('summary').click();
-    for (const { selector, buttonName } of [
-      { selector: '规格窗口类型', buttonName: '规格编辑器' },
-      { selector: '沉浸式窗口类型', buttonName: '沉浸式编辑器' },
-    ])
-      for (const kind of await page
-        .getByLabel(selector)
-        .locator('option')
-        .evaluateAll((options) => options.map((option) => /** @type {HTMLOptionElement} */ (option).value))) {
-        await page.getByLabel(selector).selectOption(kind);
-        await page.getByRole('button', { name: buttonName, exact: true }).click();
-        const frame = page.locator('iframe[data-window^="window-"]').last(),
-          child = frame.contentFrame();
-        await child.locator('.titlebar-button.close').waitFor();
-        await page.waitForFunction(
-          (label) => Reflect.get(globalThis, 'browserWorkspace').windows.get(label)?.ready === true,
-          await frame.getAttribute('data-window'),
-        );
-        await waitForEditorPanel(child, selector === '规格窗口类型' ? 'spec' : 'immersive', kind);
-        await page.screenshot({ path: output + '/' + buttonName + '-' + kind + '.png' });
-        await child.locator('.titlebar-button.close').click();
-        await frame.waitFor({ state: 'detached' });
-        checks.push({ window: buttonName, kind, closed: true });
-      }
-    const scenes = /** @type {{id:string,href:string,samples:string[],selector:string}[]} */ (
-      await page.evaluate(() => Reflect.get(globalThis, 'browserScenarios'))
-    );
-    for (const scene of scenes.filter((item) => item.id !== 'workspace')) {
-      await page.goto(new URL(scene.href, url).href, { waitUntil: 'commit' });
-      await page.locator('#status[data-ready="true"]').waitFor();
-      for (const sample of scene.samples) {
-        if (scene.samples.length > 1) {
-          await page.getByLabel('场景样本').selectOption(sample);
-          await page.locator('#status[data-ready="true"]').waitFor();
-        }
-        await page.locator(scene.selector).first().waitFor();
-        if (scene.id === 'immersive') await waitForEditorPanel(page, 'immersive', sample);
-        if (scene.id === 'fields') await fieldsCheck(page);
-        if (scene.id === 'resources') await resourceCheck(page);
-        if (scene.id === 'feedback') await feedbackCheck(page);
-        if (scene.id === 'pickers') await pickerCheck(page);
-        checks.push(...(await appearanceMatrix(page, output, scene.id, sample)));
-      }
+    throw Error('No source variant has a free compatible hull slot');
+  });
+  await page.goto(new URL('?navigation=json%3Avariants', url).href);
+  await waitForLocation(page);
+  await main.locator(`.json-entity-list-item[data-entity-id="${variantPlan.variantId}"]`).click();
+  /** @param {string} name */
+  const group = (name) =>
+    main
+      .locator('.n-collapse-item')
+      .filter({ has: main.getByText(name, { exact: true }) })
+      .last();
+  const groupName = '武器组 ' + (variantPlan.index + 1);
+  if (!(await group(groupName).evaluate((node) => node.classList.contains('n-collapse-item--active'))))
+    await group(groupName).locator('.n-collapse-item__header-main').click();
+  await group(groupName).getByRole('button', { name: '+ 添加项', exact: true }).first().click();
+  /** @type {Record<string,string>} */ const sizeLabels = { SMALL: '小型', MEDIUM: '中型', LARGE: '大型' };
+  /** @type {Record<string,string>} */ const typeLabels = {
+    BALLISTIC: '实弹',
+    ENERGY: '能量',
+    MISSILE: '导弹',
+    HYBRID: '混合',
+    COMPOSITE: '复合',
+    SYNERGY: '协同',
+    UNIVERSAL: '通用',
+  };
+  /** @type {Record<string,string>} */ const mountLabels = { HARDPOINT: '固定', TURRET: '炮塔', HIDDEN: '隐藏' };
+  const slotLabel = [
+    variantPlan.slot.id,
+    typeLabels[variantPlan.slot.type] ?? variantPlan.slot.type,
+    sizeLabels[variantPlan.slot.size] ?? variantPlan.slot.size,
+    mountLabels[variantPlan.slot.mount] ?? variantPlan.slot.mount,
+  ].join(' · ');
+  await main.locator('.n-base-select-menu').getByText(slotLabel, { exact: true }).click();
+  const slotKeys = group(groupName).locator('.field-map-key-editor');
+  assert.equal(await slotKeys.count(), variantPlan.originalEntries + 1);
+  assert.ok((await slotKeys.allInnerTexts()).includes(variantPlan.slot.id));
+  await main.getByRole('button', { name: '撤销', exact: true }).click();
+  assert.equal(await group(groupName).locator('.field-map-key-editor').count(), variantPlan.originalEntries);
+  await main.getByRole('button', { name: '重做', exact: true }).click();
+  const weapon = group(groupName)
+    .locator('.schema-field:not(.field-group)')
+    .filter({ has: main.getByText(variantPlan.slot.id, { exact: true }) })
+    .locator('.field-control .n-base-selection');
+  const weaponLabel = variantPlan.weaponName + ' (' + variantPlan.weaponId + ')';
+  await weapon.click();
+  const weaponMenu = main.locator('.n-base-select-menu:visible');
+  const weaponSearch = weapon.locator('input');
+  await weaponSearch.fill('unlisted_weapon');
+  await weaponMenu.getByText('当前值', { exact: true }).waitFor();
+  await weaponMenu.getByText('unlisted_weapon', { exact: true }).waitFor();
+  await weaponSearch.press('Control+a');
+  await weaponSearch.press('Backspace');
+  await weaponMenu.getByText(weaponLabel, { exact: true }).click();
+  await weapon.getByText(weaponLabel, { exact: true }).waitFor();
+  await main.getByRole('button', { name: '保存', exact: true }).click();
+  await page.waitForFunction(
+    ({ variantId, index, slotId, weaponId }) =>
+      Reflect.get(globalThis, 'browserWorkspace').projects[1].entities.get('variant:' + variantId).data.weaponGroups[index].weapons[
+        slotId
+      ] === weaponId,
+    { variantId: variantPlan.variantId, index: variantPlan.index, slotId: variantPlan.slot.id, weaponId: variantPlan.weaponId },
+  );
+  record({
+    formalVariant: 'source slot, clear search, compatible weapon, undo, redo, save',
+    pass: true,
+    slot: variantPlan.slot.id,
+    weaponLabel,
+  });
+  const routes = /** @type {{id:string,href:string,label:string}[]} */ (
+    await page.evaluate(() => Reflect.get(globalThis, 'browserWorkspaceEntries'))
+  );
+  for (const route of routes) {
+    const routePage = await page.context().newPage();
+    const repeated = new Set();
+    routePage.on('request', (request) => {
+      if (
+        request.resourceType() === 'script' &&
+        new URL(request.url()).pathname.includes('/src/test/browser/game/') &&
+        request.frame().parentFrame()
+      )
+        repeated.add(request.url());
+    });
+    try {
+      await checkLocation(
+        report,
+        'workspace: ' + route.id + ' ' + route.href,
+        async () => {
+          await routePage.goto(new URL(route.href, url).href);
+          await waitForLocation(routePage);
+          const routeMain = routePage.frameLocator('iframe[data-window="main"]');
+          if (route.id === 'navigation-code-editor')
+            await routePage.frameLocator('iframe[data-window^="window-"]').locator('.code-editor').waitFor();
+          else if (route.id.startsWith('navigation-'))
+            await routeMain.locator('.mod-navigation-button.active').filter({ hasText: route.label }).waitFor();
+          else if (route.id.startsWith('global-'))
+            await routeMain.getByRole('heading', { name: route.id === 'global-settings' ? '设置' : '关于', exact: true }).waitFor();
+          else if (route.id.endsWith('-window')) {
+            const child = routePage.frameLocator('iframe[data-window^="window-"]');
+            await child.locator('.titlebar').waitFor();
+            if (route.id === 'spec-window') await waitForEditorPanel(child, 'spec', 'ship');
+            if (route.id === 'immersive-window') await waitForEditorPanel(child, 'immersive', 'variant');
+            if (route.id === 'text-window') await child.locator('.text-editor-page .cm-content').waitFor();
+            if (route.id === 'code-window') await child.locator('.code-editor .cm-content').waitFor();
+            if (route.id === 'preview-window') await child.locator('.preview-canvas-stage[aria-busy="false"]').waitFor();
+          } else await routeMain.getByRole('button', { name: '进入编辑' }).first().waitFor();
+          assert.equal(repeated.size, 0, '嵌入窗口重复加载游戏样本：' + [...repeated].slice(0, 3).join('，'));
+        },
+        () => routePage.screenshot({ path: output + '/failure-' + report.checks.length + '.png' }),
+      );
+    } finally {
+      await routePage.close();
     }
-    assert.deepEqual(errors, [], 'browser console and exceptions');
-    return checks;
-  } finally {
-    await context.close();
+  }
+  await page.goto(url);
+  await waitForLocation(page);
+  await main.getByRole('button', { name: '进入编辑' }).first().waitFor();
+  await page.locator('.workbench-menu').first().locator('summary').click();
+  for (const { selector, buttonName } of [
+    { selector: '规格窗口类型', buttonName: '规格编辑器' },
+    { selector: '沉浸式窗口类型', buttonName: '沉浸式编辑器' },
+  ])
+    for (const kind of await page
+      .getByLabel(selector)
+      .locator('option')
+      .evaluateAll((options) => options.map((option) => /** @type {HTMLOptionElement} */ (option).value))) {
+      await page.getByLabel(selector).selectOption(kind);
+      await page.getByRole('button', { name: buttonName, exact: true }).click();
+      const frame = page.locator('iframe[data-window^="window-"]').last(),
+        child = frame.contentFrame();
+      await child.locator('.titlebar-button.close').waitFor();
+      await page.waitForFunction(
+        (label) => Reflect.get(globalThis, 'browserWorkspace').windows.get(label)?.ready === true,
+        await frame.getAttribute('data-window'),
+      );
+      await waitForEditorPanel(child, selector === '规格窗口类型' ? 'spec' : 'immersive', kind);
+      await page.screenshot({ path: output + '/' + buttonName + '-' + kind + '.png' });
+      await child.locator('.titlebar-button.close').click();
+      await frame.waitFor({ state: 'detached' });
+      record({ window: buttonName, kind, closed: true });
+    }
+  const scenes = /** @type {{id:string,href:string,samples:string[],selector:string}[]} */ (
+    await page.evaluate(() => Reflect.get(globalThis, 'browserScenarios'))
+  );
+  for (const scene of scenes.filter((item) => item.id !== 'workspace')) {
+    await page.goto(new URL(scene.href, url).href, { waitUntil: 'commit' });
+    await page.locator('#status[data-ready="true"]').waitFor();
+    for (const sample of scene.samples) {
+      if (scene.samples.length > 1) {
+        await page.getByLabel('场景样本').selectOption(sample);
+        await page.locator('#status[data-ready="true"]').waitFor();
+      }
+      await page.locator(scene.selector).first().waitFor();
+      if (scene.id === 'immersive') await waitForEditorPanel(page, 'immersive', sample);
+      if (scene.id === 'fields') await fieldsCheck(page);
+      if (scene.id === 'resources') await resourceCheck(page);
+      if (scene.id === 'feedback') await feedbackCheck(page);
+      if (scene.id === 'pickers') await pickerCheck(page);
+      for (const result of await appearanceMatrix(page, output, scene.id, sample)) record(result);
+    }
   }
 }

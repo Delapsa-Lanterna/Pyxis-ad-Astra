@@ -1,18 +1,15 @@
-import { createBrowserHost } from '../host';
 import { scenarios, scenarioHref, workspaceEntries, sampleLabels, sampleSelector, type ScenarioOptions } from './scenarios';
 import { listen, eventListenerCount } from '../runtime/events';
-import { createBrowserWorkspace, workspaceClient } from '../workspace-runtime';
-import WorkspaceShell from './WorkspaceShell.vue';
+import type { BrowserWorkspace } from '../workspace-runtime';
+import { workspaceClient } from '../workspace-client';
 import { createApp, watch } from 'vue';
 import { readBrowserLocation, locationHref } from '../location';
 import { startBrowserRouting, showLocationError } from '../routing';
 import type { BrowserLocation } from '../location';
-import { mountBrowserWindow } from '../windows';
 import { until } from '../timing';
 import appIcon from '@/assets/app-icon.svg';
 import { mountSceneAppearance } from '../appearance';
 import { mountBrowserHeader } from '../header';
-import { createGamePreview } from './game-preview';
 import '@/styles/style.css';
 import '../browser.css';
 
@@ -35,37 +32,7 @@ document.title =
         ? '应用子窗口 · 浏览器验收'
         : '前端测试工作区';
 if ((!query.has('scene') || (query.get('view') !== 'scene' && query.has('view'))) && !query.has('window')) {
-  document.body.classList.add('browser-preview-layout');
-  const controls = document.querySelector<HTMLElement>('#controls')!;
-  controls.replaceChildren();
-  const workspace = createBrowserWorkspace(window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-  (window as Window & { browserWorkspace?: typeof workspace }).browserWorkspace = workspace;
-  createApp(WorkspaceShell, { workspace }).mount('#app');
-  void (async () => {
-    const requested = readBrowserLocation(location.search);
-    if (query.has('navigation')) await navigateInitial(workspace, query.get('navigation')!);
-    if (query.has('page')) await navigateGlobal(query.get('page')!);
-    if (requested.sampleWindow) {
-      const kinds = {
-        'code-window': 'code-editor',
-        'spec-window': 'editor',
-        'text-window': 'text-editor',
-        'immersive-window': 'immersive-editor',
-        'preview-window': 'weapon-fire-preview',
-      } as const;
-      await workspace.openSampleWindow(kinds[requested.sampleWindow]);
-    }
-    if (query.has('view')) {
-      startBrowserRouting(workspace, requested);
-      return;
-    }
-    await until(() => workspace.locations.clients.has('main'), '链接定位入口');
-    const child = [...workspace.windows.keys()].findLast((label) => label !== 'main');
-    if (child) await until(() => workspace.locations.clients.has(child), '子窗口链接入口');
-    const initial = workspace.locations.clients.get(child ?? 'main')!.read() ?? { view: 'workspace' };
-    if (requested.sampleWindow) initial.sampleWindow = requested.sampleWindow;
-    startBrowserRouting(workspace, initial);
-  })().catch(showLocationError);
+  void startWorkspace().catch(showLocationError);
 } else {
   document.body.dataset.workspaceBridge = String(Boolean(workspaceClient()));
   void workspaceWindows().catch((error) => {
@@ -80,7 +47,43 @@ if ((!query.has('scene') || (query.get('view') !== 'scene' && query.has('view'))
     document.querySelector('#app')?.replaceChildren(output);
   });
 }
-async function navigateInitial(workspace: ReturnType<typeof createBrowserWorkspace>, id: string) {
+async function startWorkspace() {
+  document.body.classList.add('browser-preview-layout');
+  const controls = document.querySelector<HTMLElement>('#controls')!;
+  controls.replaceChildren();
+  const [{ createBrowserWorkspace }, { default: WorkspaceShell }] = await Promise.all([
+    import('../workspace-runtime'),
+    import('./WorkspaceShell.vue'),
+  ]);
+  await import('./game-files');
+  const workspace = createBrowserWorkspace(window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  (window as Window & { browserWorkspace?: typeof workspace }).browserWorkspace = workspace;
+  createApp(WorkspaceShell, { workspace }).mount('#app');
+  const requested = readBrowserLocation(location.search);
+  if (query.has('navigation')) await navigateInitial(workspace, query.get('navigation')!);
+  if (query.has('page')) await navigateGlobal(query.get('page')!);
+  if (requested.sampleWindow) {
+    const kinds = {
+      'code-window': 'code-editor',
+      'spec-window': 'editor',
+      'text-window': 'text-editor',
+      'immersive-window': 'immersive-editor',
+      'preview-window': 'weapon-fire-preview',
+    } as const;
+    await workspace.openSampleWindow(kinds[requested.sampleWindow]);
+  }
+  if (query.has('view')) {
+    startBrowserRouting(workspace, requested);
+    return;
+  }
+  await until(() => workspace.locations.clients.has('main'), '链接定位入口');
+  const child = [...workspace.windows.keys()].findLast((label) => label !== 'main');
+  if (child) await until(() => workspace.locations.clients.has(child), '子窗口链接入口');
+  const initial = workspace.locations.clients.get(child ?? 'main')!.read() ?? { view: 'workspace' };
+  if (requested.sampleWindow) initial.sampleWindow = requested.sampleWindow;
+  startBrowserRouting(workspace, initial);
+}
+async function navigateInitial(workspace: BrowserWorkspace, id: string) {
   const item = workspace.navigation.find((entry) => entry.id === id)!;
   const frame = () => document.querySelector<HTMLIFrameElement>('iframe[data-window="main"]')!.contentDocument!;
   await until(() => Boolean(frame()?.querySelector('.mod-card-actions button')), '工作区入口');
@@ -104,8 +107,10 @@ async function navigateGlobal(page: string) {
   item()!.click();
 }
 async function workspaceWindows() {
-  if (query.has('window')) await mountBrowserWindow();
-  else if (query.has('scene')) await startScene();
+  if (query.has('window')) {
+    const { mountBrowserWindow } = await import('../windows');
+    await mountBrowserWindow();
+  } else if (query.has('scene')) await startScene();
 }
 async function startScene() {
   const destination = query.has('view') ? readBrowserLocation(location.search) : readBrowserLocation('view=scene&' + query.toString());
@@ -134,6 +139,8 @@ async function startScene() {
     controls.querySelector<HTMLElement>('.testbed-actions')!,
     status,
   );
+  const [{ createBrowserHost }, { createGamePreview }] = await Promise.all([import('../host'), import('./game-preview')]);
+  await import('./game-files');
   const host = createBrowserHost(element);
   let appearance: ReturnType<typeof mountSceneAppearance> | undefined;
   const options: ScenarioOptions = {

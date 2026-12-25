@@ -86,7 +86,9 @@ export async function verifySourceActions(page, output) {
     for (const width of [800, 1280]) {
       await page.setViewportSize({ width, height: 900 });
       await page.evaluate((theme) => Reflect.get(globalThis, 'browserWorkspace').setAppearance({ theme }), theme);
-      await editor.locator('.code-editor').screenshot({ path: join(output, `source-actions-${theme}-${width}.png`) });
+      await editor
+        .locator('.code-editor')
+        .screenshot({ path: join(output, `source-actions-${theme}-${width}.png`), animations: 'disabled' });
     }
   return [{ name: 'automatic completion, typed parameter hints, preview, grouped undo/redo and batch save', pass: true }];
 }

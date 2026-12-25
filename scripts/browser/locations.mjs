@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { parseArgs } from 'node:util';
 import { fileHash } from '../shared/test-output.mjs';
-import { checkLocation, runBrowser, waitForEditorPanel } from './runtime.mjs';
+import { checkLocation, runBrowser, waitForEditorPanel, waitForLocation } from './runtime.mjs';
 import { demoBase } from './build.mjs';
 import { serve } from './serve.mjs';
 
@@ -47,19 +47,8 @@ await runBrowser('preview', values, async ({ newPage, artifacts }) => {
     const target = new URL(base);
     target.search = new URLSearchParams(parameters).toString();
     await page.goto(target.href);
-    await ready();
+    await waitForLocation(page);
   }
-  async function ready() {
-    await page.waitForFunction(
-      () => globalThis.document.body.dataset.locationReady === 'true' || globalThis.document.querySelector('#browser-location-error'),
-    );
-    assert.equal(
-      await page.locator('#browser-location-error').count(),
-      0,
-      (await page.locator('#browser-location-error').allTextContents()).join('\n'),
-    );
-  }
-  await page.waitForFunction(() => globalThis.document.body.dataset.locationReady === 'true');
   const tablePages = await page.evaluate(() => {
     const entries = /** @type {{id: string}[]} */ (Reflect.get(globalThis, 'browserWorkspaceEntries'));
     return entries.filter(({ id }) => id.startsWith('navigation-table:')).map(({ id }) => id.slice('navigation-table:'.length));
@@ -136,7 +125,7 @@ await runBrowser('preview', values, async ({ newPage, artifacts }) => {
       .waitFor();
     assert.equal(await main().locator('.csv-grid-record.selected').getAttribute('data-row-key'), row.key);
     await page.reload();
-    await page.waitForFunction(() => globalThis.document.body.dataset.locationReady === 'true');
+    await waitForLocation(page);
     assert.equal(await main().locator('.csv-grid-record.selected').getAttribute('data-row-key'), row.key);
   });
   for (const [kind, destination] of /** @type {[string,string][]} */ ([
@@ -199,7 +188,7 @@ await runBrowser('preview', values, async ({ newPage, artifacts }) => {
         if (blazar) await page.screenshot({ path: artifacts + '/blazar.png', fullPage: true });
         if (blazar || project === core) {
           await page.reload();
-          await ready();
+          await waitForLocation(page);
           await verify();
         }
       });
@@ -288,7 +277,7 @@ await runBrowser('preview', values, async ({ newPage, artifacts }) => {
       await editor.locator('.cm-content').press('ArrowDown');
       await page.waitForURL(/line=4/);
       await page.goBack();
-      await page.waitForFunction(() => globalThis.document.body.dataset.locationReady === 'true');
+      await waitForLocation(page);
       assert.equal(new URL(page.url()).searchParams.get('line'), '3');
     });
   await check('file browser selected path', async () => {
@@ -297,11 +286,11 @@ await runBrowser('preview', values, async ({ newPage, artifacts }) => {
   });
   await check('sample code window refresh', async () => {
     await page.goto(new URL('?sampleWindow=code-window', base).href);
-    await page.waitForFunction(() => globalThis.document.body.dataset.locationReady === 'true');
+    await waitForLocation(page);
     await page.frameLocator('iframe[data-window^="window-"]').locator('.code-editor-tabs .mod-tab').nth(2).waitFor();
     assert.equal(new URL(page.url()).searchParams.get('sampleWindow'), 'code-window');
     await page.reload();
-    await page.waitForFunction(() => globalThis.document.body.dataset.locationReady === 'true');
+    await waitForLocation(page);
     await page.frameLocator('iframe[data-window^="window-"]').locator('.code-editor-tabs .mod-tab').nth(2).waitFor();
   });
   await check('history synchronization', async () => {
@@ -355,7 +344,7 @@ await runBrowser('preview', values, async ({ newPage, artifacts }) => {
       const target = new URL('testbed/', base);
       target.search = new URLSearchParams({ view: 'testbed', scene, count: '3', warmup: '0', rounds: '1' }).toString();
       await page.goto(target.href);
-      await page.waitForFunction(() => globalThis.document.body.dataset.locationReady === 'true');
+      await waitForLocation(page);
       assert.equal(await page.locator('#scene').inputValue(), scene);
       assert.equal(await page.locator('#count').inputValue(), '3');
     });
@@ -363,7 +352,7 @@ await runBrowser('preview', values, async ({ newPage, artifacts }) => {
   await check('testbed root link', async () => {
     await page.goto(new URL('?view=testbed&scene=ship&count=3', base).href);
     await page.waitForURL(/\/testbed\//);
-    await page.waitForFunction(() => globalThis.document.body.dataset.locationReady === 'true');
+    await waitForLocation(page);
     assert.equal(await page.locator('#scene').inputValue(), 'ship');
   });
   await check('missing wing keeps its address until navigation', async () => {
@@ -382,7 +371,7 @@ await runBrowser('preview', values, async ({ newPage, artifacts }) => {
     assert.equal(page.url(), target.href);
     await main().getByRole('button', { name: '关于', exact: true }).click();
     await page.waitForURL(/view=about/);
-    await ready();
+    await waitForLocation(page);
     await main().getByRole('heading', { name: '关于', exact: true }).waitFor();
   });
   await check('invalid link feedback', async () => {

@@ -173,10 +173,12 @@ export async function verifyEditors(page, output) {
       await page.setViewportSize({ width, height: 900 });
       await page.evaluate((theme) => Reflect.get(globalThis, 'browserWorkspace').setAppearance({ theme }), theme);
       await editor.getByRole('button', { name: '查找与替换', exact: true }).click();
-      await editor.locator('.code-editor').screenshot({ path: join(output, 'code-editor-' + theme + '-' + width + '.png') });
+      await editor
+        .locator('.code-editor')
+        .screenshot({ path: join(output, 'code-editor-' + theme + '-' + width + '.png'), animations: 'disabled' });
       await editor.getByRole('textbox', { name: '查找', exact: true }).press('Escape');
       await editor.getByRole('button', { name: '打开代码总览', exact: true }).click();
-      await overview.screenshot({ path: join(output, 'code-overview-' + theme + '-' + width + '.png') });
+      await overview.screenshot({ path: join(output, 'code-overview-' + theme + '-' + width + '.png'), animations: 'disabled' });
       await editor.getByRole('tab').filter({ hasText: 'Third.java' }).click();
       checks.push({ name: theme + '-' + width, pass: true });
     }
@@ -221,7 +223,7 @@ export async function verifyEditors(page, output) {
   for (const theme of appThemes) {
     await page.setViewportSize({ width: 1602, height: 900 });
     await page.evaluate((theme) => Reflect.get(globalThis, 'browserWorkspace').setAppearance({ theme }), theme);
-    await editor.locator('.code-editor').screenshot({ path: join(output, 'code-empty-' + theme + '.png') });
+    await editor.locator('.code-editor').screenshot({ path: join(output, 'code-empty-' + theme + '.png'), animations: 'disabled' });
   }
   checks.push({ name: 'all documents released', pass: true });
   checks.push(...(await verifyTextEditor(page, output)));
@@ -291,7 +293,9 @@ async function verifyTextEditor(page, output) {
       await page.setViewportSize({ width, height: 900 });
       await page.evaluate((theme) => Reflect.get(globalThis, 'browserWorkspace').setAppearance({ theme }), theme);
       await frame.getByRole('button', { name: '查找与替换', exact: true }).click();
-      await frame.locator('.text-editor-page').screenshot({ path: join(output, 'text-editor-' + theme + '-' + width + '.png') });
+      await frame
+        .locator('.text-editor-page')
+        .screenshot({ path: join(output, 'text-editor-' + theme + '-' + width + '.png'), animations: 'disabled' });
       await frame.getByRole('textbox', { name: '查找', exact: true }).press('Escape');
     }
   await frame.getByTitle('关闭', { exact: true }).click();

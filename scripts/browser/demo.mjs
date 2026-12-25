@@ -117,7 +117,7 @@ try {
           .evaluate((node) => Reflect.get(globalThis, 'getComputedStyle')(node).getPropertyValue('--color-primary')),
         outerColor,
       );
-      await page.screenshot({ path: `${output}/${width}-${dark ? 'dark' : 'light'}.png` });
+      await page.screenshot({ path: `${output}/${width}-${dark ? 'dark' : 'light'}.png`, animations: 'disabled' });
       checks.push(`${width} ${dark ? '深色' : '浅色'}`);
     }
   }

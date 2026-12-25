@@ -23,6 +23,13 @@ export async function checkLocation(report, name, work, screenshot) {
   }
 }
 
+/** @param {import('playwright').Page} page */
+export async function waitForLocation(page) {
+  const error = page.locator('#browser-location-error');
+  await page.locator('body[data-location-ready="true"]').or(error).first().waitFor({ state: 'attached' });
+  if (await error.count()) throw Error(await error.innerText());
+}
+
 /**
  * @param {import('playwright').FrameLocator | import('playwright').Page} scope
  * @param {'spec' | 'immersive'} view
@@ -66,10 +73,13 @@ export async function runBrowser(kind, options, operation) {
       contexts.add(context);
       context.once('close', () => contexts.delete(context));
       context.on('page', (page) => {
-        page.on('pageerror', (error) => errors.push(error.stack ?? error.message));
+        page.on('pageerror', (error) => errors.push(page.url() + ': ' + (error.stack ?? error.message)));
         page.on('crash', () => errors.push('Page crashed: ' + page.url()));
         page.on('console', (message) => {
-          if (['warning', 'error'].includes(message.type())) errors.push(message.type() + ': ' + message.text());
+          if (['warning', 'error'].includes(message.type())) {
+            const source = message.location().url;
+            errors.push(page.url() + ' ' + message.type() + ': ' + message.text() + (source ? ' (' + source + ')' : ''));
+          }
         });
         page.on('response', (response) => {
           if (response.status() >= 400) errors.push(response.status() + ': ' + response.url());
@@ -77,7 +87,8 @@ export async function runBrowser(kind, options, operation) {
       });
       const page = await context.newPage();
       await page.goto(url);
-      await page.waitForFunction((owner) => owner in globalThis, kind === 'preview' ? 'browserWorkspace' : 'testbed');
+      if (kind === 'preview') await waitForLocation(page);
+      else await page.waitForFunction(() => 'testbed' in globalThis);
       const response = await page.request.get(new URL('environment', url).href);
       return {
         page,

@@ -110,7 +110,9 @@ export async function verifyCodeWorkspace(page, output) {
       await page.setViewportSize({ width, height: 900 });
       await page.evaluate((theme) => Reflect.get(globalThis, 'browserWorkspace').setAppearance({ theme }), theme);
       await tree.getByRole('button', { name: 'Code sample', exact: true }).waitFor();
-      await editor.locator('.code-editor').screenshot({ path: join(output, `code-workspace-${theme}-${width}.png`) });
+      await editor
+        .locator('.code-editor')
+        .screenshot({ path: join(output, `code-workspace-${theme}-${width}.png`), animations: 'disabled' });
     }
   return [
     {

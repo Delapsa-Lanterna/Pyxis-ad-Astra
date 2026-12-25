@@ -46,8 +46,12 @@ export async function verifyJavaProject(page, output) {
       await page.setViewportSize({ width, height: 1000 });
       await page.evaluate((theme) => Reflect.get(globalThis, 'browserWorkspace').setAppearance({ theme }), theme);
       await editor.locator('.code-overview').evaluate((element) => element.scrollTo({ top: 0 }));
-      await editor.locator('.code-overview').screenshot({ path: join(output, `java-project-${theme}-${width}.png`) });
-      await editor.getByRole('region', { name: '工程任务与产物' }).screenshot({ path: join(output, `java-build-${theme}-${width}.png`) });
+      await editor
+        .locator('.code-overview')
+        .screenshot({ path: join(output, `java-project-${theme}-${width}.png`), animations: 'disabled' });
+      await editor
+        .getByRole('region', { name: '工程任务与产物' })
+        .screenshot({ path: join(output, `java-build-${theme}-${width}.png`), animations: 'disabled' });
     }
   const main = page.frameLocator('iframe[data-window="main"]');
   await main.getByRole('button', { name: '工作区菜单', exact: true }).click();
@@ -107,7 +111,9 @@ export async function verifyJavaProject(page, output) {
     for (const width of [1602, 2242]) {
       await page.setViewportSize({ width, height: 1000 });
       await page.evaluate((theme) => Reflect.get(globalThis, 'browserWorkspace').setAppearance({ theme }), theme);
-      await editor.getByRole('region', { name: '工程任务与产物' }).screenshot({ path: join(output, `gradle-tasks-${theme}-${width}.png`) });
+      await editor
+        .getByRole('region', { name: '工程任务与产物' })
+        .screenshot({ path: join(output, `gradle-tasks-${theme}-${width}.png`), animations: 'disabled' });
     }
   return [{ name: 'project overview, settings, local reuse, build result, deployment preview cancellation and theme layouts', pass: true }];
 }

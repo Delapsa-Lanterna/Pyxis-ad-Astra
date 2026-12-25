@@ -1,6 +1,6 @@
 import type { ScenarioOptions } from '../contracts';
 import { createWorkspaceProject } from '../project';
-import { coreRoot, workspaceRoots } from './game-files';
+import { coreRoot, workspaceRoots } from '../sample-data';
 import { gameCatalog, gameCatalogSources } from '../queries';
 
 export function createGamePreview(options: ScenarioOptions, mod?: string, id?: string) {
