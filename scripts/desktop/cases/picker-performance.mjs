@@ -9,6 +9,15 @@ import { performanceScenarios } from '../../shared/performance-scenarios.mjs';
 /** @typedef {{command:string,catalog?:string,start:number,duration:number,failure?:string}} CommandSample */
 /** @typedef {{action:number,ready:number,observed:number,states:string[]}} PickerSave */
 
+export function pickerSaveReady() {
+  const failed = /** @type {CommandSample[]} */ (Reflect.get(globalThis, '__immersiveCalls')).find(
+    (call) => (call.command === 'prepare_joint_edit' || call.command === 'save_project') && call.failure,
+  );
+  if (failed) throw Error(failed.command + ' failed: ' + failed.failure);
+  const status = globalThis.document.querySelector('.immersive-meta-status[role="status"]');
+  return status?.textContent.trim() === '已保存' && status.checkVisibility({ visibilityProperty: true });
+}
+
 function observePickerSave() {
   const { document, MutationObserver, performance } = globalThis;
   const status = /** @type {HTMLElement} */ (document.querySelector('.immersive-meta-status[role="status"]'));
@@ -145,7 +154,8 @@ export async function pickerPerformance({ launch, fixture, check, options, runs 
     let timing;
     try {
       await editor.getByRole('button', { name: '保存', exact: true }).click();
-      await editor.getByRole('status').filter({ hasText: '已保存' }).waitFor();
+      const ready = await editor.waitForFunction(pickerSaveReady);
+      await ready.dispose();
     } finally {
       timing = await probe.evaluate((stop) => stop());
       await probe.dispose();

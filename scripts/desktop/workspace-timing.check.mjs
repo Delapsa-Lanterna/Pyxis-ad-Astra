@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import ts from 'typescript';
 import { installWorkspaceTiming, summarizeWorkspaceTiming } from './workspace-timing.mjs';
-import { summarizePickerSave } from './cases/picker-performance.mjs';
+import { pickerSaveReady, summarizePickerSave } from './cases/picker-performance.mjs';
 
 async function csvAudit() {
   const source = await readFile(new URL('../../src/test/desktop/csv-audit.ts', import.meta.url), 'utf8');
@@ -94,6 +94,33 @@ test('request identities correlate timings and concurrent backend intervals coun
     'workspace.driverObservation': 20,
     'workspace.backendBusy': 45,
   });
+});
+
+test('picker waits for visible acceptance and reports a rejected preparation or save immediately', () => {
+  const original = new Map(['document', '__immersiveCalls'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  const calls = [{ command: 'save_project', failure: '' }];
+  let visible = false;
+  const status = { textContent: '保存中', checkVisibility: () => visible };
+  try {
+    Object.defineProperty(globalThis, '__immersiveCalls', { value: calls, configurable: true });
+    Object.defineProperty(globalThis, 'document', { value: { querySelector: () => status }, configurable: true });
+    assert.equal(pickerSaveReady(), false);
+    status.textContent = '已保存';
+    assert.equal(pickerSaveReady(), false);
+    visible = true;
+    assert.equal(pickerSaveReady(), true);
+    status.textContent = '未保存';
+    for (const command of ['prepare_joint_edit', 'save_project']) {
+      calls.push({ command, failure: 'blocked' });
+      assert.throws(pickerSaveReady, { message: command + ' failed: blocked' });
+      calls.pop();
+    }
+  } finally {
+    for (const [key, descriptor] of original) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
 });
 
 test('picker saves separate page acceptance from late driver reads and check each action independently', () => {
