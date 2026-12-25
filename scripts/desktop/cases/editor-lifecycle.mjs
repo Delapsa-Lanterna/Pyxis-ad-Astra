@@ -214,7 +214,10 @@ async function crossEditorLifecycle(app, fixture, check) {
       await code.evaluate(
         async (identity) => {
           try {
-            await Reflect.get(globalThis, '__TAURI_INTERNALS__').invoke('reserve_window_targets', { identities: [identity] });
+            await Reflect.get(globalThis, '__TAURI_INTERNALS__').invoke('reserve_window_targets', {
+              identities: [identity],
+              reservationId: crypto.randomUUID(),
+            });
             return null;
           } catch (error) {
             return error;

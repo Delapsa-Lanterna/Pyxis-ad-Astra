@@ -36,24 +36,27 @@ pub fn ready_close(window: WebviewWindow) -> Result<(), AppError> {
 pub fn reserve_window_targets(
     app: AppHandle,
     window: WebviewWindow,
+    reservation_id: String,
     identities: Vec<WindowIdentity>,
 ) -> Result<(), AppError> {
-    let displaced = windows::reserve_targets(&app, window.label(), &identities)?;
-    app_lifecycle::close_displaced(&app, window.label(), displaced)
+    let displaced = windows::reserve_targets(&app, window.label(), &reservation_id, &identities)?;
+    app_lifecycle::close_displaced(&app, window.label(), &reservation_id, displaced)
 }
 
 #[command_macros::command(async)]
 pub fn retarget_managed_window(
     app: AppHandle,
     window: WebviewWindow,
+    reservation_id: String,
     identity: WindowIdentity,
     title: String,
     input: Option<ManagedWindowInput>,
 ) -> Result<ManagedWindowContext, AppError> {
-    let displaced = windows::reserve_targets(&app, window.label(), from_ref(&identity))?;
-    app_lifecycle::close_displaced(&app, window.label(), displaced)?;
+    let displaced =
+        windows::reserve_targets(&app, window.label(), &reservation_id, from_ref(&identity))?;
+    app_lifecycle::close_displaced(&app, window.label(), &reservation_id, displaced)?;
     let result = windows::retarget_window(&app, window.label(), identity, &title, input);
-    windows::release_targets(window.label())?;
+    windows::release_targets(window.label(), &reservation_id)?;
     result?;
     windows::current_window_context(window.label())
 }

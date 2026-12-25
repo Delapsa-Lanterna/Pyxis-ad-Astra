@@ -155,7 +155,7 @@ export function useJsonListSelection(options: {
     operation = (async () => {
       try {
         const save = beginSavedWrite(params.write, () => [
-          releaseNativeWindowTargets,
+          (): Promise<void> => releaseNativeWindowTargets(save.id),
           async () => {
             if (current() && !(await params.accept())) throw new AppError('列表内容交接尚未完成', { code: 'write.content_incomplete' });
           },

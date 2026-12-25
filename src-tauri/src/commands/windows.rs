@@ -79,8 +79,11 @@ pub fn update_managed_window_status(
 }
 
 #[command_macros::command(async)]
-pub fn release_window_targets(window: WebviewWindow) -> Result<(), AppError> {
-    windows::release_targets(window.label())
+pub fn release_window_targets(
+    window: WebviewWindow,
+    reservation_id: String,
+) -> Result<(), AppError> {
+    windows::release_targets(window.label(), &reservation_id)
 }
 #[command_macros::command(async)]
 pub fn update_edit_target_registration(
@@ -96,10 +99,11 @@ pub fn query_edit_target_owners(targets: Vec<EditWriteTarget>) -> Result<Vec<Str
 #[command_macros::command(async)]
 pub fn reserve_edit_targets(
     app: AppHandle,
+    reservation_id: String,
     window: WebviewWindow,
     targets: Vec<EditWriteTarget>,
 ) -> Result<(), AppError> {
-    windows::reserve_edit_targets(&app, window.label(), &targets)
+    windows::reserve_edit_targets(&app, window.label(), &reservation_id, &targets)
 }
 #[command_macros::command(async)]
 pub fn focus_edit_target_owner(app: AppHandle, label: String) -> Result<bool, AppError> {

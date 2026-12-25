@@ -25,15 +25,15 @@ const mocks = vi.hoisted(() => ({
   writeDeleteSkinEntity: vi.fn<typeof JsonFileServiceModule.deleteSkinEntity>(),
 }));
 
-vi.mock('@/orchestrators/window-identity.orchestrator', () => ({
-  reserveFileIdentityIntent: vi.fn(async () => {}),
+vi.mock('@/services/window.service', () => ({
+  reserveNativeWindowTargets: vi.fn(async (_identities: unknown, id = 'standalone') => id),
+  releaseNativeWindowTargets: vi.fn(async () => {}),
 }));
-vi.mock('@/services/window.service', () => ({ releaseNativeWindowTargets: vi.fn(async () => {}) }));
 
 vi.mock('@/services/json-entity.service', async () => ({
   ...(await vi.importActual('@/services/json-entity.service')),
   captureConfigIdentityIntent: async (_session: string, kind: EntityKind, sourceId: string, nextId: string) => {
-    const source = entityTargetFixture(kind, sourceId);
+    const source = entityTargetFixture(kind, sourceId, sourceId === 'created' ? 'create' : 'existing');
     const next = entityTargetFixture(kind, nextId);
     return {
       snapshot: { target: source, baseVersions: [] },
@@ -76,6 +76,8 @@ import {
   saveIndexedEntityAction,
   saveJsonFileAction,
 } from '@/orchestrators/json-save.orchestrator';
+import { releaseNativeWindowTargets, reserveNativeWindowTargets } from '@/services/window.service';
+import { withFileTargets } from '@/orchestrators/window-identity.orchestrator';
 import { createJsonDocument, deleteJsonDocument } from '@/app/composables/json-editor/json-document-capabilities';
 import { createDefaultVariant } from '@/domain/entity-write/spec-construction';
 import type { AppFeedback, RowData, EntityKind, JsonRecoveryRequest } from '@/shared/types';
@@ -185,6 +187,37 @@ describe('registered JSON document creation', () => {
 });
 
 describe('JSON save orchestrator', () => {
+  it.each(['saved', 'failed', 'standalone', 'denied'] as const)('scopes the new file through a %s create', async (step) => {
+    const request = step === 'standalone' ? undefined : { id: 'list' };
+    const error = new Error('interrupted');
+    if (step === 'failed') mocks.writeCreateVariantEntity.mockRejectedValueOnce(error);
+    if (step === 'denied') vi.mocked(reserveNativeWindowTargets).mockRejectedValueOnce(error);
+    const creating = createJsonFileAction('variant', SESSION_ID, MOD_ROOT, 'hull', 'created', request);
+    if (step === 'failed' || step === 'denied') await expect(creating).rejects.toBe(error);
+    else await creating;
+    expect(reserveNativeWindowTargets).toHaveBeenCalledExactlyOnceWith(
+      [{ type: 'text-editor', sessionId: SESSION_ID, modRoot: MOD_ROOT, path: entityTargetFixture('variant', 'created').write.path }],
+      request?.id,
+    );
+    expect(vi.mocked(releaseNativeWindowTargets).mock.calls).toEqual(
+      step === 'failed' ? [['list']] : step === 'standalone' ? [['standalone']] : [],
+    );
+    expect(mocks.writeCreateVariantEntity).toHaveBeenCalledTimes(Number(step !== 'denied'));
+  });
+  it('releases each batch once after nested file actions fail', async () => {
+    const file = { sessionId: SESSION_ID, modRoot: MOD_ROOT, path: MOD_ROOT + '/notes.txt' };
+    vi.mocked(reserveNativeWindowTargets).mockResolvedValueOnce('outer').mockResolvedValueOnce('inner');
+    const error = new Error('write failure');
+    await expect(
+      withFileTargets([file], () =>
+        withFileTargets([file], async () => {
+          throw error;
+        }),
+      ),
+    ).rejects.toBe(error);
+    expect(vi.mocked(releaseNativeWindowTargets).mock.calls).toEqual([['inner'], ['outer']]);
+  });
+
   it.each(['variant', 'skin'] as const)('preserves %s loaded credentials for same-ID and case-only writes', async (kind) => {
     const source = entityTargetFixture(kind, 'Demo');
     const baseVersions = [{ path: source.write.path, fingerprint: 'loaded-spec' }];
@@ -230,6 +263,8 @@ describe('JSON save orchestrator', () => {
       [],
     );
 
+    expect(reserveNativeWindowTargets).not.toHaveBeenCalled();
+    expect(releaseNativeWindowTargets).not.toHaveBeenCalled();
     expect(entityId?.content?.value).toMatchObject({ entityId: 'npc_dave' });
     expect(entityId).toEqual(writeResult(indexedEntity('npc_dave')));
   });

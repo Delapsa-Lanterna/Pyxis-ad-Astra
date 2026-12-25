@@ -46,7 +46,7 @@ vi.mock('@/domain/schema/csv-schema-registry', () => ({
   ],
 }));
 vi.mock('@/services/window.service', () => ({
-  reserveNativeWindowTargets: vi.fn(async () => {}),
+  reserveNativeWindowTargets: vi.fn(async () => 'associated'),
   releaseNativeWindowTargets: vi.fn(async () => {}),
 }));
 vi.mock('@/orchestrators/project-sync.orchestrator', async (importOriginal) => {
@@ -99,6 +99,7 @@ import { useCsvEditorStore } from '@/stores/csv-editor.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { saveCsvChanges } from '@/orchestrators/csv-save.orchestrator';
 import { prepareCsvAssociatedSpecs } from '@/services/csv-table.service';
+import { reserveNativeWindowTargets, releaseNativeWindowTargets } from '@/services/window.service';
 import { ref, effectScope, isReactive } from 'vue';
 import { useSaveCommandStore } from '@/stores/save-command.store';
 import { useCsvSaveParticipants } from '@/app/composables/csv-editor/use-csv-save-participants';
@@ -324,9 +325,57 @@ describe('table-save orchestrator', () => {
     expect(prepareCsvAssociatedSpecs).toHaveBeenCalledTimes(1);
     expect(select).toHaveBeenCalledTimes(1);
     expect(writeCsvPatch).toHaveBeenCalledTimes(choice === 'cancel' ? 0 : 1);
+    const reserved = choice === 'read' || choice === 'overwrite';
+    if (reserved) await savedContentWorks.at(-1)!.content;
+    expect(reserveNativeWindowTargets).toHaveBeenCalledTimes(Number(reserved));
+    expect(vi.mocked(releaseNativeWindowTargets).mock.calls).toEqual(reserved ? [['associated']] : []);
     if (choice === 'csv') expect(writeCsvPatch.mock.lastCall![4]).toEqual([]);
     if (choice === 'cancel')
       expect(csvEditorView({ sessionId: SESSION_ID, modRoot: MOD_ROOT, table: 'ships' }).hasCurrentTableChanges).toBe(true);
+  });
+  it.each(['reserved', 'denied', 'closed', 'reopened', 'changed'] as const)('ends only its own association when %s', async (step) => {
+    const manifest = buildManifest({ associatedSpecTables: ['ships'] });
+    const project = useProjectStore(),
+      tables = useCsvEditorStore();
+    project.manifests.set(MOD_ROOT, manifest);
+    const target = { sessionId: SESSION_ID, modRoot: MOD_ROOT, table: 'ships' as const };
+    const state = hydrateActiveTable();
+    markCsvTableSavedDraft(state.documents.ships);
+    const cell = { ...target, rowKey: 'ships:r1', column: 'id' };
+    tables.updateCellValue(cell, 'next');
+    const error = new Error(step);
+    vi.mocked(reserveNativeWindowTargets).mockImplementationOnce(async () => {
+      if (step === 'denied') throw error;
+      if (step === 'closed') tables.removeModState(MOD_ROOT);
+      if (step === 'reopened') {
+        const updated = { ...manifest, sessionId: 'reopened' };
+        project.manifests.set(MOD_ROOT, updated);
+        tables.initializeModTables({ sessionId: updated.sessionId, modRoot: MOD_ROOT, manifest: updated });
+        tables.setSaving({ ...target, sessionId: updated.sessionId }, true);
+      }
+      if (step === 'changed') tables.updateCellValue(cell, 'later');
+      return 'original';
+    });
+    if (step === 'reserved') writeCsvPatch.mockRejectedValueOnce(error);
+    if (step === 'changed') writeCsvPatch.mockResolvedValueOnce(writeResult());
+    const work = saveCsvChanges({
+      table: 'ships',
+      manifest,
+      selectAssociatedSpecs: async (candidates) =>
+        candidates.map((candidate) => ({
+          change: candidate.change,
+          target: candidate.preparation!.target,
+          resolution: { mode: 'overwrite', original: null, destination: candidate.preparation!.destination },
+        })),
+    });
+    if (step === 'denied' || step === 'reserved') await expect(work).rejects.toBe(error);
+    else expect((await work).status).toBe(step === 'changed' ? 'saved' : 'noop');
+    expect(vi.mocked(releaseNativeWindowTargets).mock.calls).toEqual(
+      step === 'denied' ? [] : step === 'changed' ? [['associated'], ['original']] : [['original']],
+    );
+    expect(writeCsvPatch).toHaveBeenCalledTimes(Number(step === 'reserved' || step === 'changed'));
+    if (step === 'changed') expect(writeCsvPatch.mock.lastCall![3][0].row.id).toBe('later');
+    if (step !== 'closed') expect(tables.isTableSaving(MOD_ROOT, 'ships')).toBe(step === 'reopened');
   });
   beforeEach(() => {
     setActivePinia(createPinia());
@@ -943,6 +992,7 @@ describe('table-save orchestrator', () => {
     expect(await saveCsvChanges({ table: 'ships', manifest, selectAssociatedSpecs: async () => [] })).toMatchObject({ status: 'noop' });
     expect(writeCsvPatch).not.toHaveBeenCalled();
     expect(state.documents.ships.dirty['ships:r1']).toBeDefined();
+    expect(tables.isTableSaving(MOD_ROOT, 'ships')).toBe(false);
   });
 
   it('keeps edits made during writing dirty against the persisted snapshot', async () => {

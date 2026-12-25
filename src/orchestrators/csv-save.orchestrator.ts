@@ -68,10 +68,12 @@ export async function saveCsvChanges(options: TableSaveOptions): Promise<CsvSave
   const identity = { sessionId, modRoot, table },
     document = state.documents[table];
   const current = () => useProjectStore().getManifest(modRoot)?.sessionId === sessionId && tables.getCsvModState(modRoot) === state;
+  if (!current()) return { status: 'noop' };
   const problems = tables.getTableProblems(identity);
   tables.revokeTableReads(modRoot, table);
   tables.setSaving(identity, true);
   problems.clearFailure();
+  let reservationId: string | undefined;
   try {
     const committed = tables.getTableInputs(modRoot, table).commit(undefined, true);
     if (committed && !(await committed)) return { status: 'cancelled' };
@@ -183,7 +185,7 @@ export async function saveCsvChanges(options: TableSaveOptions): Promise<CsvSave
       }
       return destinations;
     });
-    if (reservations.length) await reserveNativeWindowTargets(reservations);
+    if (reservations.length) reservationId = await reserveNativeWindowTargets(reservations);
     if (!current()) return { status: 'noop' };
     if (!unchanged()) return await saveCsvChanges(options);
     const operation = beginSavedWrite(
@@ -226,7 +228,6 @@ export async function saveCsvChanges(options: TableSaveOptions): Promise<CsvSave
               normalizeFsPath(isAbsoluteFsPath(version.path) ? version.path : joinRootRelativePath(modRoot, version.path)) === path,
           );
         },
-        () => releaseNativeWindowTargets(),
       ],
     );
     const result = await operation.result;
@@ -244,7 +245,10 @@ export async function saveCsvChanges(options: TableSaveOptions): Promise<CsvSave
     problems.reveal();
     throw error;
   } finally {
-    await releaseNativeWindowTargets();
-    tables.setSaving(identity, false);
+    try {
+      if (reservationId) await releaseNativeWindowTargets(reservationId);
+    } finally {
+      if (tables.getCsvModState(modRoot) === state) tables.setSaving(identity, false);
+    }
   }
 }

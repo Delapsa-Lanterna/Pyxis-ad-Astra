@@ -1,6 +1,7 @@
 import { publishWindowContext } from '@/windows/window-context.window';
 import { querySpecEditorIdentityIntent } from '@/services/spec-editor.service';
-import { reserveNativeWindowTargets, retargetNativeWindow } from '@/services/window.service';
+import { retargetNativeWindow } from '@/services/window.service';
+import { reserveFileIdentityIntent } from './window-identity.orchestrator';
 import { focusEntityIdentityConflict } from '@/orchestrators/window-target-focus.orchestrator';
 import { chooseEntityFilename } from '@/orchestrators/entity-write.orchestrator';
 import { specEditorWindowTitle } from '@/domain/spec-editor/spec-editor-definitions';
@@ -35,13 +36,6 @@ export async function reserveEntityIntent(
     original ? { before: original, after: draft, composition } : undefined,
   );
   if (keepFilename === null) return null;
-  if (keepFilename) return { keepFilename, intent: null };
-  const kind = source.kind as SpecEditorKind;
-  const identities: WindowIdentity[] = [
-    { type: 'spec', sessionId, modRoot, kind, id: intent.nextId },
-    { type: 'text-editor', sessionId, modRoot, path: intent.nextWrite.path },
-  ];
-  if (source.state === 'create' || source.id !== intent.nextId || source.write.path !== intent.nextWrite.path)
-    await reserveNativeWindowTargets(identities);
-  return { keepFilename, intent };
+  const reservationId = await reserveFileIdentityIntent(sessionId, modRoot, keepFilename ? { ...intent, nextWrite: source.write } : intent);
+  return { keepFilename, intent: keepFilename ? null : intent, reservationId };
 }

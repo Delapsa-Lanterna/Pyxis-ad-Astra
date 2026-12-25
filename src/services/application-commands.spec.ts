@@ -28,6 +28,7 @@ import {
   focusNativeManagedWindow,
   updateNativeWindowStatus,
   reserveNativeWindowTargets,
+  reserveEditTargets,
   releaseNativeWindowTargets,
   retargetNativeWindow,
 } from './window.service';
@@ -112,9 +113,14 @@ const cases: Array<[string, () => unknown, Record<string, unknown> | undefined]>
   ['request_window', () => requestNativeWindow(request), { payload: request }],
   ['focus_managed_window', () => focusNativeManagedWindow(identity), { identity }],
   ['update_managed_window_status', () => updateNativeWindowStatus(status), { payload: status }],
-  ['reserve_window_targets', () => reserveNativeWindowTargets([identity]), { identities: [identity] }],
-  ['release_window_targets', releaseNativeWindowTargets, undefined],
-  ['retarget_managed_window', () => retargetNativeWindow(identity, 'Demo'), { identity, title: 'Demo', input: null }],
+  ['reserve_window_targets', () => reserveNativeWindowTargets([identity], 'rename'), { identities: [identity], reservationId: 'rename' }],
+  ['reserve_edit_targets', () => reserveEditTargets([identity]), { targets: [identity], reservationId: expect.any(String) }],
+  ['release_window_targets', () => releaseNativeWindowTargets('rename'), { reservationId: 'rename' }],
+  [
+    'retarget_managed_window',
+    () => retargetNativeWindow(identity, 'Demo'),
+    { identity, title: 'Demo', input: null, reservationId: expect.any(String) },
+  ],
 ];
 beforeEach(async () => {
   await flushApplicationLogs();
@@ -122,6 +128,22 @@ beforeEach(async () => {
   invoke.mockResolvedValue({ ready: true });
 });
 describe('application capability protocols', () => {
+  it('releases overlapping batches independently in completion order', async () => {
+    const first = await reserveNativeWindowTargets([identity]);
+    const second = await reserveEditTargets([identity]);
+    await retargetNativeWindow(identity, 'Demo');
+    const retarget = invoke.mock.calls[2]![1].reservationId;
+    expect(new Set([first, second, retarget]).size).toBe(3);
+    await releaseNativeWindowTargets(second);
+    await releaseNativeWindowTargets(first);
+    expect(invoke.mock.calls).toEqual([
+      ['reserve_window_targets', { identities: [identity], reservationId: first }],
+      ['reserve_edit_targets', { targets: [identity], reservationId: second }],
+      ['retarget_managed_window', { identity, title: 'Demo', input: null, reservationId: retarget }],
+      ['release_window_targets', { reservationId: second }],
+      ['release_window_targets', { reservationId: first }],
+    ]);
+  });
   it.each(cases)('%s maps the formal arguments to Tauri', async (command, action, args) => {
     await action();
     expect(invoke).toHaveBeenCalledExactlyOnceWith(

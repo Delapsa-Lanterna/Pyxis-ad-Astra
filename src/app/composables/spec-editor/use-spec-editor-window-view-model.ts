@@ -271,7 +271,14 @@ export function useSpecEditorWindowViewModel(
         before.spec,
         before.composition,
       );
-      if (!reserved || disposed) return null;
+      if (!reserved) return null;
+      const release = async () => {
+        if (reserved.reservationId) await releaseNativeWindowTargets(reserved.reservationId);
+      };
+      if (disposed) {
+        await release();
+        return null;
+      }
       const task = beginSavedWrite(
         (request) =>
           saveSpecEditorSpec(
@@ -311,14 +318,20 @@ export function useSpecEditorWindowViewModel(
             publish(data, 'save');
           },
           async () => {
-            const next = baseline.value!.target;
-            await retargetEntityWindow(target.sessionId, target.modRoot, target.kind, next.id);
-            await releaseNativeWindowTargets();
+            if (disposed || owner !== document.value) return;
+            const nextId = baseline.value!.target.id;
+            if (nextId !== target.id) await retargetEntityWindow(target.sessionId, target.modRoot, target.kind, nextId);
           },
+          release,
         ],
       );
       submittedId = task.id;
-      return await task.result;
+      try {
+        return await task.result;
+      } catch (error) {
+        await release();
+        throw error;
+      }
     })()
       .catch((error) => {
         throw problems.mapSaveError(error);

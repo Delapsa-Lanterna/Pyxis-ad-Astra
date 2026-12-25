@@ -50,7 +50,12 @@ it('advances window identity across every scene after a retargeted save', async 
         kind: 'immersive-editor',
         rowKey: kind === 'wing' && row?.target.kind === 'csv' ? row.target.rowKey : null,
       });
-      const retargeted = await invoke('retarget_managed_window', { identity: current.identity, title: 'Saved ' + kind, input: null });
+      const retargeted = await invoke('retarget_managed_window', {
+        identity: current.identity,
+        title: 'Saved ' + kind,
+        input: null,
+        reservationId: crypto.randomUUID(),
+      });
       expect(retargeted).toEqual({ ...current, title: 'Saved ' + kind, revision: ++revision });
       expect(model.context).toEqual(retargeted);
     } finally {

@@ -1,4 +1,3 @@
-import { releaseNativeWindowTargets } from '@/services/window.service';
 import { useProjectSyncStore } from '@/stores/project-sync.store';
 import { useContextMenuScope } from '@/app/composables/use-context-menu';
 import {
@@ -73,10 +72,8 @@ export function useTextEditorViewModel(params: TextEditorViewModelParams) {
       },
       acceptSaved: async (snapshot) => {
         const target = snapshot.target;
-        if (target.sessionId) {
-          if (snapshot.meta.entity) await retargetTextEditorWindow(target.sessionId, target.modRoot, target.path, title.value);
-          await releaseNativeWindowTargets();
-        }
+        if (target.sessionId && snapshot.meta.entity)
+          await retargetTextEditorWindow(target.sessionId, target.modRoot, target.path, title.value);
       },
 
       targetKey: (target) => textEditorTargetKey(target),

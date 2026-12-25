@@ -301,7 +301,7 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
             publish(snapshot, 'save');
             sourceMissing.value = false;
           },
-          () => releaseNativeWindowTargets(),
+          (): Promise<void> => releaseNativeWindowTargets(task.id),
           async () => {
             if (refreshQueued) {
               refreshQueued = false;

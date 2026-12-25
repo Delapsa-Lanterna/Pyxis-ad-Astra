@@ -34,12 +34,13 @@ impl CloseTask {
 pub fn close_displaced(
     app: &AppHandle,
     owner: &str,
+    reservation_id: &str,
     displaced: Vec<String>,
 ) -> Result<(), AppError> {
     for label in displaced {
         let result = app_lifecycle::close_clean_window(app, &label);
         if !matches!(result, Ok(ref result) if result.status == CloseStatus::Closed) {
-            windows::release_targets(owner)?;
+            windows::release_targets(owner, reservation_id)?;
             return result.and_then(|_| {
                 Err(AppError::message(
                     "window.target_unsaved",

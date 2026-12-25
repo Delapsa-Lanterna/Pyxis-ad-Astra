@@ -317,6 +317,7 @@ describe('config list selection and action boundaries', () => {
     expect(await action.run()).toBe(true);
     await flushPromises();
     expect(mocks.contentError).toHaveBeenCalledOnce();
+    expect(mocks.release).toHaveBeenCalledExactlyOnceWith('selection-save');
     expect(mocks.feedback.success).toHaveBeenCalledOnce();
     expect(selection.selectedId.value).toBe(step === 'broadcast' ? 'b' : 'a');
     expect(useSaveCommandStore().waitForSaves('M:/mod')).toBeUndefined();
@@ -324,6 +325,7 @@ describe('config list selection and action boundaries', () => {
     expect(selection.selectedId.value).toBe('b');
     expect(action.write).toHaveBeenCalledTimes(1);
     expect(action.accept).toHaveBeenCalledTimes(1);
+    expect(mocks.release.mock.calls).toEqual(step === 'content' ? [['selection-save'], ['selection-save']] : [['selection-save']]);
   });
 
   it('retains receipt acceptance after a list query failure', async () => {

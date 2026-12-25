@@ -36,7 +36,7 @@ interface IdentityContent {
   composition?: JsonComposition;
 }
 
-async function settleIdentity(write: IdentityWrite, feedback?: AppFeedback, content?: IdentityContent) {
+async function settleIdentity(write: IdentityWrite, request?: SaveCommandRequest, feedback?: AppFeedback, content?: IdentityContent) {
   const { sessionId, modRoot, kind, nextId } = write;
   const captured = await captureConfigIdentityIntent(sessionId, kind, write.previousId ?? nextId, nextId).catch(async (error) => {
     await focusEntityIdentityConflict(sessionId, modRoot, error);
@@ -55,22 +55,28 @@ async function settleIdentity(write: IdentityWrite, feedback?: AppFeedback, cont
   const intent = keepFilename
     ? (await captureConfigIdentityIntent(sessionId, kind, write.previousId!, write.previousId!)).intent
     : captured.intent;
-  await reserveFileIdentityIntent(sessionId, modRoot, intent);
   return {
     keepFilename,
     baseVersions: captureIdentityVersions(
       write.previousId === null ? captured.snapshot.baseVersions : write.baseVersions,
       intent.destinationVersion,
     ),
+    reservationId: await reserveFileIdentityIntent(sessionId, modRoot, keepFilename ? { ...intent, nextId } : intent, request?.id),
   };
 }
 
-async function withReservation<T>(write: () => Promise<T>): Promise<T> {
+async function withReservation<T>(
+  reservationId: string | undefined,
+  request: SaveCommandRequest | undefined,
+  write: () => Promise<T>,
+): Promise<T> {
+  let handedOff = false;
   try {
-    return await write();
-  } catch (error) {
-    await releaseNativeWindowTargets();
-    throw error;
+    const result = await write();
+    handedOff = Boolean(request);
+    return result;
+  } finally {
+    if (reservationId && !handedOff) await releaseNativeWindowTargets(reservationId);
   }
 }
 
@@ -81,9 +87,9 @@ export async function saveIndexedEntityAction(
   content?: IdentityContent,
   request?: SaveCommandRequest,
 ) {
-  const identity = await settleIdentity(write, feedback, content);
+  const identity = await settleIdentity(write, request, feedback, content);
   if (!identity) return null;
-  return withReservation(() =>
+  return withReservation(identity.reservationId, request, () =>
     saveIndexedConfigEntity(
       { ...write, baseVersions: identity.baseVersions, jsonWrite: { ...write.jsonWrite, keepFilename: identity.keepFilename } },
       edits,
@@ -93,8 +99,10 @@ export async function saveIndexedEntityAction(
 }
 
 export async function createIndexedEntityAction(write: IndexedConfigSave, request?: SaveCommandRequest) {
-  const identity = await settleIdentity({ ...write, previousId: null });
-  return withReservation(() => createIndexedConfigEntity({ ...write, baseVersions: identity!.baseVersions }, request));
+  const identity = await settleIdentity({ ...write, previousId: null }, request);
+  return withReservation(identity!.reservationId, request, () =>
+    createIndexedConfigEntity({ ...write, baseVersions: identity!.baseVersions }, request),
+  );
 }
 
 export async function saveJsonFileAction(
@@ -105,10 +113,10 @@ export async function saveJsonFileAction(
   content?: IdentityContent,
   request?: SaveCommandRequest,
 ) {
-  const identity = await settleIdentity({ ...write, kind }, feedback, content);
+  const identity = await settleIdentity({ ...write, kind }, request, feedback, content);
   if (!identity) return null;
   const save = kind === 'variant' ? saveVariantEntity : saveSkinEntity;
-  return withReservation<WriteResult<VariantFile | SkinFile>>(() =>
+  return withReservation<WriteResult<VariantFile | SkinFile>>(identity.reservationId, request, () =>
     save(
       { ...write, baseVersions: identity.baseVersions, jsonWrite: { ...write.jsonWrite, keepFilename: identity.keepFilename } },
       edits,
@@ -125,10 +133,10 @@ export async function createJsonFileAction(
   id: string,
   request?: SaveCommandRequest,
 ) {
-  const identity = await settleIdentity({ sessionId, modRoot, kind, previousId: null, nextId: id, baseVersions: [] });
+  const identity = await settleIdentity({ sessionId, modRoot, kind, previousId: null, nextId: id, baseVersions: [] }, request);
   const create = kind === 'variant' ? createVariantEntity : createSkinEntity;
   const initial = kind === 'variant' ? createDefaultVariant : createDefaultSkin;
-  return withReservation<WriteResult<VariantFile | SkinFile>>(() =>
+  return withReservation<WriteResult<VariantFile | SkinFile>>(identity!.reservationId, request, () =>
     create(
       {
         sessionId,

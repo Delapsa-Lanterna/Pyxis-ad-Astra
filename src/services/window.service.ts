@@ -27,8 +27,10 @@ export function replyWindowSave(
 export function queryEditTargetOwners(targets: EditWriteTarget[]): Promise<string[]> {
   return invokeCommand('query_edit_target_owners', { targets });
 }
-export function reserveEditTargets(targets: EditWriteTarget[]): Promise<void> {
-  return invokeCommand('reserve_edit_targets', { targets });
+export async function reserveEditTargets(targets: EditWriteTarget[]) {
+  const reservationId = crypto.randomUUID();
+  await invokeCommand<void>('reserve_edit_targets', { targets, reservationId });
+  return reservationId;
 }
 export function focusEditTargetOwner(label: string): Promise<boolean> {
   return invokeCommand('focus_edit_target_owner', { label });
@@ -45,14 +47,15 @@ export function updateNativeWindowStatus(status: ManagedWindowStatus) {
 export function focusNativeManagedWindow(identity: WindowIdentity): Promise<boolean> {
   return invokeCommand('focus_managed_window', { identity });
 }
-export function reserveNativeWindowTargets(identities: WindowIdentity[]) {
-  return invokeCommand<void>('reserve_window_targets', { identities });
+export async function reserveNativeWindowTargets(identities: WindowIdentity[], reservationId: string = crypto.randomUUID()) {
+  await invokeCommand<void>('reserve_window_targets', { identities, reservationId });
+  return reservationId;
 }
-export function releaseNativeWindowTargets() {
-  return invokeCommand<void>('release_window_targets');
+export function releaseNativeWindowTargets(reservationId: string) {
+  return invokeCommand<void>('release_window_targets', { reservationId });
 }
 export function retargetNativeWindow(identity: WindowIdentity, title: string, input: ManagedWindowInput | null = null) {
-  return invokeCommand<ManagedWindowContext>('retarget_managed_window', { identity, title, input });
+  return invokeCommand<ManagedWindowContext>('retarget_managed_window', { identity, title, input, reservationId: crypto.randomUUID() });
 }
 export function getNativeWindowBootstrap() {
   return invokeCommand<WindowBootstrap>('get_window_bootstrap');

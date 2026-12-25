@@ -11,7 +11,7 @@ use crate::services::project;
 use serde_json::Value;
 #[cfg(windows)]
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::slice;
 use std::sync::{Condvar, LazyLock, Mutex, MutexGuard};
@@ -212,7 +212,7 @@ struct WindowRegistry {
     sequence: u64,
     identities: BTreeMap<WindowIdentity, String>,
     instances: BTreeMap<String, WindowInstance>,
-    reservations: BTreeMap<WindowIdentity, String>,
+    reservations: BTreeMap<(String, String), BTreeSet<WindowIdentity>>,
     closing: BTreeMap<u64, (String, CloseScope, Vec<String>)>,
 }
 struct PendingSaveRequest {
@@ -315,7 +315,7 @@ impl WindowRegistry {
         if let Some(instance) = self.instances.remove(label) {
             self.identities.remove(&instance.identity.comparison_key());
         }
-        self.reservations.retain(|_, owner| owner != label);
+        self.reservations.retain(|(owner, _), _| owner != label);
     }
 
     fn release_save_receiver(&mut self, label: &str) {
@@ -565,11 +565,15 @@ impl WindowRegistry {
         Ok(())
     }
 
+    fn reservation_owner(&self, key: &WindowIdentity) -> Option<&String> {
+        self.reservations
+            .iter()
+            .find_map(|((owner, _), targets)| targets.contains(key).then_some(owner))
+    }
     fn conflict(&self, label: &str, identities: &[WindowIdentity]) -> Option<String> {
         identities.iter().find_map(|identity| {
             let key = identity.comparison_key();
-            self.reservations
-                .get(&key)
+            self.reservation_owner(&key)
                 .filter(|owner| owner.as_str() != label)
                 .cloned()
                 .or_else(|| {
@@ -608,15 +612,34 @@ impl WindowRegistry {
                 })
         })
     }
-    fn reserve(&mut self, label: &str, identities: &[WindowIdentity]) -> Result<(), String> {
+    fn reserve(
+        &mut self,
+        label: &str,
+        reservation_id: &str,
+        identities: &[WindowIdentity],
+    ) -> Result<(), String> {
         if let Some(conflict) = self.conflict(label, identities) {
             return Err(conflict);
         }
-        for identity in identities {
-            self.reservations
-                .insert(identity.comparison_key(), label.to_string());
-        }
+        self.reservations
+            .entry((label.into(), reservation_id.into()))
+            .or_default()
+            .extend(identities.iter().map(WindowIdentity::comparison_key));
         Ok(())
+    }
+    fn release_targets(&mut self, label: &str, reservation_id: &str) {
+        self.reservations
+            .remove(&(label.into(), reservation_id.into()));
+    }
+    fn release_session_targets(&mut self, session_id: &str) {
+        self.edit_targets.retain(|_, targets| {
+            targets.retain(|target| target.session_id != session_id);
+            !targets.is_empty()
+        });
+        self.reservations.retain(|_, targets| {
+            targets.retain(|identity| identity.session_id() != Some(session_id));
+            !targets.is_empty()
+        });
     }
     fn retarget(&mut self, label: &str, identity: WindowIdentity) {
         let instance = self
@@ -698,7 +721,7 @@ pub(crate) fn register_window_request(
                 "窗口范围正在关闭",
             ));
         }
-        if let Some(owner) = state.reservations.get(&key).cloned() {
+        if let Some(owner) = state.reservation_owner(&key).cloned() {
             drop(state);
             focus_window(app, &owner)?;
             return Err(AppError::message(
@@ -1117,6 +1140,7 @@ fn edit_targets_overlap(left: &EditWriteTarget, right: &EditWriteTarget) -> bool
 pub fn reserve_edit_targets(
     app: &AppHandle,
     label: &str,
+    reservation_id: &str,
     targets: &[EditWriteTarget],
 ) -> AppResult<()> {
     for target in targets {
@@ -1130,7 +1154,9 @@ pub fn reserve_edit_targets(
             path: target.path.clone(),
         })
         .collect::<Vec<_>>();
-    let conflict = registry()?.reserve(label, &identities).err();
+    let conflict = registry()?
+        .reserve(label, reservation_id, &identities)
+        .err();
     if let Some(conflict) = conflict {
         focus_window(app, &conflict)?;
         return Err(AppError::message(
@@ -1152,11 +1178,12 @@ pub fn focus_edit_target_owner(app: &AppHandle, label: &str) -> AppResult<bool> 
 pub fn reserve_targets(
     app: &AppHandle,
     label: &str,
+    reservation_id: &str,
     identities: &[WindowIdentity],
 ) -> AppResult<Vec<String>> {
     let displaced = {
         let mut state = registry()?;
-        if let Err(conflict) = state.reserve(label, identities) {
+        if let Err(conflict) = state.reserve(label, reservation_id, identities) {
             drop(state);
             focus_window(app, &conflict)?;
             return Err(AppError::message(
@@ -1164,10 +1191,11 @@ pub fn reserve_targets(
                 "目标窗口有待保存内容，请先完成该窗口的编辑",
             ));
         }
+        let mut seen = BTreeSet::new();
         identities
             .iter()
             .filter_map(|identity| state.identities.get(&identity.comparison_key()))
-            .filter(|owner| owner.as_str() != label)
+            .filter(|owner| owner.as_str() != label && seen.insert(*owner))
             .cloned()
             .collect::<Vec<_>>()
     };
@@ -1239,19 +1267,12 @@ pub fn release_session(session_id: &str) -> AppResult<()> {
         });
     }
     REGISTRY.1.notify_all();
-    state
-        .edit_targets
-        .values_mut()
-        .for_each(|targets| targets.retain(|target| target.session_id != session_id));
-    state.edit_targets.retain(|_, targets| !targets.is_empty());
-    state
-        .reservations
-        .retain(|identity, _| identity.session_id() != Some(session_id));
+    state.release_session_targets(session_id);
     Ok(())
 }
 
-pub fn release_targets(label: &str) -> AppResult<()> {
-    registry()?.reservations.retain(|_, owner| owner != label);
+pub fn release_targets(label: &str, reservation_id: &str) -> AppResult<()> {
+    registry()?.release_targets(label, reservation_id);
     Ok(())
 }
 
@@ -1496,7 +1517,7 @@ mod tests {
         assert_eq!(state.focus_target("main", &alias), Some(label.clone()));
         state.instances.get_mut(&label).unwrap().status.dirty = true;
         assert_eq!(
-            state.reserve("main", slice::from_ref(&alias)),
+            state.reserve("main", "rename", slice::from_ref(&alias)),
             Err(label.clone())
         );
         state
@@ -1751,6 +1772,80 @@ mod tests {
         assert_eq!(state.focus_target("main", &second), Some(second_label));
     }
     #[test]
+    fn matching_reservations_survive_independent_releases_and_retargeting() {
+        let mut state = WindowRegistry::default();
+        let owner = register(&mut state, identity("old", "D:/Mod", "s"));
+        let next = identity("next", "D:/Mod", "s");
+        let alias = identity("next", r"\\?\d:\mod\", "s");
+        let file = WindowIdentity::TextEditor {
+            session_id: "s".into(),
+            mod_root: "D:/Mod".into(),
+            path: "D:/Mod/next.wpn".into(),
+        };
+        state
+            .reserve(&owner, "save", &[next.clone(), file.clone()])
+            .unwrap();
+        state
+            .reserve(&owner, "retarget", slice::from_ref(&alias))
+            .unwrap();
+        state.retarget(&owner, next.clone());
+        state.release_targets("peer", "save");
+        state.release_targets(&owner, "retarget");
+        state.release_targets(&owner, "retarget");
+        assert_eq!(
+            state.reservation_owner(&alias.comparison_key()),
+            Some(&owner)
+        );
+        assert_eq!(
+            state.conflict("peer", slice::from_ref(&file)),
+            Some(owner.clone())
+        );
+        assert_eq!(state.conflict(&owner, slice::from_ref(&alias)), None);
+        state.release_targets(&owner, "save");
+        assert!(state.reservations.is_empty());
+        assert_eq!(state.focus_target("peer", &next), Some(owner));
+    }
+
+    #[test]
+    fn conflict_acquires_no_partial_targets_and_session_release_keeps_other_work() {
+        let mut state = WindowRegistry::default();
+        let first = identity("A", "D:/Mod", "s");
+        let second = identity("B", "D:/Other", "t");
+        let free = identity("C", "D:/Other", "t");
+        state
+            .reserve("main", "batch", &[first.clone(), second.clone()])
+            .unwrap();
+        state
+            .reserve("main", "other", slice::from_ref(&first))
+            .unwrap();
+        assert_eq!(
+            state.reserve("peer", "batch", &[free.clone(), second.clone()]),
+            Err("main".into())
+        );
+        assert_eq!(state.reservation_owner(&free.comparison_key()), None);
+        state
+            .reserve("peer", "batch", slice::from_ref(&free))
+            .unwrap();
+        state.release_targets("main", "batch");
+        assert_eq!(
+            state.conflict("peer", slice::from_ref(&first)),
+            Some("main".into())
+        );
+        assert_eq!(state.conflict("peer", slice::from_ref(&second)), None);
+        state
+            .reserve("main", "combined", &[first.clone(), second.clone()])
+            .unwrap();
+        state.release_session_targets("s");
+        assert_eq!(state.reservations.len(), 2);
+        assert_eq!(state.conflict("peer", &[first]), None);
+        assert_eq!(state.conflict("peer", &[second]), Some("main".into()));
+        state.release("main");
+        assert_eq!(state.conflict("main", &[free]), Some("peer".into()));
+        state.release_session_targets("t");
+        assert!(state.reservations.is_empty());
+    }
+
+    #[test]
     fn reservation_and_retarget_keep_instance_and_release_occupancy() {
         let mut state = WindowRegistry::default();
         let old = register(&mut state, identity("old", "D:/Mod", "s"));
@@ -1760,11 +1855,13 @@ mod tests {
         state.instances.get_mut(&occupied).unwrap().status.dirty = true;
         let next = identity("next", "D:/Mod", "s");
         assert_eq!(
-            state.reserve(&old, slice::from_ref(&next)),
+            state.reserve(&old, "rename", slice::from_ref(&next)),
             Err(occupied.clone())
         );
         state.release(&occupied);
-        state.reserve(&old, slice::from_ref(&next)).unwrap();
+        state
+            .reserve(&old, "rename", slice::from_ref(&next))
+            .unwrap();
         state.retarget(&old, next.clone());
         assert_eq!(state.identities[&next.comparison_key()], old);
         state.release(&old);

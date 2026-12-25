@@ -7,7 +7,8 @@ import SchemaReferenceInput from '@/app/components/field-editor/SchemaReferenceI
 import SchemaValueInput from '@/app/components/field-editor/SchemaValueInput.vue';
 import type * as SpecEditorServiceModule from '@/services/spec-editor.service';
 import { selectDialogOption } from '@/test/unit/dialog-text';
-import { chooseEntityFilename } from '@/orchestrators/entity-write.orchestrator';
+import { retargetEntityWindow } from '@/orchestrators/spec-editor-identity.orchestrator';
+import { releaseNativeWindowTargets, reserveNativeWindowTargets } from '@/services/window.service';
 import { savedWriteFixture, sessionUpdateFixture } from '@/test/fixtures/write-result';
 import { projectChangeFixture, savedContentWorks } from '@/test/unit/project-changes';
 import { entityTargetFixture } from '@/test/fixtures/entity-target';
@@ -34,7 +35,10 @@ import * as projectSync from '@/orchestrators/project-sync.orchestrator';
 import * as sourceOptions from '@/services/source-catalog.service';
 import { committedChangeFixture, dispatchProjectChangeFixture } from '@/test/unit/project-changes';
 
-vi.mock('@/services/window.service', () => ({ releaseNativeWindowTargets: vi.fn(async () => {}) }));
+vi.mock('@/services/window.service', () => ({
+  reserveNativeWindowTargets: vi.fn(async () => 'spec-operation'),
+  releaseNativeWindowTargets: vi.fn(async () => {}),
+}));
 const mocks = vi.hoisted(() => ({
   identityHandler: null as null | ((event: CommittedWriteEvent) => Promise<void>),
   querySpecEditorData: vi.fn(),
@@ -59,6 +63,17 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/services/spec-editor.service', () => ({
   loadSpecEditorImport: mocks.loadSpecEditorImport,
   saveSpecEditorSpec: mocks.saveSpecEditorSpec,
+  querySpecEditorIdentityIntent: async (_session: string, source: EntityEditTarget, draft: RowData) => {
+    const nextId = String(draft.hullId ?? draft.id ?? source.id);
+    const nextWrite = nextId === source.id ? source.write : entityTargetFixture(source.kind, nextId).write;
+    return {
+      source,
+      nextId,
+      nextWrite,
+      destinationVersion: { path: nextWrite.path, fingerprint: 'destination' },
+      filenameTaken: nextId === 'occupied',
+    };
+  },
 }));
 vi.mock('@/services/spec-ship-editor.service', () => ({
   querySpecShipEditorData: vi.fn(),
@@ -72,25 +87,8 @@ vi.mock('@/services/spec-weapon-editor.service', () => ({
     mocks.queryDraftEditorImages(session, 'weapon', id, draft, signal),
 }));
 vi.mock('@/services/spec-projectile-editor.service', () => ({ querySpecProjectileEditorData: vi.fn() }));
-vi.mock('@/orchestrators/spec-editor-identity.orchestrator', () => ({
-  reserveEntityIntent: async (
-    _session: string,
-    _root: string,
-    source: EntityEditTarget,
-    draft: RowData,
-    feedback: AppFeedback,
-    original: RowData,
-    composition?: JsonComposition,
-  ) => {
-    const intent = {
-      source,
-      nextId: String(draft.hullId ?? draft.id ?? source.id),
-      destinationVersion: { path: source.write.path, fingerprint: 'destination' },
-      nextWrite: source.write,
-    };
-    const keepFilename = await chooseEntityFilename(feedback, source, intent, { before: original, after: draft, composition });
-    return keepFilename === null ? null : { keepFilename, intent };
-  },
+vi.mock('@/orchestrators/spec-editor-identity.orchestrator', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/orchestrators/spec-editor-identity.orchestrator')>()),
   retargetEntityWindow: vi.fn(async () => {}),
 }));
 vi.mock('@/orchestrators/project-sync.orchestrator', async () => ({
@@ -125,7 +123,7 @@ import { createWeaponSpec } from '@/domain/entity-write/spec-construction';
 import { createProjectileSpec } from '@/domain/entity-write/spec-construction';
 import { formatError } from '@/shared/lib/errors';
 import { useSaveCommandStore } from '@/stores/save-command.store';
-import type { AppFeedback, JsonComposition, CommittedWriteEvent } from '@/shared/types/index';
+import type { AppFeedback, CommittedWriteEvent } from '@/shared/types/index';
 
 type SpecFixture<K extends SpecEditorKind = SpecEditorKind> = Omit<SpecEditorData<K>, 'document'>;
 function submittedSpec(): RowData {
@@ -621,7 +619,11 @@ describe('useSpecEditorWindowViewModel saving', () => {
       expect.any(Array),
       { id: 'fixture-save' },
     );
-    expect(mocks.publishCommittedWrite).toHaveBeenCalledWith('M:/mod', result, 's1');
+    await savedContentWorks.at(-1)!.content;
+    expect(mocks.publishCommittedWrite).toHaveBeenCalledExactlyOnceWith('M:/mod', result, 's1');
+    expect(reserveNativeWindowTargets).not.toHaveBeenCalled();
+    expect(releaseNativeWindowTargets).not.toHaveBeenCalled();
+    expect(retargetEntityWindow).not.toHaveBeenCalled();
     expect(mocks.feedback.success).toHaveBeenCalledWith('规格已保存', { paths: ['M:/mod/data/hulls/XY.ship'] });
     expect(viewModel.draftDirty.value).toBe(false);
     expect(viewModel.canSaveSpec.value).toBe(true);
@@ -674,6 +676,88 @@ describe('useSpecEditorWindowViewModel saving', () => {
       expect(vm.draftDirty.value).toBe(false);
     },
   );
+
+  it.each(['cancel', 'kept', 'renamed', 'denied', 'failed', 'disposed', 'release'] as const)(
+    'owns the spec reservation when %s',
+    async (step) => {
+      const vm = await initializedViewModel();
+      const keep = step === 'kept' || step === 'cancel';
+      const id = keep ? 'occupied' : 'next';
+      if (step === 'kept') mocks.feedback.choose.mockResolvedValueOnce('save');
+      const target = entityTargetFixture('ship', 'XY'),
+        next = entityTargetFixture('ship', id);
+      if (keep) next.write = target.write;
+      const value = { hullId: id, hullName: 'Draft' };
+      vm.updateEditorDraft(value);
+      const error = new Error('interrupted');
+      if (step === 'denied') vi.mocked(reserveNativeWindowTargets).mockRejectedValueOnce(error);
+      if (step === 'disposed')
+        vi.mocked(reserveNativeWindowTargets).mockImplementationOnce(async () => {
+          vm.disposeEditorWindow();
+          return 'spec-operation';
+        });
+      if (step === 'failed') mocks.saveSpecEditorSpec.mockRejectedValueOnce(error);
+      if (step === 'release') vi.mocked(releaseNativeWindowTargets).mockRejectedValueOnce(error);
+      const saved = step === 'kept' || step === 'renamed' || step === 'release';
+      if (saved)
+        mocks.saveSpecEditorSpec.mockResolvedValueOnce({
+          ...writeResultFixture(value),
+          identityChanges: [{ before: target, after: next }],
+        });
+      await vm.saveEditorData();
+      if (step === 'release') {
+        await expect(savedContentWorks.at(-1)!.content).rejects.toBe(error);
+        await savedContentWorks.at(-1)!.retryContent();
+      } else if (saved) await savedContentWorks.at(-1)!.content;
+      if (step === 'cancel') expect(reserveNativeWindowTargets).not.toHaveBeenCalled();
+      else
+        expect(vi.mocked(reserveNativeWindowTargets).mock.calls[0]![0]).toEqual([
+          { type: 'text-editor', sessionId: 's1', modRoot: 'M:/mod', path: next.write.path },
+          { type: 'spec', sessionId: 's1', modRoot: 'M:/mod', id, kind: 'ship' },
+        ]);
+      expect(vi.mocked(releaseNativeWindowTargets).mock.calls).toEqual(
+        step === 'cancel' || step === 'denied' ? [] : step === 'release' ? [['spec-operation'], ['spec-operation']] : [['spec-operation']],
+      );
+      expect(retargetEntityWindow).toHaveBeenCalledTimes(Number(saved));
+      expect(mocks.saveSpecEditorSpec).toHaveBeenCalledTimes(Number(saved || step === 'failed'));
+      expect(vm.currentTarget.value?.id).toBe(saved ? id : 'XY');
+      expect(vm.draftDirty.value).toBe(!saved);
+    },
+  );
+
+  it('keeps both renamed targets through the native handoff after the write returns', async () => {
+    const vm = await initializedViewModel();
+    const next = entityTargetFixture('ship', 'renamed');
+    const value = { hullId: next.id, hullName: 'New name' };
+    const result = { ...writeResultFixture(value), identityChanges: [{ before: entityTargetFixture('ship', 'XY'), after: next }] };
+    mocks.saveSpecEditorSpec.mockResolvedValueOnce(result);
+    let finish!: () => void, enter!: () => void;
+    const entering = new Promise<void>((resolve) => {
+      enter = resolve;
+    });
+    const handoff = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    vi.mocked(retargetEntityWindow).mockImplementationOnce(() => {
+      enter();
+      return handoff;
+    });
+    vm.updateEditorDraft(value);
+    await vm.saveEditorData();
+    try {
+      await entering;
+      expect(mocks.feedback.success).toHaveBeenCalledOnce();
+      expect(reserveNativeWindowTargets).toHaveBeenCalledOnce();
+      expect(releaseNativeWindowTargets).not.toHaveBeenCalled();
+      expect(mocks.publishCommittedWrite).not.toHaveBeenCalled();
+    } finally {
+      finish();
+      await savedContentWorks.at(-1)!.content;
+    }
+    expect(releaseNativeWindowTargets).toHaveBeenCalledExactlyOnceWith('spec-operation');
+    expect(mocks.publishCommittedWrite).toHaveBeenCalledExactlyOnceWith('M:/mod', result, 's1');
+    expect(mocks.saveSpecEditorSpec).toHaveBeenCalledOnce();
+  });
 
   it('reports save failures and keeps the draft editable', async () => {
     mocks.saveSpecEditorSpec.mockRejectedValue(new Error('write denied'));
