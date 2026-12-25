@@ -46,6 +46,25 @@ describe('deepClone', () => {
     cloned.__proto__.tag = 'edited';
     expect(source.__proto__.tag).toBe('root');
   });
+  it('reads own enumerable JSON fields once and keeps their original order', () => {
+    let reads = 0;
+    const source = Object.create({ inherited: true }) as Record<string, unknown>;
+    Object.defineProperty(source, 'hidden', { value: 'hidden' });
+    Object.defineProperty(source, 'name', {
+      enumerable: true,
+      get() {
+        reads++;
+        return 'first';
+      },
+    });
+    source.entries = [{ id: 1 }];
+    Object.defineProperty(source, 'constructor', { value: 'last', enumerable: true });
+    const copy = deepClone(source);
+    expect(reads).toBe(1);
+    expect(Object.keys(copy)).toEqual(['name', 'entries', 'constructor']);
+    expect(Object.getPrototypeOf(copy)).toBeNull();
+    expect(JSON.stringify(copy)).toBe('{"name":"first","entries":[{"id":1}],"constructor":"last"}');
+  });
   it('clones nested structures without aliasing', () => {
     const source = { list: [{ n: 1 }], flag: true, nil: null };
     const cloned = deepClone(source);

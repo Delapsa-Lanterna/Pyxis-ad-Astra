@@ -6,9 +6,8 @@ export function deepClone<T>(value: T): T {
   }
   if (value && typeof value === 'object') {
     const clone: Record<string, unknown> = Object.create(null);
-    for (const [key, item] of Object.entries(value)) {
-      clone[key] = deepClone(item);
-    }
+    const fields = value as Record<string, unknown>;
+    for (const key of Object.keys(fields)) clone[key] = deepClone(fields[key]);
     return clone as T;
   }
   return value;
