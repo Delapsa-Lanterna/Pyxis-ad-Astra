@@ -8,13 +8,13 @@ use crate::errors::{AppError, AppResult};
 #[cfg(test)]
 use crate::io::csv_files;
 use crate::io::{FsRootBoundary, read_versioned_csv};
+use crate::models::file_content::RecordKind;
 use crate::models::{
     CsvRowPreview, CsvRowRecord, CsvSearchField, CsvTableIndex, CsvTableKey, CsvTableRowsRead,
     EntityFileLocation, ResourceRef, ResourceSource,
 };
 use crate::services::project::session::csv_tables;
 use crate::services::project::sources::core;
-use crate::services::project::sources::project_csv;
 use crate::services::project::{model, versions};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -49,24 +49,33 @@ pub fn query_csv_source_index(
     let boundary = FsRootBoundary::new(Path::new(&root), "CSV validation source")?;
     let path = boundary.resolve_relative(model::csv_table_spec(table).rel_path, "CSV source")?;
     let (version, csv) = read_versioned_csv(&path)?;
-    let csv = project_csv(&csv, &path);
-    let rows = csv
-        .rows
-        .into_iter()
+    let content = &csv.document.content;
+    let fields = content
+        .header
+        .iter()
+        .enumerate()
+        .filter(|(_, key)| columns.contains(key))
+        .collect::<Vec<_>>();
+    let rows = content
+        .records
+        .iter()
         .enumerate()
         .map(|(index, row)| CsvRowRecord {
             row_key: format!("{}:source:{index}", table.as_str()),
-            is_comment: row.is_comment,
-            data: row
-                .data
-                .into_iter()
-                .filter(|(key, _)| columns.contains(key))
+            is_comment: row.kind == RecordKind::Comment,
+            data: fields
+                .iter()
+                .filter_map(|&(i, key)| {
+                    row.cells
+                        .get(i)
+                        .map(|cell| (key.clone(), Value::String(cell.clone())))
+                })
                 .collect(),
         })
         .collect::<Vec<_>>();
     Ok(CsvTableIndex {
         table,
-        header: csv.header,
+        header: content.header.clone(),
         total_rows: rows.len(),
         row_keys: rows.iter().map(|row| row.row_key.clone()).collect(),
         validation_rows: rows,
@@ -334,6 +343,40 @@ mod tests {
         assert_eq!(index.validation_rows[0].data["OPs"], "1.5");
         assert!(!index.validation_rows[0].data.contains_key("custom"));
         assert_eq!(index.base_versions, [io::file_version(&path).unwrap()]);
+        fs::write(
+            &path,
+            "id,OPs,OPs,other\nfirst,12\nsecond,1,2,extra\nthird\n#comment,9,8\n\n",
+        )
+        .unwrap();
+        let selected = query_csv_source_index(
+            &manifest.session_id,
+            CsvTableKey::Weapons,
+            &["OPs".into(), "id".into()],
+            &source,
+        )
+        .unwrap();
+        assert_eq!(selected.validation_rows[0].data["OPs"], "12");
+        assert_eq!(selected.validation_rows[1].data["OPs"], "2");
+        assert!(!selected.validation_rows[2].data.contains_key("OPs"));
+        let current = crate::services::project::sources::project_csv(
+            &io::read_csv_data(&path).unwrap(),
+            &path,
+        );
+        assert_eq!(selected.header, current.header);
+        assert_eq!(selected.validation_rows.len(), current.rows.len());
+        for (index, (row, mut expected)) in selected
+            .validation_rows
+            .iter()
+            .zip(current.rows)
+            .enumerate()
+        {
+            expected.data.retain(|key, _| key == "id" || key == "OPs");
+            assert_eq!(row.data, expected.data);
+            assert_eq!(row.is_comment, expected.is_comment);
+            assert_eq!(row.row_key, format!("weapons:source:{index}"));
+        }
+        assert_ne!(selected.base_versions, index.base_versions);
+        assert_eq!(selected.base_versions, [io::file_version(&path).unwrap()]);
         release_project_session(&manifest.session_id).unwrap();
         work.close().unwrap();
     }
