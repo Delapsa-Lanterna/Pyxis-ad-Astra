@@ -15,7 +15,7 @@ import { compositionPath } from '@/domain/json-composition';
 import { openTextEditorWindow } from '@/windows/text-editor.window';
 import type { EntityLocationEntry, JsonEditorPageId, CsvTableKey } from '@/shared/types';
 import { debugLog } from '@/shared/runtime/app-log-queue';
-import { computed } from 'vue';
+import { computed, nextTick, watch } from 'vue';
 import { useCoreAssetsStore } from '@/stores/core-assets.store';
 import { gameCoreDirectoryPath, joinRootRelativePath, normalizeFsPath } from '@/shared/lib/paths';
 import { openWorkspaceMod } from '@/orchestrators/workspace-opening.orchestrator';
@@ -84,11 +84,11 @@ export function useWorkspaceNavigationActions() {
     confirmNavigation(() => showEntity(sessionId, mod.modRoot, entry), { modRoot: mod.modRoot, page: entry.kind, id: entry.id });
   }
 
-  function locateRecord(location: RecordLocation, field?: string) {
+  function locateRecord(location: RecordLocation, field?: string, original = false) {
     const { project, record } = location;
     confirmNavigation(
       (sequence) => {
-        void revealRecord(location, field, sequence).catch((error) => {
+        void revealRecord(location, field, sequence, original).catch((error) => {
           if (!isReadInvalidated(error)) feedback.error(error, '定位使用位置失败');
         });
       },
@@ -96,7 +96,12 @@ export function useWorkspaceNavigationActions() {
     );
   }
 
-  async function revealRecord({ project, record, originalId }: RecordLocation, field: string | undefined, sequence: number) {
+  async function revealRecord(
+    { project, record, originalId }: RecordLocation,
+    field: string | undefined,
+    sequence: number,
+    original: boolean,
+  ) {
     const store = useProjectStore();
     const modRoot = project.modRoot;
     const commands = useSaveCommandStore();
@@ -104,6 +109,20 @@ export function useWorkspaceNavigationActions() {
       const result = await openWorkspaceMod(modRoot, project.openCore);
       if (result.type === 'cancelled' || !commands.isTransitionCurrent(sequence)) return;
       if (result.type === 'mod-loaded') for (const warning of result.warnings) feedback.warning(warning);
+      // The newly opened Core tab changes the published session order before a first row key can be resolved.
+      await nextTick();
+      if (workspace.referenceStatus === 'pending')
+        await new Promise<void>((resolve) => {
+          const stop = watch(
+            () => workspace.referenceStatus,
+            (status) => {
+              if (status === 'pending') return;
+              stop();
+              resolve();
+            },
+          );
+        });
+      if (!commands.isTransitionCurrent(sequence) || workspace.referenceStatus !== 'ready') return;
     }
     const manifest = store.getManifest(modRoot);
     if (!manifest || (!project.openCore && manifest.sessionId !== project.sessionId)) {
@@ -113,24 +132,48 @@ export function useWorkspaceNavigationActions() {
     const sessionId = manifest.sessionId;
     const current = () => commands.isTransitionCurrent(sequence) && store.getManifest(modRoot) === manifest;
     if (record.kind === 'table') {
-      if (!project.openCore) return showEntity(sessionId, modRoot, record, field);
-      // Source ordinals are not session row keys. Match the occurrence among like IDs in the newly opened table.
       const { table, id } = record;
-      const rows = await queryEntityRecords(sessionId, { core: false, id, tables: { [table]: field ? [field] : [] }, files: {} });
+      let rowKey = record.rowKey;
+      const fields = field ? [field] : [];
+      if (table === 'descriptions' && field !== 'type' && Object.hasOwn(record.data, 'type')) fields.push('type');
+      const selection = { core: false, id, tables: { [table]: fields }, files: {} };
+      const matches = (row: typeof record) =>
+        row.id === id && row.table === table && row.name === record.name && fields.every((key) => row.data[key] === record.data[key]);
+      if (project.openCore) {
+        // Source ordinals are not session row keys. Rebind the occurrence before requesting a physical cell.
+        const rows = await queryEntityRecords(sessionId, selection);
+        if (!current()) return;
+        const group = project.records.filter((item) => item.kind === 'table' && item.table === table && item.id === id);
+        const row = rows[group.findIndex((item) => item.kind === 'table' && item.rowKey === record.rowKey)];
+        if (!row || row.kind !== 'table' || group.length !== rows.length || !matches(row)) {
+          feedback.info('原版表格内容已变化，请重新查找。');
+          return;
+        }
+        rowKey = row.rowKey;
+      }
+      if (!original || !field) return showEntity(sessionId, modRoot, { ...record, rowKey }, field);
+      const rows = await queryEntityRecords(sessionId, { ...selection, locate: { rowKey, column: field } });
       if (!current()) return;
-      const group = project.records.filter((item) => item.kind === 'table' && item.table === table && item.id === id);
-      const row = rows[group.findIndex((item) => item.kind === 'table' && item.rowKey === record.rowKey)];
-      if (
-        !row ||
-        row.kind !== 'table' ||
-        group.length !== rows.length ||
-        row.name !== record.name ||
-        (field && row.data[field] !== record.data[field])
-      ) {
-        feedback.info('原版表格内容已变化，请重新查找。');
+      const row = rows.find((item) => item.kind === 'table' && item.rowKey === rowKey);
+      if (!row || row.kind !== 'table' || !matches(row)) {
+        feedback.info('表格内容已变化，请重新查看来源。');
         return;
       }
-      return showEntity(sessionId, modRoot, row, field);
+      if (!row.cell) {
+        feedback.info('保存的文件里没有这一格的原文。');
+        return;
+      }
+      const { path } = store.tableWriteTargets.find((item) => item.sessionId === sessionId && item.table === table)!;
+      await openTextEditorWindow({
+        sessionId,
+        modRoot,
+        path,
+        line: row.cell.line,
+        column: row.cell.column,
+        contextLabel: field,
+        message: id + ' · ' + field,
+      });
+      return;
     }
     const kind = record.entityKind;
     if (kind === 'variant' || kind === 'skin' || kind === 'faction')

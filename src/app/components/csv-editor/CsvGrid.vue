@@ -128,6 +128,7 @@ import { useCsvRangeActions } from '@/app/composables/csv-editor/use-csv-range-a
 import { useContextMenuScope } from '@/app/composables/use-context-menu';
 
 const props = defineProps<{
+  canExplain?: boolean;
   reorderDisabledReason?: string;
   reorderContext?: string;
   editing: CsvModState['editing'];
@@ -137,6 +138,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
+  explain: [column: string];
   'request-window': [start: number, count: number];
   'resize-column': [key: string, width: number];
   'select-row': [rowKey: string | null];
@@ -405,7 +407,7 @@ function focusGrid() {
   void focusSelection(true);
   return true;
 }
-defineExpose({ deleteRows, locate, focusGrid, clearActiveCell });
+defineExpose({ deleteRows, locate, focusGrid, clearActiveCell, selectedColumn });
 
 watch(
   () => [props.model.rowKeys, props.model.columns],
@@ -534,7 +536,7 @@ useContextMenuScope({
     }
     const cell = target.closest<HTMLElement>('[data-column-key]');
     if (!cell) return [];
-    return (
+    const actions = (
       [
         ['复制  Ctrl+C', 'copy'],
         ['粘贴  Ctrl+V', 'paste'],
@@ -551,6 +553,12 @@ useContextMenuScope({
         await bulk.run({ kind: action });
       },
     }));
+    const column = cell.dataset.columnKey!;
+    if (!props.canExplain || row?.dataset.rowKey !== props.selectedRowKey || column !== selectedColumn.value) return actions;
+    return [
+      ...actions,
+      { label: '数值与来源', disabled: bulk.busy.value || context.range?.disabled(), run: () => emit('explain', column) },
+    ];
   },
 });
 

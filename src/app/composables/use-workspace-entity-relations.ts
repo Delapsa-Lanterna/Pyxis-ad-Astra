@@ -16,16 +16,28 @@ import { gameCoreDirectoryPath, normalizeFsPath } from '@/shared/lib/paths';
 import { cell, csvIdentityColumn } from '@/shared/lib/starsector';
 import type { EntityRecordSelection, RelationSubject } from '@/shared/types';
 
-function projectDrafts(project: RecordProject, csv: ReturnType<typeof useCsvEditorStore>, json: ReturnType<typeof useJsonEditorStore>) {
+function projectDrafts(
+  project: RecordProject,
+  selection: EntityRecordSelection,
+  csv: ReturnType<typeof useCsvEditorStore>,
+  json: ReturnType<typeof useJsonEditorStore>,
+) {
   const drafts = new Map<string, PhysicalRecord | null>();
   const state = csv.getCsvModState(project.modRoot);
   if (state?.sessionId === project.sessionId)
     for (const document of Object.values(state.documents)) {
       const table = document.table;
+      if (!selection.tables[table]) continue;
       for (const rowKey of Object.keys(document.dirty)) {
         const row = document.rows[rowKey];
         const data = row?.data;
         const entry = { kind: 'table' as const, table, rowKey, id: cell(data?.[csvIdentityColumn(table)]).trim(), name: cell(data?.name) };
+        if (
+          selection.id &&
+          entry.id !== selection.id &&
+          cell(document.baselineRows[rowKey]?.data[csvIdentityColumn(table)]).trim() !== selection.id
+        )
+          continue;
         drafts.set(recordKey(entry), row && entry.id && isCsvBusinessRow(row, table) ? { ...entry, data: row.data } : null);
       }
     }
@@ -33,6 +45,7 @@ function projectDrafts(project: RecordProject, csv: ReturnType<typeof useCsvEdit
     if (!document.dirty.value) continue;
     const target = document.target.value;
     if (!target?.entity || (target.kind !== 'variant' && target.kind !== 'skin' && target.kind !== 'faction')) continue;
+    if (!selection.files[target.kind]) continue;
     const data = jsonDocumentContent(target.kind, document.draftValue.value);
     const id = cell(data[entityContentIdField(target.kind)]).trim() || target.id;
     const name = cell(target.kind === 'skin' ? data.hullName : data.displayName);
@@ -136,7 +149,11 @@ export function useWorkspaceRecords(getSession: () => string, select: () => Enti
     { immediate: true },
   );
   const projects = computed(() =>
-    accepted.value.map((project) => (project.openCore ? project : { ...project, drafts: projectDrafts(project, csv, json) })),
+    accepted.value.map((project) =>
+      project.openCore || (selection.value.id && project.sessionId !== getSession())
+        ? project
+        : { ...project, drafts: projectDrafts(project, selection.value, csv, json) },
+    ),
   );
   const status = computed(() =>
     workspace.referenceStatus === 'failed'

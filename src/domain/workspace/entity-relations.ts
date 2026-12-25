@@ -36,7 +36,7 @@ function category(record: PhysicalRecord): EntityReferenceKind {
 }
 
 type Directory = Map<EntityReferenceKind, Map<string, RecordLocation[]>>;
-function directory(project: RecordProject) {
+export function recordDirectory(project: RecordProject) {
   const accepted: Directory = new Map();
   const local: Directory = project.drafts?.size ? new Map() : accepted;
   const entries = new Map<string, RecordLocation>();
@@ -65,7 +65,7 @@ function directory(project: RecordProject) {
 
 /** Each author sees its own drafts. Published references always read the other project's accepted files. */
 export function entityRelations(projects: readonly RecordProject[], subject: RelationSubject) {
-  const index = new Map(projects.map((project) => [project.modRoot, directory(project)]));
+  const index = new Map(projects.map((project) => [project.modRoot, recordDirectory(project)]));
   const receiver = projects.find((project) => !project.openCore && project.sessionId === subject.sessionId);
   const current = receiver && index.get(receiver.modRoot)!.entries.get(recordKey(subject.entry));
   if (!current) return null;

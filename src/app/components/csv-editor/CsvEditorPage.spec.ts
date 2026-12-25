@@ -90,6 +90,37 @@ async function mountWorkspace(transitions = false, details: Component | boolean 
   await flushPromises();
 }
 describe('table workspace controls', () => {
+  it('opens the requested physical field from a grid cell or row details only for the current business row', async () => {
+    const editor = defineComponent({
+      name: 'CsvTableEditor',
+      emits: ['explain'],
+      setup(_, { expose }) {
+        expose({ selectedColumn: () => 'tags' });
+        return () => h('div');
+      },
+    });
+    await mountWorkspace(false, true, editor);
+    const tables = useCsvEditorStore();
+    tables.selectRowByKey(target, 'row');
+    await flushPromises();
+    const grid = wrapper.getComponent(editor);
+    const page = wrapper.getComponent(CsvEditorPage);
+    grid.vm.$emit('explain', 'name');
+    await flushPromises();
+    wrapper.getComponent({ name: 'CsvRowDetails' }).vm.$emit('explain');
+    await flushPromises();
+    const selection = {
+      sessionId: target.sessionId,
+      entry: { kind: 'table', rowKey: 'row', table: 'ships', id: 'Alpha', name: '银河' },
+      columns: ['name', 'id', 'tags'],
+    };
+    expect(page.emitted('explain')).toEqual([[{ ...selection, column: 'name' }], [{ ...selection, column: 'tags' }]]);
+    tables.selectRowByKey(target, null);
+    await flushPromises();
+    grid.vm.$emit('explain', 'name');
+    await flushPromises();
+    expect(page.emitted('explain')).toHaveLength(2);
+  });
   it('cycles toolbar, grid and details including a collapsed detail panel and a rejected edit', async () => {
     const active = ref<HTMLInputElement>(),
       clearActiveCell = vi.fn();

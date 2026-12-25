@@ -28,6 +28,12 @@ export interface RelationSubject {
   entry: EntityLocationEntry;
 }
 
+export interface CsvFieldSubject extends RelationSubject {
+  entry: Extract<EntityLocationEntry, { kind: 'table' }>;
+  column: string;
+  columns: string[];
+}
+
 export type WorkspaceEntityLocation = Exclude<EntityLocationTarget, { kind: 'projectile' }> & {
   sessionId: string;
   modRoot: string;

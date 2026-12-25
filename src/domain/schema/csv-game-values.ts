@@ -184,6 +184,10 @@ function unused(rule: string): CsvGameReading {
   return { status: 'unused', value: null, rule };
 }
 
+export function weaponFieldNeedsSpec(key: string) {
+  return Object.hasOwn(beam, key) || Object.hasOwn(projectile, key);
+}
+
 function weaponReading(key: string, raw: string, specClass?: string): CsvGameReading {
   const light = Object.hasOwn(beam, key) ? beam[key] : undefined;
   const round = Object.hasOwn(projectile, key) ? projectile[key] : undefined;
@@ -213,8 +217,7 @@ export function readCsvGameValue(
   raw: string,
   context?: { specClass?: string; hullSize?: string },
 ): CsvGameReading {
-  if (table === 'weapons' && (Object.hasOwn(beam, key) || Object.hasOwn(projectile, key)))
-    return weaponReading(key, raw, context?.specClass);
+  if (table === 'weapons' && weaponFieldNeedsSpec(key)) return weaponReading(key, raw, context?.specClass);
   if (table === 'ships' && (key === 'salary' || key === 'parts/dmod')) {
     // Java String.isBlank excludes non-breaking spaces.
     if (

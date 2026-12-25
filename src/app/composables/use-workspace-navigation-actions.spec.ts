@@ -146,6 +146,107 @@ describe('useWorkspaceNavigationActions', () => {
     expect(mocks.feedback.info).toHaveBeenCalledOnce();
   });
 
+  it('opens a saved cell at its physical offset and refuses stale or absent fields', async () => {
+    const sessionId = 'saved',
+      modRoot = 'M:/saved';
+    const store = useProjectStore();
+    store.registerProjectManifest(sessionUpdateFixture(sessionId, modRoot).content.manifest);
+    const record = {
+      kind: 'table' as const,
+      table: 'ships' as const,
+      id: 'ship',
+      name: 'First',
+      rowKey: 'key',
+      data: { 'armor rating': '1.5' },
+    };
+    const project = { sessionId, modRoot, name: 'M', lookup: [modRoot], records: [record] };
+    const location = { project, record, originalId: 'ship', draft: false };
+    const saved = { ...record, cell: { raw: '"1.5"', line: 12, column: 33 } };
+    const nav = useWorkspaceNavigationActions();
+    mocks.records.mockResolvedValueOnce([saved]);
+    nav.locateRecord(location, 'armor rating', true);
+    await flushPromises();
+    expect(mocks.records).toHaveBeenCalledExactlyOnceWith(sessionId, {
+      core: false,
+      id: 'ship',
+      tables: { ships: ['armor rating'] },
+      files: {},
+      locate: { rowKey: 'key', column: 'armor rating' },
+    });
+    const path = store.tableWriteTargets.find((item) => item.table === 'ships')!.path;
+    expect(mocks.text).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ sessionId, modRoot, path, line: 12, column: 33, contextLabel: 'armor rating' }),
+    );
+    for (const input of [record, { ...saved, data: { 'armor rating': '2' } }, { ...saved, rowKey: 'other' }]) {
+      mocks.records.mockResolvedValueOnce([input]);
+      nav.locateRecord(location, 'armor rating', true);
+      await flushPromises();
+    }
+    expect(mocks.feedback.info).toHaveBeenCalledTimes(3);
+    expect(mocks.text).toHaveBeenCalledOnce();
+    let release!: (value: unknown) => void;
+    mocks.records.mockReturnValueOnce(
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+    );
+    nav.locateRecord(location, 'armor rating', true);
+    nav.navigateToModTable(modRoot, 'ships');
+    release([saved]);
+    await flushPromises();
+    expect(mocks.text).toHaveBeenCalledOnce();
+  });
+  it.each(['accepted', 'superseded', 'failed'])('holds the first Core lookup through reference publication when %s', async (outcome) => {
+    const modRoot = gameCoreDirectoryPath('M:/game');
+    const store = useProjectStore(),
+      workspace = useWorkspaceStore();
+    store.registerProjectManifest(sessionUpdateFixture('opened', modRoot).content.manifest);
+    workspace.referenceStatus = 'pending';
+    const record = { kind: 'table' as const, table: 'weapons' as const, id: 'a', rowKey: 'before', name: '', data: { OPs: '5' } };
+    const project = { modRoot, sessionId: 'owner', openCore: 'M:/game', records: [record], lookup: [modRoot], name: 'Core' };
+    mocks.records.mockResolvedValue([{ ...record, rowKey: 'after' }]);
+    const nav = useWorkspaceNavigationActions();
+    nav.locateRecord({ project, record, originalId: 'a', draft: false }, 'OPs');
+    await flushPromises();
+    expect(mocks.records).not.toHaveBeenCalled();
+    store.replaceProjectManifest(sessionUpdateFixture('opened', modRoot).content.manifest);
+    if (outcome === 'superseded') nav.navigateToModOverview('M:/other');
+    workspace.referenceStatus = outcome === 'failed' ? 'failed' : 'ready';
+    await flushPromises();
+    if (outcome === 'accepted') {
+      expect(mocks.records).toHaveBeenCalledOnce();
+      expect(workspace.entityLocation).toMatchObject({ sessionId: 'opened', rowKey: 'after', field: 'OPs' });
+    } else {
+      expect(mocks.records).not.toHaveBeenCalled();
+      expect(workspace.entityLocation).toBeFalsy();
+    }
+  });
+  it('opens Core before locating a duplicate id and uses its new session row key', async () => {
+    const modRoot = gameCoreDirectoryPath('M:/game');
+    useProjectStore().registerProjectManifest(sessionUpdateFixture('opened', modRoot).content.manifest);
+    const record = {
+      kind: 'table' as const,
+      table: 'descriptions' as const,
+      id: 'same',
+      name: '',
+      rowKey: 'source2',
+      data: { type: 'SHIP', text1: 'two' },
+    };
+    const records = [{ ...record, rowKey: 'source1', data: { type: 'WEAPON', text1: 'other' } }, record];
+    const project = { sessionId: 'owner', modRoot, name: 'Core', openCore: 'M:/game', lookup: [modRoot], records };
+    const rows = records.map((item, index) => ({ ...item, rowKey: 'local' + index }));
+    mocks.records.mockResolvedValueOnce(rows).mockResolvedValueOnce([rows[0], { ...rows[1], cell: { raw: 'two', line: 3, column: 9 } }]);
+    useWorkspaceNavigationActions().locateRecord({ project, record, originalId: 'same', draft: false }, 'text1', true);
+    await flushPromises();
+    expect(mocks.records).toHaveBeenLastCalledWith('opened', {
+      id: 'same',
+      core: false,
+      tables: { descriptions: ['text1', 'type'] },
+      files: {},
+      locate: { rowKey: 'local1', column: 'text1' },
+    });
+    expect(mocks.text).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sessionId: 'opened', modRoot, line: 3, column: 9 }));
+  });
   it('routes a renamed JSON draft through the original list identity and keeps its field path', () => {
     const sessionId = 'fleet',
       modRoot = 'M:/fleet';

@@ -239,6 +239,7 @@ export type {
   WorkspaceView,
   WorkspaceEntityLocation,
   RelationSubject,
+  CsvFieldSubject,
 } from '@/shared/types/workspace.types';
 export type {
   PersistedMod,

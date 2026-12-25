@@ -41,6 +41,7 @@
           >
             {{ detailActionLabel(action) }}
           </n-button>
+          <n-button block secondary v-if="canExplain" @pointerdown.left.prevent @click="$emit('explain')">数值与来源</n-button>
         </div>
         <div v-if="isCommentRow" class="muted ui-text-muted">注释行只允许编辑 CSV 内容。</div>
         <div v-else-if="!hasActions" class="muted ui-text-muted">当前模块没有专用编辑器。</div>
@@ -126,6 +127,7 @@ import type { SelectOption } from '@/domain/field-editor/field-options';
 import type { CsvRowPreviewTarget, RowData, CsvTableKey } from '@/shared/types';
 
 const props = defineProps<{
+  canExplain?: boolean;
   queryRowPreview: (target: CsvRowPreviewTarget, signal?: AbortSignal) => Promise<string>;
   sourceIndex: CsvSourceIndex;
   model: CsvEditorModel;
@@ -133,6 +135,7 @@ const props = defineProps<{
 }>();
 
 defineEmits<{
+  explain: [];
   'detail-action': [request: TableDetailAction];
 }>();
 

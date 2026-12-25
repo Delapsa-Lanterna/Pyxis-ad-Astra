@@ -15,6 +15,12 @@
         @inspect="inspect"
         @close="searchOpen = false"
         @locate="locateEntity" />
+      <WorkspaceFieldSources
+        v-if="fieldSubject"
+        :subject="fieldSubject"
+        @close="fieldSubject = null"
+        @locate="locateRecord"
+        @inspect="inspect" />
       <WorkspaceEntityRelations v-if="relations" :subject="relations" :back="searchOpen" @close="relations = null" @locate="locateRecord" />
       <div v-if="actions.openingDirectory.value || actions.refreshingWorkspace.value" class="ui-notice" role="status">
         <div v-if="actions.openingDirectory.value">正在打开目录…</div>
@@ -43,6 +49,7 @@
       :target="csvHost.target.value"
       :host="csvHost"
       @inspect="inspect"
+      @explain="fieldSubject = $event"
       v-model:detail-pane-expanded="detailPaneExpanded"
     /><WorkspaceModOverview v-else-if="workspace.currentView === 'mod-overview' && workspace.activeManifest" /><WorkspaceFileHistory
       v-else-if="workspace.currentView === 'file-history' && workspace.activeManifest"
@@ -107,9 +114,10 @@ import { useProjectStore } from '@/stores/project.store';
 import { debugLog } from '@/shared/runtime/app-log-queue';
 import { setRuntimeErrorContext } from '@/app/runtime-error-monitor';
 
-import type { RelationSubject } from '@/shared/types';
+import type { CsvFieldSubject, RelationSubject } from '@/shared/types';
 import type { RecordLocation } from '@/domain/workspace/entity-relations';
 
+const WorkspaceFieldSources = defineAsyncComponent(() => import('@/app/components/workspace/WorkspaceFieldSources.vue'));
 const WorkspaceEntityRelations = defineAsyncComponent(() => import('@/app/components/workspace/WorkspaceEntityRelations.vue'));
 const WorkspaceEntitySearch = defineAsyncComponent(() => import('@/app/components/workspace/WorkspaceEntitySearch.vue'));
 const OverviewPage = defineAsyncComponent(() => import('@/app/components/OverviewPage.vue'));
@@ -139,14 +147,17 @@ const actions = useWorkspaceShellActions(feedback);
 const flushWorkspace = useWorkspaceShellLifecycle(feedback, (candidates) => selectCsvAssociatedSpecs(feedback, candidates));
 const saveCommand = useSaveCommandStore();
 const searchOpen = ref(false);
+const fieldSubject = shallowRef<CsvFieldSubject | null>(null);
 const relations = shallowRef<RelationSubject | null>(null);
 function inspect({ sessionId, entry }: RelationSubject) {
+  fieldSubject.value = null;
   relations.value = { sessionId, entry };
 }
-function locateRecord(location: RecordLocation, field?: string) {
+function locateRecord(location: RecordLocation, field?: string, original = false) {
+  fieldSubject.value = null;
   searchOpen.value = false;
   relations.value = null;
-  navigation.locateRecord(location, field);
+  navigation.locateRecord(location, field, original);
 }
 function showSearch() {
   searchOpen.value = true;
@@ -225,6 +236,7 @@ watch(
 watch(
   () => [workspace.currentView, workspace.jsonPage, workspace.activeModRoot, currentCsvTab.value],
   (identity, previous) => {
+    fieldSubject.value = null;
     debugLog('page.entered', () => ({ identity: JSON.stringify(identity), previous: JSON.stringify(previous ?? []) }));
   },
   { immediate: true },

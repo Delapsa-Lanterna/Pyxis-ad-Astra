@@ -99,6 +99,8 @@
           ref="tableEditor"
           :key="csvTable.targetKey.value"
           :csv-table="csvTable"
+          :can-explain="canExplain"
+          @explain="explain"
           @leave-grid="leaveGrid"
           @undo="host.dispatchHistoryCommand('undo', feedback)"
           @redo="host.dispatchHistoryCommand('redo', feedback)"
@@ -136,6 +138,8 @@
             :query-row-preview="csvTable.querySelectedRowPreview"
             :source-index="csvTable.sourceIndex.value"
             @detail-action="actions.handleDetailAction"
+            :can-explain="canExplain"
+            @explain="explain()"
           /></aside
       ></Transition>
     </section>
@@ -158,7 +162,8 @@ import { useCsvEditorActions } from '@/app/composables/csv-editor/use-csv-editor
 import { useCsvEditorModel } from '@/app/composables/csv-editor/use-csv-editor-model';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import type { CsvEditorHost } from '@/app/composables/csv-editor/csv-editor-context';
-import type { FieldProblem, CsvTableTarget, RelationSubject } from '@/shared/types';
+import type { FieldProblem, CsvTableTarget, RelationSubject, CsvFieldSubject } from '@/shared/types';
+import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { isCsvBusinessRow } from '@/domain/csv-editor/csv-rule-context';
 import { MODULE_LABELS, cell, csvIdentityColumn } from '@/shared/lib/starsector';
 import { csvSearchOptions, csvSearchPlaceholder } from '@/domain/csv-editor/csv-search';
@@ -168,7 +173,7 @@ const props = defineProps<{ target: CsvTableTarget; host: CsvEditorHost }>();
 const host = props.host;
 const model = useCsvEditorModel(computed(() => props.target));
 const view = model.view;
-const emit = defineEmits<{ inspect: [subject: RelationSubject] }>();
+const emit = defineEmits<{ inspect: [subject: RelationSubject]; explain: [subject: CsvFieldSubject] }>();
 const subject = computed<RelationSubject | null>(() => {
   const row = view.selectedRowRecord;
   const { sessionId, table } = props.target;
@@ -178,6 +183,23 @@ const subject = computed<RelationSubject | null>(() => {
     entry: { kind: 'table', table, rowKey: row.rowKey, id: cell(row.data[csvIdentityColumn(table)]), name: cell(row.data.name) },
   };
 });
+const canExplain = computed(() => !view.currentTableLocked && !!subject.value?.entry.id.trim() && view.visibleColumns.length > 0);
+function explain(column?: string) {
+  const rowKey = view.selectedRowKey;
+  return commitBefore(() => {
+    const entry = subject.value?.entry;
+    if (!canExplain.value || entry?.kind !== 'table' || entry.rowKey !== rowKey) return;
+    const columns = [...view.visibleColumns];
+    const selected = column ?? tableEditor.value?.selectedColumn();
+    const first = getCsvColumnSchemas(entry.table).find((item) => item.control === 'number' && columns.includes(item.key));
+    emit('explain', {
+      sessionId: props.target.sessionId,
+      entry: { ...entry, id: entry.id.trim() },
+      columns,
+      column: selected && columns.includes(selected) ? selected : (first?.key ?? columns[0]!),
+    });
+  });
+}
 function inspect() {
   return commitBefore(() => {
     if (subject.value) emit('inspect', subject.value);
