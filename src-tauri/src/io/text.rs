@@ -9,11 +9,8 @@ pub fn read_utf8_no_bom(path: &Path) -> AppResult<String> {
     decode_text(path, &bytes)
 }
 pub(crate) fn decode_text(path: &Path, bytes: &[u8]) -> AppResult<String> {
-    decode_plain(
-        bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes),
-        "utf-8",
-    )
-    .map_err(|error| AppError::from(error).at_path(path))
+    decode_plain(bytes.trim_prefix(&[0xef, 0xbb, 0xbf]), "utf-8")
+        .map_err(|error| AppError::from(error).at_path(path))
 }
 #[cfg(test)]
 pub fn read_text_bytes_no_bom(path: &Path) -> AppResult<Vec<u8>> {

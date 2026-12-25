@@ -33,7 +33,7 @@ impl EntitySpecDefinition {
     }
 
     pub fn extension_without_dot(self) -> &'static str {
-        self.extension.strip_prefix('.').unwrap_or(self.extension)
+        self.extension.trim_prefix('.')
     }
 
     pub fn default_rel_path(self, id: &str) -> String {

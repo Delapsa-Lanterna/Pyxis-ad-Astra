@@ -29,7 +29,7 @@ pub fn integer(word: &str, radix: u32, min: i64, max: i64) -> Option<i64> {
     let (negative, text) = if let Some(s) = word.strip_prefix('-') {
         (true, s)
     } else {
-        (false, word.strip_prefix('+').unwrap_or(word))
+        (false, word.trim_prefix('+'))
     };
     if text.is_empty() {
         return None;
@@ -82,7 +82,7 @@ pub fn word_value(word: &str) -> Option<Value> {
         return Some(Value::Integer(n));
     }
     if word.contains(['.', 'e', 'E']) {
-        let raw = word.strip_suffix(['f', 'F', 'd', 'D']).unwrap_or(word);
+        let raw = word.trim_suffix(['f', 'F', 'd', 'D']);
         let unsigned = raw.trim_start_matches(['+', '-']);
         let n = if unsigned.starts_with("0x") || unsigned.starts_with("0X") {
             hex_float(raw)
@@ -107,7 +107,7 @@ pub fn hex_float(raw: &str) -> Option<f64> {
         return None;
     }
     let negative_power = power.starts_with('-');
-    let exponent_digits = power.strip_prefix(['+', '-']).unwrap_or(power);
+    let exponent_digits = power.trim_prefix(['+', '-']);
     if exponent_digits.is_empty() || !exponent_digits.bytes().all(|c| c.is_ascii_digit()) {
         return None;
     }

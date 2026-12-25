@@ -2,7 +2,7 @@ use crate::errors::{AppError, AppResult};
 use crate::io::write_utf8_no_bom;
 use crate::models::{AppLogEntry, AppLogLevel, AppLogStatus, AppSettings, LOG_FILE};
 use crate::{app_data_dir, diagnostics};
-use chrono::{SecondsFormat, Utc};
+use jiff::Timestamp;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::fs::OpenOptions;
@@ -125,6 +125,10 @@ pub fn append_app_log(entry: AppLogEntry) -> AppResult<()> {
     Ok(())
 }
 
+fn log_timestamp() -> String {
+    format!("{:.3}", Timestamp::now())
+}
+
 impl NativeQueue {
     fn push(&mut self, mut entry: AppLogEntry) {
         if entry.level < self.level.unwrap_or(AppLogLevel::Info) || self.stopped {
@@ -140,10 +144,7 @@ impl NativeQueue {
         let fields = entry.fields.get_or_insert_with(BTreeMap::new);
         fields.insert("window".into(), "native".into());
         fields.insert("sequence".into(), self.sequence.to_string());
-        fields.insert(
-            "timestamp".into(),
-            Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
-        );
+        fields.insert("timestamp".into(), log_timestamp());
         self.entries.push(entry);
     }
 }
@@ -372,7 +373,7 @@ fn render_log_entry(entry: &AppLogEntry) -> String {
         .as_ref()
         .and_then(|fields| fields.get("timestamp"))
         .cloned()
-        .unwrap_or_else(|| Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true));
+        .unwrap_or_else(log_timestamp);
     let mut line = format!(
         "[{}] [{}]",
         sanitize_log_value(&timestamp),
@@ -507,6 +508,14 @@ mod tests {
             line: None,
             fields: None,
         }
+    }
+
+    #[test]
+    fn log_time_is_utc_with_millisecond_precision() {
+        let timestamp = log_timestamp();
+        assert_eq!(timestamp.len(), "2024-01-01T00:00:00.000Z".len());
+        assert!(timestamp.ends_with('Z'));
+        assert!(timestamp.parse::<Timestamp>().is_ok());
     }
 
     #[test]

@@ -257,7 +257,7 @@ pub fn forward_slash_path(path: &Path) -> String {
 /// `forward_slash_path` after stripping `root`, falling back to the full path
 /// when it is not underneath `root`.
 pub fn forward_slash_relative_path(root: &Path, path: &Path) -> String {
-    forward_slash_path(path.strip_prefix(root).unwrap_or(path))
+    forward_slash_path(path.trim_prefix(root))
 }
 
 fn nearest_existing_path(path: &Path) -> Option<PathBuf> {

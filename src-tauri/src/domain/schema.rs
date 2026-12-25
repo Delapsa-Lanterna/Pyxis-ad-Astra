@@ -31,7 +31,7 @@ impl ScalarRule {
             },
             ScalarKind::Integer | ScalarKind::Float => {
                 let raw = input.trim();
-                let raw = raw.strip_suffix(['f', 'F', 'd', 'D']).unwrap_or(raw);
+                let raw = raw.trim_suffix(['f', 'F', 'd', 'D']);
                 let unsigned = raw.trim_start_matches(['+', '-']);
                 let hex = unsigned.starts_with("0x") || unsigned.starts_with("0X");
                 let parsed = if hex {
@@ -76,7 +76,7 @@ impl ScalarRule {
 
 fn decimal_integer(raw: &str) -> Option<i64> {
     let negative = raw.starts_with('-');
-    let raw = raw.strip_prefix(['+', '-']).unwrap_or(raw);
+    let raw = raw.trim_prefix(['+', '-']);
     let (mantissa, exponent) = raw
         .split_once(['e', 'E'])
         .map_or(Some((raw, 0)), |(a, b)| Some((a, b.parse::<i64>().ok()?)))?;
@@ -421,12 +421,12 @@ pub fn document_issues(schema: &Value, data: &Value, complete: bool) -> Vec<Fiel
         .collect::<Vec<_>>();
     for (field, section_visible) in &fields {
         let key = field["key"].as_str().expect("field key");
-        let key = key.strip_prefix("file.").unwrap_or(key);
+        let key = key.trim_prefix("file.");
         let mut effective = (*field).clone();
         effective["required"] = Value::Bool(
             *section_visible
                 && required(field, |key| {
-                    read_path(data, key.strip_prefix("file.").unwrap_or(key))
+                    read_path(data, key.trim_prefix("file."))
                         .cloned()
                         .or_else(|| {
                             fields

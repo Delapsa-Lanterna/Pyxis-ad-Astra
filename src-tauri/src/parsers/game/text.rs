@@ -68,7 +68,7 @@ pub fn decode_plain(bytes: &[u8], encoding: &str) -> Result<String, Error> {
 }
 
 pub fn decode_game(bytes: &[u8]) -> Cow<'_, str> {
-    let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
+    let bytes = bytes.trim_prefix(&[0xef, 0xbb, 0xbf]);
     if let Ok(text) = str::from_utf8(bytes) {
         return Cow::Borrowed(text);
     }

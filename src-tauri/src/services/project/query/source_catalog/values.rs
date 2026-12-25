@@ -412,7 +412,7 @@ fn entity_source_option_groups(
     source: &str,
     context: Option<&ProjectSession>,
 ) -> AppResult<Option<Vec<SourceOptionGroup>>> {
-    let key = source.strip_prefix("csv:").unwrap_or(source);
+    let key = source.trim_prefix("csv:");
     if key
         .split_once('.')
         .and_then(|(table, _)| CsvTableKey::from_key(table))
@@ -548,7 +548,7 @@ fn variant_source_option(
 }
 
 fn parse_csv_source(source: &str) -> AppResult<(CsvTableKey, &str)> {
-    let trimmed = source.strip_prefix("csv:").unwrap_or(source);
+    let trimmed = source.trim_prefix("csv:");
     let (table, column) = trimmed.split_once('.').ok_or_else(|| {
         AppError::message("source.invalid", format!("invalid csv source: {source}"))
     })?;

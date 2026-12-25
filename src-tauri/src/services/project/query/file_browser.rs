@@ -3,7 +3,7 @@ use crate::errors::{AppError, AppResult};
 use crate::io::{self, FsRootBoundary};
 use crate::models::{FileDirectory, FileEntry, FileKind, FileSearch, FileTextTarget};
 use crate::parsers::game::text;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Error;
@@ -47,7 +47,8 @@ fn entry(root: &FsRootBoundary, path: &Path, metadata: &Metadata) -> FileEntry {
         modified_at: metadata
             .modified()
             .ok()
-            .map(|time| DateTime::<Utc>::from(time).timestamp_millis()),
+            .and_then(|time| Timestamp::try_from(time).ok())
+            .map(Timestamp::as_millisecond),
     }
 }
 fn read_directory(root: &FsRootBoundary, directory: Option<&str>) -> AppResult<FileDirectory> {

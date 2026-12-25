@@ -19,8 +19,7 @@ fn header(text: &str) -> Vec<String> {
         .into_iter()
         .map(|s| {
             let s = s.trim_matches(|c: char| c <= ' ');
-            let s = s.strip_prefix('"').unwrap_or(s);
-            let s = s.strip_suffix('"').unwrap_or(s);
+            let s = s.trim_prefix('"').trim_suffix('"');
             s.replace("\"\"", "\"")
         })
         .collect()
@@ -232,7 +231,7 @@ fn record(value: &Record, width: usize, eol: &str, out: &mut String) {
                 let text = value.cells.get(i).map(String::as_str).unwrap_or("");
                 if i == 0 && value.kind == RecordKind::Comment {
                     out.push('#');
-                    cell(text.strip_prefix('#').unwrap_or(text), out, false);
+                    cell(text.trim_prefix('#'), out, false);
                 } else {
                     cell(text, out, i == 0 && text.starts_with('#'));
                 }
@@ -348,7 +347,7 @@ pub fn write_mapped(
                 out.push_str(&doc.source[span.clone()]);
             } else if column == 0 && row.kind == RecordKind::Comment {
                 out.push('#');
-                cell(value.strip_prefix('#').unwrap_or(value), &mut out, false);
+                cell(value.trim_prefix('#'), &mut out, false);
             } else {
                 cell(value, &mut out, column == 0 && value.starts_with('#'));
             }

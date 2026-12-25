@@ -6,7 +6,7 @@ use crate::models::{
 };
 #[cfg(test)]
 use crate::test_support::TestWorkspace;
-use chrono::Utc;
+use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{LazyLock, Mutex, MutexGuard};
@@ -97,7 +97,7 @@ pub(crate) fn record_write(
             summary: FileHistoryEntrySummary {
                 id: history.revision,
                 label: label.to_string(),
-                timestamp: Utc::now().timestamp_millis(),
+                timestamp: Timestamp::now().as_millisecond(),
                 paths: changes
                     .iter()
                     .flat_map(|change| [change.before_path.clone(), change.after_path.clone()])

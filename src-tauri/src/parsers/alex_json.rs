@@ -8,7 +8,7 @@ use std::sync::Arc;
 impl JsonDocument {
     #[cfg(test)]
     pub fn parse(text: &str) -> Result<Self, Error> {
-        Self::parse_shared(Arc::from(text.strip_prefix('\u{feff}').unwrap_or(text)))
+        Self::parse_shared(Arc::from(text.trim_prefix('\u{feff}')))
     }
     #[cfg(test)]
     pub(crate) fn parse_shared(source: Arc<str>) -> Result<Self, Error> {
@@ -34,7 +34,7 @@ impl JsonDocument {
 
 #[cfg(test)]
 pub fn parse(text: &str) -> Result<Value, Error> {
-    Parser::<false>::new(text.strip_prefix('\u{feff}').unwrap_or(text), None)
+    Parser::<false>::new(text.trim_prefix('\u{feff}'), None)
         .object()
         .map(|v| v.0)
 }
