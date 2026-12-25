@@ -2,6 +2,25 @@ import { inject, ref, shallowRef, watch, nextTick, onScopeDispose } from 'vue';
 import { immersiveBlockedKey } from '@/app/components/immersive/immersive-render-context';
 import { useLayoutFrame } from '@/shared/runtime/use-layout-frame';
 
+export function useImmersiveDetailPosition() {
+  const position = ref({ left: '0px', top: '0px', maxHeight: '' });
+  function place(row: DOMRect, height: number, left: number, beside: boolean) {
+    let top = Math.max(7, Math.min(row.top, window.innerHeight - height - 7));
+    let maxHeight = '';
+    if (!beside) {
+      // Keep the whole active row clickable when neither side can hold the details.
+      const below = window.innerHeight - row.bottom - 7,
+        above = row.top - 7;
+      maxHeight = Math.max(below, above) + 'px';
+      top = below >= above ? row.bottom : Math.max(7, row.top - height);
+    }
+    const next = { left: left + 'px', top: top + 'px', maxHeight };
+    const current = position.value;
+    if (next.left !== current.left || next.top !== current.top || next.maxHeight !== current.maxHeight) position.value = next;
+  }
+  return { position, place };
+}
+
 export function useImmersiveHover<T>(
   width: () => number,
   side: () => 'left' | 'right' = () => 'right',
@@ -11,7 +30,7 @@ export function useImmersiveHover<T>(
   const selected = shallowRef<T | null>(null),
     anchor = shallowRef<HTMLElement | null>(null),
     surface = ref<HTMLElement | null>(null);
-  const position = ref({ left: '0px', top: '0px' });
+  const { position, place } = useImmersiveDetailPosition();
   let closeTimer: number | null = null;
   let restoringFocus = false;
   let dismissedAnchor: HTMLElement | null = null;
@@ -28,12 +47,11 @@ export function useImmersiveHover<T>(
       paneWidth = width();
     const right = edge.right + 3,
       left = edge.left - paneWidth - 3;
-    const preferred = side() === 'left' ? (left >= 7 ? left : right) : right + paneWidth + 7 <= window.innerWidth ? right : left;
-    const next = {
-      left: Math.max(7, Math.min(preferred, window.innerWidth - paneWidth - 7)) + 'px',
-      top: Math.max(7, Math.min(origin.top, window.innerHeight - bounds.height - 7)) + 'px',
-    };
-    if (next.left !== position.value.left || next.top !== position.value.top) position.value = next;
+    const fitsLeft = left >= 7,
+      fitsRight = right + paneWidth + 7 <= window.innerWidth;
+    const preferred = side() === 'left' ? (fitsLeft ? left : right) : fitsRight ? right : left;
+    const x = Math.max(7, Math.min(preferred, window.innerWidth - paneWidth - 7));
+    place(origin, bounds.height, x, !horizontalAnchor || fitsLeft || fitsRight);
   }
   function show(value: T, element: HTMLElement, intent: 'hover' | 'focus' | 'click' = 'hover') {
     if (blocked.value || restoringFocus || (dismissedAnchor === element && intent !== 'click')) return;

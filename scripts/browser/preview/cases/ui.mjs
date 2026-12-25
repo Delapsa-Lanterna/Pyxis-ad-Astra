@@ -32,7 +32,7 @@ async function appearanceMatrix(page, output, scene, sample) {
       const area = await page.locator('#app').boundingBox();
       assert.ok(area && area.height > 0 && area.x >= 0 && area.width <= width, name + ': visible test area');
       await page.screenshot({ path: output + '/' + name + '-' + theme + '-' + width + '.png' });
-      if (scene === 'pickers') await pickerDetailsCheck(page);
+      if (scene === 'pickers') await pickerDetailsCheck(page, sample !== 'hullmods' || width === 1280);
       checks.push({ name, theme, width, accent: 'green', pass: true });
     }
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -130,20 +130,32 @@ async function pickerCheck(page) {
   await page.mouse.move(0, 0);
   await search.focus();
   await page.locator('.variant-picker-tooltip,.variant-hullmod-tooltip').waitFor({ state: 'hidden' });
+  await page.setViewportSize({ width: 532, height: 525 });
+  await pickerDetailsCheck(page, false);
 }
 
-/** @param {import('playwright').Page} page */
-async function pickerDetailsCheck(page) {
+/** @param {import('playwright').Page} page @param {boolean} beside */
+async function pickerDetailsCheck(page, beside) {
   const row = page.locator('[data-entry-id]:visible').first();
   const details = page.locator('.variant-picker-tooltip,.variant-hullmod-tooltip');
   await row.hover();
   await details.locator('.weapon-immersive-panel,.wing-immersive-panel,.variant-hullmod-details').waitFor();
   await row.click({ trial: true });
-  const bounds = await details.boundingBox();
+  const bounds = await details.boundingBox(),
+    target = await row.boundingBox();
   const viewport = page.viewportSize();
   assert.ok(bounds && viewport && bounds.x >= 0 && bounds.y >= 0);
   assert.ok(bounds.x + bounds.width <= viewport.width && bounds.y + bounds.height <= viewport.height);
+  assert.ok(target);
+  assert.equal(bounds.x + bounds.width <= target.x || bounds.x >= target.x + target.width, beside);
+  if (!beside) assert.ok(bounds.y + bounds.height <= target.y || bounds.y >= target.y + target.height);
   for (const y of [3, bounds.height - 3]) await details.hover({ position: { x: bounds.width / 2, y } });
+  assert.ok(
+    await details.evaluate((pane) => {
+      pane.scrollTop = pane.scrollHeight;
+      return Math.abs(pane.scrollHeight - pane.clientHeight - pane.scrollTop) < 1;
+    }),
+  );
   await page.mouse.move(0, 0);
   await details.waitFor({ state: 'hidden' });
 }

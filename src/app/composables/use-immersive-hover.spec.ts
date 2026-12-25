@@ -68,7 +68,7 @@ describe('immersive hover ownership', () => {
     vi.spyOn(entry, 'getBoundingClientRect').mockReturnValue(new DOMRect(left + 6, 123, 375, 75));
     entry.focus();
     await flushPromises();
-    expect(hover.position.value).toEqual({ left: expected + 'px', top: '123px' });
+    expect(hover.position.value).toEqual({ left: expected + 'px', top: '123px', maxHeight: '' });
     expect(hover.anchor.value).toBe(entry);
     own.unmount();
   });

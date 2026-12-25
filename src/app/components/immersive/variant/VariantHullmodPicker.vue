@@ -150,6 +150,7 @@ import { useRetainedList } from '@/shared/runtime/retained-list';
 import ImmersiveHullmodIcon from './ImmersiveHullmodIcon.vue';
 import { keepInputComposition, useFieldInputs } from '@/shared/runtime/field-inputs';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
+import { useImmersiveDetailPosition } from '@/app/composables/use-immersive-hover';
 import { useFontMeasurement } from '@/app/composables/use-original-fonts';
 import { textGraphemes } from '@/domain/fonts/text-layout';
 import { immersiveFontIds } from '@/domain/immersive/font-roles';
@@ -183,8 +184,8 @@ const width = ref(867),
   tags = ref<string[] | null>(null),
   hovered = ref('');
 const sortKey = ref<HullmodSort>('cost'),
-  ascending = ref(false),
-  tooltipPosition = ref({ left: '0px', top: '0px', maxHeight: '' });
+  ascending = ref(false);
+const { position: tooltipPosition, place } = useImmersiveDetailPosition();
 const { entries, snapshot, loading, errorText, load } =
   props.catalog ??
   useVariantCatalog(
@@ -362,21 +363,8 @@ function positionDetails() {
     hovered.value = '';
     return;
   }
-  const right = bounds.right + detail.width <= window.innerWidth - 7;
-  let left = right ? bounds.right : bounds.left - detail.width;
-  let top = Math.max(7, Math.min(bounds.top, window.innerHeight - detail.height - 7));
-  let maxHeight = '';
-  if (left < 7) {
-    // A full-width row needs its details above or below it so the active control remains clickable.
-    const below = window.innerHeight - bounds.bottom - 7,
-      above = bounds.top - 7;
-    left = Math.max(7, window.innerWidth - detail.width - 7);
-    maxHeight = Math.max(below, above) + 'px';
-    top = below >= above ? bounds.bottom : Math.max(7, bounds.top - detail.height);
-  }
-  const next = { left: left + 'px', top: top + 'px', maxHeight };
-  const current = tooltipPosition.value;
-  if (next.left !== current.left || next.top !== current.top || next.maxHeight !== current.maxHeight) tooltipPosition.value = next;
+  const left = bounds.right + detail.width <= window.innerWidth - 7 ? bounds.right : bounds.left - detail.width;
+  place(bounds, detail.height, left >= 7 ? left : Math.max(7, window.innerWidth - detail.width - 7), left >= 7);
 }
 function scroll() {
   viewport.setViewportMetrics({ scrollTop: list.value!.scrollTop, clientHeight: list.value!.clientHeight });
