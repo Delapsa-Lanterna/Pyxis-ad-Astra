@@ -166,7 +166,7 @@ fn save_mission(input: IndexedConfigSave) -> AppResult<WriteResult<Value>> {
         ));
     }
     let mut row = position
-        .map(|index_position| index.rows[index_position].data.clone())
+        .map(|index_position| index.rows[index_position].data.as_ref().clone())
         .unwrap_or_default();
     row.extend(input.index_row);
     row.insert("mission".into(), Value::String(next.into()));
@@ -177,11 +177,11 @@ fn save_mission(input: IndexedConfigSave) -> AppResult<WriteResult<Value>> {
     }
     let row_position = position.unwrap_or(index.rows.len());
     if let Some(position) = position {
-        index.rows[position].data = row;
+        index.rows[position].data = row.into();
     } else {
         index.rows.push(SessionCsvRow {
             row_key: format!("missions:row:{}", index.next_row_seq),
-            data: row,
+            data: row.into(),
             is_comment: false,
             source_row: None,
         });

@@ -727,12 +727,14 @@ mod tests {
     fn registered_rows_apply_loader_skips_without_removing_physical_rows() {
         let rows = ["#archived", "active"].map(|id| SessionCsvRow {
             row_key: id.into(),
-            data: [
-                ("id".into(), Value::String(id.into())),
-                ("mission".into(), Value::String(id.into())),
-            ]
-            .into_iter()
-            .collect(),
+            data: Arc::new(
+                [
+                    ("id".into(), Value::String(id.into())),
+                    ("mission".into(), Value::String(id.into())),
+                ]
+                .into_iter()
+                .collect(),
+            ),
             is_comment: false,
             source_row: None,
         });
@@ -740,7 +742,7 @@ mod tests {
             let active = registered_entity_rows(&rows, kind).collect::<Vec<_>>();
             assert_eq!(active.len(), 1);
             assert_eq!(active[0].id, "active");
-            assert!(ptr::eq(active[0].data, &rows[1].data));
+            assert!(ptr::eq(active[0].data, rows[1].data.as_ref()));
         }
         assert_eq!(registered_entity_rows(&rows, EntityKind::Weapon).count(), 2);
         assert_eq!(rows[0].data["id"], "#archived");

@@ -381,7 +381,7 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
                             && let Some(row) =
                                 current.rows.iter_mut().find(|row| row.row_key == *row_key)
                         {
-                            row.data.insert(
+                            row.data_mut().insert(
                                 "id".into(),
                                 Value::String(staged.identity.after.id.clone()),
                             );
@@ -449,7 +449,7 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
                         })?;
                         // A new override starts with the verified source row. Only the declared edits replace its cells.
                         let mut data = match (position, &record.value) {
-                            (Some(index), _) => draft.rows[index].data.clone(),
+                            (Some(index), _) => draft.rows[index].data.as_ref().clone(),
                             (None, JointValue::Present(Value::Object(source))) => source.clone(),
                             _ => Default::default(),
                         };
@@ -479,7 +479,7 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
                             &csv_column_order::standard_csv_columns(*table),
                         );
                         if let Some(index) = position {
-                            draft.rows[index].data = data;
+                            draft.rows[index].data = data.into();
                         } else {
                             let key = format!("{}:row:{}", table.as_str(), draft.next_row_seq);
                             draft.next_row_seq += 1;
@@ -490,7 +490,7 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
                             });
                             draft.rows.push(SessionCsvRow {
                                 row_key: key,
-                                data,
+                                data: data.into(),
                                 is_comment: false,
                                 source_row: None,
                             });
@@ -624,7 +624,7 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
                 });
                 // A table can also contain read-only siblings. They still belong to their own source.
                 if let Some(row) = row {
-                    record.value = JointValue::Present(Value::Object(row.data.clone()));
+                    record.value = JointValue::Present(Value::Object(row.data.as_ref().clone()));
                     record.source = Some(write.clone());
                     *row_key = row.row_key.clone();
                     for (key, value) in identity {

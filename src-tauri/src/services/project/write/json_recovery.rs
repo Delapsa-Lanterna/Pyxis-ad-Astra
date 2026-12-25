@@ -109,7 +109,7 @@ pub fn restore_source_request(
                 }
                 table.rows.push(SessionCsvRow {
                     row_key: format!("{key}:row:{}", table.next_row_seq),
-                    data,
+                    data: data.into(),
                     is_comment: false,
                     source_row: None,
                 });

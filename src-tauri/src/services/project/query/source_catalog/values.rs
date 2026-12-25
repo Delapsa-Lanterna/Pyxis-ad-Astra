@@ -178,7 +178,7 @@ fn collect_source_option_groups(
         let mut values = if origin == ResourceSource::Mod {
             source_options_from_rows(
                 origin,
-                rows.iter().map(|row| (&row.data, row.is_comment)),
+                rows.iter().map(|row| (row.data.as_ref(), row.is_comment)),
                 column,
                 context,
             )?

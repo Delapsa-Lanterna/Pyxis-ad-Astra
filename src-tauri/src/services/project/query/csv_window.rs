@@ -95,7 +95,7 @@ pub fn query_csv_table_index(
         row_keys.extend(rows_ref.iter().map(|row| row.row_key.clone()));
         rows.extend(rows_ref.iter().take(initial_count).map(|row| CsvRowRecord {
             row_key: row.row_key.clone(),
-            data: row.data.clone(),
+            data: row.data.as_ref().clone(),
             is_comment: row.is_comment,
         }));
     } else {
@@ -107,7 +107,7 @@ pub fn query_csv_table_index(
             if rows.len() < initial_count {
                 rows.push(CsvRowRecord {
                     row_key: row.row_key.clone(),
-                    data: row.data.clone(),
+                    data: row.data.as_ref().clone(),
                     is_comment: row.is_comment,
                 });
             }
@@ -171,7 +171,7 @@ pub fn query_csv_table_rows(
             let row = &rows[index];
             Ok(CsvRowRecord {
                 row_key,
-                data: row.data.clone(),
+                data: row.data.as_ref().clone(),
                 is_comment: row.is_comment,
             })
         })
@@ -453,7 +453,7 @@ mod tests {
             row_key: "row".to_string(),
             is_comment: false,
             data: json!({"id":"Alpha","name":"银河舰船","tags":"demo_bp,RARE","description":"only-description"})
-                .as_object().unwrap().clone(),
+                .as_object().unwrap().clone().into(),
         };
         for (field, search, expected) in [
             (CsvSearchField::IdName, "alpha", true),
@@ -607,7 +607,8 @@ mod tests {
             data: json!({"variant id":"#demo","id":"wrong-field"})
                 .as_object()
                 .unwrap()
-                .clone(),
+                .clone()
+                .into(),
         };
         for field in [CsvSearchField::IdName, CsvSearchField::Id] {
             assert!(csv_row_matches(

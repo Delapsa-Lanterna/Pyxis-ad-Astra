@@ -974,15 +974,17 @@ fn project_csv_content(content: &CsvContent, path: &Path) -> CsvTable {
         rows: content
             .records
             .iter()
-            .map(|record| CsvRow {
-                is_comment: record.kind == RecordKind::Comment,
-                data: content
-                    .header
-                    .iter()
-                    .zip(&record.cells)
-                    .map(|(key, value)| (key.clone(), Value::String(value.clone())))
-                    .collect(),
-            })
+            .map(|record| project_csv_row(&content.header, record))
+            .collect(),
+    }
+}
+pub(super) fn project_csv_row(header: &[String], record: &Record) -> CsvRow {
+    CsvRow {
+        is_comment: record.kind == RecordKind::Comment,
+        data: header
+            .iter()
+            .zip(&record.cells)
+            .map(|(key, value)| (key.clone(), Value::String(value.clone())))
             .collect(),
     }
 }

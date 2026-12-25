@@ -1,5 +1,7 @@
 use super::super::model::{ProjectSession, SessionCsvRow};
+#[cfg(test)]
 use super::super::sources::project_csv;
+use super::super::sources::project_csv_row;
 use super::csv_tables;
 use crate::errors::{AppError, AppResult};
 #[cfg(test)]
@@ -10,6 +12,7 @@ use crate::models::file_content::{CsvSource, CsvWrite, SaveLayout};
 use std::collections::{HashMap, HashSet};
 #[cfg(test)]
 use std::mem;
+#[cfg(test)]
 use std::path::Path;
 use std::sync::Arc;
 #[cfg(test)]
@@ -25,6 +28,7 @@ pub(crate) fn take_render_counts() -> BTreeMap<CsvTableKey, usize> {
 pub(in crate::services::project) struct CsvTableDraft {
     pub header: Vec<String>,
     pub rows: Vec<SessionCsvRow>,
+    pub original_rows: Arc<Vec<SessionCsvRow>>,
     pub next_row_seq: u64,
     pub source: Arc<CsvSource>,
     #[cfg(test)]
@@ -36,7 +40,8 @@ impl CsvTableDraft {
     }
     pub fn read_named(session: &ProjectSession, key: &str) -> AppResult<Self> {
         let state = csv_tables::session_table(session, key)?;
-        let rows = csv_tables::loaded_csv_rows(state, key)?.to_vec();
+        let original_rows = csv_tables::loaded_csv_row_storage(state, key)?.clone();
+        let rows = original_rows.as_ref().clone();
         #[cfg(test)]
         csv_files::record_csv_row_copies(rows.len());
         let source = match &state.source {
@@ -46,6 +51,7 @@ impl CsvTableDraft {
         Ok(Self {
             header: state.header.clone(),
             rows,
+            original_rows,
             next_row_seq: state.next_row_seq,
             source,
             #[cfg(test)]
@@ -88,6 +94,15 @@ impl CsvTableDraft {
         let mut records = Vec::with_capacity(self.rows.len());
         for row in &self.rows {
             let before = row.source_row.map(|index| &previous.records[index]);
+            // A moved row still points at its original physical record, including short and duplicate cells.
+            if !header_changed
+                && let Some(index) = row.source_row
+                && row.is_comment == self.original_rows[index].is_comment
+                && Arc::ptr_eq(&row.data, &self.original_rows[index].data)
+            {
+                records.push(previous.records[index].clone());
+                continue;
+            }
             if before.is_some_and(|record| record.kind == RecordKind::Blank) && row.data.is_empty()
             {
                 records.push(Record {
@@ -188,22 +203,27 @@ impl CsvTableDraft {
         key: &str,
         actual: Arc<CsvSource>,
     ) -> AppResult<()> {
-        let projected = project_csv(
-            &actual,
-            Path::new(&session.manifest.mod_root)
-                .join(&session.csv_tables[key].path)
-                .as_path(),
-        );
-        let rows = projected
-            .rows
-            .into_iter()
+        let content = &actual.document.content;
+        let previous = &self.source.document.content;
+        let same_header = previous.header == content.header;
+        let rows = content
+            .records
+            .iter()
             .zip(self.rows)
             .enumerate()
-            .map(|(index, (row, identity))| SessionCsvRow {
-                row_key: identity.row_key,
-                data: row.data,
-                is_comment: row.is_comment,
-                source_row: Some(index),
+            .map(|(index, (record, identity))| {
+                let data = match identity.source_row {
+                    Some(origin) if same_header && previous.records[origin] == *record => {
+                        self.original_rows[origin].data.clone()
+                    }
+                    _ => project_csv_row(&content.header, record).data.into(),
+                };
+                SessionCsvRow {
+                    row_key: identity.row_key,
+                    data,
+                    is_comment: record.kind == RecordKind::Comment,
+                    source_row: Some(index),
+                }
             })
             .collect();
         let state = csv_tables::session_table_mut(session, key)?;
@@ -251,19 +271,21 @@ mod tests {
         assert_eq!(projected.rows[1].data["field"], "second");
         assert_eq!(projected.rows[2].data["field"], "");
         assert_eq!(projected.rows[3].data["field"], "\"");
+        let rows = projected
+            .rows
+            .into_iter()
+            .enumerate()
+            .map(|(index, row)| SessionCsvRow {
+                row_key: format!("row:{index}"),
+                data: row.data.into(),
+                is_comment: row.is_comment,
+                source_row: Some(index),
+            })
+            .collect::<Vec<_>>();
         let mut draft = CsvTableDraft {
             header: projected.header,
-            rows: projected
-                .rows
-                .into_iter()
-                .enumerate()
-                .map(|(index, row)| SessionCsvRow {
-                    row_key: format!("row:{index}"),
-                    data: row.data,
-                    is_comment: row.is_comment,
-                    source_row: Some(index),
-                })
-                .collect(),
+            original_rows: Arc::new(rows.clone()),
+            rows,
             next_row_seq: 7,
             source,
             table: None,
@@ -276,7 +298,9 @@ mod tests {
                 .source,
             original
         );
-        draft.rows[1].data.insert("notes".into(), "changed".into());
+        draft.rows[1]
+            .data_mut()
+            .insert("notes".into(), "changed".into());
         assert_eq!(
             &*draft
                 .output(SaveLayout::PreserveStructure)
@@ -285,8 +309,12 @@ mod tests {
                 .source,
             original.replace("two,first,second", "two,first,second,changed")
         );
-        draft.rows[0].data.insert("field".into(), "edited".into());
-        draft.rows[4].data.insert("field".into(), "comment".into());
+        draft.rows[0]
+            .data_mut()
+            .insert("field".into(), "edited".into());
+        draft.rows[4]
+            .data_mut()
+            .insert("field".into(), "comment".into());
         for layout in [SaveLayout::PreserveStructure, SaveLayout::Expanded] {
             let actual = draft.output(layout).unwrap();
             let records = &actual.document.content.records;
@@ -296,14 +324,16 @@ mod tests {
             assert_eq!(records[5].kind, RecordKind::Blank);
             assert_eq!(records[6].cells, ["", "", "", ""]);
         }
-        draft.rows[0].data.insert("notes".into(), "end".into());
+        draft.rows[0]
+            .data_mut()
+            .insert("notes".into(), "end".into());
         let actual = draft.output(SaveLayout::PreserveStructure).unwrap();
         assert_eq!(
             actual.document.content.records[0].cells,
             ["one", "first", "edited", "end"]
         );
         let reopened = project_csv(&actual, Path::new("fixture.csv"));
-        assert_eq!(reopened.rows[0].data, draft.rows[0].data);
+        assert_eq!(reopened.rows[0].data, *draft.rows[0].data);
     }
 
     #[test]
@@ -317,19 +347,22 @@ mod tests {
             .enumerate()
             .map(|(index, row)| SessionCsvRow {
                 row_key: format!("row:{index}"),
-                data: row.data,
+                data: row.data.into(),
                 is_comment: row.is_comment,
                 source_row: Some(index),
             })
-            .collect();
+            .collect::<Vec<_>>();
         let mut draft = CsvTableDraft {
             header: vec!["value".into(), "id".into(), "value".into()],
+            original_rows: Arc::new(rows.clone()),
             rows,
             next_row_seq: 3,
             source,
             table: None,
         };
-        draft.rows[0].data.insert("value".into(), "2.0".into());
+        draft.rows[0]
+            .data_mut()
+            .insert("value".into(), "2.0".into());
         for layout in [SaveLayout::PreserveStructure, SaveLayout::Expanded] {
             let actual = draft.output(layout).unwrap();
             assert_eq!(
@@ -345,10 +378,12 @@ mod tests {
             .iter_mut()
             .zip(project_csv(&actual, Path::new("fixture.csv")).rows)
         {
-            row.data = actual.data;
+            row.data = actual.data.into();
         }
         draft.source = actual;
-        draft.rows[0].data.insert("value".into(), "3.0".into());
+        draft.rows[0]
+            .data_mut()
+            .insert("value".into(), "3.0".into());
         let actual = draft.output(SaveLayout::PreserveStructure).unwrap();
         assert_eq!(
             actual.document.content.records[0].cells,
@@ -371,6 +406,61 @@ mod tests {
     }
 
     #[test]
+    fn drafts_detach_edited_fields_and_share_unchanged_records_after_a_move() {
+        let (root, mut session) = fixture();
+        let previous = session.csv_tables["ships"].rows.clone().unwrap();
+        let mut draft = CsvTableDraft::read(&session, CsvTableKey::Ships).unwrap();
+        for (before, row) in previous.iter().zip(&draft.rows) {
+            assert!(Arc::ptr_eq(&before.data, &row.data));
+        }
+        draft.rows.reverse();
+        draft.rows[0]
+            .data_mut()
+            .insert("name".into(), "Changed".into());
+        assert!(!Arc::ptr_eq(&previous[1].data, &draft.rows[0].data));
+        assert_eq!(previous[1].data["name"], "Original");
+        let actual = draft.output(SaveLayout::PreserveStructure).unwrap();
+        assert_eq!(
+            actual.document.source.as_ref(),
+            "id,name,custom\nbase,Changed,001\n#note,Comment,007\n"
+        );
+        draft
+            .accept(&mut session, CsvTableKey::Ships, actual)
+            .unwrap();
+        let rows = session.csv_tables["ships"].rows.as_ref().unwrap();
+        assert_eq!(rows[0].row_key, previous[1].row_key);
+        assert_eq!(rows[0].source_row, Some(0));
+        assert_eq!(rows[0].data["name"], "Changed");
+        assert_eq!(rows[1].source_row, Some(1));
+        assert!(Arc::ptr_eq(&previous[0].data, &rows[1].data));
+        assert_eq!(previous[1].data["name"], "Original");
+        root.close().unwrap();
+    }
+
+    #[test]
+    fn changed_headers_reproject_fixed_comments_and_reordered_data_from_actual_cells() {
+        let (root, mut session) = fixture();
+        let previous = session.csv_tables["ships"].rows.clone().unwrap();
+        let mut draft = CsvTableDraft::read(&session, CsvTableKey::Ships).unwrap();
+        draft.header.swap(1, 2);
+        let actual = draft.output(SaveLayout::PreserveStructure).unwrap();
+        let projected = project_csv(&actual, Path::new("ships.csv"));
+        draft
+            .accept(&mut session, CsvTableKey::Ships, actual)
+            .unwrap();
+        let rows = session.csv_tables["ships"].rows.as_ref().unwrap();
+        assert_eq!(rows[0].data["custom"], "Comment");
+        assert_eq!(rows[0].data["name"], "007");
+        assert_eq!(rows[1].data["custom"], "001");
+        for (index, row) in rows.iter().enumerate() {
+            assert_eq!(*row.data, projected.rows[index].data);
+            assert_eq!(row.is_comment, projected.rows[index].is_comment);
+            assert!(!Arc::ptr_eq(&row.data, &previous[index].data));
+        }
+        root.close().unwrap();
+    }
+
+    #[test]
     fn successive_writes_accept_exact_text_and_keep_row_key_sequence() {
         let (root, mut session) = fixture();
         let path = root.join("data/hulls/ship_data.csv");
@@ -387,7 +477,8 @@ mod tests {
                 data: json!({"id":format!("added{index}"),"name":"#Literal","custom":"009"})
                     .as_object()
                     .unwrap()
-                    .clone(),
+                    .clone()
+                    .into(),
                 is_comment: false,
             });
             draft.next_row_seq += 1;
@@ -448,7 +539,9 @@ mod tests {
         let before = serde_json::to_value(&session.csv_tables["ships"]).unwrap();
         let original = read_utf8_no_bom(&path).unwrap();
         let mut draft = CsvTableDraft::read(&session, CsvTableKey::Ships).unwrap();
-        draft.rows[1].data.insert("name".into(), "Changed".into());
+        draft.rows[1]
+            .data_mut()
+            .insert("name".into(), "Changed".into());
         let mut builder = FileChangeSetBuilder::new(&root).unwrap();
         let actual = draft.output(SaveLayout::PreserveStructure).unwrap();
         builder

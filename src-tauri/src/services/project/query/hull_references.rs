@@ -368,7 +368,7 @@ fn all_ship_names_from_rows(rows: &[SessionCsvRow]) -> BTreeMap<String, String> 
     all_ship_names_from_data(
         rows.iter()
             .filter(|row| !row.is_comment)
-            .map(|row| &row.data),
+            .map(|row| row.data.as_ref()),
     )
 }
 

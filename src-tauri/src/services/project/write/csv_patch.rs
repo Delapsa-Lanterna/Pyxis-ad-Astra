@@ -57,9 +57,9 @@ fn apply_rows(
                     let row = &mut draft.rows[position];
                     for column in patch.columns {
                         if let Some(value) = patch.row.get(&column) {
-                            row.data.insert(column, value.clone());
+                            row.data_mut().insert(column, value.clone());
                         } else {
-                            row.data.insert(column, Value::String(String::new()));
+                            row.data_mut().insert(column, Value::String(String::new()));
                         }
                     }
                     if patch.comment_changed {
@@ -111,7 +111,7 @@ fn apply_rows(
                         slot,
                         SessionCsvRow {
                             row_key,
-                            data: patch.row,
+                            data: patch.row.into(),
                             is_comment: patch.is_comment,
                             source_row: None,
                         },
@@ -365,7 +365,7 @@ pub fn write_csv_request(input: CsvSave) -> AppResult<WriteResult<Value>> {
         .filter(|row| saved.contains(row.row_key.as_str()))
         .map(|row| CsvRowRecord {
             row_key: row.row_key.clone(),
-            data: row.data.clone(),
+            data: row.data.as_ref().clone(),
             is_comment: row.is_comment,
         })
         .collect();
@@ -442,6 +442,7 @@ mod tests {
     ) -> AppResult<Vec<CsvRowKeyMapping>> {
         let mut draft = CsvTableDraft {
             header: Vec::new(),
+            original_rows: Arc::new(rows.clone()),
             rows: mem::take(rows),
             next_row_seq: *sequence,
             source: Arc::new(game::read_csv(b"").unwrap()),
@@ -1587,7 +1588,7 @@ mod tests {
                 row_key: format!("ships:row:{index}"),
                 source_row: Some(index),
                 is_comment: false,
-                data: row_with_id("id", &index.to_string()),
+                data: row_with_id("id", &index.to_string()).into(),
             })
             .collect::<Vec<_>>();
         let patch = |key: &str, id: &str, insert_at| CsvRowPatch {
@@ -1671,13 +1672,13 @@ mod tests {
                 source_row: None,
                 is_comment: false,
                 row_key: "ships:row:0".to_string(),
-                data: row_with_id("id", "a"),
+                data: row_with_id("id", "a").into(),
             },
             SessionCsvRow {
                 source_row: None,
                 is_comment: false,
                 row_key: "ships:row:1".to_string(),
-                data: row_with_id("id", "b"),
+                data: row_with_id("id", "b").into(),
             },
         ];
         let mut next_row_seq = 2;
@@ -1725,13 +1726,13 @@ mod tests {
                 source_row: None,
                 is_comment: false,
                 row_key: "ships:row:0".to_string(),
-                data: row_with_id("id", "a"),
+                data: row_with_id("id", "a").into(),
             },
             SessionCsvRow {
                 source_row: None,
                 is_comment: false,
                 row_key: "ships:row:1".to_string(),
-                data: row_with_id("id", "b"),
+                data: row_with_id("id", "b").into(),
             },
         ];
         let mut next_row_seq = 2;
@@ -1778,13 +1779,13 @@ mod tests {
                 source_row: None,
                 is_comment: false,
                 row_key: "ships:row:0".to_string(),
-                data: row_with_id("id", "a"),
+                data: row_with_id("id", "a").into(),
             },
             SessionCsvRow {
                 source_row: None,
                 is_comment: false,
                 row_key: "ships:row:1".to_string(),
-                data: row_with_id("id", "b"),
+                data: row_with_id("id", "b").into(),
             },
         ];
         let mut next_row_seq = 2;
@@ -1845,13 +1846,13 @@ mod tests {
                 source_row: None,
                 is_comment: false,
                 row_key: "ships:row:0".to_string(),
-                data: row_with_id("id", "a"),
+                data: row_with_id("id", "a").into(),
             },
             SessionCsvRow {
                 source_row: None,
                 is_comment: false,
                 row_key: "ships:row:1".to_string(),
-                data: row_with_id("id", "b"),
+                data: row_with_id("id", "b").into(),
             },
         ];
         let mut next_row_seq = 2;

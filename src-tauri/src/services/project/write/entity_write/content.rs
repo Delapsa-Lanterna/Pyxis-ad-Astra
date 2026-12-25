@@ -273,7 +273,8 @@ pub(in crate::services::project) fn stage_validated_entity(
                 .iter_mut()
                 .find(|row| row.row_key == *row_key)
                 .ok_or_else(|| AppError::message("csv.row_key_unknown", "关联数据行已变化"))?;
-            row.data.insert("id".into(), Value::String(next.into()));
+            row.data_mut()
+                .insert("id".into(), Value::String(next.into()));
             Some((*table, draft))
         } else {
             None

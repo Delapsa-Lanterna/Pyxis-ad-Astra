@@ -2057,7 +2057,7 @@ impl JointCsvIndex {
                     .map(|(index, row)| SessionCsvRow {
                         source_row: Some(index),
                         row_key: format!("core:{}:row:{index}", table.as_str()),
-                        data: row.data,
+                        data: row.data.into(),
                         is_comment: row.is_comment,
                     })
                     .collect::<Vec<_>>();
@@ -2096,7 +2096,7 @@ impl JointCsvIndex {
                 .entry(serde_json::to_string(&identity)?)
                 .or_insert_with(|| JointCsvRow {
                     row_key: row.row_key.clone(),
-                    data: row.data.clone(),
+                    data: row.data.as_ref().clone(),
                     source: source.clone(),
                     version: version.clone(),
                 });

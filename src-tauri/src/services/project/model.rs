@@ -203,9 +203,15 @@ pub(super) struct SessionCsvTable {
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct SessionCsvRow {
     pub row_key: String,
-    pub data: Map<String, Value>,
+    pub data: Arc<Map<String, Value>>,
     pub is_comment: bool,
     pub source_row: Option<usize>,
+}
+
+impl SessionCsvRow {
+    pub fn data_mut(&mut self) -> &mut Map<String, Value> {
+        Arc::make_mut(&mut self.data)
+    }
 }
 #[derive(Clone)]
 pub(super) struct ProjectSession {

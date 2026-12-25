@@ -121,7 +121,7 @@ pub(in crate::services::project) fn rename_description_row(
     }
     if let Some(index) = source {
         rows[index]
-            .data
+            .data_mut()
             .insert("id".into(), Value::String(next.into()));
     } else {
         let mut data = inherited
@@ -142,7 +142,7 @@ pub(in crate::services::project) fn rename_description_row(
         rows.push(SessionCsvRow {
             source_row: None,
             row_key: format!("descriptions:row:{sequence}"),
-            data,
+            data: data.into(),
             is_comment: false,
         });
         *sequence += 1;

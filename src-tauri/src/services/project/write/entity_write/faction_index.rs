@@ -41,8 +41,9 @@ pub(in crate::services::project) fn prepare(
             .into_iter()
             .find(|entry| entry.row_index == row_index)
             .ok_or_else(|| AppError::message("config.index_missing", "势力索引已变化"))?;
-        table.rows[row_index].data.extend(supplied.clone());
-        parsers::update_faction_index_row(&mut table.rows[row_index].data, &entry, id, relative);
+        let data = table.rows[row_index].data_mut();
+        data.extend(supplied.clone());
+        parsers::update_faction_index_row(data, &entry, id, relative);
         row_index
     } else {
         if table.header.is_empty() {
@@ -63,7 +64,7 @@ pub(in crate::services::project) fn prepare(
         let row_index = table.rows.len();
         table.rows.push(SessionCsvRow {
             row_key: format!("faction-index:row:{}", table.next_row_seq),
-            data,
+            data: data.into(),
             is_comment: false,
             source_row: None,
         });

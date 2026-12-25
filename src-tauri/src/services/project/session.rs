@@ -243,7 +243,7 @@ pub(super) fn build_project_session(
                     .enumerate()
                     .map(|(index, row)| SessionCsvRow {
                         row_key: format!("{key}:row:{index}"),
-                        data: row.data,
+                        data: row.data.into(),
                         is_comment: row.is_comment,
                         source_row: Some(index),
                     })

@@ -80,7 +80,13 @@ pub(crate) fn loaded_csv_rows<'a>(
     table: &'a SessionCsvTable,
     label: &str,
 ) -> AppResult<&'a [SessionCsvRow]> {
-    table.rows.as_deref().map(Vec::as_slice).ok_or_else(|| {
+    Ok(loaded_csv_row_storage(table, label)?.as_slice())
+}
+pub(super) fn loaded_csv_row_storage<'a>(
+    table: &'a SessionCsvTable,
+    label: &str,
+) -> AppResult<&'a Arc<Vec<SessionCsvRow>>> {
+    table.rows.as_ref().ok_or_else(|| {
         AppError::message(
             "table.rows_not_loaded",
             format!("CSV rows are not loaded: {label}"),
@@ -129,7 +135,7 @@ pub(crate) fn read_retained_csv(session: &ProjectSession, relative: &str) -> App
             rows: loaded_csv_rows(table, relative)?
                 .iter()
                 .map(|row| CsvRow {
-                    data: row.data.clone(),
+                    data: row.data.as_ref().clone(),
                     is_comment: row.is_comment,
                 })
                 .collect(),
@@ -238,7 +244,7 @@ pub(crate) fn ensure_session_table_rows(session: &mut ProjectSession, key: &str)
         .enumerate()
         .map(|(index, row)| SessionCsvRow {
             row_key: format!("{key}:row:{}", start + index as u64),
-            data: row.data,
+            data: row.data.into(),
             is_comment: row.is_comment,
             source_row: source.as_ref().map(|_| index),
         })
@@ -292,7 +298,7 @@ pub(in crate::services::project) fn table_snapshot_from_csv(
                 });
             Ok(SessionCsvRow {
                 row_key,
-                data: row.data,
+                data: row.data.into(),
                 is_comment: row.is_comment,
                 source_row: Some(index),
             })
@@ -483,7 +489,7 @@ mod tests {
         assert_eq!(retained.header, header);
         assert_eq!(retained.rows.len(), rows.len());
         for (restored, saved) in retained.rows.iter().zip(&rows) {
-            assert_eq!(restored.data, saved.data);
+            assert_eq!(restored.data, *saved.data);
             assert_eq!(restored.is_comment, saved.is_comment);
         }
         assert_eq!(csv_files::take_csv_work(), (0, 0, 2 * rows.len()));
