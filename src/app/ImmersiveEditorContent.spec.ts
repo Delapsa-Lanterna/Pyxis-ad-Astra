@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   runtime: vi.fn(),
   error: vi.fn(),
   fileActions: vi.fn(),
+  info: vi.fn(),
   openFile: vi.fn(),
   close: vi.fn(async () => {}),
 }));
@@ -36,7 +37,9 @@ vi.mock('@/app/composables/use-window-close-state', () => ({
   useWindowCloseState: () => null,
 }));
 vi.mock('@/windows/current.window', () => ({ closeCurrentWindow: mocks.close }));
-vi.mock('@/app/composables/use-app-feedback', () => ({ useAppFeedback: () => ({ error: mocks.error, fileActions: mocks.fileActions }) }));
+vi.mock('@/app/composables/use-app-feedback', () => ({
+  useAppFeedback: () => ({ error: mocks.error, info: mocks.info, fileActions: mocks.fileActions }),
+}));
 
 let previousScroll: PropertyDescriptor | undefined;
 beforeEach(() => {
@@ -69,6 +72,7 @@ function fixture() {
     selectedStatId: selected,
     visibleProblems: problems.issues,
     joint: {
+      isBlocking: (issue: { code: string }) => issue.code !== 'csv.script_missing',
       currentTarget: ref(snapshot.root),
       currentTargetKey: key,
       inputs,
@@ -191,6 +195,35 @@ describe('joint problem navigation', () => {
       expect(own.toggleStat).toHaveBeenCalledExactlyOnceWith('second/hitpoints', true);
       expect(document.activeElement).toBe(own.wrapper.get('input').element);
       expect(mocks.fileActions).not.toHaveBeenCalled();
+    } finally {
+      own.wrapper.unmount();
+    }
+  });
+  it('opens a referenced warning with the real path and resets disclosure for the next target', async () => {
+    const own = fixture();
+    try {
+      const path = 'M:/mod/data/hullmods/hull_mods.csv';
+      own.problems.register(() => [
+        { severity: 'warning', code: 'csv.script_missing', path: 'script', message: 'Missing', location: { path, line: 8, column: 3 } },
+      ]);
+      await flushPromises();
+      const source = '.editor-problem.source';
+      expect(own.wrapper.get(source).text()).toContain('不影响本次保存');
+      await own.wrapper.get(source + ' button').trigger('click');
+      await own.wrapper.get(source + ' li').trigger('click');
+      expect(mocks.fileActions).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ path, line: 8, column: 3 }),
+        'warning',
+        'csv.script_missing',
+      );
+      expect(mocks.openFile).toHaveBeenCalledOnce();
+      mocks.fileActions.mockReturnValueOnce([]);
+      await own.wrapper.get(source + ' li').trigger('click');
+      expect(mocks.info).toHaveBeenCalledWith(expect.stringContaining(path));
+      own.key.value = 'next';
+      await flushPromises();
+      expect(own.wrapper.get(source + ' button').attributes('aria-expanded')).toBe('false');
+      expect(own.wrapper.find(source + ' li').exists()).toBe(false);
     } finally {
       own.wrapper.unmount();
     }

@@ -138,6 +138,15 @@ describe('table workspace controls', () => {
     expect(await cycle(true)).toBe(active.value);
     expect(await cycle()).toBe(toggle);
   });
+  it('shows the origin of warnings without hiding a blocking column error', async () => {
+    await mountWorkspace();
+    const tables = useCsvEditorStore();
+    tables.updateCellValue({ ...target, rowKey: 'row', column: 'name' }, '');
+    await flushPromises();
+    expect(wrapper.get('.editor-problem.error').text()).toContain('无法保存');
+    expect(wrapper.get('.editor-problem.warning').text()).toContain('本次修改 · 第 1 行 / name');
+    expect(mocks.error).not.toHaveBeenCalled();
+  });
   it('reviews pending input, finds the previous value and closes without changing history', async () => {
     await mountWorkspace();
     const tables = useCsvEditorStore(),

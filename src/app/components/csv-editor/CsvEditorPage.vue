@@ -119,6 +119,7 @@
             :focus-request="problems.focusRequest"
             :ignore-warnings="settings.ignoreEditorWarnings"
             :issues="problems.issues.value"
+            :is-existing="problems.isExisting"
             @locate="locateProblem"
           />
           <CsvRowDetails

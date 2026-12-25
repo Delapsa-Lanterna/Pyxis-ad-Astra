@@ -24,6 +24,7 @@
     @load-external="vm.loadExternal"
   >
     <EditorProblems
+      :key="joint.currentTargetKey.value ?? id"
       :focus-request="joint.problems.focusRequest"
       :ignore-warnings="settings.ignoreEditorWarnings"
       :issues="vm.visibleProblems.value"
@@ -135,7 +136,11 @@ async function locateProblem(issue: FieldProblem) {
     const stat = panel.value?.allStats.find((item) => item.fields.some(matches));
     if (!stat) {
       const reference = extractFileReferenceFromError({ code: issue.code, message: issue.message, location: issue.location ?? null });
-      if (reference) await feedback.fileActions(reference, 'error', issue.code)[0]?.run();
+      if (reference) {
+        const open = feedback.fileActions(reference, issue.severity, issue.code)[0];
+        if (open) await open.run();
+        else feedback.info(`来源位于当前项目之外：${reference.path}`);
+      }
       return;
     }
     await vm.toggleStat(stat.id, true);

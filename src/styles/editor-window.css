@@ -24,6 +24,23 @@
   background: var(--color-danger-bg);
   color: var(--color-danger-text);
 }
+.editor-problems:has(.editor-problem.source) {
+  max-height: max(96px, 40%);
+}
+.editor-problem.source:has([aria-expanded='true']) {
+  min-height: 64px;
+}
+.editor-problem.source {
+  min-height: 28px;
+  border-color: var(--color-border);
+  background: var(--color-panel-muted);
+  color: var(--color-text-soft);
+}
+.editor-problem.source button {
+  flex: none;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
 .editor-problem-list {
   scrollbar-color: color-mix(in srgb, currentColor 45%, transparent) transparent;
   padding-left: 16px;

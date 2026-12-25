@@ -1,17 +1,31 @@
 <template>
-  <div v-if="visibleIssues.length" class="editor-problems ui-content-column ui-content-contained ui-text-small">
+  <div v-if="groups.length" class="editor-problems ui-content-column ui-content-scroll ui-text-small">
     <section
-      v-for="level in levels"
-      :key="level"
-      v-show="items(level).length"
+      v-for="group in groups"
+      :key="group.kind"
       class="editor-problem ui-content-column ui-content-contained"
-      :class="level"
-      :role="level === 'error' ? 'alert' : 'status'"
+      :class="group.kind"
+      :role="group.kind === 'error' ? 'alert' : 'status'"
     >
-      <strong>{{ level === 'error' ? (isBlocking ? '错误' : '无法保存') : '保存前请确认' }} ({{ items(level).length }})</strong>
-      <ul class="editor-problem-list ui-content-scroll ui-text-reset">
+      <button
+        v-if="group.kind === 'source'"
+        type="button"
+        class="ui-button ui-control-button ui-control-between ui-control-reset ui-text-normal"
+        :aria-expanded="expanded"
+        :aria-controls="sourceList"
+        @click="expanded = !expanded"
+      >
+        <strong>来源诊断 ({{ group.items.length }})</strong>
+        <span class="ui-text-muted">不影响本次保存 · {{ expanded ? '收起' : '展开' }}</span>
+      </button>
+      <strong v-else>{{ group.kind === 'error' ? '无法保存' : '当前文件提醒' }} ({{ group.items.length }})</strong>
+      <ul
+        v-show="group.kind !== 'source' || expanded"
+        :id="group.kind === 'source' ? sourceList : undefined"
+        class="editor-problem-list ui-content-scroll ui-text-reset ui-text-wrap"
+      >
         <li
-          v-for="issue in items(level)"
+          v-for="issue in group.kind === 'source' && !expanded ? [] : group.items"
           :key="fieldProblemKey(issue)"
           role="button"
           tabindex="0"
@@ -21,16 +35,23 @@
           @keydown.enter="$emit('locate', issue)"
           @keydown.space.prevent="$emit('locate', issue)"
         >
+          <b v-if="group.kind === 'source'">{{ issue.severity === 'error' ? '错误' : '提醒' }} ·</b>
+          <b v-else-if="group.kind === 'warning' && isExisting">{{ warningOrigin(issue) }}</b>
           {{ issue.message }}
-          <small v-if="issue.location?.path" class="ui-text-muted"> · {{ issue.location.path }}</small>
-          <span v-if="isBlocking && !isBlocking(issue)" class="ui-text-muted"> · 来源问题</span>
+          <small v-if="issue.location?.path && !issue.message.includes(issue.location.path)" class="ui-text-path ui-text-muted">
+            · {{ issue.location.path }}</small
+          >
+          <small v-if="issue.location?.line">
+            · {{ fileReferenceLocationSuffix(issue.location.line, issue.location.column ?? undefined) }}</small
+          >
         </li>
       </ul>
     </section>
   </div>
 </template>
 <script setup lang="ts">
-import { computed, onMounted, watch } from 'vue';
+import { computed, onMounted, ref, useId, watch } from 'vue';
+import { fileReferenceLocationSuffix } from '@/shared/lib/errors';
 import type { FieldProblem } from '@/shared/types';
 import { fieldProblemKey, type createEditorProblems } from '@/shared/runtime/editor-problems';
 const props = defineProps<{
@@ -38,17 +59,29 @@ const props = defineProps<{
   issues: readonly FieldProblem[];
   ignoreWarnings?: boolean;
   isBlocking?: (issue: FieldProblem) => boolean;
+  isExisting?: (issue: FieldProblem) => boolean | undefined;
 }>();
 const emit = defineEmits<{ locate: [issue: FieldProblem] }>();
+const expanded = ref(false);
+const sourceList = useId();
+const groups = computed(() => {
+  const items: Record<'error' | 'warning' | 'source', FieldProblem[]> = { error: [], warning: [], source: [] };
+  for (const issue of props.issues) {
+    if (props.ignoreWarnings && issue.severity === 'warning') continue;
+    items[props.isBlocking && !props.isBlocking(issue) ? 'source' : issue.severity].push(issue);
+  }
+  return (['error', 'warning', 'source'] as const).filter((kind) => items[kind].length).map((kind) => ({ kind, items: items[kind] }));
+});
+function warningOrigin(issue: FieldProblem) {
+  const existing = props.isExisting?.(issue);
+  return existing === undefined ? '' : existing ? '已有 ·' : '本次修改 ·';
+}
 function locateFailure() {
   if (!props.focusRequest?.pending.value) return;
   props.focusRequest.accept();
-  const issue = props.issues.find((issue) => issue.severity === 'error' && (!props.isBlocking || props.isBlocking(issue)));
+  const issue = groups.value.find((group) => group.kind === 'error')?.items[0];
   if (issue) emit('locate', issue);
 }
 onMounted(locateFailure);
 watch(() => props.focusRequest?.pending.value, locateFailure, { flush: 'post' });
-const visibleIssues = computed(() => (props.ignoreWarnings ? props.issues.filter((issue) => issue.severity === 'error') : props.issues));
-const levels = ['error', 'warning'] as const;
-const items = (level: (typeof levels)[number]) => visibleIssues.value.filter((item) => item.severity === level);
 </script>

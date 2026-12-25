@@ -181,6 +181,48 @@ export function csvDocumentChecks(
   const identities = stableIdentities ? previous.identities : csvValidationDefinitions[table].validate(rows);
   return { checked, identities, issues: identities.concat(checked.issues) };
 }
+interface CsvWarningBaseline {
+  rows: readonly CsvDraftRow[];
+  header: readonly string[];
+  context: DeepReadonly<CsvValidationContext> | null;
+  key: string;
+  keys: Set<string>;
+  complete: boolean;
+}
+
+// The display compares rule and physical cell, never the rendered row number.
+export function csvWarningBaseline(
+  state: CsvTableState,
+  current: CsvDocumentChecks | null,
+  previous?: CsvWarningBaseline | null,
+): CsvWarningBaseline | null {
+  const rows = state.validationRows;
+  if (!rows || !current) return null;
+  const { checked } = current;
+  const { table, context, header } = checked;
+  const key = context ? state.validationKey : '';
+  if (previous?.rows === rows && previous.key === key && previous.context === context && stableDeepEqual(previous.header, header))
+    return previous;
+  const aligned = rows.length === checked.rows.length && rows.every((row, index) => row === checked.rows[index]);
+  // Never validate removed references against a response requested for a different set of sources.
+  const complete = aligned || !context || JSON.stringify(csvValidationRequest(table, rows)) === key;
+  const issues = aligned
+    ? current.issues
+    : csvValidationDefinitions[table]
+        .validate(rows)
+        .concat(checkCsvRows(table, rows, header, complete ? context : null, undefined, checked).issues);
+  const keys = new Set(issues.filter((issue) => issue.severity === 'warning').map((issue) => JSON.stringify([issue.path, issue.code])));
+  return { rows, header, context, key, keys, complete };
+}
+export function csvWarningExisted(state: CsvTableState, issue: FieldProblem, baseline: CsvWarningBaseline | null) {
+  if (!baseline) return;
+  const rowKey = issue.path.split('/', 1)[0]!;
+  const column = issue.path.slice(rowKey.length + 1) || 'id';
+  const changed = csvDirtyCells(state.dirty[rowKey]);
+  if (changed && (column in changed || !state.baselineRows[rowKey])) return false;
+  if (baseline.keys.has(JSON.stringify([issue.path, issue.code]))) return true;
+  return baseline.complete ? false : undefined;
+}
 export function csvTableProblems(
   table: CsvTableKey,
   rows: readonly CsvDraftRow[],

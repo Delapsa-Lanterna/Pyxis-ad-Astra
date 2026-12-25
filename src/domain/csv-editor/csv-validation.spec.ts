@@ -15,6 +15,7 @@ import {
   commitCsvTableSaveDraft,
   deleteCsvRowDraft,
   insertCsvRowsDraft,
+  markCsvTableSavedDraft,
   moveCsvRowDraft,
   replaceCsvTableDraft,
   setCsvCellValueDraft,
@@ -269,6 +270,84 @@ describe('CSV table-specific validation', () => {
         compare();
       }
     }
+  });
+  it('distinguishes a changed cell and a new warning on an untouched field from a moved saved warning', () => {
+    const state = document('ships');
+    state.header = ['id', 'name', 'min crew', 'max crew'];
+    replaceCsvTableDraft(state, [
+      csvDraftRow({ id: 'a', name: '', 'min crew': '3', 'max crew': '6' }, 'a'),
+      csvDraftRow({ id: 'b', name: 'B' }, 'b'),
+    ]);
+    const problems = useCsvEditorStore().getTableProblems({ sessionId: 'validation-session', modRoot: 'M:/validation', table: 'ships' });
+    const origins = () =>
+      problems.issues.value.filter((issue) => issue.severity === 'warning').map((issue) => [issue.code, problems.isExisting(issue)]);
+    expect(origins()).toEqual([['csv.name_empty', true]]);
+    moveCsvRowDraft(state, 'a', 1);
+    expect(problems.issues.value.find((issue) => issue.code === 'csv.name_empty')!.message).toContain('第 2 行');
+    expect(origins()).toEqual([['csv.name_empty', true]]);
+    const edit = setCsvCellValueDraft(state, 'a', 'max crew', '2');
+    expect(origins()).toEqual([
+      ['csv.name_empty', true],
+      ['csv.range_order', false],
+    ]);
+    applyCsvDraftEdit(state, edit.historyEdit!, 'undo');
+    expect(origins()).toEqual([['csv.name_empty', true]]);
+    applyCsvDraftEdit(state, edit.historyEdit!, 'redo');
+    markCsvTableSavedDraft(state);
+    expect(origins()).toEqual([
+      ['csv.name_empty', true],
+      ['csv.range_order', true],
+    ]);
+    setCsvCellValueDraft(state, 'a', 'min crew', '9');
+    expect(origins()).toEqual([
+      ['csv.name_empty', true],
+      ['csv.range_order', false],
+    ]);
+  });
+  it('retains wing warning identity on the bare row key, including insertions', () => {
+    const state = document('wings');
+    state.header = ['id'];
+    replaceCsvTableDraft(state, [row('alpha', 0)]);
+    const problems = useCsvEditorStore().getTableProblems({ sessionId: 'validation-session', modRoot: 'M:/validation', table: 'wings' });
+    const origins = () => problems.issues.value.filter((issue) => issue.code === 'csv.wing_suffix').map(problems.isExisting);
+    expect(origins()).toEqual([true]);
+    insertCsvRowsDraft(state, [row('beta', 1)], 1);
+    expect(origins()).toEqual([true, false]);
+    setCsvCellValueDraft(state, 'row-0', 'id', 'beta2');
+    expect(origins()).toEqual([false, false]);
+  });
+  it('does not infer a prior missing reference from an incomplete comparison or recheck unrelated rows', () => {
+    const state = document();
+    state.header = ['id', 'name', 'mass', 'shield type'];
+    replaceCsvTableDraft(state, [
+      csvDraftRow({ id: 'a', name: 'A', mass: '1', 'shield type': 'NONE' }, 'a'),
+      csvDraftRow({ id: 'b', name: 'B', mass: '1', 'shield type': 'NONE' }, 'b'),
+    ]);
+    let reads = 0;
+    Object.defineProperty(state.validationRows![0]!.data, 'mass', {
+      enumerable: true,
+      get: () => {
+        reads++;
+        return '1';
+      },
+    });
+    const problems = useCsvEditorStore().getTableProblems({ sessionId: 'validation-session', modRoot: 'M:/validation', table: 'ships' });
+    const origin = () =>
+      problems.isExisting(problems.issues.value.find((issue) => issue.path === 'a/id' && issue.code === 'csv.spec_missing')!);
+    state.validationKey = problems.validation.value!.key;
+    state.validationContext = { complete: true, entities: {}, files: {}, classes: {}, sources: {} };
+    expect(origin()).toBe(true);
+    const checked = reads;
+    setCsvCellValueDraft(state, 'b', 'name', '');
+    expect(origin()).toBe(true);
+    expect(reads).toBe(checked);
+    setCsvCellValueDraft(state, 'b', 'id', 'second');
+    state.validationKey = problems.validation.value!.key;
+    expect(origin()).toBeUndefined();
+    expect(problems.isExisting(problems.issues.value.find((issue) => issue.path === 'b/id')!)).toBe(false);
+    setCsvCellValueDraft(state, 'b', 'id', 'b');
+    state.validationKey = problems.validation.value!.key;
+    expect(origin()).toBe(true);
   });
   it('tracks copy, movement, edits, deletion and history', () => {
     const state = document();

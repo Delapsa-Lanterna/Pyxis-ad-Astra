@@ -150,6 +150,60 @@ describe('shared editor problems', () => {
     expect(wrapper.text()).toBe(before);
     wrapper.unmount();
   });
+  it('keeps actual blockers first and hides source details until requested', async () => {
+    const inputs = createFieldInputs();
+    const problems = createEditorProblems(inputs);
+    const external = Array.from({ length: 800 }, (_, i) => ({
+      severity: i === 0 ? ('error' as const) : ('warning' as const),
+      code: 'rule',
+      path: 'ship',
+      message: 'source ' + i,
+      location: { path: 'M:/base/hull_mods.csv', rowKey: String(i), line: i + 2, column: 3, field: 'script' },
+    }));
+    const saved = { severity: 'warning' as const, code: 'rule', path: 'id', message: 'Missing' };
+    const changed = { ...saved, path: 'name', message: 'Check' };
+    const blocked = { ...saved, severity: 'error' as const, path: 'mass', message: 'Invalid' };
+    const wrapper = mount(EditorProblems, {
+      props: {
+        focusRequest: problems.focusRequest,
+        issues: [...external, saved, changed, blocked],
+        isBlocking: (item) => !item.location,
+        isExisting: (item) => item.path === 'id',
+      },
+    });
+    expect(wrapper.findAll('section').map((item) => item.find('strong').text())).toEqual([
+      '无法保存 (1)',
+      '当前文件提醒 (2)',
+      '来源诊断 (800)',
+    ]);
+    expect(wrapper.findAll('li').map((item) => item.text())).toEqual(['Invalid', '已有 · Missing', '本次修改 · Check']);
+    const toggle = wrapper.get('button');
+    expect(toggle.attributes('aria-expanded')).toBe('false');
+    expect(wrapper.get('section.source ul').attributes('id')).toBe(toggle.attributes('aria-controls'));
+    problems.requestFocus();
+    await wrapper.vm.$nextTick();
+    expect(wrapper.emitted('locate')).toEqual([[blocked]]);
+    expect(problems.focusRequest.pending.value).toBe(false);
+    await toggle.trigger('click');
+    expect(toggle.attributes('aria-expanded')).toBe('true');
+    const entries = wrapper.findAll('section.source li');
+    expect(entries).toHaveLength(800);
+    expect(entries[0]!.text()).toContain('错误 · source 0');
+    expect(entries[0]!.text()).toContain('第 2 行，第 3 列');
+    expect(entries[1]!.text()).toContain('提醒 · source 1');
+    await entries[1]!.trigger('keydown', { key: ' ' });
+    expect(wrapper.emitted('locate')).toEqual([[blocked], [external[1]]]);
+    await wrapper.setProps({ ignoreWarnings: true, issues: external });
+    expect(wrapper.findAll('li')).toHaveLength(1);
+    expect(wrapper.find('[role=alert]').exists()).toBe(false);
+    problems.requestFocus();
+    await wrapper.vm.$nextTick();
+    expect(wrapper.emitted('locate')).toHaveLength(2);
+    await toggle.trigger('click');
+    expect(wrapper.findAll('li')).toHaveLength(0);
+    wrapper.unmount();
+    inputs.release();
+  });
   it('presents complete error and warning counts in severity order', async () => {
     const issues = [
       { severity: 'warning' as const, code: 'w', path: 'one', message: 'Warning' },
@@ -157,7 +211,7 @@ describe('shared editor problems', () => {
     ];
     const wrapper = mount(EditorProblems, { props: { issues } });
     expect(wrapper.findAll('section').map((s) => s.attributes('role'))).toEqual(['alert', 'status']);
-    expect(wrapper.findAll('strong').map((s) => s.text())).toEqual(['无法保存 (1)', '保存前请确认 (1)']);
+    expect(wrapper.findAll('strong').map((s) => s.text())).toEqual(['无法保存 (1)', '当前文件提醒 (1)']);
     expect(wrapper.findAll('li').map((s) => s.text())).toEqual(['Error', 'Warning']);
     await wrapper.get('[role="button"]').trigger('click');
     await wrapper.findAll('[role="button"]')[1]!.trigger('keydown', { key: 'Enter' });

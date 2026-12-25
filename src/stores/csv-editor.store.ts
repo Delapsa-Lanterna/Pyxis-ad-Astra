@@ -72,7 +72,7 @@ import {
 } from '@/domain/csv-editor/csv-table-draft';
 
 import { createEditorProblems } from '@/shared/runtime/editor-problems';
-import { csvDocumentChecks, csvValidationSnapshot } from '@/domain/csv-editor/csv-validation';
+import { csvDocumentChecks, csvValidationSnapshot, csvWarningBaseline, csvWarningExisted } from '@/domain/csv-editor/csv-validation';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
 
 interface CsvTableActions extends DocumentEditorActions<CsvTableTarget> {
@@ -87,12 +87,16 @@ function createTableProblems(document: CsvTableState, inputs: FieldInputs) {
     revision: revision.value,
     result: csvDocumentChecks(document, validation.value, previous?.revision === revision.value ? previous.result : null),
   }));
+  const warnings = computed<ReturnType<typeof csvWarningBaseline>>((previous) =>
+    csvWarningBaseline(document, checks.value.result, previous),
+  );
   const issues = computed<FieldProblem[]>((previous) => {
     const next = checks.value.result?.issues ?? [];
     return previous && stableDeepEqual(previous, next) ? previous : next;
   });
   return markRaw({
     ...createEditorProblems(inputs, () => issues.value),
+    isExisting: (issue: FieldProblem) => csvWarningExisted(document, issue, warnings.value),
     validation,
     recheckAll: () => {
       revision.value++;
