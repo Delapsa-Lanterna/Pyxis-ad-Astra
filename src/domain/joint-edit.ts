@@ -283,11 +283,7 @@ export function prepareJointRebase(
         if (data[field] === change.before.id)
           data = { ...data, [field]: next?.target.kind === 'spec' ? next.target.target.id : change.after.id };
       } else if (target.kind === 'csv') {
-        for (const [field, id] of identityFields)
-          if (data[field] === target.identity[field]) {
-            if (data === value.value) data = deepClone(data);
-            data[field] = id;
-          }
+        for (const [field, id] of identityFields) if (data[field] === target.identity[field]) data = { ...data, [field]: id };
       }
       if (target.kind === 'spec' && target.target.kind === 'variant') {
         for (const rename of changes)

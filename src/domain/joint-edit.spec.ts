@@ -154,6 +154,29 @@ describe('joint edit field and physical target projection', () => {
     expect(row.value).toEqual(present({ id: 'lasher', type: 'SHIP', text1: 'before' }));
     expect(saved.value).toEqual(present({ id: 'renamed', type: 'SHIP', text1: 'before', text2: 'disk' }));
   });
+  it('changes the row identity without copying an unchanged nested field from the draft', () => {
+    const before = shipJointFixture();
+    const row = before.records.find((record) => record.key === 'csv')!;
+    const after = structuredClone(before);
+    const saved = after.records.find((record) => record.key === 'csv')!;
+    if (saved.target.kind !== 'csv') throw new Error('CSV fixture');
+    saved.target.identity = { id: 'new' };
+    saved.value = present({ id: 'new', name: 'before', custom: { value: 2 } });
+    let reads = 0;
+    const custom = {
+      get value() {
+        reads++;
+        return 1;
+      },
+    };
+    row.value = present({ id: 'lasher', name: 'before', custom });
+    const replay = prepareJointRebase(before, after, [], []);
+    const local = { id: 'lasher', name: 'edited', custom };
+    const next = replay({ csv: present(local) });
+    expect(next.csv).toEqual(present({ id: 'new', name: 'edited', custom: { value: 2 } }));
+    expect(local.id).toBe('lasher');
+    expect(reads).toBe(0);
+  });
   it('replays restored fields in baseline order after the accepted file drops them', () => {
     const before = shipJointFixture();
     before.records[0]!.value = present({ armor: 55, id: 'ship', name: 'unit' });
