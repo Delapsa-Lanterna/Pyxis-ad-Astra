@@ -50,6 +50,7 @@ import {
   retryPendingSessionSyncs,
   startProjectSync,
   settleProjectSaves,
+  settleSavedContent,
   publishReferenceSources,
   observeCoreContent,
 } from './project-sync.orchestrator';
@@ -267,10 +268,12 @@ describe('ordered save consumption', () => {
       await flushPromises();
       expect(session.savingStatus.value).toBe(true);
       expect(session.baselineSnapshot.value!.value.speed).toBe(80);
+      expect(useProjectSyncStore().pending).toHaveLength(1);
     } finally {
-      resume();
+      await resume();
     }
-    await flushPromises();
+    await settleSavedContent(root);
+    expect(useProjectSyncStore().pending).toHaveLength(0);
     expect(session.savingStatus.value).toBe(false);
     expect(session.baselineSnapshot.value!.value.speed).toBe(100);
     expect(session.draftValue.value.speed).toBe(later ? 120 : 100);
