@@ -78,3 +78,12 @@ export function closestRootForPath(roots: Iterable<string>, path: string): strin
 export function relativePathFromRoot(root: string, path: string): string {
   return fsPathSpelling(path).slice(fsPathSpelling(root).length + 1);
 }
+
+export function renamedPath(path: string, renames?: readonly [string, string][]) {
+  const match = renames?.find(([before]) => pathBelongsToRoot(path, before));
+  if (!match) return;
+  const [before, after] = match;
+  const suffix = relativePathFromRoot(before, path);
+  const next = suffix ? joinRootRelativePath(after, suffix) : after;
+  return fsPathSpelling(path) === fsPathSpelling(next) ? undefined : next;
+}

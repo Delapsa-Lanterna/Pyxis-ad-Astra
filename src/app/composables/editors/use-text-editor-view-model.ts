@@ -11,7 +11,7 @@ import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import { loadTextFile } from '@/services/text-file-editing.service';
 import { followTextIdentity } from '@/services/text-editor.service';
 import { committedFileText } from '@/domain/project-sync/committed-text';
-import { isAbsoluteFsPath, joinRootRelativePath, normalizeFsPath, pathBelongsToRoot, relativePathFromRoot } from '@/shared/lib/paths';
+import { isAbsoluteFsPath, joinRootRelativePath, normalizeFsPath, pathBelongsToRoot, renamedPath } from '@/shared/lib/paths';
 import { useTextFileState, type TextFileState } from '@/app/composables/text-file-editing/use-text-file-state';
 import { readTextContent, writeTextContent } from '@/shared/runtime/text-document';
 import { useFieldInputActions } from '@/app/composables/use-field-input-actions';
@@ -338,15 +338,10 @@ export function useTextEditorViewModel(params: TextEditorViewModelParams) {
     if (!target || disposed || pendingIdentity || update.manifest.sessionId !== target.sessionId) return undefined;
 
     if (normalizeFsPath(update.manifest.modRoot) !== normalizeFsPath(target.modRoot)) return undefined;
-    const renamed = update.invalidation.renames?.find(([before]) => pathBelongsToRoot(target.path, before));
-    if (renamed)
+    const nextPath = renamedPath(target.path, update.invalidation.renames);
+    if (nextPath)
       return [
         async () => {
-          const [before, after] = renamed;
-          const nextPath =
-            normalizeFsPath(target.path) === normalizeFsPath(before)
-              ? after
-              : joinRootRelativePath(after, relativePathFromRoot(before, target.path));
           const preserve = draftSession.dirty.value;
           if (preserve) {
             const choice = await feedback.choose({

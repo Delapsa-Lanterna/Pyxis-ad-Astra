@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pathBelongsToRoot, normalizeFsPath, relativePathFromRoot } from '@/shared/lib/paths';
+import { pathBelongsToRoot, normalizeFsPath, relativePathFromRoot, renamedPath } from '@/shared/lib/paths';
 import { mediaResourceKey } from '@/services/resource-media.service';
 import { sameResourceRef } from '@/shared/lib/resource-ref';
 import type { ResourceRef } from '@/shared/types';
@@ -27,6 +27,16 @@ describe('Windows path ownership', () => {
   ])('preserves relative spelling under %s', (root, file) => {
     expect(relativePathFromRoot(root, file)).toBe('Data/Sample.java');
     expect(relativePathFromRoot(root, root)).toBe('');
+  });
+  it('prefers registered files over directory moves and keeps descendant spelling', () => {
+    const moves: [string, string][] = [
+      ['//?/D:/test/A/New.txt', 'D:/out/Renamed.txt'],
+      ['d:/test/a', 'D:/Data'],
+    ];
+    expect(renamedPath('D:/TEST/a/new.txt', moves)).toBe('D:/out/Renamed.txt');
+    expect(renamedPath('D:/TEST/a/Other/Mixed.Txt', moves)).toBe('D:/Data\\Other\\Mixed.Txt');
+    expect(renamedPath('D:/Test/A.txt', [['D:/Test/A.txt', '//?/D:/Test/A.txt']])).toBeUndefined();
+    expect(renamedPath('D:/Test/abc/New.txt', moves)).toBeUndefined();
   });
   it('treats extended and drive paths as the same root', () => {
     expect(pathBelongsToRoot('D:\\game\\mods\\demo\\data.csv', '\\\\?\\D:\\game\\mods\\demo')).toBe(true);

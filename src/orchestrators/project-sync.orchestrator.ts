@@ -9,7 +9,7 @@ import { useProjectSyncStore, type PendingWriteSync, type PendingContentSync } f
 import type { SaveAcceptanceTask, AppFeedback, ReferenceSource, ProjectSyncDelivery } from '@/shared/types';
 import { markSessionReady, acceptReferenceRevision, setReferenceReadiness } from '@/services/project-readiness.service';
 import { AppError, errorDiagnosticOf } from '@/shared/lib/errors';
-import type { InvalidatedResourceScope, CommittedWriteEvent, SessionContentUpdate } from '@/shared/types';
+import type { InvalidatedResourceScope, CommittedWriteEvent, SessionContentUpdate, EntityEditTarget } from '@/shared/types';
 import {
   registerSaveWindow,
   retryProjectSave,
@@ -22,7 +22,7 @@ import {
 } from '@/services/project-sync.service';
 import { managedWindowContext } from '@/windows/window-context.window';
 import type { CloseScope } from '@/shared/types';
-import { pathBelongsToRoot, relativePathFromRoot, normalizeFsPath, normalizeRelPath } from '@/shared/lib/paths';
+import { pathBelongsToRoot, relativePathFromRoot, normalizeFsPath, normalizeRelPath, renamedPath } from '@/shared/lib/paths';
 import { invalidateQueryCacheByProject } from '@/services/query-cache.service';
 import { invalidateResourceMediaByProject } from '@/services/resource-media.service';
 import type { SaveTask, SaveCommandRequest } from '@/shared/runtime/command.runtime';
@@ -85,13 +85,22 @@ function mergeEarlierWrite(event: CommittedWriteEvent, previous: CommittedWriteE
   const earlier = previous.result,
     latest = event.result;
   const paths = earlier.changes.flatMap((change) => [change.beforePath, change.afterPath]);
+  const key = (target: EntityEditTarget) => JSON.stringify([target.kind, target.id, normalizeFsPath(target.write.path)]);
+  const targets = new Map(latest.identityChanges.map((change) => [key(change.before), change.after]));
+  const rows = new Map(latest.keyMap.map((row) => [row.previousKey, row]));
   event.result = {
     ...latest,
     content: null,
-    identityChanges: [...earlier.identityChanges, ...latest.identityChanges],
+    identityChanges: [
+      ...earlier.identityChanges.map(({ before, after }) => ({ before, after: targets.get(key(after)) ?? after })),
+      ...latest.identityChanges,
+    ],
+    keyMap: [...earlier.keyMap.map((row) => ({ ...(rows.get(row.nextKey) ?? row), previousKey: row.previousKey })), ...latest.keyMap],
     sessionUpdates: latest.sessionUpdates.map((update) => {
       const { content } = update;
       const prior = sessionContentUpdate(previous, update.sessionId)?.invalidation;
+      const renames = content.invalidation.renames;
+      const moves = prior?.renames?.map(([before, after]): [string, string] => [before, renamedPath(after, renames) ?? after]);
       return {
         ...update,
         content: {
@@ -100,6 +109,7 @@ function mergeEarlierWrite(event: CommittedWriteEvent, previous: CommittedWriteE
             ...content.invalidation,
             session: true,
             paths: [...new Set([...(prior?.paths ?? []), ...paths, ...content.invalidation.paths])],
+            ...(moves?.length ? { renames: [...moves, ...(renames ?? [])] } : {}),
           },
         },
       };

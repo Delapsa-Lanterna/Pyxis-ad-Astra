@@ -557,6 +557,52 @@ describe('ordered save consumption', () => {
     expect(sync.pending).toHaveLength(0);
   });
 
+  it('follows the final entity, row and file after two superseded deliveries', async () => {
+    const identity = vi.fn().mockRejectedValueOnce(new Error('target busy')).mockRejectedValueOnce(new Error('read next'));
+    const content = vi.fn();
+    await listenSavedIdentity(identity);
+    await listenSavedContent(content);
+    const first = event(1),
+      second = event(2),
+      third = event(3);
+    for (const [saved, before, after, index] of [
+      [first, 'a', 'b', 1],
+      [second, 'b', 'c', 2],
+      [third, 'c', 'd', 3],
+    ] as const) {
+      saved.result.identityChanges = [{ before: entityTargetFixture('ship', before), after: entityTargetFixture('ship', after) }];
+      saved.result.keyMap = [{ previousKey: 'ships:' + before, nextKey: 'ships:' + after, rowIndex: index }];
+      const update = saved.result.sessionUpdates[0]!.content.invalidation;
+      update.paths = [before + '.txt'];
+      update.renames =
+        index === 1
+          ? [[root + '/a.txt', root + '/Folder/B.txt']]
+          : index === 2
+            ? [[root + '/FOLDER', root + '/Other']]
+            : [[root + '/Other/b.txt', root + '/final.txt']];
+      deliver(saved);
+    }
+    await flushPromises();
+    expect(identity).toHaveBeenCalledTimes(3);
+    expect(content).toHaveBeenCalledOnce();
+    const { result } = content.mock.calls[0]![0] as CommittedWriteEvent;
+    expect(result.identityChanges.map(({ before, after }) => [before.id, after.id])).toEqual([
+      ['a', 'd'],
+      ['b', 'd'],
+      ['c', 'd'],
+    ]);
+    expect(result.keyMap).toEqual(['a', 'b', 'c'].map((id) => ({ previousKey: 'ships:' + id, nextKey: 'ships:d', rowIndex: 3 })));
+    const update = result.sessionUpdates[0]!.content.invalidation;
+    expect(update.renames).toEqual([
+      [root + '/a.txt', root + '/final.txt'],
+      [root + '/FOLDER', root + '/Other'],
+      [root + '/Other/b.txt', root + '/final.txt'],
+    ]);
+    expect(update.paths).toEqual(['a.txt', 'b.txt', 'c.txt']);
+    expect(result.content).toBeNull();
+    expect(useProjectSyncStore().pending).toHaveLength(0);
+  });
+
   it('owns one channel per window and keeps content subscriptions independent', async () => {
     const first = vi.fn(),
       second = vi.fn();

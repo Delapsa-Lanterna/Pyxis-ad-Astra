@@ -7,7 +7,7 @@ import { committedFileText } from '@/domain/project-sync/committed-text';
 import { listenSavedContent, refreshProjectSourcePaths, sessionContentUpdate } from '@/orchestrators/project-sync.orchestrator';
 import { loadTextFile } from '@/services/text-file-editing.service';
 import { errorDiagnosticOf } from '@/shared/lib/errors';
-import { isAbsoluteFsPath, joinRootRelativePath, normalizeFsPath, pathBelongsToRoot, relativePathFromRoot } from '@/shared/lib/paths';
+import { isAbsoluteFsPath, joinRootRelativePath, normalizeFsPath, pathBelongsToRoot, renamedPath } from '@/shared/lib/paths';
 import { readTextContent } from '@/shared/runtime/text-document';
 import { fileTabLabels } from '@/domain/text-file-editing/file-tabs';
 import type { TextFileOpen, TextFileOpenResult, FileTextTarget, CommittedWriteEvent } from '@/shared/types';
@@ -131,13 +131,8 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
       if (document.readOnly) continue;
       try {
         const target = document.session.currentTarget.value!;
-        const renamed = update.invalidation.renames?.find(([before]) => pathBelongsToRoot(target.path, before));
-        if (renamed) {
-          const [before, after] = renamed;
-          const path =
-            normalizeFsPath(before) === normalizeFsPath(target.path)
-              ? after
-              : joinRootRelativePath(after, relativePathFromRoot(before, target.path));
+        const path = renamedPath(target.path, update.invalidation.renames);
+        if (path) {
           if (document.session.dirty.value) {
             const choice = await feedback.choose({
               title: '跟随文件改名？',
