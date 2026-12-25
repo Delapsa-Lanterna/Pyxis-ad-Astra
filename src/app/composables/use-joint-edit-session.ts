@@ -10,7 +10,7 @@ import {
   jointWriteTargets,
   rebaseJointDraft,
   jointCsvProblems,
-  jointProblemBlocks,
+  createJointProblemFilter,
   jointSnapshotAffected,
   type JointIdentitySnapshot,
 } from '@/domain/joint-edit';
@@ -29,7 +29,7 @@ import { cloneQuerySnapshot } from '@/shared/lib/query-snapshot';
 
 import { useQueryReadOwner } from '@/app/composables/use-query-read-owner';
 
-import { normalizeFsPath } from '@/shared/lib/paths';
+import { createFsPathNormalizer, normalizeFsPath } from '@/shared/lib/paths';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
 
 export function useJointEditSession(
@@ -87,21 +87,22 @@ export function useJointEditSession(
     },
     mapSaveError: (error) => {
       if (!(error instanceof AppError && ['commit-field-inputs', 'joint-validation'].includes(error.action ?? '') && !error.issues)) {
+        const pathKey = createFsPathNormalizer();
         const location = errorDiagnosticOf(error).location;
         const record = session.baselineSnapshot.value!.meta.snapshot.records.find(
           (record) =>
             record.target.kind === 'csv' &&
             record.target.rowKey === location?.rowKey &&
-            normalizeFsPath(record.target.write.path) === normalizeFsPath(location?.path ?? ''),
+            pathKey(record.target.write.path) === pathKey(location?.path ?? ''),
         );
         const mapped =
           error instanceof AppError && error.issues
             ? error.issues.map((issue) => {
                 const record = session.baselineSnapshot.value!.meta.snapshot.records.find(
                   (record) =>
-                    normalizeFsPath(
+                    pathKey(
                       record.source?.path ?? (record.target.kind === 'spec' ? record.target.target.write.path : record.target.write.path),
-                    ) === normalizeFsPath(issue.location?.path ?? '') &&
+                    ) === pathKey(issue.location?.path ?? '') &&
                     (record.target.kind !== 'csv' || record.target.rowKey === issue.location?.rowKey),
                 );
                 return record && issue.location?.field ? { ...issue, path: JSON.stringify([record.key, issue.location.field]) } : issue;
@@ -200,10 +201,11 @@ export function useJointEditSession(
   }
   watch([session.context, session.draftValue], refreshProblems);
   watch(session.savingStatus, checkProblems);
-  const isBlocking = (issue: FieldProblem) =>
-    Boolean(
-      session.baselineSnapshot.value && jointProblemBlocks(session.baselineSnapshot.value.meta.snapshot, session.draftValue.value, issue),
-    );
+  const blocking = computed(() => {
+    const snapshot = session.baselineSnapshot.value?.meta.snapshot;
+    return snapshot && createJointProblemFilter(snapshot, session.draftValue.value);
+  });
+  const isBlocking = (issue: FieldProblem) => blocking.value?.(issue) ?? false;
   const unregister = commands.registerSaveParticipant({
     targetKey: session.currentTargetKey,
     modRoot: computed(() => session.currentTarget.value?.modRoot ?? null),

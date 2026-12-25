@@ -28,7 +28,7 @@ import { renameVariantModules } from '@/shared/lib/starsector/variant-modules';
 import { composeJson, editComposedJson, takeReplaceBase } from '@/domain/json-composition';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { csvValueError } from '@/domain/schema/csv-value-validation';
-import { normalizeFsPath, normalizeRelPath, isAbsoluteFsPath, pathBelongsToRoot } from '@/shared/lib/paths';
+import { createFsPathNormalizer, normalizeFsPath, normalizeRelPath, isAbsoluteFsPath, pathBelongsToRoot } from '@/shared/lib/paths';
 
 export function jointWingVariant(data: ReadonlyJsonValue): string | null {
   return isRowData(data) && typeof data.variant === 'string' ? data.variant : null;
@@ -128,22 +128,24 @@ export function jointSnapshotAffected(snapshot: DeepReadonly<JointEditSnapshot>,
   );
 }
 
-export function jointProblemBlocks(
+export function createJointProblemFilter(
   snapshot: JointEditSnapshot,
   values: Record<string, JointValue>,
-  issue: FieldProblem,
   overrides: readonly string[] = [],
-): boolean {
-  if (!issue.location?.path || issue.code === 'field.input_invalid' || issue.code === 'write.version_conflict') return true;
-  const path = normalizeFsPath(issue.location.path);
-  return snapshot.records.some((record) => {
+) {
+  const pathKey = createFsPathNormalizer();
+  const writes = new Set<string>();
+  for (const record of snapshot.records) {
+    if (!Object.hasOwn(values, record.key)) continue;
+    if (record.source?.source !== 'mod' && !overrides.includes(record.key) && stableDeepEqual(values[record.key], record.value)) continue;
     const write = record.target.kind === 'spec' ? record.target.target.write : record.target.write;
-    return (
-      normalizeFsPath(write.path) === path &&
-      Object.hasOwn(values, record.key) &&
-      (record.source?.source === 'mod' || overrides.includes(record.key) || !stableDeepEqual(values[record.key], record.value))
-    );
-  });
+    writes.add(pathKey(write.path));
+  }
+  return (issue: FieldProblem) =>
+    !issue.location?.path ||
+    issue.code === 'field.input_invalid' ||
+    issue.code === 'write.version_conflict' ||
+    writes.has(pathKey(issue.location.path));
 }
 
 export function jointCsvProblems(snapshot: JointEditSnapshot, values: Record<string, JointValue>): FieldProblem[] {

@@ -4,7 +4,7 @@ import { createShipSpec, createWeaponSpec, createDefaultVariant, createDefaultSk
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { fixtureCsvRecord, fixtureJointSnapshot, fixtureSpecRecord } from '@/test/fixtures/joint-edit/joint-record';
 import { csvDraftRow, csvTableIndex } from '@/test/fixtures/csv-row';
-import { jointObject, jointProblemBlocks } from '@/domain/joint-edit';
+import { jointObject, createJointProblemFilter } from '@/domain/joint-edit';
 import { variantJointFixture } from '@/test/fixtures/joint-edit/variant-joint-edit';
 import { validateJointFiles, createJointFileValidation } from './joint-editor-validation';
 import { sessionUpdateFixture } from '@/test/fixtures/write-result';
@@ -60,6 +60,37 @@ describe('joint file validation', () => {
     expect(issues.filter((issue) => issue.code === 'csv.identity_duplicate')).toMatchObject([
       { path: JSON.stringify(['csv', 'id']), location: { rowKey: 'csv', field: 'id', path: 'M:/mod/data/weapons/weapon_data.csv' } },
     ]);
+  });
+  it('keeps whole-row and field locations distinct and resolves the submitted file once for a complete wing table', async () => {
+    const rows = Array.from({ length: 800 }, (_, index) =>
+      csvDraftRow({ id: 'wing_' + index, variant: 'missing_' + index }, 'wings:row:' + index),
+    );
+    const record = fixtureCsvRecord('active', 'wings', { id: 'wing_79' }, rows[79]!.data, rows[79]!.rowKey);
+    const snapshot = fixtureJointSnapshot('wing', 'wing_79', [record], { csv: 'active' });
+    const values = { active: record.value };
+    reads.index.mockResolvedValue(csvTableIndex(rows, { table: 'wings' }));
+    const issues = await validateJointFiles(snapshot, values);
+    const write = record.target.kind === 'csv' && record.target.write;
+    if (!write) throw new Error('Expected a wing row');
+    const path = write.path;
+    const read = vi.fn(() => path);
+    Object.defineProperty(write, 'path', { get: read });
+    const blocks = createJointProblemFilter(snapshot, values);
+    for (const [code, field] of [
+      ['csv.wing_suffix', 'id'],
+      ['csv.variant_missing', 'variant'],
+    ] as const) {
+      const entries = issues.filter((issue) => issue.code === code);
+      expect(entries.map((issue) => issue.location?.rowKey)).toEqual(rows.map((row) => row.rowKey));
+      expect(entries.map((issue) => issue.location?.field)).toEqual(rows.map(() => field));
+      expect(entries[79]!.path).toBe(JSON.stringify(['active', field]));
+      expect(entries.filter(blocks)).toHaveLength(rows.length);
+    }
+    const issue = issues[0]!;
+    expect(blocks({ ...issue, location: { ...issue.location!, path: path.toUpperCase().replaceAll('/', '\\') } })).toBe(true);
+    expect(blocks({ ...issue, location: { ...issue.location!, path: 'G:/core/wing_data.csv' } })).toBe(false);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(issues.filter(createJointProblemFilter(snapshot, {}))).toEqual([]);
   });
   it('rechecks complete table references when another row spec changes', async () => {
     const snapshot = fixture();
@@ -146,7 +177,7 @@ describe('joint file validation', () => {
         location: { path: record.source!.path, field: 'weaponGroups[0].weapons["WS1"]' },
       },
     ]);
-    expect(jointProblemBlocks(snapshot, values, conflicts[0]!)).toBe(true);
+    expect(createJointProblemFilter(snapshot, values)(conflicts[0]!)).toBe(true);
   });
   it('reports an unreadable table independently and validates the remaining table', async () => {
     const snapshot = fixture();
@@ -320,7 +351,7 @@ describe('joint file validation', () => {
     expect(invalid).toMatchObject([
       { code: 'csv.value_invalid', location: { rowKey: 'other', field: 'OPs', path: 'M:/mod/data/weapons/weapon_data.csv' } },
     ]);
-    expect(jointProblemBlocks(snapshot, values, invalid[0]!)).toBe(true);
+    expect(createJointProblemFilter(snapshot, values)(invalid[0]!)).toBe(true);
     expect(JSON.stringify([snapshot, values])).toBe(before);
     expect(reads.index).toHaveBeenCalledTimes(1);
     expect(reads.context).toHaveBeenCalledTimes(1);
@@ -345,15 +376,13 @@ describe('joint file validation', () => {
     const issues = await validateJointFiles(snapshot, values);
     const invalid = issues.find((issue) => issue.location?.path === external.source!.path)!;
     expect(invalid).toMatchObject({ severity: 'error', location: { field: 'fleetPoints' } });
-    expect(jointProblemBlocks(snapshot, values, invalid)).toBe(false);
+    expect(createJointProblemFilter(snapshot, values)(invalid)).toBe(false);
     const overridden = { ...values, skin: external.value };
     expect(
-      jointProblemBlocks(
-        snapshot,
-        overridden,
-        { ...invalid, location: { ...invalid.location!, path: external.target.kind === 'spec' ? external.target.target.write.path : '' } },
-        ['skin'],
-      ),
+      createJointProblemFilter(snapshot, overridden, ['skin'])({
+        ...invalid,
+        location: { ...invalid.location!, path: external.target.kind === 'spec' ? external.target.target.write.path : '' },
+      }),
     ).toBe(true);
   });
   it('retains every same-field error in separate spec files', async () => {
@@ -392,7 +421,7 @@ describe('joint file validation', () => {
     const values = { skin: record.value };
     const issues = await validateJointFiles(snapshot, values);
     expect(issues).toMatchObject([{ location: { path: source.path, field: 'fleetPoints' } }]);
-    expect(issues.some((issue) => jointProblemBlocks(snapshot, values, issue))).toBe(false);
+    expect(issues.some(createJointProblemFilter(snapshot, values))).toBe(false);
   });
   it('records source-read failures and rechecks on the next call', async () => {
     const snapshot = fixture();
@@ -412,7 +441,7 @@ describe('joint file validation', () => {
     const values = { skin: record.value };
     const issues = await validateJointFiles(snapshot, values, undefined, ['skin']);
     expect(issues).toMatchObject([{ location: { path: 'M:/mod/data/hulls/skins/overlay.skin', field: 'fleetPoints' } }]);
-    expect(jointProblemBlocks(snapshot, values, issues[0]!, ['skin'])).toBe(true);
+    expect(createJointProblemFilter(snapshot, values, ['skin'])(issues[0]!)).toBe(true);
   });
   it('checks a submitted file after its graph reference is removed', async () => {
     const record = fixtureSpecRecord('skin', 'skin', { skinHullId: 'overlay', baseHullId: 'base', fleetPoints: null });
@@ -434,6 +463,6 @@ describe('joint file validation', () => {
     });
     const issues = await validateJointFiles(snapshot, { skin: record.value });
     expect(issues).toMatchObject([{ code: 'write.version_conflict', location: { path: 'G:/core/overlay.skin' } }]);
-    expect(jointProblemBlocks(snapshot, { skin: record.value }, issues[0]!)).toBe(true);
+    expect(createJointProblemFilter(snapshot, { skin: record.value })(issues[0]!)).toBe(true);
   });
 });

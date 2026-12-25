@@ -7,7 +7,13 @@ import { createJsonDocument } from '@/domain/json-document';
 import { prepareValue } from '@/domain/schema/game-number';
 import { prepareSchemaAtPath } from '@/domain/schema/schema-values';
 import { getSchema } from '@/domain/schema/config-schema-registry';
-import { applyJointConflictChoices, jointCsvProblems, jointObject, jointProblemBlocks, takeJointReplaceBase } from '@/domain/joint-edit';
+import {
+  applyJointConflictChoices,
+  jointCsvProblems,
+  jointObject,
+  createJointProblemFilter,
+  takeJointReplaceBase,
+} from '@/domain/joint-edit';
 import { changeWeaponSpecClass } from '@/domain/entity-write/spec-construction';
 import { confirmEntityIdChanges, entityChangeContent, entityIdPresenceChanged } from './entity-write.orchestrator';
 import { cloneQuerySnapshot } from '@/shared/lib/query-snapshot';
@@ -164,8 +170,8 @@ export async function submitJointEdit(
     }
   }
   const issues = validate
-    ? (await validate(snapshot, candidate, undefined, createOverrides, preview)).filter((issue) =>
-        jointProblemBlocks(snapshot, candidate, issue, createOverrides),
+    ? (await validate(snapshot, candidate, undefined, createOverrides, preview)).filter(
+        createJointProblemFilter(snapshot, candidate, createOverrides),
       )
     : jointCsvProblems(snapshot, candidate);
   if (issues.some((issue) => issue.severity === 'error'))

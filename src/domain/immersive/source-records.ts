@@ -2,7 +2,7 @@ import type { JointEditSnapshot, JointEditRecord, JointValue, JointHull, RowData
 import { composeJson, REPLACE_BASE_KEY } from '@/domain/json-composition';
 import { hullFieldValue } from './hull-fields';
 import { isRowData } from '@/shared/lib/row-data';
-import { normalizeFsPath } from '@/shared/lib/paths';
+import { createFsPathNormalizer } from '@/shared/lib/paths';
 import { variantModuleSlots } from '@/shared/lib/starsector/variant-modules';
 import { jointObject } from '@/domain/joint-edit';
 
@@ -162,12 +162,14 @@ export function immersiveUsedRecords(snapshot: JointEditSnapshot): JointEditReco
 }
 
 export function immersiveRecordProblems(records: readonly JointEditRecord[], issues: readonly FieldProblem[]): FieldProblem[] {
+  if (!issues.length) return [];
+  const pathKey = createFsPathNormalizer();
   const paths = new Map<string, Set<string | undefined>>();
   for (const record of records) {
     const write = record.target.kind === 'spec' ? record.target.target.write : record.target.write;
     for (const path of [write.path, record.source?.path, ...(record.composition?.layers.map((layer) => layer.source.path) ?? [])]) {
       if (!path) continue;
-      const key = normalizeFsPath(path),
+      const key = pathKey(path),
         rows = paths.get(key) ?? new Set<string | undefined>();
       rows.add(record.target.kind === 'csv' ? record.target.rowKey : undefined);
       paths.set(key, rows);
@@ -175,7 +177,7 @@ export function immersiveRecordProblems(records: readonly JointEditRecord[], iss
   }
   return issues.filter((issue) => {
     if (!issue.location?.path || issue.code === 'field.input_invalid') return true;
-    const rows = paths.get(normalizeFsPath(issue.location.path));
+    const rows = paths.get(pathKey(issue.location.path));
     return Boolean(rows && (!issue.location.rowKey || rows.has(undefined) || rows.has(issue.location.rowKey)));
   });
 }

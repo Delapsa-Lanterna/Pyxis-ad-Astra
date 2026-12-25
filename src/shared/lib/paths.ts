@@ -25,6 +25,15 @@ export function normalizeFsPath(path: string): string {
   return windowsPathCase(fsPathSpelling(path));
 }
 
+/** Scope repeated path comparisons to one graph, problem list or save. */
+export function createFsPathNormalizer() {
+  const paths = new Map<string, string>();
+  return (path: string) => {
+    if (!paths.has(path)) paths.set(path, normalizeFsPath(path));
+    return paths.get(path)!;
+  };
+}
+
 export function normalizeRelPath(path: string): string {
   return path.replace(/\\/g, '/');
 }

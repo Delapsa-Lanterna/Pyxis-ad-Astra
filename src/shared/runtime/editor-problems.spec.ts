@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ref } from 'vue';
 import { mount } from '@vue/test-utils';
 import { createFieldInputs } from './field-inputs';
-import { createEditorProblems } from './editor-problems';
+import { createEditorProblems, uniqueFieldProblems } from './editor-problems';
 import { AppError } from '@/shared/lib/errors';
 import EditorProblems from '@/shared/ui/EditorProblems.vue';
 
@@ -53,6 +53,22 @@ describe('shared editor problems', () => {
     const problems = createEditorProblems(fields, () => [issue, same, independent]);
     expect(problems.issues.value).toEqual([same, independent]);
     fields.release();
+  });
+  it('keeps row order and the last message for each physical field across Windows path spellings', () => {
+    const rows = Array.from({ length: 800 }, (_, index) => ({
+      severity: 'warning' as const,
+      code: 'csv.relation',
+      path: 'OPs',
+      message: 'row ' + index,
+      location: { path: 'M:/mod/weapon_data.csv', rowKey: 'row:' + index, field: 'OPs', line: null, column: null },
+    }));
+    const updates = rows.map((row) => ({
+      ...row,
+      message: row.message + ' updated',
+      location: { ...row.location, path: '//?/M:/MOD/Weapon_Data.csv' },
+    }));
+    expect(uniqueFieldProblems([...rows, ...[...updates].reverse()])).toEqual(updates);
+    expect(uniqueFieldProblems(rows)).toEqual(rows);
   });
   it('keeps the raw field error ahead of a retained failure for that same CSV cell', () => {
     const fields = createFieldInputs();

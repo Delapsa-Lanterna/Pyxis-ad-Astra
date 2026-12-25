@@ -30,8 +30,8 @@ import { projectVariantPanel } from '@/domain/immersive/variant/variant-panel';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import { cloneQuerySnapshot } from '@/shared/lib/query-snapshot';
 import { AppError, errorDiagnosticOf, formatError } from '@/shared/lib/errors';
-import { fieldProblemKey } from '@/shared/runtime/editor-problems';
-import { normalizeFsPath } from '@/shared/lib/paths';
+import { uniqueFieldProblems } from '@/shared/runtime/editor-problems';
+import { createFsPathNormalizer } from '@/shared/lib/paths';
 import { queryJointEditPreview } from '@/services/joint-edit.service';
 
 export function createJointFileValidation() {
@@ -186,6 +186,7 @@ export async function validateJointFiles(
     externalTables: Array<{ path: string; index: CsvTableIndex }>;
     request: CsvValidationRequest;
   }> = [];
+  const pathKey = createFsPathNormalizer();
   for (const [path, records] of groups) {
     const first = records[0]!,
       target = first.target;
@@ -193,7 +194,7 @@ export async function validateJointFiles(
     try {
       const index = await queryTableIndex(snapshot.root.sessionId, target.table, 0, null, 'id-name', signal);
       for (const actual of index.baseVersions) {
-        const expected = baseline.baseVersions.find((version) => normalizeFsPath(version.path) === normalizeFsPath(actual.path));
+        const expected = baseline.baseVersions.find((version) => pathKey(version.path) === pathKey(actual.path));
         if (expected && expected.fingerprint !== actual.fingerprint)
           throw new AppError('表格来源已变化，请刷新联合内容', { code: 'write.version_conflict' });
       }
@@ -287,9 +288,12 @@ export async function validateJointFiles(
             .flatMap((record) => Object.keys(jointObject(current[record.key]))),
         ]),
       ];
-      const mapProblems = (problems: FieldProblem[], sourcePath: string, problemRows: readonly CsvDraftRow[]) =>
-        problems.map((issue) => {
-          const row = problemRows.find((row) => issue.path === row.rowKey || issue.path.startsWith(row.rowKey + '/'));
+      function mapProblems(problems: FieldProblem[], sourcePath: string, problemRows: readonly CsvDraftRow[]) {
+        if (!problems.length) return [];
+        // Physical row keys have no slash. A bare row key addresses its id field.
+        const byKey = new Map(problemRows.map((row) => [row.rowKey, row]));
+        return problems.map((issue) => {
+          const row = byKey.get(issue.path.split('/', 1)[0]!);
           const field = row ? issue.path.slice(row.rowKey.length + 1) || 'id' : issue.path;
           const record = records.find(
             (record) =>
@@ -309,6 +313,7 @@ export async function validateJointFiles(
             },
           };
         });
+      }
       for (const issue of mapProblems(csvTableProblems(table, rows, header, candidate), path, rows)) issues.push(issue);
       for (const external of externalTables) {
         for (const issue of mapProblems(
@@ -335,5 +340,5 @@ export async function validateJointFiles(
       for (const issue of locate(record, variant.diagnostics)) issues.push(issue);
     }
   }
-  return [...new Map(issues.map((issue) => [fieldProblemKey(issue), issue])).values()];
+  return uniqueFieldProblems(issues);
 }

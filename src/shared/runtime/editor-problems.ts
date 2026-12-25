@@ -2,15 +2,17 @@ import { computed, ref } from 'vue';
 import type { FieldInputs } from './field-inputs';
 import type { FieldProblem } from '@/shared/types';
 import { AppError, errorDiagnosticOf, formatError } from '@/shared/lib/errors';
-import { normalizeFsPath } from '@/shared/lib/paths';
+import { createFsPathNormalizer, normalizeFsPath } from '@/shared/lib/paths';
 
-export function fieldProblemKey(issue: FieldProblem): string {
-  return JSON.stringify([
-    normalizeFsPath(issue.location?.path ?? ''),
-    issue.location?.rowKey,
-    issue.location?.field ?? issue.path,
-    issue.code,
-  ]);
+export function fieldProblemKey(issue: FieldProblem, pathKey = normalizeFsPath): string {
+  return JSON.stringify([pathKey(issue.location?.path ?? ''), issue.location?.rowKey, issue.location?.field ?? issue.path, issue.code]);
+}
+
+export function uniqueFieldProblems(issues: readonly FieldProblem[]) {
+  const pathKey = createFsPathNormalizer();
+  const unique = new Map<string, FieldProblem>();
+  for (const issue of issues) unique.set(fieldProblemKey(issue, pathKey), issue);
+  return [...unique.values()];
 }
 
 export function createEditorProblems(fields: FieldInputs, validate?: () => FieldProblem[], complete = false) {
@@ -24,19 +26,17 @@ export function createEditorProblems(fields: FieldInputs, validate?: () => Field
       path: error.path ?? error.key,
       message: `${error.label} (${error.path ?? error.key}): ${error.message}`,
     }));
-    const next = [
-      ...new Map(
-        raw
-          .concat(fields.documentProblems.value, failure.value)
-          .filter(
-            (item) =>
-              item.severity === 'warning' ||
-              !['csv.value_invalid', 'config.shape_invalid', 'spec.field_invalid'].includes(item.code) ||
-              !raw.some((error) => error.path === item.path),
-          )
-          .map((item) => [fieldProblemKey(item), item]),
-      ).values(),
-    ];
+    const invalid = new Set(raw.map((issue) => issue.path));
+    const next = uniqueFieldProblems(
+      raw
+        .concat(fields.documentProblems.value, failure.value)
+        .filter(
+          (item) =>
+            item.severity === 'warning' ||
+            !['csv.value_invalid', 'config.shape_invalid', 'spec.field_invalid'].includes(item.code) ||
+            !invalid.has(item.path),
+        ),
+    );
     return previous &&
       previous.length === next.length &&
       previous.every(
