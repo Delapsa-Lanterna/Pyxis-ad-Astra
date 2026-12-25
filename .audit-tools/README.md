@@ -7,7 +7,7 @@
 ## 环境与命令
 
 本工程是主仓库的 npm workspace，Node.js 环境、TypeScript、Node 类型与 Playwright 由根 `package.json` 和唯一的根 `package-lock.json` 管理，安装入口为根目录 `npm ci`。
-类型配置继承主仓库 `tsconfig.browser-scripts.json` 及其严格基础，Node 脚本使用 NodeNext，浏览器报告及布局测试使用 `tsconfig.client.json` 的 Bundler 解析。Vite 将图布局与交互脚本打包内联到报告页面。Emscripten 类型提供 WASM 依赖的宿主声明。格式与 ESLint 消费主仓库配置，根 `typecheck`、`lint` 和 `lint:full` 覆盖本工程。
+类型配置继承主仓库 `tsconfig.browser-scripts.json` 及其严格基础，Node 脚本使用 NodeNext，浏览器报告及布局测试使用 `tsconfig.client.json` 的 Bundler 解析。Vite 将图布局与交互脚本打包内联到报告页面，服务启动时生成一次页面，各次访问通过 API 读取当前报告。Emscripten 类型提供 WASM 依赖的宿主声明。格式与 ESLint 消费主仓库配置，根 `typecheck`、`lint` 和 `lint:full` 覆盖本工程。
 原生环境沿用项目 Rust 工具链及 Windows MSVC 构建工具。
 Graphify 环境使用 Python 3.12。所有命令均可从任意工作目录调用。
 
@@ -110,7 +110,7 @@ Graphify 提供探索聚类。
 源码循环与通信闭环分别标识；组合图内包含源码循环的成员组标识为源码循环。
 图形与循环共同消费当前口径、视图、范围及关系筛选；循环提供成员、闭合链路和对应证据。
 节点检索及局部上下游用于浏览，循环按筛选后的完整图计算，同文件引用保留在证据中。
-模块节点坐标由 Dagre 1.1.8 按有向依赖计算，基础节点位于下方，循环关系保留原始节点与连线。初始视图采用可读比例，完整全图与 100% 比例分别提供操作入口，文件与线索面板按需展开。
+模块节点坐标由 Dagre 按有向依赖计算，基础节点位于下方，循环关系保留原始节点与连线。初始视图采用可读比例，完整全图与 100% 比例分别提供操作入口，文件与线索面板按需展开。
 HTML 内嵌图形库、样式与脚本；概览、关系索引、文件详情和待核线索由本机服务按报告编号分开读取。完整 JSON、CSV、DOT 保留为同源下载。
 `ownership.csv` 导出所属与全部候选证据；`dependencies.*` 导出文件关系。
 `module-dependencies.*` 导出正式模块依赖及对应文件端点。

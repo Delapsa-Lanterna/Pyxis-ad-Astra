@@ -128,6 +128,7 @@ export async function publish(root, id, directory) {
 export async function serve(root, port = 8766, options = {}) {
   const runtime = options.runtimeRoot ?? runtimeRoot;
   const { renderShell } = await import('./report.mjs');
+  const page = await renderShell();
   /** @type {any} */
   let scanState = null;
   /** @type {Map<string, Promise<import('./model.mjs').GraphIndex>>} */
@@ -287,7 +288,7 @@ export async function serve(root, port = 8766, options = {}) {
     }
     if (request.method === 'GET' && url.pathname === '/') {
       response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-      response.end(await renderShell());
+      response.end(page);
       return;
     }
     if (segments[0] === 'api' && segments[1] === 'status' && request.method === 'GET') {
