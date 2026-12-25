@@ -319,7 +319,14 @@ export async function verifyBrowserUI(browser, url, output) {
       .locator('.field-control .n-base-selection');
     const weaponLabel = variantPlan.weaponName + ' (' + variantPlan.weaponId + ')';
     await weapon.click();
-    await main.locator('.n-base-select-menu').getByText(weaponLabel, { exact: true }).click();
+    const weaponMenu = main.locator('.n-base-select-menu:visible');
+    const weaponSearch = weapon.locator('input');
+    await weaponSearch.fill('unlisted_weapon');
+    await weaponMenu.getByText('当前值', { exact: true }).waitFor();
+    await weaponMenu.getByText('unlisted_weapon', { exact: true }).waitFor();
+    await weaponSearch.press('Control+a');
+    await weaponSearch.press('Backspace');
+    await weaponMenu.getByText(weaponLabel, { exact: true }).click();
     await weapon.getByText(weaponLabel, { exact: true }).waitFor();
     await main.getByRole('button', { name: '保存', exact: true }).click();
     await page.waitForFunction(
@@ -329,7 +336,12 @@ export async function verifyBrowserUI(browser, url, output) {
         ] === weaponId,
       { variantId: variantPlan.variantId, index: variantPlan.index, slotId: variantPlan.slot.id, weaponId: variantPlan.weaponId },
     );
-    checks.push({ formalVariant: 'source slot, compatible weapon, undo, redo, save', pass: true, slot: variantPlan.slot.id, weaponLabel });
+    checks.push({
+      formalVariant: 'source slot, clear search, compatible weapon, undo, redo, save',
+      pass: true,
+      slot: variantPlan.slot.id,
+      weaponLabel,
+    });
     const routes = /** @type {{id:string,href:string,label:string}[]} */ (
       await page.evaluate(() => Reflect.get(globalThis, 'browserWorkspaceEntries'))
     );

@@ -929,6 +929,30 @@ describe('SchemaFieldRenderer smart mode', () => {
     expect(field.emitted('update')?.at(-1)).toEqual([{ kind: 'set', value: options }]);
   });
 
+  it.each([
+    { field: fieldFixture('enum', { source: 'csv:ships.id' }), initial: 'current' },
+    { field: fieldFixture('path-image', { imageDirectories: ['graphics/backgrounds'] }), initial: 'graphics/custom/current.png' },
+    { field: fieldFixture('string-array', { source: 'csv:weapons.tags' }), initial: ['current'] },
+    { field: fieldFixture('tag-select', { source: 'csv:weapons.tags' }), initial: ['current'] },
+  ])('keeps the $field.type list open when the filter is erased and closes it on Escape', async ({ field, initial }) => {
+    const { inputs, value } = mountBoundField(field, initial);
+    const select = wrapper!.getComponent(nSelect);
+    select.vm.$emit('update:show', true);
+    select.vm.$emit('search', 'manual');
+    expect(inputs.dirty.value).toBe(true);
+    select.vm.$emit('search', '');
+    await flushPromises();
+    expect(select.props('show')).toBe(true);
+    expect(inputs.dirty.value).toBe(false);
+    await inputs.commit();
+    expect(value.value).toBe(initial);
+    select.vm.$emit('search', 'cancel');
+    await select.trigger('keydown', { key: 'Escape' });
+    expect(select.props('show')).toBe(false);
+    expect(inputs.dirty.value).toBe(false);
+    await inputs.commit();
+    expect(value.value).toBe(initial);
+  });
   it('keeps a typed reference active while Escape dismisses an IME candidate', async () => {
     const { inputs, value } = mountBoundField(fieldFixture('string-array', { source: 'csv:weapons.tags' }), []);
     const select = wrapper!.getComponent(nSelect);

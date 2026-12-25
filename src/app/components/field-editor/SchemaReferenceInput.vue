@@ -21,7 +21,7 @@
     :clearable="!field.required"
     :disabled="field.editable === false"
     @update:show="handleSelectShowUpdate"
-    @search="$event ? reference?.update($event) : reference?.cancel()"
+    @search="searchReference"
     @blur="reference?.commit()"
     @keydown.capture="keepInputComposition"
     @keydown.esc="reference?.cancel()"
@@ -43,7 +43,7 @@
       class="path-select"
       :disabled="field.editable === false"
       @update:show="handleSelectShowUpdate"
-      @search="$event ? reference?.update($event) : reference?.cancel()"
+      @search="searchReference"
       @blur="reference?.commit()"
       @keydown.capture="keepInputComposition"
       @keydown.esc="reference?.cancel()"
@@ -85,7 +85,7 @@
       :tag="!reference"
       size="small"
       @update:show="handleSelectShowUpdate"
-      @search="$event ? reference?.update($event) : reference?.cancel()"
+      @search="searchReference"
       @blur="reference?.commit()"
       @keydown.capture="keepInputComposition"
       @keydown.esc="reference?.cancel()"
@@ -344,6 +344,11 @@ function renderGraphicsLabel(option: SelectOption & { label?: string; value?: st
     filename,
     origin ? h('span', { class: 'ui-text-muted ui-text-small' }, `(来自 ${origin})`) : null,
   ]);
+}
+
+function searchReference(text: string) {
+  if (text) reference?.update(text);
+  else reference?.synchronize();
 }
 
 function handleSelectShowUpdate(show: boolean) {

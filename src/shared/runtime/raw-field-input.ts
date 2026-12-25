@@ -66,5 +66,5 @@ export function useRawFieldInput<T>(options: {
   });
   const validate = () => error.value;
   registerFieldInput({ key: options.key, path: options.path, label: options.label, dirty, validate, commit, focus: options.focus, cancel });
-  return { raw, dirty, invalid, update, commit, cancel };
+  return { raw, dirty, invalid, update, synchronize, commit, cancel };
 }
