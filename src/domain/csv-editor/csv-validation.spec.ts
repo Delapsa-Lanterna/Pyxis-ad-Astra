@@ -4,10 +4,11 @@ import { TABLE_KEYS, type CsvTableKey } from '@/shared/types';
 import { csvDraftRow, csvTableIndex } from '@/test/fixtures/csv-row';
 import { sessionUpdateFixture } from '@/test/fixtures/write-result';
 import { useCsvEditorStore } from '@/stores/csv-editor.store';
-import { csvTableIssues as allTableIssues, csvValidationDefinitions } from './csv-validation';
+import { csvTableIssues as allTableIssues, csvValidationDefinitions, csvValidationSnapshot } from './csv-validation';
 const csvTableIssues: typeof allTableIssues = (state) => allTableIssues(state).filter((issue) => issue.code === 'csv.identity_duplicate');
 import {
   applyCsvDraftEdit,
+  applySavedCsvRowKeyMapDraft,
   applyCsvTableIndexDraft,
   acceptSavedCsvTableIndex,
   commitCsvTableSaveDraft,
@@ -65,6 +66,21 @@ describe('CSV table-specific validation', () => {
     expect(csvValidationDefinitions.descriptions.validate(rows)).toMatchObject([{ path: 'row-0/id' }]);
     expect(csvValidationDefinitions.simOpponents.validate(rows)).toEqual([]);
   });
+  it('reports repeated IDs in first-seen order with the exact escaped value and all physical positions', () => {
+    const id = 'a"b\\c';
+    const issues = csvValidationDefinitions.ships.validate([
+      row(id, 0),
+      row('two', 1),
+      row('two', 2),
+      row(id, 3, true),
+      row(id, 4),
+      row('two', 5),
+    ]);
+    expect(issues.map(({ path, message }) => [path, message])).toEqual([
+      ['row-0/id', `id ${JSON.stringify([id])} 重复，共 2 行，行号：1、5。`],
+      ['row-1/id', 'id ["two"] 重复，共 3 行，行号：2、3、6。'],
+    ]);
+  });
   it('checks description identities alongside annotation rows', () => {
     const rows = [row('', 0, false, 'SHIP'), row('', 1, false, 'SHIP'), row('sample', 2, false, 'SHIP'), row('sample', 3, false, 'SHIP')];
     const issues = csvValidationDefinitions.descriptions.validate(rows);
@@ -104,6 +120,44 @@ describe('CSV table-specific validation', () => {
     expect(csvTableIssues(state)[0]!.message).toContain('行号：1、300');
     setCsvCellValueDraft(state, 'row-0', 'id', 'changed');
     expect(csvTableIssues(state)).toEqual([]);
+  });
+  it('keeps the previous projection immutable when a row is assigned its saved identity', () => {
+    const state = document();
+    replaceCsvTableDraft(state, [row('one', 0), row('two', 1)]);
+    const original = csvValidationSnapshot(state)!;
+    applySavedCsvRowKeyMapDraft(state, [{ previousKey: 'row-1', nextKey: 'saved', rowIndex: 1 }]);
+    const current = csvValidationSnapshot(state, original)!;
+    expect(current.rows.map((r) => r.rowKey)).toEqual(['row-0', 'saved']);
+    expect(original.rows.map((r) => r.rowKey)).toEqual(['row-0', 'row-1']);
+    expect(current.rows[0]).toBe(original.rows[0]);
+  });
+  it('refreshes a deferred skill check once the same ID becomes the saved value', () => {
+    const state = document('skills');
+    state.header = ['id', 'name'];
+    replaceCsvTableDraft(state, [row('old', 0)]);
+    setCsvCellValueDraft(state, 'row-0', 'id', 'new');
+    const snapshot = csvValidationSnapshot(state)!;
+    state.validationKey = snapshot.key;
+    state.validationContext = { complete: true, entities: {}, sources: {}, files: {}, classes: {} };
+    const severity = () =>
+      allTableIssues(state, csvValidationSnapshot(state, snapshot)).find((i) => i.code === 'csv.spec_missing')!.severity;
+    expect(severity()).toBe('warning');
+    commitCsvTableSaveDraft(
+      state,
+      [
+        {
+          rowKey: 'row-0',
+          action: 'upsert',
+          row: { ...state.rows['row-0']!.data },
+          isComment: false,
+          columns: ['id'],
+          commentChanged: false,
+        },
+      ],
+      [],
+    );
+    expect(csvValidationSnapshot(state, snapshot)).toBe(snapshot);
+    expect(severity()).toBe('error');
   });
   it('tracks copy, movement, edits, deletion and history', () => {
     const state = document();

@@ -89,7 +89,12 @@ export async function saveCsvChanges(options: TableSaveOptions): Promise<CsvSave
       throw new AppError(`${MODULE_LABELS[table]}存在校验错误`, { action: 'csv-validation' });
     };
     const snapshot = problems.validation.value!;
-    if (csvTableIssues(document, snapshot, null).some((issue) => issue.severity === 'error')) refuse();
+    // Source checks only add issues. Isolate local errors before refreshing a possibly stale source.
+    if (
+      problems.inputs.documentProblems.value.some((issue) => issue.severity === 'error') &&
+      csvTableIssues(document, snapshot, null).some((issue) => issue.severity === 'error')
+    )
+      refuse();
     const { key, request } = snapshot;
     const context = await queryCsvValidation(sessionId, request);
     if (!current()) return { status: 'noop' };

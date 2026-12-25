@@ -1,6 +1,6 @@
 import type { CsvDraftRow, CsvTableKey, CsvValidationContext, DeepReadonly, FieldProblem } from '@/shared/types';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
-import { csvValueError } from '@/domain/schema/csv-value-validation';
+import { createCsvColumnValidator } from '@/domain/schema/csv-value-validation';
 import { cell } from '@/shared/lib/starsector';
 import { isRowData } from '@/shared/lib/row-data';
 import { CSV_SPEC_KINDS, DESCRIPTION_KINDS, isCsvBusinessRow } from './csv-rule-context';
@@ -14,26 +14,48 @@ export function csvRowProblems(
 ): FieldProblem[] {
   const issues: FieldProblem[] = [],
     definitions = getCsvColumnSchemas(table),
-    columns = definitions.filter((column) => header.includes(column.key) || column.required);
+    columns = definitions
+      .filter((column) => header.includes(column.key) || column.required)
+      .map((column) => ({ column, validate: createCsvColumnValidator(column) })),
+    hasName = header.includes('name');
   const add = (severity: FieldProblem['severity'], code: string, path: string, message: string) =>
     issues.push({ severity, code: `csv.${code}`, path, message });
-  const business = new Set(rows.filter((row) => isCsvBusinessRow(row, table)));
+  const business = rows.map((row) => isCsvBusinessRow(row, table));
+  if (!business.includes(true)) return issues;
+  const noHints: ReadonlySet<string> = new Set();
+  let blueprintTags: Set<string> | undefined;
   // Each source membership set is shared by all references in this validation call.
   const referenceValues = new Map<string, Set<string>>();
-  if (business.size)
-    for (const column of definitions)
-      if ((column.requiredColumn || column.required) && !header.includes(column.key))
-        add('error', 'column_missing', column.key, `缺少必读列 ${column.key}。`);
+  function sourceValues(source: string, context: DeepReadonly<CsvValidationContext>) {
+    let values = referenceValues.get(source);
+    if (!values) {
+      values = new Set(
+        source === `csv:${table}.id`
+          ? rows
+              .filter((_, index) => business[index])
+              .map((entry) => cell(entry.data.id))
+              .concat(context.sources[`external:${source}`]!)
+          : context.sources[source]!,
+      );
+      referenceValues.set(source, values);
+    }
+    return values;
+  }
+  for (const column of definitions)
+    if ((column.requiredColumn || column.required) && !header.includes(column.key))
+      add('error', 'column_missing', column.key, `缺少必读列 ${column.key}。`);
   rows.forEach((row, index) => {
-    if (!business.has(row)) return;
+    if (!business[index]) return;
     const data = row.data,
       id = cell(data.id),
-      hints = new Set(
-        cell(data.hints)
-          .split(',')
-          .map((v) => v.trim())
-          .filter(Boolean),
-      );
+      hints = data.hints
+        ? new Set(
+            cell(data.hints)
+              .split(',')
+              .map((v) => v.trim())
+              .filter(Boolean),
+          )
+        : noHints;
     const text = (key: string) => cell(data[key]),
       num = (key: string) => Number(text(key).replace(/[fFdD]$/, '')),
       yes = (key: string) => text(key).toLowerCase() === 'true';
@@ -45,16 +67,7 @@ export function csvRowProblems(
     };
     const reference = (key: string, source: string, severity: FieldProblem['severity']) => {
       if (!context || !text(key)) return;
-      let values = referenceValues.get(source);
-      if (!values) {
-        values = new Set(
-          source === `csv:${table}.id`
-            ? [...business].map((entry) => cell(entry.data.id)).concat(context.sources[`external:${source}`]!)
-            : context.sources[source]!,
-        );
-        referenceValues.set(source, values);
-      }
-      if (!values.has(text(key)))
+      if (!sourceValues(source, context).has(text(key)))
         problem(
           key,
           `引用 ${JSON.stringify(text(key))} 在当前来源中未找到。`,
@@ -62,9 +75,10 @@ export function csvRowProblems(
           'reference_missing',
         );
     };
-    for (const column of columns) {
-      const value = text(column.key),
-        error = csvValueError(column, value);
+    for (const { column, validate } of columns) {
+      const value = text(column.key);
+      if (!value && !column.required && column.control !== 'path-image') continue;
+      const error = validate(value);
       if (error) {
         problem(column.key, `${error}。`, 'error', 'value_invalid');
         continue;
@@ -76,7 +90,7 @@ export function csvRowProblems(
           (column.warningMax !== undefined && num(column.key) > column.warningMax))
       )
         problem(column.key, `当前值 ${value} 超出通常用途范围，请确认。`, 'warning', 'number_range');
-      if (column.script && value && context && !context.classes[value])
+      if (column.script && value && context && context.classes[value] !== true)
         problem(
           column.key,
           `脚本类 ${JSON.stringify(value)} 尚未在当前来源的 Java、class 或已声明 JAR 中找到，请确认依赖与接口。`,
@@ -84,7 +98,7 @@ export function csvRowProblems(
           'script_missing',
         );
       if (column.control === 'path-image') {
-        if (value && context && !context.files[value])
+        if (value && context && context.files[value] !== true)
           problem(
             column.key,
             `图片 ${JSON.stringify(value)} 在当前来源中未找到。`,
@@ -103,7 +117,7 @@ export function csvRowProblems(
         );
     }
     if (id && id !== id.trim()) problem('id', 'ID 包含首尾空白，游戏按原值区分身份。', 'warning', 'identity_whitespace');
-    if (header.includes('name') && !text('name') && (table !== 'ships' || !text('designation')))
+    if (hasName && !text('name') && (table !== 'ships' || !text('designation')))
       problem('name', table === 'ships' ? '名称与定位均为空，请确认显示效果。' : '名称为空，请确认显示效果。', 'warning', 'name_empty');
     const ownKind = CSV_SPEC_KINDS[table];
     const spec = context && ownKind ? context.entities[`${ownKind}:${id}`] : null;
@@ -235,7 +249,7 @@ export function csvRowProblems(
         .split(',')
         .map((v) => v.trim())
         .filter(Boolean))
-        if (!context.sources['csv:industries.id']!.includes(value))
+        if (!sourceValues('csv:industries.id', context).has(value))
           problem(
             'plugin params',
             `通用物品参数中的工业 ${JSON.stringify(value)} 未找到。`,
@@ -243,12 +257,12 @@ export function csvRowProblems(
             'plugin_industry.' + JSON.stringify(value),
           );
     if (table === 'specialItems' && context && text('plugin') === 'com.fs.starfarer.api.campaign.impl.items.MultiBlueprintItemPlugin') {
-      const tags = new Set(['csv:ships.tags', 'csv:weapons.tags', 'csv:wings.tags'].flatMap((source) => context.sources[source]!));
+      blueprintTags ??= new Set(['csv:ships.tags', 'csv:weapons.tags', 'csv:wings.tags'].flatMap((source) => context.sources[source]!));
       for (const tag of text('plugin params')
         .split(',')
         .map((v) => v.trim())
         .filter(Boolean))
-        if (!tags.has(tag))
+        if (!blueprintTags.has(tag))
           problem(
             'plugin params',
             `蓝图包标签 ${JSON.stringify(tag)} 在当前舰船、武器和联队来源中未找到。`,
@@ -267,7 +281,7 @@ export function csvRowProblems(
         problem('id', '正文已有内容而身份不完整，游戏会跳过该描述。', 'warning', 'description_identity');
       if (id && text('type') && !['text1', 'text2', 'text3', 'text4', 'text5'].some((key) => text(key)))
         problem('text1', '五个正文均为空，请确认描述显示。', 'warning', 'description_empty');
-      const kinds = DESCRIPTION_KINDS[text('type')];
+      const kinds = DESCRIPTION_KINDS.get(text('type'));
       if (id && kinds && context && !kinds.some((kind) => context.entities[`${kind}:${id}`]))
         problem('id', '当前类型的同名实体未找到，请确认 descriptionId 或脚本对该描述的引用。', 'warning', 'description_reference');
     }

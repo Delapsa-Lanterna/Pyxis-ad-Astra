@@ -9,7 +9,7 @@ import { initializeSettingsStore } from '@/stores/settings.store';
 import { createSettingsFixture } from '@/test/fixtures/settings';
 import { savedWriteFixture, sessionUpdateFixture } from '@/test/fixtures/write-result';
 import { savedContentWorks } from '@/test/unit/project-changes';
-import { csvDraftRow } from '@/test/fixtures/csv-row';
+import { csvDraftRow, csvTableIndex } from '@/test/fixtures/csv-row';
 import { replaceCsvTableDraft } from '@/domain/csv-editor/csv-table-draft';
 import { saveCsvChanges } from './csv-save.orchestrator';
 import type { AppFeedback, CsvValidationContext } from '@/shared/types';
@@ -92,10 +92,16 @@ describe('CSV schema checks in the actual save entry', () => {
     f.tables.acceptTableValidation(f.target, edited.key, f.context);
     expect(f.document.validationContext!.entities).toBe(f.context.entities);
     expect(problems.validation.value).toBe(edited);
+    const checked = problems.inputs.documentProblems.value;
     mocks.read.mockResolvedValueOnce(f.context);
     await expect(f.save()).resolves.toMatchObject({ status: 'saved' });
     await savedContentWorks.at(-1)!.content;
     expect(mocks.read.mock.calls[0]![1]).toBe(edited.request);
+    const saved = f.document.validationRows!;
+    f.tables.acceptSavedTableIndex(f.target, csvTableIndex([csvDraftRow({ ...f.document.rows.row!.data }, 'row')]));
+    expect(f.document.validationRows).toBe(saved);
+    expect(problems.validation.value).toBe(edited);
+    expect(problems.inputs.documentProblems.value).toBe(checked);
     expect(problems.validation.value!.rows[0]!.data.mass).toBe('110');
     f.edit('id', 'renamed');
     expect(problems.validation.value!.key).not.toBe(edited.key);
@@ -105,6 +111,27 @@ describe('CSV schema checks in the actual save entry', () => {
     expect(problems.validation.value!.rows.map((row) => row.rowKey)).toEqual(['row', created.rowKey]);
     f.tables.moveRows(f.target, [created.rowKey], 0);
     expect(problems.validation.value!.rows.map((row) => row.rowKey)).toEqual([created.rowKey, 'row']);
+  });
+  it('rechecks saved corrections and changed definitions with a stable request', () => {
+    const f = fixture(),
+      problems = f.tables.getTableProblems(f.target);
+    f.edit('mass', '110');
+    const snapshot = problems.validation.value!;
+    f.tables.acceptTableValidation(f.target, snapshot.key, f.context);
+    const checked = problems.inputs.documentProblems.value;
+    const row = csvDraftRow({ ...f.document.rows.row!.data, mass: '100', 'shield type': 'bad' }, 'row');
+    f.tables.acceptSavedTableIndex(f.target, csvTableIndex([row]));
+    const projected = problems.validation.value!;
+    expect(projected.key).toBe(snapshot.key);
+    expect(projected.rows[0]!.data.mass).toBe('110');
+    expect(projected.rows[0]!.data['shield type']).toBe('bad');
+    expect(problems.inputs.documentProblems.value).not.toBe(checked);
+    expect(problems.issues.value).toMatchObject([{ code: 'csv.value_invalid', path: 'row/shield type' }]);
+    f.tables.acceptTableValidation(f.target, snapshot.key, { ...f.context, entities: {} });
+    expect(problems.issues.value.map((i) => i.code)).toEqual(['csv.value_invalid', 'csv.spec_missing']);
+    f.tables.acceptTableValidation(f.target, snapshot.key, f.context);
+    f.edit('shield type', 'NONE');
+    expect(problems.issues.value).toEqual([]);
   });
   it('refreshes retained dependency errors before deciding the captured save', async () => {
     const f = fixture();

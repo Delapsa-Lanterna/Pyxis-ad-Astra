@@ -99,22 +99,27 @@ export function applyCsvTableIndexDraft(
   else delete state.queryRowKeys;
   if (!stableDeepEqual(state.header, record.header)) state.header = [...record.header];
   state.baseVersions = cloneQuerySnapshot<CsvTableIndex['baseVersions']>(record.baseVersions);
-  const previous = new Map(state.validationRows?.map((row) => [row.rowKey, row]));
-  const validationRows = record.validationRows.map((row) => {
-    const before = previous.get(row.rowKey);
+  acceptValidationRows(state, record.validationRows);
+  acceptRows(state, record);
+  updateCounts(state);
+  return { changed: true };
+}
+
+function acceptValidationRows(state: CsvTableState, rows: DeepReadonly<CsvDraftRow[]>) {
+  const previous = state.validationRows;
+  if (previous === rows) return;
+  let byKey: Map<string, CsvDraftRow> | undefined;
+  const next = rows.map((row, index) => {
+    let before = previous?.[index];
+    if (previous && before?.rowKey !== row.rowKey) {
+      byKey ??= new Map(previous.map((entry) => [entry.rowKey, entry]));
+      before = byKey.get(row.rowKey);
+    }
     return before && before.isComment === row.isComment && stableDeepEqual(before.data, row.data)
       ? before
       : cloneQuerySnapshot<CsvDraftRow>(row);
   });
-  if (
-    !state.validationRows ||
-    state.validationRows.length !== validationRows.length ||
-    validationRows.some((row, index) => state.validationRows?.[index] !== row)
-  )
-    state.validationRows = validationRows;
-  acceptRows(state, record);
-  updateCounts(state);
-  return { changed: true };
+  if (!previous || previous.length !== next.length || next.some((row, i) => row !== previous[i])) state.validationRows = next;
 }
 
 export function acceptSavedCsvTableIndex(state: CsvTableState, index: DeepReadonly<CsvTableIndex>, filtered = false) {
@@ -141,7 +146,7 @@ export function acceptSavedCsvTableIndex(state: CsvTableState, index: DeepReadon
     state.baselineRowOrder = immutableOrder(order, state.rowOrder);
     if (clean) state.rowOrder = state.baselineRowOrder;
   }
-  state.validationRows = cloneQuerySnapshot<CsvDraftRow[]>(index.validationRows);
+  acceptValidationRows(state, index.validationRows);
   if (!stableDeepEqual(state.header, index.header)) state.header = [...index.header];
   state.baseVersions = cloneQuerySnapshot<CsvTableIndex['baseVersions']>(index.baseVersions);
   rebuildDirty(state);
@@ -431,7 +436,8 @@ export function replaceCsvTableDraft(state: CsvTableState, rows: CsvDraftRow[]):
 export function applySavedCsvRowKeyMapDraft(state: CsvTableState, keyMap: CsvRowKeyMapping[]): void {
   if (!keyMap.length) return;
   const mapped = new Map(keyMap.map((entry) => [entry.previousKey, entry.nextKey]));
-  for (const row of state.validationRows ?? []) row.rowKey = mapped.get(row.rowKey) ?? row.rowKey;
+  if (state.validationRows)
+    state.validationRows = state.validationRows.map((row) => (mapped.has(row.rowKey) ? { ...row, rowKey: mapped.get(row.rowKey)! } : row));
   for (const rows of [state.rows, state.baselineRows]) {
     for (const { previousKey, nextKey } of keyMap) {
       const row = rows[previousKey];
@@ -495,7 +501,9 @@ function projectValidationRow(table: CsvTableState['table'], row: DeepReadonly<C
   return {
     rowKey: row.rowKey,
     isComment: row.isComment,
-    data: Object.fromEntries(csvValidationDefinitions[table].columns.map((key) => [key, cell(row.data[key])])),
+    data: Object.fromEntries(
+      csvValidationDefinitions[table].columns.filter((key) => Object.hasOwn(row.data, key)).map((key) => [key, cell(row.data[key])]),
+    ),
   };
 }
 function updateCounts(state: CsvTableState) {
@@ -525,6 +533,7 @@ function markRowDirty(state: CsvTableState, row: CsvDraftRow) {
 function rebuildDirty(state: CsvTableState) {
   // Clean rows follow the saved baseline. Only pending edits can still differ after the merge.
   const pending = Object.keys(state.dirty);
+  if (!pending.length && !hasCsvRowOrderChanges(state)) return;
   state.dirty = {};
   for (const key of pending) {
     const row = state.rows[key];

@@ -9,12 +9,12 @@ export const CSV_SPEC_KINDS: Partial<Record<CsvTableKey, EntityKind>> = {
   shipSystems: 'system',
   skills: 'skill',
 };
-export const DESCRIPTION_KINDS: Partial<Record<string, readonly EntityKind[]>> = {
-  SHIP: ['ship', 'skin'],
-  WEAPON: ['weapon'],
-  SHIP_SYSTEM: ['system'],
-  FACTION: ['faction'],
-};
+export const DESCRIPTION_KINDS = new Map<string, readonly EntityKind[]>([
+  ['SHIP', ['ship', 'skin']],
+  ['WEAPON', ['weapon']],
+  ['SHIP_SYSTEM', ['system']],
+  ['FACTION', ['faction']],
+]);
 export function isCsvBusinessRow(row: CsvDraftRow, table: CsvTableKey): boolean {
   const id = cell(row.data[csvIdentityColumn(table)]);
   return !row.isComment && id !== '' && (table !== 'skills' || !id.startsWith('#'));
@@ -84,7 +84,7 @@ export function csvValidationRequest(table: CsvTableKey, rows: readonly CsvDraft
     }
     if (table === 'ships') entity('variant', cell(data['codex variant id']));
     if (table === 'descriptions') {
-      for (const kind of DESCRIPTION_KINDS[cell(data.type)] ?? []) entity(kind, id);
+      for (const kind of DESCRIPTION_KINDS.get(cell(data.type)) ?? []) entity(kind, id);
     }
     if (table === 'specialItems' && cell(data.plugin) === 'com.fs.starfarer.api.campaign.impl.items.GenericSpecialItemPlugin')
       sources.add('csv:industries.id');
@@ -92,7 +92,7 @@ export function csvValidationRequest(table: CsvTableKey, rows: readonly CsvDraft
       for (const source of ['csv:ships.tags', 'csv:weapons.tags', 'csv:wings.tags']) sources.add(source);
   }
   return {
-    entities: [...entities.values()].sort((a, b) => `${a.kind}:${a.id}`.localeCompare(`${b.kind}:${b.id}`)),
+    entities: [...entities.keys()].sort((a, b) => a.localeCompare(b)).map((key) => entities.get(key)!),
     sources: [...sources].sort(),
     files: [...files].sort(),
     classes: [...classes].sort(),

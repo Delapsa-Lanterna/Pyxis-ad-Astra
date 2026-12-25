@@ -71,6 +71,29 @@ describe('CSV declared types and complete row rules', () => {
       expect.objectContaining({ code: 'csv.description_reference', path: 'entry/id', severity: 'warning' }),
     ]);
   });
+  it.each(['__proto__', 'constructor', 'toString'])(
+    'keeps %s as literal CSV content when resolving a description, icon and script',
+    (name) => {
+      const values = { type: name, text1: 'Sample description' };
+      expect(csvValidationRequest('descriptions', [sample('descriptions', values)]).entities).toEqual([]);
+      expect(check('descriptions', values, context('descriptions', values))).toMatchObject([
+        { severity: 'error', code: 'csv.value_invalid', path: 'entry/type', message: expect.stringContaining(name) },
+      ]);
+      const fields = { icon: name, script: name };
+      const ctx = context('marketConditions', fields);
+      expect(check('marketConditions', fields, ctx).filter((i) => ['csv.image_missing', 'csv.script_missing'].includes(i.code))).toEqual(
+        [],
+      );
+      ctx.files = {};
+      ctx.classes = {};
+      expect(check('marketConditions', fields, ctx)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ code: 'csv.image_missing', severity: 'error' }),
+          expect.objectContaining({ code: 'csv.script_missing', severity: 'warning' }),
+        ]),
+      );
+    },
+  );
   it.each(TABLE_KEYS)('preserves annotation rows in %s', (table) => {
     const columns = getCsvColumnSchemas(table),
       row = sample(table, Object.fromEntries(columns.map((column) => [column.key, 'Section']))),

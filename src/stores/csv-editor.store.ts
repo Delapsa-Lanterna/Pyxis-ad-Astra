@@ -80,7 +80,7 @@ interface CsvTableActions extends DocumentEditorActions<CsvTableTarget> {
 }
 function createTableProblems(document: CsvTableState, inputs: FieldInputs) {
   // Display, source requests and save validation must use the same projection for a document revision.
-  const validation = computed(() => csvValidationSnapshot(document));
+  const validation = computed<ReturnType<typeof csvValidationSnapshot>>((previous) => csvValidationSnapshot(document, previous));
   return markRaw({ ...createEditorProblems(inputs, () => csvTableIssues(document, validation.value)), validation });
 }
 interface CsvTableRuntime extends CsvTableState {
@@ -140,7 +140,7 @@ function createCsvModRuntime(target: { sessionId: string; modRoot: string }, lim
 function applyTableSummaries(state: CsvModState, summaries: ProjectManifest['tableSummaries']) {
   for (const key of TABLE_KEYS) {
     const summary = summaries[key];
-    state.documents[key].header = summary.header;
+    if (!stableDeepEqual(state.documents[key].header, summary.header)) state.documents[key].header = summary.header;
     if (summary.totalRows !== null) {
       state.documents[key].totalRowCount = summary.totalRows;
       state.documents[key].filteredRowCount = summary.totalRows;
@@ -549,7 +549,8 @@ export const useCsvEditorStore = defineStore('csv-editor', () => {
   function acceptTableValidation(target: CsvTableTarget, key: string, context: DeepReadonly<CsvValidationContext>) {
     const document = stateMap.get(target.modRoot)!.documents[target.table];
     document.validationKey = key;
-    document.validationContext = markRaw({ ...context });
+    if (!document.validationContext || !stableDeepEqual(document.validationContext, context))
+      document.validationContext = markRaw({ ...context });
   }
 
   function getTableEditor(target: CsvTableTarget): CsvTableActions {

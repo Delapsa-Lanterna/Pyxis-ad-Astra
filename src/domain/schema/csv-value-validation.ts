@@ -15,12 +15,16 @@ export function csvFieldSchema(column: CsvColumnSchema): FieldSchema {
             : 'string',
   };
 }
-export function parseCsvValue(
+export function parseCsvValue(column: CsvColumnSchema, raw: string) {
+  return parseColumnValue(column, raw);
+}
+function parseColumnValue(
   column: CsvColumnSchema,
   raw: string,
+  field?: FieldSchema,
 ): { kind: 'empty' } | { kind: 'value'; raw: string; value: string | number | boolean } | { kind: 'error'; message: string } {
   if (!raw) return column.required ? { kind: 'error', message: '必填字段不能为空' } : { kind: 'empty' };
-  const parsed = convertSchemaScalarInput(raw, csvFieldSchema(column));
+  const parsed = convertSchemaScalarInput(raw, field ?? csvFieldSchema(column));
   if (parsed.kind === 'error') return parsed;
   if (parsed.kind === 'remove') return { kind: 'empty' };
   const value = parsed.value;
@@ -41,9 +45,15 @@ export function parseCsvValue(
     return { kind: 'error', message: '值不在允许范围内' };
   return { kind: 'value', raw, value };
 }
+export function createCsvColumnValidator(column: CsvColumnSchema) {
+  const field = csvFieldSchema(column);
+  return (raw: string) => {
+    const result = parseColumnValue(column, raw, field);
+    return result.kind === 'error' ? result.message : null;
+  };
+}
 export function csvValueError(column: CsvColumnSchema, raw: string): string | null {
-  const result = parseCsvValue(column, raw);
-  return result.kind === 'error' ? result.message : null;
+  return createCsvColumnValidator(column)(raw);
 }
 export function prepareCsvValue(column: CsvColumnSchema, raw: string): string {
   const parsed = parseCsvValue(column, raw);
