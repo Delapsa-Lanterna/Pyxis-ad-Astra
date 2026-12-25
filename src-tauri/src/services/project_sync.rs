@@ -2073,6 +2073,7 @@ mod tests {
         )
         .unwrap();
         let snapshot = services::query_joint_edit_request(&JointEditQuery {
+            replace_paths: Vec::new(),
             root: JointEditRoot {
                 session_id: manifest.session_id.clone(),
                 mod_root: manifest.mod_root.clone(),

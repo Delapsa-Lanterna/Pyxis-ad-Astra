@@ -82,6 +82,7 @@ fn skin_root_saves_independent_layers_and_follows_skin_rename() {
     data.as_object_mut().unwrap().remove("maxSpeed");
     data["skinHullId"] = json!("renamed");
     let prepared = prepare_joint_edit(&JointEditDraft {
+        replace_paths: Vec::new(),
         baseline: request.snapshot,
         values: request.values,
     })

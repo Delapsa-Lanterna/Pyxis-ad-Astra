@@ -1,10 +1,9 @@
 import { computed, ref, shallowRef, watch } from 'vue';
-import { setUndoStackLimit } from '@/domain/edit-session';
 import { createJsonDocument, projectJsonValue, type JsonDocument } from '@/domain/json-document';
 import { prepareValue } from '@/domain/schema/game-number';
 import { prepareSchemaAtPath } from '@/domain/schema/schema-values';
 import { getSchema } from '@/domain/schema/config-schema-registry';
-import { composeJson, editComposedJson, takeReplaceBase, setCompositionValue } from '@/domain/json-composition';
+import { composeJson, compositionForDraft, editComposedJson, setCompositionValue } from '@/domain/json-composition';
 import { captureJsonEdits } from '@/shared/lib/json-edits';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import { captureIdentityVersions } from '@/domain/project/entity-versions';
@@ -59,9 +58,7 @@ export function useSpecEditorWindowViewModel(
     document = shallowRef<JsonDocument | null>(null);
   watch(
     () => settings.editHistoryLimit,
-    (limit) => {
-      if (document.value) setUndoStackLimit(document.value.history, limit);
-    },
+    (limit) => document.value?.setHistoryLimit(limit),
     { flush: 'sync' },
   );
   const revision = ref(0),
@@ -91,9 +88,12 @@ export function useSpecEditorWindowViewModel(
     return document.value ? requireRowData(document.value.projection, '规格内容无效') : {};
   });
   const partial = computed(() => Boolean(baseline.value?.composition && !String(projection.value[definition.idField] ?? '').trim()));
-  const editorData = computed(() =>
-    baseline.value ? { ...baseline.value, spec: composeJson(projection.value, baseline.value.composition) } : null,
-  );
+  const editorData = computed(() => {
+    if (!baseline.value) return null;
+    void revision.value;
+    const composition = compositionForDraft(baseline.value.composition, document.value?.root.replacement);
+    return { ...baseline.value, composition, spec: composeJson(projection.value, composition) };
+  });
   const draftDirty = computed(() => {
     void revision.value;
     return Boolean(document.value?.dirty || baseline.value?.isNew || inputs.dirty.value);
@@ -114,10 +114,10 @@ export function useSpecEditorWindowViewModel(
     publish(data, 'load');
     pending.value = null;
   }
-  function updateLocal(value: RowData) {
+  function updateLocal(value: RowData, replacement?: RowData | null) {
     reads.revoke();
     const schema = getSchema('spec-' + params.kind)!;
-    document.value!.update(value, (value, path) => prepareSchemaAtPath(value, path, schema));
+    document.value!.update(value, (value, path) => prepareSchemaAtPath(value, path, schema), replacement);
     revision.value++;
   }
   function updateEditorDraft(value: RowData) {
@@ -125,9 +125,12 @@ export function useSpecEditorWindowViewModel(
     const normalize = (value: RowData) => definition.normalize?.(value) ?? value;
     const before = normalize(editorData.value.spec);
     if (baseline.value!.composition) {
-      const edit = editComposedJson(projection.value, before, value, baseline.value!.composition, [], normalize);
+      const edit = editComposedJson(projection.value, before, value, baseline.value!.composition, {
+        normalize,
+        replacement: document.value!.root.replacement,
+      });
       if (edit.notice) feedback.info(edit.notice);
-      if (!edit.rejected) updateLocal(edit.value);
+      if (!edit.rejected) updateLocal(edit.value, edit.replacement ?? null);
     } else {
       let next = projection.value;
       for (const edit of captureJsonEdits(before, value))
@@ -259,7 +262,6 @@ export function useSpecEditorWindowViewModel(
         owner = document.value!,
         target = currentTarget.value!,
         submitted = projection.value;
-      const replaced = takeReplaceBase(submitted);
       const captured = owner.capture(settings.preserveStructure ? 'preserveStructure' : 'expanded');
       const warnings = issues.filter((issue) => issue.severity === 'warning');
       if (warnings.length && !settings.ignoreEditorWarnings) {
@@ -275,10 +277,10 @@ export function useSpecEditorWindowViewModel(
         target.sessionId,
         target.modRoot,
         before.target,
-        replaced.value,
+        submitted,
         feedback,
         before.spec,
-        before.composition,
+        compositionForDraft(before.composition, captured.root.replacement),
       );
       if (!reserved) return null;
       const release = async () => {
@@ -302,7 +304,7 @@ export function useSpecEditorWindowViewModel(
               jsonWrite: {
                 keepFilename: reserved.keepFilename,
                 preserveStructure: captured.request.layout === 'preserveStructure',
-                replacePaths: replaced.replace ? [before.target.write.relPath] : [],
+                replacePaths: captured.root.replacement ? [before.target.write.relPath] : [],
               },
             },
             captured.edits,
@@ -312,7 +314,7 @@ export function useSpecEditorWindowViewModel(
           () => {
             if (disposed || owner !== document.value) return;
             const actual = result.content!.value;
-            owner.accept(captured, actual);
+            owner.accept(captured, actual, undefined, {}, (value) => composeJson(value, before.composition));
             const savedTarget = result.identityChanges[0]?.after ?? before.target;
             const data = {
               ...before,
@@ -321,7 +323,7 @@ export function useSpecEditorWindowViewModel(
               spec: requireRowData(projectJsonValue(actual.content), '规格内容无效'),
               baseVersions: result.baseVersions,
               isNew: false,
-              composition: replaced.replace && before.composition ? { ...before.composition, replace: true } : before.composition,
+              composition: compositionForDraft(before.composition, captured.root.replacement),
             };
             acceptedId = result.requestId;
             publish(data, 'save');

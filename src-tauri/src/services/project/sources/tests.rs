@@ -529,6 +529,7 @@ fn joint_parent_version_matches() {
         data["variantId"] = json!("renamed");
     }
     let snapshot = joint_edit::prepare_joint_edit(&JointEditDraft {
+        replace_paths: Vec::new(),
         baseline: snapshot,
         values: BTreeMap::from([(key, value)]),
     })

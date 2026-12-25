@@ -65,7 +65,6 @@ JSON 文档编辑模块提供 Mod 信息、势力、战役、装配、舰船皮�
 - `src/app/composables/use-query-read-owner.ts`：所属读取票据与读取生命周期。
 - `src/app/composables/use-snapshot-history.ts`：按 EditContext 绑定的前后值撤销历史。
 - `src/app/composables/use-visible-resource-media.ts`：可视区媒体解析。
-- `src/domain/edit-session.ts`：现有文档撤销容量与历史裁剪。
 - `src/domain/entity-write/spec-construction.ts`：装配与皮肤的正式初始内容。
 - `src/domain/field-editor/`：字段上下文、候选选项及 CSV 来源的纯投影。
 - `src/domain/json-composition.ts`：前端内容组合、来源定位、稀疏编辑及覆盖撤销。
@@ -83,7 +82,7 @@ JSON 文档编辑模块提供 Mod 信息、势力、战役、装配、舰船皮�
 - `src/services/entity-query.service.ts`：实体列表、详情、正式目标和身份意图查询。
 - `src/services/hull-reference.service.ts`：船体名称、Hull 引用和内置武器槽查询。
 - `src/services/misc-config.service.ts`：读取票据、路径失效和写入协议包装。
-- `src/services/query-cache.service.ts`：实体与引用查询失效订阅。
+- `src/services/query-cache.service.ts`：实体与引用查询失效订阅、来源恢复的即时读取。
 - `src/services/resource-media.service.ts`：唯一持有媒体读取、合批、租约、响应式结果、闲置预算和失效。
 - `src/services/resource-reference.service.ts`：草稿资源查询与授权相对引用解析能力。
 - `src/services/source-catalog.service.ts`：文档宿主的正式字段候选目录读取。
@@ -209,4 +208,4 @@ JSON 文档编辑模块提供 Mod 信息、势力、战役、装配、舰船皮�
 - 重命名必须同时更新索引行、实体文件与文件名，并保持 history 可回放。
 - 字段删除、撤销重做与保存捕获必须保持本地内容和精确结构一致，组合展示按现行来源派生，来源值保持所属来源归属。
 - 局部与完整实体保存必须对实际合并内容执行对应完整性校验；杂项配置的字段问题必须按实际来源与整体替代状态检查有效内容。
-- 整体替代的写入内容、格式对应关系与结构编辑必须共同移除草稿专用标记，保留完整精确值并将替代意图交付所属保存选项。
+- 整体替代只读取提交时捕获的文档根意图。写入内容、格式对应关系与结构编辑共同保留作者的全部精确值，替代路径独立交付所属保存选项。

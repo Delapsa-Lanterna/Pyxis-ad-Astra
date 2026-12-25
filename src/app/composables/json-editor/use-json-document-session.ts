@@ -1,5 +1,5 @@
 import { computed, effectScope, onScopeDispose, ref, shallowRef, watch } from 'vue';
-import { setUndoStackLimit } from '@/domain/edit-session';
+import { composeJson, compositionForDraft } from '@/domain/json-composition';
 import { createJsonDocument } from '@/domain/json-document';
 import { prepareValue } from '@/domain/schema/game-number';
 import { prepareSchemaAtPath } from '@/domain/schema/schema-values';
@@ -103,7 +103,7 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
   });
   watch(
     () => settings.editHistoryLimit,
-    (limit) => setUndoStackLimit(document.history, limit),
+    (limit) => document.setHistoryLimit(limit),
     { flush: 'sync' },
   );
   const revision = ref(0),
@@ -128,7 +128,10 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
   const accepting = shallowRef<() => boolean>();
   const pendingSnapshot = shallowRef<JsonDocumentSnapshot | null>(null);
   const context = shallowRef<EditContext>({ targetKey: currentTargetKey.value!, baselineGeneration: 1, handoff: 'load' });
-  const composition = computed(() => baselineSnapshot.value.meta.composition);
+  const composition = computed(() => {
+    void revision.value;
+    return compositionForDraft(baselineSnapshot.value.meta.composition, document.root.replacement);
+  });
   let disposed = false,
     submittedRequestId: string | undefined,
     pendingSave: Promise<JsonDocumentSnapshot | null> | null = null;
@@ -145,10 +148,10 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
     void revision.value;
     return document.dirty || inputs.dirty.value;
   });
-  function setDraft(value: RowData) {
+  function setDraft(value: RowData, replacement?: RowData | null) {
     reads.revoke();
     if (definition.kind === 'variant' && settings.editMode === 'smart') value = transferVariantWeaponSlots(projection.value, value);
-    document.update(value, (value, path) => prepareSchemaAtPath(value, path, schema.value));
+    document.update(value, (value, path) => prepareSchemaAtPath(value, path, schema.value), replacement);
     touch();
   }
   const draftValue = computed({ get: () => projection.value, set: setDraft });
@@ -356,6 +359,7 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
               snapshot.meta.document,
               prepareValue(snapshot.value).value,
               companionFiles(snapshot.meta.nexerelin),
+              (value) => composeJson(value, baseline.meta.composition),
             );
             publish(snapshot, 'save');
             sourceMissing.value = false;
@@ -537,6 +541,7 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
     composition,
     problems,
     draftValue,
+    setDraft,
     applyEdit(edit: DocumentEdit) {
       reads.revoke();
       document.apply(edit);
@@ -555,7 +560,7 @@ function createSession(definition: JsonDocumentDefinition, record: JsonDocumentR
       nexerelin: baselineSnapshot.value.meta.nexerelin,
       baseVersions: baselineSnapshot.value.baseVersions,
       resources: baselineSnapshot.value.meta.resources ?? record.resources,
-      composition: composition.value,
+      composition: baselineSnapshot.value.meta.composition,
     })),
     paths: computed(() =>
       baselineSnapshot.value.baseVersions.map((version) => relativePathFromRoot(record.target.modRoot, version.path)).join(' · '),

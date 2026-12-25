@@ -20,6 +20,7 @@ export interface JointEditQuery {
   root: JointEditRoot;
   rowKey: string | null;
   values: Record<string, JointValue> | null;
+  replacePaths?: string[];
   newSources: JointSourceCreate[];
   catalog: JointVariantCatalogKind | null;
   catalogSource?: ResourceSource;
@@ -85,7 +86,7 @@ export type JointRecordTarget =
   | { kind: 'spec'; target: EntityEditTarget }
   | { kind: 'csv'; table: CsvTableKey; rowKey: string; identity: Record<string, string>; write: EntityFileLocation }
   | { kind: 'text'; write: EntityFileLocation };
-export type JointValue = { state: 'missing' } | { state: 'present'; value: JsonValue };
+export type JointValue = { state: 'missing' } | { state: 'present'; value: JsonValue; replacement?: RowData };
 export interface JointEditRecord {
   document: JsonFileContent | null;
   composition?: JsonComposition;

@@ -6,27 +6,15 @@ import { captureJsonEdits } from '@/shared/lib/json-edits';
 import { deepClone } from '@/shared/lib/starsector';
 import { isRowData } from '@/shared/lib/row-data';
 
-// Local-only marker: the object replaces its base layers and keeps the sparse draft it replaced for undo.
-export const REPLACE_BASE_KEY = '__replaceBase';
 export const REPLACE_NOTICE = '已修改继承内容，当前文件改为整体取代基础内容。保存时会将路径写入 mod_info.json 的 replace，可撤销。';
 const REPLACE_UNSUPPORTED = 'settings.json 不支持整体取代，无法修改继承列表中的已有项。';
 
-function withoutReplaceBase(value: RowData): RowData {
-  const rest = { ...value };
-  delete rest[REPLACE_BASE_KEY];
-  return rest;
-}
-
-export function replacesBase(local: JsonValue | undefined): boolean {
-  if (!isRowData(local)) return false;
-  return (
-    Object.hasOwn(local, REPLACE_BASE_KEY) ||
-    Object.values(local).some((value) => isRowData(value) && Object.hasOwn(value, REPLACE_BASE_KEY))
-  );
+/** File intent belongs to a draft version, never to an authored JSON field. */
+export function compositionForDraft(composition: JsonComposition | undefined, replacement?: RowData) {
+  return composition && replacement ? { ...composition, replace: true } : composition;
 }
 
 export function composeJson(local: RowData, composition?: JsonComposition): RowData {
-  if (Object.hasOwn(local, REPLACE_BASE_KEY)) return withoutReplaceBase(local);
   if (!composition || composition.replace) return local;
   const override = composition.layers.findLast((layer) => layer.replace);
   if (override) return deepClone(override.data);
@@ -49,13 +37,10 @@ function mergeJson(target: RowData, source: RowData, excluded: string[]) {
       for (let i = arrayStart(value); i < value.length; i++) current.push(deepClone(value[i]!));
       target[key] = current;
     } else if (isRowData(value)) {
-      const current = target[key] === undefined ? {} : target[key];
+      const current = target[key] === undefined ? (Object.create(null) as RowData) : target[key];
       if (!isRowData(current)) throw new AppError(`合并字段 ${key} 需要对象`, { code: 'json.merge_type' });
-      if (Object.hasOwn(value, REPLACE_BASE_KEY)) target[key] = withoutReplaceBase(deepClone(value));
-      else {
-        target[key] = current;
-        mergeJson(current, value, excluded);
-      }
+      target[key] = current;
+      mergeJson(current, value, excluded);
     } else target[key] = value;
   }
 }
@@ -70,7 +55,8 @@ function arrayReplaces(key: string, currentLength: number, value: readonly JsonV
 
 export function compositionValue(value: RowData, path: readonly string[]): JsonValue | undefined {
   let current: JsonValue | undefined = value;
-  for (const key of path) current = current !== null && typeof current === 'object' ? (current as RowData)[key] : undefined;
+  for (const key of path)
+    current = current !== null && typeof current === 'object' && Object.hasOwn(current, key) ? (current as RowData)[key] : undefined;
   return current;
 }
 
@@ -84,14 +70,13 @@ export function setCompositionValue(local: RowData, path: readonly string[], val
   if (!path.length) return value as RowData;
   const result = deepClone(local);
   let parent = result;
-  for (const key of path.slice(0, -1)) parent = (parent[key] ??= {}) as RowData;
+  for (const key of path.slice(0, -1)) parent = (parent[key] ??= Object.create(null) as RowData) as RowData;
   if (value === undefined) delete parent[path.at(-1)!];
   else parent[path.at(-1)!] = value;
   return result;
 }
 
 export function compositionOrigin(local: RowData, composition: JsonComposition, path: string[]): string | null {
-  if (replacesBase(local)) return null;
   const arrayIndex = path.findIndex((key, index) => {
     if (!/^\d+$/.test(key)) return false;
     const parent = path.slice(0, index);
@@ -145,8 +130,12 @@ export function replaceComposedRoot(
 ): ComposedJsonEdit {
   if (composition.excluded.length) return { value: local, notice: REPLACE_UNSUPPORTED, rejected: true };
   const own = compositionValue(local, root);
-  const replaced = { ...(compositionValue(after, root) as RowData), [REPLACE_BASE_KEY]: isRowData(own) ? own : {} };
-  return { value: setCompositionValue(local, root, replaced), notice: REPLACE_NOTICE, rejected: false };
+  return {
+    value: setCompositionValue(local, root, compositionValue(after, root)),
+    replacement: isRowData(own) ? own : {},
+    notice: REPLACE_NOTICE,
+    rejected: false,
+  };
 }
 
 /**
@@ -158,19 +147,22 @@ export function editComposedJson(
   before: RowData,
   after: RowData,
   composition: JsonComposition | undefined,
-  root: readonly string[] = [],
-  normalize: (value: RowData) => RowData = (value) => value,
-  replaceInheritedPaths: readonly (readonly string[])[] = [],
+  options: {
+    root?: readonly string[];
+    normalize?: (value: RowData) => RowData;
+    replaceInheritedPaths?: readonly (readonly string[])[];
+    replacement?: RowData;
+  } = {},
 ): ComposedJsonEdit {
-  if (!composition) return { value: after, notice: null, rejected: false };
-  const own = compositionValue(local, root);
-  if (isRowData(own) && Object.hasOwn(own, REPLACE_BASE_KEY)) {
-    // Returning to the content that was replaced restores the sparse draft, so undo leaves replacement mode.
-    const restored = setCompositionValue(local, root, own[REPLACE_BASE_KEY] as RowData);
-    if (stableDeepEqual(normalize(composeJson(restored, composition)), after)) return { value: restored, notice: null, rejected: false };
-    const replaced = { ...(compositionValue(after, root) as RowData), [REPLACE_BASE_KEY]: own[REPLACE_BASE_KEY]! };
-    return { value: setCompositionValue(local, root, replaced), notice: null, rejected: false };
+  const { root = [], normalize = (value) => value, replaceInheritedPaths = [], replacement } = options;
+  if (replacement) {
+    // Compare with the current lower layers, even while displaying a whole-file draft.
+    const restored = setCompositionValue(local, root, replacement);
+    const layers = composition && { ...composition, replace: false };
+    if (stableDeepEqual(normalize(composeJson(restored, layers)), after)) return { value: restored, notice: null, rejected: false };
+    return { value: after, replacement, notice: null, rejected: false };
   }
+  if (!composition) return { value: after, notice: null, rejected: false };
   let result = local;
   const edits = captureJsonEdits(before, after);
   for (const edit of edits) {
@@ -211,13 +203,8 @@ export function editComposedJson(
 
 export interface ComposedJsonEdit {
   value: RowData;
+  /** The sparse file to restore on undo, outside the user value and IPC payload. */
+  replacement?: RowData;
   notice: string | null;
   rejected: boolean;
-}
-
-/** Removes the local replacement marker and reports whether the save must add the file to `replace`. */
-export function takeReplaceBase(value: RowData, root: readonly string[] = []): { value: RowData; replace: boolean } {
-  const own = compositionValue(value, root);
-  if (!isRowData(own) || !Object.hasOwn(own, REPLACE_BASE_KEY)) return { value, replace: false };
-  return { value: setCompositionValue(value, root, withoutReplaceBase(own)), replace: true };
 }

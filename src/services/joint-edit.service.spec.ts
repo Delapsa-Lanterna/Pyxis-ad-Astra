@@ -186,7 +186,25 @@ describe('joint edit capability protocols', () => {
     });
     const values = { csv: { state: 'present' as const, value: { 'system id': 'next' } } };
     await queryJointEditPreview({ baseline: snapshot, values });
-    expect(invoke).toHaveBeenLastCalledWith('query_joint_edit', { payload: { root, rowKey: null, values, newSources: [], catalog: null } });
+    expect(invoke).toHaveBeenLastCalledWith('query_joint_edit', {
+      payload: { root, rowKey: null, values, replacePaths: [], newSources: [], catalog: null },
+    });
+  });
+  it('sends only authored content plus explicit paths and separates preview cache entries', async () => {
+    const baseline = wingJointFixture();
+    const spec = baseline.records.find((record) => record.target.kind === 'spec')!;
+    const path = spec.source!.relPath;
+    const value = { state: 'present' as const, value: { __replaceBase: { custom: 23 } } };
+    const values = { [spec.key]: value };
+    const draft = { baseline, values: { [spec.key]: { ...value, replacement: { sparseOnly: true } } } };
+    invoke.mockResolvedValue(baseline);
+    await queryJointEditPreview({ baseline, values });
+    await queryJointEditPreview(draft);
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(invoke).toHaveBeenLastCalledWith('query_joint_edit', { payload: expect.objectContaining({ values, replacePaths: [path] }) });
+    await prepareJointEdit(draft);
+    expect(invoke).toHaveBeenLastCalledWith('prepare_joint_edit', { payload: { baseline, values, replacePaths: [path] } });
+    expect(JSON.stringify(invoke.mock.calls)).not.toContain('sparseOnly');
   });
   it('maps query, preparation and submission to their formal payloads', async () => {
     invoke.mockResolvedValue(snapshot);
@@ -197,7 +215,7 @@ describe('joint edit capability protocols', () => {
     const draft = { baseline: snapshot, values: {} };
     invoke.mockResolvedValue({ snapshot, values: {}, conflicts: [] });
     await prepareJointEdit(draft);
-    expect(invoke).toHaveBeenLastCalledWith('prepare_joint_edit', { payload: draft });
+    expect(invoke).toHaveBeenLastCalledWith('prepare_joint_edit', { payload: { ...draft, replacePaths: [] } });
     const payload = {
       snapshot,
       documents: {},

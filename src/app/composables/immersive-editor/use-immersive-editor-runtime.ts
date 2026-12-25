@@ -22,7 +22,7 @@ import type { ImmersiveEditorDefinition, ImmersivePanel } from '@/domain/immersi
 import { immersiveFieldValue, updateImmersiveField, type ImmersiveField, type ImmersiveFieldChange } from '@/domain/immersive/fields';
 import type { SchemaFieldUpdate } from '@/domain/schema/schema.types';
 import type { FieldEditorContext } from '@/domain/field-editor/field-editor-context';
-import { jointWriteTargets, prepareJointRebase } from '@/domain/joint-edit';
+import { jointWriteTargets, prepareJointRebase, jointReplacement } from '@/domain/joint-edit';
 import { queryJointEdit, queryJointEditRow, queryJointEditPreview } from '@/services/joint-edit.service';
 import { querySourceOptionCatalog } from '@/services/source-catalog.service';
 
@@ -37,12 +37,8 @@ import { querySessionHullReferences } from '@/services/hull-reference.service';
 import { hullReferenceSourceGroups } from '@/domain/resources/hull-references';
 import { recordLogBestEffort } from '@/services/app-log.service';
 import { logFields } from '@/shared/lib/log-fields';
-import { replacesBase, REPLACE_NOTICE } from '@/domain/json-composition';
+import { REPLACE_NOTICE } from '@/domain/json-composition';
 import { immersiveDisplayValues } from '@/domain/immersive/source-records';
-
-function jointValueData(value: JointValue | undefined) {
-  return value?.state === 'present' ? value.value : undefined;
-}
 
 export function useImmersiveEditorRuntime<TPanel extends ImmersivePanel>(
   root: JointEditRoot & { rowKey?: string },
@@ -291,8 +287,7 @@ export function useImmersiveEditorRuntime<TPanel extends ImmersivePanel>(
       feedback.error(error);
       return undefined;
     }
-    if (Object.keys(after).some((key) => replacesBase(jointValueData(after[key])) && !replacesBase(jointValueData(before[key]))))
-      feedback.info(REPLACE_NOTICE);
+    if (Object.keys(after).some((key) => jointReplacement(after[key]) && !jointReplacement(before[key]))) feedback.info(REPLACE_NOTICE);
     joint.setDraft(after);
     history.push(before, after);
     return undefined;

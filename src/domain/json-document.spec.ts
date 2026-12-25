@@ -14,6 +14,50 @@ function document(content: FileValue, source = '{}'): JsonFileContent {
     },
   };
 }
+it('keeps whole-file intent outside the value across capture, concurrent edits and undo', () => {
+  const sparse = { __replaceBase: { custom: 23 }, name: 'local' };
+  const source = document(prepareValue(sparse).value);
+  const owner = createJsonDocument(source);
+  const before = { list: [1], ...sparse };
+  const full = { ...before, list: [] };
+  owner.update(full, prepareValue, sparse);
+  const request = owner.capture('preserveStructure');
+  expect(request.request.content).toEqual(prepareValue(full).value);
+  expect(request.edits).toEqual([{ kind: 'replace', path: [], value: owner.prepared([]) }]);
+  expect(owner.root.replacement).toEqual(sparse);
+  owner.undo();
+  expect(owner.dirty).toBe(false);
+  expect(owner.root.replacement).toBeUndefined();
+  owner.redo();
+  owner.replace(['name'], prepareValue('later'));
+  owner.accept(request, document(request.request.content), undefined, {}, (value) => ({ list: [1], ...value }));
+  expect(owner.root.replacement).toBeUndefined();
+  expect(owner.projection).toEqual({ ...full, name: 'later' });
+  expect(owner.dirty).toBe(true);
+  owner.undo();
+  expect(owner.dirty).toBe(false);
+  owner.undo();
+  expect(owner.projection).toEqual(before);
+  expect(owner.root.replacement).toBeUndefined();
+  owner.redo();
+  expect(owner.dirty).toBe(false);
+  owner.redo();
+  expect(owner.projection).toEqual({ ...full, name: 'later' });
+});
+
+it('keeps replacement intent when local bytes are identical and a previous edit is accepted', () => {
+  const initial = { name: 'initial' };
+  const owner = createJsonDocument(document(prepareValue(initial).value));
+  const captured = owner.capture('expanded');
+  owner.update(initial, prepareValue, initial);
+  expect(owner.dirty).toBe(true);
+  owner.accept(captured, document(captured.request.content));
+  expect(owner.dirty).toBe(true);
+  expect(owner.root.replacement).toEqual(initial);
+  owner.update(initial, prepareValue, null);
+  expect(owner.dirty).toBe(false);
+});
+
 const sample = (): FileValue => ({
   kind: 'object',
   value: [

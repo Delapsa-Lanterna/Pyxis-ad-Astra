@@ -7,7 +7,7 @@ import {
   editComposedJson,
   hasRestorableCompositionValue,
   setCompositionValue,
-  takeReplaceBase,
+  compositionForDraft,
 } from './json-composition';
 import type { JsonComposition, RowData } from '@/shared/types';
 import { requireRowData } from '@/shared/lib/row-data';
@@ -102,52 +102,52 @@ describe('game JSON composition', () => {
     expect(edit.notice).toContain('replace');
     expect(edit.rejected).toBe(false);
     expect(JSON.stringify(edit.value)).not.toContain('core_clearArray');
-    expect(composeJson(edit.value, composition)).toEqual(moved);
-    expect(compositionOrigin(edit.value, composition, ['turretOffsets', '0'])).toBe(null);
-    const saved = takeReplaceBase(edit.value);
-    expect(saved).toEqual({ value: moved, replace: true });
-    const restored = editComposedJson(edit.value, moved, before, composition);
+    const effective = compositionForDraft(composition, edit.replacement)!;
+    expect(composeJson(edit.value, effective)).toEqual(moved);
+    expect(compositionOrigin(edit.value, effective, ['turretOffsets', '0'])).toBe(null);
+    expect(edit.value).toEqual(moved);
+    expect(edit.replacement).toEqual(local);
+    const restored = editComposedJson(edit.value, moved, before, effective, { replacement: edit.replacement });
     expect(restored.value).toEqual(local);
-    expect(takeReplaceBase(restored.value).replace).toBe(false);
+    expect(restored.replacement).toBeUndefined();
   });
   it('replaces the whole file when a single inherited object entry must replace its merged object', () => {
     const composition = sources({ combatSmall: { fallback: { combatMedium: 0.5 } } });
     const local = {},
       before = composeJson(local, composition),
       after = { combatSmall: { fallback: { combatMedium: 0.5, combatSmall: 11 } } };
-    const edit = editComposedJson(local, before, after, composition, [], (value) => value, [['combatSmall', 'fallback']]);
+    const edit = editComposedJson(local, before, after, composition, { replaceInheritedPaths: [['combatSmall', 'fallback']] });
     expect(edit.notice).toContain('replace');
     expect(edit.rejected).toBe(false);
     const expected = { combatSmall: { fallback: { combatSmall: 11 } } };
-    expect(composeJson(edit.value, composition)).toEqual(expected);
-    expect(takeReplaceBase(edit.value)).toEqual({ value: expected, replace: true });
+    expect(composeJson(edit.value, compositionForDraft(composition, edit.replacement))).toEqual(expected);
+    expect(edit).toMatchObject({ value: expected, replacement: local });
   });
   it('retains every explicit member of a replaced inherited object and keeps editing existing locals', () => {
     const composition = sources({ roles: { fallback: { extra: 5 } } });
     const paths = [['roles', 'fallback']];
     const before = composeJson({}, composition);
-    const edit = editComposedJson({}, before, { roles: { fallback: { extra: 5, A: 4, B: 7 } } }, composition, [], (value) => value, paths);
-    expect(takeReplaceBase(edit.value)).toEqual({ replace: true, value: { roles: { fallback: { A: 4, B: 7 } } } });
+    const edit = editComposedJson({}, before, { roles: { fallback: { extra: 5, A: 4, B: 7 } } }, composition, {
+      replaceInheritedPaths: paths,
+    });
+    expect(edit).toMatchObject({ replacement: {}, value: { roles: { fallback: { A: 4, B: 7 } } } });
     const local = { roles: { fallback: { A: 4 } } };
-    const next = editComposedJson(
-      local,
-      composeJson(local, composition),
-      { roles: { fallback: { extra: 5, A: 6 } } },
-      composition,
-      [],
-      (value) => value,
-      paths,
-    );
+    const next = editComposedJson(local, composeJson(local, composition), { roles: { fallback: { extra: 5, A: 6 } } }, composition, {
+      replaceInheritedPaths: paths,
+    });
     expect(next.value).toEqual({ roles: { fallback: { A: 6 } } });
   });
-  it('keeps nested replacement markers under the document source root', () => {
+  it('remembers only the sparse file of a nested source root', () => {
     const composition = sources({ file: { combatSmall: { fallback: { combatMedium: 0.5 } } } });
     const local = { file: {} },
       before = composeJson(local, composition),
       after = { file: { combatSmall: { fallback: { combatMedium: 0.5, combatSmall: 11 } } } };
-    const edit = editComposedJson(local, before, after, composition, ['file'], (value) => value, [['file', 'combatSmall', 'fallback']]);
+    const edit = editComposedJson(local, before, after, composition, {
+      root: ['file'],
+      replaceInheritedPaths: [['file', 'combatSmall', 'fallback']],
+    });
     const expected = { file: { combatSmall: { fallback: { combatSmall: 11 } } } };
-    expect(composeJson(edit.value, composition)).toEqual(expected);
+    expect(composeJson(edit.value, compositionForDraft(composition, edit.replacement))).toEqual(expected);
   });
   it('drops an unchanged inherited prefix and rejects replacement of excluded settings files', () => {
     const composition = sources({ ships: ['A', 'B'] });
@@ -156,6 +156,29 @@ describe('game JSON composition', () => {
     const settings = { ...composition, excluded: ['devMode'] };
     const rejected = editComposedJson({}, before, { ships: ['B'] }, settings);
     expect(rejected).toMatchObject({ value: {}, rejected: true });
+  });
+  it('keeps extension names and dictionary keys out of the replacement protocol', () => {
+    const composition = sources({ list: [1], nested: { inherited: true } });
+    const local: RowData = {
+      __replaceBase: { author: 'custom' },
+      nested: { __replaceBase: false },
+      ['__proto__']: { constructor: 'custom' },
+    };
+    const before = composeJson(local, composition);
+    expect(before).toEqual({ ...local, nested: { inherited: true, __replaceBase: false }, list: [1] });
+    const next = setCompositionValue(before, ['new', '__proto__', 'constructor'], true);
+    const edit = editComposedJson(local, before, next, composition);
+    expect(edit.replacement).toBeUndefined();
+    expect(edit.value).toEqual({ ...local, new: { ['__proto__']: { constructor: true } } });
+    expect(Object.getPrototypeOf(edit.value.new)).toBeNull();
+    const replaced = editComposedJson(local, before, { ...before, list: [] }, composition);
+    expect(replaced.replacement).toEqual(local);
+    expect(replaced.value.__replaceBase).toEqual(local.__replaceBase);
+    const changed = editComposedJson(replaced.value, replaced.value, { ...replaced.value, name: 'later' }, composition, {
+      replacement: replaced.replacement,
+    });
+    expect(changed.replacement).toEqual(local);
+    expect(changed.value).toEqual({ ...before, list: [], name: 'later' });
   });
   it('applies full replacement and retains explicit empty strings', () => {
     const composition = sources({ name: 'base' });

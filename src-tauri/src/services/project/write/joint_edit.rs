@@ -763,6 +763,7 @@ pub fn prepare_joint_save(
         joint_edit::query_joint_edit_values(
             &input.snapshot.root,
             Some(&retained),
+            &input.json_write.replace_paths,
             &input.snapshot.new_sources,
             &parent_ids,
         )?

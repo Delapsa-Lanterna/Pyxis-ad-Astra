@@ -278,6 +278,27 @@ describe('browser sample service', () => {
     await expect(invoke('query_csv_table_rows', { payload: { table: 'ships', rowKeys: ['ships:row:2'] } })).rejects.toThrow('CSV 行已变化');
   });
 
+  it('projects replacement paths separately from authored extension keys without mutating the base', async () => {
+    const model = createBrowserModel('variant');
+    installBrowserModel(model);
+    const root = model.graph('variant').root;
+    const base = model.graph('variant', root.id);
+    const variant = base.records.find((record) => record.key === 'variant')!;
+    variant.composition = {
+      replace: false,
+      excluded: [],
+      layers: [{ source: variant.source!, version: variant.sourceVersion!, data: { modules: { MODULE: 'module_1' } }, replace: false }],
+    };
+    const values = {
+      variant: { state: 'present' as const, value: { ...jointObject(variant.value), __replaceBase: { custom: 23 }, modules: {} } },
+    };
+    const preview = (replacePaths: string[]) => invoke<typeof base>('query_joint_edit', { payload: { root, values, replacePaths } });
+    expect((await preview([])).hull!.modules).toHaveLength(1);
+    const projected = await preview([variant.source!.relPath]);
+    expect(projected.hull!.modules).toHaveLength(0);
+    expect(projected.records.find((record) => record.key === 'variant')!.value).toEqual(values.variant);
+    expect(variant.composition.replace).toBe(false);
+  });
   it('replaces a sample module while accepting drafts belonging to the previous module', () => {
     const model = createBrowserModel('variant');
     const baseline = model.project(model.graph('variant').root);

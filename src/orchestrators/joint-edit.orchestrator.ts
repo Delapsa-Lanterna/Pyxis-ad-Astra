@@ -2,7 +2,7 @@ import { SPEC_EDITOR_KINDS } from '@/shared/types';
 import { ref } from 'vue';
 import { queryJointEdit, queryJointEditRow, queryJointEditPreview, prepareJointEdit, saveJointEdit } from '@/services/joint-edit.service';
 import { useSettingsStore } from '@/stores/settings.store';
-import { replacesBase } from '@/domain/json-composition';
+import { compositionForDraft } from '@/domain/json-composition';
 import { createJsonDocument } from '@/domain/json-document';
 import { prepareValue } from '@/domain/schema/game-number';
 import { prepareSchemaAtPath } from '@/domain/schema/schema-values';
@@ -11,6 +11,7 @@ import {
   applyJointConflictChoices,
   jointCsvProblems,
   jointObject,
+  jointReplacement,
   createJointProblemFilter,
   takeJointReplaceBase,
 } from '@/domain/joint-edit';
@@ -84,7 +85,7 @@ export async function submitJointEdit(
   const prepared = cloneQuerySnapshot<JointEditPrepared>(await prepareJointEdit(draft));
   const choices = prepared.conflicts.length ? await chooseConflicts(prepared) : [];
   if (choices === null) return null;
-  const candidate = applyJointConflictChoices(prepared, choices),
+  const candidate = applyJointConflictChoices(prepared, choices, draft.values),
     snapshot = prepared.snapshot;
   const changes = snapshot.records
     .flatMap((record) => {
@@ -95,7 +96,7 @@ export async function submitJointEdit(
               target: record.target.target,
               before: record.value.value as RowData,
               after: value.value as RowData,
-              composition: record.composition,
+              composition: compositionForDraft(record.composition, value.replacement),
             },
           ]
         : [];
@@ -104,9 +105,7 @@ export async function submitJointEdit(
   const changed = new Set(
     snapshot.records.filter((record) => Object.hasOwn(candidate, record.key) && !stableDeepEqual(record.value, candidate[record.key])),
   );
-  const replaced = new Set(
-    snapshot.records.filter((record) => record.target.kind === 'spec' && replacesBase(jointObject(candidate[record.key]))),
-  );
+  const replaced = new Set(snapshot.records.filter((record) => record.target.kind === 'spec' && jointReplacement(candidate[record.key])));
   const overrides = snapshot.records.filter(
     (record) => record.source && record.source.source !== 'mod' && (changed.has(record) || createOverrides.includes(record.key)),
   );
@@ -152,6 +151,7 @@ export async function submitJointEdit(
   if (!confirmed) return null;
   for (const branch of branches)
     candidate[branch.record.key] = {
+      ...candidate[branch.record.key],
       state: 'present',
       value: changeWeaponSpecClass(jointObject(candidate[branch.record.key]), branch.selected.value),
     };
@@ -188,7 +188,7 @@ export async function submitJointEdit(
     })) !== 'save'
   )
     return null;
-  // Keep replacement intent through conflict resolution and validation. Only file payloads contain unmarked data.
+  // Submit the same whole-file intent that was confirmed and validated.
   const { values, replacePaths } = takeJointReplaceBase(snapshot, candidate);
   const documents: Record<string, JsonFileWrite> = {},
     csvColumns: Record<string, string[]> = {};

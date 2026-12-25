@@ -17,7 +17,7 @@ import { getSchema } from '@/domain/schema/config-schema-registry';
 import { schemaDocumentIssues } from '@/domain/schema/schema-validation';
 import { composeJson } from '@/domain/json-composition';
 import { entityContentIdField } from '@/domain/project/entity-definitions';
-import { jointObject } from '@/domain/joint-edit';
+import { jointObject, jointRecordData } from '@/domain/joint-edit';
 import { csvTableProblems } from '@/domain/csv-editor/csv-validation';
 import { CSV_SPEC_KINDS, csvValidationRequest, hasCsvValidationInvalidation } from '@/domain/csv-editor/csv-rule-context';
 import { cell } from '@/shared/lib/starsector';
@@ -82,9 +82,7 @@ export async function validateJointFiles(
     Object.hasOwn(values, record.key) &&
     !stableDeepEqual(baseline.records.find((entry) => entry.key === record.key)?.value, values[record.key]);
   const current = Object.fromEntries(snapshot.records.map((record) => [record.key, values[record.key] ?? record.value]));
-  const data = new Map(
-    snapshot.records.map((record) => [record.key, composeJson(jointObject(current[record.key]) as RowData, record.composition)]),
-  );
+  const data = new Map(snapshot.records.map((record) => [record.key, jointRecordData(record, current[record.key])]));
   const file = (record: JointEditRecord) => {
     const write = record.target.kind === 'spec' ? record.target.target.write : record.target.write;
     return changed(record) || createOverrides.includes(record.key) ? write.path : (record.source?.path ?? write.path);

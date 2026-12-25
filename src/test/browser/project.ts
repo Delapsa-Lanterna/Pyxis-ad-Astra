@@ -187,7 +187,10 @@ export function createWorkspaceProject(root: string, index: number, files = game
         data,
         target,
         document: jsonFileFixture(spec),
-        composition: null,
+        composition:
+          Array.isArray(manifest.modInfo?.replace) && manifest.modInfo.replace.includes(target.write.relPath)
+            ? { replace: true, layers: [], excluded: [] }
+            : null,
         baseVersions: [version(path)],
         resourceRefs: resources(kind, id, spec),
       });
@@ -326,7 +329,12 @@ export function createWorkspaceProject(root: string, index: number, files = game
     previous.forEach((text, path) => textFiles.set(path, text));
     return write(null, { kind: 'json', origin: { kind: 'modInfo' } }, [...previous.keys()], { replay: true });
   }
-  const graph = (kind: T.JointEditKind, id?: string, values: Record<string, T.JointValue> | null = null): T.JointEditSnapshot => {
+  const graph = (
+    kind: T.JointEditKind,
+    id?: string,
+    values: Record<string, T.JointValue> | null = null,
+    replacePaths?: string[],
+  ): T.JointEditSnapshot => {
     const targetId =
       id ??
       (kind === 'wing'
@@ -334,14 +342,14 @@ export function createWorkspaceProject(root: string, index: number, files = game
         : sources()
             .flatMap((source) => [...source.entities.values()])
             .find((entity) => entity.kind === kind)!.id);
-    return buildGameJoint(project, { sessionId: manifest.sessionId, modRoot: root, kind, id: String(targetId) }, values);
+    return buildGameJoint(project, { sessionId: manifest.sessionId, modRoot: root, kind, id: String(targetId) }, values, replacePaths);
   };
   function queryJoint(input: T.JointEditQuery) {
     const { kind, id } = input.root;
     const table = kind === 'ship' ? 'ships' : kind === 'weapon' ? 'weapons' : kind === 'wing' ? 'wings' : null;
     const rowId =
       !id && input.rowKey && table ? tables.get(table)!.rows.find((row) => !row.isComment && row.rowKey === input.rowKey)?.data.id : null;
-    return graph(kind, id || String(rowId ?? ''), input.values);
+    return graph(kind, id || String(rowId ?? ''), input.values, input.replacePaths);
   }
   function saveJoint(payload: T.SaveJointEditPayload) {
     const changed = new Set<string>(),
@@ -386,6 +394,13 @@ export function createWorkspaceProject(root: string, index: number, files = game
         textFiles.set(path, parsed.render());
         changed.add(path);
       }
+    }
+    if (payload.jsonWrite.replacePaths?.length) {
+      const path = root + '/mod_info.json';
+      const info = JSON.parse(textFiles.get(path)!) as T.RowData;
+      info.replace = [...new Set([...(Array.isArray(info.replace) ? info.replace : []), ...payload.jsonWrite.replacePaths])];
+      textFiles.set(path, JSON.stringify(info, null, 2) + '\n');
+      changed.add(path);
     }
     const result = write(null, { kind: 'joint', root: payload.snapshot.root }, [...changed]);
     const snapshot = graph(payload.snapshot.root.kind, payload.snapshot.root.id);

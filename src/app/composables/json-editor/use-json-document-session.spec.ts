@@ -1061,14 +1061,41 @@ describe('complete JSON document runtime', () => {
     expect(doc.composition.value?.excluded).toEqual(renamed ? [] : ['retained']);
   });
 
-  it.each([JSON_DOCUMENT_DEFINITIONS.factions, JSON_DOCUMENT_DEFINITIONS.variants])(
-    '$kind saves whole-file array replacement without the draft-only marker',
+  it.each([JSON_DOCUMENT_DEFINITIONS['mod-info'], JSON_DOCUMENT_DEFINITIONS.variants])(
+    '$kind saves a name change without interpreting authored keys as a replacement',
     async (definition) => {
-      const { composeJson, editComposedJson, REPLACE_BASE_KEY } = await import('@/domain/json-composition');
+      const initial = record(definition);
+      const file = jsonDocumentContent(definition.kind, initial.value);
+      file.__replaceBase = { custom: 23 };
+      file.extension = { __replaceBase: false };
+      initial.document = jsonFileFixture(file);
+      const doc = useJsonDocumentSession(definition, initial, feedback);
+      edit(doc, definition, 'Updated');
+      const name = definition.kind === 'mod-info' ? 'name' : 'displayName';
+      expect(doc.problems.issues.value).toEqual([]);
+      expect(doc.document.capture('preserveStructure').edits.map((edit) => edit.path)).toEqual([[name]]);
+      expect((await doc.save()).status).toBe('saved');
+      const write = definition.kind === 'mod-info' ? mocks.saveMod.mock.lastCall![0] : (mocks.saveFile.mock.lastCall![0] as JsonFileSave);
+      expect(write.jsonWrite?.replacePaths).toEqual([]);
+      const expected = { ...file, [name]: 'Updated' };
+      expect(projectJsonValue(write.document.content)).toEqual(expected);
+      expect(jsonDocumentContent(definition.kind, doc.draftValue.value)).toEqual(expected);
+      expect(doc.dirty.value).toBe(false);
+    },
+  );
+  it.each([JSON_DOCUMENT_DEFINITIONS.factions, JSON_DOCUMENT_DEFINITIONS.variants])(
+    '$kind keeps authored extension fields across replacement and history',
+    async (definition) => {
+      const { composeJson, editComposedJson } = await import('@/domain/json-composition');
       const initial = record(definition),
         root = definition.kind === 'faction' ? ['file'] : [];
       const array = definition.kind === 'faction' ? 'illegalCommodities' : 'hullMods';
-      const data = { ...jsonDocumentContent(definition.kind, initial.value), [array]: ['inherited'] };
+      const data: RowData = {
+        ...jsonDocumentContent(definition.kind, initial.value),
+        [array]: ['inherited'],
+        __replaceBase: { custom: 23 },
+        extension: { __replaceBase: false },
+      };
       initial.composition = {
         replace: false,
         excluded: [],
@@ -1089,24 +1116,25 @@ describe('complete JSON document runtime', () => {
       const before = composeJson(doc.draftValue.value, composition),
         after = deepClone(before);
       jsonDocumentContent(definition.kind, after)[array] = [];
-      doc.draftValue.value = editComposedJson(doc.draftValue.value, before, after, composition, root).value;
-      expect(jsonDocumentContent(definition.kind, doc.draftValue.value)).toHaveProperty(REPLACE_BASE_KEY);
+      const edit = editComposedJson(doc.draftValue.value, before, after, composition, { root });
+      doc.setDraft(edit.value, edit.replacement);
+      expect(doc.composition.value?.replace).toBe(true);
+      expect(doc.record.value.composition?.replace).toBe(false);
+      expect(jsonDocumentContent(definition.kind, doc.draftValue.value).__replaceBase).toEqual({ custom: 23 });
       const captured = doc.document.capture('preserveStructure');
       expect((await doc.save()).status).toBe('saved');
       const call = definition.kind === 'faction' ? mocks.saveIndexed.mock.lastCall! : mocks.saveFile.mock.lastCall!;
       const write = call[0] as IndexedConfigSave | JsonFileSave;
       const written = projectJsonValue(write.document.content) as RowData;
-      expect(written).not.toHaveProperty(REPLACE_BASE_KEY);
+      expect(written.__replaceBase).toEqual({ custom: 23 });
+      expect(written.extension).toEqual({ __replaceBase: false });
       expect(written[array]).toEqual([]);
       expect(write.jsonWrite?.replacePaths).toEqual([initial.target.entity!.write.relPath]);
-      expect(JSON.stringify(call[1])).not.toContain(REPLACE_BASE_KEY);
-      expect(JSON.stringify(call[3])).not.toContain(REPLACE_BASE_KEY);
+      expect(call[1]).toEqual(captured.edits);
       expect(write.document.content.kind).toBe('object');
-      if (captured.request.content.kind === 'object')
-        expect(write.document.content).toEqual({
-          ...captured.request.content,
-          value: captured.request.content.value.filter(([key]) => key !== REPLACE_BASE_KEY),
-        });
+      expect(write.document.content).toEqual(captured.request.content);
+      expect(doc.document.root.replacement).toBeUndefined();
+      expect(doc.composition.value?.replace).toBe(true);
       expect(doc.dirty.value).toBe(false);
     },
   );

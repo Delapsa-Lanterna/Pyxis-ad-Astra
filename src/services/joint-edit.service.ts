@@ -15,7 +15,7 @@ import type {
   ProjectInvalidation,
   DocumentEdit,
 } from '@/shared/types';
-import { jointCatalogAffected, jointWingVariant } from '@/domain/joint-edit';
+import { jointCatalogAffected, jointWingVariant, takeJointReplaceBase } from '@/domain/joint-edit';
 import { invokeCommand, invokeSaveCommand, type SaveCommandRequest } from '@/shared/runtime/command.runtime';
 import { readLiveSessionQuery, type SessionQueryDefinition, CachedSessionQuery } from '@/services/query-cache.service';
 
@@ -89,7 +89,13 @@ export function queryJointEditRow(
 export function queryJointEditPreview(draft: JointEditDraft, signal?: AbortSignal): Promise<DeepReadonly<JointEditSnapshot>> {
   return readJointCandidate.read(
     draft.baseline.root.sessionId,
-    { root: draft.baseline.root, rowKey: null, values: draft.values, newSources: draft.baseline.newSources, catalog: null },
+    {
+      root: draft.baseline.root,
+      rowKey: null,
+      ...takeJointReplaceBase(draft.baseline, draft.values),
+      newSources: draft.baseline.newSources,
+      catalog: null,
+    },
     signal,
   );
 }
@@ -110,7 +116,8 @@ export function queryJointVariantCatalog(
   return readJointCatalog.read(root.sessionId, parameters, signal);
 }
 export function prepareJointEdit(draft: JointEditDraft, signal?: AbortSignal): Promise<DeepReadonly<JointEditPrepared>> {
-  return readLiveSessionQuery(readJointPreparation, draft.baseline.root.sessionId, draft, signal);
+  const parameters = { baseline: draft.baseline, ...takeJointReplaceBase(draft.baseline, draft.values) };
+  return readLiveSessionQuery(readJointPreparation, draft.baseline.root.sessionId, parameters, signal);
 }
 export function saveJointEdit(
   payload: SaveJointEditPayload,

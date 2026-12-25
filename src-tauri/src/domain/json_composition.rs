@@ -54,17 +54,7 @@ fn merge_type_error(key: &str, kind: &str) -> AppError {
     )
 }
 
-/// Frontend draft marker for a file that replaces its base layers; it never reaches disk.
-pub const REPLACE_BASE_KEY: &str = "__replaceBase";
-
 pub fn compose_game_json(composition: &JsonComposition, local: &Value) -> AppResult<Value> {
-    if let Some(object) = local.as_object()
-        && object.contains_key(REPLACE_BASE_KEY)
-    {
-        let mut object = object.clone();
-        object.remove(REPLACE_BASE_KEY);
-        return Ok(Value::Object(object));
-    }
     if composition.replace {
         return Ok(local.clone());
     }

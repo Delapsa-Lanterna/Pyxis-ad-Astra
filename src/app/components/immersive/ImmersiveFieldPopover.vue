@@ -34,15 +34,15 @@
 import { computed, onScopeDispose, shallowReactive } from 'vue';
 import type { ImmersiveField, ImmersiveStat, ImmersiveFieldChange } from '@/domain/immersive/fields';
 import { immersiveFieldValue } from '@/domain/immersive/fields';
-import type { JointValue, JointEditSnapshot, RowData } from '@/shared/types';
+import type { JointValue, JointEditSnapshot } from '@/shared/types';
 import type { SchemaFieldUpdate } from '@/domain/schema/schema.types';
 import type { FieldEditorContext } from '@/domain/field-editor/field-editor-context';
 import { keepInputComposition, useFieldInputs } from '@/shared/runtime/field-inputs';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import ImmersiveFieldInput from './ImmersiveFieldInput.vue';
 import ImmersiveText from './ImmersiveText.vue';
-import { composeJson, compositionValue, compositionPath } from '@/domain/json-composition';
-import { jointObject } from '@/domain/joint-edit';
+import { compositionValue, compositionPath } from '@/domain/json-composition';
+import { jointRecordData, jointReplacement } from '@/domain/joint-edit';
 const props = defineProps<{
   stat: ImmersiveStat;
   values: Record<string, JointValue>;
@@ -56,6 +56,7 @@ const inputs = useFieldInputs()!;
 const feedback = useAppFeedback();
 function inherited(field: ImmersiveField) {
   return (
+    !jointReplacement(props.values[field.recordKey]) &&
     props.snapshot.records.find((record) => record.key === field.recordKey)?.composition &&
     immersiveFieldValue(props.values, field) === undefined
   );
@@ -63,10 +64,7 @@ function inherited(field: ImmersiveField) {
 function effectiveValue(field: ImmersiveField) {
   const record = props.snapshot.records.find((record) => record.key === field.recordKey)!;
   return record.composition
-    ? compositionValue(
-        composeJson(jointObject(props.values[field.recordKey]) as RowData, record.composition),
-        compositionPath(field.schema.key),
-      )
+    ? compositionValue(jointRecordData(record, props.values[field.recordKey]), compositionPath(field.schema.key))
     : undefined;
 }
 const prefix = JSON.stringify(['immersive', props.stat.id]);

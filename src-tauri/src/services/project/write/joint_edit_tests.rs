@@ -130,6 +130,7 @@ fn variant_rename_draft(snapshot: JointEditSnapshot, next: &str) -> JointEditDra
         data["variantId"] = json!(next);
     }
     JointEditDraft {
+        replace_paths: Vec::new(),
         baseline: snapshot,
         values,
     }
@@ -538,6 +539,7 @@ fn resolved_joint_conflict_checks_the_selected_content() {
         write_utf8_no_bom(&path, &disk.to_string()).unwrap();
         draft["weaponGroups"] = json!([{"mode":"LINKED","autofire":true}]);
         let prepared = prepare_joint_edit(&JointEditDraft {
+            replace_paths: Vec::new(),
             baseline,
             values: BTreeMap::from([(key.clone(), JointValue::Present(draft.clone()))]),
         })
@@ -624,6 +626,7 @@ fn confirmed_joint_save_recreates_spec_and_full_csv_from_loaded_content() {
     fs::remove_file(dir.join("data/hulls/a.ship")).unwrap();
     fs::remove_file(dir.join("data/hulls/ship_data.csv")).unwrap();
     let prepared = prepare_joint_edit(&JointEditDraft {
+        replace_paths: Vec::new(),
         baseline: snapshot,
         values,
     })
@@ -688,7 +691,7 @@ fn variant_module_layers_follow_last_slot_and_keep_sparse_local_content() {
     fs::create_dir_all(&core).unwrap();
     write_utf8_no_bom(&core.join("var.variant"),r#"{"variantId":"var","hullId":"a","modules":[{"B":"retired"},{"A":"module"}],"unknown":"keep"}"#).unwrap();
     let local = dir.join("data/variants/var.variant");
-    write_utf8_no_bom(&local,r#"{"variantId":"var","hullId":"a","modules":[{"B":"module"}],"fluxVents":2,"weaponGroups":[]}"#).unwrap();
+    write_utf8_no_bom(&local,r#"{"variantId":"var","hullId":"a","modules":[{"B":"module"}],"fluxVents":2,"weaponGroups":[],"__replaceBase":{"custom":23},"custom":{"__replaceBase":false}}"#).unwrap();
     write_utf8_no_bom(
         &dir.join("data/variants/module.variant"),
         r#"{"variantId":"module","hullId":"a","weaponGroups":[]}"#,
@@ -734,6 +737,8 @@ fn variant_module_layers_follow_last_slot_and_keep_sparse_local_content() {
     let written = file_formats::read_json_value(&local).unwrap();
     assert_eq!(written["fluxVents"], 5);
     assert_eq!(written["modules"], json!([{"B":"module"}]));
+    assert_eq!(written["__replaceBase"], json!({"custom":23}));
+    assert_eq!(written["custom"]["__replaceBase"], false);
     assert!(written.get("unknown").is_none());
     let loaded = query_joint_edit(&root).unwrap();
     assert_eq!(loaded.variants[&key].modules.len(), 2);
@@ -744,9 +749,14 @@ fn variant_module_layers_follow_last_slot_and_keep_sparse_local_content() {
         panic!("variant is present")
     };
     data["modules"] = json!([{"B":"retired"}]);
-    let preview =
-        joint_edit::query_joint_edit_values(&root, Some(&cleared.values), &[], &BTreeSet::new())
-            .unwrap();
+    let preview = joint_edit::query_joint_edit_values(
+        &root,
+        Some(&cleared.values),
+        &[],
+        &[],
+        &BTreeSet::new(),
+    )
+    .unwrap();
     let child_key = &preview.variants[&key].modules[1].variant_key;
     let child = preview
         .records
@@ -754,6 +764,33 @@ fn variant_module_layers_follow_last_slot_and_keep_sparse_local_content() {
         .find(|r| &r.key == child_key)
         .unwrap();
     assert!(child.referenced_by.contains(&"Variant:var".into()));
+    // Identical authored content with an explicit, separate whole-file intent.
+    let JointValue::Present(data) = cleared.values.get_mut(&key).unwrap() else {
+        unreachable!()
+    };
+    data["modules"] = json!([{"B":"module"}]);
+    let replaced = services::query_joint_edit_request(&JointEditQuery {
+        root: root.clone(),
+        row_key: None,
+        values: Some(cleared.values),
+        replace_paths: vec!["data/variants/var.variant".into()],
+        new_sources: Vec::new(),
+        catalog: None,
+        catalog_source: None,
+    })
+    .unwrap();
+    let replaced_record = replaced.records.iter().find(|r| r.key == key).unwrap();
+    assert!(replaced_record.composition.as_ref().unwrap().replace);
+    assert_eq!(replaced.variants[&key].modules.len(), 1);
+    assert!(
+        matches!(&replaced_record.value, JointValue::Present(data) if data["__replaceBase"]["custom"] == 23)
+    );
+    assert_eq!(
+        query_joint_edit(&root).unwrap().variants[&key]
+            .modules
+            .len(),
+        2
+    );
     cleanup(dir, &root);
     game.close().unwrap();
 }
@@ -1563,6 +1600,7 @@ fn weapon_render_hints_skin_chain() {
     assert_eq!(hull.hints, ["CIVILIAN", "PHASE", "WEAPONS_FRONT_TO_BACK"]);
     let outer = hull.skin_keys.last().unwrap();
     let projected = services::query_joint_edit_request(&JointEditQuery {
+        replace_paths: Vec::new(),
         root: root.clone(),
         row_key: None,
         new_sources: Vec::new(),
@@ -1847,7 +1885,7 @@ fn variant_weapon_groups_project_last_assignment_and_keep_original_references() 
     };
     data["weaponGroups"][1]["weapons"] = json!({"one":"second","two":"weapon"});
     let preview =
-        joint_edit::query_joint_edit_values(&root, Some(&write.values), &[], &BTreeSet::new())
+        joint_edit::query_joint_edit_values(&root, Some(&write.values), &[], &[], &BTreeSet::new())
             .unwrap();
     assert_eq!(
         preview.variants[&key].weapons,
@@ -2059,6 +2097,7 @@ fn wing_creates_skin_and_versions() {
         .unwrap()
         .session_id;
     let baseline = services::query_joint_edit_request(&JointEditQuery {
+        replace_paths: Vec::new(),
         catalog: None,
         catalog_source: None,
         root: root.clone(),
@@ -2071,7 +2110,13 @@ fn wing_creates_skin_and_versions() {
     })
     .unwrap();
     let key = baseline.bindings["hull"].clone();
-    let prepared=prepare_joint_edit(&JointEditDraft{baseline,values:BTreeMap::from([(key,JointValue::Present(json!({"skinHullId":"new_skin","baseHullId":"a","hullName":"New Skin","maxSpeed":180,"descriptionId":"a"})))])}).unwrap();
+    let prepared = prepare_joint_edit(&JointEditDraft {
+        replace_paths: Vec::new(),
+        baseline,
+        values: BTreeMap::from([(key,JointValue::Present(json!({
+            "skinHullId":"new_skin","baseHullId":"a","hullName":"New Skin","maxSpeed":180,"descriptionId":"a"
+        })))]),
+    }).unwrap();
     assert!(
         prepared
             .snapshot
@@ -2128,6 +2173,7 @@ fn weapon_projection_icons_and_source() {
         ),
     ]);
     let projected = services::query_joint_edit_request(&JointEditQuery {
+        replace_paths: Vec::new(),
         catalog: None,
         catalog_source: None,
         root: weapon_root,
@@ -2270,6 +2316,7 @@ fn prepare_reports_field_conflicts() {
     disk["hullName"] = json!("Disk");
     write_utf8_no_bom(&dir.join("data/hulls/a.ship"), &disk.to_string()).unwrap();
     let prepared = prepare_joint_edit(&JointEditDraft {
+        replace_paths: Vec::new(),
         baseline: baseline.clone(),
         values: BTreeMap::from([(record.key.clone(), JointValue::Present(edited))]),
     })
@@ -2449,6 +2496,7 @@ fn late_change_rejects_confirmed_write() {
     let (dir, root) = fixture();
     let baseline = query_joint_edit(&root).unwrap();
     let prepared = prepare_joint_edit(&JointEditDraft {
+        replace_paths: Vec::new(),
         baseline: baseline.clone(),
         values: payload(baseline).values,
     })
@@ -2688,6 +2736,7 @@ fn core_override_keeps_original() {
         }
     }
     let prepared = prepare_joint_edit(&JointEditDraft {
+        replace_paths: Vec::new(),
         baseline: input.snapshot.clone(),
         values: input.values.clone(),
     })
@@ -3054,6 +3103,7 @@ fn csv_identity_and_draft_system() {
         unreachable!()
     };
     let mut query = JointEditQuery {
+        replace_paths: Vec::new(),
         catalog: None,
         catalog_source: None,
         root: JointEditRoot {

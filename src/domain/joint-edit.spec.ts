@@ -207,6 +207,30 @@ describe('joint edit field and physical target projection', () => {
     expect(disk).toEqual({ nested: { keep: 5, edited: false, remove: 3 }, slots: [{ id: 'new' }] });
     expect(draft.spec).toEqual(present({ nested: { keep: 1, edited: true, ['__proto__']: 'local' }, slots: [{ id: 'old' }] }));
   });
+  it('keeps replacement intent for field choices and drops it for an entire disk record', () => {
+    const snapshot = shipJointFixture();
+    const authored = { __replaceBase: false, name: 'draft' };
+    const disk = present({ ...authored, name: 'disk' });
+    const draft = { spec: { state: 'present' as const, value: authored, replacement: { name: 'sparse' } } };
+    for (const path of [[], ['name']]) {
+      const prepared: JointEditPrepared = {
+        snapshot,
+        values: { spec: present(authored) },
+        conflicts: [
+          {
+            recordKey: 'spec',
+            path,
+            baseline: present({}),
+            disk: path.length ? present('disk') : disk,
+            draft: path.length ? present('draft') : present(authored),
+          },
+        ],
+      };
+      const choose = (choice: 'draft' | 'disk') => applyJointConflictChoices(prepared, [{ recordKey: 'spec', path, choice }], draft);
+      expect(choose('draft')).toEqual(draft);
+      expect(choose('disk').spec).toEqual(path.length ? { ...disk, replacement: { name: 'sparse' } } : disk);
+    }
+  });
   it('rebases post-submit sparse values when a saved file starts replacing its inherited content', () => {
     const before = shipJointFixture(),
       spec = before.records[0]!;
@@ -217,7 +241,9 @@ describe('joint edit field and physical target projection', () => {
       excluded: [],
       layers: [{ source: { ...spec.source!, source: 'core' }, version: spec.sourceVersion!, data: inherited, replace: false }],
     };
-    const submitted = { spec: present({ ...inherited, weaponSlots: [], name: 'initial', __replaceBase: { name: 'initial' } }) };
+    const submitted = {
+      spec: { state: 'present' as const, value: { ...inherited, weaponSlots: [], name: 'initial' }, replacement: { name: 'initial' } },
+    };
     const after = structuredClone(before);
     after.records[0]!.composition!.replace = true;
     after.records[0]!.value = present({ ...inherited, weaponSlots: [], name: 'initial', disk: true });

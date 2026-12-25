@@ -335,7 +335,7 @@ export async function dispatch(command: string, args: Record<string, unknown>, m
           referenceSettings: model.graph(payload.root.kind).referenceSettings,
         } satisfies JointVariantCatalogResult;
       if (payload.root.kind === 'wing' && !payload.root.id) payload.root.id = model.graph('wing').root.id;
-      return model.project(payload.root, payload.values);
+      return model.project(payload.root, payload.values, payload.replacePaths);
     }
     case 'prepare_joint_edit': {
       const payload = args.payload as JointEditDraft;

@@ -29,7 +29,7 @@ import { skinJointFixture } from '../fixtures/joint-edit/skin-joint-edit';
 import { wingJointFixture } from '../fixtures/joint-edit/wing-joint-edit';
 import { variantJointFixture } from '../fixtures/joint-edit/variant-joint-edit';
 import { retargetJointFixture, fixtureLocation, fixtureSpecTarget } from '../fixtures/joint-edit/joint-record';
-import { jointObject } from '@/domain/joint-edit';
+import { jointObject, jointRecordData } from '@/domain/joint-edit';
 import { entityContentIdField } from '@/domain/project/entity-definitions';
 import { variantEditableRecords } from '@/domain/immersive/source-records';
 import { variantWeaponAssignments } from '@/domain/immersive/variant/variant-actions';
@@ -240,11 +240,19 @@ export function createBrowserModel(
       );
     return catalogs.get(kind)!;
   }
-  function project(root: JointEditRoot, values: Record<string, JointValue> | null = null) {
+  function project(root: JointEditRoot, values: Record<string, JointValue> | null = null, replacePaths: readonly string[] = []) {
     const snapshot = structuredClone(graph(root.kind, root.id));
-    for (const record of snapshot.records) if (values?.[record.key]) record.value = structuredClone(values[record.key]!);
+    function applyDraft(record: JointEditRecord) {
+      if (values?.[record.key]) record.value = structuredClone(values[record.key]!);
+      if (record.target.kind === 'spec' && record.composition && replacePaths.includes(record.target.target.write.relPath))
+        record.composition.replace = true;
+    }
+    for (const record of snapshot.records) applyDraft(record);
     const record = (key: string) => snapshot.records.find((r) => r.key === key)!;
-    const data = (key: string) => jointObject(record(key).value);
+    const data = (key: string) => {
+      const item = record(key);
+      return jointRecordData(item, item.value);
+    };
     const reference = (key: string, id: string) => {
       const item = record(key),
         value = { ...data(key) };
@@ -291,7 +299,7 @@ export function createBrowserModel(
             key = prefix + item.key;
             added.key = key;
             if (added.target.kind === 'csv') added.target.rowKey = prefix + added.target.rowKey;
-            if (values?.[key]) added.value = structuredClone(values[key]!);
+            applyDraft(added);
             snapshot.records.push(added);
             records.set(id, key);
           }
@@ -370,7 +378,7 @@ export function createBrowserModel(
     return result;
   }
   function saveJoint(payload: SaveJointEditPayload) {
-    const snapshot = project(payload.snapshot.root, payload.values);
+    const snapshot = project(payload.snapshot.root, payload.values, payload.jsonWrite.replacePaths);
     for (const record of snapshot.records) {
       record.sourceVersion!.fingerprint = String(saveCount + 1);
       record.baseVersions = [{ ...record.sourceVersion! }];

@@ -6,7 +6,7 @@ import { createSettingsFixture } from '@/test/fixtures/settings';
 import { mount } from '@vue/test-utils';
 import { editorUiStubs, nSelect } from '@/test/unit/ui-stubs';
 import { dialogText } from '@/test/unit/dialog-text';
-import { jointEffectiveObject, transformJointRecord } from '@/domain/joint-edit';
+import { jointEffectiveObject, jointObject, transformJointRecord } from '@/domain/joint-edit';
 import { variantJointFixture } from '@/test/fixtures/joint-edit/variant-joint-edit';
 import { weaponJointFixture } from '@/test/fixtures/joint-edit/weapon-joint-edit';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -63,13 +63,17 @@ describe('joint declared editing scope confirmation', () => {
           source: { ...record.source!, source: 'core' },
           version: record.sourceVersion!,
           replace: false,
-          data: { modules: [{ A: 'before' }, { B: 'retained' }], extra: 'inherited' },
+          data: { modules: [{ A: 'before' }, { B: 'retained' }], extra: 'inherited', __replaceBase: { custom: 23 } },
         },
       ],
     };
     const values = jointFixtureValues(snapshot);
     values.variant = transformJointRecord(snapshot, values, 'variant', (data) => ({ ...data, modules: [{ B: 'retained' }] })).value;
-    mocks.prepare.mockImplementation(async (draft) => ({ snapshot, values: draft.values, conflicts: [] }));
+    mocks.prepare.mockImplementation(async (draft) => ({
+      snapshot,
+      values: { ...draft.values, variant: { state: 'present', value: jointObject(draft.values.variant) } },
+      conflicts: [],
+    }));
     mocks.save.mockResolvedValue({ ...savedWriteFixture(), content: { target: { kind: 'joint', root: snapshot.root }, value: snapshot } });
     vi.mocked(feedback.choose).mockResolvedValueOnce(choice);
     const validate = vi.fn(async (baseline: JointEditDraft['baseline'], merged: JointEditDraft['values']) => {
@@ -101,7 +105,8 @@ describe('joint declared editing scope confirmation', () => {
     const payload = mocks.save.mock.calls[0]![0];
     expect(payload.jsonWrite.replacePaths).toEqual([record.source!.relPath]);
     expect(payload.values.variant).toMatchObject({ value: { modules: [{ B: 'retained' }], extra: 'inherited' } });
-    expect(JSON.stringify(mocks.save.mock.calls[0])).not.toContain('__replaceBase');
+    expect(payload.values.variant).toMatchObject({ value: { __replaceBase: { custom: 23 } } });
+    expect(payload.values.variant).not.toHaveProperty('replacement');
   });
   it('keeps newly referenced files and their versions through confirmation and submission', async () => {
     const snapshot = shipJointFixture(),

@@ -1,13 +1,14 @@
 import {
   createEditSessionValue,
   createUndoStackState,
+  setUndoStackLimit,
   pushUndoEntry,
   popUndoEntry,
   pushRedoEntry,
   popRedoEntry,
 } from '@/domain/edit-session';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
-import { floatValue } from '@/domain/schema/game-number';
+import { floatValue, prepareValue } from '@/domain/schema/game-number';
 import type { JsonValue, RowData } from '@/shared/types';
 import type {
   FilePath,
@@ -58,6 +59,8 @@ function projectValue(input: FileValue | DocumentNode): JsonValue {
 }
 type NodeContent = FileScalar | { kind: 'array'; value: DocumentNode[] } | { kind: 'object'; value: [FileText, DocumentNode][] };
 export interface DocumentNode {
+  /** Only the root holds a pending replacement. It never contributes file fields. */
+  readonly replacement?: RowData;
   readonly id: number;
   readonly source: FilePath | null;
   readonly output: OutputFormat;
@@ -276,7 +279,7 @@ export function createJsonDocument(initial: JsonFileContent | null, options: Jso
     const baseline = baselineNodes.get(node.id);
     if (node === baseline) return node;
     const next = replaceChildren(node, normalize);
-    if (baseline && stableDeepEqual(next.content, baseline.content)) return baseline;
+    if (baseline && next.replacement === baseline.replacement && stableDeepEqual(next.content, baseline.content)) return baseline;
     return next;
   }
   function commit(next: DocumentNode) {
@@ -331,7 +334,49 @@ export function createJsonDocument(initial: JsonFileContent | null, options: Jso
               }),
             }
           : value;
-    return { id: previous?.id ?? ++sequence, source: format.source, output: format.output, content: data };
+    return {
+      id: previous?.id ?? ++sequence,
+      source: format.source,
+      output: format.output,
+      content: data,
+      ...(previous?.replacement ? { replacement: previous.replacement } : {}),
+    };
+  }
+  function merge(
+    node: DocumentNode,
+    value: JsonValue,
+    path: string[],
+    prepare: (value: JsonValue, path: string[]) => PreparedFileValue,
+  ): DocumentNode {
+    if (stableDeepEqual(projectValue(node), value)) return node;
+    if (node.content.kind === 'object' && value !== null && typeof value === 'object' && !Array.isArray(value)) {
+      const prior = new Map(node.content.value.map(([key, child]) => [textValue(key), { key, child }]));
+      return {
+        ...node,
+        content: {
+          kind: 'object',
+          value: Object.entries(value).map(([key, item]) => {
+            const old = prior.get(key),
+              targetPath = [...path, key];
+            return [old?.key ?? key, old ? merge(old.child, item, targetPath, prepare) : buildPrepared(prepare(item, targetPath))];
+          }),
+        },
+      };
+    }
+    if (node.content.kind === 'array' && Array.isArray(value)) {
+      const prior = node.content.value;
+      return {
+        ...node,
+        content: {
+          kind: 'array',
+          value: value.map((item, index) => {
+            const targetPath = [...path, String(index)];
+            return prior[index] ? merge(prior[index], item, targetPath, prepare) : buildPrepared(prepare(item, targetPath));
+          }),
+        },
+      };
+    }
+    return buildPrepared(prepare(value, path), node);
   }
   function raw(path: FilePath, displayed?: number): string | null {
     const node = findNode(path);
@@ -355,6 +400,9 @@ export function createJsonDocument(initial: JsonFileContent | null, options: Jso
   return {
     state,
     history,
+    setHistoryLimit(limit: number) {
+      setUndoStackLimit(history, limit);
+    },
     get root() {
       return state.draft;
     },
@@ -371,39 +419,14 @@ export function createJsonDocument(initial: JsonFileContent | null, options: Jso
       return { value: content(node), target: target(node, baselineNodes) };
     },
     raw,
-    update(value: JsonValue, prepare: (value: JsonValue, path: string[]) => PreparedFileValue) {
-      function merge(node: DocumentNode, value: JsonValue, path: string[]): DocumentNode {
-        if (stableDeepEqual(projectValue(node), value)) return node;
-        if (node.content.kind === 'object' && value !== null && typeof value === 'object' && !Array.isArray(value)) {
-          const prior = new Map(node.content.value.map(([key, child]) => [textValue(key), { key, child }]));
-          return {
-            ...node,
-            content: {
-              kind: 'object',
-              value: Object.entries(value).map(([key, item]) => {
-                const old = prior.get(key),
-                  targetPath = [...path, key];
-                return [old?.key ?? key, old ? merge(old.child, item, targetPath) : buildPrepared(prepare(item, targetPath))];
-              }),
-            },
-          };
-        }
-        if (node.content.kind === 'array' && Array.isArray(value)) {
-          const prior = node.content.value;
-          return {
-            ...node,
-            content: {
-              kind: 'array',
-              value: value.map((item, index) => {
-                const targetPath = [...path, String(index)];
-                return prior[index] ? merge(prior[index], item, targetPath) : buildPrepared(prepare(item, targetPath));
-              }),
-            },
-          };
-        }
-        return buildPrepared(prepare(value, path), node);
-      }
-      commit(merge(state.draft, value, []));
+    update(
+      value: JsonValue,
+      prepare: (value: JsonValue, path: string[]) => PreparedFileValue,
+      intent: RowData | null = state.draft.replacement ?? null,
+    ) {
+      const replacement = intent ?? undefined;
+      const next = merge(state.draft, value, [], prepare);
+      commit(next.replacement === replacement ? next : { ...next, replacement });
     },
     apply(edit: DocumentEdit) {
       switch (edit.kind) {
@@ -505,13 +528,22 @@ export function createJsonDocument(initial: JsonFileContent | null, options: Jso
           return node;
         });
       }
+      const request = { content: content(draft), target: target(draft, baselineNodes), layout };
       return {
         root: state.draft,
-        request: { content: content(draft), target: target(draft, baselineNodes), layout },
-        edits: documentEdits(baseline, draft, baselineNodes),
+        request,
+        edits: state.draft.replacement
+          ? [{ kind: 'replace', path: [], value: { value: request.content, target: request.target } }]
+          : documentEdits(baseline, draft, baselineNodes),
       };
     },
-    accept(capture: DocumentSaveCapture, actual: JsonFileContent, projection?: FileValue, files: Record<string, JsonFileContent> = {}) {
+    accept(
+      capture: DocumentSaveCapture,
+      actual: JsonFileContent,
+      projection?: FileValue,
+      files: Record<string, JsonFileContent> = {},
+      materialize?: (value: RowData) => RowData,
+    ) {
       companions = files;
       const accepted = withSources(projection ?? content(capture.root), actual);
       const saved = build(accepted, [], capture.root),
@@ -524,9 +556,18 @@ export function createJsonDocument(initial: JsonFileContent | null, options: Jso
         if (existing) return existing;
         const baseline = savedNodes.get(node.id);
         if (baseline && node === captured.get(node.id)) return baseline;
-        const rebound = replaceChildren(node, rebase);
+        let current = node;
+        if (capture.root.replacement && node.id === capture.root.id) {
+          // A saved replacement no longer inherits. Earlier sparse history must keep its displayed values.
+          if (!node.replacement && materialize)
+            current = visit(node, filePath, (file) => merge(file, materialize(projectValue(file) as RowData), [], prepareValue));
+          if (current.replacement) current = { ...current, replacement: undefined };
+        }
+        const rebound = replaceChildren(current, rebase);
         const result =
-          baseline && stableDeepEqual(rebound.content, baseline.content) ? baseline : { ...rebound, source: baseline?.source ?? null };
+          baseline && rebound.replacement === baseline.replacement && stableDeepEqual(rebound.content, baseline.content)
+            ? baseline
+            : { ...rebound, source: baseline?.source ?? null };
         rebased.set(node, result);
         return result;
       }

@@ -1,4 +1,3 @@
-use crate::domain::json_composition::REPLACE_BASE_KEY;
 use crate::domain::{joint_hull, json_composition, variant_modules};
 use crate::errors::{AppError, AppResult};
 use crate::models::{
@@ -53,9 +52,7 @@ impl<'a> JointHullIndex<'a> {
             }
             if let JointValue::Present(data) = &record.value {
                 let value = match &record.composition {
-                    Some(layers)
-                        if !layers.layers.is_empty() || data.get(REPLACE_BASE_KEY).is_some() =>
-                    {
+                    Some(layers) if !layers.layers.is_empty() => {
                         #[cfg(test)]
                         work_counts::record("joint-layer", Path::new(&record.target.write().path));
                         Cow::Owned(json_composition::compose_game_json(layers, data)?)

@@ -11,6 +11,8 @@ use std::collections::BTreeMap;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JointEditQuery {
+    #[serde(default)]
+    pub replace_paths: Vec<String>,
     pub root: JointEditRoot,
     pub row_key: Option<String>,
     pub values: Option<BTreeMap<String, JointValue>>,
@@ -221,6 +223,8 @@ pub struct JointReferenceSettings {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JointEditDraft {
+    #[serde(default)]
+    pub replace_paths: Vec<String>,
     pub baseline: JointEditSnapshot,
     pub values: BTreeMap<String, JointValue>,
 }

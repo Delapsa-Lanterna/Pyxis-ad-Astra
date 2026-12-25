@@ -55,8 +55,8 @@ export function useJsonDocumentView(
                   ? source
                   : { ...source, layers: source.layers.map((layer) => ({ ...layer, data: { file: layer.data } })) };
               },
-              apply: (path, value) => {
-                document.draftValue.value = setCompositionValue(document.draftValue.value, path, value);
+              apply: (path, value, replacement) => {
+                document.setDraft(setCompositionValue(document.draftValue.value, path, value), replacement);
               },
               root: kind === 'variant' || kind === 'skin' ? [] : ['file'],
             },

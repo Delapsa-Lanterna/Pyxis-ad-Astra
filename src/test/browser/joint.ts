@@ -3,7 +3,7 @@ import type { WorkspaceProject } from './project';
 import { browserVariantWeapons } from './model';
 import { gameTablePaths } from './sample-data';
 import { entityTargetFixture } from '../fixtures/entity-target';
-import { jointObject } from '@/domain/joint-edit';
+import { jointRecordData } from '@/domain/joint-edit';
 import { variantModuleSlots } from '@/shared/lib/starsector/variant-modules';
 import skinFields from '../../../schemas/skin-hull-fields.json';
 
@@ -11,12 +11,16 @@ export function buildGameJoint(
   project: WorkspaceProject,
   root: T.JointEditRoot,
   values: Record<string, T.JointValue> | null,
+  replacePaths: readonly string[] = [],
 ): T.JointEditSnapshot {
   const records = new Map<string, T.JointEditRecord>();
   const variants: Record<string, T.JointHull> = {};
   const binding: Record<string, string> = {};
   const sources = project.sources();
-  const data = (key: string) => jointObject(records.get(key)!.value);
+  const data = (key: string) => {
+    const record = records.get(key)!;
+    return jointRecordData(record, record.value);
+  };
   function csv(table: T.CsvTableKey, id: string, type?: string) {
     const matches = (row: T.CsvRow) => !row.isComment && row.data.id === id && (!type || row.data.type === type);
     const source = sources.find((source) => source.tables.get(table)!.rows.some(matches)) ?? project;
@@ -121,6 +125,9 @@ export function buildGameJoint(
     records.set(key, {
       key,
       document: entity.document,
+      composition: entity.composition
+        ? { ...entity.composition, replace: entity.composition.replace || replacePaths.includes(target.write.relPath) }
+        : undefined,
       target: { kind: 'spec', target },
       source: target.source,
       sourceVersion: entity.baseVersions[0]!,

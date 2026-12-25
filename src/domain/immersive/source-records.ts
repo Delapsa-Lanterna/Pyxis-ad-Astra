@@ -1,10 +1,9 @@
 import type { JointEditSnapshot, JointEditRecord, JointValue, JointHull, RowData, JsonValue, FieldProblem } from '@/shared/types';
-import { composeJson, REPLACE_BASE_KEY } from '@/domain/json-composition';
 import { hullFieldValue } from './hull-fields';
 import { isRowData } from '@/shared/lib/row-data';
 import { createFsPathNormalizer } from '@/shared/lib/paths';
 import { variantModuleSlots } from '@/shared/lib/starsector/variant-modules';
-import { jointObject } from '@/domain/joint-edit';
+import { jointObject, jointRecordData } from '@/domain/joint-edit';
 
 /** Compose accepted associations and local inputs for display without extending the editable draft. */
 export function immersiveDisplayValues(snapshot: JointEditSnapshot, draft: Readonly<Record<string, JointValue>> = {}) {
@@ -15,9 +14,9 @@ export function immersiveDisplayValues(snapshot: JointEditSnapshot, draft: Reado
         value.state === 'present' &&
         record.composition &&
         isRowData(value.value) &&
-        (record.composition.layers.length || Object.hasOwn(value.value, REPLACE_BASE_KEY))
+        (record.composition.layers.length || value.replacement)
       )
-        return [record.key, { state: 'present', value: composeJson(value.value, record.composition) }];
+        return [record.key, { state: 'present', value: jointRecordData(record, value) }];
       return [record.key, value];
     }),
   );
@@ -75,8 +74,8 @@ export function variantRecordRoles(
   // Map iteration follows insertion order, so a shared module gets the shortest path once.
   for (const [key, role] of roles) {
     const record = records.get(key);
-    const local = jointObject(draft?.[key] ?? record?.value);
-    const data = record?.composition?.layers.length ? composeJson(local, record.composition) : local;
+    const value = draft?.[key] ?? record?.value;
+    const data = record ? jointRecordData(record, value) : jointObject(value);
     for (const [slot, id] of variantModuleSlots(data.modules)) {
       const target = targets.get(id);
       if (target && !roles.has(target) && (!draft || draft[target]?.state === 'present')) roles.set(target, role + '/' + slot);
@@ -105,7 +104,7 @@ export function immersiveUsedRecords(snapshot: JointEditSnapshot): JointEditReco
     pending: JointEditRecord[] = [];
   const data = new Map<string, RowData>();
   const content = (record: JointEditRecord) => {
-    if (!data.has(record.key)) data.set(record.key, composeJson(jointObject(record.value) as RowData, record.composition));
+    if (!data.has(record.key)) data.set(record.key, jointRecordData(record, record.value));
     return data.get(record.key)!;
   };
   const add = (record: JointEditRecord | undefined) => {

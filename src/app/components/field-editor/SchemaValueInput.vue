@@ -143,17 +143,13 @@ function publish(update: SchemaFieldUpdate) {
   const local = context.local(),
     sources = context.sources(),
     before = composeJson(local, sources);
-  const edit = editComposedJson(
-    local,
-    before,
-    setCompositionValue(before, path, update.value as JsonValue),
-    sources,
-    context.root,
-    (value) => value,
-    props.field.replaceInheritedObject ? [path] : [],
-  );
+  const edit = editComposedJson(local, before, setCompositionValue(before, path, update.value as JsonValue), sources, {
+    root: context.root,
+    replacement: runtime?.document?.root.replacement,
+    replaceInheritedPaths: props.field.replaceInheritedObject ? [path] : [],
+  });
   if (edit.notice) feedback.info(edit.notice);
-  if (!edit.rejected) context.apply([], edit.value);
+  if (!edit.rejected) context.apply([], edit.value, edit.replacement ?? null);
 }
 const mode = useFieldEditMode();
 const fieldInputKey = computed(() => props.inputKey ?? props.field.key);

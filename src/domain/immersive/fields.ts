@@ -15,13 +15,13 @@ import { parseCsvValue } from '@/domain/schema/csv-value-validation';
 import { gameInt32, readGameDouble, readGameInt32 } from '@/domain/schema/game-number';
 import { applySchemaFieldUpdate, getNestedValue, schemaStringValue } from '@/domain/schema/schema-values';
 import { entityContentIdField } from '@/domain/project/entity-definitions';
-import { jointObject } from '@/domain/joint-edit';
+import { jointObject, jointReplacement, jointEditValue } from '@/domain/joint-edit';
 import type { TextRun } from '@/domain/fonts/font.types';
 import type { ImmersiveFontRole } from './font-roles';
 import { parseInputNumber } from '@/shared/lib/input-number';
 import { createDefaultVariant, createDefaultSkin } from '@/domain/entity-write/spec-construction';
 import { setVariantModule, variantModuleEntries } from '@/shared/lib/starsector/variant-modules';
-import { composeJson, editComposedJson, replaceComposedRoot } from '@/domain/json-composition';
+import { composeJson, compositionForDraft, editComposedJson, replaceComposedRoot } from '@/domain/json-composition';
 import { AppError } from '@/shared/lib/errors';
 
 export interface ImmersivePanel {
@@ -93,18 +93,26 @@ export function updateImmersiveField(
   }
   const converted: SchemaFieldUpdate =
     record.target.kind === 'csv' ? { kind: 'set', value: update.kind === 'set' ? schemaStringValue(update.value) : '' } : update;
-  const before = record.composition ? composeJson(data, record.composition) : data;
+  const replacement = jointReplacement(values[record.key]);
+  const before = composeJson(data, compositionForDraft(record.composition, replacement));
   const slot = field.moduleSlot;
   const id = slot && update.kind === 'set' ? schemaStringValue(update.value) : '';
   const after = slot ? setVariantModule(before, slot, id) : applySchemaFieldUpdate(before, field.schema.key, converted);
-  let edit = editComposedJson(data, before, after, record.composition);
+  let edit = editComposedJson(data, before, after, record.composition, { replacement });
   // Removing a local object key can uncover an inherited module. Uninstall must leave the slot empty.
-  if (slot && !id && record.composition?.layers.length && !record.composition.replace && !Array.isArray(before.modules)) {
+  if (
+    slot &&
+    !id &&
+    !edit.replacement &&
+    record.composition?.layers.length &&
+    !record.composition.replace &&
+    !Array.isArray(before.modules)
+  ) {
     const remaining = composeJson(edit.value, record.composition).modules;
     if (variantModuleEntries(remaining).some(([key]) => key === slot)) edit = replaceComposedRoot(data, after, record.composition);
   }
   if (edit.rejected) throw new AppError(edit.notice!, { action: 'update-immersive-field', code: 'json.replace_unsupported' });
-  return { ...values, [record.key]: { state: 'present', value: edit.value } };
+  return { ...values, [record.key]: jointEditValue(edit) };
 }
 
 export function immersiveNumber(csv: Readonly<RowData>, key: string, fallback: number, table?: CsvTableKey): number {

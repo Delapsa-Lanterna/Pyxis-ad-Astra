@@ -113,6 +113,7 @@ fn rename(root: &Path, manifest: &ProjectManifest, mode: &str) -> AppResult<Writ
         }
         "joint" => {
             let baseline = services::query_joint_edit_request(&JointEditQuery {
+                replace_paths: Vec::new(),
                 catalog: None,
                 catalog_source: None,
                 root: JointEditRoot {
@@ -133,6 +134,7 @@ fn rename(root: &Path, manifest: &ProjectManifest, mode: &str) -> AppResult<Writ
                 .unwrap();
             assert!(matches!(&description.value,JointValue::Present(value) if value["id"]=="old"));
             let prepared = services::prepare_joint_edit(&JointEditDraft {
+                replace_paths: Vec::new(),
                 baseline,
                 values: BTreeMap::from([(key, JointValue::Present(data))]),
             })?;

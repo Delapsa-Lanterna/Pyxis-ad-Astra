@@ -12,7 +12,7 @@ export interface FieldEditorContext {
   composition?: {
     local: () => RowData;
     sources: () => JsonComposition | undefined;
-    apply: (path: string[], value: JsonValue | undefined) => void;
+    apply: (path: string[], value: JsonValue | undefined, replacement?: RowData | null) => void;
     root?: string[];
   };
   modRoot: string;

@@ -44,7 +44,7 @@ pub(in crate::services::project) fn take_joint_graph_builds() -> usize {
 
 #[cfg(test)]
 pub fn query_joint_edit(root: &JointEditRoot) -> AppResult<JointEditSnapshot> {
-    query_joint_edit_values(root, None, &[], &BTreeSet::new())
+    query_joint_edit_values(root, None, &[], &[], &BTreeSet::new())
 }
 
 pub fn query_joint_edit_request(query: &JointEditQuery) -> AppResult<JointEditSnapshot> {
@@ -81,6 +81,7 @@ pub fn query_joint_edit_request(query: &JointEditQuery) -> AppResult<JointEditSn
     query_joint_edit_values(
         &root,
         query.values.as_ref(),
+        &query.replace_paths,
         &query.new_sources,
         &BTreeSet::new(),
     )
@@ -181,6 +182,7 @@ pub fn query_variant_catalog(
 pub(in crate::services::project) fn query_joint_edit_values(
     root: &JointEditRoot,
     values: Option<&BTreeMap<String, JointValue>>,
+    replace_paths: &[String],
     new_sources: &[JointSourceCreate],
     parent_ids: &BTreeSet<String>,
 ) -> AppResult<JointEditSnapshot> {
@@ -219,6 +221,7 @@ pub(in crate::services::project) fn query_joint_edit_values(
         core_sources: BTreeMap::new(),
         scope: JointGraphScope::Editing,
         draft_values: values,
+        replace_paths,
         bindings: BTreeMap::new(),
         damage_icons,
         new_sources,
@@ -835,6 +838,7 @@ fn module_variant_catalog(
         core_sources: BTreeMap::new(),
         scope: JointGraphScope::HullCatalog,
         draft_values: None,
+        replace_paths: &[],
         bindings: BTreeMap::new(),
         damage_icons: BTreeMap::new(),
         new_sources: &[],
@@ -922,6 +926,7 @@ fn catalog_wing_previews(
         core_sources: BTreeMap::new(),
         scope: JointGraphScope::Preview,
         draft_values: None,
+        replace_paths: &[],
         bindings: BTreeMap::new(),
         damage_icons,
         new_sources: &[],
@@ -1116,6 +1121,7 @@ pub fn prepare_joint_edit(draft: &JointEditDraft) -> AppResult<JointEditPrepared
     let mut snapshot = query_joint_edit_values(
         &draft.baseline.root,
         Some(&retained),
+        &[],
         &draft.baseline.new_sources,
         &parent_ids,
     )?;
@@ -1202,6 +1208,7 @@ pub fn prepare_joint_edit(draft: &JointEditDraft) -> AppResult<JointEditPrepared
         let projected = query_joint_edit_values(
             &draft.baseline.root,
             Some(&values),
+            &draft.replace_paths,
             &snapshot.new_sources,
             &parent_ids,
         )?;
@@ -1249,6 +1256,7 @@ struct JointGraph<'a> {
     core_sources: BTreeMap<EntityKind, BTreeMap<String, EntityFileLocation>>,
     scope: JointGraphScope,
     draft_values: Option<&'a BTreeMap<String, JointValue>>,
+    replace_paths: &'a [String],
     bindings: BTreeMap<String, String>,
     damage_icons: BTreeMap<String, ResourceRef>,
     new_sources: &'a [JointSourceCreate],
@@ -1395,8 +1403,13 @@ impl JointGraph<'_> {
             .map(|(_, source)| source.content.to_json())
             .transpose()?;
         let value = self.projected_value(&key, value);
-        let composition =
+        let mut composition =
             query_entity_presentation::entity_composition(self.session, &target, &mut self.layers)?;
+        if let Some(layers) = &mut composition
+            && self.replace_paths.contains(&target.write.rel_path)
+        {
+            layers.replace = true;
+        }
         let effective = value
             .as_ref()
             .map(|value| {

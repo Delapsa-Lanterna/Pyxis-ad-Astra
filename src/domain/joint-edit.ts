@@ -25,7 +25,7 @@ import { entityContentIdField } from '@/domain/project/entity-definitions';
 import { isRowData } from '@/shared/lib/row-data';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import { renameVariantModules } from '@/shared/lib/starsector/variant-modules';
-import { composeJson, editComposedJson, takeReplaceBase } from '@/domain/json-composition';
+import { composeJson, compositionForDraft, editComposedJson, type ComposedJsonEdit } from '@/domain/json-composition';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { csvValueError } from '@/domain/schema/csv-value-validation';
 import { createFsPathNormalizer, normalizeFsPath, normalizeRelPath, isAbsoluteFsPath, pathBelongsToRoot } from '@/shared/lib/paths';
@@ -175,11 +175,22 @@ export function jointObject(value: DeepReadonly<JointValue> | undefined): Readon
   return value?.state === 'present' && isRowData(value.value) ? value.value : {};
 }
 
+export function jointReplacement(value: JointValue | undefined) {
+  return value?.state === 'present' ? value.replacement : undefined;
+}
+
+export function jointEditValue(edit: ComposedJsonEdit): JointValue {
+  return { state: 'present', value: edit.value, ...(edit.replacement ? { replacement: edit.replacement } : {}) };
+}
+
+export function jointRecordData(record: JointEditRecord, value: JointValue | undefined): RowData {
+  return composeJson(jointObject(value) as RowData, compositionForDraft(record.composition, jointReplacement(value)));
+}
+
 /** Effective record content: composed records include their same-path base layers. */
 export function jointEffectiveObject(snapshot: JointEditSnapshot, values: Readonly<Record<string, JointValue>>, key: string): RowData {
-  const data = jointObject(values[key]) as RowData;
-  const composition = snapshot.records.find((record) => record.key === key)?.composition;
-  return composition ? composeJson(data, composition) : data;
+  const record = snapshot.records.find((record) => record.key === key);
+  return record ? jointRecordData(record, values[key]) : (jointObject(values[key]) as RowData);
 }
 
 /** Applies a transform of the effective record content and keeps only the local difference in the draft. */
@@ -190,15 +201,15 @@ export function transformJointRecord(
   transform: (data: Readonly<RowData>) => RowData,
 ): { value: JointValue; notice: string | null } {
   const composition = snapshot.records.find((record) => record.key === key)?.composition;
-  if (!composition) return { value: { state: 'present', value: transform(jointObject(values[key])) }, notice: null };
   const local = jointObject(values[key]) as RowData,
-    before = composeJson(local, composition);
-  const edit = editComposedJson(local, before, transform(before), composition);
+    replacement = jointReplacement(values[key]),
+    before = composeJson(local, compositionForDraft(composition, replacement));
+  const edit = editComposedJson(local, before, transform(before), composition, { replacement });
   if (edit.rejected) throw new AppError(edit.notice!, { action: 'update-joint-record', code: 'json.replace_unsupported' });
-  return { value: { state: 'present', value: edit.value }, notice: edit.notice };
+  return { value: jointEditValue(edit), notice: edit.notice };
 }
 
-/** Removes local replacement markers and returns the record files whose save must join the `replace` list. */
+/** Only file values and the explicit replacement paths cross the command boundary. */
 export function takeJointReplaceBase(
   snapshot: JointEditSnapshot,
   values: Record<string, JointValue>,
@@ -207,10 +218,8 @@ export function takeJointReplaceBase(
     replacePaths: string[] = [];
   for (const record of snapshot.records) {
     const value = result[record.key];
-    if (record.target.kind !== 'spec' || value?.state !== 'present' || !isRowData(value.value)) continue;
-    const taken = takeReplaceBase(value.value);
-    if (!taken.replace) continue;
-    result[record.key] = { state: 'present', value: taken.value };
+    if (record.target.kind !== 'spec' || value?.state !== 'present' || !value.replacement) continue;
+    result[record.key] = { state: 'present', value: value.value };
     replacePaths.push(record.target.target.write.relPath);
   }
   return { values: result, replacePaths };
@@ -277,7 +286,7 @@ export function prepareJointRebase(
         : [];
     const identity = (value: JointValue): JointValue => {
       if (value.state !== 'present' || !isRowData(value.value)) return value;
-      let data = materialize ? composeJson(value.value, previous.composition) : value.value;
+      let data = materialize && !value.replacement ? composeJson(value.value, previous.composition) : value.value;
       if (change) {
         const field = entityContentIdField(change.after.kind);
         if (data[field] === change.before.id)
@@ -290,7 +299,8 @@ export function prepareJointRebase(
           if (rename.before.kind === 'variant' && rename.before.id !== rename.after.id)
             data = renameVariantModules(data, rename.before.id, rename.after.id);
       }
-      return data === value.value ? value : { state: 'present', value: data };
+      if (materialize) return { state: 'present', value: data };
+      return data === value.value ? value : { ...value, value: data };
     };
     const base = identity(previous.value);
     mappings.set(previous.key, {
@@ -342,7 +352,7 @@ function rebaseValue(base: JointValue, local: JointValue, current: JointValue): 
   ) {
     const data = deepClone(current.value);
     replayFields(base.value, local.value, data);
-    return { state: 'present', value: data };
+    return { ...local, value: data, ...(local.replacement ? { replacement: deepClone(local.replacement) } : {}) };
   }
   return deepClone(local);
 }
@@ -364,7 +374,11 @@ function replayFields(base: RowData, local: RowData, accepted: RowData) {
   for (const key of Object.keys(local)) if (!Object.hasOwn(base, key)) accepted[key] = deepClone(local[key]!);
 }
 
-export function applyJointConflictChoices(prepared: JointEditPrepared, choices: JointConflictChoice[]): Record<string, JointValue> {
+export function applyJointConflictChoices(
+  prepared: JointEditPrepared,
+  choices: JointConflictChoice[],
+  draft?: Readonly<Record<string, JointValue>>,
+): Record<string, JointValue> {
   const values = deepClone(prepared.values);
   const byField = new Map(choices.map((choice) => [JSON.stringify([choice.recordKey, choice.path]), choice]));
   for (const conflict of prepared.conflicts) {
@@ -383,5 +397,11 @@ export function applyJointConflictChoices(prepared: JointEditPrepared, choices: 
       else Object.defineProperty(object, key, { value: deepClone(selected.value), enumerable: true, writable: true, configurable: true });
     }
   }
+  if (draft)
+    for (const [key, value] of Object.entries(values)) {
+      const replacement = jointReplacement(draft[key]);
+      if (replacement && value.state === 'present' && byField.get(JSON.stringify([key, []]))?.choice !== 'disk')
+        value.replacement = deepClone(replacement);
+    }
   return values;
 }

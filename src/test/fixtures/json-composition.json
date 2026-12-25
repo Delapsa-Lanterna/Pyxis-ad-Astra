@@ -1,4 +1,10 @@
 [
+  {
+    "name": "preserve authored extension fields",
+    "base": { "__replaceBase": { "shared": 1 }, "config": { "base": true }, "list": [1] },
+    "local": { "__replaceBase": { "custom": 23 }, "config": { "__replaceBase": false }, "list": [2] },
+    "expected": { "__replaceBase": { "shared": 1, "custom": 23 }, "config": { "base": true, "__replaceBase": false }, "list": [1, 2] }
+  },
   { "name": "append", "base": { "a": [1, 2] }, "local": { "a": [3] }, "expected": { "a": [1, 2, 3] } },
   { "name": "empty array", "base": { "a": [1, 2] }, "local": { "a": [] }, "expected": { "a": [1, 2] } },
   { "name": "clear", "base": { "a": [1, 2] }, "local": { "a": ["core_clearArray", 3] }, "expected": { "a": [3] } },

@@ -354,6 +354,39 @@ describe.each(SPEC_EDITOR_KINDS)('%s composed field editing', (kind) => {
 });
 
 describe('useSpecEditorWindowViewModel save gating', () => {
+  it('passes replacement paths separately from exact specification content and clears intent on acceptance', async () => {
+    const bundle = shipBundleFixture();
+    const target = bundle.target;
+    bundle.spec.__replaceBase = { custom: 23 };
+    bundle.composition = {
+      replace: false,
+      excluded: [],
+      layers: [
+        {
+          source: target.write,
+          version: { path: target.write.path, fingerprint: 'base' },
+          replace: false,
+          data: { customList: [1, 2], inherited: true },
+        },
+      ],
+    };
+    const vm = await initializedViewModel('ship', bundle);
+    expect(vm.previewValue.value.customList).toEqual([1, 2]);
+    const next = { ...vm.previewValue.value, customList: [2] };
+    vm.updateEditorDraft(next);
+    expect(vm.previewValue.value).toEqual(next);
+    mocks.saveSpecEditorSpec.mockImplementation(async (write) =>
+      writeResultFixture(requireRowData(projectJsonValue(write.document.content), 'spec fixture')),
+    );
+    await vm.saveEditorData();
+    expect(submittedSpec()).toEqual(next);
+    expect(mocks.saveSpecEditorSpec.mock.lastCall![0].jsonWrite.replacePaths).toEqual([target.write.relPath]);
+    expect(vm.draftDirty.value).toBe(false);
+    vm.updateEditorDraft({ ...next, hullName: 'Later' });
+    await vm.saveEditorData();
+    expect(mocks.saveSpecEditorSpec.mock.lastCall![0].jsonWrite.replacePaths).toEqual([]);
+    expect(submittedSpec()).toEqual({ ...next, hullName: 'Later' });
+  });
   it('can retry the same identity receipt after a failed authoritative read', async () => {
     const vm = await initializedViewModel();
     const next = { ...shipBundleFixture(), target: entityTargetFixture('ship', 'next'), spec: { hullId: 'next', hullName: 'Renamed' } };

@@ -93,9 +93,12 @@ const modelValue = computed({
       localValue.value = next;
       return;
     }
-    const edit = editComposedJson(localValue.value, modelValue.value, next, composition.sources(), composition.root);
+    const edit = editComposedJson(localValue.value, modelValue.value, next, composition.sources(), {
+      root: composition.root,
+      replacement: props.runtimeContext?.document?.root.replacement,
+    });
     if (edit.notice) feedback.info(edit.notice);
-    if (!edit.rejected) localValue.value = edit.value;
+    if (!edit.rejected) composition.apply([], edit.value, edit.replacement ?? null);
   },
 });
 
