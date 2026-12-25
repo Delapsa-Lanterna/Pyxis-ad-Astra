@@ -1,6 +1,7 @@
 use crate::errors::{AppError, AppResult, CommittedStage, ErrorDiagnostic};
 use crate::io::RootWriteLock;
 use crate::models::java_project::JavaProjectChange;
+use crate::models::performance_monitor::PerformanceSample;
 use crate::models::{
     CommittedSessionUpdate, CommittedWriteEvent, EntityIdentityChange, FileVersion,
     ProjectSyncDelivery, ReferenceSources, SourceSyncState, WriteResult, windows_path_key,
@@ -12,6 +13,7 @@ use crate::services::{file_history, java_analysis, java_project, project, window
 #[cfg(test)]
 use crate::test_support::TestWorkspace;
 use crate::{diagnostics, io};
+use delivery::DeliveryObserver;
 use serde::Serialize;
 use serde_json::json;
 #[cfg(test)]
@@ -26,7 +28,9 @@ use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard};
 use std::time::Instant;
-use tauri::ipc::Channel;
+use tauri::ipc::{Channel, IpcResponse};
+
+mod delivery;
 
 #[derive(Default)]
 struct Progress {
@@ -56,9 +60,14 @@ struct QueuedSave {
 struct SaveWindow {
     root: Option<String>,
     core_root: Option<String>,
-    channel: Channel<ProjectSyncDelivery>,
+    file_text: bool,
+    channel: Channel,
 }
 impl SaveWindow {
+    fn send(&self, delivery: ProjectSyncDelivery) -> AppResult<()> {
+        self.channel.send(delivery.body()?)?;
+        Ok(())
+    }
     fn belongs_to(&self, root: &str) -> bool {
         self.root
             .as_ref()
@@ -67,6 +76,7 @@ impl SaveWindow {
 }
 #[derive(Default)]
 struct ProjectSaves {
+    observer: Option<DeliveryObserver>,
     source_states: BTreeMap<String, ProjectSyncDelivery>,
     references: ReferenceSources,
     windows: BTreeMap<String, SaveWindow>,
@@ -102,9 +112,9 @@ impl ProjectSaves {
                     .iter()
                     .find(|(_, window)| window.belongs_to(&task.root))
             })
-            .map(|(label, window)| (label.clone(), window.channel.clone()));
-        if let Some((label, channel)) = selected {
-            channel.send(ProjectSyncDelivery::Missing {
+            .map(|(label, window)| (label.clone(), window.clone()));
+        if let Some((label, window)) = selected {
+            window.send(ProjectSyncDelivery::Missing {
                 request_id: task.id.clone(),
                 paths,
             })?;
@@ -144,7 +154,7 @@ impl ProjectSaves {
             .values()
             .filter(|window| window.belongs_to(root))
         {
-            if let Err(error) = window.channel.send(ProjectSyncDelivery::Waiting {
+            if let Err(error) = window.send(ProjectSyncDelivery::Waiting {
                 mod_root: root.to_string(),
                 waiting,
             }) {
@@ -162,7 +172,7 @@ impl ProjectSaves {
             .values()
             .filter(|window| window.belongs_to(&task.root))
         {
-            if let Err(error) = window.channel.send(ProjectSyncDelivery::Blocked {
+            if let Err(error) = window.send(ProjectSyncDelivery::Blocked {
                 request_id: task.id.clone(),
                 mod_root: task.root.clone(),
                 session_id: task.session_id.clone(),
@@ -210,24 +220,33 @@ fn task(id: &str) -> AppResult<Arc<SaveTask>> {
         .map(|entry| entry.task.clone())
         .ok_or_else(|| AppError::message("write.request_unknown", "保存请求已结束"))
 }
+pub fn observe_deliveries(
+    now: fn() -> f64,
+    record: fn(String, PerformanceSample),
+) -> AppResult<()> {
+    saves()?.observer = Some(DeliveryObserver { now, record });
+    Ok(())
+}
 pub fn register(
     label: &str,
     root: Option<String>,
-    channel: Channel<ProjectSyncDelivery>,
+    file_text: bool,
+    channel: Channel,
 ) -> AppResult<()> {
     let mut saves = saves()?;
     let window = SaveWindow {
         root,
         core_root: None,
+        file_text,
         channel,
     };
-    window.channel.send(ProjectSyncDelivery::References {
+    window.send(ProjectSyncDelivery::References {
         snapshot: saves.references.clone(),
         event: None,
     })?;
     for (root, delivery) in &saves.source_states {
         if window.belongs_to(root) {
-            window.channel.send(delivery.clone())?;
+            window.send(delivery.clone())?;
         }
     }
     for (root, queue) in saves
@@ -235,14 +254,14 @@ pub fn register(
         .iter()
         .filter(|(root, _)| window.belongs_to(root))
     {
-        window.channel.send(ProjectSyncDelivery::Waiting {
+        window.send(ProjectSyncDelivery::Waiting {
             mod_root: root.clone(),
             waiting: true,
         })?;
         if let Some(entry) = queue.front()
             && let Some(diagnostic) = &entry.progress.blocked
         {
-            window.channel.send(ProjectSyncDelivery::Blocked {
+            window.send(ProjectSyncDelivery::Blocked {
                 request_id: entry.task.id.clone(),
                 mod_root: root.clone(),
                 session_id: entry.task.session_id.clone(),
@@ -305,7 +324,7 @@ pub fn execute_queued<T: Serialize>(
     mut action: impl FnMut(&[EntityIdentityChange], &[FileVersion]) -> AppResult<WriteResult<T>>,
 ) -> AppResult<WriteResult<T>> {
     let queued = Instant::now();
-    let (identities, versions) = {
+    let (identities, versions, observer) = {
         let mut saves = saves()?;
         while saves.roots[&task.root]
             .front()
@@ -321,7 +340,11 @@ pub fn execute_queued<T: Serialize>(
             return Err(AppError::message("write.abandoned", "所属项目保存已结束"));
         }
         let progress = saves.progress(task);
-        (progress.identities.clone(), progress.versions.clone())
+        (
+            progress.identities.clone(),
+            progress.versions.clone(),
+            saves.observer,
+        )
     };
     let started = Instant::now();
     let recovery = task.clone();
@@ -348,13 +371,17 @@ pub fn execute_queued<T: Serialize>(
             }
             // Serializing a receipt can block. Keep the root lease, never the shared queue lock.
             let serialize = || {
-                Ok(serde_json::to_value(CommittedWriteEvent {
-                    origin_window_label: &task.owner,
-                    mod_root: event_root,
-                    session_id,
-                    reason,
-                    result: &written,
-                })?)
+                delivery::prepare_frames(
+                    &task.id,
+                    CommittedWriteEvent {
+                        origin_window_label: &task.owner,
+                        mod_root: event_root,
+                        session_id,
+                        reason,
+                        result: &written,
+                    },
+                    observer.is_some(),
+                )
             };
             let event = if reason == "refresh" {
                 io::retry_write(&task.root, serialize)?
@@ -373,13 +400,14 @@ pub fn execute_queued<T: Serialize>(
         )
     });
     let mut saves = saves()?;
-    let (result, event) = match result {
+    let (result, mut event) = match result {
         Ok(result) => result,
         Err(error) => {
             saves.finish(&task.root);
             return Err(error);
         }
     };
+    let locked = event.lock_start();
     for entry in saves
         .roots
         .get_mut(&task.root)
@@ -397,13 +425,10 @@ pub fn execute_queued<T: Serialize>(
             entry.progress.versions.push(version.clone());
         }
     }
-    for window in saves.windows.values().filter(|window| {
+    for (label, window) in saves.windows.iter().filter(|(_, window)| {
         window.belongs_to(&task.root) && (reason != "refresh" || !result.session_updates.is_empty())
     }) {
-        if let Err(error) = window.channel.send(ProjectSyncDelivery::Saved {
-            request_id: task.id.clone(),
-            event: event.clone(),
-        }) {
+        if let Err(error) = event.send(label, window) {
             diagnostics::failure(
                 "save.result_delivery_failed",
                 error,
@@ -412,6 +437,8 @@ pub fn execute_queued<T: Serialize>(
         }
     }
     saves.finish(&task.root);
+    drop(saves);
+    event.record(&task.id, locked, observer);
     Ok(result)
 }
 
@@ -468,7 +495,7 @@ fn deliver_references(
         return Ok(());
     }
     for window in saves.windows.values() {
-        if let Err(error) = window.channel.send(ProjectSyncDelivery::References {
+        if let Err(error) = window.send(ProjectSyncDelivery::References {
             snapshot: snapshot.clone(),
             event: Some(event.clone()),
         }) {
@@ -1191,7 +1218,6 @@ mod tests {
         for damage in [2, 3] {
             // A queued earlier delivery must not count as acceptance of the next file version.
             saves().unwrap().windows[&owner]
-                .channel
                 .send(ProjectSyncDelivery::Saved {
                     request_id: "earlier-source".into(),
                     event: json!({"result":{"sessionUpdates":manifests.iter().map(|manifest|
@@ -1702,15 +1728,20 @@ mod tests {
     }
 
     fn window(label: &str) -> Receiver<Value> {
+        subscribe(label, None, true)
+    }
+    fn subscribe(label: &str, root: Option<String>, file_text: bool) -> Receiver<Value> {
         let (send, receive) = mpsc::channel();
         register(
             label,
-            None,
+            root,
+            file_text,
             Channel::new(move |body| {
-                let InvokeResponseBody::Json(json) = body else {
-                    panic!("save delivery is JSON")
+                let value = match body {
+                    InvokeResponseBody::Json(json) => serde_json::from_str(&json).unwrap(),
+                    InvokeResponseBody::Raw(bytes) => serde_json::from_slice(&bytes).unwrap(),
                 };
-                send.send(serde_json::from_str(&json).unwrap())
+                send.send(value)
                     .map_err(|_| Error::Io(ErrorKind::BrokenPipe.into()))?;
                 Ok(())
             }),
@@ -2260,6 +2291,8 @@ mod tests {
         );
         let unrelated = project_workspace("save_unrelated_delivery");
         save_empty("unrelated-owner", "unrelated", &unrelated.to_string_lossy());
+        let summary = subscribe("multifile-model", Some(manifest.mod_root.clone()), false);
+        delivery_for_request(&summary, "blocked", "multifile");
         fs::remove_file(broken).unwrap();
         retry("multifile").unwrap();
         let result = worker.join().unwrap();
@@ -2275,6 +2308,23 @@ mod tests {
         let b = delivery_for_request(&second, "saved", "multifile");
         assert_eq!(a["event"], b["event"]);
         assert_eq!(a["event"]["result"]["changes"].as_array().unwrap().len(), 3);
+        let model = delivery_for_request(&summary, "saved", "multifile");
+        let value = &model["event"]["result"];
+        assert_eq!(value["fileTextOmitted"], true);
+        assert!(!result.base_versions.is_empty());
+        assert_eq!(value["baseVersions"], json!(result.base_versions));
+        assert_eq!(value["history"], json!(result.history));
+        assert_eq!(value["sessionUpdates"], json!(result.session_updates));
+        assert_eq!(value["content"], a["event"]["result"]["content"]);
+        for (i, change) in result.changes.iter().enumerate() {
+            assert!(change.after_text.is_some());
+            assert_eq!(
+                a["event"]["result"]["changes"][i]["afterText"],
+                json!(change.after_text)
+            );
+            assert!(value["changes"][i]["afterText"].is_null());
+        }
+        release_window("multifile-model").unwrap();
         assert_project_idle(&root.to_string_lossy());
         release_window("multifile-first").unwrap();
         release_window("multifile-second").unwrap();

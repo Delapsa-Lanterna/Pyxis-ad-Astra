@@ -34,10 +34,12 @@
 
 - `src-tauri/src/commands/app_lifecycle.rs`：正式设置接纳与运行开关固定。
 - `src-tauri/src/lib.rs`：统一命令登记与计时调用装配、窗口销毁通知。
-- `src-tauri/src/services/app_lifecycle.rs`：接纳正式运行开关并交付原生媒体用量读取能力。
+- `src-tauri/src/services/app_lifecycle.rs`：接纳正式运行开关并交付原生媒体用量读取能力，启用时向项目同步提供计时与记录能力。
+- `src-tauri/src/services/project_sync/delivery.rs`：保存结果的编码、分窗发送与队列发布耗时。
 - `src/app/components/SettingsPage.vue`：日志分组下方的性能调试入口。
 - `src/app/composables/use-app-lifecycle-assembly.ts`：正常关闭时交付所属尾批。
 - `src/main.ts`：业务挂载前的监视装配。
+- `src/services/project-sync.service.ts`：有序通道交付的保存消息解码计时。
 - `src/services/query-cache.service.ts`：查询等待及命中状态采集。
 - `src/shared/runtime/command.runtime.ts`：IPC 往返采集与请求身份 header。
 
@@ -64,6 +66,7 @@
 3. `queryOutcomes` 按窗口、查询、命中方式和结束状态列出次数及累计毫秒数。`windows` 按窗口实例维护 `environment.caches` 的当前用量及 `cachePeaks` 的逐项采样峰值。
 4. 缓存变化作为独立计数器进入有界时间线，实例释放时交付归零记录。查询缓存计量条目和在途数，驻留缓存计量活跃与闲置条目、预算字节和逐出次数。
 5. `backendMedia` 记录导出时的后端媒体占用。`windowCaches` 汇总仍打开的窗口，`crossWindowDuplicates` 按 data URL 和解码图像分别统计同内容跨窗口的额外副本与字节，每种内容在每个窗口计一次；`bytesAtClose` 记录销毁时最后交付的预算字节。
+6. `saveDeliveries` 按 `request` 关联各窗的 `save.send` 和 `save.decode` 及项目的 `save.publish`。发送记录交付状态、UTF-8 JSON 字节与包含全部文本时的字节，解码记录前端解析时间和实际接收字节。发布区间覆盖共享队列锁内的结果登记和发送，`encodeMs` 单独记录锁外编码耗时。项目合计仅计算通道发送成功的消息，`repeatedTextBytes` 按同一批文件正文的额外副本累计原文 UTF-8 字节。
 
 ### 外部 CPU 采样
 

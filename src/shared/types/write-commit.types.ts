@@ -31,6 +31,7 @@ export interface WriteResult<T = RowData> {
   sessionUpdates: CommittedSessionUpdate[];
   identityChanges: EntityIdentityChange[];
   changes: CommittedFileChange[];
+  fileTextOmitted?: true;
   invalidation: ProjectInvalidation;
   keyMap: CsvRowKeyMapping[];
   content: WriteContent<T> | null;

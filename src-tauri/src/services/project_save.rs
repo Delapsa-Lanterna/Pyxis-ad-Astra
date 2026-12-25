@@ -557,11 +557,13 @@ mod tests {
             project_sync::register(
                 &owner,
                 Some(manifest.mod_root.clone()),
+                kind == "text",
                 Channel::new(move |body| {
-                    let InvokeResponseBody::Json(text) = body else {
-                        unreachable!()
+                    let delivery: Value = match body {
+                        InvokeResponseBody::Json(text) => serde_json::from_str(&text).unwrap(),
+                        InvokeResponseBody::Raw(bytes) => serde_json::from_slice(&bytes).unwrap(),
                     };
-                    send.send(serde_json::from_str::<Value>(&text).unwrap())
+                    send.send(delivery)
                         .map_err(|_| Error::Io(ErrorKind::BrokenPipe.into()))?;
                     Ok(())
                 }),

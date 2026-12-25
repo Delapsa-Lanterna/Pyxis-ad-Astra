@@ -242,12 +242,18 @@ impl Monitor {
             .collect::<BTreeMap<_, _>>();
         let mut groups = BTreeMap::<(&str, &str), Vec<f64>>::new();
         let mut outcomes = BTreeMap::new();
+        let mut deliveries = Vec::new();
         let mut events = threads.iter().map(|(name,index)| json!({"name":"thread_name","ph":"M","pid":1,"tid":index,"args":{"name":name}})).collect::<Vec<_>>();
         for (window, sample) in &self.records {
             if sample.category == "cache" {
                 events.push(json!({"name":sample.name,"cat":sample.category,"ph":"C","ts":sample.started_at*1000.0,"pid":1,
                     "tid":threads[window],"id":threads[window],"args":sample.fields}));
                 continue;
+            }
+            if sample.category == "delivery"
+                || (sample.category == "stage" && sample.name == "save.decode")
+            {
+                deliveries.push(json!({"window":window,"name":sample.name,"ms":sample.duration,"fields":sample.fields}));
             }
             if sample.category == "query"
                 && let Some(cache) = sample.fields.get("cache").and_then(Value::as_str)
@@ -274,7 +280,7 @@ impl Monitor {
         let query_outcomes=outcomes.into_iter().map(|((window,name,cache,status),(n,total_ms))|json!({
              "window":window,"name":name,"cache":cache,"status":status,"n":n,"totalMs":total_ms
         })).collect::<Vec<_>>();
-        json!({"traceEvents":events,"displayTimeUnit":"ms","statistics":statistics,"queryOutcomes":query_outcomes,"windows":self.windows,"windowCaches":self.cache_totals(),"startedAt":self.started_at,
+        json!({"traceEvents":events,"displayTimeUnit":"ms","statistics":statistics,"queryOutcomes":query_outcomes,"saveDeliveries":deliveries,"windows":self.windows,"windowCaches":self.cache_totals(),"startedAt":self.started_at,
             "overwritten":self.overwritten,"version":env!("CARGO_PKG_VERSION"),"platform":OS,"architecture":ARCH})
     }
 }

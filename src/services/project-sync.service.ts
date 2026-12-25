@@ -1,6 +1,7 @@
 import type {
   CloseProjectSessionPayload,
   InvalidateProjectSessionPayload,
+  ProjectSyncDelivery,
   SourceRefresh,
   FileChangeRecord,
   SessionContentUpdate,
@@ -8,7 +9,28 @@ import type {
   WriteResult,
 } from '@/shared/types';
 import { commandChannel, invokeCommand, invokeSaveCommand } from '@/shared/runtime/command.runtime';
-import type { ProjectSyncDelivery } from '@/shared/types';
+import { performanceMonitorEnabled, recordPerformance, startPerformance } from '@/shared/runtime/performance';
+
+const decoder = new TextDecoder('utf-8', { fatal: true });
+
+// Native saves reuse a UTF-8 JSON frame across subscribers. The channel orders it with the other notifications.
+function decodeSavedMessage(bytes: ArrayBuffer) {
+  const started = startPerformance();
+  const delivery = JSON.parse(decoder.decode(bytes)) as Extract<ProjectSyncDelivery, { kind: 'saved' }>;
+  if (performanceMonitorEnabled)
+    recordPerformance(
+      'save.decode',
+      performance.now() - started,
+      {
+        request: delivery.requestId,
+        bytes: bytes.byteLength,
+        changes: delivery.event.result.changes.length,
+        fileTextOmitted: Number(delivery.event.result.fileTextOmitted === true),
+      },
+      started,
+    );
+  return delivery;
+}
 
 export function registerSaveWindow(receive: (delivery: ProjectSyncDelivery) => void) {
   let received!: () => void;
@@ -16,7 +38,8 @@ export function registerSaveWindow(receive: (delivery: ProjectSyncDelivery) => v
     received = resolve;
   });
   return invokeCommand<void>('register_save_window', {
-    channel: commandChannel((delivery: ProjectSyncDelivery) => {
+    channel: commandChannel((message: ProjectSyncDelivery | ArrayBuffer) => {
+      const delivery = message instanceof ArrayBuffer ? decodeSavedMessage(message) : message;
       receive(delivery);
       if (delivery.kind === 'references') received();
     }),

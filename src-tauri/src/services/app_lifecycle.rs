@@ -68,7 +68,11 @@ pub fn apply_settings_runtime(value: &AppSettings) -> Result<bool, AppError> {
     file_history::set_history_limit(value.file_history_limit as usize)?;
     project_sync::configure_source_watch(value.watch_file_changes)?;
     performance_monitor::initialize(value.performance_monitor_enabled, media_cache_usage);
-    Ok(performance_monitor::enabled())
+    let enabled = performance_monitor::enabled();
+    if enabled {
+        project_sync::observe_deliveries(performance_monitor::now, performance_monitor::record)?;
+    }
+    Ok(enabled)
 }
 struct CloseTask {
     only_if_clean: bool,

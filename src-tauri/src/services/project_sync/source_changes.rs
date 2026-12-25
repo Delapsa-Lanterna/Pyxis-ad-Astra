@@ -208,7 +208,7 @@ pub fn set_window_core_subscription(label: &str, game: Option<&str>) -> AppResul
             .source_states
             .get(&windows_path_key(subscription.root()))
     {
-        state.windows[label].channel.send(delivery.clone())?;
+        state.windows[label].send(delivery.clone())?;
     }
     drop(state);
     let owner = format!("core-window:{label}");
@@ -344,7 +344,7 @@ pub(super) fn publish_source_status(
                     == windows_path_key(root)
             })
     }) {
-        if let Err(error) = window.channel.send(delivery.clone()) {
+        if let Err(error) = window.send(delivery.clone()) {
             diagnostics::failure("source.status_delivery_failed", error, json!({"root":root}));
         }
     }
@@ -641,7 +641,7 @@ fn consume_core_source(batch: &SourceChangeBatch, reads: &SourceReadBatch) -> Ap
             .as_ref()
             .is_some_and(|root| windows_path_key(root) == windows_path_key(&game))
     }) {
-        if let Err(error) = window.channel.send(ProjectSyncDelivery::CoreChanged {
+        if let Err(error) = window.send(ProjectSyncDelivery::CoreChanged {
             root: game.clone(),
             sources: sources.clone(),
         }) {

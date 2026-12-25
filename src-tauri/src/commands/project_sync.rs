@@ -1,26 +1,27 @@
 use crate::errors::{AppError, ErrorDiagnostic};
 use crate::models::{
-    CloseProjectSessionPayload, InvalidateProjectSessionPayload, ProjectSyncDelivery,
-    SessionContentUpdate,
+    CloseProjectSessionPayload, InvalidateProjectSessionPayload, SessionContentUpdate,
+    WindowIdentity,
 };
 use crate::services::{project, project_sync, windows};
 use tauri::ipc::Channel;
 use tauri::{WebviewWindow, async_runtime};
 
 #[command_macros::command]
-pub fn register_save_window(
-    window: WebviewWindow,
-    channel: Channel<ProjectSyncDelivery>,
-) -> Result<(), AppError> {
-    let root = if window.label() == "main" {
-        None
+pub fn register_save_window(window: WebviewWindow, channel: Channel) -> Result<(), AppError> {
+    let (root, file_text) = if window.label() == "main" {
+        (None, false)
     } else {
-        windows::current_window_context(window.label())?
-            .identity
-            .mod_root()
-            .map(str::to_string)
+        let identity = windows::current_window_context(window.label())?.identity;
+        let file_text = matches!(
+            identity,
+            WindowIdentity::TextEditor { .. }
+                | WindowIdentity::CodeEditor { .. }
+                | WindowIdentity::Recovery { .. }
+        );
+        (identity.mod_root().map(str::to_string), file_text)
     };
-    project_sync::register(window.label(), root, channel)
+    project_sync::register(window.label(), root, file_text, channel)
 }
 
 #[command_macros::command]

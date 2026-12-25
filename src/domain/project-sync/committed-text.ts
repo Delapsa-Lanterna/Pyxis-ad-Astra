@@ -1,6 +1,7 @@
 import type { WriteResult } from '@/shared/types';
 import { joinRootRelativePath, normalizeFsPath, pathBelongsToRoot } from '@/shared/lib/paths';
 export function committedFileText(result: WriteResult<unknown>, path: string): string | undefined {
+  if (result.fileTextOmitted) return undefined;
   for (const change of result.changes) {
     if (change.kind === 'directory' && pathBelongsToRoot(path, change.afterPath)) {
       const matches = (file: { relPath: string }) =>

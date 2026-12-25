@@ -274,7 +274,14 @@ describe('complete browser workspace fixtures', () => {
     await expect(first.java(inspect)).resolves.toMatchObject({ result: { source: 'class Sample {}' } });
     await second.java({ kind: 'sync', documents: [{ file: source, source: 'class Draft {}', version: 2, edits: [] }] });
     first.deliveries.length = second.deliveries.length = 0;
-    await save(source, 'class Updated {}');
+    const main: T.ProjectSyncDelivery[] = [];
+    await workspace.invoke('main', 'register_save_window', { channel: { onmessage: (value: T.ProjectSyncDelivery) => main.push(value) } });
+    const direct = await save(source, 'class Updated {}');
+    expect(direct).toMatchObject({ changes: [{ afterText: 'class Updated {}' }] });
+    expect(second.deliveries[0]).toMatchObject({ kind: 'saved', event: { result: { changes: [{ afterText: 'class Updated {}' }] } } });
+    expect(main.find((item) => item.kind === 'saved')).toMatchObject({
+      event: { result: { fileTextOmitted: true, changes: [{ afterText: null, afterPath: source }] } },
+    });
     const change = { modRoot: reference!.modRoot, sessions: [reference!.sessionId], sourcePaths: [source], configuration: false };
     expect(first.deliveries).toMatchObject([{ kind: 'references', event: { modRoot: '', result: { javaProjectChange: change } } }]);
     expect(second.deliveries).toMatchObject([{ kind: 'saved', event: { result: { javaProjectChange: change } } }, { kind: 'references' }]);

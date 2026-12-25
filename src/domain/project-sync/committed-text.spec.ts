@@ -26,10 +26,19 @@ describe('saved text results', () => {
     expect(committedFileText(receipt, 'M:/mod/next/gone.txt')).toBe('');
     expect(committedFileText(receipt, 'M:/mod/next/new.txt')).toBe('after');
     expect(committedFileText(receipt, 'M:/mod/next/image.png')).toBeUndefined();
+    receipt.fileTextOmitted = true;
+    directory.afterFiles[0]!.text = null;
+    expect(committedFileText(receipt, 'M:/mod/next/new.txt')).toBeUndefined();
+    expect(committedFileText(receipt, 'M:/mod/next/gone.txt')).toBeUndefined();
   });
   it('projects recovery writes to their actual registered text-session scope', async () => {
     const receipt = savedTextFixture('M:/mod/notes.txt', 'recovered');
     receipt.sessionUpdates = [sessionUpdateFixture('s1', 'M:/mod')];
     expect(committedFileText(receipt, 'M:/mod/notes.txt')).toBe('recovered');
+    receipt.changes[0]!.afterText = '';
+    expect(committedFileText(receipt, 'M:/mod/notes.txt')).toBe('');
+    receipt.fileTextOmitted = true;
+    receipt.changes[0]!.afterText = null;
+    expect(committedFileText(receipt, 'M:/mod/notes.txt')).toBeUndefined();
   });
 });

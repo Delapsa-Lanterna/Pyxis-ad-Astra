@@ -186,12 +186,23 @@ export function createBrowserWorkspace(
     const change = javaProject.changed(receiver, result.invalidation.paths);
     if (change) result.javaProjectChange = change;
     for (const [window, channel] of channels) {
-      const scope = windows.get(window)?.context?.identity.modRoot;
-      if (scope && normalizeFsPath(scope) !== normalizeFsPath(modRoot)) continue;
+      const identity = windows.get(window)?.context?.identity;
+      if (identity?.modRoot && normalizeFsPath(identity.modRoot) !== normalizeFsPath(modRoot)) continue;
+      const receipt = structuredClone(result);
+      if (identity?.type !== 'code-editor' && identity?.type !== 'text-editor' && identity?.type !== 'recovery') {
+        for (const change of receipt.changes) {
+          if (change.afterText !== null) receipt.fileTextOmitted = true;
+          change.afterText = null;
+          for (const file of change.afterFiles) {
+            if (file.text !== null) receipt.fileTextOmitted = true;
+            file.text = null;
+          }
+        }
+      }
       channel.onmessage({
         kind: 'saved',
         requestId,
-        event: { originWindowLabel: label, sessionId, modRoot, reason, result: structuredClone(result) },
+        event: { originWindowLabel: label, sessionId, modRoot, reason, result: receipt },
       });
     }
     if (references.some((source) => source.sessionId === sessionId)) publishReferences(change, sessionId);

@@ -11,6 +11,7 @@
 - `src-tauri/src/commands/project_session.rs`：项目打开与来源监听装配的 command。
 - `src-tauri/src/commands/project_sync.rs`：项目释放、结果订阅、来源确认、项目等待与恢复控制。
 - `src-tauri/src/services/project_sync.rs`：项目保存队列、完整会话释放、结果发布和未完成工作寿命。
+- `src-tauri/src/services/project_sync/delivery.rs`：按订阅用途准备保存消息、选择正文范围及记录各窗传输。
 - `src-tauri/src/services/project_sync/source_changes.rs`：根订阅角色与寿命、来源状态、合并批次、后台排队及 Core 分发。
 - `src/app/components/ProjectSyncNotice.vue`：所属未完成交接的显示。
 - `src/app/composables/use-project-sync-view-model.ts`：失败交接重试与用户反馈。
@@ -21,8 +22,10 @@
 
 ### 消费
 
+- `src-tauri/src/models/performance_monitor.rs`：窗口发送与队列交付的计时字段。
 - `src-tauri/src/models/project_sync.rs`：项目同步通知、来源状态及前后端有序交付协议。
 - `src-tauri/src/models/save_action.rs`：统一保存入口消费的请求与业务动作。
+- `src-tauri/src/models/window.rs`：保存接收方的窗口身份和正文用途。
 - `src-tauri/src/models/write_commit.rs`：实际保存结果、窗口交付及公共写入协议。
 - `src-tauri/src/services/file_history.rs`：最后同根项目注销后的历史释放。
 - `src-tauri/src/services/file_history/records.rs`：按实际 Mod 根持有 changeset、双栈、revision、容量及回放交接。
@@ -44,6 +47,7 @@
 - `src/services/project-readiness.service.ts`：正式读取门控。
 - `src/services/query-cache.service.ts`：所属查询和在途读取失效。
 - `src/services/resource-media.service.ts`：资源缓存与租约失效。
+- `src/shared/runtime/performance.ts`：已启用窗口监视的保存消息解码计时。
 - `src/shared/types/project-sync.types.ts`：项目同步通知与来源状态协议。
 - `src/shared/types/write-commit.types.ts`：所属保存结果及 SaveAcceptanceTask 接纳回调契约。
 - `src/stores/file-history.store.ts`：文件历史摘要接纳。
@@ -52,6 +56,7 @@
 
 ### 装配
 
+- `src-tauri/src/services/app_lifecycle.rs`：按进程有效开关提供窗口交付的采样时钟及记录出口。
 - `src-tauri/src/services/project_save.rs`：完整保存请求捕获、业务准备与队列执行交付。
 - `src/app/composables/use-app-lifecycle-assembly.ts`：窗口通道建立和释放。
 - `src/orchestrators/workspace-lifecycle.orchestrator.ts`：项目关闭与运行态释放。
@@ -117,7 +122,7 @@
 - 新窗口必须先接收引用来源快照再使用引用缓存，范围版本变化撤销旧读取的接纳权并保留接收方草稿与输入。
 - 窗口按发布版本接纳引用通知。发布会话的输入版本与窗口已接纳版本一致且所属引用更新已成功时，按该会话的本地回执处理失效。缺少前序版本或所属更新失败时接纳完整更新。
 - 保存事件必须共同携带实际内容、身份、行键、历史及受影响会话范围。
-- 原生窗口必须使用有序通道接收保存交付，异步处理按所属消费顺序等待。
+- 原生窗口必须使用有序通道接收保存交付，异步处理按所属消费顺序等待。保存消息以 UTF-8 JSON 字节交付，按正文需求复用编码结果，按发布时登记的接收方选择版本。文本、恢复和代码窗口接收文件正文，其余窗口消费结构化结果及文件元数据。内容消费者只在正文可用时直接接纳文件文本。
 - 同一内容职责具有一个接纳入口，完整内容直接接纳，必要补充读取等待成功。
 - 同一项目的后续文件动作必须等待当前项目工作完成，其他项目独立推进。
 - 已完成步骤必须立即释放，重试继续所属未完成步骤；根队列等待状态仅更新原生工作，窗口内容错误保留至重试成功或同根后续结果接纳。

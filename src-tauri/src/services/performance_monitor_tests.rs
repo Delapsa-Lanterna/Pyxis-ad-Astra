@@ -20,6 +20,45 @@ fn batch(instance: &str, caches: &Value) -> PerformanceBatch {
     serde_json::from_value(json!({"samples":[],"overwritten":0,"environment":{"instance":instance,"version":env!("CARGO_PKG_VERSION"),"width":1280,"height":720,"dpr":1.5,"supported":["event","longtask"],"caches":caches,"payload":"private"}})).unwrap()
 }
 #[test]
+fn save_delivery_report_correlates_decode_and_publication_without_payloads() {
+    let mut monitor = Monitor::default();
+    for (label, category, name) in [
+        ("editor", "delivery", "save.send"),
+        ("editor", "stage", "save.decode"),
+        ("project", "delivery", "save.publish"),
+    ] {
+        let mut item = sample(2.0);
+        item.name = name.into();
+        item.category = category.into();
+        item.fields = BTreeMap::from([
+            ("request".into(), "r1".into()),
+            ("bytes".into(), 810.into()),
+            ("text".into(), "private".into()),
+            ("fileText".into(), 1.into()),
+            ("status".into(), "ok".into()),
+        ]);
+        monitor.push(label.into(), item);
+    }
+    monitor.push("main".into(), sample(3.0));
+    let report = monitor.export();
+    let outcomes = report["saveDeliveries"].as_array().unwrap();
+    assert_eq!(outcomes.len(), 3);
+    assert_eq!(outcomes[0]["window"], "editor");
+    assert_eq!(outcomes[1]["name"], "save.decode");
+    assert_eq!(outcomes[2]["window"], "project");
+    for item in outcomes {
+        assert_eq!(item["ms"], 2.0);
+        assert_eq!(
+            item["fields"],
+            json!({"request":"r1","bytes":810,"fileText":1,"status":"ok"})
+        );
+    }
+    assert!(!report.to_string().contains("private"));
+    monitor.reset(12.0);
+    assert_eq!(monitor.export()["saveDeliveries"], json!([]));
+}
+
+#[test]
 fn window_counters_are_numeric_and_distinct_from_intervals() {
     let mut monitor = Monitor::default();
     let initial = json!({"media-data":{"activeBytes":400,"idleBytes":200,"pending":1}});
