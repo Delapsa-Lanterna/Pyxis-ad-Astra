@@ -8,6 +8,9 @@ import { csvDraftRow } from '@/test/fixtures/csv-row';
 import type { CsvColumnControl } from '@/domain/schema/schema.types';
 import type { CsvGridColumn } from '@/domain/csv-editor/csv-grid-model';
 import type { ResourceRef } from '@/shared/types';
+import { computed, nextTick, shallowReactive, shallowRef } from 'vue';
+import type { CsvGridRowContext } from '@/app/composables/csv-editor/csv-editor-context';
+import CsvGridBody from './CsvGridBody.vue';
 import CsvGridRow from './CsvGridRow.vue';
 import { editorUiStubs } from '@/test/unit/ui-stubs';
 import type { VueWrapper } from '@vue/test-utils';
@@ -41,12 +44,14 @@ function mountRow(control: CsvColumnControl, value: string, source?: string) {
     CsvGridRow,
     { global: { stubs: editorUiStubs } },
     {
-      row: csvDraftRow({ col: value }, 'key-0'),
-      activity: { active: true, index: 0, hidden: false },
-      columns: [{ column, gridColumn: 2, offsetPx: 16 }],
-      sourceIndex: createCsvSourceIndex([source], new Map([['csv:weapons.id', options]])),
-      selected: false,
-      isDirty: () => false,
+      activity: { key: 'item:key-0', kind: 'item', item: csvDraftRow({ col: value }, 'key-0'), active: true, index: 0, hidden: false },
+      grid: {
+        columns: [{ column, gridColumn: 2, offsetPx: 16 }],
+        sourceIndex: createCsvSourceIndex([source], new Map([['csv:weapons.id', options]])),
+        selectedRows: new Set<string>(),
+        selectedRowKey: null,
+        isDirty: () => false,
+      },
     },
   );
   wrapper = fixture.host;
@@ -57,6 +62,59 @@ describe('CsvGridRow', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     initializeSettingsStore(createSettingsFixture());
+  });
+
+  it('resolves only arriving rows and keeps retained cells tied to the live row and selection', async () => {
+    const entry = (id: string, index: number) =>
+      shallowReactive({ kind: 'item' as const, key: 'item:' + id, item: csvDraftRow({ col: id }, id), index, active: true, hidden: false });
+    const first = entry('first', 0),
+      second = entry('second', 1);
+    const items = shallowRef([first]);
+    const range = shallowRef(-1);
+    const rangeForRow = vi.fn((index: number) => (range.value === index ? '0:0' : ''));
+    const isDirty = vi.fn(() => false);
+    const grid: CsvGridRowContext = {
+      columns: [{ column: { className: '', enumOptions: [], key: 'col', schema: null, widthPx: 100 }, gridColumn: 2, offsetPx: 16 }],
+      sourceIndex: createCsvSourceIndex([], new Map()),
+      selectedRowKey: null,
+      selectedRows: new Set(),
+      rangeForRow,
+      isDirty,
+    };
+    const entries = computed(() => items.value);
+    const fixture = mountCsvInputHost(CsvGridBody, {}, { ...grid }, undefined, () => ({ entries }));
+    wrapper = fixture.host;
+    const cell = () => fixture.surface.get('[data-row-key="first"] [data-column-key="col"]');
+    const anchor = cell().element;
+    expect(rangeForRow.mock.calls).toEqual([[0]]);
+    items.value = [first, second];
+    await nextTick();
+    expect(rangeForRow.mock.calls).toEqual([[0], [1]]);
+    expect(isDirty).toHaveBeenCalledTimes(2);
+    expect(cell().element).toBe(anchor);
+    first.item = csvDraftRow({ col: 'updated' }, 'first');
+    fixture.props.value.selectedRowKey = 'first';
+    fixture.props.value.selectedColumn = 'col';
+    await nextTick();
+    expect(cell().text()).toBe('updated');
+    expect(cell().classes()).toContain('csv-cell-selected');
+    fixture.props.value.selectedRowKey = null;
+    fixture.props.value.selectedRows = new Set(['second']);
+    range.value = 1;
+    await nextTick();
+    expect(cell().attributes('aria-selected')).toBe('false');
+    expect(fixture.surface.get('[data-row-key="second"]').classes()).toContain('selected');
+    first.index = 1;
+    second.index = 0;
+    items.value = [second, first];
+    await nextTick();
+    expect(cell().element).toBe(anchor);
+    expect(cell().classes()).toContain('csv-cell-in-range');
+    expect(cell().attributes('aria-selected')).toBe('true');
+    await cell().trigger('click');
+    expect(fixture.surface.emitted('activate-cell')).toMatchObject([
+      [{ rowKey: 'first', data: { col: 'updated' } }, { key: 'col' }, { type: 'click' }],
+    ]);
   });
 
   it('renders the raw value in plain edit mode', () => {

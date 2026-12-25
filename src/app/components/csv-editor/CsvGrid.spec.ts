@@ -286,12 +286,14 @@ describe('CsvGrid', () => {
       CsvGridRow,
       {},
       {
-        row: model.rowsByKey['key-0'],
-        activity: { active: true, index: 0, hidden: false },
-        columns: [{ column: model.columns[0]!, gridColumn: 2, offsetPx: 16 }],
-        sourceIndex: model.sourceIndex,
-        selected: false,
-        isDirty: () => false,
+        activity: { key: 'item:key-0', kind: 'item', item: model.rowsByKey['key-0'], active: true, index: 0, hidden: false },
+        grid: {
+          columns: [{ column: model.columns[0]!, gridColumn: 2, offsetPx: 16 }],
+          sourceIndex: model.sourceIndex,
+          selectedRows: new Set<string>(),
+          selectedRowKey: null,
+          isDirty: () => false,
+        },
       },
     );
     wrapper = mounted.host;

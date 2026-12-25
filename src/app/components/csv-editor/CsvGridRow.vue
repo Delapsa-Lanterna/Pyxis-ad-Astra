@@ -10,7 +10,11 @@
     @click.left="handleClick"
     @dblclick.left="handleClick"
   >
-    <div class="csv-grid-cell csv-row-handle-cell" role="rowheader" :title="reorderDisabledReason || '拖动调整行序，Ctrl+左键拖动复制整行'">
+    <div
+      class="csv-grid-cell csv-row-handle-cell"
+      role="rowheader"
+      :title="grid.reorderDisabledReason || '拖动调整行序，Ctrl+左键拖动复制整行'"
+    >
       <button
         class="csv-row-handle ui-control-reset"
         type="button"
@@ -26,20 +30,20 @@
       </button>
     </div>
     <div
-      v-for="({ column, gridColumn, pinned, offsetPx }, index) in columns"
+      v-for="({ column, gridColumn, pinned, offsetPx }, index) in grid.columns"
       :key="column.key"
       class="csv-grid-cell"
       role="gridcell"
       :class="[
         column.className,
         {
-          dirty: isDirty(row.rowKey, column.key),
+          dirty: grid.isDirty(row.rowKey, column.key),
           'csv-column-pinned': pinned,
-          'csv-cell-selected': selected && selectedColumn === column.key,
+          'csv-cell-selected': selected && grid.selectedColumn === column.key,
           'csv-cell-in-range': inRange(gridColumn - 2),
         },
       ]"
-      :aria-selected="inRange(gridColumn - 2) || (selected && selectedColumn === column.key)"
+      :aria-selected="inRange(gridColumn - 2) || (selected && grid.selectedColumn === column.key)"
       :data-column-key="column.key"
       :style="{ gridColumn, left: pinned ? offsetPx + 'px' : undefined }"
       :aria-colindex="gridColumn"
@@ -97,8 +101,8 @@
 import { computed, onMounted } from 'vue';
 import { debugLog } from '@/shared/runtime/app-log-queue';
 import type { CsvRowRecord } from '@/shared/types';
-import type { CsvGridColumn, CsvRenderColumn } from '@/domain/csv-editor/csv-grid-model';
-import type { CsvSourceIndex } from '@/domain/field-editor/csv-source-options';
+import type { CsvGridRowContext, CsvGridRowEvents } from '@/app/composables/csv-editor/csv-editor-context';
+import type { RetainedListItem } from '@/shared/runtime/retained-list';
 import { sourceValue } from '@/domain/field-editor/csv-source-options';
 import { csvColumnControl, csvControlUsesPicker, csvListValues, isCsvListControl } from '@/domain/csv-editor/csv-column-schema';
 import { cell } from '@/shared/lib/starsector';
@@ -107,31 +111,23 @@ import { useCsvGridMedia } from '@/app/composables/csv-editor/use-csv-grid-media
 import { useFieldEditMode } from '@/app/composables/field-editor/use-field-edit-mode';
 import ResourceThumbnail from '@/app/components/media/ResourceThumbnail.vue';
 const props = defineProps<{
-  row: CsvRowRecord;
-  activity: Readonly<{ active: boolean; index: number; hidden: boolean }>;
-  columns: CsvRenderColumn[];
-  sourceIndex: CsvSourceIndex;
-  selected: boolean;
-  rowSelected?: boolean;
-  selectedColumn?: string | null;
-  rangeColumns?: string;
-  isDirty: (rowKey: string, column: string) => boolean;
-  reorderDisabledReason?: string;
+  activity: Readonly<RetainedListItem<CsvRowRecord>>;
+  grid: Readonly<CsvGridRowContext>;
 }>();
-const emit = defineEmits<{
-  'start-row-drag': [key: string, event: PointerEvent];
-  'activate-cell': [row: CsvRowRecord, column: CsvGridColumn, event: MouseEvent];
-  'select-row': [key: string];
-}>();
-const range = computed(() => (props.rangeColumns ? props.rangeColumns.split(':').map(Number) : null));
+const emit = defineEmits<CsvGridRowEvents>();
+const row = computed(() => props.activity.item);
+const selected = computed(() => props.grid.selectedRowKey === row.value.rowKey);
+const rowSelected = computed(() => props.grid.selectedRows.has(row.value.rowKey));
+const rangeColumns = computed(() => props.grid.rangeForRow?.(props.activity.index));
+const range = computed(() => (rangeColumns.value ? rangeColumns.value.split(':').map(Number) : null));
 function inRange(index: number) {
   const bounds = range.value;
   return bounds !== null && index >= bounds[0]! && index <= bounds[1]!;
 }
 function handleClick(event: MouseEvent) {
   const cell = (event.target as Element).closest<HTMLElement>('[data-column-key]');
-  if (cell) emit('activate-cell', props.row, props.columns.find((view) => view.column.key === cell.dataset.columnKey)!.column, event);
-  else emit('select-row', props.row.rowKey);
+  if (cell) emit('activate-cell', row.value, props.grid.columns.find((view) => view.column.key === cell.dataset.columnKey)!.column, event);
+  else emit('select-row', row.value.rowKey);
 }
 const context = useCsvTableInputs(),
   media = useCsvGridMedia(),
@@ -139,31 +135,33 @@ const context = useCsvTableInputs(),
 onMounted(() =>
   debugLog('list.item_mounted', () => ({
     kind: 'csv',
-    rowKey: props.row.rowKey,
+    rowKey: row.value.rowKey,
     table: context.target.table,
     sessionId: context.target.sessionId,
   })),
 );
-const cells = computed(() =>
-  props.columns.map(({ column }) => {
-    const raw = cell(props.row.data[column.key]);
+const cells = computed(() => {
+  const { columns, sourceIndex } = props.grid,
+    item = row.value;
+  return columns.map(({ column }) => {
+    const raw = cell(item.data[column.key]);
     const control = csvColumnControl(column.schema);
-    const match = sourceValue(props.sourceIndex, column.schema?.source, raw);
+    const match = column.schema?.source ? sourceValue(sourceIndex, column.schema.source, raw) : undefined;
     const list = isCsvListControl(control);
     const caret = csvControlUsesPicker(control) || control === 'path-image';
     return {
       list,
       simple: !list && !caret && !match?.option.resourceRef,
       display: match?.option.label ?? raw,
-      resource: control === 'path-image' ? media.image(props.row, column) : match?.option.resourceRef,
+      resource: control === 'path-image' ? media.image(item, column) : match?.option.resourceRef,
       caret,
       tags: list
         ? csvListValues(raw).map((value) => ({
             value,
-            description: sourceValue(props.sourceIndex, column.schema?.source, value)?.option.description ?? undefined,
+            description: sourceValue(sourceIndex, column.schema?.source, value)?.option.description ?? undefined,
           }))
         : undefined,
     };
-  }),
-);
+  });
+});
 </script>

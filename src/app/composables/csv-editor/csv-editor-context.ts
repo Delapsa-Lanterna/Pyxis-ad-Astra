@@ -1,6 +1,26 @@
 import type { Ref } from 'vue';
-import type { AppFeedback, CsvTableTarget, ProjectManifest, WorkspaceEntityLocation } from '@/shared/types';
+import type { AppFeedback, CsvRowRecord, CsvTableTarget, ProjectManifest, WorkspaceEntityLocation } from '@/shared/types';
 import type { TableDetailAction } from '@/domain/csv-editor/table-detail-actions';
+import type { CsvGridColumn, CsvRenderColumn } from '@/domain/csv-editor/csv-grid-model';
+import type { CsvSourceIndex } from '@/domain/field-editor/csv-source-options';
+
+export interface CsvGridRowContext {
+  columns: CsvRenderColumn[];
+  sourceIndex: CsvSourceIndex;
+  selectedRowKey: string | null;
+  selectedRows: ReadonlySet<string>;
+  selectedColumn?: string | null;
+  rangeForRow?: (index: number) => string;
+  isDirty: (rowKey: string, column: string) => boolean;
+  reorderDisabledReason?: string;
+}
+
+export interface CsvGridRowEvents {
+  'start-row-drag': [key: string, event: PointerEvent];
+  'activate-cell': [row: CsvRowRecord, column: CsvGridColumn, event: MouseEvent];
+  'select-row': [key: string];
+}
+
 export interface CsvEditorHost {
   target: Readonly<Ref<CsvTableTarget | null>>;
   manifest: Readonly<Ref<ProjectManifest | null>>;
