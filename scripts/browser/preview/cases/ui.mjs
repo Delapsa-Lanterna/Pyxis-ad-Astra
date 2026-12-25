@@ -32,6 +32,7 @@ async function appearanceMatrix(page, output, scene, sample) {
       const area = await page.locator('#app').boundingBox();
       assert.ok(area && area.height > 0 && area.x >= 0 && area.width <= width, name + ': visible test area');
       await page.screenshot({ path: output + '/' + name + '-' + theme + '-' + width + '.png' });
+      if (scene === 'pickers') await pickerDetailsCheck(page);
       checks.push({ name, theme, width, accent: 'green', pass: true });
     }
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -126,6 +127,25 @@ async function pickerCheck(page) {
   assert.ok(selected);
   await row.click();
   assert.equal(await page.locator('#app').getAttribute('data-selected-id'), await row.getAttribute('data-entry-id'));
+  await page.mouse.move(0, 0);
+  await search.focus();
+  await page.locator('.variant-picker-tooltip,.variant-hullmod-tooltip').waitFor({ state: 'hidden' });
+}
+
+/** @param {import('playwright').Page} page */
+async function pickerDetailsCheck(page) {
+  const row = page.locator('[data-entry-id]:visible').first();
+  const details = page.locator('.variant-picker-tooltip,.variant-hullmod-tooltip');
+  await row.hover();
+  await details.locator('.weapon-immersive-panel,.wing-immersive-panel,.variant-hullmod-details').waitFor();
+  await row.click({ trial: true });
+  const bounds = await details.boundingBox();
+  const viewport = page.viewportSize();
+  assert.ok(bounds && viewport && bounds.x >= 0 && bounds.y >= 0);
+  assert.ok(bounds.x + bounds.width <= viewport.width && bounds.y + bounds.height <= viewport.height);
+  for (const y of [3, bounds.height - 3]) await details.hover({ position: { x: bounds.width / 2, y } });
+  await page.mouse.move(0, 0);
+  await details.waitFor({ state: 'hidden' });
 }
 
 /** @param {import('playwright').Page} page */
