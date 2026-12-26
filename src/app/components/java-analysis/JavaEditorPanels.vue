@@ -36,24 +36,23 @@
         <slot v-else name="configuration" :type-name="analysis.referenceType.value!" />
         <h3 class="code-region-title">Java 引用 · {{ analysis.locations.value.length }}</h3>
       </template>
-      <p v-else-if="!groupedResults.size" class="ui-text-muted">当前分析范围内没有匹配位置</p>
-      <template v-for="[file, entries] in groupedResults" :key="file">
-        <h3 class="code-result-file ui-control-row ui-text-path" :title="file">
-          {{ pathBasename(file) }} <span class="ui-text-truncate ui-text-muted">{{ file }}</span>
+      <p v-else-if="!groupedResults.length" class="ui-text-muted">当前分析范围内没有匹配位置</p>
+      <JavaReferenceRows :items="groupedResults" v-slot="{ item: entry, index }">
+        <h3 v-if="entry.file !== groupedResults[index - 1]?.file" class="code-result-file ui-control-row ui-text-path" :title="entry.file">
+          {{ pathBasename(entry.file) }} <span class="ui-text-truncate ui-text-muted">{{ entry.file }}</span>
         </h3>
         <button
-          v-for="(entry, index) in entries"
-          :key="entry.range.start + '-' + index"
+          :title="entry.file"
           class="code-result-entry ui-button ui-control-row ui-control-button"
           :disabled="analysis.referencesStale.value"
           @click="run(() => analysis.locate(entry))"
         >
           <span class="code-location"
-            ><span>{{ entry.label }}</span
+            ><span>{{ locationLabel(entry) }}</span
             ><span v-if="entry.sample" class="ui-text-muted">{{ entry.sample }}</span></span
           >
         </button>
-      </template>
+      </JavaReferenceRows>
     </section>
     <section v-else-if="selected === 'changes'" class="code-results-content ui-content-fill ui-content-scroll" aria-label="修改预览">
       <div v-if="actions.prompt.value" class="code-review" data-java-refactor>
@@ -105,7 +104,8 @@
 </template>
 <script setup lang="ts">
 import { computed, watch, useTemplateRef } from 'vue';
-import type { CodePanel } from '@/shared/types';
+import type { CodePanel, JavaLocation } from '@/shared/types';
+import JavaReferenceRows from './JavaReferenceRows.vue';
 import type { InputInst } from 'naive-ui';
 import JavaEditPreview from './JavaEditPreview.vue';
 import { pathBasename } from '@/shared/lib/paths';
@@ -190,24 +190,23 @@ const roles: Record<string, string> = {
   implementation: '实现',
   overrides: '被覆写',
 };
+function locationLabel(entry: JavaLocation) {
+  return [
+    entry.line ? '行 ' + entry.line + ', 列 ' + entry.column : '字符 ' + entry.range.start + '–' + entry.range.end,
+    entry.role ? roles[entry.role] : '',
+    entry.context,
+    entry.origin,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
 const groupedResults = computed(() => {
-  const entries = analysis.locations.value.map((entry) => ({
-    ...entry,
-    label: [
-      entry.line ? '行 ' + entry.line + ', 列 ' + entry.column : '字符 ' + entry.range.start + '–' + entry.range.end,
-      entry.role ? roles[entry.role] : '',
-      entry.context,
-      entry.origin,
-    ]
-      .filter(Boolean)
-      .join(' · '),
-  }));
-  const groups = new Map<string, typeof entries>();
-  for (const entry of entries) {
-    const group = groups.get(entry.file) ?? [];
-    group.push(entry);
-    groups.set(entry.file, group);
+  const groups = new Map<string, JavaLocation[]>();
+  for (const entry of analysis.locations.value) {
+    const group = groups.get(entry.file);
+    if (group) group.push(entry);
+    else groups.set(entry.file, [entry]);
   }
-  return groups;
+  return Array.from(groups.values()).flat();
 });
 </script>

@@ -275,7 +275,9 @@ export async function verifyJavaQueries(page, output) {
   assert.equal(await editor.getByRole('tab', { name: /引用，只读/ }).count(), 0);
   assert.equal(await editor.getByRole('status').filter({ hasText: 'Java 分析就绪' }).count(), 1);
   await verifyGameQueries(page, editor);
+  await verifyReferenceWindow(page, editor);
   return [
+    { name: 'multiline input, bounded Java references, keyboard ends and stale location guards', pass: true },
     {
       name: 'game literal diagnostics, pictured completion, linked Java and physical uses, undo and nested texture directories',
       pass: true,
@@ -375,4 +377,68 @@ async function verifyGameQueries(page, editor) {
   await list.locator('li').filter({ hasText: 'ships/' }).waitFor();
   assert.equal(await text(), next);
   await surface.press('Escape');
+}
+
+/** @param {import('playwright').Page} page @param {import('playwright').FrameLocator} editor */
+async function verifyReferenceWindow(page, editor) {
+  const count = 1025;
+  const source = await page.evaluate((count) => {
+    const w = Reflect.get(globalThis, 'browserWorkspace');
+    const file =
+      w.projects.find(/** @param {{manifest:{modRoot:string}}} project */ (project) => project.manifest.modRoot.endsWith('/code_sample'))
+        .manifest.modRoot + '/src/Third.java';
+    const lines = [
+      'class Third {',
+      ' int shots;',
+      ' void fire(){',
+      ...Array.from(
+        { length: count - 1 },
+        (_, i) => '    shots=' + (i + 1) + ';' + (i % 8 === 5 ? ' // 星🪐 ' + 'science'.repeat(56) : ''),
+      ),
+      ' }',
+      '}',
+    ];
+    const source = lines.join('\r\n');
+    const locations = Array.from(source.matchAll(/shots/g), (m, i) => ({
+      file,
+      version: 2,
+      range: { start: m.index, end: m.index + 5 },
+      role: i ? 'write' : 'declaration',
+      line: i ? i + 3 : 2,
+      column: i ? 5 : 6,
+      context: i ? 'Third.fire' : 'Third',
+      sample: lines[i ? i + 2 : 1]?.trim(),
+    }));
+    w.javaQueries.facts.set(file, {
+      locations,
+      diagnostics: [],
+      outline: [{ name: 'shots', kind: 'VariableDeclarationFragment', references: count - 1, depth: 1, range: locations[0]?.range }],
+    });
+    return source;
+  }, count);
+  const body = editor.getByRole('textbox', { name: '文件内容', exact: true });
+  await body.fill(source.replaceAll('\r\n', '\n'));
+  const status = editor.locator('.code-editor-status');
+  await status.filter({ hasText: '行 1029，列 2' }).waitFor();
+  const show = editor.getByRole('button', { name: '展开大纲', exact: true });
+  if (await show.count()) await show.click();
+  await editor.getByRole('button', { name: '查看 shots 的 1024 处引用' }).click();
+  const results = editor.locator('.code-results-content[aria-label="诊断与引用"]');
+  const declaration = results.getByRole('button', { name: /行 2, 列 6 · 声明/ });
+  await declaration.waitFor();
+  assert.ok((await results.locator('.code-result-entry').count()) < 100);
+  await declaration.press('End');
+  const end = results.getByRole('button', { name: /行 1027, 列 5 · 写入/ });
+  await end.waitFor();
+  assert.equal(await end.evaluate((el) => el === el.ownerDocument.activeElement), true);
+  await end.press('Home');
+  await declaration.waitFor();
+  assert.equal(await declaration.evaluate((el) => el === el.ownerDocument.activeElement), true);
+  await results.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await end.waitFor();
+  await end.click();
+  await status.filter({ hasText: '行 1027，列 5' }).waitFor();
+  await body.press('Space');
+  await results.getByText('源码已变化，请重新查找引用').waitFor();
+  assert.equal(await results.locator('.code-result-entry:not(:disabled)').count(), 0);
 }

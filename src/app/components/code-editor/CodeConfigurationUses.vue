@@ -8,28 +8,24 @@
       <summary>有 {{ problems.length }} 处未能解析，结果可能不完整</summary>
       <p v-for="(message, i) in problems" :key="i">{{ message }}</p>
     </details>
-    <button
-      v-for="(item, i) in matches.slice(0, limit)"
-      :key="i"
-      class="code-result-entry ui-button ui-control-button"
-      :title="item.record.relative + ' · ' + item.field"
-      @click="open(item)"
-    >
-      <span class="code-location">
-        <span
-          ><strong>{{ label(item) }}</strong> · {{ item.field }}</span
-        >
-        <span class="ui-text-muted"
-          >{{ item.record.source.label }} · {{ item.record.relative }} · {{ item.record.draft ? '本窗草稿 · ' : ''
-          }}{{ item.state ? states[item.state] : '原文' }}</span
-        >
-      </span>
-    </button>
-    <n-button v-if="limit < matches.length" size="tiny" @click="limit += 40">显示更多配置引用</n-button>
+    <JavaReferenceRows :items="matches" v-slot="{ item }">
+      <button class="code-result-entry ui-button ui-control-button" :title="item.record.relative + ' · ' + item.field" @click="open(item)">
+        <span class="code-location">
+          <span
+            ><strong>{{ label(item) }}</strong> · {{ item.field }}</span
+          >
+          <span class="ui-text-muted"
+            >{{ item.record.source.label }} · {{ item.record.relative }} · {{ item.record.draft ? '本窗草稿 · ' : ''
+            }}{{ item.state ? states[item.state] : '原文' }}</span
+          >
+        </span>
+      </button>
+    </JavaReferenceRows>
   </section>
 </template>
 <script setup lang="ts">
-import { computed, onScopeDispose, ref, watch } from 'vue';
+import { computed, onScopeDispose } from 'vue';
+import JavaReferenceRows from '@/app/components/java-analysis/JavaReferenceRows.vue';
 import type { useCodeConfiguration } from '@/app/composables/code-editor/use-code-configuration';
 import type { JavaGameArgument } from '@/shared/types';
 import type { ConfigurationUse } from '@/app/composables/code-editor/use-code-configuration';
@@ -52,9 +48,7 @@ const positions = argument ? catalog.forGame(argument) : catalog;
 const { index, problems, pending } = positions;
 onScopeDispose(positions.retain());
 const feedback = useAppFeedback();
-const limit = ref(40);
 const matches = computed<ConfigurationUse[]>(() => index.value?.get(name) ?? []);
-watch(matches, () => (limit.value = 40));
 const states = { active: '生效', hidden: '已覆盖', external: '后序引用', duplicate: '同层重号', unknown: '组合失败' };
 function label({ record }: ConfigurationUse) {
   const target = record.target;

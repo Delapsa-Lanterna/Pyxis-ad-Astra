@@ -71,19 +71,14 @@
           </template>
           <slot v-if="visible && !selected.member && details.binaryName" name="configuration" :type-name="details.binaryName" />
           <h3 class="code-region-title">项目引用 · {{ details.locations.length }}</h3>
-          <button
-            v-for="entry of details.locations.slice(0, shown)"
-            :key="entry.file + ':' + entry.range.start"
-            class="code-result-entry ui-button ui-control-button"
-            :title="entry.file"
-            @click="jump(entry)"
-          >
-            <span class="code-location"
-              >{{ pathBasename(entry.file) }} {{ entry.line }}:{{ entry.column }} {{ entry.context
-              }}<span class="ui-text-muted">{{ entry.sample }}</span></span
-            >
-          </button>
-          <n-button v-if="details.locations.length > shown" size="tiny" @click="shown += 40">显示更多引用</n-button>
+          <JavaReferenceRows :items="details.locations" v-slot="{ item: entry }">
+            <button class="code-result-entry ui-button ui-control-button" :title="entry.file" @click="jump(entry)">
+              <span class="code-location"
+                >{{ pathBasename(entry.file) }} {{ entry.line }}:{{ entry.column }} {{ entry.context
+                }}<span class="ui-text-muted">{{ entry.sample }}</span></span
+              >
+            </button>
+          </JavaReferenceRows>
         </template>
       </template>
       <template v-if="page">
@@ -119,7 +114,8 @@
   </aside>
 </template>
 <script setup lang="ts">
-import { computed, ref, useTemplateRef, watch } from 'vue';
+import { computed, useTemplateRef, watch } from 'vue';
+import JavaReferenceRows from './JavaReferenceRows.vue';
 import type { InputInst } from 'naive-ui';
 import { useApiBrowser } from '@/app/composables/java-analysis/use-api-browser';
 import type { useJavaEditor } from '@/app/composables/java-analysis/use-java-editor';
@@ -165,10 +161,6 @@ const kinds = {
 };
 const start = computed(() => selected.value?.offset ?? offset.value);
 const input = useTemplateRef<InputInst>('input');
-const shown = ref(40);
-watch(selected, () => {
-  shown.value = 40;
-});
 watch(
   () => visible,
   (show) => {
