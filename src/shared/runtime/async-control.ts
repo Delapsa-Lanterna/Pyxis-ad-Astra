@@ -1,28 +1,54 @@
-import { defineAsyncComponent, inject, nextTick, onUnmounted, provide, type Component, type InjectionKey } from 'vue';
+import {
+  defineAsyncComponent,
+  getCurrentInstance,
+  inject,
+  nextTick,
+  onUnmounted,
+  onUpdated,
+  provide,
+  type Component,
+  type InjectionKey,
+} from 'vue';
 
 const pendingControls: InjectionKey<Set<Promise<void>>> = Symbol('pending-controls');
 
-// The loading component leaves in the same render that mounts the actual control.
-const loadingComponent = {
-  setup() {
-    const pending = inject(pendingControls, null);
-    if (pending) {
+export function defineAsyncControl(loader: () => Promise<Component>) {
+  const waiting = new Set<() => void>();
+  const control = defineAsyncComponent({
+    loader,
+    delay: 0,
+    onError(_error, _retry, fail) {
+      for (const release of waiting) release();
+      fail();
+    },
+  });
+
+  // Vue forwards template refs to loading components. Keep the ref empty until the actual control mounts.
+  return Object.assign(control, {
+    mounted() {
+      const instance = getCurrentInstance()!;
+      if (instance.subTree.component) return;
+      const pending = inject(pendingControls, null);
+      if (!pending) return;
+
       let finish!: () => void;
       const ready = new Promise<void>((resolve) => {
         finish = resolve;
       });
-      pending.add(ready);
-      onUnmounted(() => {
+      const release = () => {
+        if (!waiting.delete(release)) return;
         pending.delete(ready);
         finish();
+      };
+      waiting.add(release);
+      // Props can change during the import. Only an update with a mounted child completes the handoff.
+      onUpdated(() => {
+        if (instance.subTree.component) release();
       });
-    }
-    return () => null;
-  },
-};
-
-export function defineAsyncControl(loader: () => Promise<Component>) {
-  return defineAsyncComponent({ loader, delay: 0, loadingComponent });
+      onUnmounted(release);
+      pending.add(ready);
+    },
+  });
 }
 
 export function useControlReadiness() {
