@@ -4,7 +4,8 @@ import { history, invertedEffects, isolateHistory, redo, redoDepth, undo, undoDe
 import type { EditorView } from '@codemirror/view';
 import type { EditContext } from '@/shared/types';
 import type { FieldInputs } from './field-inputs';
-import { hasLongTextLine, isJavaText, javaTextFeatures, textSearchFeatures } from './text-features';
+import { textSyntax } from './text-syntax';
+import { hasLongTextLine, textLanguageFeatures, textSearchFeatures } from './text-features';
 
 export interface TextContent {
   readonly text: Text;
@@ -91,6 +92,13 @@ export function textHistoryPosition(state: EditorState) {
   capturedPositions.add(position);
   return position;
 }
+export function newlineLabel(value: TextContent) {
+  if (!value.uniform) {
+    const first = value.endings.sliceString(0, 1);
+    for (const chunk of value.endings) if (chunk !== first.repeat(chunk.length)) return '混合换行';
+  }
+  return value.newline === '\r\n' ? 'CRLF' : value.newline === '\r' ? 'CR' : 'LF';
+}
 // The newline map follows the same immutable transaction and undo event as the displayed text.
 const contentField = StateField.define<TextContent>({
   create: (state) => ({ ...readTextContent(''), text: state.doc }),
@@ -155,15 +163,15 @@ export function createTextDocument(
         historyPosition,
         retained,
         textSearchFeatures,
-        language.of(languageAttached ? javaTextFeatures(path?.value, value.value.text) : []),
+        language.of(languageAttached ? textLanguageFeatures(path?.value, value.value.text) : []),
         EditorState.transactionExtender.of((transaction) => {
-          if (!languageAttached || !transaction.docChanged || !isJavaText(path?.value)) return null;
+          if (!languageAttached || !transaction.docChanged || textSyntax(path?.value) === 'plain') return null;
           let replaced = false;
           transaction.changes.iterChangedRanges((from, to) => {
             replaced ||= from === 0 && to === transaction.startState.doc.length;
           });
           return replaced || hasLongTextLine(transaction.startState.doc) !== hasLongTextLine(transaction.newDoc)
-            ? { effects: language.reconfigure(javaTextFeatures(path?.value, transaction.newDoc)) }
+            ? { effects: language.reconfigure(textLanguageFeatures(path?.value, transaction.newDoc)) }
             : null;
         }),
         surface.of(extensions),
@@ -233,17 +241,18 @@ export function createTextDocument(
   const stopLanguage =
     path &&
     watch(
-      () => isJavaText(path.value),
+      () => textSyntax(path.value),
       () => {
         if (languageAttached)
-          dispatch(state.value.update({ effects: language.reconfigure(javaTextFeatures(path.value, state.value.doc)) }));
+          dispatch(state.value.update({ effects: language.reconfigure(textLanguageFeatures(path.value, state.value.doc)) }));
       },
       { flush: 'sync' },
     );
   return {
     state,
     content: computed(() => value.value),
-    lightweight: computed(() => isJavaText(path?.value) && hasLongTextLine(state.value.doc)),
+    syntax: computed(() => textSyntax(path?.value)),
+    lightweight: computed(() => textSyntax(path?.value) !== 'plain' && hasLongTextLine(state.value.doc)),
     dispatch,
     startComposition() {
       if (pendingInput) return;
@@ -280,7 +289,7 @@ export function createTextDocument(
       const effects = [surface.reconfigure(next)];
       if (!languageAttached) {
         languageAttached = true;
-        effects.push(language.reconfigure(javaTextFeatures(path?.value, state.value.doc)));
+        effects.push(language.reconfigure(textLanguageFeatures(path?.value, state.value.doc)));
       }
       dispatch(state.value.update({ effects }));
     },

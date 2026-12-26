@@ -1,7 +1,7 @@
 <template>
   <div class="text-editor-surface ui-content-contained">
     <div v-if="document.lightweight.value" class="ui-notice" role="status">
-      轻量显示：文件含超过 20,000 个字符的单行，Java 高亮、语法缩进和折叠已暂停。
+      轻量显示：文件含超过 20,000 个字符的单行，语法高亮、缩进和折叠已暂停。
     </div>
     <div ref="host" class="text-editor-view ui-content-contained" />
   </div>

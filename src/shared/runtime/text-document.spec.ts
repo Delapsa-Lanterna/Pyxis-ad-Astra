@@ -10,6 +10,7 @@ import { createFieldInputs } from './field-inputs';
 import {
   createTextDocument,
   readTextContent,
+  newlineLabel,
   sameTextContent,
   writeTextContent,
   sourceOffset,
@@ -85,6 +86,27 @@ describe('immutable text documents', () => {
     expect(doc.lightweight.value).toBe(false);
     expect(doc.state.value.facet(language)?.name).toBe('java');
     expect(raw()).toBe('class Sample {}');
+  });
+  it('keeps the original bytes and history across syntax, BOM and line-ending changes', () => {
+    const source = '\ufeff{# sample\r\n"id":"sample",\n}';
+    const { doc, path, raw } = open(source, 'example.wpn');
+    doc.configureSurface([]);
+    expect(doc.state.value.facet(language)?.name).toBe('json');
+    expect(newlineLabel(doc.content.value)).toBe('混合换行');
+    doc.dispatch(doc.state.value.update({ changes: { from: doc.state.value.doc.line(2).to, to: doc.state.value.doc.length } }));
+    expect(newlineLabel(doc.content.value)).toBe('CRLF');
+    path.value = 'example.csv';
+    expect(doc.state.value.facet(language)?.name).toBe('csv');
+    doc.undo();
+    expect(raw()).toBe(source);
+    path.value = 'build.gradle.kts';
+    expect(doc.state.value.facet(language)?.name).toBe('kotlin');
+    doc.dispatch(doc.state.value.update({ changes: { from: 0, insert: 'x'.repeat(20001) } }));
+    expect(doc.lightweight.value).toBe(true);
+    expect(doc.state.value.facet(language)).toBeNull();
+    doc.undo();
+    expect(doc.state.value.facet(language)?.name).toBe('kotlin');
+    expect(raw()).toBe(source);
   });
   it('uses the current first newline for insertion and LF after the last newline is removed', () => {
     const { doc, raw } = open('a\r\nb\nc');

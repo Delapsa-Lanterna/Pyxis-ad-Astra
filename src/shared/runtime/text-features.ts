@@ -1,11 +1,13 @@
 import { EditorState, type Text } from '@codemirror/state';
 import { keymap } from '@codemirror/view';
 import { indentWithTab } from '@codemirror/commands';
+import { foldBlocks, indentationFold, textStream, textSyntax } from './text-syntax';
 import { java } from '@codemirror/lang-java';
 import {
   bracketMatching,
   codeFolding,
   foldGutter,
+  foldService,
   foldKeymap,
   HighlightStyle,
   indentOnInput,
@@ -35,10 +37,9 @@ const highlighting = syntaxHighlighting(
     { tag: [tags.string, tags.character], class: 'text-token-string' },
     { tag: [tags.number, tags.bool, tags.null], class: 'text-token-value' },
     { tag: tags.comment, class: 'text-token-comment' },
-    { tag: [tags.typeName, tags.className], class: 'text-token-type' },
+    { tag: [tags.typeName, tags.className, tags.propertyName, tags.attributeName, tags.tagName], class: 'text-token-type' },
   ]),
 );
-export const isJavaText = (path: string | null | undefined) => /\.java$/i.test(path ?? '');
 const longLines = new WeakMap<Text, boolean>();
 export function hasLongTextLine(text: Text): boolean {
   if (text.length <= 20000) return false;
@@ -49,18 +50,22 @@ export function hasLongTextLine(text: Text): boolean {
   longLines.set(text, found);
   return found;
 }
-export function javaTextFeatures(path: string | null | undefined, text: Text) {
-  return isJavaText(path) && !hasLongTextLine(text)
-    ? [
-        java(),
-        highlighting,
-        indentOnInput(),
-        indentUnit.of(textIndentation(text)),
-        codeFolding({ placeholderDOM: textFoldPlaceholder }),
-        foldGutter({ markerDOM: textFoldMarker }),
-        keymap.of([...foldKeymap, indentWithTab]),
-      ]
-    : [];
+const foldIndented = foldService.of((state, start) => indentationFold(state.doc, state.doc.lineAt(start).number));
+export function textLanguageFeatures(path: string | null | undefined, text: Text) {
+  const mode = textSyntax(path);
+  if (mode === 'plain' || hasLongTextLine(text)) return [];
+  const language = mode === 'java' ? java() : textStream(mode);
+  if (mode === 'csv') return [language, highlighting];
+  return [
+    language,
+    highlighting,
+    indentOnInput(),
+    indentUnit.of(textIndentation(text)),
+    mode === 'java' ? [] : mode === 'xml' || mode === 'log' || mode === 'properties' ? foldIndented : foldBlocks,
+    codeFolding({ placeholderDOM: textFoldPlaceholder }),
+    foldGutter({ markerDOM: textFoldMarker }),
+    keymap.of([...foldKeymap, indentWithTab]),
+  ];
 }
 export const textSearchFeatures = [
   closeBrackets(),
