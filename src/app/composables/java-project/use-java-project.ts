@@ -1,4 +1,5 @@
 import { computed, onScopeDispose, ref, watch } from 'vue';
+import { useBuildRunner } from './use-build-runner';
 import { javaProject, previewJavaDeployment } from '@/services/java-project.service';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import { useQueryReadOwner } from '@/app/composables/use-query-read-owner';
@@ -143,6 +144,8 @@ export function useJavaProject(host: JavaProjectHost) {
         if (cancelled) return;
         const result = await javaProject(action.kind === 'build' ? { ...action, configuration: prepared!.configuration } : action);
         if (!alive) return;
+        if (action.kind === 'build' && result.taskMode === 'gradle' && result.taskId && result.operation?.kind === 'build')
+          runner.remember(action);
         if (action.kind === 'save' || action.kind === 'locate') accept(result);
         else show(result);
         if (!result.configurationError && (action.kind === 'save' || (result.phase === 'succeeded' && prepare))) await host.changed();
@@ -154,6 +157,7 @@ export function useJavaProject(host: JavaProjectHost) {
     })();
     return pending;
   }
+  const runner = useBuildRunner(snapshot, busy, run);
   const ready = read().catch((error) => feedback.error(error, '读取 Java 工程失败'));
   watch(
     () => useSettingsStore().javaExecutable,
@@ -174,6 +178,7 @@ export function useJavaProject(host: JavaProjectHost) {
     snapshot,
     busy,
     outputShown,
+    runner,
     ready,
     read,
     run,

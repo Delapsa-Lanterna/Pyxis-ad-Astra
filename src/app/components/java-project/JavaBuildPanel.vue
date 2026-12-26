@@ -86,6 +86,17 @@
       >
     </div>
     <template v-if="snapshot.mode === 'gradle'">
+      <FieldRow v-if="recent.length" label="最近执行">
+        <n-select
+          :value="null"
+          size="small"
+          :input-props="{ 'aria-label': '最近执行的 Gradle 任务', role: 'combobox' }"
+          :options="recentOptions"
+          :render-label="renderCodeLabel"
+          placeholder="填入任务和参数"
+          @update:value="(index: number) => project.runner.recall(recent[index]!)"
+        />
+      </FieldRow>
       <FieldRow label="项目任务"
         ><n-select
           v-model:value="tasks"
@@ -119,17 +130,12 @@
       <n-button
         v-if="snapshot.mode === 'gradle'"
         size="small"
-        :disabled="project.busy.value || !snapshot.gradle || (!tasks.length && !argumentsText.trim())"
+        :disabled="!project.runner.available.value"
         type="primary"
-        @click="
-          project.build(
-            tasks,
-            argumentsText.split('\n').filter((value) => value.trim()),
-          )
-        "
+        @click="project.runner.execute"
         >运行 Gradle</n-button
       >
-      <n-button v-else size="small" :disabled="project.busy.value" type="primary" @click="project.build()"
+      <n-button v-else size="small" :disabled="!project.runner.available.value" type="primary" @click="project.runner.execute"
         >使用 javac 编译并生成 JAR</n-button
       >
     </div>
@@ -170,7 +176,7 @@
   </section>
 </template>
 <script setup lang="ts">
-import { computed, h, ref, watch } from 'vue';
+import { computed, h } from 'vue';
 import FieldRow from '@/shared/ui/FieldRow.vue';
 import JavaProjectTasks from './JavaProjectTasks.vue';
 import FieldHints from '@/shared/ui/FieldHints.vue';
@@ -181,7 +187,7 @@ const props = defineProps<{
     JavaProjectModel,
     | 'snapshot'
     | 'busy'
-    | 'build'
+    | 'runner'
     | 'locate'
     | 'deploy'
     | 'detect'
@@ -196,11 +202,19 @@ const props = defineProps<{
     | 'toggleOutput'
   >;
 }>();
-const snapshot = computed(() => props.project.snapshot.value),
-  tasks = ref<string[]>([]),
-  argumentsText = ref(''),
-  target = ref<string | null>(null);
-const targets = computed(() => snapshot.value?.deployTargets ?? []);
+const snapshot = computed(() => props.project.snapshot.value);
+const { tasks, argumentsText, target, targets, recent } = props.project.runner;
+const recentOptions = computed(() =>
+  recent.value.map((item, index) => ({
+    value: index,
+    label:
+      index +
+      1 +
+      ' · ' +
+      (item.tasks.join(' ') || '自定义任务') +
+      (item.arguments.length ? ' · ' + item.arguments.length + ' 项附加内容' : ''),
+  })),
+);
 const renderCodeLabel = (option: { label?: string | number }) => h('span', { class: 'ui-code' }, option.label);
 const gradleSources = { wrapper: '项目 Wrapper', selected: '手动选择的 Gradle', system: '系统 PATH 中的 Gradle' };
 const projectName = (path: string) => (path === ':' ? '根项目' : '子项目 ' + path);
@@ -233,11 +247,4 @@ const taskOptions = computed(() =>
 function isLoaded(path: string) {
   return targets.value.some((target) => normalizeFsPath(path) === normalizeFsPath(snapshot.value!.modRoot + '/' + target));
 }
-watch(
-  targets,
-  (values) => {
-    if (!target.value || !values.includes(target.value)) target.value = values.length === 1 ? values[0]! : null;
-  },
-  { immediate: true },
-);
 </script>
