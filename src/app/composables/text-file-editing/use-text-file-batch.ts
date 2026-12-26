@@ -1,5 +1,4 @@
 import { onScopeDispose, watch } from 'vue';
-import { Transaction } from '@codemirror/state';
 import type { SaveGroup } from '@/stores/save-command.store';
 import type { TextFile } from './use-text-file';
 import type { TextFiles } from './text-files';
@@ -7,7 +6,13 @@ import type { TextFileEdits, FileVersion } from '@/shared/types';
 import { beginSavedWrite, settleSavedContent } from '@/orchestrators/project-sync.orchestrator';
 import { saveTextBatch } from '@/services/text-file-editing.service';
 import { withFileTargets } from '@/orchestrators/window-identity.orchestrator';
-import { displayOffset, readTextContent, sameTextContent, textHistoryPosition, writeTextContent } from '@/shared/runtime/text-document';
+import {
+  textSourceTransaction,
+  readTextContent,
+  sameTextContent,
+  textHistoryPosition,
+  writeTextContent,
+} from '@/shared/runtime/text-document';
 import { normalizeFsPath, pathBelongsToRoot } from '@/shared/lib/paths';
 import { AppError } from '@/shared/lib/errors';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
@@ -217,20 +222,9 @@ export function useTextFileBatch(host: TextFiles, owner: { sessionId: string; mo
         throw error('草稿已变化，请重新生成修改');
     const files = new Set(selected.map(({ document }) => document)),
       before = capture(files);
-    for (const { document, change } of selected) {
-      const content = document.document.content.value;
-      document.document.separateHistory();
-      document.document.dispatch(
-        document.document.state.value.update({
-          changes: change.edits.map((edit) => ({
-            from: displayOffset(content, edit.from),
-            to: displayOffset(content, edit.to),
-            insert: edit.text,
-          })),
-          annotations: Transaction.userEvent.of('input.refactor'),
-        }),
-      );
-      document.document.separateHistory();
+    const prepared = selected.map(({ document, change }) => textSourceTransaction(document.document.state.value, change.edits));
+    for (const [index, { document, change }] of selected.entries()) {
+      document.document.dispatch(prepared[index]!);
       if (change.target) document.pendingPath.value = change.target;
     }
     associate(files);

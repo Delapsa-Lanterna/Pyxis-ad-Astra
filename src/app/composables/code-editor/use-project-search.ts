@@ -25,9 +25,10 @@ export function changedHit(group: HitGroup, hit: CodeHit) {
 export function selectedChanges(groups: HitGroup[], omitted: ReadonlySet<CodeHit>): TextFileEdits {
   const files: TextFileEdits['files'] = [];
   for (const group of groups) {
+    const newline = group.source?.match(/\r\n|[\r\n]/)?.[0] ?? '\n';
     const edits = group.hits
       .filter((hit) => !omitted.has(hit) && changedHit(group, hit))
-      .map((hit) => ({ from: hit.from, to: hit.to, text: hit.insert! }));
+      .map((hit) => ({ from: hit.from, to: hit.to, text: hit.insert!.replace(/\r\n|[\r\n]/g, newline) }));
     if (edits.length) files.push({ file: group.file.path, source: group.source!, target: null, edits });
   }
   return { files };

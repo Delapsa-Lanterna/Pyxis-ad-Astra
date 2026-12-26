@@ -7,7 +7,16 @@ import type { FieldInputs } from './field-inputs';
 import { textSyntax } from './text-syntax';
 import { textLanguageFeatures, textSearchFeatures } from './text-features';
 
-import { hasLongTextLine, separators, codeFor, readTextContent, sameTextContent, type TextContent } from './text-content';
+import {
+  displayOffset,
+  sourceOffset,
+  hasLongTextLine,
+  separators,
+  codeFor,
+  readTextContent,
+  sameTextContent,
+  type TextContent,
+} from './text-content';
 export {
   readTextContent,
   writeTextContent,
@@ -66,6 +75,38 @@ const contentField = StateField.define<TextContent>({
     return { ...value, text: transaction.newDoc, endings, newline: separators[endings.sliceString(0, 1)] ?? '\n' };
   },
 });
+// Reviewed source edits carry exact UTF-16 offsets and separators. Keep them in one undo event.
+export function textSourceTransaction(state: EditorState, edits: readonly { from: number; to: number; text: string }[]) {
+  const original = state.field(contentField);
+  let endings = original.endings,
+    shift = 0,
+    last = 0,
+    uniform = original.uniform;
+  const changes = edits.map((edit) => {
+    const from = displayOffset(original, edit.from),
+      to = displayOffset(original, edit.to);
+    if (edit.from < last || edit.to < edit.from || sourceOffset(original, from) !== edit.from || sourceOffset(original, to) !== edit.to)
+      throw new RangeError('修改范围与原始文本不匹配');
+    last = edit.to;
+    const first = state.doc.lineAt(from).number - 1,
+      end = state.doc.lineAt(to).number - 1;
+    if (first === end && !/[\r\n]/.test(edit.text)) return { from, to, insert: edit.text };
+    const inserted = readTextContent(edit.text);
+    endings = endings.replace(first + shift, end + shift, inserted.endings);
+    shift += inserted.endings.length - (end - first);
+    if (inserted.endings.length && (!inserted.uniform || inserted.newline !== original.newline)) uniform = false;
+    return { from, to, insert: inserted.text };
+  });
+  return state.update({
+    changes,
+    effects:
+      endings === original.endings
+        ? []
+        : restoreContent.of({ ...original, endings, uniform, newline: separators[endings.sliceString(0, 1)] ?? '\n' }),
+    annotations: [isolateHistory.of('full'), Transaction.userEvent.of('input.refactor')],
+  });
+}
+
 export function createTextDocument(
   value: Ref<TextContent>,
   context: Readonly<Ref<EditContext | null>>,

@@ -404,3 +404,36 @@ it('confirms associated dirty files when the selected member is clean', async ()
   expect(host.documents).toHaveLength(2);
   expect(mocks.choose.mock.calls[0]![0].content).toContain('M:/sample/B.java');
 });
+
+it('publishes the exact reviewed mix of UTF-16 offsets and line endings through undo, redo and save', async () => {
+  const { host, batch } = await setup();
+  const a = host.documents[0]!;
+  const source = '\ufeff//星🪐\r\nclass A {\r   int x;\n}\r\n';
+  a.setText(source);
+  const insert = '// new\nclass A {\r\n  int y;\r';
+  const edits = [
+    { from: 0, to: 1, text: '' },
+    { from: source.indexOf('class A'), to: source.indexOf('}'), text: insert },
+  ];
+  await batch.apply({ files: [{ file: a.path.value, source, target: null, edits }] }, async () => {});
+  const result = '//星🪐\r\n' + insert + '}\r\n';
+  const actual = () => writeTextContent(a.document.content.value);
+  expect(actual()).toBe(result);
+  expect(a.undo()).toBe(true);
+  expect(actual()).toBe(source);
+  expect(a.redo()).toBe(true);
+  expect(actual()).toBe(result);
+  await host.save(a);
+  expect(mocks.write.mock.calls[0]![0].files[0]!.text).toBe(result);
+});
+
+it('rejects a range splitting CRLF before applying any earlier file of the same plan', async () => {
+  const { host, batch } = await setup();
+  const proposal = plan(),
+    second = proposal.files[1]!;
+  const between = second.source.indexOf('\n');
+  second.edits = [{ from: between, to: between, text: 'broken' }];
+  await expect(batch.apply(proposal, async () => {})).rejects.toThrow('修改范围');
+  expect(host.documents.map((item) => writeTextContent(item.document.content.value))).toEqual([...sources.values()]);
+  expect(host.documents.every((item) => !item.dirty.value && !item.pendingPath.value && !item.group.value)).toBe(true);
+});
