@@ -83,7 +83,7 @@ const list = useTemplateRef<HTMLElement>('list');
 const feedback = useAppFeedback();
 const batch = 150,
   page = ref(0);
-const empty = computed(() => (project.value || analysis.status.value.includes('就绪') ? '当前范围内没有诊断' : analysis.status.value));
+const empty = problems.empty;
 const groups = computed(() => {
   const files = new Map<string, CodeProblem[]>();
   for (const item of matches.value.slice(page.value * batch, (page.value + 1) * batch)) {

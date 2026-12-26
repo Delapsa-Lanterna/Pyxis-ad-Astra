@@ -28,7 +28,7 @@ function compare(a: Pick<CodeProblem, 'file' | 'start'>, b: Pick<CodeProblem, 'f
 export function useCodeProblems(
   active: Readonly<Ref<TextFile | null>>,
   analysis: ReturnType<typeof useJavaEditor>,
-  supplemental?: { issues: Readonly<Ref<CodeProblem[]>>; pending: Readonly<Ref<boolean>> },
+  supplemental?: { issues: Readonly<Ref<CodeProblem[]>>; pending: Readonly<Ref<boolean>>; refresh?: () => Promise<void> },
 ) {
   const scope = shallowRef<(typeof problemScopes)[number]['value']>('open');
   const severity = shallowRef(''),
@@ -71,12 +71,18 @@ export function useCodeProblems(
       if (!analysis.projectReport.value) return '打开分析范围内的 Java 文件后检查项目';
       return '已检查 ' + analysis.projectReport.value.inspectedFiles + ' 份源码';
     }
-    if (supplemental?.pending.value) return '检查当前文件的游戏引用';
+    if (supplemental?.pending.value) return '正在检查当前文件';
     if (analysis.staleFiles.value.size) return '上次诊断 · 待更新';
     return '';
   });
+  const empty = computed(() => {
+    const file = active.value;
+    return project.value || !file || !analysis.supports(file) || analysis.status.value.includes('就绪')
+      ? '当前范围内没有诊断'
+      : analysis.status.value;
+  });
   function refresh() {
-    return project.value ? analysis.scanProject() : analysis.refresh();
+    return project.value ? analysis.scanProject() : (supplemental?.refresh?.() ?? analysis.refresh());
   }
   async function setScope(value: typeof scope.value) {
     scope.value = value;
@@ -105,5 +111,22 @@ export function useCodeProblems(
           : (entries.find((issue) => compare(issue, position) > 0) ?? entries[0]);
     if (next) await locate(next);
   }
-  return { all, scope, severity, query, selected, matches, scopeIssues, counts, project, status, stale, setScope, refresh, locate, step };
+  return {
+    all,
+    empty,
+    scope,
+    severity,
+    query,
+    selected,
+    matches,
+    scopeIssues,
+    counts,
+    project,
+    status,
+    stale,
+    setScope,
+    refresh,
+    locate,
+    step,
+  };
 }

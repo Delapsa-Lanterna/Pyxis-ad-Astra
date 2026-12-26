@@ -310,6 +310,7 @@ import CodePalette from './CodePalette.vue';
 import CodeProblems from './CodeProblems.vue';
 import CodeConfigurationUses from './CodeConfigurationUses.vue';
 import { useCodeConfiguration } from '@/app/composables/code-editor/use-code-configuration';
+import { useCodeLanguage } from '@/app/composables/code-editor/use-code-language';
 import { useGameProblems } from '@/app/composables/code-editor/use-game-problems';
 import { useCodeProblems } from '@/app/composables/code-editor/use-code-problems';
 import { codeDiagnosticMarks } from '@/app/composables/code-editor/code-diagnostics';
@@ -343,20 +344,31 @@ const { documents, active, location, dirty, label, close, save, saveAll, loadExt
 const archive = computed(() => active.value && analysis.archives.get(active.value));
 const panel = ref(false);
 const results = useTemplateRef<InstanceType<typeof JavaEditorPanels>>('results');
+const language = useCodeLanguage(host);
 const gameChecks = useGameProblems(
   host.game.catalog,
   computed(() => {
     const file = active.value;
+    if (language.input.value) return language.checks.value;
     const report = analysis.current.value;
     if (!file || file.readOnly || !report?.gameArguments?.length) return;
     return { file: report.file, version: report.version, content: file.document.content.value, references: report.gameArguments };
   }),
 );
-const problems = useCodeProblems(active, analysis, gameChecks);
+const problems = useCodeProblems(active, analysis, {
+  issues: computed(() => [...language.issues.value, ...gameChecks.issues.value]),
+  pending: computed(() => language.pending.value || gameChecks.pending.value),
+  refresh: async () => {
+    if (language.input.value) {
+      host.game.catalog.clear();
+      await language.refresh();
+    } else await analysis.refresh();
+  },
+});
 const configuration = useCodeConfiguration(host);
 const marks = computed(() => {
   const file = active.value,
-    issues = analysis.current.value && problems.all.value.filter((item) => item.file === file?.path.value);
+    issues = (analysis.current.value || language.input.value) && problems.all.value.filter((item) => item.file === file?.path.value);
   return file && issues?.length ? codeDiagnosticMarks(file.document.content.value, issues) : null;
 });
 function stepProblem(backward: boolean) {
