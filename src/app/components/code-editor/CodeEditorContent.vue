@@ -309,10 +309,11 @@
           </template>
           <template #project="{ view }">
             <JavaProjectTasks v-if="view === 'output'" :project="host.engineering" compact />
-            <JavaBuildPanel v-else :project="host.engineering" :section="view" /> </template></JavaEditorPanels
+            <JavaBuildPanel v-else :visible="!showOverview" :project="host.engineering" :section="view" /> </template></JavaEditorPanels
       ></template>
       <template #overview
         ><CodeOverview
+          :visible="showOverview"
           :files="documents"
           :sources="project?.sources.value ?? null"
           :status="analysis.status.value"

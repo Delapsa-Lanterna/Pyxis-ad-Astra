@@ -1,4 +1,6 @@
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
+import { ref } from 'vue';
+import { useDeploymentCheck } from './use-deployment-check';
 import { NInput } from 'naive-ui/es/input';
 import JavaProjectSettings from '@/app/components/java-project/JavaProjectSettings.vue';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
@@ -7,16 +9,21 @@ import { mountSetup } from '@/test/unit/mount-setup';
 import { initializeSettingsStore } from '@/stores/settings.store';
 import { createSettingsFixture } from '@/test/fixtures/settings';
 import { useJavaProject } from './use-java-project';
-import type { JavaProjectSnapshot, JavaProjectAction } from '@/shared/types';
+import type { JavaDeployState, JavaProjectSnapshot, JavaProjectAction } from '@/shared/types';
 const mocks = vi.hoisted(() => ({
   run: vi.fn<(action: JavaProjectAction) => Promise<JavaProjectSnapshot>>(),
   error: vi.fn(),
   warning: vi.fn(),
   info: vi.fn(),
+  inspect: vi.fn(),
   preview: vi.fn(),
   choose: vi.fn(),
 }));
-vi.mock('@/services/java-project.service', () => ({ javaProject: mocks.run, previewJavaDeployment: mocks.preview }));
+vi.mock('@/services/java-project.service', () => ({
+  javaProject: mocks.run,
+  inspectJavaDeployment: mocks.inspect,
+  previewJavaDeployment: mocks.preview,
+}));
 vi.mock('@/app/composables/use-app-feedback', () => ({
   useAppFeedback: () => ({ error: mocks.error, warning: mocks.warning, info: mocks.info, choose: mocks.choose }),
 }));
@@ -222,8 +229,9 @@ it('waits for confirmed deployment before releasing the window and exposes compi
       }),
   );
   mocks.preview.mockResolvedValue({
-    source: { path: 'M:/output.jar', bytes: 20 },
-    request: { baseVersions: [{ path: 'M:/sample/jars/main.jar' }] },
+    source: { path: 'M:/output.jar', bytes: 20, fingerprint: 'source' },
+    declared: true,
+    request: { baseVersions: [{ path: 'M:/sample/jars/main.jar', fingerprint: 'target' }] },
     exists: true,
     targetBytes: 10,
   });
@@ -417,4 +425,113 @@ it('runs a snapshot of ordered selections and recalls eight distinct Gradle requ
   await runner.execute();
   expect(mocks.run).toHaveBeenLastCalledWith({ kind: 'build', online: false, configuration: 'configuration', tasks: [], arguments: [] });
   expect(runner.recent.value[0]!.tasks).toEqual([':task8']);
+});
+
+it('checks only the visible target and rejects results from an earlier choice or a released view', async () => {
+  const first = 'jars/first.jar',
+    second = 'jars/second.jar';
+  mocks.run.mockResolvedValue({ ...result, deployTargets: [first, second] });
+  const { value } = mountSetup(() =>
+    useJavaProject({ changed: async () => {}, open: async () => {}, prepare: async () => true, deploy: async () => {} }),
+  );
+  await value.ready;
+  let release!: (state: JavaDeployState) => void;
+  const current: JavaDeployState = {
+    target: { path: 'M:/sample/' + second, fingerprint: 'new' },
+    bytes: 30,
+    declared: true,
+    changedArtifacts: ['modified'],
+    history: [],
+    previous: null,
+  };
+  const stale = { ...current, target: { path: 'M:/sample/' + first, fingerprint: null } };
+  mocks.inspect
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    )
+    .mockResolvedValue(current);
+  const mounted = mountSetup(() => useDeploymentCheck(value));
+  const check = mounted.value;
+  await flushPromises();
+  expect(mocks.inspect).not.toHaveBeenCalled();
+  value.runner.target.value = first;
+  await flushPromises();
+  expect(check.checking.value).toBe(true);
+  value.runner.target.value = second;
+  await flushPromises();
+  release(stale);
+  await flushPromises();
+  expect(check.state.value).toEqual(current);
+  expect(check.checking.value).toBe(false);
+  mocks.inspect.mockRejectedValueOnce(new Error('文件占用'));
+  check.refresh();
+  await flushPromises();
+  expect(check.problem.value).toContain('文件占用');
+  expect(check.state.value).toBeNull();
+  value.snapshot.value!.revision++;
+  await flushPromises();
+  expect(check.problem.value).toBe('');
+  expect(check.state.value).toEqual(current);
+  mocks.inspect.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  );
+  check.refresh();
+  await flushPromises();
+  mounted.wrapper.unmount();
+  release(stale);
+  await flushPromises();
+  expect(check.state.value).toBeNull();
+});
+it('names the exact reviewed versions, separates unsaved inputs and confirms each restore independently', async () => {
+  const target = 'jars/sample.jar';
+  const path = result.modRoot + '/' + target,
+    dirty = ref<string[]>(['M:/sample/README.md']);
+  const key = { entryId: 17, revision: 42 },
+    base = { path, fingerprint: 'after' };
+  const request = { sessionId: 'one', modRoot: result.modRoot, artifact: key, target, baseVersions: [base] };
+  const before = { path, id: '17', fingerprint: 'before', bytes: 150 };
+  const saved = vi.fn(async () => {});
+  mocks.run.mockResolvedValue({
+    ...result,
+    sources: ['M:/sample/src'],
+    buildFiles: ['M:/sample/build.gradle'],
+    build: { id: 'built', mode: 'gradle', task: ':jar', artifacts: [before], inputsChanged: false, milliseconds: 10 },
+  });
+  mocks.preview.mockResolvedValue({ source: before, request, declared: false, exists: true, targetBytes: 160 });
+  const { value } = mountSetup(() =>
+    useJavaProject({
+      changed: async () => {},
+      open: async () => {},
+      prepare: async () => true,
+      deploy: saved,
+      dirtyPaths: () => dirty.value,
+    }),
+  );
+  await value.ready;
+  expect(value.buildWarning.value).toBe('');
+  dirty.value = ['m:/sample/src/Change.java'];
+  expect(value.buildWarning.value).toContain('未保存');
+  dirty.value = ['M:/sample/build.gradle'];
+  value.snapshot.value!.build!.inputsChanged = true;
+  mocks.choose.mockResolvedValueOnce(null);
+  await value.deploy('built', target);
+  expect(mocks.choose.mock.calls.at(-1)![0].content).toMatch(/未列入.*\n.*已变化.*未保存/);
+  expect(saved).not.toHaveBeenCalled();
+  mocks.choose.mockResolvedValueOnce(null);
+  await value.deploy(key, target);
+  const prompt = mocks.choose.mock.calls.at(-1)![0];
+  expect(prompt.title).toBe('恢复上一版 Java 产物？');
+  expect(prompt.content).toMatch(/#17.*\n150 字节 · before\n.*sample.jar\n覆盖 160 字节 · after/);
+  expect(prompt.content).not.toContain('未保存');
+  expect(saved).not.toHaveBeenCalled();
+  mocks.choose.mockResolvedValueOnce('deploy');
+  await value.deploy(key, target);
+  expect(saved).toHaveBeenCalledOnce();
+  expect(saved).toHaveBeenCalledWith(request);
 });

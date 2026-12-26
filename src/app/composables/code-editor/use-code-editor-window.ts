@@ -52,6 +52,7 @@ export function useCodeEditorWindow(view?: () => EditorView | undefined) {
   );
   useCodeSnapshots(host, project.catalog, { supports: analysis.registered });
   const engineering = useJavaProject({
+    dirtyPaths: () => host.documents.filter((file) => file.dirty.value).map((file) => file.path.value),
     changed: async () => {
       await project.refreshSources();
       if (analysis.isStarted()) await analysis.refreshSources([], 'configure');

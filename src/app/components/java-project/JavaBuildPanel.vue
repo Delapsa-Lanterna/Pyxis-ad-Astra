@@ -144,53 +144,20 @@
         >
       </div>
     </template>
-    <template
-      v-if="section !== 'tasks' && snapshot.build && snapshot.build.mode === snapshot.settings.buildMode && snapshot.build.artifacts.length"
-    >
-      <FieldRow readonly label="最近成功任务"
-        ><span class="ui-text-path">
-          {{ snapshot.build.task }} · {{ snapshot.build.milliseconds.toFixed(0) }} ms ·
-          {{ snapshot.build.inputsChanged ? '输入已变化' : '任务完成' }}
-        </span></FieldRow
-      >
-      <FieldRow v-if="snapshot.build.artifacts.some((artifact) => /\.jar$/i.test(artifact.path))" label="部署目标"
-        ><n-select
-          size="small"
-          v-model:value="target"
-          :options="targets.map((value) => ({ label: value, value }))"
-          :render-label="renderCodeLabel"
-          placeholder="选择游戏加载 JAR"
-      /></FieldRow>
-      <FieldRow v-for="artifact in snapshot.build.artifacts" :key="artifact.id" label="产物" readonly>
-        <div class="ui-layout-shrink ui-text-path">
-          <div class="ui-text-wrap">{{ artifact.path }}</div>
-          <div class="ui-text-small ui-text-muted">{{ artifact.bytes }} 字节 · {{ artifact.fingerprint }}</div>
-          <FieldHints :warning="isLoaded(artifact.path) ? '已直接写入游戏加载位置' : ''" />
-        </div>
-        <template #actions>
-          <n-button size="small" :disabled="project.busy.value" @click="project.locate(artifact.id)">定位文件</n-button>
-          <n-button
-            v-if="/\.jar$/i.test(artifact.path)"
-            size="small"
-            :disabled="project.busy.value || !target"
-            @click="project.deploy(artifact.id, target!)"
-            >部署</n-button
-          >
-        </template>
-      </FieldRow>
-    </template>
-    <p v-else-if="section === 'deploy'" class="ui-text-muted ui-text-reset">当前编译模式下还没有成功生成的产物。</p>
+    <JavaDeployments v-if="visible && section !== 'tasks'" :project="project" :compact="section === 'deploy'" />
     <JavaProjectTasks v-if="!section" :project="project" />
   </section>
 </template>
 <script setup lang="ts">
 import { computed, h } from 'vue';
 import FieldRow from '@/shared/ui/FieldRow.vue';
+import JavaDeployments from './JavaDeployments.vue';
 import JavaProjectTasks from './JavaProjectTasks.vue';
 import FieldHints from '@/shared/ui/FieldHints.vue';
-import { normalizeFsPath, pathBelongsToRoot, relativePathFromRoot } from '@/shared/lib/paths';
+import { pathBelongsToRoot, relativePathFromRoot } from '@/shared/lib/paths';
 import type { JavaProjectModel } from '@/app/composables/java-project/use-java-project';
 const props = defineProps<{
+  visible: boolean;
   section?: 'tasks' | 'deploy';
   project: Pick<
     JavaProjectModel,
@@ -200,6 +167,7 @@ const props = defineProps<{
     | 'executing'
     | 'locate'
     | 'deploy'
+    | 'buildWarning'
     | 'detect'
     | 'sync'
     | 'retry'
@@ -213,7 +181,7 @@ const props = defineProps<{
   >;
 }>();
 const snapshot = computed(() => props.project.snapshot.value);
-const { tasks, argumentsText, target, targets, recent } = props.project.runner;
+const { tasks, argumentsText, recent } = props.project.runner;
 const recentOptions = computed(() =>
   recent.value.map((item, index) => ({
     value: index,
@@ -254,7 +222,4 @@ const taskOptions = computed(() =>
       .map((task) => ({ label: task.path, value: task.path })),
   })),
 );
-function isLoaded(path: string) {
-  return targets.value.some((target) => normalizeFsPath(path) === normalizeFsPath(snapshot.value!.modRoot + '/' + target));
-}
 </script>

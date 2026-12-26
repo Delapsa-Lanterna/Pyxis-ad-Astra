@@ -16,7 +16,7 @@
         </div>
       </dl>
     </section>
-    <JavaProjectPanel v-if="engineering" :project="engineering" />
+    <JavaProjectPanel v-if="engineering" :visible="visible" :project="engineering" />
   </section>
 </template>
 <script setup lang="ts">
@@ -28,6 +28,7 @@ import type { useJavaProject } from '@/app/composables/java-project/use-java-pro
 import JavaProjectPanel from '@/app/components/java-project/JavaProjectPanel.vue';
 
 const props = defineProps<{
+  visible: boolean;
   files: TextFile[];
   sources: CodeEditorSources | null;
   status: string;

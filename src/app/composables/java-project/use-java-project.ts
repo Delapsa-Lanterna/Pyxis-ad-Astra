@@ -20,6 +20,7 @@ import type {
 } from '@/shared/types';
 
 export interface JavaProjectHost {
+  dirtyPaths?: () => string[];
   changed: () => Promise<void>;
   open: (path: string, line?: number, column?: number) => Promise<unknown>;
   prepare: (operation: Exclude<JavaProjectOperation, { kind: 'detect' }>) => Promise<boolean>;
@@ -161,6 +162,22 @@ export function useJavaProject(host: JavaProjectHost) {
     })();
     return pending;
   }
+  const buildWarning = computed(() => {
+    const value = snapshot.value;
+    if (!value?.build || value.build.mode !== value.mode) return '';
+    const pending = host
+      .dirtyPaths?.()
+      .some(
+        (path) =>
+          (/\.java$/i.test(path) && value.sources.some((root) => pathBelongsToRoot(path, root))) ||
+          value.buildFiles.some((file) => normalizeFsPath(path) === normalizeFsPath(file)),
+      );
+    return [
+      value.build.inputsChanged ? '构建输入已变化。' : '',
+      pending ? '源码或构建文件还有未保存的修改。' : '',
+      value.build.inputsChanged || pending ? '请重新构建以包含最新修改。' : '',
+    ].join('');
+  });
   const runner = useBuildRunner(snapshot, busy, run);
   const ready = read().catch((error) => feedback.error(error, '读取 Java 工程失败'));
   watch(
@@ -184,6 +201,7 @@ export function useJavaProject(host: JavaProjectHost) {
     outputShown,
     executing,
     runner,
+    buildWarning,
     ready,
     read,
     run,
@@ -229,17 +247,29 @@ export function useJavaProject(host: JavaProjectHost) {
     },
     build: (tasks: string[] = [], args: string[] = []) => run({ kind: 'build', tasks, arguments: args, online: false }),
     locate: (artifact: string) => run({ kind: 'locate', artifact }),
-    deploy(artifact: string, target: string) {
+    deploy(artifact: JavaDeploy['artifact'], target: string) {
       if (busy.value) return pending;
       begin('deploy');
       pending = (async () => {
         try {
           const preview = await previewJavaDeployment(artifact, target);
           if (cancelled) return;
+          const restoring = typeof artifact !== 'string';
+          const file = preview.request.baseVersions[0]!;
           const choice = await choose({
-            title: '部署 Java 产物？',
-            content: `${preview.source.path}\n${preview.source.bytes} 字节\n\n目标：${preview.request.baseVersions[0]!.path}\n${preview.exists ? '覆盖 ' + preview.targetBytes + ' 字节' : '新建文件'}\n替换进入文件历史。`,
-            choices: [{ label: '部署', value: 'deploy', type: 'primary' }],
+            title: restoring ? '恢复上一版 Java 产物？' : '部署 Java 产物？',
+            content: [
+              restoring ? '文件历史 #' + artifact.entryId + ' 的替换前内容' : preview.source.path,
+              preview.source.bytes + ' 字节 · ' + preview.source.fingerprint,
+              '目标文件 ' + file.path,
+              preview.exists ? '覆盖 ' + preview.targetBytes + ' 字节 · ' + file.fingerprint : '新建文件',
+              preview.declared ? 'mod_info.json 已声明该加载路径。' : '当前主 JAR 未列入 mod_info.json 的 jars 数组。',
+              !restoring ? buildWarning.value : '',
+              '文件替换将记入本次会话的历史。',
+            ]
+              .filter(Boolean)
+              .join('\n'),
+            choices: [{ label: restoring ? '恢复上一版' : '部署', value: 'deploy', type: 'primary' }],
             cancelText: '返回',
           });
           if (choice && !cancelled) {
@@ -248,7 +278,7 @@ export function useJavaProject(host: JavaProjectHost) {
             await read();
           }
         } catch (error) {
-          if (alive) feedback.error(error, '部署 Java 产物失败');
+          if (alive) feedback.error(error, typeof artifact === 'string' ? '部署 Java 产物失败' : '恢复上一版 Java 产物失败');
         } finally {
           finish();
         }
