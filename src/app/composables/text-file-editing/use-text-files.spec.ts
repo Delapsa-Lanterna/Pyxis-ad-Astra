@@ -302,6 +302,50 @@ describe('code editor document host', () => {
     expect(useSaveCommandStore().editTargets).toHaveLength(0);
     expect(projectChangeListeners.size).toBe(0);
   });
+  it('preloads ordered files without activating them and reuses each for an explicit open', async () => {
+    const { value: host } = mountSetup(() => createHost());
+    await host.ready;
+    const path = 'M:/sample/A.java',
+      reference = 'R:/library/Other.java';
+    const [first, second, alias] = await Promise.all([
+      host.preload(path),
+      host.preload(reference, 'source'),
+      host.preload('M:/sample/a.java'),
+    ]);
+    expect(first!.created).toBe(true);
+    expect(second!.document.readOnly).toBe(true);
+    expect(alias!.created).toBe(false);
+    expect(alias!.document).toBe(first!.document);
+    expect(host.documents).toEqual([first!.document, second!.document]);
+    expect(host.active.value).toBeNull();
+    expect(host.location.value).toBeNull();
+    expect(host.recent.value).toHaveLength(0);
+    expect(host.preview.value).toBeNull();
+    expect(mocks.load).toHaveBeenCalledOnce();
+    first!.document.document.locate(1, 6);
+    await host.openFiles([{ path }]);
+    expect(host.active.value).toBe(first!.document);
+    expect(first!.document.document.state.value.selection.main.head).toBe(5);
+    await host.openFiles([{ path, line: 1, column: 3 }]);
+    expect(first!.document.document.state.value.selection.main.head).toBe(2);
+    expect(await host.openSnapshot(reference, 'ignored')).toBe(second!.document);
+    expect(mocks.load).toHaveBeenCalledOnce();
+    expect(host.documents).toHaveLength(2);
+  });
+  it('releases failed and duplicate preload participants and stays responsive', async () => {
+    const { value: host } = mountSetup(() => createHost());
+    await host.ready;
+    mocks.load.mockRejectedValueOnce(new Error('moved'));
+    await expect(host.preload('M:/sample/moved')).rejects.toThrow('moved');
+    const path = 'M:/sample/present';
+    const file = await host.preload(path);
+    mocks.load.mockResolvedValueOnce(loaded(path));
+    const alias = await host.preload('M:/sample/alias');
+    expect(alias!.document).toBe(file!.document);
+    expect(alias!.created).toBe(false);
+    expect(host.documents).toHaveLength(1);
+    expect(useSaveCommandStore().editTargets).toHaveLength(1);
+  });
   it('delivers queued batches in order and continues after a failed file', async () => {
     const { value: host } = mountSetup(() => createHost());
     await host.ready;

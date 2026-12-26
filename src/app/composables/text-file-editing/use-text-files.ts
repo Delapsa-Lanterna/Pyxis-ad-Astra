@@ -111,50 +111,56 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
     );
     return pending;
   }
+  function find(path: string) {
+    const key = normalizeFsPath(path);
+    return documents.find((file) => normalizeFsPath(file.path.value) === key);
+  }
   function activate(path: string, temporary = false) {
-    const file = documents.find((file) => normalizeFsPath(file.path.value) === normalizeFsPath(path))!;
+    const file = find(path)!;
     if (!temporary) keep(file);
     active.value = file;
     location.value = { path };
   }
-  function locate(document: TextFile, file: TextFileOpen) {
-    if (file.line !== undefined) document.document.locate(file.line, file.column);
+  async function obtain(path: string, source?: string) {
+    if (disposed) return null;
+    const existing = find(path);
+    if (existing) return { document: existing, created: false };
+    const document = createTextFile(owner, path, source, source === undefined ? activate : undefined);
+    opening.add(document);
+    try {
+      await document.load();
+      if (disposed) {
+        document.dispose();
+        return null;
+      }
+      // 读取过程中已有标签可能跟随外部改名，正式读取也可能返回同一文件的规范路径。
+      const current = find(document.path.value);
+      if (current) {
+        document.dispose();
+        return { document: current, created: false };
+      }
+      documents.push(document);
+      return { document, created: true };
+    } catch (error) {
+      document.dispose();
+      throw error;
+    } finally {
+      opening.delete(document);
+    }
   }
   async function openFiles(files: TextFileOpen[], temporary: boolean) {
     const results: TextFileOpenResult[] = [];
     let selected: { document: TextFile; file: TextFileOpen; created: boolean } | null = null;
     for (const file of files) {
-      if (disposed) break;
-      let document = documents.find((entry) => normalizeFsPath(entry.path.value) === normalizeFsPath(file.path));
-      let created = false;
       try {
-        if (!document) {
-          document = createTextFile(owner, file.path, undefined, activate);
-          opening.add(document);
-          try {
-            await document.load();
-          } finally {
-            opening.delete(document);
-          }
-          if (disposed) {
-            document.dispose();
-            break;
-          }
-          const existing = documents.find((entry) => normalizeFsPath(entry.path.value) === normalizeFsPath(document!.path.value));
-          if (existing) {
-            document.dispose();
-            document = existing;
-          } else {
-            documents.push(document);
-            created = true;
-          }
-        }
-        locate(document, file);
+        const opened = await obtain(file.path);
+        if (!opened) break;
+        const { document, created } = opened;
+        if (file.line !== undefined) document.document.locate(file.line, file.column);
         if (!temporary) keep(document);
         selected = { document, file, created };
         results.push({ path: document.path.value, diagnostic: null });
       } catch (error) {
-        if (document && !documents.includes(document)) document.dispose();
         results.push({ path: file.path, diagnostic: errorDiagnosticOf(error) });
       }
     }
@@ -337,22 +343,13 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
     ready,
     settle: () => queue,
     openFiles: (files: TextFileOpen[], temporary = false) => serialize(() => openFiles(files, temporary)),
+    preload: (path: string, source?: string) => serialize(() => obtain(path, source)),
     openSnapshot: (path: string, source: string, temporary = false) =>
       serialize(async () => {
-        if (disposed) return null;
-        let document = documents.find((entry) => normalizeFsPath(entry.path.value) === normalizeFsPath(path));
-        const created = !document;
-        if (!document) {
-          document = createTextFile(owner, path, source);
-          await document.load();
-          if (disposed) {
-            document.dispose();
-            return null;
-          }
-          documents.push(document);
-        }
-        await select(document, temporary, created);
-        return disposed ? null : document;
+        const opened = await obtain(path, source);
+        if (!opened) return null;
+        await select(opened.document, temporary, opened.created);
+        return disposed ? null : opened.document;
       }),
     async closeSnapshot(path: string) {
       const file = documents.find((file) => file.readOnly && file.path.value === path);
