@@ -180,7 +180,9 @@ pub fn release_window(label: &str) -> AppResult<()> {
 mod tests;
 
 mod documents;
+mod inspection;
 pub use documents::{core_root, documents, location, reveal_path};
+pub use inspection::inspect;
 #[cfg(test)]
 mod file_tests;
 mod files;

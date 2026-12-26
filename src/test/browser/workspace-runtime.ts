@@ -5,6 +5,7 @@ import { createLocationChannel } from './location-channel';
 import { createWorkspaceProject } from './project';
 import { workspaceRoots, coreRoot, gameRoot, gameTablePaths } from './sample-data';
 import { readGameCsv } from './format';
+import { inspectBrowserDraft } from './inspection';
 import { dispatch as dispatchScene } from './runtime/commands';
 import { createSettingsFixture } from '../fixtures/settings';
 import { jsonFileFixture } from '../fixtures/json-file';
@@ -436,6 +437,8 @@ export function createBrowserWorkspace(
       }
       case 'reveal_code_path':
         throw new Error('在桌面版中可使用系统文件管理器');
+      case 'inspect_code_document':
+        return inspectBrowserDraft(String(args.format), String(args.text));
       case 'code_editor_documents': {
         const source = sourceList(receiver).find((entry) =>
           args.source === null ? entry === projects[0] : entry.manifest.sessionId === args.source,

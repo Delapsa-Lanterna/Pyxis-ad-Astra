@@ -67,7 +67,7 @@ pub fn core_root(identity: WindowIdentity) -> AppResult<FsRootBoundary> {
     authorized_root(identity, None)
 }
 
-const DOCUMENT_BYTES: usize = 4 * 1024 * 1024;
+pub(super) const DOCUMENT_BYTES: usize = 4 * 1024 * 1024;
 
 fn read_document(
     root: &FsRootBoundary,

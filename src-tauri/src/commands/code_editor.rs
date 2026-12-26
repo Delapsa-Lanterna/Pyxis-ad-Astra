@@ -1,7 +1,7 @@
 use crate::errors::{AppError, AppResult, ErrorDiagnostic};
 use crate::models::code_editor::{
     CodeDestination, CodeDocument, CodeEditorDelivery, CodeEditorOpen, CodeEditorSources,
-    CodeFileOperation, CodeFilePreview,
+    CodeFileOperation, CodeFilePreview, CodeFormat, CodeInspection,
 };
 use crate::models::{FileEntry, TextFileOpenResult};
 use crate::services::{code_editor, query_root_files, windows};
@@ -17,6 +17,11 @@ pub fn code_editor_sources(window: WebviewWindow) -> AppResult<CodeEditorSources
 pub fn code_editor_core_files(window: WebviewWindow) -> AppResult<Vec<FileEntry>> {
     let identity = windows::current_window_context(window.label())?.identity;
     query_root_files(&code_editor::core_root(identity)?)
+}
+
+#[command_macros::command(async)]
+pub fn inspect_code_document(format: CodeFormat, text: String) -> AppResult<CodeInspection> {
+    code_editor::inspect(format, &text)
 }
 
 #[command_macros::command(async)]

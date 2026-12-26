@@ -28,6 +28,7 @@ export function readGameCsv(text: string, previous?: readonly CsvRowRecord[]) {
   const rows: CsvRow[] = [];
   const layouts = new Map<CsvRow | string, RowLayout>();
   const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  let quoteStart = 0;
   let start = end < 0 ? text.length : end + 1,
     column = start,
     value = '',
@@ -43,7 +44,10 @@ export function readGameCsv(text: string, previous?: readonly CsvRowRecord[]) {
       if (text[next] === '"') {
         value += '"';
         i = next;
-      } else quoted = !quoted;
+      } else {
+        quoted = !quoted;
+        if (quoted) quoteStart = i;
+      }
     } else if (char === undefined || (!quoted && (char === ',' || char === '\n'))) {
       let stop = i;
       if (char !== ',') while (stop > start && text[stop - 1] === '\r') stop--;
@@ -66,7 +70,20 @@ export function readGameCsv(text: string, previous?: readonly CsvRowRecord[]) {
       start = column;
     } else value += char;
   }
-  const table = { header: [...header], rows, render, locate };
+  const table = { header: [...header], rows, render, locate, inspect };
+  function inspect() {
+    if (quoted) return quoteStart;
+    return rows.map((row, index) => {
+      const { start, values, raw, isComment } = layouts.get(previous?.[index]?.rowKey ?? row)!;
+      let at = start;
+      const ends = raw.map((cell) => {
+        const end = at + cell.length;
+        at = end + 1;
+        return end;
+      });
+      return { start, ends, values, comment: isComment };
+    });
+  }
   function locate(index: number, field: string) {
     const layout = layouts.get(previous?.[index]?.rowKey ?? rows[index]!);
     if (!layout?.raw.length) return undefined;

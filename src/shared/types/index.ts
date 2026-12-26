@@ -289,6 +289,7 @@ export type {
   CodeFileOperation,
   CodeDocument,
   CodeDestination,
+  CodeInspection,
   CodeLocation,
 } from './code-editor.types';
 export type * from './file-content.types';

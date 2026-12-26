@@ -1,4 +1,5 @@
 use crate::errors::ErrorDiagnostic;
+use crate::models::file_content::JsonFileContent;
 use crate::models::{CsvTableKey, EntityKind, TextFileOpen, project_identity};
 use serde::{Deserialize, Serialize};
 
@@ -112,4 +113,35 @@ pub struct CodeFilePreview {
     pub files: Vec<String>,
     pub directories: Vec<String>,
     pub bytes: usize,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CodeFormat {
+    Json,
+    Csv,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CodeCsvRow {
+    pub start: usize,
+    pub ends: Vec<usize>,
+    pub values: Vec<String>,
+    pub comment: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum CodeInspection {
+    Json {
+        file: JsonFileContent,
+    },
+    Csv {
+        header: Vec<String>,
+        rows: Vec<CodeCsvRow>,
+    },
+    Problem {
+        offset: usize,
+        diagnostic: ErrorDiagnostic,
+    },
 }

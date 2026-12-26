@@ -1,6 +1,7 @@
 import { commandChannel, invokeCommand, invokeSaveCommand, type SaveCommandRequest } from '@/shared/runtime/command.runtime';
 import type {
   CodeDestination,
+  CodeInspection,
   ErrorDiagnostic,
   CodeFileChange,
   CodeFileOperation,
@@ -16,6 +17,10 @@ import type {
 
 export function queryCodeEditorSources() {
   return invokeCommand<CodeEditorSources>('code_editor_sources');
+}
+
+export function inspectCodeDocument(format: 'json' | 'csv', text: string) {
+  return invokeCommand<CodeInspection>('inspect_code_document', { format, text });
 }
 
 export function queryCodeCoreFiles() {

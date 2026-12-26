@@ -8,6 +8,7 @@ export const commandOwners = {
     'code_editor_sources',
     'code_editor_core_files',
     'code_editor_documents',
+    'inspect_code_document',
     'preview_code_files',
     'reveal_code_path',
     'locate_code_record',

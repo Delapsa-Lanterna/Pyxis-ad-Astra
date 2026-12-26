@@ -1,3 +1,4 @@
+import type { JsonFileContent } from './file-content.types';
 import type { EntityRecord } from './entity-query.types';
 import type { ErrorDiagnostic } from './error.types';
 import type { TextFileOpen } from './text-file-editing.types';
@@ -28,6 +29,11 @@ export interface CodeFileRoot {
   readOnly: boolean;
 }
 export type CodeDocument = { kind: 'text'; text: string } | { kind: 'large' | 'binary' } | { kind: 'problem'; diagnostic: ErrorDiagnostic };
+
+export type CodeInspection =
+  | { kind: 'json'; file: JsonFileContent }
+  | { kind: 'csv'; header: string[]; rows: { start: number; ends: number[]; values: string[]; comment: boolean }[] }
+  | { kind: 'problem'; offset: number; diagnostic: ErrorDiagnostic };
 
 export interface CodeEditorSources {
   fileRoots: CodeFileRoot[];
