@@ -7,6 +7,7 @@ import { verifyJavaAnalysis } from './preview/cases/java-analysis.mjs';
 import { verifyJavaQueries } from './preview/cases/java-queries.mjs';
 import { verifySourceActions } from './preview/cases/source-actions.mjs';
 import { verifyCodeWorkspace } from './preview/cases/code-workspace.mjs';
+import { verifyGameLog } from './preview/cases/game-log.mjs';
 import { verifyJavaProject } from './preview/cases/java-project.mjs';
 
 const { values } = parseArgs({
@@ -17,6 +18,7 @@ await runBrowser('preview', values, async ({ browser, newPage, artifacts }) => {
   const errors = /** @type {string[]} */ ([]);
   const scenes = [
     { id: 'java-project', run: verifyJavaProject },
+    { id: 'game-log', run: verifyGameLog },
     { id: 'code-workspace', run: verifyCodeWorkspace },
     { id: 'workspace', run: null },
     { id: 'editors', run: verifyEditors },

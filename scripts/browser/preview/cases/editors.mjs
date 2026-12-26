@@ -34,14 +34,17 @@ export async function verifyEditors(page, output) {
     '收起项目树',
     '展开大纲',
     '诊断与引用',
+    '运行当前构建 (Ctrl+Shift+B)',
+    '任务、输出与部署',
     '查找与替换',
     '保存',
     '保存全部',
     'Java 操作',
   ]);
   for (const control of await controls.all()) {
-    assert.equal((await control.innerText()).trim(), '');
-    assert.equal(await control.locator('svg').count(), 1);
+    const build = (await control.getAttribute('aria-label')) === '运行当前构建 (Ctrl+Shift+B)';
+    assert.equal((await control.innerText()).trim(), build ? '构建' : '');
+    assert.equal(await control.locator('svg').count(), build ? 0 : 1);
     assert.ok(await control.getAttribute('aria-label'));
     assert.ok(await control.getAttribute('title'));
   }
@@ -196,7 +199,10 @@ export async function verifyEditors(page, output) {
     await handle.press(label.includes('大纲') ? 'ArrowLeft' : 'ArrowUp');
     assert.notEqual(await handle.getAttribute('aria-valuenow'), before);
   }
-  await editor.getByText('已分析的打开文件没有诊断', { exact: true }).waitFor();
+  const problems = editor.getByRole('region', { name: '诊断列表' });
+  await problems.getByText('当前范围内没有诊断', { exact: true }).waitFor();
+  assert.equal(await problems.getByText('已打开文件', { exact: true }).isVisible(), true);
+  assert.equal(await problems.locator('.code-result-entry').count(), 0);
   await editor.getByRole('button', { name: '关闭结果面板', exact: true }).click();
   assert.equal(await editor.locator('.cm-editor').count(), 1);
   checks.push({ name: 'pointer resize, keyboard resize, collapse restoration and single text view', pass: true });

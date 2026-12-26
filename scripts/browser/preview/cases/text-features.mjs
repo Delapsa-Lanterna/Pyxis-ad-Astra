@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 
 /** @param {import('playwright').Page|import('playwright').FrameLocator} editor */
 export async function verifyTextFeatures(editor) {
+  const menu = editor.locator('.window-context-menu');
   const input = editor.getByRole('textbox', { name: '文件内容' });
   await input.fill('');
   await editor.getByRole('button', { name: '保存', exact: true }).click();
@@ -18,7 +19,7 @@ export async function verifyTextFeatures(editor) {
   for (let index = 0; index < 5; index++) await input.press('Shift+ArrowRight');
   await editor.locator('.cm-selectionMatch').first().waitFor();
   await input.click({ button: 'right' });
-  await editor.getByText('全选', { exact: true }).click();
+  await menu.getByText('全选', { exact: true }).click();
   assert.equal(
     await input.evaluate((element) => element.ownerDocument.getSelection()?.toString()),
     'value value',
@@ -29,7 +30,7 @@ export async function verifyTextFeatures(editor) {
   await input.press('Control+z');
   assert.equal(await input.innerText(), 'value value');
   await input.click({ button: 'right' });
-  await editor.getByText('刷新', { exact: true }).click();
+  await menu.getByText('刷新', { exact: true }).click();
   assert.equal(await input.innerText(), 'value value');
   const source = 'class Sample {\n  void run() {\n    int value = 1; // value\n  }\n}';
   await input.fill(source);
