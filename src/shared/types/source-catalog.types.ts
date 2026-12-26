@@ -25,5 +25,6 @@ export interface SourceCatalogPayload {
 export interface ImageSourceOptionsPayload {
   sessionId: string;
   directories: string[];
+  children?: boolean;
   missionId: string | null;
 }

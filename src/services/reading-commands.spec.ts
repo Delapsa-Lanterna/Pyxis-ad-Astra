@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { queryTableIndex, querySessionCsvRowPreview, queryCsvRowResources } from './csv-table.service';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
-import { querySourceOptionCatalog, queryImageSourceOptions } from './source-catalog.service';
+import { querySourceOptionCatalog, queryImageSourceOptions, queryTextureDirectory } from './source-catalog.service';
 import { querySessionHullReferences } from './hull-reference.service';
 import {
   queryEntityLocations,
@@ -64,6 +64,12 @@ const cases: Array<[string, () => Promise<unknown>, object, unknown]> = [
     'query_image_source_options',
     () => queryImageSourceOptions(sessionId, ['graphics/backgrounds'], null),
     { sessionId, directories: ['graphics/backgrounds'], missionId: null },
+    [],
+  ],
+  [
+    'query_image_source_options',
+    () => queryTextureDirectory(sessionId, 'graphics/backgrounds'),
+    { sessionId, directories: ['graphics/backgrounds'], missionId: null, children: true },
     [],
   ],
   [

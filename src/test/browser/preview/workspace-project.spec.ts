@@ -1163,6 +1163,36 @@ describe('complete browser workspace fixtures', () => {
       ['turretSprite[3]', 'graphics/example03.png', 'core'],
     ]);
   });
+  it('pages texture directories by actual path and hands off the owning resource to the media query', async () => {
+    const workspace = createBrowserWorkspace();
+    const { sessionId } = workspace.projects.find(({ manifest }) => manifest.modRoot.endsWith('/Polaris_Prime'))!.manifest;
+    const ref = workspace.projects.find(({ manifest }) => manifest.modRoot.endsWith('/Kratogen_TA'))!.manifest;
+    await workspace.invoke('main', 'set_reference_sources', { sessionIds: [ref.sessionId] });
+    const read = async (directory: string, children = true) =>
+      (
+        (await workspace.invoke('main', 'query_image_source_options', {
+          payload: { sessionId, directories: [directory], children, missionId: null },
+        })) as T.SourceOptionGroup[]
+      ).flatMap((g) => g.options);
+    const top = await read('.');
+    expect(top.filter((o) => o.value === 'graphics/')).toEqual([expect.objectContaining({ label: 'graphics', resourceRef: null })]);
+    expect(top.some((o) => o.value.startsWith('graphics/portraits'))).toBe(false);
+    const path = 'graphics/portraits/Kratogen_m_1.png';
+    const resource = (await read('graphics/portraits')).find((o) => o.value === path)!.resourceRef!;
+    expect(resource).toMatchObject({
+      source: 'reference',
+      ownerKind: 'texture',
+      relPath: path,
+      reference: { sessionId: ref.sessionId, modRoot: ref.modRoot },
+    });
+    const media = (await workspace.invoke('main', 'query_resource_data_urls', {
+      payload: { sessionId, resources: [resource] },
+    })) as T.ResourceDataUrlBatchResult;
+    expect(media.entries[0]!.dataUrl).toBe(gameImages.get(ref.modRoot + '/' + path));
+    expect((await read('graphics', false)).find((o) => o.value === path)!.resourceRef).toBeNull();
+    await workspace.invoke('main', 'set_reference_sources', { sessionIds: [] });
+    expect((await read('graphics/portraits')).some((o) => o.value === path)).toBe(false);
+  });
   it('delivers resource failures per item and withdraws closed reference sources', async () => {
     const workspace = createBrowserWorkspace(),
       owner = workspace.projects[0]!,

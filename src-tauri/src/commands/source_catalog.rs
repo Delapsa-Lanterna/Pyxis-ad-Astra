@@ -17,5 +17,6 @@ pub fn query_image_source_options(
         &payload.session_id,
         &payload.directories,
         payload.mission_id.as_deref(),
+        payload.children,
     )
 }

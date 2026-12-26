@@ -1,6 +1,9 @@
 use crate::errors::{AppError, AppResult};
 use crate::io::{FsRootBoundary, forward_slash_relative_path, validate_walk_entry};
-use crate::models::{ResourceSource, SourceOption, SourceOptionGroup};
+use crate::models::{ResourceOwnerKind, ResourceSource, SourceOption, SourceOptionGroup};
+use crate::services::project::resources::{
+    resource_identity::apply_reference_origin, resource_ref,
+};
 use crate::services::project::session::{lock_ready_session, session_handle};
 use crate::services::project::sources::core;
 use std::collections::BTreeSet;
@@ -11,6 +14,7 @@ pub fn query_image_source_options(
     session_id: &str,
     directories: &[String],
     mission_id: Option<&str>,
+    children: bool,
 ) -> AppResult<Vec<SourceOptionGroup>> {
     let handle = session_handle(session_id)?;
     let (mod_root, game_root, references) = {
@@ -59,12 +63,21 @@ pub fn query_image_source_options(
             if !path.exists() {
                 continue;
             }
-            for entry in WalkDir::new(&path) {
+            let walk = WalkDir::new(&path);
+            let walk = if children {
+                walk.min_depth(1).max_depth(1)
+            } else {
+                walk
+            };
+            for entry in walk {
                 let entry = entry.map_err(|error| {
                     AppError::message("io.walk_failed", error.to_string()).at_path(&path)
                 })?;
                 validate_walk_entry(entry.path(), "image candidate")?;
-                if entry.file_type().is_file()
+                if children && entry.file_type().is_dir() {
+                    let path = boundary.resolve_absolute(entry.path(), "image subdirectory")?;
+                    paths.insert(forward_slash_relative_path(boundary.root(), &path) + "/");
+                } else if entry.file_type().is_file()
                     && matches!(
                         entry
                             .path()
@@ -87,10 +100,19 @@ pub fn query_image_source_options(
                     .expect("image has a file name")
                     .to_string_lossy()
                     .into_owned(),
-                value,
                 origin,
                 description: None,
-                resource_ref: None,
+                resource_ref: (children && !value.ends_with('/')).then(|| {
+                    let path = mission_id.map(|id| format!("data/missions/{id}/{value}"));
+                    let path = path.as_deref().unwrap_or(&value);
+                    let mut image =
+                        resource_ref(origin, path, ResourceOwnerKind::Texture, path, "texture");
+                    if let Some(owner) = &reference {
+                        apply_reference_origin(&mut image, owner);
+                    }
+                    image
+                }),
+                value,
                 template_value: None,
                 template_max: None,
             })
@@ -154,7 +176,8 @@ mod image_tests {
             "graphics/icons/sub".into(),
             "missing".into(),
         ];
-        let groups = query_image_source_options(&manifest.session_id, &directories, None).unwrap();
+        let groups =
+            query_image_source_options(&manifest.session_id, &directories, None, false).unwrap();
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0].origin, ResourceSource::Mod);
         assert_eq!(groups[0].options.len(), 4);
@@ -173,8 +196,46 @@ mod image_tests {
                 .all(|option| option.resource_ref.is_none())
         );
         assert_eq!(groups[0].options[0].label, "b.jpeg");
+        let top =
+            query_image_source_options(&manifest.session_id, &[".".into()], None, true).unwrap();
+        let directory = top[0]
+            .options
+            .iter()
+            .find(|v| v.value == "graphics/")
+            .unwrap();
+        assert!(directory.resource_ref.is_none());
+        let children = query_image_source_options(
+            &manifest.session_id,
+            &["graphics/icons".into()],
+            None,
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            children[0]
+                .options
+                .iter()
+                .map(|v| v.value.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "graphics/icons/b.jpeg",
+                "graphics/icons/c.gif",
+                "graphics/icons/shared.png",
+                "graphics/icons/sub/"
+            ]
+        );
+        assert!(children[0].options[3].resource_ref.is_none());
+        assert_eq!(children[1].options.len(), 1);
+        let image = children[1].options[0].resource_ref.as_ref().unwrap();
+        assert_eq!(image.rel_path, "graphics/icons/core.png");
+        assert_eq!(image.source, ResourceSource::Core);
+        assert_eq!(image.owner_kind, ResourceOwnerKind::Texture);
+        assert!(
+            query_image_source_options(&manifest.session_id, &["../outside".into()], None, true)
+                .is_err()
+        );
         let mission =
-            query_image_source_options(&manifest.session_id, &[".".into()], Some("sample"))
+            query_image_source_options(&manifest.session_id, &[".".into()], Some("sample"), false)
                 .unwrap();
         assert_eq!(
             mission[0]
@@ -185,26 +246,34 @@ mod image_tests {
             ["icon.jpg", "sub/extra.png"]
         );
         assert!(
-            query_image_source_options(&manifest.session_id, &[], None)
+            query_image_source_options(&manifest.session_id, &[], None, false)
                 .unwrap()
                 .is_empty()
         );
         assert!(
-            query_image_source_options(&manifest.session_id, &["missing".into()], None)
+            query_image_source_options(&manifest.session_id, &["missing".into()], None, false)
                 .unwrap()
                 .is_empty()
         );
         for invalid in ["../outside", "/absolute", "graphics/../other"] {
             assert!(
-                query_image_source_options(&manifest.session_id, &[invalid.into()], None).is_err()
+                query_image_source_options(&manifest.session_id, &[invalid.into()], None, false)
+                    .is_err()
             );
         }
         assert!(
-            query_image_source_options(&manifest.session_id, &[".".into()], Some("../outside"))
-                .is_err()
+            query_image_source_options(
+                &manifest.session_id,
+                &[".".into()],
+                Some("../outside"),
+                false
+            )
+            .is_err()
         );
         release_project_session(&manifest.session_id).unwrap();
-        assert!(query_image_source_options(&manifest.session_id, &directories, None).is_err());
+        assert!(
+            query_image_source_options(&manifest.session_id, &directories, None, false).is_err()
+        );
         root.close().unwrap();
     }
 
@@ -233,8 +302,17 @@ mod image_tests {
                 .unwrap();
         fs::rename(&parked, link).unwrap();
         assert!(
-            query_image_source_options(&manifest.session_id, &["graphics/icons".into()], None)
+            query_image_source_options(&manifest.session_id, &["graphics".into()], None, true)
                 .is_err()
+        );
+        assert!(
+            query_image_source_options(
+                &manifest.session_id,
+                &["graphics/icons".into()],
+                None,
+                false
+            )
+            .is_err()
         );
         release_project_session(&manifest.session_id).unwrap();
         root.close().unwrap();

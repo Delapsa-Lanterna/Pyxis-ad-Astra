@@ -123,6 +123,7 @@ pub enum ResourceOwnerKind {
     SpecialItems,
     Submarkets,
     MarketConditions,
+    Texture,
 }
 
 impl From<EntityKind> for ResourceOwnerKind {

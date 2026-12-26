@@ -87,7 +87,7 @@ export const projectCapabilities = [
     },
     {
       capability: 'source-query',
-      names: ['querySourceOptionCatalog', 'queryImageSourceOptions'],
+      names: ['querySourceOptionCatalog', 'queryImageSourceOptions', 'queryTextureDirectory'],
       owners: readOwners,
     },
   ]),

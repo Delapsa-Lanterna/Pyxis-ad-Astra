@@ -29,6 +29,10 @@ export function queryImageSourceOptions(sessionId: string, directories: string[]
   return readLiveSessionQuery(readImageOptions, sessionId, { directories, missionId }, signal);
 }
 
+export function queryTextureDirectory(sessionId: string, directory: string, signal?: AbortSignal) {
+  return readLiveSessionQuery(readImageOptions, sessionId, { directories: [directory], missionId: null, children: true }, signal);
+}
+
 const readSourceOptions = new CachedSessionQuery<Omit<SourceCatalogPayload, 'sessionId'>, SourceOptionGroup[]>({
   queryKind: 'csv-source-options',
   load: ({ sessionId, parameters }) =>

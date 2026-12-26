@@ -5,7 +5,7 @@ import { createGameCsv, readGameCsv } from './format';
 import { applyGameCsvPatches, gameCsvIndex, gameCsvRows, savedGameCsv } from './csv';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { cell, isCsvBusinessRow } from '@/shared/lib/starsector';
-import { gameSourceOptions, rowPreview, tableIcon, weaponThumbnail } from './source-options';
+import { gameImageOptions, gameSourceOptions, rowPreview, tableIcon, weaponThumbnail } from './source-options';
 import { createShipSpec, createSystemSpec, createSkillSpec } from '@/domain/entity-write/spec-construction';
 import { createWeaponSpec } from '@/domain/entity-write/spec-construction';
 import { miscConfigDefinition } from '@/domain/misc-config';
@@ -676,15 +676,7 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
     return { resourceRef: row && isCsvBusinessRow(row, table) ? rowPreview(groups, table, row) : null };
   }
   if (command === 'query_image_source_options')
-    return groups.map(({ source, origin, reference }) => ({
-      origin,
-      ...(origin === 'reference' ? { reference } : {}),
-      options: [...gameImages.keys()]
-        .filter((path) => path.startsWith(source.manifest.modRoot + '/'))
-        .map((path) => path.slice(source.manifest.modRoot.length + 1))
-        .filter((path) => (payload.directories as string[]).some((directory) => path.startsWith(directory + '/')))
-        .map((value) => ({ label: value.split('/').at(-1), value, origin, description: null, resourceRef: null })),
-    }));
+    return gameImageOptions(groups, [...gameImages.keys()], payload as unknown as T.ImageSourceOptionsPayload);
   if (command === 'query_csv_source_options') return gameSourceOptions(groups, String(payload.source));
   throw Error('Unsupported game dataset query: ' + command);
 }

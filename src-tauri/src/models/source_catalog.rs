@@ -37,6 +37,8 @@ pub struct SourceCatalogPayload {
 pub struct ImageSourceOptionsPayload {
     pub session_id: ProjectSessionId,
     pub directories: Vec<String>,
+    #[serde(default)]
+    pub children: bool,
     #[serde(deserialize_with = "super::serde_fields::deserialize_non_empty_string")]
     pub mission_id: Option<String>,
 }

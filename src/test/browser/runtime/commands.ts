@@ -354,13 +354,20 @@ export async function dispatch(command: string, args: Record<string, unknown>, m
         })),
       };
     case 'query_image_source_options': {
-      const { directories, missionId } = args.payload as { directories: string[]; missionId: string | null };
+      const { directories, missionId, children } = args.payload as { directories: string[]; missionId: string | null; children?: boolean };
       return [
         {
           origin: 'mod',
           options: directories.map((directory) => {
             const value = directory === '.' ? 'sample.png' : directory + '/sample.png';
-            return { label: 'sample.png', value, description: missionId, resourceRef: null, origin: 'mod' };
+            const relPath = missionId ? 'data/missions/' + missionId + '/' + value : value;
+            return {
+              label: 'sample.png',
+              value,
+              description: missionId,
+              resourceRef: children ? { source: 'mod', ownerKind: 'texture', relPath, ownerId: relPath, key: 'texture' } : null,
+              origin: 'mod',
+            };
           }),
         },
       ];

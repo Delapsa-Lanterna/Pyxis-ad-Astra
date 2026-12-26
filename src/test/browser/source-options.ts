@@ -311,3 +311,36 @@ export function gameSourceOptions(groups: Group[], query: string) {
   }
   return result;
 }
+
+export function gameImageOptions(groups: Group[], paths: readonly string[], request: T.ImageSourceOptionsPayload) {
+  const seen = new Set<string>(),
+    results: T.SourceOptionGroup[] = [];
+  const mission = request.missionId ? 'data/missions/' + request.missionId + '/' : '';
+  for (const { source, origin, reference } of groups) {
+    const root = source.manifest.modRoot + '/' + mission;
+    const candidates = new Set<string>();
+    for (const directory of request.directories) {
+      const prefix = directory === '.' ? '' : directory + '/';
+      for (const path of paths) {
+        if (!path.startsWith(root + prefix)) continue;
+        const relative = path.slice(root.length);
+        const slash = relative.indexOf('/', prefix.length);
+        candidates.add(request.children && slash >= 0 ? relative.slice(0, slash + 1) : relative);
+      }
+    }
+    const options: T.SourceOption[] = [];
+    const owner = origin === 'reference' ? { reference } : {};
+    for (const value of [...candidates].sort()) {
+      if (seen.has(value)) continue;
+      seen.add(value);
+      const folder = value.endsWith('/');
+      const resourceRef: T.ResourceRef | null =
+        request.children && !folder
+          ? { ...owner, source: origin, ownerKind: 'texture', key: 'texture', ownerId: mission + value, relPath: mission + value }
+          : null;
+      options.push({ label: value.split('/').at(folder ? -2 : -1)!, value, origin, description: null, resourceRef });
+    }
+    if (options.length) results.push({ origin, options, ...owner });
+  }
+  return results;
+}

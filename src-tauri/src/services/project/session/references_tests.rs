@@ -302,13 +302,28 @@ fn reference_priority_content_and_lifecycle() {
         "beta"
     );
     let images =
-        images::query_image_source_options(&a.session_id, &["graphics".into()], None).unwrap();
+        images::query_image_source_options(&a.session_id, &["graphics".into()], None, false)
+            .unwrap();
     assert!(images.iter().any(|group| {
         group
             .reference
             .as_ref()
             .is_some_and(|reference| reference.session_id == b.session_id)
     }));
+    let children =
+        images::query_image_source_options(&a.session_id, &["graphics".into()], None, true)
+            .unwrap();
+    let texture = option_resource(&children, "graphics/beta.png");
+    assert_eq!(resource_source(texture), b.session_id);
+    assert!(
+        resources::query_resource_data_urls(&a.session_id, vec![texture.clone()])
+            .unwrap()
+            .entries[0]
+            .data_url
+            .as_ref()
+            .unwrap()
+            .ends_with("Ag==")
+    );
     let configs = options(&a, "config:designTypes");
     assert_eq!(owner(&configs, "shared"), ResourceSource::Reference);
     let target = JointEditRoot {

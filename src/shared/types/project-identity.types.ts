@@ -22,6 +22,7 @@ export const RESOURCE_OWNER_KINDS = [
   'specialItems',
   'submarkets',
   'marketConditions',
+  'texture',
 ] as const;
 
 export type ResourceOwnerKind = (typeof RESOURCE_OWNER_KINDS)[number];
