@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, readFile, readdir, rename } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { commodityText } from '../sample.mjs';
+import { immersiveFiles, samplePng } from '../../shared/performance-samples.mjs';
 import { until } from '../runtime.mjs';
 
 /** @param {import('playwright').Page} page */
@@ -32,12 +34,28 @@ function comparison(page) {
 
 /** @param {import('./registry.mjs').DesktopCase} context */
 export async function codeWorkspace({ launch, fixture, options, check, artifacts }) {
-  if (!options.game) throw Error('Code workspace requires --game for Java 17');
+  if (!options.game || options.mod) throw Error('Code workspace requires --game and generated samples');
   await mkdir(join(fixture.mod, 'src'), { recursive: true });
+  const weapon = 'weapon_7';
+  const missing = 'weapon_8';
+  const defaults = JSON.parse(await readFile(new URL('../../../schemas/spec-defaults.json', import.meta.url), 'utf8'));
+  const files = immersiveFiles(defaults, 0, 'weapons', 9);
+  for (const [path, body] of files) {
+    if (!path.startsWith('data/weapons/') || path.endsWith(missing + '.wpn')) continue;
+    const target = join(fixture.mod, path);
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, body);
+  }
+  await mkdir(join(fixture.mod, 'graphics'));
+  await writeFile(join(fixture.mod, 'graphics/sample.png'), Buffer.from(samplePng, 'base64'));
   const source = [
     'class Orbit {',
     '  int value() {return 1;}',
-    '  int run() {return value();}',
+    '  int run(com.fs.starfarer.api.SettingsAPI settings) {settings.getWeaponSpec("' +
+      weapon +
+      '"); settings.getWeaponSpec("' +
+      missing +
+      '"); settings.getCommoditySpec("sample_1"); return value();}',
     ...Array.from({ length: 240 }, (_, i) => '  // ' + i + ' ' + 'abcdefgh'.repeat(35)),
     '}',
   ].join('\r\n');
@@ -169,6 +187,53 @@ export async function codeWorkspace({ launch, fixture, options, check, artifacts
     assert.equal(state.projects, 1);
     await search.fill('');
     await search.press('Enter');
+  });
+  /** @param {string} id */
+  async function navigate(id) {
+    await surface.press('Control+f');
+    const find = page.getByRole('textbox', { name: '查找', exact: true });
+    await find.fill(id);
+    await find.press('Enter');
+    await find.press('Escape');
+    await surface.press('F12');
+  }
+  await check('a CSV row without a weapon spec is reported without opening a target', async () => {
+    await navigate(missing);
+    await page
+      .locator('.n-message')
+      .filter({ hasText: /weapon_8.*未列入可用候选/s })
+      .waitFor();
+    assert.equal(app.context.pages().length, 2);
+    assert.equal(await main.locator('.csv-cell-selected').count(), 0);
+  });
+  await check('F12 on a commodity argument focuses the matching ID cell in the main window', async () => {
+    await navigate('sample_1');
+    const cell = main.locator('.csv-cell-selected[data-column-key="id"]');
+    await cell.locator('textarea:focus').waitFor({ state: 'attached' });
+    assert.equal((await cell.locator('.csv-cell-value').innerText()).trim(), 'sample_1');
+    assert.match((await cell.locator('textarea').getAttribute('aria-label')) ?? '', /第 2 行.*sample_1/);
+    await main.screenshot({ path: join(artifacts, 'java-game-table-native.png') });
+    await entry.click();
+    assert.equal(app.context.pages().length, 2);
+  });
+  await check('F12 opens a bound weapon argument at its read-only identity and preserves the source', async () => {
+    await navigate(weapon);
+    const opened = () => app.context.pages().find((candidate) => candidate !== page && candidate !== main);
+    await until(opened, 'weapon spec window');
+    const spec = opened();
+    assert.ok(spec);
+    const id = spec.locator('[data-field-path="id"]:focus input');
+    await id.waitFor();
+    assert.equal(await id.inputValue(), weapon);
+    assert.equal(await id.isEditable(), false);
+    await spec.screenshot({ path: join(artifacts, 'java-game-weapon-native.png') });
+    await spec.locator('.titlebar').getByRole('button', { name: '关闭', exact: true }).click();
+    await until(() => spec.isClosed(), 'weapon spec released');
+    await entry.click();
+    assert.equal(app.context.pages().length, 2);
+    assert.equal(await readFile(join(fixture.mod, 'src/Orbit.java'), 'utf8'), source);
+    assert.equal(await readFile(join(fixture.mod, 'data/weapons/weapon_7.wpn'), 'utf8'), files.get('data/weapons/weapon_7.wpn'));
+    assert.equal(await readFile(fixture.table, 'utf8'), commodityText());
   });
   await check('source watcher refreshes the tree and preserves the edited document on rename', async () => {
     const moved = join(fixture.mod, 'src/Moved.java');
