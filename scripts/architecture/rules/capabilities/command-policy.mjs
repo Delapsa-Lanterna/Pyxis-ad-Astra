@@ -8,6 +8,8 @@ export const commandOwners = {
     'code_editor_sources',
     'code_editor_core_files',
     'code_editor_documents',
+    'preview_code_files',
+    'reveal_code_path',
     'subscribe_code_editor',
     'finish_code_editor_open',
   ],
@@ -103,6 +105,7 @@ export const commandOwners = {
 };
 
 export const saveActionOwners = {
+  'src/services/code-editor.service.ts': ['change_code_files'],
   'src/services/java-project.service.ts': ['deploy_java_artifact'],
   'src/services/misc-config.service.ts': ['save_misc_config', 'delete_misc_config'],
   'src/services/project-sync.service.ts': ['refresh_project_sources'],

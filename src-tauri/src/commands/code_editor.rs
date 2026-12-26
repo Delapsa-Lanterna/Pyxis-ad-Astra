@@ -1,6 +1,7 @@
 use crate::errors::{AppError, AppResult};
 use crate::models::code_editor::{
-    CodeDocument, CodeEditorDelivery, CodeEditorOpen, CodeEditorSources,
+    CodeDocument, CodeEditorDelivery, CodeEditorOpen, CodeEditorSources, CodeFileOperation,
+    CodeFilePreview,
 };
 use crate::models::{FileEntry, TextFileOpenResult};
 use crate::services::{code_editor, query_root_files, windows};
@@ -64,4 +65,28 @@ pub fn finish_code_editor_open(
     results: Vec<TextFileOpenResult>,
 ) -> AppResult<()> {
     code_editor::finish(window.label(), &key, results)
+}
+
+#[command_macros::command(async)]
+pub fn preview_code_files(
+    window: WebviewWindow,
+    operation: CodeFileOperation,
+) -> AppResult<CodeFilePreview> {
+    code_editor::preview_files(
+        windows::current_window_context(window.label())?.identity,
+        operation,
+    )
+}
+
+#[command_macros::command(async)]
+pub fn reveal_code_path(
+    window: WebviewWindow,
+    source: Option<String>,
+    path: Option<String>,
+) -> AppResult<()> {
+    code_editor::reveal_path(
+        windows::current_window_context(window.label())?.identity,
+        source.as_deref(),
+        path.as_deref(),
+    )
 }

@@ -1,5 +1,5 @@
 use crate::errors::ErrorDiagnostic;
-use crate::models::TextFileOpen;
+use crate::models::{TextFileOpen, project_identity};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
@@ -49,4 +49,32 @@ pub enum CodeDocument {
     Large,
     Binary,
     Problem { diagnostic: ErrorDiagnostic },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum CodeFileOperation {
+    CreateFile { target: String, text: String },
+    CreateDirectory { target: String },
+    Move { source: String, target: String },
+    Copy { source: String, target: String },
+    Delete { source: String },
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeFileChange {
+    pub session_id: String,
+    pub mod_root: String,
+    pub operation: CodeFileOperation,
+    pub review: String,
+}
+project_identity::impl_session_mod_scope_required!(CodeFileChange);
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeFilePreview {
+    pub request: CodeFileChange,
+    pub files: Vec<String>,
+    pub directories: Vec<String>,
+    pub bytes: usize,
 }

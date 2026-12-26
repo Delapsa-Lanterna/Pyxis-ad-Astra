@@ -32,3 +32,21 @@ export interface CodeEditorDelivery {
   key: string;
   files: TextFileOpen[];
 }
+
+export type CodeFileOperation =
+  | { kind: 'createFile'; target: string; text: string }
+  | { kind: 'createDirectory'; target: string }
+  | { kind: 'move' | 'copy'; source: string; target: string }
+  | { kind: 'delete'; source: string };
+export interface CodeFileChange {
+  sessionId: string;
+  modRoot: string;
+  operation: CodeFileOperation;
+  review: string;
+}
+export interface CodeFilePreview {
+  request: CodeFileChange;
+  files: string[];
+  directories: string[];
+  bytes: number;
+}

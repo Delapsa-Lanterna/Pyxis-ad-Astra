@@ -1,5 +1,7 @@
 use crate::errors::{AppError, AppResult, CommittedStage};
-use crate::io::{FsRootBoundary, PathReadBatch, validate_safe_relative_path, validate_walk_entry};
+use crate::io::{
+    FileReadBatch, FsRootBoundary, PathReadBatch, validate_safe_relative_path, validate_walk_entry,
+};
 use crate::models::file_content::{CsvSource, JsonSource};
 use crate::models::{
     FileChangeKind, FileChangeRecord, FileChangeReplayDirection, FileSnapshot, FileVersion,
@@ -1222,9 +1224,73 @@ fn changeset_apply_error(apply_error: AppError, rollback_errors: &[String]) -> A
     )
 }
 
+/// Capture an existing file or tree as an insertion. The inverse is the exact deletion.
+pub(crate) fn snapshot_insertion(
+    path: &Path,
+    max_bytes: usize,
+    max_entries: usize,
+) -> AppResult<(FileChangeRecord, usize)> {
+    let metadata =
+        fs::symlink_metadata(path).map_err(|error| AppError::from(error).at_path(path))?;
+    io::validate_walk_metadata(path, &metadata, "file operation")?;
+    let reader = FileReadBatch::default();
+    let mut bytes = 0;
+    let mut read = |item: &Path| {
+        let data = reader
+            .read_limited(item, max_bytes - bytes)
+            .map_err(|error| error.at_path(item))?
+            .ok_or_else(|| {
+                AppError::message(
+                    "write.snapshot_bytes",
+                    format!("文件操作超过 {max_bytes} 字节，请分批处理"),
+                )
+                .at_path(item)
+            })?;
+        bytes += data.len();
+        Ok::<_, AppError>(snapshot_content(data))
+    };
+    let (kind, after_files, (after_text, after_data_base64)) = if metadata.is_dir() {
+        (
+            FileChangeKind::Directory,
+            snapshot_members(path, max_entries, read)?,
+            (None, None),
+        )
+    } else if metadata.is_file() {
+        (FileChangeKind::File, Vec::new(), read(path)?)
+    } else {
+        return Err(
+            AppError::message("write.snapshot_type", "仅可操作普通文件和目录").at_path(path),
+        );
+    };
+    Ok((
+        FileChangeRecord {
+            kind,
+            before_path: path.to_string_lossy().into_owned(),
+            after_path: path.to_string_lossy().into_owned(),
+            before_exists: false,
+            before_text: None,
+            before_data_base64: None,
+            before_files: Vec::new(),
+            after_exists: true,
+            after_text,
+            after_data_base64,
+            after_files,
+        },
+        bytes,
+    ))
+}
+
 fn snapshot_directory(path: &Path) -> AppResult<Vec<FileSnapshot>> {
+    snapshot_members(path, usize::MAX, snapshot_file_content)
+}
+
+fn snapshot_members(
+    path: &Path,
+    max_entries: usize,
+    mut read: impl FnMut(&Path) -> AppResult<(Option<String>, Option<String>)>,
+) -> AppResult<Vec<FileSnapshot>> {
     let mut files = Vec::new();
-    for entry in WalkDir::new(path).into_iter() {
+    for entry in WalkDir::new(path).follow_root_links(false).into_iter() {
         let entry = entry.map_err(|error| {
             AppError::context(
                 format!("遍历目录失败 ({})", path.display()),
@@ -1234,6 +1300,13 @@ fn snapshot_directory(path: &Path) -> AppResult<Vec<FileSnapshot>> {
         validate_walk_entry(entry.path(), "directory snapshot")?;
         if entry.depth() == 0 {
             continue;
+        }
+        if files.len() == max_entries {
+            return Err(AppError::message(
+                "write.snapshot_entries",
+                format!("目录包含超过 {max_entries} 项，请分批处理"),
+            )
+            .at_path(path));
         }
         let rel_path = entry
             .path()
@@ -1248,30 +1321,30 @@ fn snapshot_directory(path: &Path) -> AppResult<Vec<FileSnapshot>> {
                 data_base64: None,
             });
         } else {
-            files.push(snapshot_file(entry.path(), rel_path)?);
+            let (text, data_base64) = read(entry.path())?;
+            files.push(FileSnapshot {
+                rel_path,
+                text,
+                data_base64,
+            });
         }
     }
     files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     Ok(files)
 }
 
-fn snapshot_file(path: &Path, rel_path: String) -> AppResult<FileSnapshot> {
-    let (text, data_base64) = snapshot_file_content(path)?;
-    Ok(FileSnapshot {
-        rel_path,
-        text,
-        data_base64,
-    })
-}
-
 fn snapshot_file_content(path: &Path) -> AppResult<(Option<String>, Option<String>)> {
     let (_, bytes) = io::read_authorized_bytes(path)?;
+    Ok(snapshot_content(bytes))
+}
+
+fn snapshot_content(bytes: Vec<u8>) -> (Option<String>, Option<String>) {
     if text::binary(&bytes) {
-        return Ok((None, Some(STANDARD.encode(bytes))));
+        return (None, Some(STANDARD.encode(bytes)));
     }
     match String::from_utf8(bytes) {
-        Ok(text) => Ok((Some(text), None)),
-        Err(error) => Ok((None, Some(STANDARD.encode(error.into_bytes())))),
+        Ok(text) => (Some(text), None),
+        Err(error) => (None, Some(STANDARD.encode(error.into_bytes()))),
     }
 }
 

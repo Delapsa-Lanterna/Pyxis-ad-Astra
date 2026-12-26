@@ -1,9 +1,9 @@
 use crate::errors::{AppError, AppResult};
-use crate::io::{FileReadBatch, FsRootBoundary};
+use crate::io::{self, FileReadBatch, FsRootBoundary};
 use crate::models::WindowIdentity;
 use crate::models::code_editor::CodeDocument;
 use crate::parsers::game::text;
-use crate::services::project;
+use crate::services::{project, system_open};
 use std::path::Path;
 
 use super::sources::{core_boundary, owner_session};
@@ -85,4 +85,19 @@ pub fn documents(
         }
     }
     Ok(result)
+}
+
+/// Locate an authorized file, or open a source directory when no relative path is supplied.
+pub fn reveal_path(
+    identity: WindowIdentity,
+    source: Option<&str>,
+    path: Option<&str>,
+) -> AppResult<()> {
+    let root = authorized_root(identity, source)?;
+    let path = match path {
+        Some(path) => root.resolve_relative(path, "Code location")?,
+        None => root.root().to_owned(),
+    };
+    io::validate_walk_entry(&path, "Code location")?;
+    system_open::open_path(&path)
 }

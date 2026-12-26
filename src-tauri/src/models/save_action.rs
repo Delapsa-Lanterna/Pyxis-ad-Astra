@@ -4,6 +4,7 @@ use super::{
     MiscConfigWrite, ModInfoSave, SaveEdit, SessionModScope, SourceRefresh, SpecSave,
     TextBatchSave, TextSave, TextTranscode,
 };
+use crate::models::code_editor::CodeFileChange;
 use crate::models::java_project::JavaDeploy;
 use serde::Deserialize;
 
@@ -22,6 +23,7 @@ pub enum SaveAction {
     SaveEditorSpec(SpecSave),
     SaveTextFile(TextSave),
     SaveTextBatch(TextBatchSave),
+    ChangeCodeFiles(CodeFileChange),
     DeployJavaArtifact(JavaDeploy),
     TranscodeFileToUtf8(TextTranscode),
     SaveCsvPatch(CsvSave),
@@ -50,6 +52,7 @@ impl SaveAction {
             Self::SaveEditorSpec(input) => input,
             Self::SaveTextFile(input) => input,
             Self::SaveTextBatch(input) => input,
+            Self::ChangeCodeFiles(input) => input,
             Self::DeployJavaArtifact(input) => input,
             Self::TranscodeFileToUtf8(input) => input,
             Self::CreateCsvTable(input) => input,
@@ -96,7 +99,10 @@ impl SaveAction {
             Self::RecreateJsonSources(input) => &mut input.plan.base_versions,
             Self::SaveMiscConfig(input) => &mut input.base_versions,
             Self::DeleteMiscConfig(input) => &mut input.base_versions,
-            Self::ApplyFileChangeSet(_) | Self::RefreshProjectSources(_) => &mut [],
+            // Explicit reviews must still match the exact selection after queue handoff.
+            Self::ChangeCodeFiles(_)
+            | Self::ApplyFileChangeSet(_)
+            | Self::RefreshProjectSources(_) => &mut [],
         }
     }
 }

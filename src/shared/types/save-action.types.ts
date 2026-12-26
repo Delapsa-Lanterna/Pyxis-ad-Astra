@@ -1,3 +1,4 @@
+import type { CodeFileChange } from './code-editor.types';
 import type { SaveEdit } from './write-commit.types';
 import type { SpecSave } from './spec-editor.types';
 import type { TextTranscode } from './text-editor.types';
@@ -16,6 +17,7 @@ export type SaveAction =
   | { kind: 'save_editor_spec'; input: SpecSave }
   | { kind: 'save_text_file'; input: TextSave }
   | { kind: 'save_text_batch'; input: TextBatchSave }
+  | { kind: 'change_code_files'; input: CodeFileChange }
   | { kind: 'deploy_java_artifact'; input: JavaDeploy }
   | { kind: 'transcode_file_to_utf8'; input: TextTranscode }
   | { kind: 'create_csv_table'; input: Pick<CsvSave, 'sessionId' | 'modRoot' | 'table' | 'baseVersions'> }

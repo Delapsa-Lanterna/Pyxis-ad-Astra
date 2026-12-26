@@ -1,5 +1,16 @@
-import { commandChannel, invokeCommand } from '@/shared/runtime/command.runtime';
-import type { CodeDocument, FileEntry, CodeEditorDelivery, TextFileOpenResult, CodeEditorOpen, CodeEditorSources } from '@/shared/types';
+import { commandChannel, invokeCommand, invokeSaveCommand, type SaveCommandRequest } from '@/shared/runtime/command.runtime';
+import type {
+  CodeFileChange,
+  CodeFileOperation,
+  CodeFilePreview,
+  WriteResult,
+  CodeDocument,
+  FileEntry,
+  CodeEditorDelivery,
+  TextFileOpenResult,
+  CodeEditorOpen,
+  CodeEditorSources,
+} from '@/shared/types';
 
 export function queryCodeEditorSources() {
   return invokeCommand<CodeEditorSources>('code_editor_sources');
@@ -20,4 +31,14 @@ export function subscribeCodeEditor(receive: (delivery: CodeEditorDelivery) => v
 }
 export function finishCodeEditorOpen(key: string, results: TextFileOpenResult[]) {
   return invokeCommand<void>('finish_code_editor_open', { key, results });
+}
+
+export function previewCodeFiles(operation: CodeFileOperation) {
+  return invokeCommand<CodeFilePreview>('preview_code_files', { operation });
+}
+export function changeCodeFiles(payload: CodeFileChange, request?: SaveCommandRequest) {
+  return invokeSaveCommand<WriteResult>('change_code_files', { payload }, [], request);
+}
+export function revealCodePath(source: string | null, path: string | null) {
+  return invokeCommand<void>('reveal_code_path', { source, path });
 }

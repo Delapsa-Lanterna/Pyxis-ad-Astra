@@ -10,7 +10,7 @@
 
 - `src-tauri/src/commands/code_editor.rs`：文件打开、订阅和接纳回执命令。
 - `src-tauri/src/services/code_editor.rs`：按窗口持有的文件 FIFO 请求和完成回执。
-- `src-tauri/src/services/code_editor/`：正式项目及可引用来源分组查询。
+- `src-tauri/src/services/code_editor/`：正式项目及可引用来源分组查询、文件读取、文件操作预览与修改。
 - `src/app/components/code-editor/`：项目工作区布局、来源分组与区域操作。
 - `src/app/composables/code-editor/`：所属文件请求、来源浏览实例、Java 和窗口关闭装配。
 - `src/services/code-editor.service.ts`：文件请求和接收的类型化传输。
@@ -27,6 +27,7 @@
 - `src-tauri/src/services/project/session.rs`：正式就绪会话授权。
 - `src-tauri/src/services/project/session/references.rs`：已发布可引用会话顺序和修订。
 - `src-tauri/src/services/project/sources/core.rs`：所属项目的 Core 根目录。
+- `src-tauri/src/services/system_open.rs`：所属工程或正式来源的系统目录打开和文件定位。
 - `src-tauri/src/services/windows.rs`：窗口创建、复用和请求接纳。
 - `src/app/components/file-browser/file-tree-renderers.ts`：目录、文件及受限条目的图标和读取状态展示。
 - `src/app/components/java-analysis/`：Java 诊断、引用和修改预览。
@@ -61,6 +62,7 @@
 ### 装配
 
 - `src-tauri/src/lib.rs`：命令登记及窗口销毁后的队列释放。
+- `src-tauri/src/services/project_save.rs`：当前项目的文件操作排队、实际写入与历史交接。
 - `src/app/CodeEditorApp.vue`：窗口壳与编辑器内容装配。
 - `src/main.ts`：代码编辑器窗口的按需根装载。
 
@@ -103,6 +105,8 @@
 - Ctrl+Shift+F 和 Ctrl+Shift+H 在项目栏切换全文查找和替换。查找支持大小写、Unicode 全字和可取消正则，正则替换接受编号组、命名组、完整匹配和转义换行。窄窗口保留用户打开的检索区域。分批结果按来源、文件及行列呈现，二进制、超限和失败单列。
 - 每次检索最多显示 2,500 处，超过结果上限、预览过大或读取失败时阻止批量替换。仅当前项目可选择修改，预览按处展示前后文并显式确认。查询、草稿与来源变化撤销确认，通过关联草稿共同撤销与保存。
 - 项目符号在后台线程按文件语言提取，先交付已打开正文，待改名路径替代原路径，每次保留至多 25,000 项。草稿变化和文件目录失效结束旧结果。符号只提供定位，Java 语义查询以分析服务为准。
+- 当前项目支持新建文件和目录、复制、移动、改名、删除。新建包含缺少的父目录，复制和移动以已有目录为目标；同路径的大小写改名保留请求拼写。引用和独立 Core 快照只交付定位与读取。
+- 文件操作预览交付全部文件、目录与字节数，单次内容至多 32 MiB，目录内至多 4,096 项。执行时在根事务内复核操作、完整范围与内容，冲突终止写入。实际变化由同一条文件历史交付撤销和重做。
 - 文件目录按需读取，重叠源码根按 Windows 路径去重。来源接纳及文件变更结束旧读取，打开与保存继续核对实际文件。
 - Ctrl+Tab 按访问顺序切换，Ctrl+PageUp 和 Ctrl+PageDown 按标签顺序切换；中键或 Ctrl+W 关闭文件，Ctrl+Shift+T 按已关闭位置重新读取，Ctrl+Shift+S 保存全部。
 - 原生打开请求必须按接纳顺序交付，每项持有所属结果。

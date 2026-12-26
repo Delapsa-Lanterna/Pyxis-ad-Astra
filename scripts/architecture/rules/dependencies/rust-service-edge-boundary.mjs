@@ -7,6 +7,8 @@ const allowedServiceEdges = new Set([
   'java_project -> app_settings',
   'java_analysis -> java_project',
   'code_editor -> java_project',
+  'code_editor -> system_open',
+  'project_save -> code_editor',
   'app_lifecycle -> java_project',
   'project_sync -> java_project',
   'app_lifecycle -> windows',

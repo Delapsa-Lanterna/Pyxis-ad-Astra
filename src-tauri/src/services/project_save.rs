@@ -1,5 +1,6 @@
 use crate::diagnostics;
 use crate::errors::{AppError, AppResult};
+use crate::models::code_editor::CodeFileOperation;
 use crate::models::{
     EntityIdentityChange, EntityKind, FileChangeReplayDirection, SaveAction, SaveEdit, SaveRequest,
     WriteContent, WriteResult,
@@ -11,7 +12,7 @@ use crate::services::project::write::{
 };
 use crate::services::write_transactions::WriteTransaction;
 use crate::services::{
-    json_file, misc_config, project, project_sync, text_editor, text_file_editing,
+    code_editor, json_file, misc_config, project, project_sync, text_editor, text_file_editing,
     write_transactions,
 };
 use serde::Serialize;
@@ -24,6 +25,9 @@ pub async fn submit_project_save(
     owner: String,
     request: SaveRequest,
 ) -> AppResult<WriteResult<Value>> {
+    if let SaveAction::ChangeCodeFiles(input) = &request.action {
+        code_editor::authorize_file_owner(&owner, input)?;
+    }
     let (root, session, reason) = match &request.action {
         SaveAction::RefreshProjectSources(input) => (
             project::current_project_manifest(&input.session_id)?.mod_root,
@@ -144,6 +148,16 @@ pub(crate) fn execute_save_action(mut action: SaveAction) -> AppResult<WriteResu
     trace.record_stage("transaction", timer, Vec::new);
     let timer = trace.timer();
     let (result, label) = match action {
+        SaveAction::ChangeCodeFiles(input) => (
+            json_result(&transaction, code_editor::change_files(&input)?)?,
+            match input.operation {
+                CodeFileOperation::CreateFile { .. } => "新建文件",
+                CodeFileOperation::CreateDirectory { .. } => "新建目录",
+                CodeFileOperation::Move { .. } => "移动或重命名",
+                CodeFileOperation::Copy { .. } => "复制文件或目录",
+                CodeFileOperation::Delete { .. } => "删除文件或目录",
+            },
+        ),
         SaveAction::DeployJavaArtifact(input) => (
             json_result(&transaction, deployment::write(&input)?)?,
             "部署 Java 产物",

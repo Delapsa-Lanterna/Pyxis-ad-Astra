@@ -105,7 +105,7 @@ impl WriteTransaction {
         result.session_updates = session_updates::refresh_committed_sessions(
             &self.root,
             self.session_id.as_deref(),
-            &result.changes,
+            &result,
         )?;
         trace.record_stage("projection", timer, Vec::new);
         let timer = trace.timer();
@@ -171,11 +171,8 @@ pub fn replay(
     result.history = io::retry_committed(&transaction.root, CommittedStage::History, || {
         file_history::accept_replay(&transaction.root, direction, &entry)
     })?;
-    result.session_updates = session_updates::refresh_committed_sessions(
-        &transaction.root,
-        Some(session),
-        &result.changes,
-    )?;
+    result.session_updates =
+        session_updates::refresh_committed_sessions(&transaction.root, Some(session), &result)?;
     let versions = io::retry_committed(&transaction.root, CommittedStage::Identity, || {
         services::query_identity_versions(session, &result.identity_changes)
     })?;

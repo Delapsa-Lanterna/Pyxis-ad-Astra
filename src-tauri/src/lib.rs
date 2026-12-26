@@ -158,6 +158,8 @@ pub fn run() {
                     commands::code_editor_sources,
                     commands::code_editor_core_files,
                     commands::code_editor_documents,
+                    commands::preview_code_files,
+                    commands::reveal_code_path,
                     commands::subscribe_code_editor,
                     commands::finish_code_editor_open,
                     commands::register_window_save_receiver,

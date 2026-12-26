@@ -284,6 +284,9 @@ export type {
   CodeEditorSource,
   CodeEditorSources,
   CodeFileRoot,
+  CodeFileChange,
+  CodeFilePreview,
+  CodeFileOperation,
   CodeDocument,
 } from './code-editor.types';
 export type * from './file-content.types';

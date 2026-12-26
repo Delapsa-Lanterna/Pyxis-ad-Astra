@@ -15,6 +15,8 @@
 ### 消费
 
 - `src-tauri/src/models/save_action.rs`：保存请求及封闭业务动作。
+- `src-tauri/src/services/code_editor.rs`：按实际发起窗口核对所属项目身份。
+- `src-tauri/src/services/code_editor/files.rs`：代码窗口所属文件操作的范围与确认版本复核、文件及目录快照交付。
 - `src-tauri/src/services/java_project/deployment.rs`：成功 Java 产物的授权、指纹核对与二进制修改。
 - `src-tauri/src/services/json_file.rs`：Variant 与 Skin 文件保存及身份操作。
 - `src-tauri/src/services/misc_config.rs`：已登记配置文件的实际保存与删除。
@@ -92,3 +94,4 @@
 - 结果必须由实际提交决定，引用通知失败保留提交结果并交付诊断。
 - 项目队列必须覆盖来源确认、业务准备、文件执行、失败恢复、历史及正式内容登记。
 - 文本批次必须在同次根事务内核对全部来源并提交文件内容与改名，交付一次文件历史和实际版本集合。
+- 文件操作先核对发起代码窗口与项目归属，再由业务服务在根事务内复核完整预览。排队期间的前序提交保留用户原有确认依据。
