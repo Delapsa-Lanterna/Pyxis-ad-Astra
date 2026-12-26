@@ -3,6 +3,8 @@
     class="app-frame editor-window-app editor-page editor-spec-page ui-content-contained ui-layout-grid ui-layout-clip ui-layout-stretch ui-text-normal"
     :data-theme="settings.theme"
     :inert="handoffLocked"
+    @focusin="source.track"
+    @pointerdown.capture="source.track"
   >
     <div v-if="loading && !contentReady" class="editor-window-status ui-text-muted ui-layout-grid ui-layout-stretch">
       <strong class="editor-window-status-value ui-emphasis ui-text-normal">正在加载</strong>
@@ -105,6 +107,7 @@
 
 <script setup lang="ts">
 import { provideFieldInputs } from '@/shared/runtime/field-inputs';
+import { useFormSource } from '@/app/composables/code-editor/use-form-source';
 import { useContextMenuScope } from '@/app/composables/use-context-menu';
 import { computed, onMounted, onUnmounted, provide } from 'vue';
 import { specSchemaContext } from '@/app/composables/spec-editor/spec-schema-context';
@@ -194,7 +197,19 @@ useContextMenuScope({
       Object.values(CONFIG_FIELD_SOURCES).map((path) => target.value!.modRoot + '/' + path),
     ),
 });
-const locateField = provideSpecFieldLocator();
+const source = useFormSource(
+  () => editContext.value?.targetKey ?? null,
+  (field) => ({
+    owner: { sessionId, modRoot },
+    path: editorData.value!.target.write.path,
+    field,
+    local: windowModel.draftValue.value,
+    composition: editorData.value!.composition,
+    dirty: draftDirty.value,
+  }),
+  feedback,
+);
+const locateField = provideSpecFieldLocator(source.open);
 useManagedWindowRequests(async (request) => {
   await windowModel.initializeEditorWindow();
   if (!(await windowModel.waitForSave())) throw new Error('所属保存尚未完成');

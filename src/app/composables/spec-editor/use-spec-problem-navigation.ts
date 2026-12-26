@@ -7,9 +7,10 @@ import { scrollEditorTarget } from '@/app/components/editors/common/editor-colla
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 
 type RevealField = (path: string) => Promise<void>;
-const windowLocator: InjectionKey<{ reveal?: RevealField }> = Symbol('spec-window-field');
-export function provideSpecFieldLocator() {
-  const current: { reveal?: RevealField } = {};
+type WindowLocator = { reveal?: RevealField; openCode: () => Promise<void> };
+const windowLocator: InjectionKey<WindowLocator> = Symbol('spec-window-field');
+export function provideSpecFieldLocator(openCode: WindowLocator['openCode']) {
+  const current: WindowLocator = { openCode };
   provide(windowLocator, current);
   return async (path: string) => {
     await nextTick();
@@ -19,6 +20,7 @@ export function provideSpecFieldLocator() {
 }
 
 export const specFieldNavigationKey: InjectionKey<{
+  openCode?: WindowLocator['openCode'];
   locations: () => ReturnType<typeof specFieldLocations>;
   locate: (field: SpecFieldLocation) => void;
 }> = Symbol('spec-field-navigation');
@@ -90,6 +92,7 @@ export function useSpecProblemNavigation(options: {
   });
   provide(specFieldNavigationKey, {
     locations,
+    openCode: scope?.openCode,
     locate: ({ path, section }) => {
       void locate(path, false, section).catch((error) => feedback.error(error));
     },

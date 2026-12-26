@@ -1,5 +1,13 @@
 <template>
   <n-button title="查找字段 (Ctrl+F)" @click="open">查找字段</n-button>
+  <n-button
+    v-if="navigation.openCode"
+    aria-label="在代码编辑器中打开"
+    title="在代码编辑器中打开当前字段的原文"
+    @pointerdown.left.prevent
+    @click="navigation.openCode"
+    >原文</n-button
+  >
   <LocationDialog
     v-if="shown"
     v-model:search="search"

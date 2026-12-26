@@ -109,6 +109,7 @@
 - `src/app/components/workspace/WorkspaceEntityRelations.vue`：当前实体与使用位置的按需定位面板。
 - `src/app/components/workspace/WorkspaceEntitySearch.vue`：主窗口的跨项目实体定位面板。
 - `src/app/components/workspace/WorkspaceFieldSources.vue`：表格字段的数值解释与生效来源面板。
+- `src/app/composables/code-editor/use-form-source.ts`：字段来源、保存协调和代码窗口定位。
 - `src/app/composables/csv-editor/csv-associated-spec-selection.ts`：CSV 查询、输入、动作装配与保存参与者。
 - `src/app/composables/field-editor/use-field-edit-mode.ts`：来源读取、路径选择、输入模式、行身份及选项媒体寿命。
 - `src/app/composables/immersive-editor/use-immersive-editor-runtime.ts`：联合会话、历史、字段与关联读取运行态。

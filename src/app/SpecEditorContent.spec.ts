@@ -21,7 +21,15 @@ import type { RowData, SpecEditorKind } from '@/shared/types/index';
 import SpecEditorContent from './SpecEditorContent.vue';
 import { createSpecProblems } from '@/app/composables/spec-editor/use-spec-problems';
 
-const mocks = vi.hoisted(() => ({ createWindow: vi.fn(), requests: vi.fn(), kind: 'ship' as SpecEditorKind }));
+const mocks = vi.hoisted(() => ({
+  prepare: vi.fn(),
+  openCode: vi.fn(),
+  createWindow: vi.fn(),
+  requests: vi.fn(),
+  kind: 'ship' as SpecEditorKind,
+}));
+vi.mock('@/app/composables/code-editor/code-save', () => ({ prepareCodeSave: mocks.prepare }));
+vi.mock('@/services/code-editor.service', () => ({ openCodeEditor: mocks.openCode }));
 vi.mock('@/app/composables/spec-editor/use-spec-editor-window-view-model', () => ({
   useSpecEditorWindowViewModel: () => mocks.createWindow(),
 }));
@@ -124,6 +132,21 @@ function setupWindow(initial = true, withMenu = false, realSections = false) {
   return { vm, inputs, recording, source, wrapper };
 }
 describe('editor window refresh lifetime', () => {
+  it('returns the focused hull field to physical source after save preparation', async () => {
+    const { wrapper } = setupWindow(true, false, true);
+    await flushPromises();
+    mocks.prepare.mockResolvedValueOnce(true);
+    wrapper.get<HTMLInputElement>('[data-field-path="hullName"] input').element.focus();
+    await wrapper.get('[aria-label="在代码编辑器中打开"]').trigger('click');
+    await flushPromises();
+    const owner = { sessionId: 's1', modRoot: 'M:/mod' };
+    expect(mocks.prepare).toHaveBeenCalledExactlyOnceWith(owner, { purpose: 'navigate', paths: [fileTarget.write.path] });
+    expect(mocks.openCode).toHaveBeenCalledExactlyOnceWith({
+      ...owner,
+      files: [],
+      configuration: { field: ['hullName'], path: fileTarget.write.path, readOnly: false },
+    });
+  });
   it('reveals a requested field repeatedly, preserves input and rejects unavailable paths', async () => {
     const { wrapper, vm } = setupWindow(true, false, true);
     await flushPromises();
