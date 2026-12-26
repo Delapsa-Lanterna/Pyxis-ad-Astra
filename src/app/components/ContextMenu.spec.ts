@@ -117,6 +117,7 @@ function setupTabs() {
   useCoreAssetsStore().reset('M:/game');
   const parentRefresh = vi.fn();
   wrapper = mount(ContextMenu, {
+    global: { stubs: { 'n-modal': { template: '<section role="dialog"><slot/></section>' }, 'n-button': true } },
     props: { host: createMenuHost() },
     attachTo: document.body,
     slots: {
@@ -129,6 +130,19 @@ function setupTabs() {
     },
   });
   return { workspace, parentRefresh };
+}
+function setupDependentTabs() {
+  const { workspace } = setupTabs();
+  const project = useProjectStore();
+  for (const id of ['alpha', 'beta']) {
+    const manifest = project.getManifest(`M:/${id}`)!;
+    project.replaceProjectManifest({
+      ...manifest,
+      coreAvailable: true,
+      modInfo: { id, dependencies: id === 'alpha' ? [{ id: 'beta' }, { id: 'beta' }] : [] },
+    });
+  }
+  return workspace;
 }
 describe('window context menu', () => {
   it.each([false, true])('uses CodeMirror selections, permissions and native history (readonly: %s)', async (readOnly) => {
@@ -210,7 +224,12 @@ describe('window context menu', () => {
     const { workspace } = setupTabs();
     const tab = wrapper.get('[data-mod-root="M:/beta"]');
     await open(tab.element);
-    expect((dropdown().props('options')! as { key: string }[]).map((item) => item.key)).toEqual(['设为可引用', 'separator', '刷新']);
+    expect((dropdown().props('options')! as { key: string }[]).map((item) => item.key)).toEqual([
+      '设为可引用',
+      '查看引用信息',
+      'separator',
+      '刷新',
+    ]);
     await select('设为可引用');
     expect(workspace.mods.get('M:/beta')?.referenceable).toBe(true);
     expect(tab.classes()).toContain('referenceable');
@@ -221,13 +240,28 @@ describe('window context menu', () => {
     expect(workspace.mods.get('M:/alpha')?.referenceable).toBeUndefined();
   });
 
+  it('inspects the clicked Mod without selecting it or changing reference settings', async () => {
+    const workspace = setupDependentTabs();
+    workspace.activateModTable('M:/alpha');
+    workspace.setModReferenceable('M:/beta', false);
+    const before = workspace.toPersistedState();
+    await open(wrapper.get('[data-mod-root="M:/beta"] .mod-tab-name').element);
+    await select('查看引用信息');
+    const dialog = wrapper.get('[role="dialog"]');
+    expect(dialog.get('p').text()).toMatch(/依赖此 Mod 的项目\s*alpha$/);
+    expect(dialog.text()).toContain('beta → 原版');
+    expect(dialog.text()).toContain('原版 → beta');
+    expect(dialog.find('select, button').exists()).toBe(false);
+    expect(workspace.toPersistedState()).toEqual(before);
+    expect([workspace.currentView, workspace.activeModRoot]).toEqual(['table', 'M:/alpha']);
+    workspace.removeLoadedModEntry('M:/beta');
+    workspace.registerMod({ modRoot: 'M:/beta', displayName: 'Replacement', version: '', status: 'ready' });
+    await flushPromises();
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+  });
+
   it('shows automatic references and restores them through the clicked tab menu', async () => {
-    const { workspace } = setupTabs();
-    const project = useProjectStore();
-    for (const id of ['alpha', 'beta']) {
-      const manifest = project.getManifest(`M:/${id}`)!;
-      project.replaceProjectManifest({ ...manifest, modInfo: { id, dependencies: id === 'alpha' ? [{ id: 'beta' }] : [] } });
-    }
+    const workspace = setupDependentTabs();
     await flushPromises();
     const tab = wrapper.get('[data-mod-root="M:/beta"]');
     expect(tab.classes()).toContain('referenceable');
@@ -240,6 +274,7 @@ describe('window context menu', () => {
     expect((dropdown().props('options')! as { key: string }[]).map((item) => item.key)).toEqual([
       '设为可引用',
       '恢复自动引用',
+      '查看引用信息',
       'separator',
       '刷新',
     ]);
@@ -256,6 +291,8 @@ describe('window context menu', () => {
   ] as const)('refreshes the captured target for %s', async (selector, method, args) => {
     const { workspace, parentRefresh } = setupTabs();
     await open(wrapper.get(selector).element);
+    if (method !== 'refreshModOverview')
+      expect(dropdown().props('options')).not.toContainEqual(expect.objectContaining({ key: '查看引用信息' }));
     await select('刷新');
     expect(mocks[method]).toHaveBeenCalledExactlyOnceWith(...args);
     expect(parentRefresh).not.toHaveBeenCalled();
@@ -285,6 +322,7 @@ describe('window context menu', () => {
     workspace.updateModStatus('M:/beta', status);
     await flushPromises();
     await open(wrapper.get('[data-mod-root="M:/beta"]').element);
+    expect(dropdown().props('options')).toContainEqual(expect.objectContaining({ key: '查看引用信息', disabled: true }));
     expect(dropdown().props('options')).toContainEqual(expect.objectContaining({ key: '刷新', disabled: true }));
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', cancelable: true }));
     await flushPromises();

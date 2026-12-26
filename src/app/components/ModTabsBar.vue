@@ -33,20 +33,7 @@
         <span v-else class="mod-tab-status" :class="coreStatus" :title="modStatusLabel(coreStatus)"
       /></span>
     </button>
-    <button
-      v-if="modTabs.length"
-      type="button"
-      class="mod-tabs-references ui-button ui-control-button ui-control-row ui-text-soft"
-      aria-haspopup="dialog"
-      :aria-expanded="referencesOpen"
-      @click="referencesOpen = true"
-    >
-      引用顺序
-      <strong v-if="workspace.referenceStatus === 'failed'">更新失败</strong>
-      <span v-else-if="workspace.referenceStatus === 'pending'">应用中</span>
-      <strong v-else>{{ workspace.referenceableModRoots.size }}</strong>
-    </button>
-    <WorkspaceReferences v-if="referencesOpen && modTabs.length" :mods="modTabs" @close="referencesOpen = false" />
+    <WorkspaceReferences v-if="referenceMod" :mod="referenceMod" @close="referenceMod = undefined" />
     <div class="mod-tabs-list ui-control-row ui-layout-row ui-layout-shrink" role="tablist">
       <div
         v-for="mod in modTabs"
@@ -91,7 +78,8 @@
   </nav>
 </template>
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, shallowRef, watchEffect } from 'vue';
+import type { ModEntry } from '@/shared/types';
 import WorkspaceReferences from './workspace/WorkspaceReferences.vue';
 import { pathBasename } from '@/shared/lib/paths';
 import { modStatusLabel } from '@/domain/workspace/mod-status';
@@ -122,9 +110,14 @@ const coreStatus = computed(() => {
   return statuses.includes('error') ? 'error' : statuses.includes('loading') ? 'loading' : 'ready';
 });
 const modTabs = computed(() => workspace.loadedModList.filter((mod) => pathBasename(mod.modRoot).toLowerCase() !== 'starsector-core'));
-const referencesOpen = ref(false);
+const referenceMod = shallowRef<ModEntry>();
 const draggedRoot = ref<string | null>(null);
 const dropTarget = ref<{ root: string; after: boolean } | null>(null);
+
+watchEffect(() => {
+  const mod = referenceMod.value;
+  if (mod && (mod.status !== 'ready' || workspace.mods.get(mod.modRoot) !== mod)) referenceMod.value = undefined;
+});
 
 useContextMenuScope({
   identity: () =>
@@ -157,15 +150,23 @@ useContextMenuScope({
     if (!root) return [];
     const mod = workspace.mods.get(root)!;
     const referenceable = workspace.referenceableModRoots.has(root);
+    const disabled = mod.status !== 'ready';
     return [
       {
         label: referenceable ? '取消可引用' : '设为可引用',
-        disabled: mod.status !== 'ready',
+        disabled,
         run: () => workspace.setModReferenceable(root, !referenceable),
       },
       ...(mod.referenceable === undefined
         ? []
-        : [{ label: '恢复自动引用', disabled: mod.status !== 'ready', run: () => workspace.setModReferenceable(root, undefined) }]),
+        : [{ label: '恢复自动引用', disabled, run: () => workspace.setModReferenceable(root, undefined) }]),
+      {
+        label: '查看引用信息',
+        disabled,
+        run: () => {
+          referenceMod.value = mod;
+        },
+      },
     ];
   },
 });

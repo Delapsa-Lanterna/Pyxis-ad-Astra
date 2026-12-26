@@ -11,6 +11,7 @@ import { useProjectStore } from '@/stores/project.store';
 import { sessionUpdateFixture } from '@/test/fixtures/write-result';
 import ModNavigation from './ModNavigation.vue';
 import ModTabsBar from './ModTabsBar.vue';
+import WorkspaceReferences from './workspace/WorkspaceReferences.vue';
 
 const actions = vi.hoisted(() => ({ showOverview: vi.fn(), openCore: vi.fn() }));
 const refreshActions = { refreshWorkspace: vi.fn(), refreshModOverview: vi.fn(), refreshTabInfo: vi.fn(), refreshCore: vi.fn() };
@@ -72,7 +73,7 @@ describe('workspace navigation controls', () => {
     expect(button.get('svg').element.nextElementSibling).toBe(light.element);
     view.unmount();
   });
-  it('shows the current lookup and composition order and edits references without changing the active page', async () => {
+  it('shows effective lookup and composition for the inspected Mod and offers retry on failure', async () => {
     const workspace = useWorkspaceStore();
     const project = useProjectStore();
     const add = (id: string, dependencies: string[] = []) => {
@@ -89,59 +90,54 @@ describe('workspace navigation controls', () => {
     add('two');
     workspace.moveMod('M:/one', 'M:/navigation', false);
     workspace.activateModTable('M:/navigation');
-    const view = mount(ModTabsBar, {
-      props: { refreshActions },
+    const view = mount(WorkspaceReferences, {
+      props: { mod: workspace.mods.get('M:/navigation')! },
       global: { stubs: { ...editorUiStubs, 'n-modal': { template: '<section><slot/></section>' } } },
     });
     try {
-      const entry = view.get('.mod-tabs-references');
-      expect(entry.text()).toContain('2');
-      await entry.trigger('click');
-      expect(entry.attributes('aria-expanded')).toBe('true');
       const summary = () => view.get('.reference-order').text();
-      const row = (name: string) => view.get('[aria-label="' + name + '"]');
-      const act = (name: string, text: string) =>
-        row(name)
-          .findAll('button')
-          .find((button) => button.text() === text)!;
+      expect(view.get('[role=status]').text()).toBe('引用顺序已生效');
+      expect(summary()).toContain('已加载的项目中暂无依赖方');
       expect(summary()).toContain('Navigation → one → two → 原版');
       expect(summary()).toContain('原版 → one → Navigation');
-      expect(row('one').text()).toContain('自动开启，依赖方：Navigation');
-      expect(row('one').text()).not.toContain('Navigation、Navigation');
-      expect(act('one', '上移').attributes()).toHaveProperty('disabled');
-      expect(act('two', '下移').attributes()).toHaveProperty('disabled');
-      await act('two', '上移').trigger('click');
+      workspace.moveMod('M:/two', 'M:/navigation', false);
+      await flushPromises();
       expect(summary()).toContain('原版 → one → two → Navigation');
-      await act('two', '关闭').trigger('click');
+      workspace.setModReferenceable('M:/two', false);
+      await flushPromises();
       expect(summary()).toContain('Navigation → one → 原版');
-      expect(act('two', '关闭').attributes('aria-pressed')).toBe('true');
-      await act('one', '下移').trigger('click');
-      await act('two', '自动').trigger('click');
+      workspace.moveMod('M:/one', 'M:/two', true);
+      workspace.setModReferenceable('M:/two', undefined);
+      workspace.setModReferenceable('M:/navigation', true);
+      await flushPromises();
       expect(summary()).toContain('原版 → two → one → Navigation');
-      await act('Navigation', '开启').trigger('click');
       expect(summary()).toContain('Navigation → two → one → 原版');
       expect(workspace.toPersistedState().mods.map((m) => [m.modRoot, m.referenceable])).toEqual([
         ['M:/two', undefined],
         ['M:/one', undefined],
         ['M:/navigation', true],
       ]);
-      await view.get('select').setValue(JSON.stringify('M:/one'));
+      await view.setProps({ mod: workspace.mods.get('M:/one')! });
       expect(summary()).toContain('one → two → Navigation → 原版');
       expect(summary()).toContain('原版 → two → one');
       workspace.updateModStatus('M:/two', 'loading');
       await flushPromises();
-      expect(act('two', '自动').attributes()).toHaveProperty('disabled');
       expect(summary()).toContain('原版 → one');
       expect(workspace.currentView).toBe('table');
       expect(workspace.activeModRoot).toBe('M:/navigation');
       workspace.referenceStatus = 'pending';
       await flushPromises();
-      expect(summary()).toContain('正在应用引用顺序');
+      expect(view.get('[role=status]').text()).toContain('正在应用引用顺序');
+      expect(summary()).not.toContain('→');
       workspace.referenceStatus = 'failed';
       await flushPromises();
-      expect(summary()).toContain('引用顺序更新失败');
+      expect(view.get('[role=alert]').text()).toContain('引用顺序更新失败');
+      expect(summary()).not.toContain('→');
       await view.get('[role=alert] button').trigger('click');
       expect(workspace.referenceRetry).toBe(1);
+      workspace.referenceStatus = 'ready';
+      await flushPromises();
+      expect(summary()).toContain('原版 → one');
     } finally {
       view.unmount();
     }
@@ -219,6 +215,7 @@ describe('workspace navigation controls', () => {
     const bar = view.get('.mod-tabs-bar');
     const core = bar.get('[aria-label="打开原版"]');
     expect(bar.element.children[1]).toBe(core.element);
+    expect(core.element.nextElementSibling).toBe(bar.get('[role="tablist"]').element);
     expect(core.find('svg').exists()).toBe(true);
     expect(
       bar
