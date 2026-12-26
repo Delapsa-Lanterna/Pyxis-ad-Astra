@@ -1,6 +1,6 @@
 import { DocInput } from '@codemirror/language';
 import { javaLanguage } from '@codemirror/lang-java';
-import { sourceOffset, type TextContent } from '@/shared/runtime/text-document';
+import { sourceOffset, type TextContent } from '@/shared/runtime/text-content';
 import { textStream, type TextSyntax } from '@/shared/runtime/text-syntax';
 
 export interface CodeSymbol {

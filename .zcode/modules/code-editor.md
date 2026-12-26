@@ -47,7 +47,8 @@
 - `src/services/window.service.ts`：构建前跨窗口保存请求。
 - `src/shared/lib/errors.ts`：原始错误和位置转换。
 - `src/shared/lib/paths.ts`：文件路径比较及范围。
-- `src/shared/runtime/text-document.ts`：文本内容、原始换行与位置换算。
+- `src/shared/runtime/text-content.ts`：文本内容、原始换行与位置换算。
+- `src/shared/runtime/text-document.ts`：当前文档、编辑历史与输入状态。
 - `src/shared/runtime/text-syntax.ts`：按文件选择的语言、显示名称与分词。
 - `src/shared/types/code-editor.types.ts`：多文件请求和单文件结果。
 - `src/shared/types/text-file-editing.types.ts`：文件打开与逐文件结果。
@@ -97,6 +98,7 @@
 - 一个正式项目必须复用一个代码窗口，重复进入保留当前文件与阅读状态。
 - 撤销与重做由焦点所在的正文或输入框消费。当前文件保存只交付可见正文，总览提供显式保存全部。Esc 按控件、浮层、结果面板与窗口逐层退出。
 - 快速导航共用一个输入框。Ctrl+P 按来源路径、文件名、词首和访问顺序筛选并接纳行列后缀，Ctrl+Shift+P 执行当前可用命令，Ctrl+Shift+O 定位当前文件符号，Ctrl+G 定位行列，F2 交付 Java 改名预览输入。
+- 路径条件按 Windows 文件名匹配，逗号分隔多项。单段匹配任意层级的名称，路径从项目根开始，`*` 与 `?` 匹配段内字符，`**` 跨任意层级，排除条件优先。项目搜索以显示换行匹配，结果与修改交付原文 UTF-16 区间。
 - 文件根和 Java 源码根各自按用途交付。检索按窗口所属会话、已发布引用和可用 Core 校验来源，逐项授权相对路径。每批至多 32 项，每份正文上限 4 MiB，累计达到 4 MiB 即交付已处理前缀。二进制、超限与读取错误分别报告。
 - 文件目录按需读取，重叠源码根按 Windows 路径去重。来源接纳及文件变更结束旧读取，打开与保存继续核对实际文件。
 - Ctrl+Tab 按访问顺序切换，Ctrl+PageUp 和 Ctrl+PageDown 按标签顺序切换；中键或 Ctrl+W 关闭文件，Ctrl+Shift+T 按已关闭位置重新读取，Ctrl+Shift+S 保存全部。
