@@ -74,6 +74,11 @@ export async function sourceActions(session, directory, javaHome) {
     const signatures = await assist('signature', signatureSource.indexOf('value(') + 6);
     const signaturePerformance = await measure('signature', signatureSource.indexOf('value(') + 6);
     assert.equal(signatures.candidates.length, 2);
+    for (const offset of [0, 1, 5]) {
+      const named = await assist('signature', signatureSource.indexOf('value(') + offset);
+      assert.deepEqual(named.candidates, signatures.candidates);
+      assert.equal(named.argument, 0);
+    }
     const imported = 'import java.util.Set;\r\nclass Entry {List<String> values;}\r\n';
     revision = (
       await session.request('editorUpdate', {
@@ -147,6 +152,7 @@ export async function sourceActions(session, directory, javaHome) {
     ).value.revision;
     const constructorSignatures = await assist('signature', generic.indexOf('Entry<String>(') + 'Entry<String>('.length);
     assert.equal(constructorSignatures.candidates.length, 2);
+    assert.deepEqual((await assist('signature', generic.indexOf('Entry<String>'))).candidates, constructorSignatures.candidates);
     /** @param {string} source @param {string} token @param {string} [purpose] */
     async function query(source, token, purpose = 'complete') {
       revision = (
@@ -184,6 +190,27 @@ export async function sourceActions(session, directory, javaHome) {
     assert.equal(sub.kind, 'method');
     assert.deepEqual(sub.parameters, ['int', 'int']);
     assert.equal(patch(member, [sub]), member.replace('sub()', 'substring()'));
+    const nested = 'class Entry extends Base { void call(String a,int b){} void run(){call(value /* ( */ (2) /* , */, 2);} }';
+    const inner = await query(nested, 'val', 'signature');
+    assert.deepEqual(
+      inner.candidates.map(/** @param {{label:string}} item */ (item) => item.label),
+      ['value', 'value'],
+    );
+    assert.equal(inner.argument, 0);
+    for (const marker of ['value', 'value /* ( */ (']) {
+      const methods = await assist('signature', nested.indexOf(marker) + marker.length);
+      assert.deepEqual(methods.candidates, inner.candidates);
+    }
+    const outer = await assist('signature', nested.indexOf('*/, 2'));
+    assert.equal(outer.candidates[0].label, 'call');
+    assert.equal(outer.argument, 0);
+    assert.equal((await assist('signature', nested.indexOf(', 2') + 1)).argument, 1);
+    const chain = 'class Entry extends Base {void run(){super.value(1).substring(0);}}';
+    const inherited = await query(chain, 'super.', 'signature');
+    assert.equal(inherited.candidates.length, 2);
+    const method = await assist('signature', chain.indexOf('substring'));
+    assert.equal(method.candidates[0].label, 'substring');
+    assert.equal((await assist('signature', chain.indexOf(';'))).candidates.length, 0);
     const partial = 'class Entry { void call(String first, int second){} void call(Object x,int n){} void run() { call("a,b" /* , */, ';
     const help = await query(partial, ', ', 'signature');
     assert.equal(help.argument, 1);

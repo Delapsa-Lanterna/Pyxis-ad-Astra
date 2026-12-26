@@ -9,44 +9,62 @@ import org.eclipse.jdt.core.dom.*;
 final class EditorCompletion {
   record Call(String name, int position, int argument) {}
 
+  private static int afterToken(IScanner scanner, int from, int end, int token)
+      throws InvalidInputException {
+    if (from >= end) return -1;
+    scanner.resetTo(from, end - 1);
+    return scanner.getNextToken() == token ? scanner.getCurrentTokenEndPosition() + 1 : -1;
+  }
+
   static Call call(AnalysisProject project, String file, int offset, String source)
       throws Exception {
     project.analyze();
-    ASTNode node = NodeFinder.perform(project.asts.get(file), Math.max(0, offset - 1), 0);
-    while (node != null
-        && !(node instanceof MethodInvocation)
-        && !(node instanceof ClassInstanceCreation)
-        && !(node instanceof SuperMethodInvocation)) node = node.getParent();
-    if (node != null) {
-      ASTNode target =
-          node instanceof MethodInvocation invocation
-              ? invocation.getName()
-              : node instanceof SuperMethodInvocation inherited
-                  ? inherited.getName()
-                  : ((ClassInstanceCreation) node).getType();
-      int start = source.indexOf('(', target.getStartPosition() + target.getLength());
-      if (start >= 0 && start < offset) {
+    IScanner scanner =
+        ToolFactory.createScanner(false, false, false, project.language, project.language);
+    scanner.setSource(source.toCharArray());
+    // The caret can be on the first letter of the callee or just after a nested call.
+    ASTNode node =
+        NodeFinder.perform(project.asts.get(file), offset, offset < source.length() ? 1 : 0);
+    try {
+      for (; node != null; node = node.getParent()) {
+        ASTNode target;
+        if (node instanceof MethodInvocation invocation) target = invocation.getName();
+        else if (node instanceof SuperMethodInvocation inherited) target = inherited.getName();
+        else if (node instanceof ClassInstanceCreation creation) {
+          if (creation.getAnonymousClassDeclaration() != null
+              && offset >= creation.getAnonymousClassDeclaration().getStartPosition()) continue;
+          target = creation.getType();
+        } else continue;
+        if (offset < target.getStartPosition()) continue;
+        // Delimiters inside comments do not start a call or advance the parameter.
+        int end = node.getStartPosition() + node.getLength();
+        int start =
+            afterToken(
+                scanner,
+                target.getStartPosition() + target.getLength(),
+                end,
+                ITerminalSymbols.TokenNameLPAREN);
+        if (start < 0) continue;
         String name =
             target instanceof Type type && type.resolveBinding() != null
                 ? type.resolveBinding().getErasure().getName()
                 : target.toString();
-        List<?> args = AstFacts.arguments(node);
         int argument = 0;
-        for (Object raw : args) {
+        for (Object raw : AstFacts.arguments(node)) {
           ASTNode expression = (ASTNode) raw;
-          int end = expression.getStartPosition() + expression.getLength();
-          if (offset <= end || source.indexOf(',', end) < 0 || source.indexOf(',', end) >= offset)
-            break;
+          int next = expression.getStartPosition() + expression.getLength();
+          if (offset <= next) break;
+          int comma = afterToken(scanner, next, end, ITerminalSymbols.TokenNameCOMMA);
+          if (comma < 0 || comma > offset) break;
           argument++;
         }
-        return new Call(name, start + 1, argument);
+        return new Call(name, start, argument);
       }
+    } catch (InvalidInputException incomplete) {
+      return null;
     }
     // A half-typed invocation at EOF can have no AST node. JDT tokens skip strings and comments.
     if (offset == 0) return null;
-    IScanner scanner =
-        ToolFactory.createScanner(false, false, false, project.language, project.language);
-    scanner.setSource(source.toCharArray());
     scanner.resetTo(0, offset - 1);
     ArrayDeque<Call> stack = new ArrayDeque<>();
     String previous = "";
