@@ -8,6 +8,7 @@ import { precedingIndex } from './code-field-position';
 import { childSchema, codeSchema } from './code-field-schema';
 
 export interface JsonPoint {
+  gap?: { index: number; before: string; after: string };
   role: 'key' | 'value' | 'object' | 'array';
   range: FileSpan;
   path: string;
@@ -45,9 +46,23 @@ export function codeJsonFields(file: JsonFileContent, text: string, relative: st
       const block = nodes[id]!.kind;
       if (block.kind === 'scalar') return { role: 'value', field, range, path, value, parent, container };
       if (offset === range.end) return;
+      let gap: JsonPoint['gap'];
+      function insertion(index: number, left?: number, right?: number) {
+        const at = offset;
+        if (at <= range.start || at < (left ?? 0)) return;
+        const before = text.slice(left ?? range.start + 1, at);
+        if (/#[^\n\r]*$/.test(before)) return;
+        const separated = (part: string) => /[,;]/.test(part.replace(/#[^\n\r]*/g, ''));
+        return {
+          index,
+          before: left !== undefined && !separated(before) ? ', ' : '',
+          after: right !== undefined && !separated(text.slice(at, right)) ? ', ' : '',
+        };
+      }
       if (block.kind === 'object' && isRowData(value)) {
         const entries = block.value;
-        const member = entries[precedingIndex(entries.length, offset, (i) => positions.range(entries[i]!.key_span).start)];
+        const index = precedingIndex(entries.length, offset, (i) => positions.range(entries[i]!.key_span).start);
+        const member = entries[index];
         if (member) {
           const key = keyText(member.key);
           const keyRange = positions.range(member.key_span);
@@ -69,6 +84,8 @@ export function codeJsonFields(file: JsonFileContent, text: string, relative: st
             if (result) return result;
           }
         }
+        const right = entries[index + 1];
+        gap = insertion(index + 1, member ? span(member.value).end : undefined, right ? positions.range(right.key_span).start : undefined);
       } else if (block.kind === 'array' && Array.isArray(value)) {
         const elements = block.value.elements;
         const index = precedingIndex(elements.length, offset, (i) => start(elements[i]!));
@@ -84,8 +101,13 @@ export function codeJsonFields(file: JsonFileContent, text: string, relative: st
           );
           if (result) return result;
         }
+        gap = insertion(
+          index + 1,
+          index >= 0 ? span(elements[index]!).end : undefined,
+          index + 1 < elements.length ? start(elements[index + 1]!) : undefined,
+        );
       }
-      return { role: block.kind, field, range, path, value, parent, container };
+      return { role: block.kind, field, range, path, value, parent, container, gap };
     }
     return descend(root, '', data, schema?.root);
   }
