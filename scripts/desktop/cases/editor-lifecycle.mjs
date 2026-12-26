@@ -14,7 +14,7 @@ async function save(page) {
 }
 /** @param {import('playwright').Page} page */
 async function close(page) {
-  await page.getByTitle('关闭', { exact: true }).click();
+  await page.locator('.titlebar').getByRole('button', { name: '关闭', exact: true }).click();
   const discard = page.getByRole('button', { name: '放弃修改并关闭', exact: true });
   await until(async () => {
     try {
@@ -121,8 +121,23 @@ async function crossEditorLifecycle(app, fixture, check) {
       await find.fill('value');
       await find.press('Enter');
       await page.getByRole('textbox', { name: '替换', exact: true }).fill('count');
-      await page.getByRole('button', { name: '替换全部', exact: true }).click();
+      const replace = page.getByRole('button', { name: '替换全部', exact: true });
+      const confirm = page.getByRole('button', { name: '确认替换 1 处', exact: true });
+      const original = source.replaceAll('\r\n', '\n');
+      await replace.click();
+      await confirm.waitFor();
+      assert.equal(await text(page), original);
       await find.press('Escape');
+      await replace.waitFor();
+      assert.equal(await text(page), original);
+      assert.equal(await readFile(path, 'utf8'), source);
+      assert.equal(await page.getByRole('button', { name: '保存', exact: true }).isDisabled(), true);
+      await replace.click();
+      await confirm.click();
+      await find.press('Escape');
+      await find.waitFor({ state: 'hidden' });
+      assert.equal(await text(page), original.replace('value', 'count'));
+      assert.equal(await readFile(path, 'utf8'), source);
       if (kind === 'code') {
         assert.equal(await page.getByRole('tab').last().getAttribute('aria-description'), '有未保存修改');
         await page.getByRole('button', { name: '打开代码总览', exact: true }).click();
@@ -161,7 +176,7 @@ async function crossEditorLifecycle(app, fixture, check) {
       assert.equal(await readFile(path, 'utf8'), 'sample\r\n中文');
       session = await compose(page, '候选');
       try {
-        await page.getByTitle('关闭', { exact: true }).click();
+        await page.locator('.titlebar').getByRole('button', { name: '关闭', exact: true }).click();
         await page.getByRole('button', { name: '继续编辑', exact: true }).click();
         assert.equal(await text(page), 'sample\n中文候选');
       } finally {
