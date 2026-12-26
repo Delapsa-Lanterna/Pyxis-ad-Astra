@@ -30,7 +30,7 @@ export function searchRows(groups: HitGroup[], collapsed: ReadonlySet<string>) {
   return { rows, targets };
 }
 
-export function changedHit(group: HitGroup, hit: CodeHit) {
+function changedHit(group: HitGroup, hit: CodeHit) {
   return (
     group.source !== undefined &&
     !group.file.source.readOnly &&
@@ -38,12 +38,13 @@ export function changedHit(group: HitGroup, hit: CodeHit) {
     group.source.slice(hit.from, hit.to).replace(/\r\n?/g, '\n') !== hit.insert.replace(/\r\n?/g, '\n')
   );
 }
-export function selectedChanges(groups: HitGroup[], omitted: ReadonlySet<CodeHit>): TextFileEdits {
+function selectedChanges(changes: ReadonlyMap<HitGroup, Set<CodeHit>>, omitted: ReadonlySet<CodeHit>): TextFileEdits {
   const files: TextFileEdits['files'] = [];
-  for (const group of groups) {
+  for (const [group, hits] of changes) {
+    if (!hits.size) continue;
     const newline = group.source?.match(/\r\n|[\r\n]/)?.[0] ?? '\n';
-    const edits = group.hits
-      .filter((hit) => !omitted.has(hit) && changedHit(group, hit))
+    const edits = [...hits]
+      .filter((hit) => !omitted.has(hit))
       .map((hit) => ({ from: hit.from, to: hit.to, text: hit.insert!.replace(/\r\n|[\r\n]/g, newline) }));
     if (edits.length) files.push({ file: group.file.path, source: group.source!, target: null, edits });
   }
@@ -74,8 +75,25 @@ export function useProjectSearch(host: Pick<ReturnType<typeof useCodeEditorWindo
   const groups = shallowRef<HitGroup[]>([]);
   const omitted = shallowReactive(new Set<CodeHit>());
   const count = computed(() => groups.value.reduce((sum, group) => sum + group.hits.length, 0));
-  const plan = computed(() => selectedChanges(groups.value, omitted));
-  const selected = computed(() => plan.value.files.reduce((sum, f) => sum + f.edits.length, 0));
+  // 每组命中由一次工作线程回复发布。翻动结果、勾选及预览共享同一组可写变化，确认时才生成编辑事务。
+  const changes = computed(
+    () => new Map(groups.value.map((group) => [group, new Set(group.hits.filter((hit) => changedHit(group, hit)))])),
+  );
+  const selection = computed(() => {
+    const files = new Map<HitGroup, { checked: boolean; mixed: boolean }>();
+    let total = 0,
+      selected = 0;
+    for (const [group, hits] of changes.value) {
+      let count = 0;
+      for (const hit of hits) if (!omitted.has(hit)) count++;
+      files.set(group, { checked: count > 0 && count === hits.size, mixed: count > 0 && count < hits.size });
+      total += hits.size;
+      selected += count;
+    }
+    return { files, total, selected };
+  });
+  const plan = computed(() => selectedChanges(changes.value, omitted));
+  const selected = computed(() => selection.value.selected);
   const review = ref(false),
     applying = ref(false);
   const canReview = computed(() => done.value && !busy.value && !problem.value && !progress.value.problems.length && selected.value > 0);
@@ -171,7 +189,7 @@ export function useProjectSearch(host: Pick<ReturnType<typeof useCodeEditorWindo
     else
       timer = setTimeout(() => {
         void run();
-      }, 240);
+      }, 160);
   }
   function refresh() {
     message.value = '';
@@ -220,6 +238,8 @@ export function useProjectSearch(host: Pick<ReturnType<typeof useCodeEditorWindo
     problem,
     message,
     selected,
+    changes,
+    selection,
     omitted,
     count,
     review,

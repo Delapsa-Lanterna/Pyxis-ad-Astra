@@ -79,8 +79,15 @@ it('reviews only selected local hits, retains mixed endings and links undo acros
   expect(search.selected.value).toBe(3);
   expect(search.groups.value[0]!.draft).toBe(true);
   expect(search.groups.value[2]!.file.source.readOnly).toBe(true);
-  search.omitted.add(search.groups.value[0]!.hits[1]!);
+  const changes = search.changes.value,
+    first = search.groups.value[0]!;
+  expect(search.selection.value.total).toBe(3);
+  expect(search.selection.value.files.get(first)).toEqual({ checked: true, mixed: false });
+  expect(changes.get(search.groups.value[2]!)?.size).toBe(0);
+  search.omitted.add(first.hits[1]!);
   expect(search.selected.value).toBe(2);
+  expect(search.changes.value).toBe(changes);
+  expect(search.selection.value.files.get(first)).toEqual({ checked: false, mixed: true });
   await search.apply();
   expect(host.documents).toHaveLength(1);
   search.review.value = true;
@@ -133,6 +140,8 @@ it('cancels worker execution, reports partial results and rejects invalid or unc
   search.refresh();
   await flushPromises();
   expect(search.selected.value).toBe(0);
+  expect(search.selection.value.total).toBe(0);
+  expect([...search.changes.value.values()].map((hits) => hits.size)).toEqual([0, 0, 0]);
   search.options.replacement = 'after';
   mocks.read.mockResolvedValueOnce([{ kind: 'problem', diagnostic: { message: 'cannot read' } }]);
   search.refresh();

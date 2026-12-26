@@ -73,9 +73,7 @@
     }}</span>
     <div v-if="options.replace" class="code-palette-tools action-group">
       <n-button size="tiny" :disabled="!canReview" type="primary" @click="review = true">预览替换 {{ selected }} 处</n-button>
-      <n-button size="tiny" quaternary :disabled="!editable.length" @click="toggle(editable, Boolean(omitted.size))">{{
-        omitted.size ? '全选' : '清空选择'
-      }}</n-button>
+      <n-button size="tiny" quaternary :disabled="!selection.total" @click="toggleAll">{{ omitted.size ? '全选' : '清空选择' }}</n-button>
     </div>
     <span class="ui-text-muted ui-text-small" role="status">{{ status }}</span>
     <span v-if="message" class="ui-text-small" role="status">{{ message }}</span>
@@ -89,11 +87,11 @@
       <div v-if="heading" class="code-hit-row ui-control-row">
         <n-checkbox
           v-if="options.replace && !group.file.source.readOnly"
-          :checked="checked(group)"
-          :indeterminate="mixed(group)"
-          :disabled="!changes(group).length"
+          :checked="selection.files.get(group)!.checked"
+          :indeterminate="selection.files.get(group)!.mixed"
+          :disabled="!changes.get(group)!.size"
           :aria-label="'选择文件 ' + group.file.relative"
-          @update:checked="toggle(changes(group), $event)"
+          @update:checked="toggle(changes.get(group)!, $event)"
         />
         <button
           class="code-hit-title ui-control-row ui-control-button ui-button ui-text-normal ui-content-fill"
@@ -114,8 +112,8 @@
         <n-checkbox
           v-if="options.replace && !group.file.source.readOnly"
           :aria-label="label(hit)"
-          :disabled="!changedHit(group, hit)"
-          :checked="changedHit(group, hit) && !omitted.has(hit)"
+          :disabled="!changes.get(group)!.has(hit)"
+          :checked="changes.get(group)!.has(hit) && !omitted.has(hit)"
           @update:checked="toggle([hit], $event)"
         />
         <button
@@ -140,7 +138,7 @@
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import type { InputInst } from 'naive-ui/es/input';
 import type { useCodeEditorWindow } from '@/app/composables/code-editor/use-code-editor-window';
-import { changedHit, searchRows, useProjectSearch, type HitGroup } from '@/app/composables/code-editor/use-project-search';
+import { searchRows, useProjectSearch, type HitGroup } from '@/app/composables/code-editor/use-project-search';
 import { searchScopes } from '@/app/composables/code-editor/use-code-scan';
 import type { CodeHit } from '@/app/composables/code-editor/code-search';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
@@ -152,7 +150,24 @@ const props = defineProps<{ host: ReturnType<typeof useCodeEditorWindow>; visibl
 const emit = defineEmits<{ close: []; focus: [] }>();
 const feedback = useAppFeedback();
 const search = useProjectSearch(props.host);
-const { enabled, options, groups, count, progress, busy, problem, message, selected, omitted, canReview, review, cancel, refresh } = search;
+const {
+  enabled,
+  options,
+  groups,
+  count,
+  progress,
+  busy,
+  problem,
+  message,
+  selected,
+  changes,
+  selection,
+  omitted,
+  canReview,
+  review,
+  cancel,
+  refresh,
+} = search;
 const input = useTemplateRef<InputInst>('input'),
   list = useTemplateRef<{ reset: () => void; reveal: (index: number) => Promise<boolean> }>('list');
 const flags = [
@@ -177,11 +192,11 @@ const status = computed(() => {
     .filter(Boolean)
     .join(' · ');
 });
-const changes = (group: HitGroup) => group.hits.filter((hit) => changedHit(group, hit));
-const editable = computed(() => groups.value.flatMap(changes));
-const checked = (group: HitGroup) => changes(group).length > 0 && changes(group).every((hit) => !omitted.has(hit));
-const mixed = (group: HitGroup) => !checked(group) && changes(group).some((hit) => !omitted.has(hit));
-const toggle = (hits: CodeHit[], selected: boolean) => {
+function toggleAll() {
+  if (omitted.size) omitted.clear();
+  else for (const hits of changes.value.values()) toggle(hits, false);
+}
+const toggle = (hits: Iterable<CodeHit>, selected: boolean) => {
   for (const hit of hits)
     if (selected) omitted.delete(hit);
     else omitted.add(hit);

@@ -40,12 +40,10 @@
 </template>
 <script setup lang="ts">
 import { computed, ref, useTemplateRef } from 'vue';
-import { changedHit, type useProjectSearch } from '@/app/composables/code-editor/use-project-search';
+import type { useProjectSearch } from '@/app/composables/code-editor/use-project-search';
 const props = defineProps<{ search: ReturnType<typeof useProjectSearch> }>();
-const { groups, selected, omitted, canReview, apply, applying, review } = props.search;
-const candidates = computed(() =>
-  groups.value.flatMap((group) => group.hits.filter((hit) => changedHit(group, hit)).map((hit) => ({ group, hit }))),
-);
+const { changes, selected, omitted, canReview, apply, applying, review } = props.search;
+const candidates = computed(() => [...changes.value].flatMap(([group, hits]) => Array.from(hits, (hit) => ({ group, hit }))));
 const total = computed(() => candidates.value.length);
 const page = ref(0),
   size = 30;
