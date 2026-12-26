@@ -92,8 +92,18 @@
   background: var(--color-panel-muted);
 }
 .code-project-tree {
-  overflow: auto;
   padding: 8px;
+}
+.code-template-kind {
+  max-width: 136px;
+}
+.code-project-tree .code-drop {
+  outline: 1px solid var(--color-primary);
+  outline-offset: -1px;
+  background-color: var(--color-primary-soft);
+}
+.code-project-tools .ui-control-row {
+  flex-wrap: wrap;
 }
 .code-project-tools {
   gap: 8px;

@@ -179,6 +179,35 @@ export async function verifyCodeWorkspace(page, output) {
   await editor.getByRole('tab').filter({ hasText: 'sample-ref.wpn' }).waitFor({ state: 'detached' });
   assert.equal(await editor.getByRole('tab').filter({ hasText: 'sample-core.ship' }).count(), 1);
   await editor.getByRole('tab').filter({ hasText: 'Orbit.java' }).click();
+  const entry = /** @param {string} path */ (path) => tree.locator('[data-code-path="' + path + '"]');
+  const fileMenu = editor.locator('.window-context-menu');
+  const fileDialog = editor.locator('.app-dialog');
+  const pathInput = fileDialog.getByRole('textbox', { name: '目标相对路径' });
+  const button = /** @param {string} label */ (label) => fileDialog.getByRole('button', { name: label, exact: true });
+  await entry('src').click({ button: 'right' });
+  await fileMenu.getByText('新建 Java 类型', { exact: true }).click();
+  await pathInput.waitFor();
+  assert.equal(await pathInput.evaluate((element) => element.ownerDocument.activeElement === element), true);
+  await page.keyboard.type('local/Beacon');
+  await fileDialog.locator('pre').filter({ hasText: 'package local;' }).waitFor();
+  await button('新建 Java 类型').click();
+  await surface.filter({ hasText: 'public class Beacon' }).waitFor();
+  const created = entry('src/local/Beacon.java');
+  await created.locator('[draggable=true]').dragTo(entry('src'));
+  await pathInput.waitFor();
+  assert.equal(await pathInput.inputValue(), 'src/Beacon.java');
+  await button('取消').click();
+  await created.locator('[draggable=true]').dragTo(entry('src'));
+  await button('确认移动').click();
+  await entry('src/Beacon.java').click({ button: 'right' });
+  await fileMenu.getByText('删除', { exact: true }).click();
+  await button('取消').click();
+  await entry('src/Beacon.java').click({ button: 'right' });
+  await fileMenu.getByText('删除', { exact: true }).click();
+  await button('确认删除').click();
+  await editor.getByRole('tab').filter({ hasText: 'Beacon.java' }).waitFor({ state: 'detached' });
+  await entry('src/Beacon.java').waitFor({ state: 'detached' });
+  await editor.getByRole('tab').filter({ hasText: 'Orbit.java' }).click();
   await main.getByRole('button', { name: '打开原版', exact: true }).click();
   await reveal();
   await navigation.click();
@@ -206,7 +235,7 @@ export async function verifyCodeWorkspace(page, output) {
     }
   return [
     {
-      name: 'project search and linked replacement, keyboard navigation, source scopes, symbol and loaded switching',
+      name: 'project search and linked replacement, keyboard navigation, source scopes, symbol loaded switching, Java creation, move and delete confirmations',
       pass: true,
       openMilliseconds,
       switchReadsAndIpc: switched,

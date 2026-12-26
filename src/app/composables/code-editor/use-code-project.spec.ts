@@ -10,6 +10,7 @@ import { projectChangeFixture } from '@/test/unit/project-changes';
 import { useTextFiles } from '@/app/composables/text-file-editing/use-text-files';
 import { scanCodeFiles, scanInputs, scanProgress } from './use-code-scan';
 import { useCodeSnapshots } from './use-code-snapshots';
+import { useCodeFileActions } from './use-code-file-actions';
 import { useCodeProject } from './use-code-project';
 import type { CodeEditorSources, FileDirectory } from '@/shared/types';
 
@@ -20,9 +21,16 @@ const mocks = vi.hoisted(() => ({
   core: vi.fn(),
   documents: vi.fn(),
   snapshot: vi.fn<(path: string) => Promise<void>>(async () => {}),
+  preview: vi.fn(),
+  write: vi.fn(),
+  reserve: vi.fn(),
+  pending: vi.fn<() => Promise<string[]>>(),
+  settle: vi.fn(async () => {}),
   feedback: vi.fn(),
 }));
 vi.mock('@/services/code-editor.service', () => ({
+  previewCodeFiles: mocks.preview,
+  changeCodeFiles: mocks.write,
   queryCodeEditorSources: mocks.sources,
   queryCodeDocuments: mocks.documents,
   queryCodeCoreFiles: mocks.core,
@@ -55,12 +63,26 @@ vi.mock('@/services/text-file-editing.service', () => ({
   loadTextFile: async (_s: string, _r: string, path: string) => ({ path, text: 'sample', entity: null, baseVersions: [] }),
 }));
 vi.mock('@/orchestrators/project-sync.orchestrator', async () => await import('@/test/unit/project-changes'));
-vi.mock('@/app/composables/use-app-feedback', () => ({ useAppFeedback: () => ({ error: mocks.feedback }) }));
+vi.mock('@/orchestrators/window-identity.orchestrator', () => ({
+  withFileTargets: async (targets: unknown, action: () => Promise<void>) => {
+    mocks.reserve(targets);
+    await action();
+  },
+}));
+vi.mock('@/app/composables/use-app-feedback', () => ({ useAppFeedback: () => ({ error: mocks.feedback, success: mocks.feedback }) }));
 enableAutoUnmount(afterEach);
 const owner = { sessionId: 'sample', modRoot: 'M:/sample' };
 const source = { ...owner, label: 'Sample', directory: null, readOnly: false };
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.pending.mockResolvedValue([]);
+  mocks.write.mockResolvedValue({});
+  mocks.preview.mockImplementation(async (operation) => ({
+    request: { ...owner, operation, review: 'verified' },
+    files: ['src/Entry.java'],
+    directories: [],
+    bytes: 6,
+  }));
   setActivePinia(createPinia());
   initializeSettingsStore(createSettingsFixture());
   mocks.sources.mockResolvedValue({
@@ -84,7 +106,7 @@ async function setup() {
       readOnly ? mocks.snapshot(path) : host.openFiles([{ path }], temporary),
     );
     useCodeSnapshots(host, project.catalog, { supports: (file) => file.path.value.endsWith('.java') });
-    return { host, project };
+    return { host, project, actions: useCodeFileActions(host, project, mocks.pending, mocks.settle) };
   });
   await mounted.value.host.ready;
   await mounted.value.project.ready;
@@ -460,4 +482,86 @@ it('consumes bounded prefixes, surfaces skips and discards a cancelled result', 
     name: 'AbortError',
   });
   expect(consume).toHaveBeenCalledTimes(1);
+});
+
+it('reserves original and resulting paths and refuses main window changes in a selected directory', async () => {
+  const { actions } = await setup();
+  actions.begin('move', 'src', true, 'renamed');
+  await vi.waitFor(() => expect(actions.confirm.value).toBe(true));
+  mocks.pending.mockResolvedValueOnce(['m:/SAMPLE/src/unrelated.json']);
+  await actions.apply();
+  expect(actions.message.value).toContain('主窗口');
+  expect(mocks.write).not.toHaveBeenCalled();
+  expect(actions.confirm.value).toBe(false);
+  actions.refresh();
+  await vi.waitFor(() => expect(actions.confirm.value).toBe(true));
+  const writing = actions.apply();
+  expect(actions.apply()).toBeUndefined();
+  await writing;
+  expect(mocks.reserve.mock.lastCall?.[0]).toEqual(
+    ['src', 'renamed', 'src/Entry.java', 'renamed/Entry.java'].map((path) => ({ ...owner, path: 'M:/sample/' + path })),
+  );
+  expect(mocks.write).toHaveBeenCalledExactlyOnceWith(
+    { ...owner, operation: { kind: 'move', source: 'src', target: 'renamed' }, review: 'verified' },
+    { id: 'fixture-save' },
+  );
+  expect(mocks.settle).toHaveBeenCalledOnce();
+  expect(actions.editing.value).toBeNull();
+});
+it('rechecks drafts after asynchronously listing other windows and closes a deleted clean tab without remembering it', async () => {
+  const { actions, host } = await setup();
+  await host.openFiles([{ path: 'M:/sample/src/Entry.java' }]);
+  const file = host.active.value!;
+  actions.begin('delete', 'src', true);
+  await vi.waitFor(() => expect(actions.confirm.value).toBe(true));
+  mocks.pending.mockImplementationOnce(async () => {
+    file.setText('modified');
+    return [];
+  });
+  await actions.apply();
+  expect(mocks.write).not.toHaveBeenCalled();
+  expect(actions.message.value).toContain('Entry.java');
+  actions.refresh();
+  await vi.waitFor(() => expect(actions.issue.value).toContain('Entry.java'));
+  expect(actions.confirm.value).toBe(false);
+  file.setText('sample');
+  await actions.apply();
+  expect(mocks.write).toHaveBeenCalledOnce();
+  expect(host.documents).toHaveLength(0);
+  expect(host.closed).toHaveLength(0);
+});
+it('revokes a stale preview after edits and surfaces write and acceptance failures separately', async () => {
+  const { actions } = await setup();
+  let resolve!: (value: unknown) => void;
+  mocks.preview.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
+  actions.begin('java', 'src', true);
+  actions.input.value = 'src/temp/Foo';
+  await vi.waitFor(() => expect(resolve).toBeDefined());
+  actions.input.value = 'src/another/Bar';
+  resolve({ request: { ...owner, operation: { kind: 'delete', source: 'src' } } });
+  await flushPromises();
+  expect(actions.preview.value).toBeUndefined();
+  await vi.waitFor(() => expect(actions.confirm.value).toBe(true));
+  expect(actions.preview.value?.request.operation).toMatchObject({
+    kind: 'createFile',
+    target: 'src/another/Bar.java',
+    text: expect.stringContaining('package another;'),
+  });
+  mocks.write.mockRejectedValueOnce(new Error('source changed'));
+  await actions.apply();
+  expect(actions.message.value).toBe('source changed');
+  expect(actions.confirm.value).toBe(false);
+  actions.refresh();
+  await vi.waitFor(() => expect(actions.confirm.value).toBe(true));
+  mocks.settle.mockRejectedValueOnce(new Error('cannot refresh'));
+  await actions.apply();
+  expect(actions.editing.value).toBeNull();
+  expect(mocks.feedback).toHaveBeenCalledWith(expect.any(Error), '文件已写入，接纳变化失败');
+  expect(actions.apply()).toBeUndefined();
+  expect(mocks.write).toHaveBeenCalledTimes(2);
 });

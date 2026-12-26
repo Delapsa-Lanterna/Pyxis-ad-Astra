@@ -7,6 +7,7 @@ import { useTextFiles } from '@/app/composables/text-file-editing/use-text-files
 import { useJavaEditor } from '@/app/composables/java-analysis/use-java-editor';
 import { useJavaActions } from '@/app/composables/java-analysis/use-java-actions';
 import { useCodeSnapshots } from './use-code-snapshots';
+import { useCodeFileActions } from './use-code-file-actions';
 import { useCodeProject } from './use-code-project';
 import { useWindowContext } from '@/windows/window-context.window';
 import { useManagedWindowRequests } from '@/app/composables/use-managed-window-requests';
@@ -27,6 +28,16 @@ export function useCodeEditorWindow(view?: () => EditorView | undefined) {
     for (const result of await host.openFiles([{ path }], temporary))
       if (result.diagnostic) feedback.error(result.diagnostic, '打开文件失败');
   });
+  const fileActions = useCodeFileActions(
+    host,
+    project,
+    async () => {
+      const reply = await requestWindowSave('main', { target: context.identity, action: { kind: 'list' } });
+      if (reply.kind !== 'participants') throw new AppError('文件操作收到无效的文档清单');
+      return reply.participants.flatMap((item) => item.paths);
+    },
+    () => settleSavedContent(context.identity.modRoot),
+  );
   const analysis = useJavaEditor(host, context.identity.modRoot, project.analysisRoots, view, project.catalog.readReference);
   useCodeSnapshots(host, project.catalog, analysis);
   const engineering = useJavaProject({
@@ -54,13 +65,16 @@ export function useCodeEditorWindow(view?: () => EditorView | undefined) {
       return true;
     },
     deploy: async (input) =>
-      withFileTargets([{ ...context.identity, path: input.baseVersions[0]!.path }], async () => {
-        await beginSavedWrite(
-          (request) => deployJavaArtifact(input, request),
-          () => [],
-        ).result;
-        await settleSavedContent(input.modRoot);
-      }),
+      withFileTargets(
+        [{ sessionId: context.identity.sessionId, modRoot: context.identity.modRoot, path: input.baseVersions[0]!.path }],
+        async () => {
+          await beginSavedWrite(
+            (request) => deployJavaArtifact(input, request),
+            () => [],
+          ).result;
+          await settleSavedContent(input.modRoot);
+        },
+      ),
   });
   useCodeAnalysisSync(
     context.identity,
@@ -91,6 +105,7 @@ export function useCodeEditorWindow(view?: () => EditorView | undefined) {
   const participant = useWindowCloseParticipant({
     dirty: host.dirty,
     settle: async () => {
+      await fileActions.settle();
       await project.settle();
       await engineering.settle();
       await host.settle();
@@ -102,5 +117,5 @@ export function useCodeEditorWindow(view?: () => EditorView | undefined) {
   onMounted(() => {
     void participant.install().catch((error) => feedback.error(error, '代码编辑器操作失败'));
   });
-  return { ...host, ready, analysis, actions, closing, project, engineering, batch };
+  return { ...host, ready, fileActions, analysis, actions, closing, project, engineering, batch };
 }

@@ -33,6 +33,7 @@
         />
       </template>
     </TextFileTabs>
+    <CodeFileDialog v-if="project" :actions="host.fileActions" />
     <CodePalette ref="palette" :host="host" :commands="commands" :overview="showOverview" @focus="focusWorkspace" />
     <header class="code-editor-header ui-control-row">
       <span class="code-editor-path ui-text-path ui-text-truncate" :title="showOverview ? undefined : active?.path.value">{{
@@ -151,6 +152,7 @@
           v-if="project"
           v-show="!searchShown"
           :project="project"
+          :files="host.fileActions"
           :active-path="treeShown && !searchShown && !showOverview ? active?.path.value : undefined"
         />
         <CodeSearch v-if="project" ref="finder" :visible="searchShown" :host="host" @close="closeSearch" @focus="focusWorkspace" />
@@ -242,6 +244,7 @@ import { useCodeEditorWindow } from '@/app/composables/code-editor/use-code-edit
 import type { TextFile } from '@/app/composables/text-file-editing/use-text-file';
 import TextEditorSurface from '@/shared/ui/TextEditorSurface.vue';
 import CodeSearch from './CodeSearch.vue';
+import CodeFileDialog from './CodeFileDialog.vue';
 import CodeProjectTree from './CodeProjectTree.vue';
 import CodeWorkspaceLayout from './CodeWorkspaceLayout.vue';
 import CodeOverview from './CodeOverview.vue';

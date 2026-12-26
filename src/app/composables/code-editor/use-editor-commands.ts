@@ -1,5 +1,6 @@
 import { computed, type Ref } from 'vue';
 import type { useCodeEditorWindow } from './use-code-editor-window';
+import { relativePathFromRoot } from '@/shared/lib/paths';
 import type { CodeChoice } from './quick-open';
 
 export function useEditorCommands(
@@ -32,10 +33,20 @@ export function useEditorCommands(
     add(ui.tree.value ? '收起项目树' : '展开项目树', '视图', '', () => {
       ui.tree.value = !ui.tree.value;
     });
+    if (host.fileActions?.owner.value) {
+      add('新建文件', '项目文件', '', () => host.fileActions.begin('createFile'));
+      add('新建目录', '项目文件', '', () => host.fileActions.begin('createDirectory'));
+      add('新建 Java 类型', '项目文件', '', () => host.fileActions.begin('java'));
+    }
     add('刷新项目', '项目文件', '', () => host.project.refresh());
     if (host.closed.length) add('重新打开已关闭标签', '标签', 'Ctrl+Shift+T', ui.reopen);
     if (host.dirty.value) add('保存全部', '文件', 'Ctrl+Shift+S', host.saveAll);
     if (!file) return commands;
+    const branch = host.project?.sourceFor(file.path.value);
+    if (branch && !file.pendingPath.value) {
+      const relative = relativePathFromRoot(branch.source.modRoot, file.path.value);
+      for (const item of host.fileActions.menu(branch.source, relative, false)) add(item.label, '当前文件', '', item.run);
+    }
     add('跳转到行列', '导航', 'Ctrl+G', () => ui.show(':'));
     add('查找当前文件符号', '导航', 'Ctrl+Shift+O', () => ui.show('@'));
     if (host.analysis.back.value.length) add('后退', '导航', 'Alt+←', () => host.analysis.travel('back'));

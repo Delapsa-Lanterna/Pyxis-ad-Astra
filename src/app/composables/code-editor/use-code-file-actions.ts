@@ -1,0 +1,258 @@
+import { computed, ref, shallowRef, watch } from 'vue';
+import type { useCodeProject } from './use-code-project';
+import type { useTextFiles } from '@/app/composables/text-file-editing/use-text-files';
+import type { CodeFileOperation, CodeFilePreview, CodeEditorSource } from '@/shared/types';
+import { useAppFeedback } from '@/app/composables/use-app-feedback';
+import { useQueryReadOwner } from '@/app/composables/use-query-read-owner';
+import { beginSavedWrite } from '@/orchestrators/project-sync.orchestrator';
+import { withFileTargets } from '@/orchestrators/window-identity.orchestrator';
+import { previewCodeFiles, changeCodeFiles, revealCodePath, queryCodeDocuments } from '@/services/code-editor.service';
+import { writeClipboardText } from '@/shared/runtime/clipboard.runtime';
+import {
+  closestRootForPath,
+  joinRootRelativePath,
+  normalizeFsPath,
+  normalizeRelPath,
+  pathBelongsToRoot,
+  relativePathFromRoot,
+} from '@/shared/lib/paths';
+import { AppError, formatError } from '@/shared/lib/errors';
+import { javaQualifiedName, javaTemplate, type JavaTemplate } from './java-templates';
+
+const labels = {
+  createFile: '新建文件',
+  createDirectory: '新建目录',
+  java: '新建 Java 类型',
+  move: '移动或重命名',
+  copy: '复制到',
+  delete: '删除',
+};
+type Action = keyof typeof labels;
+type Host = ReturnType<typeof useTextFiles>;
+type Project = ReturnType<typeof useCodeProject>;
+export const codeFileParent = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
+export function useCodeFileActions(host: Host, project: Project, mainPendingPaths: () => Promise<string[]>, settle: () => Promise<void>) {
+  const editing = shallowRef<{ kind: Action; source: string; title: string } | null>(null);
+  const input = ref(''),
+    template = ref<JavaTemplate>('class'),
+    message = ref(''),
+    reading = ref(false),
+    applying = ref(false);
+  const preview = shallowRef<CodeFilePreview>();
+  const feedback = useAppFeedback(),
+    reads = useQueryReadOwner();
+  const absolute = (path: string) => normalizeRelPath(joinRootRelativePath(host.root, path));
+  const owner = computed(() => project.branches.find((entry) => !entry.source.readOnly)?.source);
+  const roots = computed(() => project.analysisRoots.value.filter((root) => pathBelongsToRoot(root, host.root)));
+  const retry = ref(0);
+  function begin(kind: Action, path = '', directory = false, proposal?: string) {
+    if (!owner.value || applying.value) return;
+    let parent = directory ? path : codeFileParent(path);
+    if (kind === 'java' && !closestRootForPath(roots.value, absolute(parent)) && roots.value.length) {
+      parent = relativePathFromRoot(host.root, roots.value[0]!);
+    }
+    const prefix = parent ? parent + '/' : '';
+    template.value = 'class';
+    input.value = proposal ?? (kind === 'move' || kind === 'copy' ? path : prefix);
+    editing.value = { kind, source: path, title: labels[kind] };
+  }
+  function dismiss() {
+    if (!applying.value) editing.value = null;
+  }
+  function operation(): CodeFileOperation | undefined {
+    if (!editing.value) return;
+    const { kind, source } = editing.value;
+    if (kind === 'delete') return { kind, source };
+    let target = normalizeRelPath(input.value);
+    if (!target || target.endsWith('/') || ((kind === 'move' || kind === 'copy') && target === source)) return;
+    if (kind === 'java') {
+      if (!target.endsWith('.java')) target += '.java';
+      return { kind: 'createFile', target, text: javaTemplate(absolute(target), roots.value, template.value) };
+    }
+    if (kind === 'createDirectory') return { kind, target };
+    if (kind === 'createFile') return { kind, target, text: '' };
+    return { kind, source, target };
+  }
+  watch(
+    [editing, input, template, retry],
+    (_values, _old, cleanup) => {
+      preview.value = undefined;
+      message.value = '';
+      reading.value = false;
+      reads.revoke();
+      if (!editing.value) return;
+      let operationInput;
+      try {
+        operationInput = operation();
+      } catch (error) {
+        message.value = formatError(error);
+        return;
+      }
+      if (!operationInput) return;
+      const captured = operationInput;
+      reading.value = true;
+      const timer = setTimeout(
+        () =>
+          reads.schedule(
+            'preview',
+            () =>
+              void reads.consume('preview', captured, () => previewCodeFiles(captured), {
+                ready(value) {
+                  preview.value = value;
+                },
+                error(error) {
+                  message.value = formatError(error);
+                },
+                settled() {
+                  reading.value = false;
+                },
+              }),
+          ),
+        captured.kind === 'delete' ? 0 : 160,
+      );
+      cleanup(() => clearTimeout(timer));
+    },
+    { flush: 'sync' },
+  );
+
+  function conflicts(item: CodeFilePreview) {
+    const { operation } = item.request;
+    const paths = new Set<string>();
+    if ('source' in operation) paths.add(absolute(operation.source));
+    if ('target' in operation) paths.add(absolute(operation.target));
+    return [...paths];
+  }
+  const overlaps = (paths: string[], file: string) => paths.some((path) => pathBelongsToRoot(file, path) || pathBelongsToRoot(path, file));
+  function affected(paths: string[]) {
+    return host.documents.filter(
+      (file) => !file.readOnly && (overlaps(paths, file.path.value) || overlaps(paths, file.session.currentTarget.value!.path)),
+    );
+  }
+  function localIssue(item: CodeFilePreview) {
+    const { operation } = item.request;
+    for (const file of affected(conflicts(item))) {
+      if (
+        host.modified(file) ||
+        file.pendingPath.value ||
+        file.session.hasPendingExternalValue.value ||
+        file.session.savingStatus.value ||
+        file.problem.value
+      )
+        return '请先处理此文件的修改或读取问题 ' + file.path.value;
+      if (
+        'target' in operation &&
+        pathBelongsToRoot(file.path.value, absolute(operation.target)) &&
+        !(operation.kind === 'move' && pathBelongsToRoot(file.path.value, absolute(operation.source)))
+      )
+        return '目标文件已打开 ' + file.path.value;
+    }
+    return '';
+  }
+  const issue = computed(() => (preview.value ? localIssue(preview.value) : ''));
+  const confirm = computed(() => !!preview.value && !applying.value && !issue.value);
+  let saving: Promise<void> | undefined;
+  async function submit(item: CodeFilePreview) {
+    const { operation, sessionId, modRoot } = item.request;
+    const paths = conflicts(item);
+    const reservations = new Set(paths);
+    if (operation.kind === 'move' || operation.kind === 'copy') {
+      for (const source of item.files) {
+        reservations.add(absolute(source));
+        reservations.add(absolute(operation.target + source.slice(operation.source.length)));
+      }
+    } else for (const path of item.files) reservations.add(absolute(path));
+    let committed = false;
+    try {
+      await withFileTargets(
+        [...reservations].map((path) => ({ sessionId, modRoot, path })),
+        async () => {
+          const pending = (await mainPendingPaths()).find((path) => overlaps(paths, path));
+          if (pending) throw new AppError('请先处理主窗口中的修改 ' + pending);
+          const problem = localIssue(item);
+          if (problem || host.isDisposed() || preview.value !== item) throw new AppError(problem || '文件操作已失效，请重新预览');
+          await beginSavedWrite(
+            (request) => changeCodeFiles(item.request, request),
+            () => [],
+          ).result;
+          committed = true;
+          editing.value = null;
+          await settle();
+        },
+      );
+      if (host.isDisposed()) return;
+      if (operation.kind === 'delete') {
+        const deleted = affected([absolute(operation.source)]).filter((file) => !host.modified(file));
+        if (deleted.length) await host.closeFiles(deleted, false);
+      } else if (operation.kind === 'createFile') {
+        const [opened] = await host.openFiles([{ path: absolute(operation.target) }]);
+        if (opened?.diagnostic) feedback.error(opened.diagnostic, '已新建文件，打开失败');
+      } else await project.reveal(absolute(operation.target), true);
+      feedback.success('已完成' + (operation.kind === 'copy' ? '复制' : labels[operation.kind]) + '，可从文件历史撤销');
+    } catch (error) {
+      if (committed) feedback.error(error, '文件已写入，接纳变化失败');
+      else {
+        message.value = formatError(error);
+        preview.value = undefined;
+      }
+    }
+  }
+  function apply() {
+    if (!confirm.value) return;
+    applying.value = true;
+    saving = submit(preview.value!).finally(() => {
+      applying.value = false;
+      saving = undefined;
+    });
+    return saving;
+  }
+  async function copyName(source: CodeEditorSource, relative: string) {
+    const path = joinRootRelativePath(source.modRoot, relative);
+    const open = host.documents.find((file) => normalizeFsPath(file.path.value) === normalizeFsPath(path));
+    if (open) return writeClipboardText(javaQualifiedName(path, open.document.state.value.doc.toString()));
+    const [document] = await queryCodeDocuments(source.sessionId, [relative]);
+    if (document?.kind === 'problem') throw new AppError(document.diagnostic.message, { cause: document.diagnostic });
+    if (document?.kind !== 'text') throw new AppError('请先打开可读取的 Java 文件');
+    await writeClipboardText(javaQualifiedName(path, document.text));
+  }
+  function menu(source: CodeEditorSource, path: string, directory: boolean) {
+    const actions: { label: string; run: () => unknown }[] = [];
+    function action(kind: Action) {
+      actions.push({ label: labels[kind], run: () => begin(kind, path, directory) });
+    }
+    if (!source.readOnly) {
+      if (directory) {
+        action('createFile');
+        action('createDirectory');
+        action('java');
+      }
+      if (path) {
+        action('move');
+        action('copy');
+      }
+    }
+    actions.push({ label: '在文件管理器中显示', run: () => revealCodePath(source.sessionId, path || null) });
+    actions.push({ label: '复制路径', run: () => writeClipboardText(path ? joinRootRelativePath(source.modRoot, path) : source.modRoot) });
+    if (path) actions.push({ label: '复制相对路径', run: () => writeClipboardText(path) });
+    if (!directory && /\.java$/i.test(path)) actions.push({ label: '复制完整类名', run: () => copyName(source, path) });
+    if (path && !source.readOnly) action('delete');
+    return actions;
+  }
+  return {
+    editing,
+    input,
+    template,
+    message,
+    issue,
+    preview,
+    reading,
+    applying,
+    confirm,
+    begin,
+    apply,
+    dismiss,
+    menu,
+    owner,
+    refresh: () => retry.value++,
+    settle: () => saving,
+  };
+}
