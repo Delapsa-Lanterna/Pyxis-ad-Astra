@@ -122,5 +122,39 @@ export async function verifyJavaProject(page, output) {
         .getByRole('region', { name: '工程任务与产物' })
         .screenshot({ path: join(output, `gradle-tasks-${theme}-${width}.png`), animations: 'disabled' });
     }
-  return [{ name: 'project overview, settings, local reuse, build result, deployment preview cancellation and theme layouts', pass: true }];
+  await editor.getByRole('tab').filter({ hasText: 'Third.java' }).click();
+  const surface = editor.getByRole('textbox', { name: '文件内容' });
+  const outputPanel = editor.locator('.code-results-content');
+  const quick = editor.getByRole('button', { name: '运行当前构建 (Ctrl+Shift+B)', exact: true });
+  await surface.press('Control+Shift+b');
+  await outputPanel.getByText('Completed: :inspectAssets -Psample=value', { exact: true }).waitFor();
+  await editor.getByRole('tab', { name: '任务', exact: true }).click();
+  const args = outputPanel.getByRole('textbox', { name: 'Gradle 任务参数' });
+  assert.equal(await args.inputValue(), '-Psample=value');
+  await args.fill('-Psample=second');
+  await quick.click();
+  await outputPanel.getByText('Completed: :inspectAssets -Psample=second', { exact: true }).waitFor();
+  await editor.getByRole('tab', { name: '任务', exact: true }).click();
+  await outputPanel
+    .locator('.schema-field')
+    .filter({ hasText: /^最近执行/ })
+    .locator('.n-base-selection')
+    .click();
+  await editor
+    .locator('.n-base-select-option:visible')
+    .filter({ hasText: /^2 · :inspectAssets/ })
+    .click();
+  assert.equal(await args.inputValue(), '-Psample=value');
+  await editor.getByRole('tab', { name: '构建输出', exact: true }).click();
+  await outputPanel.getByText('Completed: :inspectAssets -Psample=second', { exact: true }).waitFor();
+  await editor.getByRole('button', { name: '任务、输出与部署', exact: true }).click();
+  await editor.getByRole('button', { name: '产物与部署', exact: true }).click();
+  await outputPanel.getByText('当前编译模式下还没有成功生成的产物。', { exact: true }).waitFor();
+  await editor.getByRole('button', { name: '关闭结果面板' }).click();
+  await editor.getByRole('button', { name: '打开代码总览', exact: true }).click();
+  assert.equal(await editor.getByRole('textbox', { name: 'Gradle 任务参数' }).inputValue(), '-Psample=value');
+  return [
+    { name: 'editor build shortcut, output, deployment and recent Gradle selections share one task draft', pass: true },
+    { name: 'project overview, settings, local reuse, build result, deployment preview cancellation and theme layouts', pass: true },
+  ];
 }

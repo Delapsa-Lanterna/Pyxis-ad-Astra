@@ -120,6 +120,12 @@
 .code-analysis-results {
   height: 100%;
 }
+.code-results-tabs {
+  gap: 4px;
+}
+.code-results-tabs > * {
+  flex-shrink: 0;
+}
 .code-results-header,
 .code-results-actions {
   padding: 4px 8px;

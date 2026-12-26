@@ -2,12 +2,14 @@ import { computed, type Ref } from 'vue';
 import type { useCodeEditorWindow } from './use-code-editor-window';
 import { relativePathFromRoot } from '@/shared/lib/paths';
 import type { useStructuredNavigation } from './use-structured-navigation';
+import type { useCodeBuild } from './use-code-build';
 import type { CodeChoice } from './quick-open';
 
 export function useEditorCommands(
   host: ReturnType<typeof useCodeEditorWindow>,
   ui: {
     overview: Readonly<Ref<boolean>>;
+    build: ReturnType<typeof useCodeBuild>;
     structured: ReturnType<typeof useStructuredNavigation>;
     show: (mode: string) => void;
     showOverview: () => Promise<void>;
@@ -37,6 +39,8 @@ export function useEditorCommands(
     add('在项目中替换', '项目搜索', 'Ctrl+Shift+H', () => ui.projectSearch(true));
     add('游戏 API 浏览器', 'Java', '', ui.showApi);
     add('打开代码总览', '工程与构建', '', ui.showOverview);
+    if (ui.build.enabled.value && !host.engineering.busy.value) add('运行当前构建', '工程与构建', 'Ctrl+Shift+B', ui.build.execute);
+    for (const item of ui.build.options.value) add(item.name, '工程与构建', '', item.run);
     add(ui.tree.value ? '收起项目树' : '展开项目树', '视图', '', () => {
       ui.tree.value = !ui.tree.value;
     });

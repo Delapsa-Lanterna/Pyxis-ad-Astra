@@ -163,12 +163,14 @@ it('merges repeated input, cancels on settle and preserves a blocked preparation
     second = mounted.value.sync();
   await flushPromises();
   expect(first).toBe(second);
+  expect(mounted.value.executing.value).toBe('sync');
   const settling = mounted.value.settle();
   await flushPromises();
   expect(mocks.run).toHaveBeenLastCalledWith({ kind: 'cancel' });
   finish();
   await settling;
   expect(mounted.value.busy.value).toBe(false);
+  expect(mounted.value.executing.value).toBeNull();
 });
 it('prepares builds and retries the captured task online after an offline failure', async () => {
   const prepare = vi.fn(async () => true),

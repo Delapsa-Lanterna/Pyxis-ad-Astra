@@ -1,7 +1,7 @@
 <template>
   <section v-if="panel" class="code-analysis-results ui-layout-row ui-layout-stack ui-layout-contained" aria-label="Java 分析结果">
-    <header class="code-results-header action-group ui-control-between">
-      <div class="action-group" role="tablist" aria-label="分析结果分类">
+    <header class="code-results-header ui-control-row ui-control-between">
+      <div ref="strip" class="code-results-tabs ui-control-row ui-content-scroll" role="tablist" aria-label="分析结果分类">
         <n-button
           v-for="tab in tabs"
           :key="tab.key"
@@ -55,7 +55,7 @@
         </button>
       </template>
     </section>
-    <section v-else class="code-results-content ui-content-fill ui-content-scroll" aria-label="修改预览">
+    <section v-else-if="selected === 'changes'" class="code-results-content ui-content-fill ui-content-scroll" aria-label="修改预览">
       <div v-if="actions.prompt.value" class="code-review" data-java-refactor>
         <label class="ui-control-row"
           >{{ actions.prompt.value.label }}
@@ -87,6 +87,9 @@
       <p v-else-if="!actions.plan.value" class="ui-text-muted">选择 Java 修改操作后在此查看原文与改动</p>
       <JavaEditPreview v-else :analysis="analysis" :plan="actions.plan.value" :actions="actions" />
     </section>
+    <section v-else :key="selected" class="code-results-content ui-content-fill ui-content-scroll">
+      <slot name="project" :view="selected" />
+    </section>
     <footer v-if="selected === 'changes' && actions.plan.value && !actions.prompt.value" class="code-results-actions action-group">
       <n-button
         v-if="!actions.plan.value.parameters?.length"
@@ -108,7 +111,8 @@ import type { useJavaEditor } from '@/app/composables/java-analysis/use-java-edi
 import type { useJavaActions } from '@/app/composables/java-analysis/use-java-actions';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import { useContextMenuScope } from '@/app/composables/use-context-menu';
-const { analysis, actions, issueCount, refreshIssues } = defineProps<{
+const { analysis, actions, issueCount, refreshIssues, projectTools } = defineProps<{
+  projectTools?: boolean;
   issueCount: number;
   refreshIssues: () => Promise<void>;
   panel: boolean;
@@ -116,22 +120,40 @@ const { analysis, actions, issueCount, refreshIssues } = defineProps<{
   actions: ReturnType<typeof useJavaActions>;
 }>();
 const emit = defineEmits<{ close: []; open: [] }>();
-const selected = ref<'diagnostics' | 'references' | 'changes'>('diagnostics');
+type Tab = 'diagnostics' | 'references' | 'changes' | 'tasks' | 'output' | 'deploy';
+const selected = ref<Tab>('diagnostics');
+const strip = useTemplateRef<HTMLElement>('strip');
+watch(
+  [selected, strip],
+  () => {
+    const tabs = strip.value;
+    if (tabs && tabs.scrollWidth > tabs.clientWidth)
+      tabs.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  },
+  { flush: 'post' },
+);
 useContextMenuScope({
   identity: () => selected.value + ':' + (analysis.current.value?.file ?? ''),
   canRefresh: () => selected.value === 'diagnostics',
   refresh: refreshIssues,
 });
-const tabs = computed(() => [
+const tabs = computed<{ key: Tab; label: string }[]>(() => [
   { key: 'diagnostics' as const, label: `诊断 (${issueCount})` },
   {
     key: 'references' as const,
     label: analysis.referenceType.value || analysis.gameReference.value ? '引用' : `引用 (${analysis.locations.value.length})`,
   },
   { key: 'changes' as const, label: `修改预览 (${actions.plan.value?.files.length ?? 0})` },
+  ...(projectTools
+    ? ([
+        { key: 'output', label: '构建输出' },
+        { key: 'tasks', label: '任务' },
+        { key: 'deploy', label: '部署' },
+      ] as const)
+    : []),
 ]);
-defineExpose({ diagnostics: () => reveal('diagnostics') });
-function reveal(tab: 'diagnostics' | 'references' | 'changes') {
+defineExpose({ diagnostics: () => reveal('diagnostics'), reveal });
+function reveal(tab: Tab) {
   selected.value = tab;
   emit('open');
 }

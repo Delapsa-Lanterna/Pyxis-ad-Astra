@@ -30,6 +30,7 @@ export function useJavaProject(host: JavaProjectHost) {
     reads = useQueryReadOwner(),
     snapshot = ref<JavaProjectSnapshot | null>(null),
     busy = ref(false),
+    executing = ref<'build' | 'sync' | null>(null),
     outputShown = ref(false);
   let alive = true,
     cancelled = false,
@@ -83,6 +84,7 @@ export function useJavaProject(host: JavaProjectHost) {
   }
   function finish() {
     runningAction = undefined;
+    executing.value = null;
     clearInterval(polling);
     polling = undefined;
     busy.value = false;
@@ -117,6 +119,7 @@ export function useJavaProject(host: JavaProjectHost) {
           prepared = await javaProject({ kind: 'refresh' });
           if (cancelled) return;
           if (action.kind === 'build' && prepared.stale) {
+            executing.value = 'sync';
             prepared = await javaProject({ kind: 'sync', online: action.online });
             if (cancelled) return;
             if (prepared.error) {
@@ -142,6 +145,7 @@ export function useJavaProject(host: JavaProjectHost) {
             return;
         }
         if (cancelled) return;
+        if (prepare) executing.value = action.kind;
         const result = await javaProject(action.kind === 'build' ? { ...action, configuration: prepared!.configuration } : action);
         if (!alive) return;
         if (action.kind === 'build' && result.taskMode === 'gradle' && result.taskId && result.operation?.kind === 'build')
@@ -178,6 +182,7 @@ export function useJavaProject(host: JavaProjectHost) {
     snapshot,
     busy,
     outputShown,
+    executing,
     runner,
     ready,
     read,

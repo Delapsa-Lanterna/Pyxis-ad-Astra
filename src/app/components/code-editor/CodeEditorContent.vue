@@ -106,6 +106,33 @@
         />
       </div>
       <div class="ui-control-row">
+        <template v-if="!showOverview && build.enabled.value">
+          <n-button
+            size="tiny"
+            quaternary
+            :loading="host.engineering.busy.value"
+            aria-label="运行当前构建 (Ctrl+Shift+B)"
+            title="运行当前构建 (Ctrl+Shift+B)"
+            @click="build.execute"
+            >构建</n-button
+          >
+          <n-popover v-model:show="buildMenu" trigger="click" placement="bottom-end" :show-arrow="false">
+            <template #trigger><CodeToolButton label="任务、输出与部署" path="m4 6 4 4 4-4" :pressed="buildMenu" /></template>
+            <div class="ui-layout-grid ui-layout-stretch">
+              <n-button
+                v-for="item of build.options.value"
+                :key="item.name"
+                size="small"
+                quaternary
+                @click="
+                  buildMenu = false;
+                  run(async () => item.run());
+                "
+                >{{ item.name }}</n-button
+              >
+            </div>
+          </n-popover>
+        </template>
         <n-button
           v-if="structured.button.value"
           :title="structured.title.value"
@@ -258,6 +285,7 @@
       <template #results
         ><JavaEditorPanels
           ref="results"
+          :project-tools="build.enabled.value"
           :issue-count="problems.matches.value.length"
           :refresh-issues="problems.refresh"
           v-show="panel"
@@ -277,7 +305,11 @@
               :argument="argument"
               :analysis="analysis"
               :catalog="configuration"
-            /> </template></JavaEditorPanels
+            />
+          </template>
+          <template #project="{ view }">
+            <JavaProjectTasks v-if="view === 'output'" :project="host.engineering" compact />
+            <JavaBuildPanel v-else :project="host.engineering" :section="view" /> </template></JavaEditorPanels
       ></template>
       <template #overview
         ><CodeOverview
@@ -343,6 +375,9 @@ import CodeToolButton from './CodeToolButton.vue';
 import TextFileTabs from '@/app/components/text-file-editing/TextFileTabs.vue';
 import CodeOutline from './CodeOutline.vue';
 import JavaApiBrowser from '@/app/components/java-analysis/JavaApiBrowser.vue';
+import { useCodeBuild } from '@/app/composables/code-editor/use-code-build';
+import JavaBuildPanel from '@/app/components/java-project/JavaBuildPanel.vue';
+import JavaProjectTasks from '@/app/components/java-project/JavaProjectTasks.vue';
 import JavaEditorPanels from '@/app/components/java-analysis/JavaEditorPanels.vue';
 import { useWindowShortcuts } from '@/app/composables/use-window-shortcuts';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
@@ -395,11 +430,13 @@ function checkProject() {
   run(async () => problems.setScope('project'));
 }
 const overview = ref(false);
-const javaTools = ref(false);
+const javaTools = ref(false),
+  buildMenu = ref(false);
 watch([actions.plan, actions.prompt], ([plan, prompt]) => {
   if (plan || prompt) javaTools.value = false;
 });
 const showOverview = computed(() => overview.value || !active.value);
+const build = useCodeBuild(host, showOverview, (view) => results.value?.reveal(view));
 const structured = useStructuredNavigation(host, language, showOverview);
 const treeShown = ref(true),
   outlineShown = ref(false);
@@ -484,6 +521,7 @@ const selectionInfo = computed(() => {
   return selected ? '选中 ' + selected : '';
 });
 const commands = useEditorCommands(host, {
+  build,
   structured,
   text: textView.commands,
   stepProblem,
@@ -672,6 +710,10 @@ function shortcut(event: KeyboardEvent) {
   )
     return true;
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return false;
+  if (key === 'b' && event.shiftKey && build.enabled.value && !palette.value?.shown) {
+    if (!event.repeat) void build.execute();
+    return true;
+  }
   if (key === 't' && !event.shiftKey) {
     if (!event.repeat) showPalette('#');
     return true;
@@ -712,6 +754,7 @@ function escape() {
   const focused = document.activeElement;
   if (viewShown.value) viewShown.value = false;
   else if (javaTools.value) javaTools.value = false;
+  else if (buildMenu.value) buildMenu.value = false;
   else if (focused?.closest('[data-java-refactor]')) actions.cancel();
   else if (focused?.closest('.code-project-tools')) project?.setSearch('');
   else if (focused?.closest('input, textarea, select')) focused.closest<HTMLElement>('input, textarea, select')!.blur();
