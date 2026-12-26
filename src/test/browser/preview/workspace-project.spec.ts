@@ -6,6 +6,7 @@ import { associatedSpecKind } from '@/domain/csv-editor/associated-specs';
 import { JOINT_EDIT_KINDS } from '@/shared/types';
 import { SPEC_EDITOR_KINDS } from '@/shared/types';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { reactive } from 'vue';
 import type * as T from '@/shared/types';
 import { gameImages, readGameCsv } from './game-files';
 import { formatModVersion } from '@/shared/lib/starsector';
@@ -1879,6 +1880,21 @@ describe('complete browser workspace fixtures', () => {
     await workspace.setAppearance({ theme: 'dark', accent: 'orange' });
     expect(mainRequests).toEqual([{ theme: 'dark', accent: 'orange' }]);
     expect(childRequests).toEqual([]);
+  });
+
+  it('reopens the saved reference order and widths independently of the previous window', async () => {
+    const workspace = createBrowserWorkspace();
+    const saved = structuredClone(workspace.state);
+    saved.mods.reverse();
+    saved.mods[0]!.referenceable = true;
+    const root = saved.mods[0]!.modRoot;
+    saved.columnWidths[root] = { ships: { id: 144 } };
+    const state = reactive(structuredClone(saved));
+    await workspace.invoke('main', 'save_workspace', { payload: { state } });
+    state.mods.reverse();
+    state.columnWidths[root]!.ships!.id = 200;
+    workspace.reopen();
+    expect(structuredClone(await workspace.invoke('main', 'load_workspace'))).toEqual(saved);
   });
 
   it('captures close handshakes and restores a clean fixed workspace', async () => {

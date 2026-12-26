@@ -604,7 +604,8 @@ export function createBrowserWorkspace(
       case 'load_workspace':
         return state;
       case 'save_workspace':
-        state = (args.payload as T.SaveWorkspacePayload).state;
+        // Keep the saved snapshot independent of the outgoing window's reactive state.
+        state = deepClone((args.payload as T.SaveWorkspacePayload).state);
         return;
       case 'open_project_session': {
         const target = projects.find((entry) => normalizeFsPath(entry.manifest.modRoot) === normalizeFsPath(String(payload.modRoot)))!;
