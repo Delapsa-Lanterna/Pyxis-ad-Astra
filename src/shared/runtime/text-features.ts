@@ -1,4 +1,5 @@
 import { EditorState, type Text } from '@codemirror/state';
+import { hasLongTextLine } from './text-content';
 import {
   crosshairCursor,
   drawSelection,
@@ -48,16 +49,6 @@ const highlighting = syntaxHighlighting(
     { tag: [tags.typeName, tags.className, tags.propertyName, tags.attributeName, tags.tagName], class: 'text-token-type' },
   ]),
 );
-const longLines = new WeakMap<Text, boolean>();
-export function hasLongTextLine(text: Text): boolean {
-  if (text.length <= 20000) return false;
-  const cached = longLines.get(text);
-  if (cached !== undefined) return cached;
-  // Immutable children share complete lines, so edits revisit only changed branches.
-  const found = text.children ? text.children.some(hasLongTextLine) : [...text.iterLines()].some((line) => line.length > 20000);
-  longLines.set(text, found);
-  return found;
-}
 const foldIndented = foldService.of((state, start) => indentationFold(state.doc, state.doc.lineAt(start).number));
 export function textLanguageFeatures(path: string | null | undefined, text: Text) {
   const mode = textSyntax(path);

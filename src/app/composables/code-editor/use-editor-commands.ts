@@ -24,6 +24,7 @@ export function useEditorCommands(
       commands.push({ name, detail, hint, keywords: detail + ' ' + hint, run });
     }
     add('快速打开文件', '文件', 'Ctrl+P', () => ui.show(''));
+    add('查找项目符号', '导航', 'Ctrl+T', () => ui.show('#'));
     add('打开代码总览', '工程与构建', '', ui.showOverview);
     add(ui.tree.value ? '收起项目树' : '展开项目树', '视图', '', () => {
       ui.tree.value = !ui.tree.value;

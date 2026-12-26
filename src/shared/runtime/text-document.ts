@@ -5,9 +5,9 @@ import type { EditorView } from '@codemirror/view';
 import type { EditContext } from '@/shared/types';
 import type { FieldInputs } from './field-inputs';
 import { textSyntax } from './text-syntax';
-import { hasLongTextLine, textLanguageFeatures, textSearchFeatures } from './text-features';
+import { textLanguageFeatures, textSearchFeatures } from './text-features';
 
-import { separators, codeFor, readTextContent, sameTextContent, type TextContent } from './text-content';
+import { hasLongTextLine, separators, codeFor, readTextContent, sameTextContent, type TextContent } from './text-content';
 export {
   readTextContent,
   writeTextContent,

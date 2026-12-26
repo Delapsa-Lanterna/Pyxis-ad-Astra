@@ -66,3 +66,14 @@ export function sourceSlice(value: TextContent, from: number, to: number): strin
     endings: value.endings.slice(value.text.lineAt(from).number - 1, value.text.lineAt(to).number - 1),
   });
 }
+
+const longLines = new WeakMap<Text, boolean>();
+export function hasLongTextLine(text: Text): boolean {
+  if (text.length <= 20000) return false;
+  const cached = longLines.get(text);
+  if (cached !== undefined) return cached;
+  // Immutable children share complete lines, so edits revisit only changed branches.
+  const found = text.children ? text.children.some(hasLongTextLine) : [...text.iterLines()].some((line) => line.length > 20000);
+  longLines.set(text, found);
+  return found;
+}

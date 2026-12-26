@@ -450,6 +450,10 @@ function shortcut(event: KeyboardEvent) {
   )
     return true;
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return false;
+  if (key === 't' && !event.shiftKey) {
+    if (!event.repeat) showPalette('#');
+    return true;
+  }
   if (key === 'p' || (!showOverview.value && ((key === 'o' && event.shiftKey) || (key === 'g' && !event.shiftKey)))) {
     if (!event.repeat) showPalette(key === 'p' ? (event.shiftKey ? '>' : '') : key === 'o' ? '@' : ':');
     return true;

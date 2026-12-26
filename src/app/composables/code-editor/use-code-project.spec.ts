@@ -8,6 +8,7 @@ import { initializeSettingsStore } from '@/stores/settings.store';
 import { createSettingsFixture } from '@/test/fixtures/settings';
 import { projectChangeFixture } from '@/test/unit/project-changes';
 import { useTextFiles } from '@/app/composables/text-file-editing/use-text-files';
+import { scanCodeFiles, scanInputs, scanProgress } from './use-code-scan';
 import { useCodeSnapshots } from './use-code-snapshots';
 import { useCodeProject } from './use-code-project';
 import type { CodeEditorSources, FileDirectory } from '@/shared/types';
@@ -393,4 +394,70 @@ it('loads roots on demand, opens a config snapshot and withdraws it with the ref
   await project.refreshSources();
   await host.settle();
   expect(host.documents).toEqual([]);
+});
+
+it('indexes drafts with pending paths once and reads only unshadowed source contents', async () => {
+  const { host, project } = await setup();
+  const input = scanInputs({ documents: host.documents, project });
+  const initial = input.value;
+  await host.openFiles([{ path: 'M:/sample/src/Entry.java' }]);
+  expect(input.value).toBe(initial);
+  host.active.value!.setText('草稿🪐\r\n');
+  host.active.value!.pendingPath.value = 'M:/sample/src/Pending.java';
+  expect(input.value).not.toBe(initial);
+  mocks.documents.mockResolvedValueOnce([{ kind: 'text', text: 'Library' }]);
+  const progress = scanProgress(),
+    files: unknown[] = [];
+  await scanCodeFiles(
+    { documents: host.documents, project },
+    'all',
+    () => true,
+    new AbortController().signal,
+    progress,
+    async (batch) => {
+      for (const { file, text, draft } of batch) files.push([file.path, text, draft]);
+      return true;
+    },
+  );
+  expect(progress).toEqual({ processed: 2, binary: 0, large: 0, problems: [] });
+  expect(files).toEqual([
+    ['M:/sample/src/Pending.java', '草稿🪐\r\n', true],
+    ['M:/reference/src/Entry.java', 'Library', false],
+  ]);
+  expect(mocks.documents).toHaveBeenCalledExactlyOnceWith('reference', ['src/Entry.java']);
+});
+it('consumes bounded prefixes, surfaces skips and discards a cancelled result', async () => {
+  const { host, project } = await setup();
+  const progress = scanProgress();
+  const core = { sessionId: null, modRoot: 'M:/Core', label: 'Core', readOnly: true };
+  mocks.sources.mockResolvedValueOnce({ revision: 1, analysisRoots: [], fileRoots: [source, core], sources: [source] });
+  await project.refreshSources();
+  mocks.core.mockResolvedValue(
+    ['large', 'img', 'bad', 'valid'].map((name) => ({ name, relPath: name, kind: 'file', sizeBytes: 4, modifiedAt: null })),
+  );
+  mocks.documents
+    .mockResolvedValueOnce([{ kind: 'large' }])
+    .mockResolvedValueOnce([
+      { kind: 'binary' },
+      { kind: 'problem', diagnostic: { message: 'not readable' } },
+      { kind: 'text', text: 'OK' },
+    ]);
+  const consume = vi.fn(async () => true);
+  const target = { documents: host.documents, project };
+  await scanCodeFiles(target, 'core', () => true, new AbortController().signal, progress, consume);
+  expect(mocks.documents.mock.calls).toEqual([
+    [null, ['large', 'img', 'bad', 'valid']],
+    [null, ['img', 'bad', 'valid']],
+  ]);
+  expect(consume).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ text: 'OK', draft: false })]);
+  expect(progress).toEqual({ processed: 4, large: 1, binary: 1, problems: [{ path: 'M:/Core/bad', message: 'not readable' }] });
+  const controller = new AbortController();
+  mocks.documents.mockImplementationOnce(async () => {
+    controller.abort();
+    return [{ kind: 'text', text: 'obsolete' }];
+  });
+  await expect(scanCodeFiles(target, 'core', () => true, controller.signal, progress, consume)).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  expect(consume).toHaveBeenCalledTimes(1);
 });

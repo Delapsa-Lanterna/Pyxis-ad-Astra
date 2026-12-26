@@ -31,6 +31,21 @@
           loading ? '读取中…' : matches.total ? cursor + 1 + ' / ' + matches.total : '0 项'
         }}</span>
       </div>
+      <div v-if="projectMode" class="code-palette-tools ui-control-row" role="group" aria-label="符号来源">
+        <n-button
+          v-for="item in searchScopes"
+          :key="item.value"
+          size="tiny"
+          quaternary
+          :type="item.value === scope ? 'primary' : 'default'"
+          :aria-pressed="item.value === scope"
+          @click="
+            scope = item.value;
+            input?.focus();
+          "
+          >{{ item.label }}</n-button
+        >
+      </div>
       <p v-if="problem" class="ui-notice" role="alert">{{ problem }}</p>
       <div id="code-choices" ref="list" role="listbox" :aria-label="label" class="ui-content-scroll">
         <button
@@ -63,6 +78,8 @@ import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
 import type { InputInst } from 'naive-ui/es/input';
 import { fileChoices, parseQuickPath, parseQuickLine, quickMatches, type CodeChoice } from '@/app/composables/code-editor/quick-open';
 import type { useCodeEditorWindow } from '@/app/composables/code-editor/use-code-editor-window';
+import { searchScopes } from '@/app/composables/code-editor/use-code-scan';
+import { useCodeSymbols } from '@/app/composables/code-editor/use-code-symbols';
 import { sourceSymbols } from '@/app/composables/code-editor/code-symbols';
 import { displayOffset } from '@/shared/runtime/text-document';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
@@ -81,6 +98,7 @@ const modes = [
   { prefix: '', name: '文件', shortcut: 'Ctrl+P', label: '快速打开文件', hint: '文件名、路径或 文件名:行:列' },
   { prefix: '>', name: '命令', shortcut: 'Ctrl+Shift+P', label: '执行命令', hint: '搜索命令' },
   { prefix: '@', name: '当前符号', shortcut: 'Ctrl+Shift+O', label: '查找当前文件符号', hint: '按名称查找', document: true },
+  { prefix: '#', name: '项目符号', shortcut: 'Ctrl+T', label: '查找项目符号', hint: '类、方法、字段、表格列或配置项' },
   { prefix: ':', name: '行列', shortcut: 'Ctrl+G', label: '跳转到行列', hint: '行号或 行号:列号', document: true },
 ];
 const current = computed(() => modes.find((mode) => mode.prefix && value.value.startsWith(mode.prefix)) ?? modes[0]!);
@@ -89,8 +107,13 @@ const query = computed(() => value.value.slice(current.value.prefix.length).trim
 const file = computed(() => (props.overview ? null : active.value));
 const placeholder = computed(() => current.value.hint);
 const filesMode = computed(() => shown.value && !current.value.prefix);
-const loading = computed(() => filesMode.value && project.catalog.loading.value);
-const problem = computed(() => filesMode.value && (project.problem.value || project.catalog.problem.value));
+const projectMode = computed(() => shown.value && current.value.prefix === '#');
+const listing = useCodeSymbols(props.host, projectMode);
+const { scope } = listing;
+const loading = computed(() => (projectMode.value ? listing.busy.value : filesMode.value && project.catalog.loading.value));
+const problem = computed(() =>
+  projectMode.value ? listing.problem.value : filesMode.value && (project.problem.value || project.catalog.problem.value),
+);
 watch([filesMode, () => project?.catalog.generation.value], () => {
   if (filesMode.value) void project.catalog.load();
 });
@@ -130,6 +153,7 @@ const symbols = computed(() => {
 const matches = computed(() => {
   const prefix = current.value.prefix;
   if (prefix === '>') return quickMatches(props.commands, query.value, limit.value);
+  if (prefix === '#') return quickMatches(listing.items.value, query.value, limit.value);
   if (prefix === '@') return quickMatches(symbols.value, query.value, limit.value);
   if (prefix === ':') {
     const point = parseQuickLine(query.value),
@@ -151,7 +175,7 @@ const empty = computed(() => {
   if (current.value.prefix === '@' && file.value?.document.lightweight.value) return '轻量显示已暂停大纲';
   return '没有匹配项';
 });
-watch(value, () => {
+watch([value, scope], () => {
   cursor.value = 0;
   limit.value = 80;
   if (list.value) list.value.scrollTop = 0;
