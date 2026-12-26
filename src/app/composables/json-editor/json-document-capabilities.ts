@@ -129,7 +129,8 @@ export async function saveJsonDocument(
     : [];
   const jsonWrite = { preserveStructure: capture.request.layout === 'preserveStructure', replacePaths };
   const { request: document, edits } = capture;
-  const nextId = jsonDocumentId(definition, data) || id;
+  // The authored Mod id and dictionary keys are content. Only entity documents can change their address.
+  const nextId = kind === 'mod-info' || kind === 'misc-config' ? id : jsonDocumentId(definition, data) || id;
   if (kind !== 'mod-info' && kind !== 'misc-config' && !isEntityId(nextId))
     throw new AppError(entityIdInvalidMessage(definition.idField, nextId), { code: 'config.id_invalid' });
   let nexerelin: JsonFileContent | undefined;

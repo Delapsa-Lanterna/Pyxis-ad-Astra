@@ -1185,6 +1185,18 @@ describe('complete JSON document runtime', () => {
     expect(doc.composition.value?.excluded).toEqual(renamed ? [] : ['retained']);
   });
 
+  it.each([undefined, 'new_mod'])('retains the fixed mod_info session when saving a name and authored id %s', async (newId) => {
+    const definition = JSON_DOCUMENT_DEFINITIONS['mod-info'];
+    const doc = document(definition),
+      key = doc.targetKey.value;
+    edit(doc, definition, 'Edited', newId);
+    expect((await doc.save()).status).toBe('saved');
+    expect(doc.targetKey.value).toBe(key);
+    expect(doc.record.value.target.id).toBe('mod-info');
+    expect(doc.record.value.value.file).toMatchObject({ id: newId ?? 'mod', name: 'Edited' });
+    expect(document(definition)).toBe(doc);
+    expect(useJsonEditorStore().documentStates('s1')).toHaveLength(1);
+  });
   it.each([JSON_DOCUMENT_DEFINITIONS['mod-info'], JSON_DOCUMENT_DEFINITIONS.variants])(
     '$kind saves a name change without interpreting authored keys as a replacement',
     async (definition) => {
