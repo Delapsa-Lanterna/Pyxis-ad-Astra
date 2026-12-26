@@ -9,7 +9,22 @@
         @update:value="project.setSearch"
         @keydown.enter.prevent="run(project.search)"
       />
-      <n-button size="small" @click="run(project.refresh)">刷新项目</n-button>
+      <div class="ui-control-row">
+        <CodeToolButton
+          label="定位当前文件"
+          path="M8 1v4m0 6v4M1 8h4m6 0h4M8 3a5 5 0 1 0 0 10 5 5 0 1 0 0-10"
+          :disabled="!activePath || !project.sourceFor(activePath)"
+          @click="run(() => reveal(true))"
+        />
+        <CodeToolButton
+          label="跟随当前文件"
+          path="M6 5H4a3 3 0 1 0 0 6h2m4 0h2a3 3 0 1 0 0-6h-2M5 8h6"
+          :pressed="follow"
+          @click="follow = !follow"
+        />
+        <CodeToolButton label="全部折叠" path="M3 2h10v12H3zM5 8h6" @click="project.collapseAll" />
+        <CodeToolButton label="刷新项目" path="M13 7a5 5 0 1 0 0 3m0-8v5H8" @click="run(project.refresh)" />
+      </div>
     </div>
     <p v-if="project.problem.value" role="status">{{ project.problem.value }}</p>
     <section v-for="entry in project.branches" :key="entry.source.sessionId + ':' + entry.source.directory">
@@ -27,7 +42,13 @@
           >引用，只读</span
         >
       </button>
-      <div v-show="entry.opened" class="file-browser-tree" @keydown.enter.prevent="activateSelected(entry)">
+      <div
+        v-show="entry.opened"
+        class="file-browser-tree"
+        tabindex="0"
+        :aria-label="entry.source.label + ' 文件'"
+        @keydown.capture="navigate($event, entry)"
+      >
         <p v-if="entry.browser.view.loading" role="status">正在搜索…</p>
         <p v-if="entry.browser.view.directories.get(entry.source.directory)?.loading" role="status">正在读取目录…</p>
         <p v-if="entry.browser.view.error" role="status">{{ entry.browser.view.error }}</p>
@@ -52,11 +73,27 @@
           :node-props="
             ({ option }) => ({
               title: String(option.key),
+              'data-code-file': option.kind === 'file' ? String(option.key) : undefined,
+              onClick: (event: MouseEvent) => {
+                if (option.kind !== 'file' || event.detail > 1) return;
+                (event.currentTarget as HTMLElement).closest<HTMLElement>('.file-browser-tree')?.focus({ preventScroll: true });
+                run(() => project.preview(entry, String(option.key)));
+              },
               onDblclick: () => option.kind === 'file' && run(() => entry.browser.actions.activate(String(option.key))),
             })
           "
-          @update:expanded-keys="(keys) => entry.browser.actions.setExpanded(keys)"
-          @update:selected-keys="(keys) => entry.browser.actions.select(keys)"
+          @update:expanded-keys="
+            (keys) => {
+              project.cancelReveal();
+              entry.browser.actions.setExpanded(keys);
+            }
+          "
+          @update:selected-keys="
+            (keys) => {
+              project.cancelReveal();
+              entry.browser.actions.select(keys);
+            }
+          "
         />
         <p
           v-if="
@@ -76,10 +113,11 @@
 import { keepInputComposition } from '@/shared/runtime/field-inputs';
 import type { useCodeProject, CodeProjectBranch } from '@/app/composables/code-editor/use-code-project';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
-import { nextTick, useTemplateRef, watch } from 'vue';
+import CodeToolButton from './CodeToolButton.vue';
+import { nextTick, onScopeDispose, ref, useTemplateRef, watch } from 'vue';
 import { fileTreePrefix, fileTreeLabel } from '@/app/components/file-browser/file-tree-renderers';
 import { useContextMenuScope } from '@/app/composables/use-context-menu';
-const props = defineProps<{ project: ReturnType<typeof useCodeProject> }>();
+const props = defineProps<{ project: ReturnType<typeof useCodeProject>; activePath?: string }>();
 useContextMenuScope({
   identity: () => JSON.stringify(props.project.sources.value),
   refresh: () => props.project.refresh(),
@@ -100,8 +138,38 @@ const feedback = useAppFeedback();
 function run(action: () => Promise<unknown>) {
   void action().catch((error) => feedback.error(error, '读取项目文件失败'));
 }
-function activateSelected(entry: CodeProjectBranch) {
-  const key = entry.browser.view.selected[0];
-  if (key) run(() => entry.browser.actions.activate(key));
+const follow = ref(true);
+function scrollToSelection(entry: CodeProjectBranch) {
+  const group = tree.value?.querySelectorAll('.file-browser-tree')[props.project.branches.indexOf(entry)];
+  group?.querySelector('.n-tree-node--selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+async function reveal(explicit = false) {
+  if (!props.activePath || (!follow.value && !explicit)) return;
+  const selected = await props.project.reveal(props.activePath, explicit);
+  if (!selected) return;
+  await nextTick();
+  if (selected.entry.browser.view.selected[0] === selected.path) scrollToSelection(selected.entry);
+}
+watch(
+  [() => props.activePath, follow],
+  () => {
+    props.project.cancelReveal();
+    run(() => reveal());
+  },
+  { immediate: true },
+);
+onScopeDispose(props.project.cancelReveal);
+function navigate(event: KeyboardEvent, entry: CodeProjectBranch) {
+  if (
+    event.isComposing ||
+    !['Enter', 'ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft'].includes(event.key) ||
+    (event.target as HTMLElement).closest('button')
+  )
+    return;
+  event.preventDefault();
+  event.stopPropagation();
+  props.project.cancelReveal();
+  entry.browser.actions.navigate(event.key);
+  void nextTick(() => scrollToSelection(entry));
 }
 </script>

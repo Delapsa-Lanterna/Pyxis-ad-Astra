@@ -115,8 +115,11 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
     );
     return pending;
   }
-  function activate(path: string) {
-    active.value = documents.find((file) => normalizeFsPath(file.path.value) === normalizeFsPath(path))!;
+  function activate(path: string, temporary = false) {
+    const file = documents.find((file) => normalizeFsPath(file.path.value) === normalizeFsPath(path))!;
+    if (!temporary) keep(file);
+    active.value = file;
+    location.value = { path };
   }
   function locate(document: TextFile, file: TextFileOpen) {
     if (file.line !== undefined) document.document.locate(file.line, file.column);

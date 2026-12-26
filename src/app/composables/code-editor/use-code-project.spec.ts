@@ -69,7 +69,12 @@ beforeEach(() => {
 async function setup() {
   const mounted = mountSetup(() => {
     const host = useTextFiles(owner);
-    return { host, project: useCodeProject(async (path, readOnly) => (readOnly ? mocks.snapshot(path) : host.openFiles([{ path }]))) };
+    return {
+      host,
+      project: useCodeProject(async (path, readOnly, temporary) =>
+        readOnly ? mocks.snapshot(path) : host.openFiles([{ path }], temporary),
+      ),
+    };
   });
   await mounted.value.host.ready;
   await mounted.value.project.ready;
@@ -250,4 +255,60 @@ it('keeps multiple roots of the same reference independent across refreshes', as
   await project.refreshSources();
   expect(project.branches[1]).toBe(first);
   expect(project.branches[2]).toBe(second);
+});
+
+it('previews a file before promoting the same tab with Enter and retains its position', async () => {
+  const { project, host } = await setup();
+  const path = 'src/Entry.java';
+  const branch = project.branches[0]!;
+  expect(await project.reveal('m:/SAMPLE/src/entry.JAVA')).toMatchObject({ path });
+  await project.preview(branch, path);
+  const file = host.active.value!;
+  expect(host.preview.value).toBe(file);
+  file.document.locate(1, 4);
+  branch.browser.actions.navigate('Enter');
+  await project.settle();
+  expect(host.documents).toEqual([file]);
+  expect(host.preview.value).toBeNull();
+  expect(file.document.state.value.selection.main.head).toBe(3);
+});
+it('reveals source ancestors on demand, reuses reads and keeps the search until explicit reveal', async () => {
+  const { project } = await setup();
+  const [mine, ref] = project.branches;
+  const path = 'M:/sample/src/Entry.java';
+  await project.reveal(path);
+  expect(mine!.browser.view.expanded).toEqual(['src']);
+  project.collapseAll();
+  expect(mine!.browser.view.expanded).toEqual([]);
+  await project.reveal(path);
+  expect(mocks.directory).toHaveBeenCalledTimes(2);
+  project.setSearch('Entry');
+  await project.search();
+  expect(await project.reveal(path)).toBeUndefined();
+  expect(project.searchText.value).toBe('Entry');
+  expect(await project.reveal('M:/reference/src/Entry.java', true)).toMatchObject({ path: 'src/Entry.java' });
+  expect(mine!.browser.view.selected).toEqual([]);
+  expect(ref!.browser.view.selected).toEqual(['src/Entry.java']);
+  expect(project.searchText.value).toBe('');
+  expect(await project.reveal('M:/reference/other/Entry.java')).toBeUndefined();
+  expect(await project.reveal('M:/sample/../other/a')).toBeUndefined();
+  expect(mocks.directory).toHaveBeenCalledTimes(3);
+});
+it('stops late path expansion on collapse and missing ancestors', async () => {
+  const { project } = await setup();
+  let finish!: (result: FileDirectory) => void;
+  mocks.directory.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const pending = project.reveal('M:/sample/src/Entry.java');
+  await flushPromises();
+  project.collapseAll();
+  finish({ directory: 'src', entries: [{ name: 'Entry.java', relPath: 'src/Entry.java', kind: 'file', sizeBytes: 3, modifiedAt: null }] });
+  expect(await pending).toBeUndefined();
+  expect(project.branches[0]!.browser.view.expanded).toEqual([]);
+  expect(await project.reveal('M:/sample/absent/Child.java')).toBeUndefined();
+  expect(mocks.directory).toHaveBeenCalledTimes(2);
 });

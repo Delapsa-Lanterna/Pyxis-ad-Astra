@@ -131,7 +131,9 @@
       :results="panel"
       :overview="showOverview"
     >
-      <template #tree><CodeProjectTree v-if="project" :project="project" /></template>
+      <template #tree
+        ><CodeProjectTree v-if="project" :project="project" :active-path="treeShown && !showOverview ? active?.path.value : undefined"
+      /></template>
       <template #outline>
         <CodeOutline
           v-if="outlineShown && active"
@@ -319,6 +321,7 @@ watch(
   ([, request], [, previousRequest]) => {
     javaTools.value = false;
     if (request !== previousRequest) overview.value = false;
+    if (host.preview.value === active.value && document.activeElement?.closest('.file-browser-tree')) return;
     if (!showOverview.value) void nextTick(() => surface.value?.focus());
   },
   { flush: 'post' },

@@ -297,7 +297,7 @@ export function useJavaEditor(
     }
     return result;
   }
-  async function openLocation(location: JavaLocation) {
+  async function openLocation(location: { file: string; range?: JavaLocation['range'] }, temporary = false) {
     if (disposed) return;
     let document = host.documents.find((file) => normalizeFsPath(file.path.value) === normalizeFsPath(location.file));
     if (!document) {
@@ -310,7 +310,7 @@ export function useJavaEditor(
         if (!available || disposed) return;
         const result = await serialize(() => inspectJavaEditor(location.file, 0, 'source'), 2);
         if (disposed) return;
-        document = (await host.openSnapshot(location.file, result.source!)) ?? undefined;
+        document = (await host.openSnapshot(location.file, result.source!, temporary)) ?? undefined;
         if (!document) return;
         if (result.archiveKind && result.origin)
           archives.set(document, { label: result.archiveKind === 'decompiled' ? '反编译，只读' : '附带源码，只读', origin: result.origin });
@@ -319,7 +319,8 @@ export function useJavaEditor(
       }
     }
     if (document && host.documents.includes(document)) {
-      host.activate(document.path.value);
+      host.activate(document.path.value, temporary);
+      if (!location.range) return document;
       const offset = displayOffset(document.document.content.value, location.range.start),
         line = document.document.state.value.doc.lineAt(offset);
       document.document.locate(line.number, offset - line.from + 1);
@@ -476,6 +477,10 @@ export function useJavaEditor(
     forward,
     travel,
     locate,
+    openSource: (file: string, temporary = false) =>
+      queueNavigation(async () => {
+        await openLocation({ file }, temporary);
+      }),
     assist,
     supports: java,
     isStarted: () => available || !!preparing,

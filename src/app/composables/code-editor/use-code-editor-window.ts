@@ -21,9 +21,10 @@ import { AppError } from '@/shared/lib/errors';
 export function useCodeEditorWindow(view?: () => EditorView | undefined) {
   const context = useWindowContext('code-editor').value;
   const host = useTextFiles(context.identity);
-  const project = useCodeProject(async (path, readOnly) => {
-    if (readOnly) return analysis.locate({ file: path, version: 1, range: { start: 0, end: 0 } });
-    for (const result of await host.openFiles([{ path }])) if (result.diagnostic) feedback.error(result.diagnostic, '打开文件失败');
+  const project = useCodeProject(async (path, readOnly, temporary) => {
+    if (readOnly) return analysis.openSource(path, temporary);
+    for (const result of await host.openFiles([{ path }], temporary))
+      if (result.diagnostic) feedback.error(result.diagnostic, '打开文件失败');
   });
   const analysis = useJavaEditor(host, context.identity.modRoot, project.analysisRoots, view);
   const engineering = useJavaProject({

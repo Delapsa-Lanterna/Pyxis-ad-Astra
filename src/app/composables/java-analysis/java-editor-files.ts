@@ -14,8 +14,8 @@ export interface JavaEditorFiles {
   documents: readonly JavaEditorFile[];
   active: Readonly<Ref<JavaEditorFile | null>>;
   isDisposed: () => boolean;
-  activate: (path: string) => void;
+  activate: (path: string, temporary?: boolean) => void;
   openFiles: (files: TextFileOpen[]) => Promise<TextFileOpenResult[]>;
-  openSnapshot: (path: string, source: string) => Promise<JavaEditorFile | null>;
+  openSnapshot: (path: string, source: string, temporary?: boolean) => Promise<JavaEditorFile | null>;
   closeSnapshot: (path: string) => Promise<void>;
 }

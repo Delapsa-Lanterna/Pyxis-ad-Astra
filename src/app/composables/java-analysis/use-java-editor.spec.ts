@@ -527,7 +527,16 @@ it('refreshes an open reference and releases its tab and diagnostics when the so
       ? [{ file, version: 2, start: 6, end: 15, line: 1, message: 'reference warning', severity: 'warning' }]
       : [],
   }));
-  await analysis.locate({ file: 'M:/reference/src/Reference.java', version: 2, range: { start: 6, end: 15 } });
+  const path = 'M:/reference/src/Reference.java';
+  await analysis.openSource(path, true);
+  expect(host.preview.value).toBe(host.active.value);
+  host.active.value!.document.locate(1, 7);
+  const reads = mocks.inspect.mock.calls.length;
+  await analysis.openSource(path);
+  expect(host.preview.value).toBeNull();
+  expect(host.active.value!.document.state.value.selection.main.head).toBe(6);
+  expect(mocks.inspect).toHaveBeenCalledTimes(reads);
+  await analysis.locate({ file: path, version: 2, range: { start: 6, end: 15 } });
   expect(analysis.diagnostics.value).toHaveLength(1);
   host.documents[0]!.setText('class Orbit { int changed; }');
   await analysis.refresh();
