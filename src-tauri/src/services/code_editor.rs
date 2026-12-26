@@ -197,8 +197,10 @@ mod tests;
 
 mod documents;
 mod inspection;
+mod reading;
 pub use documents::{core_root, documents, location, reveal_path};
 pub use inspection::inspect;
+pub use reading::{read_layout, save_layout};
 #[cfg(test)]
 mod file_tests;
 mod files;

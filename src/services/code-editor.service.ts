@@ -10,6 +10,7 @@ import type {
   CodeDocument,
   FileEntry,
   CodeEditorDelivery,
+  CodeLayout,
   CodeEditorResult,
   CodeEditorOpen,
   CodeEditorSources,
@@ -51,4 +52,11 @@ export function locateCodeRecord(source: string | null, target: CodeDestination,
 }
 export function revealCodePath(source: string | null, path: string | null) {
   return invokeCommand<void>('reveal_code_path', { source, path });
+}
+
+export function readCodeLayout() {
+  return invokeCommand<CodeLayout | null>('read_code_layout');
+}
+export function saveCodeLayout(layout: CodeLayout) {
+  return invokeCommand<void>('save_code_layout', { layout });
 }

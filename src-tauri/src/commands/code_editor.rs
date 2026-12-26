@@ -2,7 +2,7 @@ use crate::errors::{AppError, AppResult, ErrorDiagnostic};
 use crate::models::FileEntry;
 use crate::models::code_editor::{
     CodeDestination, CodeDocument, CodeEditorDelivery, CodeEditorOpen, CodeEditorResult,
-    CodeEditorSources, CodeFileOperation, CodeFilePreview, CodeFormat, CodeInspection,
+    CodeEditorSources, CodeFileOperation, CodeFilePreview, CodeFormat, CodeInspection, CodeLayout,
 };
 use crate::services::{code_editor, query_root_files, windows};
 use tauri::ipc::Channel;
@@ -114,5 +114,25 @@ pub fn reveal_code_path(
         windows::current_window_context(window.label())?.identity,
         source.as_deref(),
         path.as_deref(),
+    )
+}
+
+#[command_macros::command(async)]
+pub fn read_code_layout(app: AppHandle, window: WebviewWindow) -> AppResult<Option<CodeLayout>> {
+    code_editor::read_layout(
+        &app,
+        windows::current_window_context(window.label())?.identity,
+    )
+}
+#[command_macros::command(async)]
+pub fn save_code_layout(
+    app: AppHandle,
+    window: WebviewWindow,
+    layout: CodeLayout,
+) -> AppResult<()> {
+    code_editor::save_layout(
+        &app,
+        windows::current_window_context(window.label())?.identity,
+        &layout,
     )
 }

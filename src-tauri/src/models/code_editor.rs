@@ -182,3 +182,89 @@ pub enum CodeInspection {
         diagnostic: ErrorDiagnostic,
     },
 }
+
+// Tool-private reading state. Only positions, layout and saved file identities cross this boundary.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CodeLayout {
+    pub tree: bool,
+    pub tree_width: u32,
+    pub outline: bool,
+    pub outline_width: u32,
+    pub panel: Option<CodePanel>,
+    pub panel_height: u32,
+    pub side: CodeSide,
+    pub overview: bool,
+    pub follow: bool,
+    pub view: CodeView,
+    pub tree_top: u32,
+    pub outline_top: u32,
+    pub overview_top: u32,
+    pub panel_top: u32,
+    pub branches: Vec<CodeBranch>,
+    pub tabs: Vec<CodeTab>,
+    pub active: Option<usize>,
+    pub split: Option<CodeSplit>,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CodePanel {
+    Diagnostics,
+    References,
+    Changes,
+    Tasks,
+    Output,
+    Deploy,
+    Log,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CodeSide {
+    Files,
+    Search,
+    Api,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CodeView {
+    pub size: u8,
+    pub wrap: bool,
+    pub space: bool,
+    pub guides: bool,
+    pub indent: i8,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CodeBranch {
+    pub reference: Option<String>,
+    pub directory: Option<String>,
+    pub opened: bool,
+    pub expanded: Vec<String>,
+    pub selected: Option<String>,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CodeTab {
+    pub reference: Option<String>,
+    pub path: String,
+    pub pinned: bool,
+    pub position: CodePosition,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CodePosition {
+    pub line: u32,
+    pub column: u32,
+    pub anchor_line: u32,
+    pub anchor_column: u32,
+    pub top: u32,
+    pub left: u32,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CodeSplit {
+    pub tab: usize,
+    pub vertical: bool,
+    pub ratio: f64,
+    pub position: CodePosition,
+}

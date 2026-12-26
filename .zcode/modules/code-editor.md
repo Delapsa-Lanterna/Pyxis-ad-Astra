@@ -18,12 +18,14 @@
 ### 消费
 
 - `schemas/settings-exclusions.json`：游戏设置的组合排除项。
+- `src-tauri/src/app_data_dir.rs`：工具私有目录解析。
 - `src-tauri/src/errors.rs`：结构化文件错误。
 - `src-tauri/src/io/mod.rs`：所属项目目录的规范路径及边界。
 - `src-tauri/src/models/code_editor.rs`：文件打开、交付及结果协议。
 - `src-tauri/src/models/window.rs`：所属 Mod 窗口身份和结构化输入。
 - `src-tauri/src/parsers/game/document.rs`：草稿的游戏 JSON 与 CSV 精确内容和原文位置。
 - `src-tauri/src/parsers/game/text.rs`：按实际字节区分二进制和严格 UTF-8 正文。
+- `src-tauri/src/parsers/tool_json.rs`：项目阅读状态的标准 JSON 解析。
 - `src-tauri/src/services/java_project.rs`：实际工程源码与依赖描述。
 - `src-tauri/src/services/project/query/file_browser.rs`：在授权 Core 根内枚举普通文件。
 - `src-tauri/src/services/project/session.rs`：正式就绪会话授权。
@@ -93,6 +95,7 @@
 - Ctrl+Shift+B 按当前工程选择执行构建，缺少 Gradle 任务时展开任务选择。构建、同步、输出和部署共用总览及编辑区的工程操作。结果面板复用窗口中的任务输出和位置。失败时仅在原标签、原选区与正文仍匹配且目标干净时自动定位本 Mod 的编译错误。
 - 总览入口固定在文件标签之前，项目统计消费当前文件集合及正式来源，切换总览保留活动文件的编辑状态、工程任务、参数、部署选择与滚动位置。
 - 浏览、大纲及结果区域的展开与尺寸状态随所属窗口存活，区域调整保留活动文本视图。
+- 工具私有目录内的 `code-editor` 按工程实际根路径区分布局文件。读写复核所属代码窗口、会话和根路径，使用配置发布事务。持久化边界只接纳布局、文件身份和阅读位置，引用根仅用于与当前可见来源匹配。
 - 原生打开队列持有交付顺序与逐请求完成回执，文本文件编辑持有实际文件打开和标签寿命。
 - 文件浏览器持有各来源的浏览实例，窗口装配持有来源顺序、只读身份和分组展开。
 - 文本文件编辑交付草稿、标签和保存动作，Java 分析交付语义结果及修改方案。

@@ -56,6 +56,7 @@ export function createBrowserWorkspace(
     return files;
   });
   const javaProject = createJavaProjectPreview();
+  const codeLayouts = new Map<string, T.CodeLayout>();
   const codeEditor = createCodeEditorPreview(
     (owner, request) => invoke(owner, 'request_window', { payload: request }) as Promise<T.WindowRequestReceipt>,
   );
@@ -414,6 +415,8 @@ export function createBrowserWorkspace(
     let result: unknown;
     switch (command) {
       case 'preview_code_files':
+      case 'read_code_layout':
+      case 'save_code_layout':
       case 'read_game_log':
       case 'inspect_java_deployment':
       case 'preview_java_deployment':
@@ -422,6 +425,11 @@ export function createBrowserWorkspace(
         const identity = current.context?.identity;
         if (identity?.type !== 'code-editor' || identity.sessionId !== sessionId) throw new Error('文件操作仅适用于当前项目');
         if (command === 'preview_code_files') return previewBrowserFiles(receiver, args.operation as T.CodeFileOperation);
+        if (command === 'read_code_layout') return structuredClone(codeLayouts.get(receiver.manifest.modRoot) ?? null);
+        if (command === 'save_code_layout') {
+          codeLayouts.set(receiver.manifest.modRoot, structuredClone(args.layout as T.CodeLayout));
+          return;
+        }
         if (command === 'read_game_log') return javaProject.gameLog(receiver, args.cursor as T.GameLogCursor | null);
         if (command === 'inspect_java_deployment') return javaProject.inspect(receiver, String(args.target));
         if (command === 'preview_java_deployment')
@@ -1362,6 +1370,7 @@ export function createBrowserWorkspace(
       addWindow('main', null);
     },
     restoreSample() {
+      codeLayouts.clear();
       projects = buildProjects();
       references = [];
       referenceSnapshot = { revision: ++revision, sources: references };

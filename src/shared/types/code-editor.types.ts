@@ -85,3 +85,46 @@ export interface CodeFilePreview {
   directories: string[];
   bytes: number;
 }
+
+export type CodePanel = 'diagnostics' | 'references' | 'changes' | 'tasks' | 'output' | 'deploy' | 'log';
+export interface CodeView {
+  size: number;
+  guides: boolean;
+  space: boolean;
+  wrap: boolean;
+  indent: number;
+}
+export interface CodePosition {
+  line: number;
+  column: number;
+  anchorLine: number;
+  anchorColumn: number;
+  top: number;
+  left: number;
+}
+export interface CodeTab {
+  reference: string | null;
+  path: string;
+  pinned: boolean;
+  position: CodePosition;
+}
+export interface CodeLayout {
+  tree: boolean;
+  treeWidth: number;
+  outline: boolean;
+  outlineWidth: number;
+  panel: CodePanel | null;
+  panelHeight: number;
+  side: 'files' | 'search' | 'api';
+  overview: boolean;
+  follow: boolean;
+  view: CodeView;
+  treeTop: number;
+  outlineTop: number;
+  overviewTop: number;
+  panelTop: number;
+  branches: { reference: string | null; directory: string | null; opened: boolean; expanded: string[]; selected: string | null }[];
+  tabs: CodeTab[];
+  active: number | null;
+  split: { tab: number; vertical: boolean; ratio: number; position: CodePosition } | null;
+}

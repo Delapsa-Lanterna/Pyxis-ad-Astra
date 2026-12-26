@@ -156,6 +156,8 @@ pub fn run() {
                     commands::request_window,
                     commands::open_code_editor,
                     commands::code_editor_sources,
+                    commands::read_code_layout,
+                    commands::save_code_layout,
                     commands::code_editor_core_files,
                     commands::code_editor_documents,
                     commands::inspect_code_document,

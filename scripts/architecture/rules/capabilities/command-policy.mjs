@@ -6,6 +6,8 @@ export const commandOwners = {
   'src/services/code-editor.service.ts': [
     'open_code_editor',
     'code_editor_sources',
+    'read_code_layout',
+    'save_code_layout',
     'code_editor_core_files',
     'code_editor_documents',
     'inspect_code_document',
