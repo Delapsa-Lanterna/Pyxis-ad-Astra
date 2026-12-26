@@ -9,6 +9,19 @@ import { isRowData } from '@/shared/lib/row-data';
 export const REPLACE_NOTICE = '已修改继承内容，当前文件改为整体取代基础内容。保存时会将路径写入 mod_info.json 的 replace，可撤销。';
 const REPLACE_UNSUPPORTED = 'settings.json 不支持整体取代，无法修改继承列表中的已有项。';
 
+/** Only paths declared by the owning mod can replace an entire composable document. */
+export function jsonReplacementPaths(manifest: RowData | null) {
+  const entries = manifest?.replace;
+  return new Set(
+    Array.isArray(entries)
+      ? entries
+          .filter((path) => typeof path === 'string')
+          .map((path) => path.replaceAll('\\', '/'))
+          .filter((path) => path !== 'data/config/settings.json')
+      : [],
+  );
+}
+
 /** File intent belongs to a draft version, never to an authored JSON field. */
 export function compositionForDraft(composition: JsonComposition | undefined, replacement?: RowData) {
   return composition && replacement ? { ...composition, replace: true } : composition;

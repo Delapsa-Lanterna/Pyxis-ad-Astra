@@ -1,3 +1,4 @@
+import { jsonReplacementPaths } from '@/domain/json-composition';
 import settingsExclusions from '../../../schemas/settings-exclusions.json';
 import { nexerelinFactionPath } from '@/domain/json-editor/json-config-entities';
 import { associatedSpecKind } from '@/domain/csv-editor/associated-specs';
@@ -254,17 +255,9 @@ export function createWorkspaceProject(root: string, index: number, files = game
     );
     refreshLayers();
   }
-  function replaces(manifest: T.ProjectManifest, relPath: string) {
-    const replace = manifest.modInfo?.replace;
-    return (
-      relPath !== 'data/config/settings.json' &&
-      Array.isArray(replace) &&
-      replace.some((path) => typeof path === 'string' && path.replaceAll('\\', '/') === relPath)
-    );
-  }
   function readComposition(relPath: string, layers = layerSources()): T.JsonComposition {
     return {
-      replace: replaces(manifest, relPath),
+      replace: jsonReplacementPaths(manifest.modInfo).has(relPath),
       excluded: relPath === 'data/config/settings.json' ? settingsExclusions : [],
       layers: layers.flatMap((entry): T.JsonSourceLayer[] => {
         const { modRoot, sessionId } = entry.manifest;
@@ -281,7 +274,7 @@ export function createWorkspaceProject(root: string, index: number, files = game
             source,
             version: entry.version(path),
             data: JSON.parse(text) as T.RowData,
-            replace: replaces(entry.manifest, relPath),
+            replace: jsonReplacementPaths(entry.manifest.modInfo).has(relPath),
           },
         ];
       }),

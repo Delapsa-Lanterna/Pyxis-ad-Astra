@@ -17,6 +17,7 @@
 
 ### 消费
 
+- `schemas/settings-exclusions.json`：游戏设置的组合排除项。
 - `src-tauri/src/errors.rs`：结构化文件错误。
 - `src-tauri/src/io/mod.rs`：所属项目目录的规范路径及边界。
 - `src-tauri/src/models/code_editor.rs`：文件打开、交付及结果协议。
@@ -43,6 +44,8 @@
 - `src/app/composables/use-managed-window-requests.ts`：窗口就绪交接。
 - `src/app/composables/use-window-close-state.ts`：窗口关闭保护。
 - `src/app/composables/use-window-shortcuts.ts`：保存和历史快捷键。
+- `src/domain/json-composition.ts`：同路径配置的生效值与原始位置。
+- `src/domain/schema/`：字段结构、脚本标记和表格列。
 - `src/orchestrators/project-sync.orchestrator.ts`：来源变化、部署保存及正式内容交接等待。
 - `src/orchestrators/window-identity.orchestrator.ts`：部署目标预约与释放。
 - `src/services/java-project.service.ts`：成功产物的类型化部署请求。
@@ -103,6 +106,7 @@
 - 撤销与重做由焦点所在的正文或输入框消费。当前文件保存只交付可见正文，总览提供显式保存全部。Esc 按控件、浮层、结果面板与窗口逐层退出。
 - 快速导航共用一个输入框。Ctrl+P 按来源路径、文件名、词首和访问顺序筛选并接纳行列后缀，Ctrl+Shift+P 执行当前可用命令，Ctrl+Shift+O 定位当前文件符号，Ctrl+T 按当前项目、引用、Core 或全部来源定位结构符号，Ctrl+G 定位行列，F2 交付 Java 改名预览输入。
 - 路径条件按 Windows 文件名匹配，逗号分隔多项。单段匹配任意层级的名称，路径从项目根开始，`*` 与 `?` 匹配段内字符，`**` 跨任意层级，排除条件优先。项目搜索以显示换行匹配，结果与修改交付原文 UTF-16 区间。
+- 脚本引用只采集字段定义标记的类名。表格按来源顺序匹配首层整行并保留重号记录，配置按物理路径及组合层计算字段来源。结果区分生效、被覆盖、后序引用、重复行与组合失败，内部类使用二进制类名。
 - 结构分析只消费当前正文，单次上限 4 MiB。JSON 交付去除文件头标记后的游戏文档与字节区间，CSV 交付原始正文的 UTF-16 行起点与列终点，解析失败对应当前正文的 UTF-16 位置。
 - 文件根和 Java 源码根各自按用途交付。检索按窗口所属会话、已发布引用和可用 Core 校验来源，逐项授权相对路径。每批至多 32 项，每份正文上限 4 MiB，累计达到 4 MiB 即交付已处理前缀。二进制、超限与读取错误分别报告。
 - Ctrl+Shift+F 和 Ctrl+Shift+H 在项目栏切换全文查找和替换。查找支持大小写、Unicode 全字和可取消正则，正则替换接受编号组、命名组、完整匹配和转义换行。窄窗口保留用户打开的检索区域。分批结果按来源、文件及行列呈现，二进制、超限和失败单列。
