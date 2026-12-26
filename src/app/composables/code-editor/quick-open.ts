@@ -42,9 +42,9 @@ function matchScore(text: string, query: string) {
   }
   return Math.max(1, Math.min(score, 4500));
 }
-export function quickMatches(choices: readonly CodeChoice[], input: string, limit = 80) {
+export function quickMatches(choices: readonly CodeChoice[], input: string, limit = choices.length) {
   const terms = input.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (!terms.length) return { items: choices.slice(0, limit), total: choices.length };
+  if (!terms.length) return { items: choices.length <= limit ? choices : choices.slice(0, limit), total: choices.length };
   const matched: { item: CodeChoice; score: number }[] = [];
   for (const item of choices) {
     let score = 0;
@@ -62,7 +62,9 @@ export function quickMatches(choices: readonly CodeChoice[], input: string, limi
     if (score) matched.push({ item, score });
   }
   matched.sort((a, b) => b.score - a.score);
-  return { items: matched.slice(0, limit).map((entry) => entry.item), total: matched.length };
+  const total = matched.length;
+  if (total > limit) matched.length = limit;
+  return { items: matched.map((entry) => entry.item), total };
 }
 export function fileChoices(
   files: readonly CodeFile[],

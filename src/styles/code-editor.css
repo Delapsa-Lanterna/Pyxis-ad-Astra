@@ -200,7 +200,7 @@ button.code-editor-path:hover {
 }
 .code-palette-entry {
   width: 100%;
-  min-height: 32px;
+  height: var(--code-row-height);
   text-align: left;
   padding: 4px 8px;
   gap: 8px;

@@ -52,11 +52,20 @@
         >
       </div>
       <p v-if="problem" class="ui-notice" role="alert">{{ problem }}</p>
-      <div id="code-choices" ref="list" role="listbox" :aria-label="label" class="ui-content-scroll">
+      <CodeRows
+        id="code-choices"
+        ref="list"
+        role="listbox"
+        :aria-label="label"
+        :items="items"
+        :height="32"
+        :anchor="cursor"
+        v-slot="{ item, index: i }"
+      >
         <button
-          v-for="(item, i) in items"
+          :aria-posinset="i + 1"
           :id="'code-choice-' + i"
-          :key="i"
+          :aria-setsize="items.length"
           type="button"
           role="option"
           tabindex="-1"
@@ -72,14 +81,14 @@
           }}</span>
           <span v-if="item.hint" class="ui-text-truncate ui-text-soft ui-text-small">{{ item.hint }}</span>
         </button>
-        <p v-if="!items.length && !loading && !problem" class="ui-text-muted" role="status">{{ empty }}</p>
-        <n-button v-if="items.length < matches.total" size="tiny" @click="more">显示更多</n-button>
-      </div>
+      </CodeRows>
+      <p v-if="!items.length && !loading && !problem" class="ui-text-muted" role="status">{{ empty }}</p>
     </section>
   </div>
 </template>
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue';
+import CodeRows from './CodeRows.vue';
 import type { InputInst } from 'naive-ui/es/input';
 import { fileChoices, parseQuickPath, parseQuickLine, quickMatches, type CodeChoice } from '@/app/composables/code-editor/quick-open';
 import type { useCodeEditorWindow } from '@/app/composables/code-editor/use-code-editor-window';
@@ -96,10 +105,9 @@ const feedback = useAppFeedback();
 const { active, analysis, project } = props.host;
 const shown = ref(false),
   value = ref(''),
-  cursor = ref(0),
-  limit = ref(80);
+  cursor = ref(0);
 const input = useTemplateRef<InputInst>('input'),
-  list = useTemplateRef<HTMLElement>('list');
+  list = useTemplateRef<{ reset: () => void; reveal: (index: number) => void }>('list');
 const modes = [
   { prefix: '', name: '文件', shortcut: 'Ctrl+P', label: '快速打开文件', hint: '文件名、路径或 文件名:行:列' },
   { prefix: '>', name: '命令', shortcut: 'Ctrl+Shift+P', label: '执行命令', hint: '搜索命令' },
@@ -159,22 +167,35 @@ const symbols = computed(() => {
   const entries =
     (analysis.supports(target) ? analysis.current.value?.outline : null) ?? sourceSymbols(content, target.document.syntax.value);
   return entries.map((entry) => {
-    const offset = displayOffset(content, entry.range.start),
-      line = content.text.lineAt(offset);
+    // 名称即可筛选。原始 UTF-16 范围仅在展示或定位这一项时换算。
+    const read = () => {
+      const offset = displayOffset(content, entry.range.start);
+      const line = content.text.lineAt(offset);
+      return { line, column: offset - line.from + 1 };
+    };
+    let position: ReturnType<typeof read> | undefined;
+    const locate = () => (position ??= read());
     return {
       name: entry.name,
       keywords: entry.name,
-      detail: line.text.trim(),
-      hint: '第 ' + line.number + ' 行',
-      run: () => move(line.number, offset - line.from + 1),
+      get detail() {
+        return locate().line.text.trim();
+      },
+      get hint() {
+        return '第 ' + locate().line.number + ' 行';
+      },
+      run: () => {
+        const { line, column } = locate();
+        return move(line.number, column);
+      },
     };
   });
 });
 const matches = computed(() => {
   const prefix = current.value.prefix;
-  if (prefix === '>') return quickMatches(context.value ?? props.commands, query.value, limit.value);
-  if (prefix === '#') return quickMatches(listing.items.value, query.value, limit.value);
-  if (prefix === '@') return quickMatches(symbols.value, query.value, limit.value);
+  if (prefix === '>') return quickMatches(context.value ?? props.commands, query.value);
+  if (prefix === '#') return quickMatches(listing.items.value, query.value);
+  if (prefix === '@') return quickMatches(symbols.value, query.value);
   if (prefix === ':') {
     const point = parseQuickLine(query.value),
       doc = file.value?.document.state.value.doc;
@@ -186,7 +207,7 @@ const matches = computed(() => {
       total: 1,
     };
   }
-  return quickMatches(files.value, parseQuickPath(query.value).query, limit.value);
+  return quickMatches(files.value, parseQuickPath(query.value).query);
 });
 const items = computed(() => matches.value.items);
 const empty = computed(() => {
@@ -198,8 +219,7 @@ const empty = computed(() => {
 });
 watch([value, scope], () => {
   cursor.value = 0;
-  limit.value = 80;
-  if (list.value) list.value.scrollTop = 0;
+  list.value?.reset();
 });
 watch(
   () => (shown.value ? items.value.length : 0),
@@ -226,7 +246,6 @@ function show(prefix = '') {
   pending.value = false;
   value.value = prefix;
   cursor.value = 0;
-  limit.value = 80;
   shown.value = true;
   void nextTick(() => input.value?.focus());
 }
@@ -236,10 +255,6 @@ function close() {
   pending.value = false;
   shown.value = false;
   emit('focus');
-}
-function more() {
-  limit.value += 80;
-  input.value?.focus();
 }
 async function choose(item: CodeChoice) {
   close();
@@ -268,9 +283,8 @@ function key(event: KeyboardEvent) {
   if (!matches.value.total) return;
   const step = name.startsWith('Page') ? 8 : 1;
   const next = cursor.value + (name.endsWith('Up') || (name === 'Tab' && event.shiftKey) ? -step : step);
-  if (next >= items.value.length && next < matches.value.total) more();
   cursor.value = Math.min(items.value.length - 1, Math.max(0, next));
-  void nextTick(() => list.value?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }));
+  list.value?.reveal(cursor.value);
 }
 defineExpose({ show, shown, close, suggest });
 </script>

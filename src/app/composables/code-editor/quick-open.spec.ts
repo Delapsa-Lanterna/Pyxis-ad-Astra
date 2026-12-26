@@ -40,3 +40,20 @@ it('deduplicates the current source and visits the intended read-only file with 
   choices[1]!.run();
   expect(open).toHaveBeenCalledExactlyOnceWith({ path: 'M:/b/src/Orbit.java', line: 7, column: 11 }, true);
 });
+
+it('keeps all ranked choices available for paging and defers line reads until display', () => {
+  const read = vi.fn(() => 'source');
+  const choices = Array.from({ length: 5000 }, (_, i) => ({
+    name: 'signal' + i,
+    keywords: 'signal' + i,
+    get detail() {
+      return read();
+    },
+    run: vi.fn(),
+  }));
+  expect(quickMatches(choices, '').items).toBe(choices);
+  const matches = quickMatches(choices, 'signal');
+  expect(matches.items).toHaveLength(5000);
+  expect(matches.items.at(-1)).toBe(choices[4999]);
+  expect(read).not.toHaveBeenCalled();
+});

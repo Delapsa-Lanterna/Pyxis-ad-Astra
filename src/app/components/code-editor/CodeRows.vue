@@ -12,7 +12,7 @@
 import { computed, onMounted, onScopeDispose, shallowRef, useTemplateRef, watch } from 'vue';
 import { useRetainedList } from '@/shared/runtime/retained-list';
 
-const props = defineProps<{ items: readonly T[]; height: number }>();
+const props = defineProps<{ items: readonly T[]; height: number; anchor?: number }>();
 const list = useTemplateRef<HTMLElement>('list');
 const count = computed(() => props.items.length);
 const held = shallowRef<string[]>([]);
@@ -24,7 +24,7 @@ const viewport = useRetainedList(
   props.height,
   Infinity,
   () => ({ kind: 'code' }),
-  () => held.value,
+  () => (props.anchor === undefined ? held.value : [...held.value, String(props.anchor)]),
 );
 // 结果行只含文字与选择控件。新进入视口的行随查询一同交付，相邻两屏仍由保留列表分帧准备。
 watch([viewport.firstVisibleIndex, viewport.lastVisibleIndex], ([first, last], [before, after]) => {
