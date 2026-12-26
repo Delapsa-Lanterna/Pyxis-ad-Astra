@@ -175,8 +175,9 @@ export function createTextDocument(
       ],
     });
   const state = shallowRef(createState());
-  let transaction: Transaction | null = null,
-    scroll: ReturnType<EditorView['scrollSnapshot']> | undefined;
+  let transaction: Transaction | null = null;
+  type Scroll = { top: number; left: number; effect?: ReturnType<EditorView['scrollSnapshot']> };
+  let scroll: Scroll | undefined;
   let pendingInput: Promise<void> | undefined, releaseInput: (() => void) | undefined, stopInput: (() => void) | undefined;
   function finishComposition() {
     stopInput?.();
@@ -263,8 +264,17 @@ export function createTextDocument(
     get scroll() {
       return scroll;
     },
-    set scroll(value: ReturnType<EditorView['scrollSnapshot']> | undefined) {
+    set scroll(value: Scroll | undefined) {
       scroll = value;
+    },
+    captureScroll(view: EditorView) {
+      // 隐藏中的视图没有可读尺寸，首次测量前保留待恢复的位置。
+      if ((scroll && !scroll.effect) || !view.scrollDOM.clientHeight) return;
+      scroll = {
+        top: Math.max(0, Math.round(view.scrollDOM.scrollTop)),
+        left: Math.max(0, Math.round(view.scrollDOM.scrollLeft)),
+        effect: view.scrollSnapshot(),
+      };
     },
     canUndo: computed(() => (state.value.field(retained, false)?.undo ?? 0) > 0),
     canRedo: computed(() => (state.value.field(retained, false)?.redo ?? 0) > 0),

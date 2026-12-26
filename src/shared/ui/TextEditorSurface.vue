@@ -81,6 +81,20 @@ function sync(previous: TextDocument | undefined) {
   if (focus) view.focus();
   return view;
 }
+function restoreScroll(current: EditorView, document: TextDocument) {
+  const saved = document.scroll;
+  if (!saved || saved.effect) return;
+  current.requestMeasure({
+    key: saved,
+    read: (editor) => editor.scrollDOM.clientHeight,
+    write(height, editor) {
+      if (!height || view !== current || bound !== document || document.scroll !== saved) return;
+      document.scroll = undefined;
+      editor.scrollDOM.scrollTop = saved.top;
+      editor.scrollDOM.scrollLeft = saved.left;
+    },
+  });
+}
 function bind() {
   if (!host.value) return;
   if (view?.composing) {
@@ -88,7 +102,7 @@ function bind() {
     return;
   }
   stop?.();
-  if (view && bound) bound.scroll = view.scrollSnapshot();
+  if (view && bound) bound.captureScroll(view);
   const previous = bound;
   const sameDocument = bound === props.document;
   bound = props.document;
@@ -96,6 +110,9 @@ function bind() {
   const marker = (state: EditorState) => (line && line <= state.doc.lines ? state.doc.line(line).from : null);
   const extensions: Extension = [
     props.extensions ?? [],
+    EditorView.updateListener.of((update) => {
+      if (update.geometryChanged && bound && view === update.view) restoreScroll(view, bound);
+    }),
     // Native composition mutations settle before the application's input finalizer captures text.
     EditorView.domEventHandlers({
       beforeinput(event) {
@@ -137,7 +154,8 @@ function bind() {
   const previousView = view;
   const current = sync(previous);
   if (!sameDocument || previousView !== current) {
-    if (bound.scroll) current.dispatch({ effects: bound.scroll });
+    if (bound.scroll?.effect) current.dispatch({ effects: bound.scroll.effect });
+    else if (bound.scroll) restoreScroll(current, bound);
     else current.dispatch({ effects: EditorView.scrollIntoView(bound.state.value.selection.main.head, { y: 'start' }) });
   }
   stop = watch(
@@ -161,7 +179,7 @@ onMounted(bind);
 onBeforeUnmount(() => {
   stop?.();
   if (view && bound) {
-    bound.scroll = view.scrollSnapshot();
+    bound.captureScroll(view);
     retire(bound);
   }
 });
