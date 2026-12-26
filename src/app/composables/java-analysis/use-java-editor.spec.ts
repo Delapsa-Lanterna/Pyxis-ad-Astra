@@ -986,3 +986,43 @@ it('formats the selected raw range with the current indentation and discards can
   expect(actions.plan.value).toBeNull();
   expect(actions.preparing.value).toBe(false);
 });
+
+it('keeps the parameter order request on the original offset and rejects changed input', async () => {
+  const { document, analysis, actions } = await open();
+  await analysis.start();
+  const proposal: JavaAssistance = {
+    assistance: true,
+    purpose: 'changeSignature',
+    argument: 0,
+    project: 'sample',
+    revision: 2,
+    file: document.path.value,
+    version: 2,
+    files: [],
+    choices: [],
+    conflicts: [],
+    candidates: [],
+    parameters: ['count · int', 'name · String', 'cost · int'],
+  };
+  mocks.assist.mockResolvedValueOnce(proposal);
+  document.document.locate(2, 7);
+  await actions.prepare('changeSignature');
+  expect(actions.order.value).toEqual([0, 1, 2]);
+  expect(actions.canReorder.value).toBe(false);
+  actions.moveParameter(2, -1);
+  actions.moveParameter(0, 1);
+  expect(actions.order.value).toEqual([2, 0, 1]);
+  expect(actions.canReorder.value).toBe(true);
+  document.document.locate(2, 3);
+  mocks.assist.mockResolvedValueOnce({ ...proposal, parameters: [], conflicts: ['signature_effect'] });
+  await actions.reorder();
+  expect(mocks.assist).toHaveBeenLastCalledWith(document.path.value, 14, 'changeSignature', null, { order: '2,0,1' }, 0);
+  expect(actions.conflicts.value[0]).toContain('求值顺序');
+  expect(actions.canApply.value).toBe(false);
+  mocks.assist.mockResolvedValueOnce(proposal);
+  await actions.prepare('changeSignature');
+  actions.moveParameter(1, -1);
+  document.setText('class Changed {}');
+  expect(actions.stale.value).toBe(true);
+  expect(actions.canReorder.value).toBe(false);
+});

@@ -83,7 +83,13 @@
       <JavaEditPreview v-else :analysis="analysis" :plan="actions.plan.value" :actions="actions" />
     </section>
     <footer v-if="selected === 'changes' && actions.plan.value && !actions.prompt.value" class="code-results-actions action-group">
-      <n-button :disabled="!actions.canApply.value" :loading="actions.applying.value" @click="run(actions.apply)">接纳整批修改</n-button>
+      <n-button
+        v-if="!actions.plan.value.parameters?.length"
+        :disabled="!actions.canApply.value"
+        :loading="actions.applying.value"
+        @click="run(actions.apply)"
+        >接纳整批修改</n-button
+      >
       <n-button :disabled="actions.applying.value" @click="actions.cancel">取消</n-button>
     </footer>
   </section>

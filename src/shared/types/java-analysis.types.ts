@@ -83,6 +83,7 @@ export type JavaEditPurpose =
   | 'removeBom'
   | 'format'
   | 'rename'
+  | 'changeSignature'
   | 'extractLocal'
   | 'extractMethod'
   | 'addOverride'
@@ -123,6 +124,7 @@ export interface JavaAssistance {
   choices: { name: string; candidates: string[] }[];
   conflicts: string[];
   actions?: JavaEditPurpose[];
+  parameters?: string[];
 }
 
 export interface JavaManagementSnapshot {

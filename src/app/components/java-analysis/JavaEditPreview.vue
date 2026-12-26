@@ -6,7 +6,32 @@
       <span>{{ plan.files.length }} 个文件 · {{ items.length }} 处修改</span>
       <span v-if="actions.stale.value" class="ui-notice" role="status">来源已变化，请重新生成预览</span>
     </div>
-    <p v-if="!plan.files.length && !plan.choices.length && !actions.conflicts.value.length" class="ui-text-muted">没有需要修改的内容</p>
+    <template v-if="plan.parameters?.length">
+      <span class="ui-text-muted">按新顺序排列参数。修改范围为当前工程中已解析的声明与调用，请另外核对外部使用者。</span>
+      <div v-for="(id, index) in actions.order.value" :key="id" class="action-group">
+        <span class="ui-content-fill ui-text-path ui-text-wrap">{{ index + 1 }} · {{ plan.parameters[id] }}</span>
+        <n-button
+          size="tiny"
+          :disabled="!index || actions.stale.value || actions.preparing.value"
+          :aria-label="'上移 ' + plan.parameters[id]"
+          @click="actions.moveParameter(index, -1)"
+          >上移</n-button
+        >
+        <n-button
+          size="tiny"
+          :disabled="index + 1 === actions.order.value.length || actions.stale.value || actions.preparing.value"
+          :aria-label="'下移 ' + plan.parameters[id]"
+          @click="actions.moveParameter(index, 1)"
+          >下移</n-button
+        >
+      </div>
+      <n-button :disabled="!actions.canReorder.value" :loading="actions.preparing.value" @click="run(actions.reorder)"
+        >预览参数和调用修改</n-button
+      >
+    </template>
+    <p v-else-if="!plan.files.length && !plan.choices.length && !actions.conflicts.value.length" class="ui-text-muted">
+      没有需要修改的内容
+    </p>
     <p v-for="(conflict, index) of actions.conflicts.value" :key="index" role="status">{{ conflict }}</p>
     <label v-for="choice in plan.choices" :key="choice.name" class="ui-text-path">
       {{ choice.name }}

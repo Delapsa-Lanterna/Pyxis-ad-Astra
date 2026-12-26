@@ -342,6 +342,8 @@ pub struct Assistance {
     pub conflicts: Vec<String>,
     #[serde(default)]
     pub actions: Vec<String>,
+    #[serde(default)]
+    pub parameters: Vec<String>,
     pub argument: u32,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]

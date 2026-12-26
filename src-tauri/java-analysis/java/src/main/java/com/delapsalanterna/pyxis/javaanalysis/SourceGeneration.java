@@ -58,6 +58,11 @@ final class SourceGeneration {
         actions.add("extractLocal");
         actions.add("extractMethod");
       }
+      var selectedMethod = SourceSignature.selected(selected);
+      if (selectedMethod != null
+          && selectedMethod.getParameterTypes().length > 1
+          && !selectedMethod.isVarargs()
+          && selectedMethod.getDeclaringClass().isFromSource()) actions.add("changeSignature");
       if (source.startsWith("\ufeff")) actions.add("removeBom");
       if (!SourceImports.missingTypes(unit, offset).isEmpty()) actions.add("quickImport");
       if (canOverride) actions.add("addOverride");

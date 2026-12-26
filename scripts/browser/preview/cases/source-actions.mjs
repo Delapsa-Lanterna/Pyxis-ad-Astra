@@ -64,6 +64,11 @@ export async function verifySourceActions(page, output) {
         },
       ],
     });
+    workspace.javaQueries.assists.set(file + ':changeSignature', {
+      ...common,
+      purpose: 'changeSignature',
+      parameters: ['name · String', 'count · int'],
+    });
     workspace.javaQueries.assists.set(file + ':format', {
       ...common,
       purpose: 'format',
@@ -128,6 +133,15 @@ export async function verifySourceActions(page, output) {
   await surface.filter({ hasText: 'return doubled(x)' }).waitFor();
   await surface.press('Control+z');
   assert.equal(await surface.innerText(), expression);
+  await surface.fill('class Orbit {int size(String name,int count){return count;}}');
+  await editor.getByRole('button', { name: 'Java 操作', exact: true }).click();
+  await editor.getByRole('button', { name: '调整方法参数顺序', exact: true }).click();
+  const review = editor.getByRole('button', { name: '预览参数和调用修改' });
+  assert.ok(await review.isDisabled());
+  await editor.getByRole('button', { name: '上移 count · int' }).click();
+  await editor.getByText('1 · count · int', { exact: true }).waitFor();
+  assert.ok(await review.isEnabled());
+  await editor.getByRole('button', { name: '取消', exact: true }).click();
   await surface.fill('class Orbit {int n;}');
   await surface.press('Control+.');
   const quick = editor.getByRole('combobox', { name: '快速修复与生成' });

@@ -1,7 +1,7 @@
 package com.delapsalanterna.pyxis.javaanalysis;
 
 import java.util.*;
-import org.eclipse.jdt.core.JavaConventions;
+import org.eclipse.jdt.core.*;
 import org.eclipse.jdt.core.compiler.IProblem;
 import org.eclipse.jdt.core.dom.*;
 
@@ -76,6 +76,87 @@ final class SourceChecks {
         && offset < text.length()
         && (text.startsWith("\r\n", offset - 1)
             || Character.isSurrogatePair(text.charAt(offset - 1), text.charAt(offset)));
+  }
+
+  static Map<String, CompilationUnit> rebind(
+      AnalysisProject project, Map<String, List<Protocol.TextEdit>> edits, Set<String> inspected)
+      throws Exception {
+    Map<String, CompilationUnit> result = new LinkedHashMap<>();
+    Map<ICompilationUnit, String> names = new HashMap<>();
+    List<ICompilationUnit> copies = new ArrayList<>(), changed = new ArrayList<>();
+    WorkingCopyOwner owner = new WorkingCopyOwner() {};
+    try {
+      for (var entry : project.copies.entrySet()) {
+        ICompilationUnit copy =
+            JavaCore.createCompilationUnitFrom(project.resources.get(entry.getKey()))
+                .getWorkingCopy(owner, null);
+        copies.add(copy);
+        List<Protocol.TextEdit> ranges = edits.get(entry.getKey());
+        if (ranges != null) ranges.sort(Comparator.comparingInt(Protocol.TextEdit::from));
+        copy.getBuffer()
+            .setContents(
+                ranges == null
+                    ? entry.getValue().getSource()
+                    : EditorQueries.apply(entry.getValue().getSource(), ranges));
+        names.put(copy, entry.getKey());
+        if (inspected.contains(entry.getKey())) changed.add(copy);
+      }
+      ASTParser parser = ASTParser.newParser(AST.getJLSLatest());
+      parser.setProject(project.javaProject);
+      parser.setWorkingCopyOwner(owner);
+      parser.setResolveBindings(true);
+      parser.createASTs(
+          changed.toArray(ICompilationUnit[]::new),
+          new String[0],
+          new ASTRequestor() {
+            @Override
+            public void acceptAST(ICompilationUnit unit, CompilationUnit ast) {
+              result.put(names.get(unit), ast);
+            }
+          },
+          null);
+      if (!result.keySet().equals(inspected))
+        throw new IllegalStateException("Incomplete working copy analysis");
+      return result;
+    } finally {
+      for (ICompilationUnit copy : copies) copy.discardWorkingCopy();
+    }
+  }
+
+  static List<String> calls(
+      CompilationUnit ast, Set<String> keys, String next, List<Integer> order) {
+    List<String> result = new ArrayList<>();
+    ast.accept(
+        new ASTVisitor() {
+          @Override
+          public void preVisit(ASTNode node) {
+            if (AstFacts.callGroup(node) == null) return;
+            IBinding binding = AstFacts.binding(node);
+            if (!(binding instanceof IMethodBinding method)) {
+              result.add("unresolved");
+              return;
+            }
+            method = method.getMethodDeclaration();
+            boolean target = keys.contains(method.getKey());
+            String[] signature = parameters(method);
+            if (target && !order.isEmpty()) {
+              String[] original = signature;
+              signature = order.stream().map(i -> original[i]).toArray(String[]::new);
+            }
+            result.add(
+                method.getDeclaringClass().getTypeDeclaration().getQualifiedName()
+                    + "|"
+                    + (target ? next : method.getName())
+                    + Arrays.toString(signature));
+          }
+        });
+    return result;
+  }
+
+  static String[] parameters(IMethodBinding method) {
+    return Arrays.stream(method.getParameterTypes())
+        .map(type -> type.getErasure().getQualifiedName())
+        .toArray(String[]::new);
   }
 
   private SourceChecks() {}

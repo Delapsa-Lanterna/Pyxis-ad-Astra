@@ -22,6 +22,12 @@ const conflictLabels: Record<string, string> = {
   extract_flow: '选区会改变外部变量或控制流，请缩小范围或将写入留在调用处',
   extract_output: '选区声明的变量仍在外部使用，请将声明留在调用处',
   invalid_identifier: '请输入有效的 Java 标识符',
+  signature_target: '请将光标放在当前工程中普通方法的名称上，至少需要两个固定参数',
+  signature_order: '参数顺序需要包含原方法的全部参数且各出现一次',
+  signature_effect: '调用中存在可能改变求值顺序的实参，请先将其提取为局部变量',
+  signature_override: '调整会影响继承关系，请检查父类与实现类中的同名方法',
+  signature_reference: '该方法被用作方法引用，请先检查对应的函数接口并改用显式调用',
+  signature_comments: '参数或实参中有注释，请先核对它们与各参数的对应关系',
   import_name_conflict: '同名类型已存在，请在源码中使用完整限定名',
   no_import_at_cursor: '请将光标放在需要导入的类型或静态调用的类名上',
   no_matching_member: '当前位置没有可生成的成员，请检查所属类型、已有实现和字段修饰符',
@@ -35,6 +41,7 @@ const labels: Record<JavaEditPurpose, string> = {
   setters: '生成 Setter',
   implement: '实现抽象方法',
   rename: '重命名符号',
+  changeSignature: '调整方法参数顺序',
   extractLocal: '提取局部变量',
   extractMethod: '提取方法',
   imports: '整理导入',
@@ -69,6 +76,16 @@ export function useJavaEdits(
   );
   const conflicts = computed(() => plan.value?.conflicts.map((code) => conflictLabels[code] ?? code) ?? []);
   const complete = computed(() => plan.value?.choices.every((item) => item.candidates.includes(choices.value[item.name] ?? '')));
+  const order = shallowRef<number[]>([]);
+  const canReorder = computed(
+    () => !stale.value && !preparing.value && origin.value === host.active.value && order.value.some((id, index) => id !== index),
+  );
+  function moveParameter(index: number, step: -1 | 1) {
+    const updated = order.value.slice();
+    const [id] = updated.splice(index, 1);
+    updated.splice(index + step, 0, id!);
+    order.value = updated;
+  }
   const canApply = computed(
     () =>
       !!plan.value?.files.length &&
@@ -100,6 +117,7 @@ export function useJavaEdits(
       add('extractLocal');
       add('extractMethod');
     }
+    add('changeSignature');
     add('addOverride');
     add('implement');
     add('constructor');
@@ -137,6 +155,7 @@ export function useJavaEdits(
     input.value = '';
     preparing.value = false;
     plan.value = null;
+    order.value = [];
     origin.value = null;
     choices.value = {};
   }
@@ -152,6 +171,10 @@ export function useJavaEdits(
       position = file.document.state.value.selection.main.from;
     }
     const options: Record<string, string> = { ...choices.value };
+    if (accept && purpose === 'changeSignature') {
+      if (!canReorder.value) throw new AppError('请先调整参数顺序');
+      options.order = order.value.join(',');
+    }
     const state = file.document.state.value;
     if (extracting || ['format', 'constructor', 'implement', 'getters', 'setters'].includes(purpose)) {
       const unit = state.facet(indentUnit);
@@ -180,6 +203,7 @@ export function useJavaEdits(
         epoch.value = revision;
         origin.value = file;
         if (!result.conflicts.length) prompt.value = undefined;
+        order.value = result.parameters?.map((_, index) => index) ?? [];
         plan.value = result;
         prepared();
       }
@@ -220,6 +244,10 @@ export function useJavaEdits(
     commands,
     keys,
     suggestions,
+    order,
+    moveParameter,
+    canReorder,
+    reorder: () => prepare('changeSignature', true),
     stale,
     complete,
     canApply,

@@ -133,7 +133,8 @@ final class SourceRename {
           conflicts.add("record_component_collision");
     for (IMethodBinding method : methods)
       for (IMethodBinding other : method.getDeclaringClass().getDeclaredMethods())
-        if (other.getName().equals(next) && Arrays.equals(parameters(method), parameters(other)))
+        if (other.getName().equals(next)
+            && Arrays.equals(SourceChecks.parameters(method), SourceChecks.parameters(other)))
           conflicts.add("method_signature_collision");
     if (!conflicts.isEmpty()) return;
     final MethodDeclaration localScope = AstFacts.ancestor(selected, MethodDeclaration.class);
@@ -214,87 +215,16 @@ final class SourceRename {
         else moves.put(entry.getKey(), destination);
       }
     }
-    if (competing[0] && changesDispatch(project, edits, keys, next))
-      conflicts.add("method_binding_changed");
-  }
-
-  private static boolean changesDispatch(
-      AnalysisProject project,
-      Map<String, List<Protocol.TextEdit>> edits,
-      Set<String> keys,
-      String next)
-      throws Exception {
-    Map<String, List<String>> expected = new HashMap<>();
-    Map<ICompilationUnit, String> names = new HashMap<>();
-    List<ICompilationUnit> copies = new ArrayList<>(), changed = new ArrayList<>();
-    WorkingCopyOwner owner = new WorkingCopyOwner() {};
-    boolean[] different = {false};
-    try {
-      for (var entry : project.copies.entrySet()) {
-        ICompilationUnit copy =
-            JavaCore.createCompilationUnitFrom(project.resources.get(entry.getKey()))
-                .getWorkingCopy(owner, null);
-        copies.add(copy);
-        List<Protocol.TextEdit> ranges = edits.get(entry.getKey());
-        if (ranges != null) ranges.sort(Comparator.comparingInt(Protocol.TextEdit::from));
-        copy.getBuffer()
-            .setContents(
-                ranges == null
-                    ? entry.getValue().getSource()
-                    : EditorQueries.apply(entry.getValue().getSource(), ranges));
-        names.put(copy, entry.getKey());
-        if (ranges != null) {
-          changed.add(copy);
-          expected.put(entry.getKey(), calls(project.asts.get(entry.getKey()), keys, next));
+    if (competing[0]) {
+      var preview = SourceChecks.rebind(project, edits, edits.keySet());
+      for (var entry : preview.entrySet()) {
+        var expected = SourceChecks.calls(project.asts.get(entry.getKey()), keys, next, List.of());
+        if (!expected.equals(SourceChecks.calls(entry.getValue(), Set.of(), null, List.of()))) {
+          conflicts.add("method_binding_changed");
+          break;
         }
       }
-      ASTParser parser = ASTParser.newParser(AST.getJLSLatest());
-      parser.setProject(project.javaProject);
-      parser.setWorkingCopyOwner(owner);
-      parser.setResolveBindings(true);
-      parser.createASTs(
-          changed.toArray(ICompilationUnit[]::new),
-          new String[0],
-          new ASTRequestor() {
-            @Override
-            public void acceptAST(ICompilationUnit unit, CompilationUnit ast) {
-              different[0] |= !expected.get(names.get(unit)).equals(calls(ast, Set.of(), next));
-            }
-          },
-          null);
-      return different[0];
-    } finally {
-      for (ICompilationUnit copy : copies) copy.discardWorkingCopy();
     }
-  }
-
-  private static List<String> calls(CompilationUnit ast, Set<String> keys, String next) {
-    List<String> result = new ArrayList<>();
-    ast.accept(
-        new ASTVisitor() {
-          @Override
-          public void preVisit(ASTNode node) {
-            if (AstFacts.callGroup(node) == null) return;
-            IBinding binding = AstFacts.binding(node);
-            if (!(binding instanceof IMethodBinding method)) {
-              result.add("unresolved");
-              return;
-            }
-            method = method.getMethodDeclaration();
-            result.add(
-                method.getDeclaringClass().getTypeDeclaration().getQualifiedName()
-                    + "|"
-                    + (keys.contains(method.getKey()) ? next : method.getName())
-                    + Arrays.toString(parameters(method)));
-          }
-        });
-    return result;
-  }
-
-  private static String[] parameters(IMethodBinding method) {
-    return Arrays.stream(method.getParameterTypes())
-        .map(type -> type.getErasure().getQualifiedName())
-        .toArray(String[]::new);
   }
 
   private static String fieldName(SimpleName name, IVariableBinding field, String next) {
