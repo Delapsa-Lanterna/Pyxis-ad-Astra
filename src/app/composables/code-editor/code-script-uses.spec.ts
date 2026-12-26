@@ -18,6 +18,7 @@ const sources: CodeEditorSources = {
   revision: 1,
   tables: [],
   fileRoots: [own, lib, later, base],
+  coreRoot: base.modRoot,
   compositionRoots: [base.modRoot, lib.modRoot],
 };
 const path = 'data/weapons/blinker.wpn';

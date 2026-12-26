@@ -67,6 +67,7 @@ pub struct CodeEditorSources {
     pub sources: Vec<CodeEditorSource>,
     pub analysis_roots: Vec<String>,
     pub file_roots: Vec<CodeFileRoot>,
+    pub core_root: Option<String>,
     pub composition_roots: Vec<String>,
     pub tables: Vec<(CsvTableKey, String)>,
 }

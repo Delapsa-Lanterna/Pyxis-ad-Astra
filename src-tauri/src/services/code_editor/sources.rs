@@ -50,6 +50,7 @@ pub fn sources(identity: WindowIdentity) -> AppResult<CodeEditorSources> {
         sources: Vec::new(),
         analysis_roots: Vec::new(),
         file_roots: Vec::new(),
+        core_root: None,
         composition_roots: Vec::new(),
         tables: Vec::new(),
     };
@@ -145,6 +146,7 @@ pub fn sources(identity: WindowIdentity) -> AppResult<CodeEditorSources> {
     }
     if let Some(core) = core {
         let mod_root = io::forward_slash_path(core.root());
+        result.core_root = Some(mod_root.clone());
         let key = windows_path_key(&mod_root);
         if !result
             .file_roots

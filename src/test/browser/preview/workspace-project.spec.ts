@@ -319,6 +319,7 @@ describe('complete browser workspace fixtures', () => {
       })) as T.MiscConfigFile;
       expect(file.composition.excluded).toHaveLength(30);
       const roots = (await workspace.invoke('main', 'code_editor_sources', { sessionId: receiver })) as T.CodeEditorSources;
+      expect(roots.coreRoot).toBe(coreRoot);
       expect(roots.fileRoots.map((root) => root.modRoot)).toEqual(owner.sources().map((source) => source.manifest.modRoot));
       expect(Object.fromEntries(roots.tables)).toEqual(
         Object.fromEntries(TABLE_KEYS.map((table) => [table, owner.manifest.tableSummaries[table].path])),

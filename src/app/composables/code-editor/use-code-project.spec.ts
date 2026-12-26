@@ -87,6 +87,7 @@ beforeEach(() => {
   initializeSettingsStore(createSettingsFixture());
   mocks.sources.mockResolvedValue({
     tables: [],
+    coreRoot: null,
     compositionRoots: ['M:/reference'],
     fileRoots: [source, { sessionId: 'reference', modRoot: 'M:/reference', label: 'Library', readOnly: true }],
     revision: 1,
@@ -150,6 +151,7 @@ it('refreshes expanded packages under a nested reference source root', async () 
   mocks.sources.mockResolvedValue({
     revision: 1,
     tables: [],
+    coreRoot: null,
     compositionRoots: [],
     fileRoots: [{ ...source, readOnly: true }],
     analysisRoots: [],
@@ -213,6 +215,7 @@ it('refreshes affected directories, searches files and releases removed referenc
   mocks.sources.mockResolvedValue({
     revision: 2,
     tables: [],
+    coreRoot: null,
     compositionRoots: [],
     fileRoots: [source],
     sources: [source],
@@ -285,6 +288,7 @@ it('keeps multiple roots of the same reference independent across refreshes', as
   const { project } = await setup();
   mocks.sources.mockResolvedValue({
     tables: [],
+    coreRoot: null,
     compositionRoots: ['M:/reference'],
     fileRoots: [source, { sessionId: 'reference', modRoot: 'M:/reference', label: 'Library', readOnly: true }],
     revision: 2,
@@ -403,6 +407,7 @@ it('loads roots on demand, opens a config snapshot and withdraws it with the ref
   const config = { sessionId: 'other', modRoot: 'M:/other', label: 'Other', readOnly: true };
   mocks.sources.mockResolvedValueOnce({
     tables: [],
+    coreRoot: core.modRoot,
     compositionRoots: [core.modRoot, config.modRoot],
     fileRoots: [source, config, core],
     sources: [source],
@@ -476,6 +481,7 @@ it('consumes bounded prefixes, surfaces skips and discards a cancelled result', 
     revision: 1,
     analysisRoots: [],
     tables: [],
+    coreRoot: core.modRoot,
     compositionRoots: [core.modRoot],
     fileRoots: [source, core],
     sources: [source],
@@ -597,6 +603,7 @@ it('reads loose script candidates in root order and stops at the first real read
   const core = { sessionId: null, modRoot: 'M:/Core', label: 'Core', readOnly: true };
   mocks.sources.mockResolvedValueOnce({
     tables: [],
+    coreRoot: core.modRoot,
     compositionRoots: [core.modRoot],
     fileRoots: [source, core],
     sources: [source],

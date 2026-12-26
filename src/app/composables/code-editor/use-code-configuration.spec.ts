@@ -20,6 +20,7 @@ vi.mock('@/services/code-editor.service', () => ({
     analysisRoots: [],
     sources: [],
     tables: [['hullmods', 'data/hullmods/hull_mods.csv']],
+    coreRoot: 'M:/base',
     compositionRoots: ['M:/base'],
     fileRoots: [
       { sessionId: 'local', modRoot: 'M:/mod', label: 'Local', readOnly: false },

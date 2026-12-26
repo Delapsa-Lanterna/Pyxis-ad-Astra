@@ -90,6 +90,10 @@ fn project_sources_describe_ready_references_without_starting_java() {
     assert!(!snapshot.file_roots[0].read_only);
     assert_eq!(snapshot.file_roots[2].label, "config");
     assert_eq!(snapshot.file_roots[3].session_id, None);
+    assert_eq!(
+        snapshot.core_root.as_ref(),
+        Some(&snapshot.file_roots[3].mod_root)
+    );
     assert!(snapshot.file_roots[1..].iter().all(|root| root.read_only));
     let library = Some(sessions[1].session_id.as_str());
     let docs = |source: Option<&str>, paths: &[&str]| {

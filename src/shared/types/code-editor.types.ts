@@ -38,6 +38,7 @@ export type CodeInspection =
 
 export interface CodeEditorSources {
   fileRoots: CodeFileRoot[];
+  coreRoot: string | null;
   /** Lower JSON layers, in merge order. Entity and file lookup retains fileRoots order. */
   compositionRoots: string[];
   tables: [CsvTableKey, string][];
