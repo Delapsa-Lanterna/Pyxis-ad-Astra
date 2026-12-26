@@ -170,7 +170,11 @@ useContextMenuScope({
 });
 const tree = useTemplateRef<HTMLElement>('tree');
 watch(
-  () => [Boolean(props.project.searchText.value.trim()), props.project.branches.map((entry) => entry.browser.view.nodes)],
+  () => [
+    props.project.scrollTop.value,
+    Boolean(props.project.searchText.value.trim()),
+    props.project.branches.map((entry) => entry.browser.view.nodes),
+  ],
   async () => {
     await nextTick();
     if (tree.value) tree.value.scrollTop = props.project.scrollTop.value;
@@ -183,7 +187,7 @@ const feedback = useAppFeedback();
 function run(action: () => Promise<unknown>) {
   void action().catch((error) => feedback.error(error, '读取项目文件失败'));
 }
-const follow = ref(true);
+const follow = defineModel<boolean>('follow', { default: true });
 function scrollToSelection(entry: CodeProjectBranch) {
   const group = tree.value?.querySelectorAll('.file-browser-tree')[props.project.branches.indexOf(entry)];
   group?.querySelector('.n-tree-node--selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });

@@ -350,6 +350,74 @@ it('reveals source ancestors on demand, reuses reads and keeps the search until 
   expect(await project.reveal('M:/sample/../other/a')).toBeUndefined();
   expect(mocks.directory).toHaveBeenCalledTimes(3);
 });
+it('restores expansions from current directories only and never records a filtered search instead of the tree', async () => {
+  const { project } = await setup();
+  const path = 'src/Entry.java';
+  await project.restoreTree(
+    [
+      { reference: null, directory: null, opened: true, expanded: ['obsolete', 'src', 'src/deleted', path], selected: path },
+      { reference: 'M:/elsewhere', directory: 'src', opened: true, expanded: [], selected: path },
+    ],
+    82,
+  );
+  expect(project.scrollTop.value).toBe(82);
+  expect(mocks.directory.mock.calls).toEqual([
+    ['sample', null],
+    ['sample', 'src'],
+  ]);
+  expect(project.branches[0]!.browser.view.selected).toEqual([path]);
+  expect(project.branches[1]!.opened).toBe(false);
+  project.setSearch('Entry');
+  await project.search();
+  project.collapseAll();
+  project.setScroll(7);
+  expect(project.browseScroll.value).toBe(82);
+  const saved = project.captureTree();
+  expect(saved[0]).toEqual({ reference: null, directory: null, opened: true, expanded: ['src'], selected: path });
+  expect(saved[1]).toEqual({ reference: 'M:/reference', directory: 'src', opened: false, expanded: [], selected: null });
+  expect(structuredClone(saved)).toEqual(saved);
+});
+it('delays closed branch reads until expansion, restores a surviving selection and skips a different source directory', async () => {
+  const { project } = await setup();
+  const path = 'src/Entry.java';
+  await project.restoreTree(
+    [
+      { reference: 'M:/reference', directory: 'data', opened: true, expanded: [], selected: null },
+      { reference: 'm:/REFERENCE', directory: 'src', opened: false, expanded: [], selected: path },
+    ],
+    0,
+  );
+  expect(mocks.directory).toHaveBeenCalledTimes(1);
+  expect(project.captureTree()[1]!.selected).toBe(path);
+  await project.toggle(project.branches[1]!);
+  expect(project.branches[1]!.browser.view.selected).toEqual([path]);
+  expect(mocks.directory.mock.calls).toEqual([
+    ['sample', null],
+    ['reference', 'src'],
+  ]);
+});
+it('yields to a new choice during folder restoration', async () => {
+  const { project } = await setup();
+  const branch = project.branches[0]!;
+  let finish!: (value: FileDirectory) => void;
+  mocks.directory.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const pending = project.restoreTree(
+    [{ reference: null, directory: null, opened: true, expanded: ['src'], selected: 'src/Entry.java' }],
+    0,
+  );
+  await flushPromises();
+  branch.browser.actions.select(['src']);
+  project.collapseAll();
+  finish({ directory: 'src', entries: [] });
+  await pending;
+  expect(branch.browser.view.selected).toEqual(['src']);
+  expect(branch.browser.view.expanded).toEqual([]);
+});
 it('stops late path expansion on collapse and missing ancestors', async () => {
   const { project } = await setup();
   let finish!: (result: FileDirectory) => void;
