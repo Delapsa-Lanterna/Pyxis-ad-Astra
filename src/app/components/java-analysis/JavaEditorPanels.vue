@@ -104,7 +104,8 @@
   </section>
 </template>
 <script setup lang="ts">
-import { computed, ref, watch, useTemplateRef } from 'vue';
+import { computed, watch, useTemplateRef } from 'vue';
+import type { CodePanel } from '@/shared/types';
 import type { InputInst } from 'naive-ui';
 import JavaEditPreview from './JavaEditPreview.vue';
 import { pathBasename } from '@/shared/lib/paths';
@@ -121,8 +122,7 @@ const { analysis, actions, issueCount, refreshIssues, projectTools } = definePro
   actions: ReturnType<typeof useJavaActions>;
 }>();
 const emit = defineEmits<{ close: []; open: [] }>();
-type Tab = 'diagnostics' | 'references' | 'changes' | 'tasks' | 'output' | 'deploy' | 'log';
-const selected = ref<Tab>('diagnostics');
+const selected = defineModel<CodePanel>('selected', { default: 'diagnostics' });
 const strip = useTemplateRef<HTMLElement>('strip');
 watch(
   [selected, strip],
@@ -138,7 +138,7 @@ useContextMenuScope({
   canRefresh: () => selected.value === 'diagnostics',
   refresh: refreshIssues,
 });
-const tabs = computed<{ key: Tab; label: string }[]>(() => [
+const tabs = computed<{ key: CodePanel; label: string }[]>(() => [
   { key: 'diagnostics' as const, label: `诊断 (${issueCount})` },
   {
     key: 'references' as const,
@@ -155,7 +155,7 @@ const tabs = computed<{ key: Tab; label: string }[]>(() => [
   { key: 'log' as const, label: '游戏日志' },
 ]);
 defineExpose({ diagnostics: () => reveal('diagnostics'), reveal });
-function reveal(tab: Tab) {
+function reveal(tab: CodePanel) {
   selected.value = tab;
   emit('open');
 }

@@ -1,5 +1,5 @@
 <template>
-  <section ref="workspace" class="code-workspace">
+  <section ref="workspace" class="code-workspace" @scroll.capture="scrolled">
     <n-split
       :size="tree ? treeSize + 'px' : '0px'"
       :min="treeMin + 'px'"
@@ -85,7 +85,8 @@
   </section>
 </template>
 <script setup lang="ts">
-import { computed, onMounted, onScopeDispose, ref, useTemplateRef, watch } from 'vue';
+import { computed, onMounted, onScopeDispose, onUpdated, ref, useTemplateRef, watch } from 'vue';
+import type { CodeLayout } from '@/shared/types';
 
 const props = defineProps<{ active: boolean; results: boolean; overview?: boolean; searching?: boolean }>();
 const tree = defineModel<boolean>('tree', { required: true });
@@ -127,6 +128,54 @@ function resizeKey(event: KeyboardEvent, pane: 'tree' | 'outline' | 'panel') {
   else if (pane === 'outline') outlineWidth.value = Math.max(140, Math.min(mainWidth.value - textMin.value - 6, outlineSize.value + delta));
   else panelHeight.value = Math.max(96, Math.min(height.value * 0.6, panelSize.value + delta));
 }
+const panes = {
+  overviewTop: '.code-overview',
+  outlineTop: '.code-outline',
+  panelTop: '.code-results-content',
+};
+const offsets = { overviewTop: 0, outlineTop: 0, panelTop: 0 };
+const keys = Object.keys(panes) as (keyof typeof panes)[];
+const pending = new Set<keyof typeof panes>();
+const pixels = (n: number) => Math.max(0, Math.round(n));
+function scrolled(event: Event) {
+  const element = event.target;
+  if (!(element instanceof HTMLElement) || (!element.scrollTop && !element.clientHeight)) return;
+  for (const key of keys) {
+    if (!element.matches(panes[key])) continue;
+    offsets[key] = pixels(element.scrollTop);
+    pending.delete(key);
+  }
+}
+function revealPosition() {
+  for (const key of pending) {
+    const pane = workspace.value?.querySelector<HTMLElement>(panes[key]);
+    if (!pane?.clientHeight || pane.scrollHeight <= pane.clientHeight) continue;
+    pane.scrollTop = offsets[key];
+    pending.delete(key);
+  }
+}
+function restore(layout: CodeLayout) {
+  treeWidth.value = layout.treeWidth;
+  outlineWidth.value = layout.outlineWidth;
+  panelHeight.value = layout.panelHeight;
+  // 窄窗沿用现有互斥规则。实际渲染尺寸由窗口约束，保留用户设置的宽屏尺寸。
+  tree.value = layout.tree && (width.value >= 640 || layout.side !== 'files');
+  outline.value = layout.outline && width.value >= 640 && (width.value >= 800 || !tree.value);
+  for (const key of keys) {
+    offsets[key] = layout[key];
+    if (layout[key]) pending.add(key);
+  }
+}
+function capture() {
+  return {
+    ...offsets,
+    treeWidth: pixels(treeWidth.value),
+    outlineWidth: pixels(outlineWidth.value),
+    panelHeight: pixels(panelHeight.value),
+  };
+}
+onUpdated(revealPosition);
+defineExpose({ restore, capture, revealPosition });
 const observer = new ResizeObserver(([entry]) => {
   width.value = entry!.contentRect.width;
   height.value = entry!.contentRect.height;

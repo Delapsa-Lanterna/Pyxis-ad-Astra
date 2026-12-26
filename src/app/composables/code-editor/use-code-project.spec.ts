@@ -12,7 +12,8 @@ import { scanCodeFiles, scanInputs, scanProgress } from './use-code-scan';
 import { useCodeSnapshots } from './use-code-snapshots';
 import { useCodeFileActions } from './use-code-file-actions';
 import { useCodeProject } from './use-code-project';
-import type { CodeEditorSources, FileDirectory } from '@/shared/types';
+import { useCodeReading } from './use-code-reading';
+import type { CodeEditorSources, CodeLayout, FileDirectory } from '@/shared/types';
 
 const mocks = vi.hoisted(() => ({
   sources: vi.fn<() => Promise<CodeEditorSources>>(),
@@ -28,8 +29,13 @@ const mocks = vi.hoisted(() => ({
   pending: vi.fn<() => Promise<string[]>>(),
   settle: vi.fn(async () => {}),
   feedback: vi.fn(),
+  readLayout: vi.fn<() => Promise<CodeLayout | null>>(),
+  saveLayout: vi.fn<(layout: CodeLayout) => Promise<void>>(),
+  choice: vi.fn(),
 }));
 vi.mock('@/services/code-editor.service', () => ({
+  readCodeLayout: mocks.readLayout,
+  saveCodeLayout: mocks.saveLayout,
   previewCodeFiles: mocks.preview,
   changeCodeFiles: mocks.write,
   queryCodeEditorSources: mocks.sources,
@@ -70,7 +76,9 @@ vi.mock('@/orchestrators/window-identity.orchestrator', () => ({
     await action();
   },
 }));
-vi.mock('@/app/composables/use-app-feedback', () => ({ useAppFeedback: () => ({ error: mocks.feedback, success: mocks.feedback }) }));
+vi.mock('@/app/composables/use-app-feedback', () => ({
+  useAppFeedback: () => ({ error: mocks.feedback, success: mocks.feedback, choose: mocks.choice }),
+}));
 enableAutoUnmount(afterEach);
 const owner = { sessionId: 'sample', modRoot: 'M:/sample' };
 const source = { ...owner, label: 'Sample', directory: null, readOnly: false };
@@ -116,6 +124,107 @@ async function setup() {
   await mounted.value.project.ready;
   return { ...mounted, ...mounted.value };
 }
+function positions(): CodeLayout {
+  const position = { line: 1, column: 3, anchorLine: 1, anchorColumn: 5, top: 27, left: 4 };
+  return {
+    tree: true,
+    treeWidth: 240,
+    outline: false,
+    outlineWidth: 180,
+    panel: null,
+    panelHeight: 200,
+    side: 'files',
+    overview: false,
+    follow: false,
+    view: { size: 14, indent: 4, wrap: false, space: true, guides: true },
+    treeTop: 0,
+    outlineTop: 0,
+    panelTop: 0,
+    overviewTop: 0,
+    branches: [],
+    tabs: [
+      { path: 'a.txt', reference: null, pinned: true, position },
+      { path: 'lost.txt', reference: 'M:/removed', pinned: false, position },
+      { path: 'src/Entry.java', reference: 'M:/REFERENCE', pinned: false, position },
+    ],
+    active: 2,
+    split: null,
+  };
+}
+async function readingWindow() {
+  const { host, project } = await setup();
+  const restore = vi.fn();
+  const view = positions();
+  const capture = vi.fn(() => view);
+  const { value: reading } = mountSetup(() =>
+    useCodeReading(
+      host,
+      project,
+      { capture, restore },
+      (file) => file.path.value.endsWith('.class'),
+      () => undefined,
+    ),
+  );
+  await reading.ready;
+  return { host, reading, restore, capture };
+}
+it('loads from current roots, skips missing references and records only clean permanent tabs in current order', async () => {
+  mocks.readLayout.mockResolvedValueOnce(positions());
+  mocks.documents.mockResolvedValueOnce([{ kind: 'text', text: 'library' }]);
+  const { host, reading, restore } = await readingWindow();
+  expect(host.documents.map((file) => file.path.value)).toEqual(['M:/sample/a.txt', 'M:/reference/src/Entry.java']);
+  expect(mocks.documents).toHaveBeenCalledExactlyOnceWith('reference', ['src/Entry.java']);
+  expect(mocks.feedback).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ message: expect.stringContaining('lost.txt') }),
+    '未能恢复 1 个文件',
+  );
+  expect(restore).toHaveBeenCalledOnce();
+  const [mine, other] = host.documents;
+  expect(host.active.value).toBe(other);
+  expect(host.recent.value).toEqual([other]);
+  expect(other!.readOnly).toBe(true);
+  expect(host.pinned.has(mine!)).toBe(true);
+  expect(other!.document.state.value.selection.main).toMatchObject({ anchor: 4, head: 2 });
+  expect(mine!.document.scroll).toEqual({ top: 27, left: 4 });
+  await host.openFiles(['draft', 'moved', 'error', 'archive.class'].map((name) => ({ path: 'M:/sample/' + name })));
+  host.documents[2]!.setText('private content');
+  host.documents[3]!.pendingPath.value = 'M:/sample/moved-twice';
+  host.documents[4]!.problem.value = { code: 'error', message: 'missing', location: null };
+  await host.openFiles([{ path: 'M:/sample/preview' }], true);
+  host.move(other!, mine!, false);
+  host.active.value = mine!;
+  expect(mocks.saveLayout).not.toHaveBeenCalled();
+  await reading.flush();
+  expect(mocks.saveLayout).toHaveBeenCalledOnce();
+  const saved = structuredClone(mocks.saveLayout.mock.calls[0]![0]);
+  expect(saved.tabs).toEqual([{ ...positions().tabs[2], reference: 'M:/reference' }, positions().tabs[0]]);
+  expect(saved.active).toBe(1);
+  expect(JSON.stringify(saved)).not.toMatch(/private|draft|moved|archive|preview|error|library|sample-session/);
+});
+it('keeps a broken record intact, and leaves an ordinary file open usable', async () => {
+  mocks.readLayout.mockRejectedValueOnce(new Error('invalid layout'));
+  const { host, reading, restore } = await readingWindow();
+  expect(restore).not.toHaveBeenCalled();
+  expect(mocks.feedback).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ message: 'invalid layout' }),
+    '无法恢复代码编辑器布局，已保留原记录',
+  );
+  await host.openFiles([{ path: 'M:/sample/new', line: 1, column: 3 }]);
+  expect(host.active.value!.document.state.value.selection.main.head).toBe(2);
+  await reading.flush();
+  expect(mocks.saveLayout).not.toHaveBeenCalled();
+});
+it('reports failed layout writes and requires a decision before closing without one', async () => {
+  mocks.readLayout.mockResolvedValueOnce(null);
+  const { reading } = await readingWindow();
+  mocks.saveLayout.mockRejectedValueOnce(new Error('locked'));
+  mocks.choice.mockResolvedValueOnce(null);
+  await expect(reading.flush()).rejects.toThrow('locked');
+  mocks.saveLayout.mockRejectedValueOnce(new Error('locked'));
+  mocks.choice.mockResolvedValueOnce('skip');
+  await reading.flush();
+  expect(mocks.choice).toHaveBeenCalledTimes(2);
+});
 it('leaves a composing Enter in the project query and searches once on confirmation', async () => {
   const { project } = await setup();
   const search = vi.spyOn(project, 'search');

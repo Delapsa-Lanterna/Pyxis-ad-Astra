@@ -5,6 +5,7 @@ import { displayOffset } from '@/shared/runtime/text-content';
 import { AppError } from '@/shared/lib/errors';
 import { normalizeFsPath, pathBelongsToRoot } from '@/shared/lib/paths';
 import { useCodeLanguage } from './use-code-language';
+import { useCodeReading, type CodeReadingView } from './use-code-reading';
 import { useCodeFileRequests } from './use-code-file-requests';
 import { useCodeAnalysisSync } from './use-code-analysis-sync';
 import { useTextFiles } from '@/app/composables/text-file-editing/use-text-files';
@@ -24,7 +25,7 @@ import { withFileTargets } from '@/orchestrators/window-identity.orchestrator';
 import { beginSavedWrite, settleSavedContent } from '@/orchestrators/project-sync.orchestrator';
 import { deployJavaArtifact } from '@/services/java-project.service';
 
-export function useCodeEditorWindow(view?: () => EditorView | undefined) {
+export function useCodeEditorWindow(view: () => EditorView | undefined, layout: CodeReadingView) {
   const context = useWindowContext('code-editor').value;
   const host = useTextFiles(context.identity);
   const project = useCodeProject(async (path, readOnly, temporary) => {
@@ -88,9 +89,10 @@ export function useCodeEditorWindow(view?: () => EditorView | undefined) {
   const actions = useJavaActions(host, analysis, batch.apply);
   const feedback = useAppFeedback();
   const closing = useWindowCloseState();
+  const reading = useCodeReading(host, project, layout, (file) => analysis.archives.has(file), view);
   const ready = useCodeFileRequests(
     host,
-    host.ready,
+    reading.ready,
     async (name) => {
       await project.ready;
       await analysis.openType(name);
@@ -134,7 +136,9 @@ export function useCodeEditorWindow(view?: () => EditorView | undefined) {
   );
   const participant = useWindowCloseParticipant({
     dirty: host.dirty,
+    flush: reading.flush,
     settle: async () => {
+      await reading.ready;
       await fileActions.settle();
       await project.settle();
       await engineering.settle();

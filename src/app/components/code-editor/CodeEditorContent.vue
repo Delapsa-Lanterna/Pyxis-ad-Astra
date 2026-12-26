@@ -221,6 +221,7 @@
       <div v-if="active.problem.value" class="ui-notice" role="status">{{ active.problem.value.message }}</div>
     </div>
     <CodeWorkspaceLayout
+      ref="layout"
       v-model:tree="treeShown"
       v-model:outline="outlineShown"
       :active="Boolean(active)"
@@ -233,6 +234,7 @@
           v-if="project"
           v-show="!searchShown && !apiShown"
           :project="project"
+          v-model:follow="follow"
           :files="host.fileActions"
           :active-path="treeShown && !searchShown && !apiShown && !showOverview ? active?.path.value : undefined"
         />
@@ -285,6 +287,7 @@
       <template #results
         ><JavaEditorPanels
           ref="results"
+          v-model:selected="category"
           :project-tools="build.enabled.value"
           :issue-count="problems.matches.value.length"
           :refresh-issues="problems.refresh"
@@ -348,6 +351,7 @@ import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { Prec } from '@codemirror/state';
 import { keymap, type EditorView } from '@codemirror/view';
 import type { InputInst } from 'naive-ui/es/input';
+import type { CodeLayout, CodePanel } from '@/shared/types';
 import { useCodeView } from '@/app/composables/code-editor/use-code-view';
 import CodeViewTools from './CodeViewTools.vue';
 import CodePalette from './CodePalette.vue';
@@ -389,7 +393,10 @@ import { closeCurrentWindow } from '@/windows/current.window';
 import { useContextMenuScope } from '@/app/composables/use-context-menu';
 
 const surface = useTemplateRef<InstanceType<typeof TextEditorSurface>>('surface');
-const host = useCodeEditorWindow(() => surface.value?.editorView());
+const layout = useTemplateRef<InstanceType<typeof CodeWorkspaceLayout>>('layout');
+const follow = ref(true),
+  category = ref<CodePanel>('diagnostics');
+const host = useCodeEditorWindow(() => surface.value?.editorView(), { capture: captureLayout, restore: restoreLayout });
 const { documents, active, location, dirty, label, close, save, saveAll, loadExternal, closing, analysis, actions, project } = host;
 const archive = computed(() => active.value && analysis.archives.get(active.value));
 const panel = ref(false);
@@ -640,6 +647,42 @@ function locateSymbol(range: CodeSymbol['range']) {
 }
 
 const feedback = useAppFeedback();
+function restoreLayout(saved: CodeLayout) {
+  layout.value!.restore(saved);
+  follow.value = saved.follow;
+  overview.value = saved.overview;
+  Object.assign(textView.options, saved.view);
+  restoreTree = saved.tree;
+  apiShown.value = saved.side === 'api';
+  searchShown.value = saved.side === 'search';
+  if (saved.panel) {
+    panel.value = true;
+    category.value = saved.panel;
+    if (['tasks', 'output', 'deploy'].includes(saved.panel)) {
+      void host.engineering.ready.then(() => {
+        if (!host.isDisposed() && category.value === saved.panel && !build.enabled.value) category.value = 'diagnostics';
+      });
+    }
+  }
+}
+function captureLayout() {
+  return {
+    ...layout.value!.capture(),
+    side: apiShown.value ? ('api' as const) : searchShown.value ? ('search' as const) : ('files' as const),
+    tree: treeShown.value,
+    outline: outlineShown.value,
+    panel: panel.value ? category.value : null,
+    overview: showOverview.value,
+    follow: follow.value,
+    view: { ...textView.options },
+    split: null,
+  };
+}
+watch(showOverview, (shown) => {
+  const current = surface.value?.editorView();
+  if (shown && current && active.value) active.value.document.captureScroll(current);
+});
+watch([symbols, problems.matches], () => layout.value?.revealPosition(), { flush: 'post' });
 const editor = useTemplateRef<HTMLElement>('editor');
 useContextMenuScope({
   identity: () => active.value?.path.value ?? '',
@@ -663,13 +706,18 @@ function run(action: () => Promise<unknown>) {
   void action().catch((error) => feedback.error(error, '代码编辑器操作失败'));
 }
 watch(
-  [active, location],
-  ([, request], [, previousRequest]) => {
+  [active, location, surface],
+  ([file, request, view], [previous, previousRequest, previousView]) => {
+    // 分栏可能在文件接纳后才挂载正文。等待真实视图，期间用户已转入其他控件时尊重当前焦点。
+    if (view && !previousView && file === previous && request === previousRequest && document.activeElement !== document.body) return;
     javaTools.value = false;
     viewShown.value = false;
     if (request !== previousRequest) overview.value = false;
     if (host.preview.value === active.value && document.activeElement?.closest('.file-browser-tree')) return;
-    if (!showOverview.value) void nextTick(() => surface.value?.focus());
+    if (view && !showOverview.value)
+      void nextTick(() => {
+        if (view === surface.value && !showOverview.value && !closing?.value) view.focus();
+      });
   },
   { flush: 'post' },
 );
