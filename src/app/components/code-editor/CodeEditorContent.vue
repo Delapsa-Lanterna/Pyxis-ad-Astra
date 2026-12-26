@@ -330,8 +330,8 @@ function checkProject() {
 }
 const overview = ref(false);
 const javaTools = ref(false);
-watch(actions.plan, (plan) => {
-  if (plan) javaTools.value = false;
+watch([actions.plan, actions.prompt], ([plan, prompt]) => {
+  if (plan || prompt) javaTools.value = false;
 });
 const showOverview = computed(() => overview.value || !active.value);
 const treeShown = ref(true),
@@ -627,6 +627,7 @@ function escape() {
   const focused = document.activeElement;
   if (viewShown.value) viewShown.value = false;
   else if (javaTools.value) javaTools.value = false;
+  else if (focused?.closest('[data-java-refactor]')) actions.cancel();
   else if (focused?.closest('.code-project-tools')) project?.setSearch('');
   else if (focused?.closest('input, textarea, select')) focused.closest<HTMLElement>('input, textarea, select')!.blur();
   else if (!showOverview.value && actions.dismissSignature()) return;

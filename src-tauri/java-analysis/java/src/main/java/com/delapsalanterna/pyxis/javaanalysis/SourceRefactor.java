@@ -20,6 +20,8 @@ final class SourceRefactor {
       SourceFormat.plan(project, request, file, edits, conflicts);
     else if (SourceGeneration.PURPOSES.contains(request.purpose()))
       SourceGeneration.plan(project, request, file, edits, result, conflicts);
+    else if (Set.of("extractLocal", "extractMethod").contains(request.purpose()))
+      SourceExtract.plan(project, request, file, edits, conflicts);
     else if (request.purpose().equals("rename"))
       SourceRename.plan(project, request, file, edits, moves, conflicts);
     else throw new IllegalArgumentException("Unknown source assistance purpose");

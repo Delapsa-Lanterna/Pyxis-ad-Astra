@@ -1,11 +1,26 @@
 package com.delapsalanterna.pyxis.javaanalysis;
 
 import java.util.*;
+import org.eclipse.jdt.core.JavaConventions;
 import org.eclipse.jdt.core.compiler.IProblem;
 import org.eclipse.jdt.core.dom.*;
 
 /** Rebind a proposed edit under the project's real classpath and unsaved working copies. */
 final class SourceChecks {
+  static boolean identifier(AnalysisProject project, String name) {
+    return name != null
+        && JavaConventions.validateIdentifier(name, project.language, project.language).isOK();
+  }
+
+  static boolean sameComments(
+      CompilationUnit before, String original, CompilationUnit after, String updated) {
+    var left = comments(before, original);
+    var right = comments(after, updated);
+    Collections.sort(left);
+    Collections.sort(right);
+    return left.equals(right);
+  }
+
   static CompilationUnit preview(AnalysisProject project, String file, String text) {
     ASTParser parser = ASTParser.newParser(AST.getJLSLatest());
     parser.setProject(project.javaProject);

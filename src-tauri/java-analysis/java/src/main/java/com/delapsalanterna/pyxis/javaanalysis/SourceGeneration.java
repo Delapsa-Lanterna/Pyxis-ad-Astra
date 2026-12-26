@@ -54,6 +54,10 @@ final class SourceGeneration {
     boolean canOverride = overrides(method);
     if (purpose.equals("actions")) {
       List<String> actions = new ArrayList<>();
+      if (method != null && request.choices() != null && request.choices().containsKey("end")) {
+        actions.add("extractLocal");
+        actions.add("extractMethod");
+      }
       if (source.startsWith("\ufeff")) actions.add("removeBom");
       if (!SourceImports.missingTypes(unit, offset).isEmpty()) actions.add("quickImport");
       if (canOverride) actions.add("addOverride");

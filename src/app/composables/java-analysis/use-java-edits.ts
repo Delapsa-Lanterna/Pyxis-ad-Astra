@@ -16,7 +16,12 @@ const conflictLabels: Record<string, string> = {
   type_file_collision: '目标源码文件已存在',
   method_binding_changed: '修改会改变已有调用的方法选择',
   edit_compilation_changed: '修改会引入新的编译错误，请检查类型选择与源码',
-  edit_comments_changed: '修改会影响原有注释，请手动调整导入',
+  edit_comments_changed: '修改会影响原有注释，请手动调整',
+  extract_selection: '请选择一段完整的表达式，提取方法也可选中同一代码块内连续的语句',
+  extract_order: '无法在原位之前安全计算选区，请选择完整的表达式或提取方法',
+  extract_flow: '选区会改变外部变量或控制流，请缩小范围或将写入留在调用处',
+  extract_output: '选区声明的变量仍在外部使用，请将声明留在调用处',
+  invalid_identifier: '请输入有效的 Java 标识符',
   import_name_conflict: '同名类型已存在，请在源码中使用完整限定名',
   no_import_at_cursor: '请将光标放在需要导入的类型或静态调用的类名上',
   no_matching_member: '当前位置没有可生成的成员，请检查所属类型、已有实现和字段修饰符',
@@ -30,6 +35,8 @@ const labels: Record<JavaEditPurpose, string> = {
   setters: '生成 Setter',
   implement: '实现抽象方法',
   rename: '重命名符号',
+  extractLocal: '提取局部变量',
+  extractMethod: '提取方法',
   imports: '整理导入',
   quickImport: '导入光标处的类型',
   unusedImports: '清理未使用的导入',
@@ -46,12 +53,19 @@ export function useJavaEdits(
   const plan = shallowRef<JavaAssistance | null>(null),
     name = shallowRef(''),
     choices = ref<Record<string, string>>({});
+  const prompt = shallowRef<{ purpose: JavaEditPurpose; label: string; hint: string; options: Record<string, string> }>();
+  const input = shallowRef('');
   const applying = shallowRef(false),
     preparing = shallowRef(false);
   const epoch = shallowRef(0),
     origin = shallowRef<JavaEditorFiles['active']['value']>(null);
   const stale = computed(
-    () => !!plan.value && (epoch.value !== analysis.sourceEpoch.value || !origin.value || !host.documents.includes(origin.value)),
+    () =>
+      (!!plan.value || !!prompt.value) &&
+      (epoch.value !== analysis.sourceEpoch.value || !origin.value || !host.documents.includes(origin.value)),
+  );
+  const canSubmit = computed(
+    () => !!prompt.value && !!input.value.trim() && !stale.value && host.active.value === origin.value && !preparing.value,
   );
   const conflicts = computed(() => plan.value?.conflicts.map((code) => conflictLabels[code] ?? code) ?? []);
   const complete = computed(() => plan.value?.choices.every((item) => item.candidates.includes(choices.value[item.name] ?? '')));
@@ -68,6 +82,8 @@ export function useJavaEdits(
   const keys = [
     { purpose: 'imports' as const, key: 'Mod-Alt-o' },
     { purpose: 'format' as const, key: 'Mod-Alt-l' },
+    { purpose: 'extractLocal' as const, key: 'Mod-Alt-v' },
+    { purpose: 'extractMethod' as const, key: 'Mod-Alt-m' },
   ];
   const commands = computed(() => {
     const file = host.active.value;
@@ -80,6 +96,10 @@ export function useJavaEdits(
     add('quickImport');
     add('unusedImports');
     if (!file.document.lightweight.value) add('format');
+    if (file.document.state.value.selection.ranges.length === 1 && !file.document.state.value.selection.main.empty) {
+      add('extractLocal');
+      add('extractMethod');
+    }
     add('addOverride');
     add('implement');
     add('constructor');
@@ -95,7 +115,10 @@ export function useJavaEdits(
     const epoch = analysis.sourceEpoch.value;
     const current = () =>
       host.active.value === file && file.document.state.value.selection.eq(selection) && analysis.sourceEpoch.value === epoch;
-    const result = await analysis.assist('actions', selection.main.from, null, {}, 0, current);
+    const options: Record<string, string> = {};
+    if (!selection.main.empty && selection.ranges.length === 1)
+      options.end = String(sourceOffset(file.document.content.value, selection.main.to));
+    const result = await analysis.assist('actions', selection.main.from, null, options, 0, current);
     return (result?.actions ?? []).map((purpose) => ({
       name: labels[purpose],
       detail: '快速修复与生成',
@@ -110,6 +133,8 @@ export function useJavaEdits(
   function cancel() {
     if (applying.value) return;
     intent++;
+    prompt.value = undefined;
+    input.value = '';
     preparing.value = false;
     plan.value = null;
     origin.value = null;
@@ -118,31 +143,43 @@ export function useJavaEdits(
   async function prepare(purpose: JavaEditPurpose, accept = false) {
     const file = host.active.value;
     if (!file || file.readOnly || applying.value) return;
+    const extracting = purpose === 'extractLocal' || purpose === 'extractMethod';
     if (accept) {
-      if (stale.value || !complete.value || origin.value !== file) throw new AppError('请返回预览来源并重新选择导入');
+      if (stale.value || origin.value !== file || (prompt.value ? !canSubmit.value : !complete.value))
+        throw new AppError('来源已变化，请返回原文件重新预览');
     } else {
       cancel();
       position = file.document.state.value.selection.main.from;
     }
     const options: Record<string, string> = { ...choices.value };
     const state = file.document.state.value;
-    if (['format', 'constructor', 'implement', 'getters', 'setters'].includes(purpose)) {
+    if (extracting || ['format', 'constructor', 'implement', 'getters', 'setters'].includes(purpose)) {
       const unit = state.facet(indentUnit);
       options.indent = unit === '\t' ? 'tab' : String(unit.length);
     }
-    if (purpose === 'format') {
+    if (purpose === 'format' || extracting) {
       if (state.selection.ranges.length > 1) throw new AppError('请选中一段连续的 Java 代码');
       if (!state.selection.main.empty) options.end = String(sourceOffset(file.document.content.value, state.selection.main.to));
+    }
+    if (extracting && !accept) {
+      if (!options.end) throw new AppError('请先选中需要提取的代码');
+      epoch.value = analysis.sourceEpoch.value;
+      origin.value = file;
+      prompt.value = { purpose, label: labels[purpose], hint: purpose === 'extractLocal' ? '局部变量名' : '方法名', options };
+      prepared();
+      return;
     }
     const token = ++intent;
     const revision = analysis.sourceEpoch.value;
     const current = () => token === intent && revision === analysis.sourceEpoch.value;
     preparing.value = true;
     try {
-      const result = await analysis.assist(purpose, position, purpose === 'rename' ? name.value : null, options, 0, current);
+      const identifier = prompt.value ? input.value.trim() : purpose === 'rename' ? name.value : null;
+      const result = await analysis.assist(purpose, position, identifier, prompt.value?.options ?? options, 0, current);
       if (result && current()) {
         epoch.value = revision;
         origin.value = file;
+        if (!result.conflicts.length) prompt.value = undefined;
         plan.value = result;
         prepared();
       }
@@ -171,6 +208,13 @@ export function useJavaEdits(
   }
   return {
     plan,
+    prompt,
+    input,
+    updateInput: (value: string) => {
+      input.value = value;
+    },
+    canSubmit,
+    submit: () => prepare(prompt.value!.purpose, true),
     name,
     choices,
     commands,

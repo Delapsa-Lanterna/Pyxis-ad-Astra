@@ -83,6 +83,8 @@ export type JavaEditPurpose =
   | 'removeBom'
   | 'format'
   | 'rename'
+  | 'extractLocal'
+  | 'extractMethod'
   | 'addOverride'
   | 'implement'
   | 'constructor'

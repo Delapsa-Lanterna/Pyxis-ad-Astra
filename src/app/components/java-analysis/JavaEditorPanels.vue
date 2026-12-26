@@ -51,10 +51,38 @@
       </template>
     </section>
     <section v-else class="code-results-content ui-content-fill ui-content-scroll" aria-label="修改预览">
-      <p v-if="!actions.plan.value" class="ui-text-muted">选择 Java 修改操作后在此查看原文与改动</p>
+      <div v-if="actions.prompt.value" class="code-review" data-java-refactor>
+        <label class="ui-control-row"
+          >{{ actions.prompt.value.label }}
+          <n-input
+            ref="identifier"
+            :value="actions.input.value"
+            @update:value="actions.updateInput"
+            size="small"
+            class="ui-content-fill"
+            :placeholder="actions.prompt.value.hint"
+            :input-props="{ 'aria-label': actions.prompt.value.hint }"
+            :disabled="actions.stale.value || actions.preparing.value"
+            @keydown.enter="
+              (event: KeyboardEvent) => {
+                if (!event.isComposing && actions.canSubmit.value) run(actions.submit);
+              }
+            "
+          />
+        </label>
+        <p class="ui-notice" v-if="actions.stale.value">来源已变化，请重新选择范围</p>
+        <div class="action-group">
+          <n-button size="small" :disabled="!actions.canSubmit.value" :loading="actions.preparing.value" @click="run(actions.submit)"
+            >预览修改</n-button
+          >
+          <n-button size="small" @click="actions.cancel">取消</n-button>
+        </div>
+        <p v-for="item of actions.conflicts.value" :key="item" role="status">{{ item }}</p>
+      </div>
+      <p v-else-if="!actions.plan.value" class="ui-text-muted">选择 Java 修改操作后在此查看原文与改动</p>
       <JavaEditPreview v-else :analysis="analysis" :plan="actions.plan.value" :actions="actions" />
     </section>
-    <footer v-if="selected === 'changes' && actions.plan.value" class="code-results-actions action-group">
+    <footer v-if="selected === 'changes' && actions.plan.value && !actions.prompt.value" class="code-results-actions action-group">
       <n-button :disabled="!actions.canApply.value" :loading="actions.applying.value" @click="run(actions.apply)">接纳整批修改</n-button>
       <n-button :disabled="actions.applying.value" @click="actions.cancel">取消</n-button>
     </footer>
@@ -62,6 +90,7 @@
 </template>
 <script setup lang="ts">
 import { computed, ref, watch, useTemplateRef } from 'vue';
+import type { InputInst } from 'naive-ui';
 import JavaEditPreview from './JavaEditPreview.vue';
 import { pathBasename } from '@/shared/lib/paths';
 import type { useJavaEditor } from '@/app/composables/java-analysis/use-java-editor';
@@ -101,8 +130,10 @@ watch(
   },
   { flush: 'post' },
 );
-watch(actions.plan, (plan) => {
-  if (plan) reveal('changes');
+const identifier = useTemplateRef<InputInst>('identifier');
+watch(identifier, (input) => input?.select(), { flush: 'post' });
+watch([actions.plan, actions.prompt], ([plan, prompt]) => {
+  if (plan || prompt) reveal('changes');
 });
 const feedback = useAppFeedback();
 function run(action: () => Promise<unknown>) {

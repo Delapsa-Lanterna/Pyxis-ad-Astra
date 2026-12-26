@@ -46,6 +46,24 @@ export async function verifySourceActions(page, output) {
         },
       ],
     });
+    const source = 'class Orbit {int f(int x){return x*2;}}';
+    const offset = source.indexOf('x*2');
+    workspace.javaQueries.assists.set(file + ':extractMethod', {
+      ...common,
+      purpose: 'extractMethod',
+      files: [
+        {
+          file,
+          version: 1,
+          source,
+          target: null,
+          edits: [
+            { from: offset, to: offset + 3, text: 'doubled(x)' },
+            { from: source.length - 1, to: source.length - 1, text: ' private int doubled(int x) { return x * 2; }' },
+          ],
+        },
+      ],
+    });
     workspace.javaQueries.assists.set(file + ':format', {
       ...common,
       purpose: 'format',
@@ -93,6 +111,23 @@ export async function verifySourceActions(page, output) {
   await editor.getByText('java.util.List', { exact: true }).click();
   assert.equal(await choose.isEnabled(), true);
   await editor.getByRole('button', { name: '取消', exact: true }).click();
+  const expression = 'class Orbit {int f(int x){return x*2;}}';
+  await surface.fill(expression);
+  await surface.press('Control+End');
+  for (let i = 0; i < 3; i++) await surface.press('ArrowLeft');
+  for (let i = 0; i < 3; i++) await surface.press('Shift+ArrowLeft');
+  await surface.press('Control+Alt+m');
+  const method = editor.getByRole('textbox', { name: '方法名', exact: true });
+  await method.waitFor();
+  assert.ok(await method.evaluate((node) => node === node.ownerDocument.activeElement));
+  await method.fill('doubled');
+  await method.press('Enter');
+  await editor.getByLabel('修改后', { exact: true }).filter({ hasText: 'private int doubled' }).waitFor();
+  assert.equal(await surface.innerText(), expression);
+  await editor.getByRole('button', { name: '接纳整批修改', exact: true }).click();
+  await surface.filter({ hasText: 'return doubled(x)' }).waitFor();
+  await surface.press('Control+z');
+  assert.equal(await surface.innerText(), expression);
   await surface.fill('class Orbit {int n;}');
   await surface.press('Control+.');
   const quick = editor.getByRole('combobox', { name: '快速修复与生成' });

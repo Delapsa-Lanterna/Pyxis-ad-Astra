@@ -16,8 +16,7 @@ final class SourceRename {
       List<String> conflicts)
       throws Exception {
     String next = request.name();
-    if (next == null
-        || !JavaConventions.validateIdentifier(next, project.language, project.language).isOK())
+    if (!SourceChecks.identifier(project, next))
       throw new Protocol.Failure(
           "engine.invalid_name", "Invalid Java identifier", file, request.offset());
     CompilationUnit unit = project.asts.get(file);
