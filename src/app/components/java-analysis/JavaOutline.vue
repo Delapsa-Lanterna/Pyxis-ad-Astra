@@ -1,13 +1,15 @@
 <template>
   <aside aria-label="类与方法大纲" class="code-outline ui-content-scroll">
     <h2 class="code-region-title">类与方法大纲</h2>
-    <p v-if="!entries.length" class="ui-text-muted">{{ status.includes('就绪') ? '当前文件没有类或方法' : status }}</p>
+    <p v-if="stale" class="ui-text-muted" role="status">上次大纲 · 待更新</p>
+    <p v-else-if="!entries.length" class="ui-text-muted">{{ status.includes('就绪') ? '当前文件没有类或方法' : status }}</p>
     <button
       v-for="entry in entries"
       :key="entry.range.start"
       class="code-outline-entry ui-button ui-control-row ui-control-button"
       :class="{ active: current === entry }"
       :style="{ '--outline-depth': entry.depth }"
+      :disabled="stale"
       :title="entry.name"
       :aria-label="entry.name"
       :aria-current="current === entry ? 'location' : undefined"
@@ -30,10 +32,11 @@ const props = defineProps<{
   entries: JavaInspection['outline'];
   offset: number;
   status: string;
+  stale: boolean;
   file: string;
   refresh: () => Promise<void>;
 }>();
 useContextMenuScope({ identity: () => props.file, refresh: () => props.refresh() });
-const current = computed(() => props.entries.findLast((entry) => entry.range.start <= props.offset));
+const current = computed(() => !props.stale && props.entries.findLast((entry) => entry.range.start <= props.offset));
 const emit = defineEmits<{ locate: [range: JavaLocation['range']] }>();
 </script>

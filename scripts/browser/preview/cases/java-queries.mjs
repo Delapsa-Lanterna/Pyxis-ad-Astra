@@ -64,6 +64,29 @@ export async function verifyJavaQueries(page, output) {
   await editor.getByRole('button', { name: '诊断与引用', exact: true }).click();
   await editor.getByRole('button', { name: /示例警告/ }).waitFor();
   assert.equal(await editor.locator('.code-diagnostic-warning').count(), 1);
+  await surface.press('Control+End');
+  const root = editor.locator('.code-editor');
+  await root.evaluate((element) => {
+    const observer = new globalThis.MutationObserver(() => {
+      if (!element.querySelector('.code-editor-status')?.textContent?.includes('等待更新')) return;
+      observer.disconnect();
+      Reflect.set(element, 'pendingState', {
+        outline: element.querySelector('.code-outline')?.textContent,
+        warning: element.querySelector('.code-result-entry')?.textContent,
+        disabled: element.querySelector('.code-outline-entry')?.hasAttribute('disabled'),
+        status: element.querySelector('.code-editor-status')?.textContent,
+      });
+    });
+    observer.observe(element, { subtree: true, childList: true, characterData: true, attributes: true });
+  });
+  await surface.press('Space');
+  const retained = await root.evaluate((element) => Reflect.get(element, 'pendingState'));
+  assert.match(retained.outline ?? '', /Orbit/);
+  assert.match(retained.warning ?? '', /示例警告/);
+  assert.equal(retained.disabled, true);
+  assert.match(retained.status ?? '', /等待更新/);
+  await editor.getByRole('status').filter({ hasText: 'Java 分析就绪' }).waitFor();
+  assert.equal(await editor.getByRole('button', { name: 'run', exact: true }).isEnabled(), true);
   await editor.getByRole('button', { name: 'Java 操作', exact: true }).click();
   await editor.getByRole('button', { name: '查找引用', exact: true }).click();
   await editor.getByText('fixture-api.jar', { exact: false }).waitFor();

@@ -132,7 +132,8 @@
       <template #tree><CodeProjectTree v-if="project" :project="project" /></template>
       <template #outline>
         <JavaOutline
-          :entries="analysis.current.value?.outline ?? []"
+          :entries="analysis.displayed.value?.outline ?? []"
+          :stale="Boolean(analysis.displayed.value && !analysis.current.value)"
           :status="analysis.status.value"
           :offset="activeOffset"
           :file="active?.path.value ?? ''"
@@ -221,7 +222,7 @@ const javaTools = ref(false);
 const showOverview = computed(() => overview.value || !active.value);
 const treeShown = ref(true),
   outlineShown = ref(false);
-const javaReady = computed(() => Boolean(analysis.current.value) && !analysis.problem.value);
+const javaReady = computed(() => Boolean(analysis.displayed.value) && !analysis.problem.value);
 const activeOffset = computed(() =>
   active.value ? sourceOffset(active.value.document.content.value, active.value.document.state.value.selection.main.head) : 0,
 );

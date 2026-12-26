@@ -1,4 +1,4 @@
-import { computed, shallowRef, ref } from 'vue';
+import { computed, shallowRef, ref, watch } from 'vue';
 import { autocompletion } from '@codemirror/autocomplete';
 import type { Completion } from '@codemirror/autocomplete';
 import { EditorView, keymap, showTooltip } from '@codemirror/view';
@@ -65,7 +65,14 @@ export function useJavaActions(
     signaturePosition.value = position;
     signature.value = result;
   }
-  const extensions = computed(() => [
+  watch(
+    host.active,
+    () => {
+      signature.value = null;
+    },
+    { flush: 'sync' },
+  );
+  const commands = [
     autocompletion({
       override: [
         async (context) => {
@@ -123,9 +130,12 @@ export function useJavaActions(
           .then(() => parameters(update.view))
           .catch((error) => feedback.error(error, '参数提示失败'));
     }),
-    showTooltip.of(
-      signature.value?.candidates.length
-        ? {
+  ];
+  const extensions = computed(() =>
+    signature.value?.candidates.length
+      ? [
+          commands,
+          showTooltip.of({
             pos: signaturePosition.value,
             above: false,
             create() {
@@ -138,10 +148,10 @@ export function useJavaActions(
                 signature.value!.candidates.map((candidate) => candidate.label + ' ' + candidate.detail).join('\n');
               return { dom };
             },
-          }
-        : null,
-    ),
-  ]);
+          }),
+        ]
+      : commands,
+  );
   const conflicts = computed(() => plan.value?.conflicts.map((code) => conflictLabels[code]) ?? []);
   return {
     plan,

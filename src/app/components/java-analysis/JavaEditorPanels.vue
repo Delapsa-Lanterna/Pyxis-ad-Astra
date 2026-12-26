@@ -19,7 +19,19 @@
     </header>
     <section v-if="selected !== 'changes'" class="code-results-content ui-content-fill ui-content-scroll" aria-label="诊断与引用">
       <p v-if="selected === 'references' && analysis.detail.value" class="code-signature">{{ analysis.detail.value }}</p>
-      <p v-if="!groupedResults.size" class="ui-text-muted">{{ selected === 'diagnostics' ? '当前项目没有诊断' : '没有引用位置' }}</p>
+      <p v-if="selected === 'diagnostics' && analysis.staleFiles.value.size" class="ui-text-muted" role="status">上次诊断 · 待更新</p>
+      <p v-else-if="selected === 'references' && analysis.referencesStale.value" class="ui-text-muted" role="status">
+        源码已变化，请重新查找引用
+      </p>
+      <p v-else-if="!groupedResults.size" class="ui-text-muted">
+        {{
+          selected === 'diagnostics'
+            ? analysis.status.value.includes('就绪')
+              ? '已分析的打开文件没有诊断'
+              : analysis.status.value
+            : '没有引用位置'
+        }}
+      </p>
       <template v-for="[file, entries] in groupedResults" :key="file">
         <h3 class="code-result-file ui-text-path ui-text-truncate" :title="file">{{ pathBasename(file) }}</h3>
         <p class="ui-text-path ui-text-muted ui-text-truncate" :title="file">{{ file }}</p>
@@ -27,6 +39,7 @@
           v-for="entry in entries"
           :key="entry.range.start + entry.label"
           class="code-result-entry ui-button ui-control-row ui-control-button"
+          :disabled="selected === 'diagnostics' ? analysis.staleFiles.value.has(file) : analysis.referencesStale.value"
           @click="run(() => analysis.locate(entry))"
         >
           {{ entry.label }}

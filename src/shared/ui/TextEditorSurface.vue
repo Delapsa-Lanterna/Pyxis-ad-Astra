@@ -104,8 +104,10 @@ function bind() {
     });
     stopMenu = registerTextEditorMenu(view);
   }
-  if (bound.scroll) view.dispatch({ effects: bound.scroll });
-  else view.dispatch({ effects: EditorView.scrollIntoView(bound.state.value.selection.main.head, { y: 'start' }) });
+  if (!sameDocument) {
+    if (bound.scroll) view.dispatch({ effects: bound.scroll });
+    else view.dispatch({ effects: EditorView.scrollIntoView(bound.state.value.selection.main.head, { y: 'start' }) });
+  }
   stop = watch(
     bound.state,
     (state) => {

@@ -658,3 +658,86 @@ it('discards completion from a project whose other source has pending edits', as
   });
   expect(await pending).toBeNull();
 });
+it('keeps visible projections separate from actionable ranges until the new document arrives', async () => {
+  const { analysis, document, host } = await open();
+  const inspect = mocks.inspect.getMockImplementation()!;
+  const second = 'M:/sample/src/B.java';
+  await host.openFiles([{ path: second }]);
+  host.activate(document.path.value);
+  const range = { start: 6, end: 11 };
+  mocks.inspect.mockImplementation(async (file, offset, purpose) => ({
+    ...(await inspect(file, offset, purpose)),
+    diagnostics: [{ file, version: 2, ...range, line: 2, message: 'check source', severity: 'warning' }],
+    outline: [{ name: 'Orbit', kind: 'TypeDeclaration', depth: 0, range }],
+    locations: [{ file, version: 2, range }],
+  }));
+  await analysis.start();
+  await analysis.navigate('references');
+  const displayed = analysis.displayed.value;
+  expect(analysis.current.value).toBe(displayed);
+  expect(analysis.diagnostics.value).toHaveLength(2);
+  document.setText('class Orbit { }');
+  expect(analysis.status.value).toBe('等待更新');
+  expect(analysis.current.value).toBeUndefined();
+  expect(analysis.displayed.value).toBe(displayed);
+  expect(analysis.staleFiles.value).toEqual(new Set([document.path.value, second]));
+  expect(analysis.diagnostics.value).toHaveLength(2);
+  expect(analysis.referencesStale.value).toBe(true);
+  expect(analysis.locations.value).toHaveLength(1);
+  const extensions = analysis.extensions.value;
+  document.setText('class Orbit { int x; }');
+  expect(analysis.extensions.value).toBe(extensions);
+  await analysis.refresh();
+  expect(analysis.staleFiles.value.size).toBe(0);
+  expect(analysis.current.value).toBeDefined();
+  expect(analysis.referencesStale.value).toBe(true);
+  await analysis.navigate('references');
+  expect(analysis.referencesStale.value).toBe(false);
+  await host.close(host.documents[1]!);
+  expect(analysis.diagnostics.value).toHaveLength(1);
+});
+it('yields between documents to completion, navigation and hover with a single query per hover position', async () => {
+  const { host, analysis, document } = await open();
+  await host.openFiles([{ path: 'M:/sample/src/A.java' }, { path: 'M:/sample/src/B.java' }]);
+  host.activate(document.path.value);
+  const calls: string[] = [];
+  const inspect = mocks.inspect.getMockImplementation()!;
+  let release!: () => void;
+  mocks.inspect.mockImplementation(async (file, offset, purpose) => {
+    calls.push(purpose);
+    if (calls.length === 1)
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    return inspect(file, offset, purpose);
+  });
+  mocks.assist.mockImplementationOnce(async (file, _, purpose) => {
+    calls.push(purpose);
+    return {
+      file,
+      purpose,
+      assistance: true,
+      project: 'sample',
+      revision: 2,
+      version: 2,
+      argument: 0,
+      candidates: [],
+      files: [],
+      choices: [],
+      conflicts: [],
+    };
+  });
+  const start = analysis.start();
+  await flushPromises();
+  const hover = analysis.inspect('hover', 4);
+  expect(analysis.inspect('hover', 4)).toBe(hover);
+  const navigation = analysis.navigate('references');
+  const completion = analysis.assist('complete', 4);
+  release();
+  await Promise.all([start, navigation, completion, hover]);
+  expect(analysis.inspect('hover', 4)).toBe(hover);
+  expect(calls).toEqual(['document', 'complete', 'references', 'hover', 'document', 'document']);
+  document.setText('class Other {}');
+  await analysis.inspect('hover', 4);
+  expect(calls.filter((value) => value === 'hover')).toHaveLength(2);
+});

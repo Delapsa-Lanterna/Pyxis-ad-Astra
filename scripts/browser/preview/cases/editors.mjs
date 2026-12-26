@@ -196,7 +196,7 @@ export async function verifyEditors(page, output) {
     await handle.press(label.includes('大纲') ? 'ArrowLeft' : 'ArrowUp');
     assert.notEqual(await handle.getAttribute('aria-valuenow'), before);
   }
-  await editor.getByText('当前项目没有诊断', { exact: true }).waitFor();
+  await editor.getByText('已分析的打开文件没有诊断', { exact: true }).waitFor();
   await editor.getByRole('button', { name: '关闭结果面板', exact: true }).click();
   assert.equal(await editor.locator('.cm-editor').count(), 1);
   checks.push({ name: 'pointer resize, keyboard resize, collapse restoration and single text view', pass: true });
