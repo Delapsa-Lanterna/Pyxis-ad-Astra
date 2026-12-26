@@ -273,10 +273,11 @@
         </JavaApiBrowser>
         <CodeSearch v-if="project" ref="finder" :visible="searchShown" :host="host" @close="closeSearch" @focus="focusWorkspace" />
       </template>
-      <template #outline>
+      <template #outline="{ restoreTop }">
         <CodeOutline
           v-if="outlineShown && active"
           :heading="outlineNames[syntax]"
+          :restore-top="restoreTop"
           :entries="symbols"
           :stale="outlineStale"
           :status="outlineStatus"
@@ -760,7 +761,7 @@ watch(showOverview, (shown) => {
   if (shown && current && active.value) active.value.document.captureScroll(current);
   if (shown) comparison.value?.capture();
 });
-watch([symbols, problems.matches], () => layout.value?.revealPosition(), { flush: 'post' });
+watch(problems.matches, () => layout.value?.revealPosition(), { flush: 'post' });
 const editor = useTemplateRef<HTMLElement>('editor');
 useContextMenuScope({
   identity: () => active.value?.path.value ?? '',

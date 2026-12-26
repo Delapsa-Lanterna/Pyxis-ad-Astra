@@ -85,7 +85,7 @@ export async function verifyCodeReading(page, output) {
       const { sessionId, modRoot } = p.manifest,
         path = modRoot + '/Reading.txt';
       if (!p.textFiles.has(path))
-        p.textFiles.set(path, Array.from({ length: 2000 }, (_, i) => 'Row ' + (i + 1) + ' ' + 'abcdefgh'.repeat(60)).join('\r\n'));
+        p.textFiles.set(path, Array.from({ length: 2000 }, (_, i) => '# Row ' + (i + 1) + ' ' + 'abcdefgh'.repeat(60)).join('\r\n'));
       const files = line ? [{ path, line, column: 27 }] : [];
       const result = await w.invoke('main', 'open_code_editor', { key: crypto.randomUUID(), input: { sessionId, modRoot, files } });
       if (result.some(/** @param {{diagnostic:unknown}} result */ (result) => result.diagnostic)) throw new Error(JSON.stringify(result));
@@ -162,6 +162,43 @@ export async function verifyCodeReading(page, output) {
   await page.evaluate(() => Reflect.get(globalThis, 'browserWorkspace').setAppearance({ theme: 'dark' }));
   await last.settle();
   await target.locator('.code-editor').screenshot({ path: join(output, 'code-comparison-dark-960.png'), animations: 'disabled' });
+  await last.other.getByRole('button', { name: '关闭对照栏', exact: true }).click();
+  await open(1889);
+  await last.status.filter({ hasText: '行 1889，列 27' }).waitFor();
+  await target.getByRole('button', { name: '展开大纲', exact: true }).click();
+  const outline = target.locator('.code-outline');
+  await outline.locator('[aria-current="location"]').filter({ hasText: 'Row 1889 ' }).waitFor();
+  assert.ok((await outline.locator('.code-outline-row').count()) < 120);
+  await outline.locator('.code-rows').evaluate((el) => (el.scrollTop = 14129));
+  await last.settle();
+  await last.close();
+  const again = await open(0);
+  const visible = panes(again);
+  await visible.status.filter({ hasText: '行 1889，列 27' }).waitFor();
+  const list = again.locator('.code-outline .code-rows');
+  await list.getByRole('button', { name: /^Row 545 / }).waitFor();
+  assert.equal(await list.evaluate((el) => el.scrollTop), 14129);
+  const filter = again.getByRole('textbox', { name: '筛选大纲' });
+  await filter.fill('Row 1234');
+  await list.getByRole('button', { name: /^Row 1234 / }).waitFor();
+  await filter.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
+  assert.equal(await filter.evaluate((el) => el === el.ownerDocument.activeElement), true);
+  await filter.press('Enter');
+  await visible.status.filter({ hasText: '行 1234，列 1' }).waitFor();
+  await visible.settle();
+  assert.match(await visible.status.innerText(), /已保存.*行 1234，列 1/);
+  await visible.body.press('Control+Shift+o');
+  const prompt = again.getByRole('dialog', { name: '快速导航' });
+  const choices = prompt.getByRole('listbox');
+  await prompt.getByText('1 / 2000', { exact: true }).waitFor();
+  await choices.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  const end = choices.getByRole('option', { name: /^Row 2000 / });
+  await end.waitFor();
+  assert.equal(await end.getAttribute('aria-posinset'), '2000');
+  assert.equal(await end.getAttribute('aria-setsize'), '2000');
+  assert.ok((await choices.getByRole('option').count()) < 80);
+  await end.click();
+  await visible.status.filter({ hasText: '行 2000，列 1' }).waitFor();
   assert.equal(await saves(), count);
   return [
     { name: 'isolated search, undo, save and close with a live comparison' },
@@ -169,5 +206,6 @@ export async function verifyCodeReading(page, output) {
     { name: 'restored independent selections, scroll coordinates and split ratio', positions, exchanged },
     { name: 'requested line overrides restoration and tab close releases the comparison' },
     { name: 'constrained split restores its requested direction when space permits' },
+    { name: 'bounded outline and symbol choices preserve manual scroll, input composition and clean navigation' },
   ];
 }

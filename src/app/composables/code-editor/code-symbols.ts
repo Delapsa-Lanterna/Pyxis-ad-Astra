@@ -13,6 +13,18 @@ export interface CodeSymbol {
   range: { start: number; end: number };
 }
 
+// 本地语法树和 JDT 都按源码顺序提供声明。光标移动只需找到不晚于它的最后一项。
+export function symbolIndex(entries: readonly CodeSymbol[], offset: number) {
+  let low = 0,
+    high = entries.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (entries[middle]!.range.start <= offset) low = middle + 1;
+    else high = middle;
+  }
+  return low - 1;
+}
+
 const outlines = new WeakMap<TextContent, { mode: TextSyntax; entries: CodeSymbol[] }>();
 export const outlineNames: Record<TextSyntax, string> = {
   java: '类与方法大纲',

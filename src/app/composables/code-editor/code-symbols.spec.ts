@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { readTextContent } from '@/shared/runtime/text-document';
 import { EditorState } from '@codemirror/state';
 import { javaLanguage } from '@codemirror/lang-java';
-import { javaBreadcrumb, sourceSymbols } from './code-symbols';
+import { javaBreadcrumb, sourceSymbols, symbolIndex } from './code-symbols';
 it('retains raw UTF-16 ranges after CRLF and skips disabled keys and quoted fragments', () => {
   const raw = '{\r\n # "disabled": false,\r\n key: { "星🪐": "id: #name", "end": 1 }\r\n}';
   const content = readTextContent(raw);
@@ -56,4 +56,19 @@ it('tracks the actual Java body around the caret without carrying a previous met
   expect(javaBreadcrumb(state.update({ selection: { anchor: doc.length } }).state)).toBe('');
   expect(javaBreadcrumb(EditorState.create({ doc }))).toBe('');
   expect(sourceSymbols(readTextContent(doc), 'java').map((entry) => entry.name)).toEqual(['Outer', 'run', '内', '内']);
+});
+
+it('tracks ordered declarations by raw offset through a long outline and repeated names', () => {
+  const text = Array.from({ length: 5000 }, (_, i) => 'same = ' + i).join('\r\n');
+  const entries = sourceSymbols(readTextContent(text), 'properties');
+  expect(entries).toHaveLength(5000);
+  expect(symbolIndex([], 1)).toBe(-1);
+  expect(symbolIndex(entries, -1)).toBe(-1);
+  for (const i of [0, 300, 4399, 4999]) {
+    const entry = entries[i]!;
+    expect(symbolIndex(entries, entry.range.start)).toBe(i);
+    expect(symbolIndex(entries, entry.range.end)).toBe(i);
+    expect(symbolIndex(entries, entry.range.start - 1)).toBe(i - 1);
+  }
+  expect(symbolIndex(entries, text.length)).toBe(4999);
 });

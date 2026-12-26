@@ -32,8 +32,14 @@ watch([viewport.firstVisibleIndex, viewport.lastVisibleIndex], ([first, last], [
     if (index < before || index >= after) void viewport.ensure(index);
   }
 });
+// 从总览恢复时分栏可能尚未显示，保留最后一次定位直到滚动容器有尺寸。
+let pending: ((pane: HTMLElement) => void) | undefined;
 function measure() {
-  if (list.value) viewport.setViewportMetrics(list.value);
+  const pane = list.value;
+  if (!pane || !pane.clientHeight) return;
+  pending?.(pane);
+  pending = undefined;
+  viewport.setViewportMetrics(pane);
 }
 const observer = new ResizeObserver(measure);
 onMounted(() => {
@@ -41,16 +47,19 @@ onMounted(() => {
   measure();
 });
 onScopeDispose(() => observer.disconnect());
-function reset() {
-  list.value!.scrollTop = 0;
+function reset(top = 0) {
+  pending = (pane) => {
+    pane.scrollTop = top;
+  };
   measure();
 }
 function reveal(index: number) {
-  const pane = list.value!;
-  const top = props.height * index;
-  const bottom = top + props.height;
-  if (top < pane.scrollTop) pane.scrollTop = top;
-  else if (bottom > pane.scrollTop + pane.clientHeight) pane.scrollTop = bottom - pane.clientHeight;
+  pending = (pane) => {
+    const top = props.height * index;
+    const bottom = top + props.height;
+    if (top < pane.scrollTop) pane.scrollTop = top;
+    else if (bottom > pane.scrollTop + pane.clientHeight) pane.scrollTop = bottom - pane.clientHeight;
+  };
   measure();
 }
 defineExpose({ reset, reveal });

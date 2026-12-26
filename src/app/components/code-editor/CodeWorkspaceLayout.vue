@@ -88,7 +88,7 @@
                   />
                 </template>
                 <template #2
-                  ><div v-show="outline" class="code-analysis-body"><slot name="outline" /></div
+                  ><div v-show="outline" class="code-analysis-body"><slot name="outline" :restore-top="restoreOutlineTop" /></div
                 ></template>
               </n-split>
             </template>
@@ -185,7 +185,7 @@ function resizeKey(event: KeyboardEvent, pane: 'tree' | 'outline' | 'panel') {
 }
 const panes = {
   overviewTop: '.code-overview',
-  outlineTop: '.code-outline',
+  outlineTop: '.code-outline .code-rows',
   panelTop: '.code-results-content',
 };
 const offsets = { overviewTop: 0, outlineTop: 0, panelTop: 0 };
@@ -201,8 +201,13 @@ function scrolled(event: Event) {
     pending.delete(key);
   }
 }
+// 大纲在分栏和首批声明就绪后自行接纳一次记录，随后由光标导航接管。
+function restoreOutlineTop() {
+  return pending.delete('outlineTop') ? offsets.outlineTop : undefined;
+}
 function revealPosition() {
   for (const key of pending) {
+    if (key === 'outlineTop') continue;
     const pane = workspace.value?.querySelector<HTMLElement>(panes[key]);
     if (!pane?.clientHeight || pane.scrollHeight <= pane.clientHeight) continue;
     pane.scrollTop = offsets[key];
@@ -218,7 +223,7 @@ function restore(layout: CodeLayout) {
   outline.value = layout.outline && width.value >= 640 && (width.value >= 800 || !tree.value);
   for (const key of keys) {
     offsets[key] = layout[key];
-    if (layout[key]) pending.add(key);
+    if (key === 'outlineTop' ? layout.outline : layout[key]) pending.add(key);
   }
 }
 function capture() {
