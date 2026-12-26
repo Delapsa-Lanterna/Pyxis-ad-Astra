@@ -1,3 +1,4 @@
+import { normalizeFsPath } from '@/shared/lib/paths';
 import { SPEC_EDITOR_KINDS, type EntityRecordKind } from '@/shared/types';
 import type { FieldSchema, FileSchema } from './schema.types';
 import { parseFileSchema } from './schema-asset-parser';
@@ -44,6 +45,14 @@ const SCHEMAS = Object.fromEntries(
 );
 export function getSchema(id: string): FileSchema | null {
   return Object.hasOwn(SCHEMAS, id) ? SCHEMAS[id]! : null;
+}
+
+/** Only a fixed relative JSON source identifies a schema independently of an entity. */
+export function schemaForSource(relative: string) {
+  const path = normalizeFsPath(relative);
+  return Object.values(SCHEMAS).find((schema) =>
+    schema.sources?.some((source) => source.type === 'json-file' && !source.path.includes('{') && normalizeFsPath(source.path) === path),
+  );
 }
 
 export const ENTITY_SCHEMA_KINDS = [
