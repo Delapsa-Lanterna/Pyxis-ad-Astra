@@ -179,6 +179,17 @@ pub struct ReferenceSources {
 }
 
 impl ReferenceSources {
+    /// Sources outside the published tab order are visible to the receiver.
+    pub(crate) fn preceding_filter(&self, receiver: &str) -> impl Fn(&str) -> bool + use<> {
+        let later = self
+            .order
+            .iter()
+            .skip_while(|id| id.as_str() != receiver)
+            .cloned()
+            .collect::<Vec<_>>();
+        move |source| !later.iter().any(|id| id == source)
+    }
+
     /// Returns the revision of the ordered inputs visible to this receiver.
     pub fn revision_for(&self, session_id: &str) -> u64 {
         self.retained_scope

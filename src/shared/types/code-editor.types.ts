@@ -37,6 +37,8 @@ export type CodeInspection =
 
 export interface CodeEditorSources {
   fileRoots: CodeFileRoot[];
+  /** Lower JSON layers, in merge order. Entity and file lookup retains fileRoots order. */
+  compositionRoots: string[];
   revision: number;
   sources: CodeEditorSource[];
   analysisRoots: string[];

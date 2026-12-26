@@ -60,7 +60,23 @@ fn project_sources_describe_ready_references_without_starting_java() {
         session_id: sessions[0].session_id.clone(),
         mod_root: sessions[0].mod_root.clone(),
     };
+    project::set_reference_order(vec![
+        sessions[1].session_id.clone(),
+        sessions[0].session_id.clone(),
+        sessions[2].session_id.clone(),
+    ])
+    .unwrap();
     let snapshot = sources(identity()).unwrap();
+    assert_eq!(
+        snapshot.composition_roots,
+        [
+            snapshot.file_roots[3].mod_root.clone(),
+            snapshot.file_roots[1].mod_root.clone()
+        ]
+    );
+    project::set_reference_order(Vec::new()).unwrap();
+    assert_eq!(sources(identity()).unwrap().composition_roots.len(), 3);
+    project::set_reference_order(previous.order).unwrap();
     assert_eq!(snapshot.sources.len(), 2);
     assert!(!snapshot.sources[0].read_only);
     assert!(snapshot.sources[1].read_only);

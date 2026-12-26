@@ -67,6 +67,7 @@ pub struct CodeEditorSources {
     pub sources: Vec<CodeEditorSource>,
     pub analysis_roots: Vec<String>,
     pub file_roots: Vec<CodeFileRoot>,
+    pub composition_roots: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]

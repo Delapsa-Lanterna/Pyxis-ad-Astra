@@ -18,6 +18,7 @@ vi.mock('@/services/code-editor.service', () => ({
     revision: 1,
     analysisRoots: [],
     sources: [],
+    compositionRoots: ['M:/ref'],
     fileRoots: [
       { sessionId: 'local', modRoot: 'M:/project', label: 'Local', readOnly: false },
       { sessionId: 'ref', modRoot: 'M:/ref', label: 'Other', readOnly: true },

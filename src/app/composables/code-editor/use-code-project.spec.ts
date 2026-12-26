@@ -86,6 +86,7 @@ beforeEach(() => {
   setActivePinia(createPinia());
   initializeSettingsStore(createSettingsFixture());
   mocks.sources.mockResolvedValue({
+    compositionRoots: ['M:/reference'],
     fileRoots: [source, { sessionId: 'reference', modRoot: 'M:/reference', label: 'Library', readOnly: true }],
     revision: 1,
     analysisRoots: ['M:/sample/src', 'M:/reference/src'],
@@ -147,6 +148,7 @@ it('refreshes expanded packages under a nested reference source root', async () 
     child = directory + '/pkg';
   mocks.sources.mockResolvedValue({
     revision: 1,
+    compositionRoots: [],
     fileRoots: [{ ...source, readOnly: true }],
     analysisRoots: [],
     sources: [{ ...source, directory, readOnly: true }],
@@ -206,7 +208,13 @@ it('refreshes affected directories, searches files and releases removed referenc
   expect(project.branches[0]!.browser.view.nodes.flatMap((file) => file.children ?? []).some((file) => file.label === 'Entry.java')).toBe(
     true,
   );
-  mocks.sources.mockResolvedValue({ revision: 2, fileRoots: [source], sources: [source], analysisRoots: ['M:/sample/src'] });
+  mocks.sources.mockResolvedValue({
+    revision: 2,
+    compositionRoots: [],
+    fileRoots: [source],
+    sources: [source],
+    analysisRoots: ['M:/sample/src'],
+  });
   await project.refresh();
   expect(project.branches).toHaveLength(1);
 });
@@ -273,6 +281,7 @@ it('keeps browsing and searching scroll positions separate within the project wi
 it('keeps multiple roots of the same reference independent across refreshes', async () => {
   const { project } = await setup();
   mocks.sources.mockResolvedValue({
+    compositionRoots: ['M:/reference'],
     fileRoots: [source, { sessionId: 'reference', modRoot: 'M:/reference', label: 'Library', readOnly: true }],
     revision: 2,
     analysisRoots: ['M:/sample/src', 'M:/reference/src', 'M:/reference/generated'],
@@ -388,7 +397,13 @@ it('shares a lazy catalog read across file pickers and rebuilds it after invalid
 it('loads roots on demand, opens a config snapshot and withdraws it with the reference', async () => {
   const core = { sessionId: null, modRoot: 'M:/Core', label: 'Core', readOnly: true };
   const config = { sessionId: 'other', modRoot: 'M:/other', label: 'Other', readOnly: true };
-  mocks.sources.mockResolvedValueOnce({ fileRoots: [source, config, core], sources: [source], revision: 1, analysisRoots: [] });
+  mocks.sources.mockResolvedValueOnce({
+    compositionRoots: [core.modRoot, config.modRoot],
+    fileRoots: [source, config, core],
+    sources: [source],
+    revision: 1,
+    analysisRoots: [],
+  });
   mocks.core.mockResolvedValue([{ name: 'a.wpn', relPath: 'data/a.wpn', kind: 'file', sizeBytes: 5, modifiedAt: null }]);
   mocks.documents.mockResolvedValue([{ kind: 'text', text: '{"id":"new"}' }]);
   const { project, host } = await setup();
@@ -452,7 +467,13 @@ it('consumes bounded prefixes, surfaces skips and discards a cancelled result', 
   const { host, project } = await setup();
   const progress = scanProgress();
   const core = { sessionId: null, modRoot: 'M:/Core', label: 'Core', readOnly: true };
-  mocks.sources.mockResolvedValueOnce({ revision: 1, analysisRoots: [], fileRoots: [source, core], sources: [source] });
+  mocks.sources.mockResolvedValueOnce({
+    revision: 1,
+    analysisRoots: [],
+    compositionRoots: [core.modRoot],
+    fileRoots: [source, core],
+    sources: [source],
+  });
   await project.refreshSources();
   mocks.core.mockResolvedValue(
     ['large', 'img', 'bad', 'valid'].map((name) => ({ name, relPath: name, kind: 'file', sizeBytes: 4, modifiedAt: null })),
@@ -568,7 +589,13 @@ it('revokes a stale preview after edits and surfaces write and acceptance failur
 
 it('reads loose script candidates in root order and stops at the first real read failure', async () => {
   const core = { sessionId: null, modRoot: 'M:/Core', label: 'Core', readOnly: true };
-  mocks.sources.mockResolvedValueOnce({ fileRoots: [source, core], sources: [source], revision: 1, analysisRoots: [] });
+  mocks.sources.mockResolvedValueOnce({
+    compositionRoots: [core.modRoot],
+    fileRoots: [source, core],
+    sources: [source],
+    revision: 1,
+    analysisRoots: [],
+  });
   const { project } = await setup();
   const scripts = project.catalog.scripts;
   const current = 'M:/sample/data/skills/Entry.java';

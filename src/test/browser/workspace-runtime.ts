@@ -470,6 +470,7 @@ export function createBrowserWorkspace(
         const selected = javaSources(receiver);
         return {
           revision,
+          compositionRoots: compositionSources(receiver).map((source) => source.manifest.modRoot),
           fileRoots: sourceList(receiver).map(({ manifest }, index) => ({
             sessionId:
               index && manifest.modRoot === coreRoot && !selected.some((item) => item.project.manifest.modRoot === coreRoot)

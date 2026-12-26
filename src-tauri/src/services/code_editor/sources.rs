@@ -36,6 +36,7 @@ pub(super) fn core_boundary(manifest: &ProjectManifest) -> AppResult<Option<FsRo
 pub fn sources(identity: WindowIdentity) -> AppResult<CodeEditorSources> {
     let session_id = owner_session(identity)?;
     let references = project::reference_sources()?;
+    let precedes = references.preceding_filter(&session_id);
     let mut sessions = vec![session_id.clone()];
     sessions.extend(
         references
@@ -49,6 +50,7 @@ pub fn sources(identity: WindowIdentity) -> AppResult<CodeEditorSources> {
         sources: Vec::new(),
         analysis_roots: Vec::new(),
         file_roots: Vec::new(),
+        composition_roots: Vec::new(),
     };
     let mut core = None;
     for id in sessions {
@@ -59,6 +61,21 @@ pub fn sources(identity: WindowIdentity) -> AppResult<CodeEditorSources> {
         result.analysis_roots.extend(roots.clone());
         if !read_only {
             core = core_boundary(&manifest)?;
+            if let Some(root) = &core {
+                let path = io::forward_slash_path(root.root());
+                if windows_path_key(&path) != windows_path_key(&manifest.mod_root) {
+                    result.composition_roots.push(path);
+                }
+            }
+        } else if precedes(&id) {
+            let path = io::forward_slash_path(boundary.root());
+            if !result
+                .composition_roots
+                .iter()
+                .any(|root| windows_path_key(root) == windows_path_key(&path))
+            {
+                result.composition_roots.push(path);
+            }
         }
         let label = manifest
             .mod_info

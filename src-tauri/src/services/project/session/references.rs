@@ -291,19 +291,11 @@ impl ProjectSession {
         Ok((version, data))
     }
     pub fn preceding_references(&self) -> AppResult<impl Iterator<Item = &Arc<ReferenceSnapshot>>> {
-        let order = state()?.order.clone();
-        let receiver = order.iter().position(|id| id == &self.manifest.session_id);
-        Ok(self.references.iter().filter(move |source| {
-            match (
-                receiver,
-                order
-                    .iter()
-                    .position(|id| id == &source.identity.session_id),
-            ) {
-                (Some(receiver), Some(source)) => source < receiver,
-                _ => true,
-            }
-        }))
+        let precedes = state()?.preceding_filter(&self.manifest.session_id);
+        Ok(self
+            .references
+            .iter()
+            .filter(move |source| precedes(&source.identity.session_id)))
     }
     pub fn spec_records(&self, kind: EntityKind) -> Option<&BTreeMap<String, LoadedSpecRecord>> {
         match kind {
