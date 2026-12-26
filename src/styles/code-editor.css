@@ -14,7 +14,18 @@
   gap: 8px;
 }
 .code-editor-path {
-  max-width: 40%;
+  max-width: 60%;
+  color: inherit;
+}
+button.code-editor-path:hover {
+  color: var(--color-primary);
+}
+.code-editor-header > .ui-control-row {
+  min-width: max-content;
+}
+.code-editor-header .code-readonly {
+  max-width: 25%;
+  flex-shrink: 1;
 }
 .code-tool-icon {
   width: 12px;

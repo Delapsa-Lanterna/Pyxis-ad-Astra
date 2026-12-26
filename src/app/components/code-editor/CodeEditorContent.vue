@@ -68,10 +68,22 @@
     <CodeFileDialog v-if="project" :actions="host.fileActions" />
     <CodePalette ref="palette" :host="host" :commands="commands" :overview="showOverview" @focus="focusWorkspace" />
     <header class="code-editor-header ui-control-row">
-      <span class="code-editor-path ui-text-path ui-text-truncate" :title="showOverview ? undefined : active?.path.value">{{
-        showOverview ? '代码总览' : active ? label(active) : '请选择要打开的文件'
+      <span v-if="showOverview || !active" class="code-editor-path ui-text-path ui-text-truncate">{{
+        showOverview ? '代码总览' : '请选择要打开的文件'
       }}</span>
-      <span v-if="!showOverview && active?.readOnly" class="code-readonly" :title="archive?.origin">{{
+      <button
+        v-else
+        class="code-editor-path ui-control-reset ui-control-button ui-text-path ui-text-truncate"
+        :title="active.path.value"
+        aria-label="查找当前文件符号 (Ctrl+Shift+O)"
+        dir="rtl"
+        @click="showPalette('@')"
+      >
+        <bdi dir="ltr"
+          >{{ displayPath }}<template v-if="breadcrumb"> › {{ breadcrumb }}</template></bdi
+        >
+      </button>
+      <span v-if="!showOverview && active?.readOnly" class="code-readonly ui-text-truncate" :title="archive?.origin">{{
         archive ? archive.label + ' · ' + pathBasename(archive.origin) : '引用，只读'
       }}</span>
       <CodeToolButton
@@ -402,8 +414,8 @@ import { codeDiagnosticMarks } from '@/app/composables/code-editor/code-diagnost
 import { useEditorCommands } from '@/app/composables/code-editor/use-editor-commands';
 import { indentUnit } from '@codemirror/language';
 import { syntaxLabels } from '@/shared/runtime/text-syntax';
-import { outlineNames, sourceSymbols, type CodeSymbol } from '@/app/composables/code-editor/code-symbols';
-import { pathBasename } from '@/shared/lib/paths';
+import { javaBreadcrumb, outlineNames, sourceSymbols, type CodeSymbol } from '@/app/composables/code-editor/code-symbols';
+import { closestRootForPath, pathBasename, relativePathFromRoot } from '@/shared/lib/paths';
 import { newlineLabel, sourceOffset, displayOffset, type TextContent } from '@/shared/runtime/text-document';
 import { useCodeEditorWindow } from '@/app/composables/code-editor/use-code-editor-window';
 import type { TextFile } from '@/app/composables/text-file-editing/use-text-file';
@@ -532,6 +544,19 @@ const activeOffset = computed(() =>
   active.value ? sourceOffset(active.value.document.content.value, active.value.document.state.value.selection.main.head) : 0,
 );
 const syntax = computed(() => active.value?.document.syntax.value ?? 'plain');
+const displayPath = computed(() => {
+  const file = active.value;
+  if (!file) return '';
+  const path = file.path.value;
+  const root =
+    project &&
+    closestRootForPath(
+      project.catalog.roots.value.map((source) => source.modRoot),
+      path,
+    );
+  return root ? relativePathFromRoot(root, path).replaceAll('\\', '/') : label(file);
+});
+const breadcrumb = computed(() => (syntax.value === 'java' && active.value ? javaBreadcrumb(active.value.document.state.value) : ''));
 const semantic = computed(() => !!active.value && analysis.supports(active.value));
 const palette = useTemplateRef<InstanceType<typeof CodePalette>>('palette');
 const renameInput = useTemplateRef<InputInst>('renameInput');
@@ -640,12 +665,19 @@ const fileStatus = computed(() => {
   const content = file.document.content.value;
   const encoding = content.text.sliceString(0, 1) === '\uFEFF' ? 'UTF-8 BOM' : 'UTF-8';
   const unit = file.document.state.value.facet(indentUnit);
+  const target = semantic.value && host.engineering?.snapshot.value?.target;
+  const counts = problems.counts.value.get(file.path.value);
+  const errors = counts?.get('error'),
+    warnings = counts?.get('warning');
   return [
     semantic.value
       ? analysis.script(file)
         ? '独立脚本，仅导航 · ' + analysis.status.value
         : analysis.status.value
       : syntaxLabels[syntax.value],
+    ...(target ? ['目标 Java ' + target] : []),
+    ...(errors ? [errors + ' 个错误'] : []),
+    ...(warnings ? [warnings + ' 个警告'] : []),
     encoding,
     newlineLabel(content),
     unit === '\t' ? 'Tab' : unit.length + ' 空格',

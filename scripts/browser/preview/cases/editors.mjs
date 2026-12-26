@@ -27,7 +27,18 @@ export async function closeEditorDocuments(editor) {
 /** @param {import('playwright').Page} page @param {string} output */
 export async function verifyEditors(page, output) {
   const editor = await openEditorSample(page);
-  const controls = editor.locator('.code-editor-header button');
+  const path = editor.getByRole('button', { name: '查找当前文件符号 (Ctrl+Shift+O)', exact: true });
+  assert.match(await path.innerText(), /^src\/Third\.java/);
+  assert.match((await path.getAttribute('title')) ?? '', /\/src\/Third\.java$/);
+  await path.click();
+  const symbols = editor.getByRole('combobox', { name: '查找当前文件符号', exact: true });
+  await symbols.waitFor();
+  assert.equal(await symbols.inputValue(), '@');
+  assert.ok(await symbols.evaluate((element) => element === element.ownerDocument.activeElement));
+  await symbols.press('Escape');
+  await symbols.waitFor({ state: 'hidden' });
+  assert.ok(await editor.getByRole('textbox', { name: '文件内容' }).evaluate((element) => element === element.ownerDocument.activeElement));
+  const controls = editor.locator('.code-editor-header button:not(.code-editor-path)');
   assert.deepEqual(await controls.evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label'))), [
     '后退 (Alt+←)',
     '前进 (Alt+→)',

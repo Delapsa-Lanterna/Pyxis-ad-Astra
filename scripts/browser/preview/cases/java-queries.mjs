@@ -127,8 +127,17 @@ export async function verifyJavaQueries(page, output) {
   assert.equal(await editor.locator('.code-diagnostic-rail i').count(), 1);
   assert.equal(await editor.locator('.cm-lineNumbers .code-line-warning').innerText(), '3');
   assert.equal(await editor.locator('.mod-tab.active .code-warning').innerText(), '1');
+  const breadcrumb = editor.locator('.code-editor-path');
+  const status = editor.locator('.code-editor-status');
+  assert.match(await status.innerText(), /目标 Java 17 · 1 个警告/);
+  await surface.press('Control+End');
+  await surface.press('ArrowLeft');
+  await surface.press('ArrowLeft');
+  await surface.press('ArrowLeft');
+  await breadcrumb.filter({ hasText: 'src/Third.java › Orbit › run' }).waitFor();
   await surface.press('F8');
   await editor.locator('.code-editor-status').filter({ hasText: '行 3，列 7' }).waitFor();
+  assert.equal(await breadcrumb.innerText(), 'src/Third.java › Orbit');
   const query = editor.getByRole('textbox', { name: '筛选消息或路径' });
   await query.fill('other');
   assert.equal(await editor.getByRole('button', { name: /示例警告/ }).count(), 0);
@@ -168,6 +177,7 @@ export async function verifyJavaQueries(page, output) {
   assert.match(retained.warning ?? '', /示例警告/);
   assert.equal(retained.disabled, true);
   assert.match(retained.status ?? '', /等待更新/);
+  assert.doesNotMatch(retained.status ?? '', /1 个警告/);
   await editor.getByRole('status').filter({ hasText: 'Java 分析就绪' }).waitFor();
   assert.equal(await editor.getByRole('button', { name: 'run', exact: true }).isEnabled(), true);
   const warning = editor.getByRole('button', { name: /示例警告/ });

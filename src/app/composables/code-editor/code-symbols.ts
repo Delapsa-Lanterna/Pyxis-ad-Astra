@@ -1,4 +1,5 @@
-import { DocInput } from '@codemirror/language';
+import type { EditorState } from '@codemirror/state';
+import { DocInput, syntaxTree } from '@codemirror/language';
 import { javaLanguage } from '@codemirror/lang-java';
 import { sourceOffset, type TextContent } from '@/shared/runtime/text-content';
 import { textStream, type TextSyntax } from '@/shared/runtime/text-syntax';
@@ -24,6 +25,20 @@ export const outlineNames: Record<TextSyntax, string> = {
   log: '警告与异常',
   plain: '文本标题',
 };
+
+const javaScope = /^(?:Class|Method|(?:Compact)?Constructor|Interface|Enum|Record|AnnotationType)Declaration$/;
+
+// 只沿当前增量树向上找。声明名的定位范围不包含方法体，按上一条大纲推断会跨越右花括号。
+export function javaBreadcrumb(state: EditorState) {
+  const names: string[] = [];
+  const current = syntaxTree(state).resolveInner(state.selection.main.head, 1);
+  for (let node: typeof current | null = current; node; node = node.parent) {
+    if (!javaScope.test(node.name)) continue;
+    const name = node.getChild('Definition');
+    if (name) names.push(state.sliceDoc(name.from, name.to));
+  }
+  return names.reverse().join(' › ');
+}
 
 // These are navigation hints for incomplete drafts. Semantic queries use JDT or the game parsers.
 export function sourceSymbols(content: TextContent, mode: TextSyntax): CodeSymbol[] {
@@ -58,11 +73,7 @@ export function sourceSymbols(content: TextContent, mode: TextSyntax): CodeSymbo
           if (tag !== 'Definition') return;
           let owner = item.node.parent;
           if (owner?.name === 'VariableDeclarator') owner = owner.parent;
-          if (
-            !owner ||
-            !/^(?:(?:Class|Method|Constructor|Field|Interface|Enum|Record|AnnotationType)Declaration|EnumConstant)$/.test(owner.name)
-          )
-            return;
+          if (!owner || !(javaScope.test(owner.name) || owner.name === 'FieldDeclaration' || owner.name === 'EnumConstant')) return;
           let level = 0;
           for (let parent = owner.parent; parent; parent = parent.parent)
             if (/^(?:Class|Interface|Enum|Record|AnnotationType)Body$/.test(parent.name)) level++;

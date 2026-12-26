@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest';
 import { readTextContent } from '@/shared/runtime/text-document';
-import { sourceSymbols } from './code-symbols';
+import { EditorState } from '@codemirror/state';
+import { javaLanguage } from '@codemirror/lang-java';
+import { javaBreadcrumb, sourceSymbols } from './code-symbols';
 it('retains raw UTF-16 ranges after CRLF and skips disabled keys and quoted fragments', () => {
   const raw = '{\r\n # "disabled": false,\r\n key: { "星🪐": "id: #name", "end": 1 }\r\n}';
   const content = readTextContent(raw);
@@ -38,4 +40,20 @@ it('reads XML elements, build tasks, log errors and plain headings', () => {
   expect(sourceSymbols(readTextContent('tasks.register("bundle") {}'), 'kotlin').map((entry) => entry.name)).toEqual(['bundle']);
   expect(sourceSymbols(readTextContent('2 WARN sample\n3 INFO sample'), 'log').map((entry) => entry.name)).toEqual(['WARN sample']);
   expect(sourceSymbols(readTextContent('## Hello\nText'), 'plain')[0]?.name).toBe('Hello');
+});
+
+it('tracks the actual Java body around the caret without carrying a previous method across braces', () => {
+  const doc = '// 🪐\nclass Outer { void run(int p) { String s = "class Wrong {}"; }  record 内(int arg) { 内 { int n = arg; } } }';
+  const state = EditorState.create({ doc, extensions: javaLanguage });
+  const at = (key: string) => javaBreadcrumb(state.update({ selection: { anchor: doc.indexOf(key) } }).state);
+  expect(at('//')).toBe('');
+  expect(at('class Outer')).toBe('Outer');
+  expect(at('int p')).toBe('Outer › run');
+  expect(at('Wrong')).toBe('Outer › run');
+  expect(at('  record')).toBe('Outer');
+  expect(at('int n')).toBe('Outer › 内 › 内');
+  expect(at('int arg')).toBe('Outer › 内');
+  expect(javaBreadcrumb(state.update({ selection: { anchor: doc.length } }).state)).toBe('');
+  expect(javaBreadcrumb(EditorState.create({ doc }))).toBe('');
+  expect(sourceSymbols(readTextContent(doc), 'java').map((entry) => entry.name)).toEqual(['Outer', 'run', '内', '内']);
 });
