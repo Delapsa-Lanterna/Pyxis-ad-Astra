@@ -83,12 +83,17 @@ fn only_the_active_code_window_can_access_its_own_layout_across_sessions() {
     assert!(read(&location(&app, b).unwrap()).unwrap().is_none());
     assert_eq!(to_value(read(&file).unwrap().unwrap()).unwrap(), fixture());
     layout.view.size = 17;
+    layout.tabs[0].position.top_line = Some(4400);
+    layout.split.as_mut().unwrap().position.top_line = Some(1053);
     save(&file, &layout).unwrap();
     project_sync::release_project_session(&session_id).unwrap();
     assert!(location(&app, a).is_err());
     let reopened = location(&app, open(&first)).unwrap();
     assert_eq!(reopened, file);
-    assert_eq!(read(&reopened).unwrap().unwrap().view.size, 17);
+    let saved = read(&reopened).unwrap().unwrap();
+    assert_eq!(saved.view.size, 17);
+    assert_eq!(saved.tabs[0].position.top_line, Some(4400));
+    assert_eq!(saved.split.unwrap().position.top_line, Some(1053));
     assert_eq!(fs::read_dir(app.join("code-editor")).unwrap().count(), 1);
     assert_eq!(fs::read_dir(&first).unwrap().count(), 1);
     work.close().unwrap();

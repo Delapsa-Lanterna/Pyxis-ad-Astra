@@ -12,6 +12,7 @@ export function codePosition(document: TextDocument): CodePosition {
     column: head - end.from + 1,
     anchorLine: start.number,
     anchorColumn: anchor - start.from + 1,
+    topLine: document.scroll?.topLine,
     top: document.scroll?.top ?? 0,
     left: document.scroll?.left ?? 0,
   };
@@ -32,5 +33,5 @@ export function restoreCodePosition(document: TextDocument, position: CodePositi
       annotations: Transaction.addToHistory.of(false),
     }),
   );
-  document.scroll = { top: position.top, left: position.left };
+  document.scroll = { topLine: position.topLine, top: position.top, left: position.left };
 }

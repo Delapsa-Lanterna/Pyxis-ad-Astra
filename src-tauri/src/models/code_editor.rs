@@ -257,6 +257,9 @@ pub struct CodePosition {
     pub column: u32,
     pub anchor_line: u32,
     pub anchor_column: u32,
+    // top is relative to this source line. Layouts without a line use absolute pixels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top_line: Option<u32>,
     pub top: u32,
     pub left: u32,
 }

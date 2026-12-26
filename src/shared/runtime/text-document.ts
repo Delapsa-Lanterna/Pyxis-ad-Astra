@@ -176,7 +176,7 @@ export function createTextDocument(
     });
   const state = shallowRef(createState());
   let transaction: Transaction | null = null;
-  type Scroll = { top: number; left: number; effect?: ReturnType<EditorView['scrollSnapshot']> };
+  type Scroll = { topLine?: number; top: number; left: number; applied?: number; effect?: ReturnType<EditorView['scrollSnapshot']> };
   let scroll: Scroll | undefined;
   let pendingInput: Promise<void> | undefined, releaseInput: (() => void) | undefined, stopInput: (() => void) | undefined;
   function finishComposition() {
@@ -188,6 +188,7 @@ export function createTextDocument(
   }
   function dispatch(next: Transaction) {
     transaction = next;
+    if (next.docChanged && scroll?.applied !== undefined) scroll = undefined;
     state.value = next.state;
     const content = next.state.field(contentField);
     if (!sameTextContent(value.value, content)) {
@@ -269,10 +270,21 @@ export function createTextDocument(
     },
     captureScroll(view: EditorView) {
       // 隐藏中的视图没有可读尺寸，首次测量前保留待恢复的位置。
-      if ((scroll && !scroll.effect) || !view.scrollDOM.clientHeight) return;
+      if ((scroll && !scroll.effect && scroll.applied === undefined) || !view.scrollDOM.clientHeight) return;
+      const top = view.scrollDOM.scrollTop;
+      const left = Math.max(0, Math.round(view.scrollDOM.scrollLeft));
+      // 分栏的行高和可滚动范围可能更小。用户未滚动前，交换回来仍按原来的源码位置。
+      if (scroll?.applied === top) {
+        scroll = { ...scroll, left, effect: view.scrollSnapshot() };
+        return;
+      }
+      let block = view.lineBlockAtHeight(top);
+      // 可见行缓存对上下边界都取等号。恰在两行交界时记录下一行的起点。
+      if (top === block.bottom && block.to < view.state.doc.length) block = view.lineBlockAt(block.to + 1);
       scroll = {
-        top: Math.max(0, Math.round(view.scrollDOM.scrollTop)),
-        left: Math.max(0, Math.round(view.scrollDOM.scrollLeft)),
+        topLine: view.state.doc.lineAt(block.from).number,
+        top: Math.max(0, Math.round(top - block.top)),
+        left,
         effect: view.scrollSnapshot(),
       };
     },

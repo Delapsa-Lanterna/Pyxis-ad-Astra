@@ -2,6 +2,7 @@ import type { EditorView } from '@codemirror/view';
 import { nextTick, shallowReactive, computed, onScopeDispose, shallowRef, watch, type Ref } from 'vue';
 import { ChangeSet } from '@codemirror/state';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
+import { javaMethodLinks } from './java-method-links';
 import { createJavaQueue } from './java-editor-queue';
 import { javaEditorExtensions, javaNavigation, type JavaGameLinks } from './java-editor-extensions';
 import { startJavaEditor, closeJavaEditor, syncJavaEditor, inspectJavaEditor, configureJavaEditor } from '@/services/java-analysis.service';
@@ -646,7 +647,23 @@ export function useJavaEditor(
       if (!disposed) feedback.error(error, 'Java 导航失败');
     },
   });
-  const extensions = computed(() => commands);
+  const extensions = computed(() => {
+    const file = host.active.value;
+    const snapshot = displayed.value;
+    if (
+      !file ||
+      !snapshot ||
+      file.document.lightweight.value ||
+      !snapshot.outline.some((entry) => entry.kind === 'MethodDeclaration' && entry.references != null)
+    )
+      return commands;
+    const content = current.value ? file.document.content.value : undefined;
+    const links = javaMethodLinks(snapshot.outline, content, (offset) => {
+      if (host.active.value === file && current.value === snapshot && file.document.content.value === content && !disposed)
+        void navigate('references', offset).catch((error) => feedback.error(error, 'Java 导航失败'));
+    });
+    return [commands, links];
+  });
   onScopeDispose(() => {
     disposed = true;
     clearTimeout(timer);

@@ -166,6 +166,7 @@ export async function verifyJavaQueries(page, output) {
         outline: element.querySelector('.code-outline')?.textContent,
         warning: element.querySelector('.code-result-entry')?.textContent,
         disabled: element.querySelector('.code-outline-entry')?.hasAttribute('disabled'),
+        methodDisabled: element.querySelector('.code-method-links button')?.hasAttribute('disabled'),
         status: element.querySelector('.code-editor-status')?.textContent,
       });
     });
@@ -176,6 +177,7 @@ export async function verifyJavaQueries(page, output) {
   assert.match(retained.outline ?? '', /Orbit/);
   assert.match(retained.warning ?? '', /示例警告/);
   assert.equal(retained.disabled, true);
+  assert.equal(retained.methodDisabled, true);
   assert.match(retained.status ?? '', /等待更新/);
   assert.doesNotMatch(retained.status ?? '', /1 个警告/);
   await editor.getByRole('status').filter({ hasText: 'Java 分析就绪' }).waitFor();
@@ -190,6 +192,18 @@ export async function verifyJavaQueries(page, output) {
   assert.equal(await warning.isEnabled(), true);
   await surface.press('Shift+F8');
   await editor.locator('.code-editor-status').filter({ hasText: '行 3，列 7' }).waitFor();
+  const method = surface.getByRole('button', { name: 'Orbit.run() · 1 处引用', exact: true });
+  await method.click();
+  await editor.getByRole('button', { name: /行 1, 列 7 · 调用 · Library.value/ }).waitFor();
+  assert.match(await status.innerText(), /行 3，列 7/);
+  await surface.press('Control+a');
+  const copied = await surface.evaluate((el) => {
+    const data = new globalThis.DataTransfer();
+    el.dispatchEvent(new globalThis.ClipboardEvent('copy', { cancelable: true, bubbles: true, clipboardData: data }));
+    return data.getData('text/plain');
+  });
+  assert.equal(copied.replaceAll('\r\n', '\n'), source.replaceAll('\r\n', '\n') + ' ');
+  await surface.press('Shift+F8');
   await editor.getByRole('button', { name: '查看 run 的 1 处引用', exact: true }).click();
   await editor.getByRole('button', { name: /行 1, 列 7 · 调用 · Library.value/ }).waitFor();
   for (const [key, label] of /** @type {const} */ ([
@@ -277,6 +291,7 @@ export async function verifyJavaQueries(page, output) {
   await verifyGameQueries(page, editor);
   await verifyReferenceWindow(page, editor);
   return [
+    { name: 'method links preserve selection, pause during pending analysis and stay out of copied source', pass: true },
     { name: 'multiline input, bounded Java references, keyboard ends and stale location guards', pass: true },
     {
       name: 'game literal diagnostics, pictured completion, linked Java and physical uses, undo and nested texture directories',

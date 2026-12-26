@@ -199,6 +199,7 @@ export async function verifyCodeReading(page, output) {
   assert.ok((await choices.getByRole('option').count()) < 80);
   await end.click();
   await visible.status.filter({ hasText: '行 2000，列 1' }).waitFor();
+  await verifyMethodRows(page, again, () => open(0));
   assert.equal(await saves(), count);
   return [
     { name: 'isolated search, undo, save and close with a live comparison' },
@@ -206,6 +207,89 @@ export async function verifyCodeReading(page, output) {
     { name: 'restored independent selections, scroll coordinates and split ratio', positions, exchanged },
     { name: 'requested line overrides restoration and tab close releases the comparison' },
     { name: 'constrained split restores its requested direction when space permits' },
+    { name: '5,000 method hints retain the requested line, split offsets, bottom clipping and saved viewport' },
     { name: 'bounded outline and symbol choices preserve manual scroll, input composition and clean navigation' },
   ];
+}
+
+/** @param {import('playwright').Page} page @param {Frame} frame @param {()=>Promise<Frame>} reopen */
+async function verifyMethodRows(page, frame, reopen) {
+  const main = panes(frame);
+  await page.evaluate(async () => {
+    const w = Reflect.get(globalThis, 'browserWorkspace');
+    const project = w.projects.find(
+      /** @param {{manifest:{modRoot:string}}} item */ (item) => item.manifest.modRoot.endsWith('/code_sample'),
+    );
+    const { sessionId, modRoot } = project.manifest,
+      path = modRoot + '/src/Heavy.java';
+    const outline = [];
+    let source = 'class Heavy {\r\n';
+    for (let i = 0; i < 5000; i++) {
+      source += '    void ';
+      const name = 'fire' + i,
+        start = source.length;
+      outline.push({
+        name,
+        depth: 1,
+        kind: 'MethodDeclaration',
+        detail: 'Heavy.' + name + '()',
+        references: i,
+        range: { start, end: start + name.length },
+      });
+      source += name + '() {}\r\n';
+    }
+    project.textFiles.set(path, source + '}');
+    w.javaQueries.facts.set(path, { origin: path, outline, locations: [], diagnostics: [] });
+    await w.invoke('main', 'open_code_editor', {
+      key: crypto.randomUUID(),
+      input: { sessionId, modRoot, files: [{ path, line: 4400, column: 10 }] },
+    });
+  });
+  const active = main.body.locator('.cm-activeLine').filter({ hasText: 'fire4398()' });
+  await main.body.getByRole('button', { name: 'Heavy.fire4398() · 4398 处引用', exact: true }).waitFor();
+  await main.settle();
+  const coordinates = () =>
+    active.evaluate((el) => {
+      const area = el.closest('.cm-scroller')?.getBoundingClientRect();
+      if (!area) throw new Error('Missing editor scroll area');
+      const rect = el.getBoundingClientRect();
+      return [rect.top - area.top, area.bottom - rect.bottom];
+    });
+  const before = await coordinates();
+  assert.ok(before.every((value) => value >= 0));
+  assert.ok((await main.body.locator('.code-method-links').count()) < 100);
+  await main.body.press('End');
+  await main.body.press('Space');
+  await main.status.filter({ hasText: 'Java 分析就绪' }).waitFor();
+  await main.settle();
+  assert.deepEqual(await coordinates(), before);
+  await main.body.press('Control+z');
+  await main.status.filter({ hasText: /Java 分析就绪.*已保存/ }).waitFor();
+  await main.body.press('Control+Backslash');
+  await main.read.waitFor();
+  await main.settle();
+  const visible = (/** @type {import('playwright').Locator} */ editor) =>
+    editor.evaluate((el) => {
+      const top = el.closest('.cm-scroller')?.getBoundingClientRect().top;
+      if (top === undefined) throw new Error('Missing editor scroll area');
+      return [...el.querySelectorAll('.cm-line')].find((row) => row.getBoundingClientRect().top >= top)?.textContent?.trim();
+    });
+  assert.equal(await visible(main.read), 'void fire4398() {}');
+  await main.scroll.nth(1).evaluate((el) => (el.scrollTop = 21040));
+  const positions = await main.positions();
+  await main.swap();
+  assert.equal(await visible(main.body), 'void fire1051() {}');
+  await main.swap();
+  assert.deepEqual(await main.positions(), positions);
+  // 只读栏省略提示行，总高度只有主栏的一半。到达底部后交换回来仍按原文位置。
+  await main.scroll.first().evaluate((el) => (el.scrollTop = el.scrollHeight - el.clientHeight - 7));
+  const nearEnd = await main.positions();
+  await main.swap();
+  await main.swap();
+  assert.deepEqual(await main.positions(), nearEnd);
+  await main.close();
+  const restored = panes(await reopen());
+  await restored.body.locator('.code-method-links').first().waitFor();
+  await restored.read.waitFor();
+  assert.deepEqual(await restored.positions(), nearEnd);
 }

@@ -81,17 +81,36 @@ function sync(previous: TextDocument | undefined) {
   if (focus) view.focus();
   return view;
 }
-function restoreScroll(current: EditorView, document: TextDocument) {
+function restoreScroll(current: EditorView, document: TextDocument, resized = false) {
   const saved = document.scroll;
-  if (!saved || saved.effect) return;
+  if (!saved || (!resized && (saved.effect || saved.applied !== undefined))) return;
   current.requestMeasure({
     key: saved,
-    read: (editor) => editor.scrollDOM.clientHeight,
-    write(height, editor) {
-      if (!height || view !== current || bound !== document || document.scroll !== saved) return;
-      document.scroll = undefined;
-      editor.scrollDOM.scrollTop = saved.top;
-      editor.scrollDOM.scrollLeft = saved.left;
+    read(editor) {
+      if (!editor.scrollDOM.clientHeight) return;
+      if (saved.topLine === undefined) return saved.top;
+      const text = editor.state.doc;
+      const line = text.line(Math.max(1, Math.min(saved.topLine, text.lines)));
+      const block = editor.lineBlockAt(line.from);
+      return block.top + Math.min(saved.top, Math.max(0, Math.ceil(block.height) - 1));
+    },
+    write(top, editor) {
+      if (top === undefined) return;
+      // CodeMirror 在 write 回调后还会按旧视口补偿新增高度。等本轮测量完成再提交一次阅读位置。
+      queueMicrotask(() => {
+        if (view !== current || bound !== document || document.scroll !== saved) return;
+        editor.scrollDOM.scrollTop = top;
+        editor.scrollDOM.scrollLeft = saved.left;
+        document.scroll =
+          saved.topLine === undefined
+            ? undefined
+            : {
+                topLine: Math.min(saved.topLine, editor.state.doc.lines),
+                top: saved.top,
+                left: saved.left,
+                applied: editor.scrollDOM.scrollTop,
+              };
+      });
     },
   });
 }
@@ -193,8 +212,12 @@ function bind() {
   ];
   bound.configureSurface(extensions);
   const previousView = view;
+  const previousHeight = view?.contentHeight;
   const current = sync(previous);
-  if (!sameDocument || previousView !== current) {
+  // 同一份正文也会在异步结果到达时插入或移除块级提示。沿用首行锚点而非旧像素距离。
+  if (sameDocument && previousView === current && previousHeight !== current.contentHeight && bound.scroll?.topLine)
+    restoreScroll(current, bound, true);
+  else if (!sameDocument || previousView !== current) {
     if (bound.scroll?.effect) current.dispatch({ effects: bound.scroll.effect });
     else if (bound.scroll) restoreScroll(current, bound);
     else current.dispatch({ effects: EditorView.scrollIntoView(bound.state.value.selection.main.head, { y: 'start' }) });

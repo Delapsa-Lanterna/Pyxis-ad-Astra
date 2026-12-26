@@ -99,6 +99,8 @@ export interface CodePosition {
   column: number;
   anchorLine: number;
   anchorColumn: number;
+  /** top 为逻辑行内像素距离。没有行号的已保存布局使用文档顶部。 */
+  topLine?: number;
   top: number;
   left: number;
 }

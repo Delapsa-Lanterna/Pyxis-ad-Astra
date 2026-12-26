@@ -40,6 +40,31 @@
   min-width: 24px;
   flex-shrink: 0;
 }
+.code-method-links {
+  padding-inline: 12px;
+  white-space: pre;
+  /* 块高与编辑器对未挂载行的估计相同，缩放时一起变化。 */
+  height: 1lh;
+  user-select: none;
+}
+.code-method-links::before {
+  content: attr(data-indent);
+}
+.code-method-links button {
+  padding: 0;
+  vertical-align: middle;
+  font-size: 0.9em;
+}
+.code-method-links button + button {
+  margin-inline-start: 12px;
+}
+.code-method-links button::before {
+  content: attr(data-label);
+}
+.code-method-links button:disabled {
+  opacity: 0.65;
+}
+.code-method-links button:enabled:hover,
 .code-reference-count:hover,
 .code-doc-link:hover {
   background: var(--color-primary-soft);
