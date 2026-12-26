@@ -7,6 +7,12 @@
       :active="showOverview ? null : active"
       :label="label"
       @activate="activate"
+      @compare="
+        (file, stacked) => {
+          overview = false;
+          split.start(file, stacked);
+        }
+      "
       @close="(file) => run(() => close(file))"
       @move="host.move"
     >
@@ -103,6 +109,13 @@
           :pressed="panel"
           :path="panel ? 'm4 6 4 4 4-4' : 'm4 10 4-4 4 4'"
           @click="panel = !panel"
+        />
+        <CodeToolButton
+          v-if="!showOverview"
+          :pressed="!!reading"
+          :label="reading ? '关闭对照栏 (Ctrl+\\)' : '分栏对照 (Ctrl+\\)'"
+          path="M2 2h12v12H2zM8 2v12"
+          @click="split.toggle"
         />
       </div>
       <div class="ui-control-row">
@@ -223,6 +236,9 @@
     <CodeWorkspaceLayout
       ref="layout"
       v-model:tree="treeShown"
+      v-model:ratio="ratio"
+      :compare="!!reading"
+      :vertical="vertical"
       v-model:outline="outlineShown"
       :active="Boolean(active)"
       :searching="searchShown || apiShown"
@@ -284,6 +300,22 @@
             />
           </div></div
       ></template>
+      <template #comparison="{ stacked, wide }">
+        <CodeComparison
+          v-if="reading"
+          :key="reading.key"
+          ref="comparison"
+          :file="reading.file"
+          :label="label(reading.file)"
+          :position="reading.position"
+          :options="textView.options"
+          :vertical="stacked"
+          :wide="wide"
+          @exchange="run(split.exchange)"
+          @flip="vertical = !vertical"
+          @close="split.close"
+        />
+      </template>
       <template #results
         ><JavaEditorPanels
           ref="results"
@@ -352,6 +384,8 @@ import { Prec } from '@codemirror/state';
 import { keymap, type EditorView } from '@codemirror/view';
 import type { InputInst } from 'naive-ui/es/input';
 import type { CodeLayout, CodePanel } from '@/shared/types';
+import { useCodeSplit } from '@/app/composables/code-editor/use-code-split';
+import CodeComparison from './CodeComparison.vue';
 import { useCodeView } from '@/app/composables/code-editor/use-code-view';
 import CodeViewTools from './CodeViewTools.vue';
 import CodePalette from './CodePalette.vue';
@@ -399,6 +433,15 @@ const follow = ref(true),
 const host = useCodeEditorWindow(() => surface.value?.editorView(), { capture: captureLayout, restore: restoreLayout });
 const { documents, active, location, dirty, label, close, save, saveAll, loadExternal, closing, analysis, actions, project } = host;
 const archive = computed(() => active.value && analysis.archives.get(active.value));
+const comparison = useTemplateRef<InstanceType<typeof CodeComparison>>('comparison');
+const split = useCodeSplit(host, {
+  editor: () => surface.value?.editorView(),
+  comparison: () => comparison.value?.capture(),
+  restore: () => surface.value?.restorePosition(),
+  vertical: () => layout.value!.stackComparison,
+  focus: () => void nextTick(focusWorkspace),
+});
+const { reading, ratio, vertical } = split;
 const panel = ref(false);
 const results = useTemplateRef<InstanceType<typeof JavaEditorPanels>>('results');
 const language = host.language;
@@ -533,6 +576,7 @@ const selectionInfo = computed(() => {
 });
 const commands = useEditorCommands(host, {
   build,
+  split,
   structured,
   text: textView.commands,
   stepProblem,
@@ -647,7 +691,8 @@ function locateSymbol(range: CodeSymbol['range']) {
 }
 
 const feedback = useAppFeedback();
-function restoreLayout(saved: CodeLayout) {
+function restoreLayout(saved: CodeLayout, files: (TextFile | undefined)[]) {
+  split.restore(saved.split, files);
   layout.value!.restore(saved);
   follow.value = saved.follow;
   overview.value = saved.overview;
@@ -665,7 +710,7 @@ function restoreLayout(saved: CodeLayout) {
     }
   }
 }
-function captureLayout() {
+function captureLayout(indexes: ReadonlyMap<TextFile, number>) {
   return {
     ...layout.value!.capture(),
     side: apiShown.value ? ('api' as const) : searchShown.value ? ('search' as const) : ('files' as const),
@@ -675,12 +720,13 @@ function captureLayout() {
     overview: showOverview.value,
     follow: follow.value,
     view: { ...textView.options },
-    split: null,
+    split: split.capture(indexes),
   };
 }
 watch(showOverview, (shown) => {
   const current = surface.value?.editorView();
   if (shown && current && active.value) active.value.document.captureScroll(current);
+  if (shown) comparison.value?.capture();
 });
 watch([symbols, problems.matches], () => layout.value?.revealPosition(), { flush: 'post' });
 const editor = useTemplateRef<HTMLElement>('editor');
@@ -741,7 +787,10 @@ function shortcut(event: KeyboardEvent) {
   if (secondaryFocus()) {
     if (key === 'f2' || ((event.ctrlKey || event.metaKey) && !event.shiftKey && ['s', 'z', 'y', '.'].includes(key))) return true;
     if ((event.ctrlKey || event.metaKey) && !event.shiftKey && key === 'w') {
-      if (!event.repeat) escape();
+      if (!event.repeat) {
+        if (document.activeElement?.closest('.code-comparison')) split.close();
+        else escape();
+      }
       return true;
     }
   }
@@ -784,6 +833,16 @@ function shortcut(event: KeyboardEvent) {
   )
     return true;
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return false;
+  if (
+    key === '\\' &&
+    !event.shiftKey &&
+    !showOverview.value &&
+    !palette.value?.shown &&
+    !document.activeElement?.closest('input, textarea, select')
+  ) {
+    if (!event.repeat) split.toggle();
+    return true;
+  }
   if (key === 'b' && event.shiftKey && build.enabled.value && !palette.value?.shown) {
     if (!event.repeat) void build.execute();
     return true;
@@ -832,9 +891,11 @@ function escape() {
   else if (focused?.closest('[data-java-refactor]')) actions.cancel();
   else if (focused?.closest('.code-project-tools')) project?.setSearch('');
   else if (focused?.closest('input, textarea, select')) focused.closest<HTMLElement>('input, textarea, select')!.blur();
+  else if (focused?.closest('.code-comparison')) split.close();
   else if (!showOverview.value && actions.dismissSignature()) return;
   else if (searchShown.value || apiShown.value) closeSearch();
   else if (!showOverview.value && panel.value) panel.value = false;
+  else if (!showOverview.value && reading.value) split.close();
   else {
     run(closeCurrentWindow);
     return;

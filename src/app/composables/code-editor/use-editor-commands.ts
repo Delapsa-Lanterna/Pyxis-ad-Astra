@@ -3,6 +3,7 @@ import type { useCodeEditorWindow } from './use-code-editor-window';
 import { relativePathFromRoot } from '@/shared/lib/paths';
 import type { useStructuredNavigation } from './use-structured-navigation';
 import type { useCodeBuild } from './use-code-build';
+import type { useCodeSplit } from './use-code-split';
 import type { CodeChoice } from './quick-open';
 
 export function useEditorCommands(
@@ -14,6 +15,7 @@ export function useEditorCommands(
     show: (mode: string) => void;
     showOverview: () => Promise<void>;
     showApi: () => void;
+    split: ReturnType<typeof useCodeSplit>;
     search: () => void;
     projectSearch: (replace: boolean) => void;
     text: Readonly<Ref<CodeChoice[]>>;
@@ -59,6 +61,10 @@ export function useEditorCommands(
       const relative = relativePathFromRoot(branch.source.modRoot, file.path.value);
       for (const item of host.fileActions.menu(branch.source, relative, false)) add(item.label, '当前文件', '', item.run);
     }
+    add(ui.split.reading.value ? '关闭对照栏' : '分栏对照', '视图', 'Ctrl+\\', ui.split.toggle);
+    add('在右侧对照', '视图', '', () => ui.split.start(file, false));
+    add('在下方对照', '视图', '', () => ui.split.start(file, true));
+    if (ui.split.reading.value) add('与主栏交换', '视图', '', ui.split.exchange);
     add('跳转到行列', '导航', 'Ctrl+G', () => ui.show(':'));
     add('查找当前文件符号', '导航', 'Ctrl+Shift+O', () => ui.show('@'));
     if (host.analysis.back.value.length) add('后退', '导航', 'Alt+←', () => host.analysis.travel('back'));

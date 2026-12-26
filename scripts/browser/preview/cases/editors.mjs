@@ -34,6 +34,7 @@ export async function verifyEditors(page, output) {
     '收起项目树',
     '展开大纲',
     '诊断与引用',
+    '分栏对照 (Ctrl+\\)',
     '运行当前构建 (Ctrl+Shift+B)',
     '任务、输出与部署',
     '查找与替换',

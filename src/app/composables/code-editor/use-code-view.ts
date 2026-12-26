@@ -15,8 +15,18 @@ import {
   selectionCommands,
 } from './code-text-commands';
 import type { CodeChoice } from './quick-open';
+import type { CodeView } from '@/shared/types';
 import type { TextFile } from '@/app/composables/text-file-editing/use-text-file';
 
+export function codeDisplay(options: CodeView, lightweight: boolean) {
+  return [
+    EditorView.editorAttributes.of(codeAttributes({ '--code-text-size': options.size + 'px' })),
+    options.indent ? Prec.high(indentUnit.of(options.indent === -1 ? '\t' : ' '.repeat(options.indent))) : [],
+    options.wrap ? EditorView.lineWrapping : [],
+    options.space && !lightweight ? [highlightWhitespace(), highlightTrailingWhitespace()] : [],
+    options.guides && !lightweight ? codeGuides : [],
+  ];
+}
 export function useCodeView(file: () => TextFile | null, editor: () => EditorView | undefined) {
   const options = reactive({ wrap: false, space: false, guides: true, size: 12, indent: 0 });
   function zoom(step: number) {
@@ -37,11 +47,7 @@ export function useCodeView(file: () => TextFile | null, editor: () => EditorVie
   const extensions = computed(() => {
     const lightweight = file()?.document.lightweight.value;
     return [
-      EditorView.editorAttributes.of(codeAttributes({ '--code-text-size': options.size + 'px' })),
-      options.indent ? Prec.high(indentUnit.of(options.indent === -1 ? '\t' : ' '.repeat(options.indent))) : [],
-      options.wrap ? EditorView.lineWrapping : [],
-      options.space && !lightweight ? [highlightWhitespace(), highlightTrailingWhitespace()] : [],
-      options.guides && !lightweight ? codeGuides : [],
+      ...codeDisplay(options, !!lightweight),
       keymap.of([
         { key: 'Mod-j', run: joinLines },
         ...(format.value

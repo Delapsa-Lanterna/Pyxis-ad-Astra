@@ -45,7 +45,35 @@
                 :resize-trigger-size="6"
                 @update:size="(size) => (outlineWidth = mainWidth - 6 - parseFloat(String(size)))"
               >
-                <template #1><slot name="text" /></template>
+                <template #1>
+                  <n-split
+                    :direction="stacked ? 'vertical' : 'horizontal'"
+                    :size="compare ? fraction : 1"
+                    :min="limit"
+                    :max="compare ? 1 - limit : 1"
+                    :disabled="!compare"
+                    :resize-trigger-size="compare ? 6 : 0"
+                    @update:size="(size) => (ratio = Number(size))"
+                  >
+                    <template #1><slot name="text" /></template>
+                    <template #resize-trigger>
+                      <div
+                        v-if="compare"
+                        class="code-resize"
+                        :class="{ 'code-resize-horizontal': stacked }"
+                        role="separator"
+                        tabindex="0"
+                        aria-label="调整对照栏大小"
+                        :aria-orientation="stacked ? 'horizontal' : 'vertical'"
+                        :aria-valuemin="Math.round(limit * 100)"
+                        :aria-valuemax="Math.round((1 - limit) * 100)"
+                        :aria-valuenow="Math.round(fraction * 100)"
+                        @keydown="resizeCompare"
+                      />
+                    </template>
+                    <template #2><slot v-if="compare" name="comparison" :stacked="stacked" :wide="wide" /></template>
+                  </n-split>
+                </template>
                 <template #resize-trigger>
                   <div
                     class="code-resize"
@@ -88,7 +116,34 @@
 import { computed, onMounted, onScopeDispose, onUpdated, ref, useTemplateRef, watch } from 'vue';
 import type { CodeLayout } from '@/shared/types';
 
-const props = defineProps<{ active: boolean; results: boolean; overview?: boolean; searching?: boolean }>();
+const props = defineProps<{
+  active: boolean;
+  results: boolean;
+  overview?: boolean;
+  searching?: boolean;
+  compare?: boolean;
+  vertical?: boolean;
+}>();
+const ratio = defineModel<number>('ratio', { default: 0.5 });
+// 两栏各保留 200px，放不下对照标题、行号和正文时暂时上下排列。放宽窗口后恢复用户比例和方向。
+const room = computed(() => mainWidth.value - (outline.value ? outlineSize.value : 0) - 12);
+const wide = computed(() => room.value >= 400);
+const stacked = computed(() => props.vertical || !wide.value);
+const limit = computed(() => {
+  const available = height.value - (props.results ? panelSize.value + 6 : 0) - 6;
+  const minimum = stacked.value ? 100 / Math.max(1, available) : 200 / room.value;
+  return Math.min(0.5, Math.max(0.3, minimum));
+});
+function constrain(size: number) {
+  return Math.min(1 - limit.value, Math.max(limit.value, size));
+}
+const fraction = computed(() => constrain(ratio.value));
+function resizeCompare(event: KeyboardEvent) {
+  const keys = stacked.value ? ['ArrowUp', 'ArrowDown'] : ['ArrowLeft', 'ArrowRight'];
+  if (!keys.includes(event.key)) return;
+  event.preventDefault();
+  ratio.value = constrain(fraction.value + (event.key === keys[0] ? -0.05 : 0.05));
+}
 const tree = defineModel<boolean>('tree', { required: true });
 const outline = defineModel<boolean>('outline', { required: true });
 const workspace = useTemplateRef<HTMLElement>('workspace');
@@ -175,7 +230,8 @@ function capture() {
   };
 }
 onUpdated(revealPosition);
-defineExpose({ restore, capture, revealPosition });
+const stackComparison = computed(() => room.value < 600);
+defineExpose({ restore, capture, revealPosition, stackComparison });
 const observer = new ResizeObserver(([entry]) => {
   width.value = entry!.contentRect.width;
   height.value = entry!.contentRect.height;

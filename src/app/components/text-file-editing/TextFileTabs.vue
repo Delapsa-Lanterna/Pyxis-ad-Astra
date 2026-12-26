@@ -70,6 +70,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   activate: [file: TextFile];
   reopen: [];
+  compare: [file: TextFile, vertical: boolean];
   close: [file: TextFile];
   move: [file: TextFile, target: TextFile, after: boolean];
 }>();
@@ -108,6 +109,8 @@ useContextMenuScope({
     return [
       { label: tabs.pinned.has(file) ? '取消固定' : '固定标签', run: () => tabs.pin(file) },
       ...(tabs.preview.value === file ? [{ label: '保持打开', run: () => tabs.keep(file) }] : []),
+      { label: '在右侧对照', run: () => emit('compare', file, false) },
+      { label: '在下方对照', run: () => emit('compare', file, true) },
       close('关闭', [file]),
       close(
         '关闭其他标签',

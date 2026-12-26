@@ -185,6 +185,9 @@ onBeforeUnmount(() => {
 });
 defineExpose({
   editorView: () => view ?? undefined,
+  restorePosition: () => {
+    if (view && bound) restoreScroll(view, bound);
+  },
   search: () => view && openSearchPanel(view),
   focus: () => view?.focus(),
   locate: (line: number, column = 1) => {

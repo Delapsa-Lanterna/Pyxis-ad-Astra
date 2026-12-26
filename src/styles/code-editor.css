@@ -51,10 +51,19 @@
   position: relative;
   height: 100%;
 }
+.code-comparison {
+  height: 100%;
+}
+.code-comparison > header {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--color-border);
+}
+.code-comparison .cm-editor .cm-scroller,
 .code-text-area .cm-editor .cm-scroller {
   font-size: var(--code-text-size);
   line-height: 1.66667;
 }
+.code-comparison .cm-line.code-indent-guide,
 .code-text-area .cm-line.code-indent-guide {
   background-image: repeating-linear-gradient(to right, var(--color-border) 0 1px, transparent 1px var(--indent-step));
   background-repeat: no-repeat;
