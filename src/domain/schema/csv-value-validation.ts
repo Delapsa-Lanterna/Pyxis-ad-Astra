@@ -1,5 +1,27 @@
-import type { CsvColumnSchema, FieldSchema } from './schema.types';
+import type { CsvColumnControl, CsvColumnSchema, FieldSchema } from './schema.types';
 import { convertSchemaScalarInput } from './schema-values';
+
+export function isCsvListControl(control: CsvColumnControl): boolean {
+  return control === 'tags' || control === 'multi';
+}
+
+export function csvListValues(value: string): string[] {
+  return value
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+export function formatCsvListValue(values: string[]): string {
+  return values.join(', ');
+}
+
+export function csvBooleanOptions() {
+  return [
+    { label: 'TRUE', value: 'TRUE' },
+    { label: 'FALSE', value: 'FALSE' },
+  ];
+}
 
 export function csvFieldSchema(column: CsvColumnSchema): FieldSchema {
   return {
@@ -32,16 +54,7 @@ function parseColumnValue(
     throw new Error('CSV scalar schema produces a scalar');
   if (column.valueType === 'integer' && typeof value === 'number' && (value < -2147483648 || value > 2147483647))
     return { kind: 'error', message: '请输入 32 位有符号整数范围内的整数' };
-  if (
-    column.options &&
-    (column.control === 'tags'
-      ? raw
-          .split(',')
-          .map((v) => v.trim())
-          .filter(Boolean)
-      : [raw]
-    ).some((v) => !column.options!.includes(v))
-  )
+  if (column.options && (column.control === 'tags' ? csvListValues(raw) : [raw]).some((v) => !column.options!.includes(v)))
     return { kind: 'error', message: '值不在允许范围内' };
   return { kind: 'value', raw, value };
 }

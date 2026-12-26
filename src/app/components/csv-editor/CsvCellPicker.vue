@@ -59,7 +59,7 @@ import { useVisibleResourceMedia } from '@/app/composables/use-visible-resource-
 import CsvCellPickerGroup from './CsvCellPickerGroup.vue';
 import { useCsvFloatingPanel } from '@/app/composables/csv-editor/use-csv-floating-panel';
 import { focusCsvCellText, type CsvCellEdit } from '@/app/composables/csv-editor/csv-cell-edit';
-import { csvListValues } from '@/domain/csv-editor/csv-column-schema';
+import { csvListValues } from '@/domain/schema/csv-value-validation';
 import { useWindowShortcuts } from '@/app/composables/use-window-shortcuts';
 
 const props = defineProps<{

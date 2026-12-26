@@ -1,3 +1,8 @@
+import { EditorState } from '@codemirror/state';
+import { EditorView } from '@codemirror/view';
+import { history, undo } from '@codemirror/commands';
+import { CompletionContext } from '@codemirror/autocomplete';
+import { fieldOptions } from './code-field-completion';
 import { it, expect, vi } from 'vitest';
 import { readTextContent } from '@/shared/runtime/text-content';
 import { inspectBrowserDraft } from '@/test/browser/inspection';
@@ -89,4 +94,73 @@ it('uses game quoting for a full CSV value and skips comments, duplicate and unk
   for (const text of ['id,script\n#comment,demo|', 'id,script,script\na,b|,c'])
     expect((await target(text, 'hull.csv')).match).toBeUndefined();
   expect((await target('id,script\na,b|', 'other.csv')).match).toBeUndefined();
+});
+
+it('edits only the tag under the cursor and preserves commas, quotes, order, spaces and suffixes', async () => {
+  const tags = await target('id,tags\r\nship,"no_drop,   dam|ageold ,  dmod"', 'hull.csv');
+  expect(tags.match?.prefix).toBe('dam');
+  expect(tags.match?.omit).toEqual(new Set(['no_drop', 'dmod']));
+  const result = tags.accept('damage');
+  expect(result.rendered).toBe('id,tags\nship,"no_drop,   damage ,  dmod"');
+  expect(result.rendered.slice(result.cursor)).toBe(' ,  dmod"');
+  const empty = await target('id,tags\na,"one, |, two"', 'hull.csv');
+  expect(empty.accept('three').rendered).toBe('id,tags\na,"one, three, two"');
+});
+it('ranks schema keys by typed prefix and inserts the value placeholder in one undoable transaction', async () => {
+  const source = '{"id":"a", "spe|"}';
+  const { match } = await target(source);
+  const state = EditorState.create({ doc: source.replace('|', ''), extensions: [history()] });
+  const view = new EditorView({ state });
+  try {
+    const context = new CompletionContext(state, source.indexOf('|'), true);
+    let live = false;
+    const result = fieldOptions(context, match!, false, () => live)!;
+    const selected = result.options[0]!;
+    expect(selected).toMatchObject({ label: 'specClass', type: 'property', detail: '规格类型 · 选项 · 必填' });
+    if (typeof selected.apply !== 'function') throw Error('missing completion');
+    selected.apply(view, selected, result.from, result.to!);
+    expect(view.state.doc).toBe(state.doc);
+    live = true;
+    selected.apply(view, selected, result.from, result.to!);
+    expect(view.state.doc.toString()).toBe('{"id":"a", "specClass": ""}');
+    expect(view.state.selection.main.head).toBe(view.state.doc.length - 2);
+    expect(undo(view)).toBe(true);
+    expect(view.state.doc.toString()).toBe(source.replace('|', ''));
+  } finally {
+    view.destroy();
+  }
+});
+it('joins localized fixed choices, dynamic values and slot lists without suggesting repeated keys', async () => {
+  const context = new CompletionContext(EditorState.create(), 0, true);
+  const options = async (source: string, path?: string) => {
+    const { match } = await target(source, path);
+    return fieldOptions(
+      context,
+      match!,
+      path === 'hull.csv',
+      () => true,
+      {
+        weapons: [
+          { value: 'A', label: '左' },
+          { value: 'B', label: '右' },
+        ],
+        all: [],
+        modules: [],
+        builtIn: [],
+      },
+      [
+        { value: 'test', label: 'Test' },
+        { value: 'test', label: 'Overridden' },
+      ],
+    )?.options;
+  };
+  const fixed = await options('{"size":"SM|"}');
+  expect(fixed?.[0]?.label).toBe('SMALL');
+  expect(fixed?.[0]?.detail).toContain('小');
+  const boolean = await options('id,hidden\na,|', 'hull.csv');
+  expect(boolean?.map((x) => x.label)).toEqual(['TRUE', 'FALSE']);
+  const slots = await options('{"weaponGroups":[{"weapons":{"A":"gun", "B|"}}]}', 'sample.variant');
+  expect(slots?.map((x) => x.label)).toEqual(['B']);
+  const list = await options('id,tags\na,"damage, tes|"', 'hull.csv');
+  expect(list?.map((x) => x.label)).toEqual(['test']);
 });

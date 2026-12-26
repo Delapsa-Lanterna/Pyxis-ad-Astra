@@ -1,12 +1,7 @@
 import type { CsvTableKey } from '@/shared/types';
-import type { SelectOption } from '@/domain/field-editor/field-options';
+import { isCsvListControl } from '@/domain/schema/csv-value-validation';
 import type { CsvColumnControl, CsvColumnSchema } from '@/domain/schema/schema.types';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
-
-const CSV_BOOLEAN_OPTIONS: SelectOption[] = [
-  { label: 'TRUE', value: 'TRUE' },
-  { label: 'FALSE', value: 'FALSE' },
-];
 
 const EMPTY_SCHEMAS: CsvColumnSchema[] = [];
 
@@ -28,27 +23,8 @@ export function csvColumnControl(schema: CsvColumnSchema | null | undefined): Cs
   return schema?.control ?? 'text';
 }
 
-export function isCsvListControl(control: CsvColumnControl): boolean {
-  return control === 'tags' || control === 'multi';
-}
-
 export function isCsvReferenceControl(control: CsvColumnControl): boolean {
   return control === 'reference';
-}
-
-export function csvListValues(value: string): string[] {
-  return value
-    .split(',')
-    .map((part) => part.trim())
-    .filter(Boolean);
-}
-
-export function formatCsvListValue(values: string[]): string {
-  return values.join(', ');
-}
-
-export function csvBooleanOptions(): SelectOption[] {
-  return [...CSV_BOOLEAN_OPTIONS];
 }
 
 export function csvBooleanDisplayValue(value: string): string {

@@ -1,21 +1,17 @@
+import { csvListValues, isCsvListControl, csvFieldSchema } from '@/domain/schema/csv-value-validation';
+import type { CompletionEdit } from './code-game-completion';
 import { inspectCodeDocument } from '@/services/code-editor.service';
 import { renderGameCsvCell } from '@/shared/lib/starsector';
 import { displayOffset, sourceOffset } from '@/shared/runtime/text-content';
 import { textStream } from '@/shared/runtime/text-syntax';
 import { schemaInitialValue } from '@/domain/schema/schema-values';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
-import { csvFieldSchema } from '@/domain/schema/csv-value-validation';
 import type { FieldSchema } from '@/domain/schema/schema.types';
 import { childSchema } from './code-field-schema';
 import { codeJsonFields, type JsonFields, type JsonPoint } from './code-json-fields';
 import type { CsvPoint } from './code-csv-fields';
 import type { FieldDocument } from './use-code-language';
 
-export interface FieldEdit {
-  insert: string;
-  anchor: number;
-  head?: number;
-}
 export interface FieldTarget {
   from: number;
   to: number;
@@ -24,7 +20,7 @@ export interface FieldTarget {
   fields?: FieldSchema[];
   omit?: Set<string>;
   recovered?: JsonFields;
-  encode: (value: string, definition?: FieldSchema) => FieldEdit;
+  encode: (value: string, definition?: FieldSchema) => CompletionEdit;
 }
 
 function encodeJson(value: string, quote: string) {
@@ -45,22 +41,42 @@ function csvTarget(doc: FieldDocument, point: CsvPoint, position: number): Field
   const raw = content.text.sliceString(from, to);
   const header = point.role === 'header';
   const quoted = !header && raw.startsWith('"');
+  const cursorValue =
+    position === to
+      ? point.value
+      : raw
+          .slice(0, position - from)
+          .replace(/^"/, '')
+          .replaceAll('""', '"');
+  const list = !header && point.field && isCsvListControl(point.field.control);
+  let left = '',
+    right = '',
+    prefix = cursorValue;
+  let omit = header ? new Set(fields.header.filter((_, i) => i !== point.column)) : undefined;
+  if (list) {
+    const value = point.value;
+    const start = cursorValue.lastIndexOf(',') + 1;
+    const end = value.indexOf(',', cursorValue.length);
+    const member = value.slice(start, end < 0 ? value.length : end);
+    left = value.slice(0, start) + member.slice(0, member.length - member.trimStart().length);
+    right = (member.trim() ? member.slice(member.trimEnd().length) : '') + (end < 0 ? '' : value.slice(end));
+    prefix = cursorValue.slice(start).trim();
+    omit = new Set(csvListValues(left + right));
+  }
   return {
     from,
     to,
     field: header ? undefined : point.field,
     fields: header ? getCsvColumnSchemas(point.table).map(csvFieldSchema) : undefined,
-    omit: header ? new Set(fields.header.filter((_, i) => i !== point.column)) : undefined,
-    prefix:
-      position === to
-        ? point.value
-        : raw
-            .slice(0, position - from)
-            .replace(/^"/, '')
-            .replaceAll('""', '"'),
+    omit,
+    prefix,
     encode(value) {
-      const insert = header ? value : renderGameCsvCell(value, point.column === 0, false, quoted);
-      return { insert, anchor: insert.length - Number(!header && insert.startsWith('"') && insert.endsWith('"') && insert.length > 1) };
+      const insert = header ? value : renderGameCsvCell(left + value + right, point.column === 0, false, quoted);
+      const tail = right.replaceAll('"', '""').length;
+      return {
+        insert,
+        anchor: insert.length - tail - Number(!header && insert.startsWith('"') && insert.endsWith('"') && insert.length > 1),
+      };
     },
   };
 }

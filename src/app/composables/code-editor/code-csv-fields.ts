@@ -3,7 +3,7 @@ import { normalizeFsPath } from '@/shared/lib/paths';
 import { csvFieldSchema } from '@/domain/schema/csv-value-validation';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import type { CodeInspection, CodeEditorSources, FileSpan, CsvTableKey } from '@/shared/types';
-import type { FieldSchema } from '@/domain/schema/schema.types';
+import type { CsvColumnControl, FieldSchema } from '@/domain/schema/schema.types';
 import { codeTableRow, csvCellRange } from './code-configuration';
 import { precedingIndex } from './code-field-position';
 
@@ -17,7 +17,7 @@ export interface CsvPoint {
   path: string;
   value: string;
   id?: string;
-  field?: FieldSchema;
+  field?: FieldSchema & { control: CsvColumnControl };
   shadowed: boolean;
 }
 export function codeCsvFields(parsed: Table, text: string, relative: string, tables: CodeEditorSources['tables']) {
@@ -26,7 +26,7 @@ export function codeCsvFields(parsed: Table, text: string, relative: string, tab
   const { header, rows } = parsed;
   const fields = new Map(
     (table ? getCsvColumnSchemas(table) : []).map((column) => {
-      const field = csvFieldSchema(column);
+      const field = { ...csvFieldSchema(column), control: column.control };
       if (column.control === 'path-image') field.type = 'path-image';
       return [column.key, field] as const;
     }),

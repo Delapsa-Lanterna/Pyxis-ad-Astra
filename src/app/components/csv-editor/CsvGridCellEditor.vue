@@ -92,14 +92,8 @@ import {
   sourceValue,
   sourceValueSet,
 } from '@/domain/field-editor/csv-source-options';
-import {
-  csvBooleanOptions,
-  csvColumnControl,
-  csvControlUsesNativeInput,
-  csvListValues,
-  formatCsvListValue,
-  isCsvListControl,
-} from '@/domain/csv-editor/csv-column-schema';
+import { csvColumnControl, csvControlUsesNativeInput } from '@/domain/csv-editor/csv-column-schema';
+import { csvBooleanOptions, csvListValues, formatCsvListValue, isCsvListControl } from '@/domain/schema/csv-value-validation';
 import { useCsvGridMedia } from '@/app/composables/csv-editor/use-csv-grid-media';
 import { useCsvTableInputs } from '@/app/composables/csv-editor/use-csv-table-inputs';
 import { useFieldEditMode } from '@/app/composables/field-editor/use-field-edit-mode';

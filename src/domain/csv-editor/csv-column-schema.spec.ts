@@ -3,7 +3,6 @@ import * as columnRegistry from '@/domain/schema/csv-schema-registry';
 import { TABLE_KEYS, type CsvTableKey } from '@/shared/types';
 import {
   csvBooleanDisplayValue,
-  csvBooleanOptions,
   csvColumnControl,
   csvColumnControlLabel,
   csvColumnSchemaFor,
@@ -11,11 +10,9 @@ import {
   csvColumnSchemasForTable,
   csvControlUsesNativeInput,
   csvControlUsesPicker,
-  csvListValues,
-  formatCsvListValue,
-  isCsvListControl,
   isCsvReferenceControl,
 } from './csv-column-schema';
+import { csvBooleanOptions, csvListValues, formatCsvListValue, isCsvListControl } from '@/domain/schema/csv-value-validation';
 import { CSV_COLUMN_CONTROLS } from '@/domain/schema/schema.types';
 
 describe('table column schemas', () => {

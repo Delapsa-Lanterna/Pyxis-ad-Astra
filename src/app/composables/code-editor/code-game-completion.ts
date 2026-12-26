@@ -9,6 +9,29 @@ import { isolateHistory } from '@codemirror/commands';
 import { normalizeRelPath } from '@/shared/lib/paths';
 import { gameLabel, type GameCatalog, type GameChoice, type GameTarget } from './code-game-catalog';
 
+export interface CompletionEdit {
+  insert: string;
+  anchor: number;
+  head?: number;
+}
+export function completionAction(
+  context: CompletionContext,
+  current: () => boolean,
+  encode: () => string | CompletionEdit,
+): NonNullable<Completion['apply']> {
+  return (view, selected, start, end) => {
+    if (!current() || view.state.doc !== context.state.doc || view.state.readOnly) return;
+    const value = encode();
+    const { insert, anchor, head } = typeof value === 'string' ? { insert: value, anchor: value.length, head: undefined } : value;
+    view.dispatch({
+      changes: { from: start, to: end, insert },
+      selection: { anchor: start + anchor, head: start + (head ?? anchor) },
+      annotations: [pickedCompletion.of(selected), isolateHistory.of('full')],
+      scrollIntoView: true,
+      userEvent: 'input.complete',
+    });
+  };
+}
 export interface GameValue {
   target: GameTarget;
   value: string;
@@ -42,12 +65,14 @@ export function gameOptions(
   to: number,
   info: (item: GameChoice) => CompletionInfo,
   current: () => boolean,
-  encode: (id: string) => string,
+  encode: (id: string) => string | CompletionEdit,
+  omit?: ReadonlySet<string>,
 ): CompletionResult | null {
   const texture = target === 'texture';
   const needle = (texture ? normalizeRelPath(prefix).split('/').at(-1)! : prefix).toLowerCase();
   const ranked: GameChoice[][] = [[], [], [], []];
   for (const item of catalog.choices.values()) {
+    if (omit?.has(item.id)) continue;
     const label = texture ? item.id.replace(/\/$/, '').split('/').at(-1)! : item.id;
     const id = label.toLowerCase();
     const name = item.label.toLowerCase();
@@ -73,17 +98,7 @@ export function gameOptions(
         detail: [!texture && item.label !== item.id ? item.label : '', item.summary, item.owner.label].filter(Boolean).join(' · '),
         type: texture ? (folder ? 'folder' : 'file') : 'constant',
         info: () => (current() ? info(item) : null),
-        apply(view, selected, start, end) {
-          if (!current() || view.state.doc !== context.state.doc || view.state.readOnly) return;
-          const insert = encode(item.id);
-          view.dispatch({
-            changes: { from: start, to: end, insert },
-            selection: { anchor: start + insert.length },
-            annotations: [pickedCompletion.of(selected), isolateHistory.of('full')],
-            scrollIntoView: true,
-            userEvent: 'input.complete',
-          });
-        },
+        apply: completionAction(context, current, () => encode(item.id)),
       });
     }
   return options.length ? { from, to, options, filter: false } : null;

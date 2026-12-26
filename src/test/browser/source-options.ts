@@ -2,7 +2,7 @@ import type * as T from '@/shared/types';
 import { cell, isCsvBusinessRow } from '@/shared/lib/starsector';
 import type { WeaponSpriteField } from '@/shared/lib/starsector/weapon-sprite-fields';
 import { associatedSpecKind } from '@/domain/csv-editor/associated-specs';
-import { csvListValues } from '@/domain/csv-editor/csv-column-schema';
+import { csvListValues } from '@/domain/schema/csv-value-validation';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { valueCatalog } from '@/domain/schema/value-catalogs';
 import { isRowData } from '@/shared/lib/row-data';

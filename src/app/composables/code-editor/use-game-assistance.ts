@@ -6,6 +6,7 @@ import type { useJavaEditor } from '@/app/composables/java-analysis/use-java-edi
 import { revealCodePath } from '@/services/code-editor.service';
 import { AppError, errorDiagnosticOf } from '@/shared/lib/errors';
 import { gameKey, gameLabel, recordIdentity, type GameChoice, type GameCatalog, type GameTarget } from './code-game-catalog';
+import type { FieldTarget } from './code-field-target';
 import { describeChoice, gameOptions, gamePrefix, type GameValue } from './code-game-completion';
 import { useGameCatalog } from './use-game-catalog';
 import { locateConfiguration } from './use-code-configuration';
@@ -104,8 +105,8 @@ export function useGameAssistance(host: ScanHost, visit: ReturnType<typeof useJa
     await locateConfiguration(choice.record, recordIdentity(choice.record), visit);
   }
 
-  async function complete(context: CompletionContext, { target, value }: GameValue, from: number, to: number) {
-    const prefix = gamePrefix(context, value, from, to);
+  async function complete(context: CompletionContext, { target, value }: GameValue, from: number, to: number, field?: FieldTarget) {
+    const prefix = field?.prefix ?? gamePrefix(context, value, from, to);
     const inputs = catalog.inputs.value;
     const current = () => catalog.inputs.value === inputs;
     try {
@@ -120,7 +121,8 @@ export function useGameAssistance(host: ScanHost, visit: ReturnType<typeof useJa
         to,
         (item) => card(data.sessionId, target, item),
         current,
-        (id) => JSON.stringify(id).slice(1, -1),
+        field?.encode ?? ((id) => JSON.stringify(id).slice(1, -1)),
+        field?.omit,
       );
     } catch (error) {
       if (!context.aborted && current()) feedback.error(error, '读取' + gameLabel(target) + '候选失败');

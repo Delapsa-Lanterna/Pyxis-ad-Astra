@@ -1,6 +1,7 @@
 import type { CsvRowRecord, CsvTableKey } from '@/shared/types';
 import { cell } from '@/shared/lib/starsector';
-import { csvColumnSchemaFor, csvListValues } from '@/domain/csv-editor/csv-column-schema';
+import { csvColumnSchemaFor } from '@/domain/csv-editor/csv-column-schema';
+import { csvListValues } from '@/domain/schema/csv-value-validation';
 import type { CsvColumnSchema } from '@/domain/schema/schema.types';
 import { createCsvSourceIndex, sourceOptions, type CsvSourceIndex } from '@/domain/field-editor/csv-source-options';
 import { flattenSelectOptions, schemaSelectOptions, type SelectOption } from '@/domain/field-editor/field-options';

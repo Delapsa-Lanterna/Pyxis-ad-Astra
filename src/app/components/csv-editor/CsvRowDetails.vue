@@ -116,11 +116,10 @@ import { isCsvCommentRow } from '@/domain/csv-editor/csv-comment-row';
 import {
   csvBooleanDisplayValue,
   csvColumnControlLabel,
-  csvListValues,
   csvColumnSchemasForTable,
-  isCsvListControl,
   isCsvReferenceControl,
 } from '@/domain/csv-editor/csv-column-schema';
+import { csvListValues, isCsvListControl } from '@/domain/schema/csv-value-validation';
 import type { CsvColumnSchema } from '@/domain/schema/schema.types';
 import { sourceValue, type CsvSourceIndex } from '@/domain/field-editor/csv-source-options';
 import type { SelectOption } from '@/domain/field-editor/field-options';

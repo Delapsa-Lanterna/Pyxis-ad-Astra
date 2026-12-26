@@ -49,7 +49,7 @@
 - `src/domain/json-composition.ts`：同路径配置的生效值与原始位置。
 - `src/domain/json-document.ts`：精确文档业务值和原文范围。
 - `src/domain/project/entity-definitions.ts`：实体内容身份字段。
-- `src/domain/schema/`：字段结构、脚本标记和表格列。
+- `src/domain/schema/`：字段结构、脚本标记、表格列、布尔值和多选标签语义。
 - `src/orchestrators/project-sync.orchestrator.ts`：来源变化、部署保存及正式内容交接等待。
 - `src/orchestrators/window-identity.orchestrator.ts`：部署目标预约与释放。
 - `src/services/entity-query.service.ts`：按来源批量读取物理配置记录。
