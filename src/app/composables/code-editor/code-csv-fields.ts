@@ -1,10 +1,10 @@
-import { csvIdentityColumn, cell, isCsvBusinessRow } from '@/shared/lib/starsector';
+import { csvIdentityColumn, isCsvBusinessRow } from '@/shared/lib/starsector';
 import { normalizeFsPath } from '@/shared/lib/paths';
 import { csvFieldSchema } from '@/domain/schema/csv-value-validation';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import type { CodeInspection, CodeEditorSources, FileSpan, CsvTableKey } from '@/shared/types';
 import type { CsvColumnControl, FieldSchema } from '@/domain/schema/schema.types';
-import { codeTableRow, csvCellRange } from './code-configuration';
+import { csvCellRange } from './code-configuration';
 import { precedingIndex } from './code-field-position';
 
 type Table = Extract<CodeInspection, { kind: 'csv' }>;
@@ -43,6 +43,13 @@ export function codeCsvFields(parsed: Table, text: string, relative: string, tab
     return stop;
   });
   const titles = { start, ends, values: header, comment: false };
+  const idKey = table && csvIdentityColumn(table);
+  function identity(index: number) {
+    if (!table || !idKey) return;
+    const row = rows[index]!;
+    const id = row.values[header.lastIndexOf(idKey, row.values.length - 1)] ?? '';
+    return isCsvBusinessRow({ isComment: row.comment, data: { [idKey]: id } }, table) ? id.trim() : undefined;
+  }
   function locate(offset: number): CsvPoint | undefined {
     const index = precedingIndex(rows.length, offset, (n) => rows[n]!.start);
     const row = index < 0 ? titles : rows[index]!;
@@ -64,12 +71,9 @@ export function codeCsvFields(parsed: Table, text: string, relative: string, tab
       field: fields.get(path),
       shadowed,
     };
-    if (table && index >= 0) {
-      const item = codeTableRow(header, row, index);
-      if (isCsvBusinessRow(item, table)) point.id = cell(item.data[csvIdentityColumn(table)]).trim();
-    }
+    if (index >= 0) point.id = identity(index);
     return point;
   }
-  return { kind: 'csv' as const, table, header, rows, locate };
+  return { kind: 'csv' as const, table, header, rows, identity, locate };
 }
 export type CsvFields = ReturnType<typeof codeCsvFields>;
