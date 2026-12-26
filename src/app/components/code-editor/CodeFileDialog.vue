@@ -52,7 +52,7 @@
         </div>
         <div v-if="editing.kind === 'delete'" class="ui-text-wrap">将从磁盘删除以上内容。当前会话可在文件历史中撤销。</div>
         <div v-if="editing.kind === 'move' || editing.kind === 'copy'" class="ui-text-muted ui-text-wrap">
-          保留文件正文和包声明。修改 Java 符号及引用请使用重构。
+          保留文件正文和包声明。要同步 Java 引用，请在 Java 操作中选择移动当前类型到包或重命名。
         </div>
       </template>
       <div class="action-group">

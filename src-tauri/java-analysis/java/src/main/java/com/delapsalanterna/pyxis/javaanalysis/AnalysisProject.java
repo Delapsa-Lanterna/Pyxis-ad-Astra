@@ -361,7 +361,7 @@ final class AnalysisProject implements AutoCloseable {
         .replace('/', '.');
   }
 
-  private int rootIndexFor(IFile file) {
+  int rootIndexFor(IFile file) {
     return Integer.parseInt(file.getProjectRelativePath().segment(0).substring("source".length()));
   }
 

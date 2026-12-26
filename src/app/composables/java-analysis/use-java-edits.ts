@@ -22,6 +22,12 @@ const conflictLabels: Record<string, string> = {
   extract_flow: '选区会改变外部变量或控制流，请缩小范围或将写入留在调用处',
   extract_output: '选区声明的变量仍在外部使用，请将声明留在调用处',
   invalid_identifier: '请输入有效的 Java 标识符',
+  move_package_name: '请输入有效的目标包名，例如 data.scripts.weapons',
+  move_top_level: '请打开与文件同名且只声明一个顶层类型的 Java 文件',
+  move_same_package: '当前类型已在该包中',
+  move_package_path: '请先在同一源码根下新建目标包目录，并核对名称与大小写',
+  move_visibility: '移动会引入编译错误，请检查包内可见性和相关导入',
+  move_binding: '移动可能改变类型、成员或覆写关系，请先检查同名类型与继承关系',
   signature_target: '请将光标放在当前工程中普通方法的名称上，至少需要两个固定参数',
   signature_order: '参数顺序需要包含原方法的全部参数且各出现一次',
   signature_effect: '调用中存在可能改变求值顺序的实参，请先将其提取为局部变量',
@@ -42,6 +48,7 @@ const labels: Record<JavaEditPurpose, string> = {
   implement: '实现抽象方法',
   rename: '重命名符号',
   changeSignature: '调整方法参数顺序',
+  moveType: '移动当前类型到包',
   extractLocal: '提取局部变量',
   extractMethod: '提取方法',
   imports: '整理导入',
@@ -118,6 +125,7 @@ export function useJavaEdits(
       add('extractMethod');
     }
     add('changeSignature');
+    add('moveType');
     add('addOverride');
     add('implement');
     add('constructor');
@@ -184,11 +192,16 @@ export function useJavaEdits(
       if (state.selection.ranges.length > 1) throw new AppError('请选中一段连续的 Java 代码');
       if (!state.selection.main.empty) options.end = String(sourceOffset(file.document.content.value, state.selection.main.to));
     }
-    if (extracting && !accept) {
-      if (!options.end) throw new AppError('请先选中需要提取的代码');
+    if ((extracting || purpose === 'moveType') && !accept) {
+      if (extracting && !options.end) throw new AppError('请先选中需要提取的代码');
       epoch.value = analysis.sourceEpoch.value;
       origin.value = file;
-      prompt.value = { purpose, label: labels[purpose], hint: purpose === 'extractLocal' ? '局部变量名' : '方法名', options };
+      prompt.value = {
+        purpose,
+        label: labels[purpose],
+        hint: purpose === 'moveType' ? '目标包名' : purpose === 'extractLocal' ? '局部变量名' : '方法名',
+        options,
+      };
       prepared();
       return;
     }

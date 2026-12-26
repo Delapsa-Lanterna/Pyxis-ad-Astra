@@ -40,18 +40,23 @@ export async function sourceScenarios(session, directory, javaHome, project, cla
   async function inspect(file = entry, purpose = 'document', offset = 0) {
     return (await session.request('inspect', { project, revision, file, purpose, offset })).value;
   }
-  /** @param {{files:{file:string,source:string,edits:{from:number,to:number,text:string}[]}[],choices:unknown[],conflicts:string[]}} plan */
+  /** @param {{files:{file:string,source:string,target?:string|null,edits:{from:number,to:number,text:string}[]}[],choices:unknown[],conflicts:string[]}} plan */
   async function accept(plan) {
     assert.deepEqual(plan.conflicts, []);
     assert.deepEqual(plan.choices, []);
     assert.ok(plan.files.length);
-    for (const file of plan.files) {
+    const documents = plan.files.map((file) => {
       let text = file.source;
       assert.equal(text, source.get(file.file));
       for (const edit of [...file.edits].reverse()) text = text.slice(0, edit.from) + edit.text + text.slice(edit.to);
-      await update(text, file.file);
+      return { source: text, file: file.target ?? file.file, previousFile: file.target ? file.file : undefined, version: 0, edits: [] };
+    });
+    revision = (await session.request('editorUpdate', { project, expectedRevision: revision, documents })).value.revision;
+    for (const doc of documents) {
+      if (doc.previousFile) source.delete(doc.previousFile);
+      source.set(doc.file, doc.source);
     }
-    return String(source.get(entry));
+    return String(source.get(documents.find((doc) => doc.previousFile === entry)?.file ?? entry));
   }
   async function close() {
     await session.request('close', { project });

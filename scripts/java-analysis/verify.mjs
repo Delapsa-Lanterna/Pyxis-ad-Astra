@@ -14,6 +14,7 @@ import { binaryNavigation, editorQueries, sourceRefresh } from './editor-queries
 import { editorRelations } from './editor-relations.mjs';
 import { sourceExtract } from './source-extract.mjs';
 import { sourceSignature } from './source-signature.mjs';
+import { sourceMove } from './source-move.mjs';
 import { sourceGeneration } from './source-generation.mjs';
 import { sourceImports } from './source-imports.mjs';
 import { sourceActions } from './source-actions.mjs';
@@ -135,6 +136,7 @@ else {
         binaryNavigation: await binaryNavigation(session, work.path('binary-navigation'), javaHome),
       };
       report.sourceActions = {
+        move: await sourceMove(session, work.path('source-move'), javaHome),
         parameterOrder: await sourceSignature(session, work.path('source-signature'), javaHome),
         extraction: await sourceExtract(session, work.path('source-extract'), javaHome),
         generation: await sourceGeneration(session, work.path('source-generation'), javaHome, join(game, 'starsector-core')),

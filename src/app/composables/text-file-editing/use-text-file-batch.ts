@@ -220,6 +220,20 @@ export function useTextFileBatch(host: TextFiles, owner: { sessionId: string; mo
         !sameTextContent(document.document.content.value, readTextContent(change.source))
       )
         throw error('草稿已变化，请重新生成修改');
+    if (selected.some(({ change }) => change.target)) {
+      const occupied = new Map<string, TextFile>();
+      for (const file of host.documents) {
+        occupied.set(normalizeFsPath(file.path.value), file);
+        const source = file.session.currentTarget.value?.path;
+        if (source) occupied.set(normalizeFsPath(source), file);
+      }
+      for (const { document, change } of selected)
+        if (change.target) {
+          const key = normalizeFsPath(change.target);
+          if (occupied.has(key) && occupied.get(key) !== document) throw error('目标路径已被其他文件占用 ' + change.target);
+          occupied.set(key, document);
+        }
+    }
     const files = new Set(selected.map(({ document }) => document)),
       before = capture(files);
     const prepared = selected.map(({ document, change }) => textSourceTransaction(document.document.state.value, change.edits));

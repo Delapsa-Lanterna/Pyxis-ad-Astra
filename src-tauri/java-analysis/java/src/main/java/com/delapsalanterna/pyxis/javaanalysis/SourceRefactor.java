@@ -24,6 +24,8 @@ final class SourceRefactor {
       SourceExtract.plan(project, request, file, edits, conflicts);
     else if (request.purpose().equals("changeSignature"))
       SourceSignature.plan(project, request, file, edits, result, conflicts);
+    else if (request.purpose().equals("moveType"))
+      SourceMove.plan(project, request, file, edits, moves, conflicts);
     else if (request.purpose().equals("rename"))
       SourceRename.plan(project, request, file, edits, moves, conflicts);
     else throw new IllegalArgumentException("Unknown source assistance purpose");

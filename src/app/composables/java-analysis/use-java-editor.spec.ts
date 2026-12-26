@@ -1026,3 +1026,27 @@ it('keeps the parameter order request on the original offset and rejects changed
   expect(actions.stale.value).toBe(true);
   expect(actions.canReorder.value).toBe(false);
 });
+
+it('lets explicit requests publish the new path before a replacement outline or its undo', async () => {
+  const { analysis, document } = await open();
+  expect(analysis.canQuery.value).toBe(false);
+  await analysis.start();
+  const original = document.path.value;
+  const moved = 'M:/sample/src/moved/Orbit.java';
+  expect(analysis.canQuery.value).toBe(true);
+  document.pendingPath.value = moved;
+  expect(analysis.displayed.value).toBeUndefined();
+  expect(analysis.canQuery.value).toBe(true);
+  await analysis.inspect('hover', 1);
+  expect(mocks.sync).toHaveBeenLastCalledWith([expect.objectContaining({ file: moved, previousFile: original })]);
+  expect(mocks.inspect).toHaveBeenLastCalledWith(moved, 1, 'hover');
+  document.pendingPath.value = null;
+  document.setText('class Orbit {int value;}');
+  expect(analysis.canQuery.value).toBe(true);
+  expect(analysis.current.value).toBeUndefined();
+  await analysis.inspect('references', 2);
+  expect(mocks.sync).toHaveBeenLastCalledWith([
+    expect.objectContaining({ file: original, previousFile: moved, source: 'class Orbit {int value;}' }),
+  ]);
+  expect(mocks.inspect).toHaveBeenLastCalledWith(original, 2, 'references');
+});

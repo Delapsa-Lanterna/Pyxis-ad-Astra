@@ -81,6 +81,15 @@ final class SourceChecks {
   static Map<String, CompilationUnit> rebind(
       AnalysisProject project, Map<String, List<Protocol.TextEdit>> edits, Set<String> inspected)
       throws Exception {
+    return rebind(project, edits, inspected, Map.of());
+  }
+
+  static Map<String, CompilationUnit> rebind(
+      AnalysisProject project,
+      Map<String, List<Protocol.TextEdit>> edits,
+      Set<String> inspected,
+      Map<String, String> packages)
+      throws Exception {
     Map<String, CompilationUnit> result = new LinkedHashMap<>();
     Map<ICompilationUnit, String> names = new HashMap<>();
     List<ICompilationUnit> copies = new ArrayList<>(), changed = new ArrayList<>();
@@ -91,6 +100,16 @@ final class SourceChecks {
             JavaCore.createCompilationUnitFrom(project.resources.get(entry.getKey()))
                 .getWorkingCopy(owner, null);
         copies.add(copy);
+        if (packages.containsKey(entry.getKey())) {
+          // Shadow the old location while resolving the new package, without publishing either.
+          copy.getBuffer().setContents("");
+          var root = (IPackageFragmentRoot) copy.getAncestor(IJavaElement.PACKAGE_FRAGMENT_ROOT);
+          copy =
+              root.getPackageFragment(packages.get(entry.getKey()))
+                  .getCompilationUnit(copy.getElementName())
+                  .getWorkingCopy(owner, null);
+          copies.add(copy);
+        }
         List<Protocol.TextEdit> ranges = edits.get(entry.getKey());
         if (ranges != null) ranges.sort(Comparator.comparingInt(Protocol.TextEdit::from));
         copy.getBuffer()

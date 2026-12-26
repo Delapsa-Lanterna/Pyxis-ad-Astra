@@ -69,6 +69,19 @@ export async function verifySourceActions(page, output) {
       purpose: 'changeSignature',
       parameters: ['name · String', 'count · int'],
     });
+    workspace.javaQueries.assists.set(file + ':moveType', {
+      ...common,
+      purpose: 'moveType',
+      files: [
+        {
+          file,
+          version: 1,
+          source: 'class Third {}',
+          target: project.manifest.modRoot + '/src/alpha/Third.java',
+          edits: [{ from: 0, to: 0, text: 'package alpha;\n' }],
+        },
+      ],
+    });
     workspace.javaQueries.assists.set(file + ':format', {
       ...common,
       purpose: 'format',
@@ -142,6 +155,17 @@ export async function verifySourceActions(page, output) {
   await editor.getByText('1 · count · int', { exact: true }).waitFor();
   assert.ok(await review.isEnabled());
   await editor.getByRole('button', { name: '取消', exact: true }).click();
+  await surface.fill('class Third {}');
+  await editor.getByRole('button', { name: 'Java 操作', exact: true }).click();
+  await editor.getByRole('button', { name: '移动当前类型到包', exact: true }).click();
+  const packageName = editor.getByRole('textbox', { name: '目标包名', exact: true });
+  await packageName.fill('alpha');
+  await packageName.press('Enter');
+  await editor.getByText(/目标路径：.*alpha\/Third.java/).waitFor();
+  await editor.getByRole('button', { name: '接纳整批修改', exact: true }).click();
+  await surface.filter({ hasText: 'package alpha;' }).waitFor();
+  await surface.press('Control+z');
+  assert.equal(await surface.innerText(), 'class Third {}');
   await surface.fill('class Orbit {int n;}');
   await surface.press('Control+.');
   const quick = editor.getByRole('combobox', { name: '快速修复与生成' });

@@ -84,6 +84,7 @@ export type JavaEditPurpose =
   | 'format'
   | 'rename'
   | 'changeSignature'
+  | 'moveType'
   | 'extractLocal'
   | 'extractMethod'
   | 'addOverride'

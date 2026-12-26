@@ -39,8 +39,8 @@ export function useJavaEditor(
   const tracked = new Map<JavaEditorFile, { source: TextContent; changes: ChangeSet; path: string; full: boolean; stop: () => void }>();
   const queue = createJavaQueue(),
     { serialize } = queue;
-  let available = false,
-    changed = false,
+  const available = shallowRef(false);
+  let changed = false,
     disposed = false,
     generation = 0,
     timer: ReturnType<typeof setTimeout> | undefined;
@@ -52,7 +52,7 @@ export function useJavaEditor(
     if (projectReport.value) projectStale.value = true;
     changed ||= local;
     if (locations.value.length || detail.value) referencesStale.value = true;
-    if (available && !problem.value) status.value = '等待更新';
+    if (available.value && !problem.value) status.value = '等待更新';
   }
   function accept(document: JavaEditorFile, result: JavaInspection) {
     results.set(document, result);
@@ -80,7 +80,7 @@ export function useJavaEditor(
     const requested = ++generation;
     hover = undefined;
     clearTimeout(timer);
-    if (available && !disposed)
+    if (available.value && !disposed)
       timer = setTimeout(() => {
         void serialize(async () => {
           if (requested === generation) await refresh();
@@ -96,9 +96,9 @@ export function useJavaEditor(
     if (scanning.value || disposed || !scanAnchor.value) return;
     scanning.value = true;
     try {
-      if (!available) await start();
+      if (!available.value) await start();
       await serialize(async () => {
-        if (!available || disposed) return;
+        if (!available.value || disposed) return;
         await flush();
         const anchor = scanAnchor.value;
         if (!anchor || disposed) return;
@@ -166,7 +166,7 @@ export function useJavaEditor(
           entry.stop();
           tracked.delete(document);
           if (
-            available &&
+            available.value &&
             baseline &&
             !host.isDisposed() &&
             (!sameTextContent(entry.source, baseline.value) || entry.path !== baseline.target.path)
@@ -233,7 +233,7 @@ export function useJavaEditor(
     }
   }
   async function refresh() {
-    if (!available || disposed) return;
+    if (!available.value || disposed) return;
     clearTimeout(timer);
     const requested = ++generation;
     const current = () => !disposed && requested === generation;
@@ -281,12 +281,12 @@ export function useJavaEditor(
   function start() {
     if (preparing) return preparing;
     preparing = serialize(async () => {
-      available = false;
+      available.value = false;
       invalidate(true);
       status.value = '准备 Java 分析';
       problem.value = '';
       await startJavaEditor();
-      available = true;
+      available.value = true;
       for (const entry of tracked.values()) {
         entry.full = true;
       }
@@ -308,7 +308,7 @@ export function useJavaEditor(
     const result = serialize(
       async () => {
         if (
-          !available ||
+          !available.value ||
           disposed ||
           host.active.value !== document ||
           captured !== document.document.content.value ||
@@ -355,8 +355,8 @@ export function useJavaEditor(
         if (disposed) return;
         document = (await host.openSnapshot(location.file, source, temporary)) ?? undefined;
       } else {
-        if (!available) await start();
-        if (!available || disposed) return;
+        if (!available.value) await start();
+        if (!available.value || disposed) return;
         const result = await serialize(() => inspectJavaEditor(location.file, 0, 'source'), 2);
         if (disposed) return;
         document = (await host.openSnapshot(location.file, result.source!, temporary)) ?? undefined;
@@ -472,7 +472,7 @@ export function useJavaEditor(
     return serialize(
       async () => {
         if (
-          !available ||
+          !available.value ||
           !current() ||
           disposed ||
           host.active.value !== document ||
@@ -530,7 +530,7 @@ export function useJavaEditor(
     results.clear();
     verified.clear();
     hover = undefined;
-    if (available || preparing) void serialize(closeJavaEditor).catch(fail);
+    if (available.value || preparing) void serialize(closeJavaEditor).catch(fail);
   });
   return {
     status,
@@ -566,15 +566,17 @@ export function useJavaEditor(
       }),
     assist,
     supports: java,
-    isStarted: () => available || !!preparing,
-    isReady: () => available && !disposed,
+    // A path change drops the old outline. Explicit queries flush the new identity themselves.
+    canQuery: computed(() => available.value && !problem.value && !!host.active.value && java(host.active.value)),
+    isStarted: () => available.value || !!preparing,
+    isReady: () => available.value && !disposed,
     refresh: () => {
       hover = undefined;
       return serialize(refresh);
     },
     refreshSources: (paths: string[], mode: 'files' | 'configure' | 'references') =>
       serialize(async () => {
-        if (!available || disposed) return;
+        if (!available.value || disposed) return;
         invalidate(false);
         if (mode === 'configure') await configureJavaEditor();
         if (paths.length) {

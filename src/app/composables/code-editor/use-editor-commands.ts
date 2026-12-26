@@ -69,7 +69,7 @@ export function useEditorCommands(
     add('关闭其他标签', '标签', '', () => host.closeFiles(host.documents.filter((f) => f !== file && !host.pinned.has(f))));
     add('关闭全部标签', '标签', '', () => host.closeFiles([...host.documents]));
     if (file.dirty.value) add('保存当前文件', '文件', 'Ctrl+S', () => host.save(file));
-    if (host.analysis.supports(file) && host.analysis.displayed.value && !host.analysis.problem.value) {
+    if (host.analysis.canQuery.value) {
       for (const { purpose, label, key } of host.analysis.navigationActions)
         add(label, 'Java', key.replace('Mod', 'Ctrl').replaceAll('-', '+'), () => host.analysis.navigate(purpose));
       if (!file.readOnly) {

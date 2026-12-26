@@ -360,7 +360,7 @@ function closeSearch() {
   treeShown.value = restoreTree;
   focusWorkspace();
 }
-const javaReady = computed(() => Boolean(analysis.displayed.value) && !analysis.problem.value);
+const javaReady = analysis.canQuery;
 const activeOffset = computed(() =>
   active.value ? sourceOffset(active.value.document.content.value, active.value.document.state.value.selection.main.head) : 0,
 );

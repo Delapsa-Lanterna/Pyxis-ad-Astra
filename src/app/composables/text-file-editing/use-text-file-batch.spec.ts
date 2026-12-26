@@ -437,3 +437,47 @@ it('rejects a range splitting CRLF before applying any earlier file of the same 
   expect(host.documents.map((item) => writeTextContent(item.document.content.value))).toEqual([...sources.values()]);
   expect(host.documents.every((item) => !item.dirty.value && !item.pendingPath.value && !item.group.value)).toBe(true);
 });
+
+it('rechecks destination ownership after review and before changing either source', async () => {
+  const { host, batch } = await setup();
+  const proposal = plan();
+  const target = 'M:/sample/tools/Beacon.java';
+  proposal.files[0]!.target = target;
+  sources.set(target, 'class Other {}');
+  try {
+    await expect(
+      batch.apply(proposal, async () => {
+        await host.openFiles([{ path: target }]);
+      }),
+    ).rejects.toThrow('目标路径已被其他文件占用');
+    expect(host.documents.map((file) => file.path.value)).toEqual([...sources.keys()]);
+    expect(host.dirty.value).toBe(false);
+  } finally {
+    sources.delete(target);
+  }
+});
+
+it.each([0, 1])('groups package, call site and path after undo and redo when saving from member %i', async (index) => {
+  const { host, batch } = await setup();
+  const target = 'M:/sample/tools/A.java';
+  const proposal = plan();
+  proposal.files[0]!.target = target;
+  proposal.files[0]!.edits = [{ from: 0, to: 0, text: 'package tools;\r\n' }];
+  proposal.files[1]!.edits = [{ from: 0, to: 0, text: 'import tools.A;\r\n' }];
+  await batch.apply(proposal, async () => {});
+  const [a, b] = host.documents;
+  expect(a!.path.value).toBe(target);
+  b!.undo();
+  expect(a!.path.value).toBe('M:/sample/A.java');
+  expect(writeTextContent(b!.document.content.value)).toBe(sources.get('M:/sample/B.java'));
+  a!.redo();
+  await host.documents[index]!.save();
+  await flushPromises();
+  expect(mocks.write).toHaveBeenCalledTimes(1);
+  const entries = [
+    { path: 'M:/sample/A.java', target, text: 'package tools;\r\nclass A {}\r\n' },
+    { path: 'M:/sample/B.java', target: null, text: 'import tools.A;\r\nclass B {A a;}\r\n' },
+  ];
+  expect(mocks.write.mock.calls[0]![0].files).toEqual([entries[index], entries[1 - index]]);
+  expect(host.dirty.value).toBe(false);
+});
