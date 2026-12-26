@@ -115,6 +115,23 @@ describe('project file operations', () => {
     expect((await inspect()).previous).toBeTruthy();
     expect(project.version(path).fingerprint).toBe(first.fingerprint);
   });
+  it('loads current text and version for exact paths and equivalent Windows spellings', async () => {
+    const { workspace, label, root, project } = await fixture();
+    const path = root + '/notes/Example.txt';
+    const alias = root + '\\NOTES\\example.TXT';
+    const read = (path: string) => workspace.invoke(label, 'load_text_file', { path });
+    project.textFiles.set(path, '');
+    const first = await read(path);
+    expect(first).toMatchObject({ path, text: '' });
+    expect(await read(alias)).toEqual(first);
+    project.textFiles.set(path, '新值\r\n');
+    project.versions.set(path, 'updated');
+    const next = await read(alias);
+    expect(next).toMatchObject({ path, text: '新值\r\n', baseVersions: [{ path, fingerprint: 'updated' }] });
+    expect(await read(path)).toEqual(next);
+    project.textFiles.delete(path);
+    await expect(read(alias)).rejects.toMatchObject({ code: 'text.missing' });
+  });
   it('keeps empty folders, content, case and both replay directions', async () => {
     const { root, project, apply, replay, preview } = await fixture();
     await apply({ kind: 'createDirectory', target: 'sample/empty' });

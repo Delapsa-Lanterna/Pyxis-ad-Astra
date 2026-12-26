@@ -1132,11 +1132,15 @@ export function createBrowserWorkspace(
           ? { sessionId, modRoot: receiver.manifest.modRoot, path: receiver.manifest.modRoot + '/' + payload.relPath }
           : null;
       case 'load_text_file': {
-        const path = [...receiver.textFiles.keys()].find((path) => normalizeFsPath(path) === normalizeFsPath(String(payload.path)));
+        const requested = String(payload.path);
+        let path: string | undefined = requested;
+        if (!receiver.textFiles.has(requested)) {
+          const key = normalizeFsPath(requested);
+          path = [...receiver.textFiles.keys()].find((candidate) => normalizeFsPath(candidate) === key);
+        }
         if (!path) {
-          const binary =
-            receiver.jars.has(String(payload.path)) || gameImages.has(String(payload.path)) || gameAudio.has(String(payload.path));
-          throw Object.assign(new Error(binary ? '该文件为二进制内容' : '文件已删除或移动，' + payload.path), {
+          const binary = receiver.jars.has(requested) || gameImages.has(requested) || gameAudio.has(requested);
+          throw Object.assign(new Error(binary ? '该文件为二进制内容' : '文件已删除或移动，' + requested), {
             code: binary ? 'text.binary' : 'text.missing',
             location: null,
           });
