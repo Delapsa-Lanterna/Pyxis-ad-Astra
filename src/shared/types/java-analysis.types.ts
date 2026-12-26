@@ -12,6 +12,12 @@ export interface JavaEnvironment {
 }
 
 export interface JavaLocation {
+  line?: number | null;
+  column?: number | null;
+  role?: string | null;
+  context?: string | null;
+  sample?: string | null;
+  origin?: string | null;
   file: string;
   version: number;
   range: { start: number; end: number };
@@ -23,7 +29,8 @@ export interface JavaDocumentEdit {
   source: string | null;
   edits: { from: number; to: number; text: string }[];
 }
-export type JavaQueryPurpose = 'document' | 'hover' | 'declaration' | 'references' | 'source';
+export type JavaNavigation = 'declaration' | 'references' | 'peek' | 'implementations' | 'supertypes' | 'subtypes' | 'callers' | 'callees';
+export type JavaQueryPurpose = 'document' | 'hover' | 'diagnostics' | 'occurrences' | JavaNavigation | 'source';
 export interface JavaInspection {
   purpose: JavaQueryPurpose;
   project: string;
@@ -33,9 +40,40 @@ export interface JavaInspection {
   source: string | null;
   origin: string | null;
   archiveKind?: 'attached' | 'decompiled' | null;
-  binding: { name: string; owner: string | null; type: string | null; parameters: string[] | null; binary: boolean | null } | null;
-  diagnostics: { file: string; version: number; start: number; end: number; line: number; message: string; severity: string }[];
-  outline: { name: string; kind: string; depth: number; range: { start: number; end: number } }[];
+  referenceCount?: number | null;
+  inspectedFiles?: number | null;
+  documentation?: string | null;
+  binding: {
+    key?: string | null;
+    kind?: number;
+    superclass?: string | null;
+    interfaces?: string[] | null;
+    constant?: string | number | boolean | null;
+    name: string;
+    owner: string | null;
+    type: string | null;
+    parameters: string[] | null;
+    binary: boolean | null;
+  } | null;
+  diagnostics: {
+    id?: number;
+    column?: number;
+    file: string;
+    version: number;
+    start: number;
+    end: number;
+    line: number;
+    message: string;
+    severity: string;
+  }[];
+  outline: {
+    references?: number | null;
+    detail?: string | null;
+    name: string;
+    kind: string;
+    depth: number;
+    range: { start: number; end: number };
+  }[];
   locations: JavaLocation[];
 }
 export type JavaAssistPurpose = 'complete' | 'signature' | 'imports' | 'rename' | 'validate';

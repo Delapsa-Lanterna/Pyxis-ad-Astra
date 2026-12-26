@@ -74,7 +74,8 @@ final class Protocol {
   record DocumentEdit(
       String file, String previousFile, long version, String source, List<TextEdit> edits) {}
 
-  record OutlineEntry(String name, String kind, int depth, SourceRange range) {}
+  record OutlineEntry(
+      String name, String kind, int depth, SourceRange range, Integer references, String detail) {}
 
   record Inspection(
       String purpose,
@@ -88,7 +89,10 @@ final class Protocol {
       String archiveKind,
       List<Diagnostic> diagnostics,
       List<OutlineEntry> outline,
-      List<SourceLocation> locations) {}
+      List<SourceLocation> locations,
+      String documentation,
+      Integer referenceCount,
+      Integer inspectedFiles) {}
 
   record FileChange(String action, String file, String target, String source, Long version) {}
 
@@ -108,6 +112,7 @@ final class Protocol {
       int start,
       int end,
       int line,
+      int column,
       String file,
       Long version) {}
 
@@ -146,7 +151,16 @@ final class Protocol {
       Object constant,
       List<Argument> arguments) {}
 
-  record SourceLocation(String file, long version, SourceRange range) {}
+  record SourceLocation(
+      String file,
+      long version,
+      SourceRange range,
+      Integer line,
+      Integer column,
+      String context,
+      String role,
+      String sample,
+      String origin) {}
 
   record QueryResult(
       String project,

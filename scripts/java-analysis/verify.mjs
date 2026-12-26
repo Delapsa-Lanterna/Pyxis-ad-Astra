@@ -11,6 +11,7 @@ import { lifecycle, dependencies } from './lifecycle.mjs';
 import { performanceComparison } from './performance.mjs';
 import { incremental } from './incremental.mjs';
 import { binaryNavigation, editorQueries, sourceRefresh } from './editor-queries.mjs';
+import { editorRelations } from './editor-relations.mjs';
 import { sourceActions } from './source-actions.mjs';
 
 const { values } = parseArgs({
@@ -125,6 +126,7 @@ else {
       report.incremental = await incremental(session, work.path('incremental'), javaHome);
       report.editorQueries = {
         ...(await editorQueries(session, work.path('editor-queries'), javaHome)),
+        relations: await editorRelations(session, work.path('editor-relations'), javaHome),
         sourceRefresh: await sourceRefresh(session, work.path('source-refresh'), javaHome),
         binaryNavigation: await binaryNavigation(session, work.path('binary-navigation'), javaHome),
       };

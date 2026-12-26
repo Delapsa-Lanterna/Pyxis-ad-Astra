@@ -17,8 +17,18 @@
         <svg class="code-results-close ui-control-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8" /></svg>
       </n-button>
     </header>
-    <section v-if="selected !== 'changes'" class="code-results-content ui-content-fill ui-content-scroll" aria-label="诊断与引用">
-      <p v-if="selected === 'references' && analysis.detail.value" class="code-signature">{{ analysis.detail.value }}</p>
+    <section
+      ref="results"
+      v-if="selected !== 'changes'"
+      class="code-results-content ui-content-fill ui-content-scroll"
+      aria-label="诊断与引用"
+    >
+      <h3 class="code-result-file ui-control-row" v-if="selected === 'references'">
+        {{ analysis.navigationActions.find((action) => action.purpose === analysis.relation.value)?.label }}
+        <span v-if="analysis.detail.value" class="ui-text-truncate ui-text-muted" :title="analysis.detail.value">{{
+          analysis.detail.value.split('\n', 3).join(' · ')
+        }}</span>
+      </h3>
       <p v-if="selected === 'diagnostics' && analysis.staleFiles.value.size" class="ui-text-muted" role="status">上次诊断 · 待更新</p>
       <p v-else-if="selected === 'references' && analysis.referencesStale.value" class="ui-text-muted" role="status">
         源码已变化，请重新查找引用
@@ -29,20 +39,24 @@
             ? analysis.status.value.includes('就绪')
               ? '已分析的打开文件没有诊断'
               : analysis.status.value
-            : '没有引用位置'
+            : '当前分析范围内没有匹配位置'
         }}
       </p>
       <template v-for="[file, entries] in groupedResults" :key="file">
-        <h3 class="code-result-file ui-text-path ui-text-truncate" :title="file">{{ pathBasename(file) }}</h3>
-        <p class="ui-text-path ui-text-muted ui-text-truncate" :title="file">{{ file }}</p>
+        <h3 class="code-result-file ui-control-row ui-text-path" :title="file">
+          {{ pathBasename(file) }} <span class="ui-text-truncate ui-text-muted">{{ file }}</span>
+        </h3>
         <button
-          v-for="entry in entries"
-          :key="entry.range.start + entry.label"
+          v-for="(entry, index) in entries"
+          :key="entry.range.start + '-' + index"
           class="code-result-entry ui-button ui-control-row ui-control-button"
           :disabled="selected === 'diagnostics' ? analysis.staleFiles.value.has(file) : analysis.referencesStale.value"
           @click="run(() => analysis.locate(entry))"
         >
-          {{ entry.label }}
+          <span class="code-location"
+            ><span>{{ entry.label }}</span
+            ><span v-if="entry.sample" class="ui-text-muted">{{ entry.sample }}</span></span
+          >
         </button>
       </template>
     </section>
@@ -93,7 +107,8 @@
   </section>
 </template>
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref, watch, useTemplateRef } from 'vue';
+import type { JavaLocation } from '@/shared/types';
 import { pathBasename } from '@/shared/lib/paths';
 import type { useJavaEditor } from '@/app/composables/java-analysis/use-java-editor';
 import type { useJavaActions } from '@/app/composables/java-analysis/use-java-actions';
@@ -120,9 +135,15 @@ function reveal(tab: 'references' | 'changes') {
   selected.value = tab;
   emit('open');
 }
-watch([analysis.locations, analysis.detail], ([locations, detail]) => {
-  if (locations.length || detail) reveal('references');
-});
+const results = useTemplateRef<HTMLElement>('results');
+watch(analysis.locations, () => reveal('references'));
+watch(
+  [analysis.locations, selected],
+  () => {
+    if (results.value) results.value.scrollTop = 0;
+  },
+  { flush: 'post' },
+);
 watch(actions.plan, (plan) => {
   if (plan) reveal('changes');
 });
@@ -130,16 +151,39 @@ const feedback = useAppFeedback();
 function run(action: () => Promise<unknown>) {
   void action().catch((error) => feedback.error(error, 'Java 操作失败'));
 }
+const roles: Record<string, string> = {
+  declaration: '声明',
+  import: '导入',
+  call: '调用',
+  read: '读取',
+  write: '写入',
+  update: '读写',
+  type: '类型',
+  subtype: '子类型',
+  supertype: '父类型',
+  implementation: '实现',
+  overrides: '被覆写',
+};
 const groupedResults = computed(() => {
-  const entries =
+  const entries: (JavaLocation & { label: string })[] =
     selected.value === 'diagnostics'
       ? analysis.diagnostics.value.map((entry) => ({
           file: entry.file,
           version: entry.version,
           range: { start: entry.start, end: entry.end },
-          label: `${entry.severity === 'error' ? '错误' : entry.severity === 'warning' ? '警告' : '提示'} · 行 ${entry.line} · ${entry.message}`,
+          label: `${entry.severity === 'error' ? '错误' : entry.severity === 'warning' ? '警告' : '提示'} · 行 ${entry.line}${entry.column ? ', 列 ' + entry.column : ''} · ${entry.message}`,
         }))
-      : analysis.locations.value.map((entry) => ({ ...entry, label: `字符 ${entry.range.start}–${entry.range.end}` }));
+      : analysis.locations.value.map((entry) => ({
+          ...entry,
+          label: [
+            entry.line ? '行 ' + entry.line + ', 列 ' + entry.column : '字符 ' + entry.range.start + '–' + entry.range.end,
+            entry.role ? roles[entry.role] : '',
+            entry.context,
+            entry.origin,
+          ]
+            .filter(Boolean)
+            .join(' · '),
+        }));
   const groups = new Map<string, typeof entries>();
   for (const entry of entries) {
     const group = groups.get(entry.file) ?? [];

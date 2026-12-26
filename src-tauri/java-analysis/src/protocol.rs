@@ -218,12 +218,17 @@ pub struct Inspection {
     pub outline: Vec<OutlineEntry>,
     #[serde(default)]
     pub locations: Vec<SourceLocation>,
+    pub documentation: Option<String>,
+    pub reference_count: Option<u32>,
+    pub inspected_files: Option<u32>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct OutlineEntry {
     pub name: String,
     pub kind: String,
     pub depth: u32,
+    pub references: Option<u32>,
+    pub detail: Option<String>,
     pub range: SourceRange,
 }
 
@@ -379,6 +384,8 @@ pub struct Diagnostic {
     pub start: i32,
     pub end: i32,
     pub line: i32,
+    #[serde(default)]
+    pub column: i32,
     pub file: Option<String>,
     pub version: Option<u64>,
 }
@@ -451,6 +458,12 @@ pub struct SemanticNode {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct SourceLocation {
+    pub line: Option<i32>,
+    pub column: Option<i32>,
+    pub context: Option<String>,
+    pub role: Option<String>,
+    pub sample: Option<String>,
+    pub origin: Option<String>,
     pub file: String,
     pub version: u64,
     pub range: SourceRange,

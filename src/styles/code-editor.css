@@ -21,6 +21,8 @@
   height: 12px;
 }
 .code-java-tools {
+  max-height: min(360px, 65vh);
+  overflow: auto;
   width: 520px;
   max-width: calc(100vw - 32px);
 }

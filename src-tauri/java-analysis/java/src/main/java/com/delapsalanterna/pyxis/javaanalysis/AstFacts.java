@@ -4,9 +4,13 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import org.eclipse.jdt.core.compiler.IProblem;
 import org.eclipse.jdt.core.dom.*;
@@ -52,7 +56,9 @@ public final class AstFacts {
               "end",
               problem.getSourceEnd() + 1,
               "line",
-              problem.getSourceLineNumber()));
+              problem.getSourceLineNumber(),
+              "column",
+              unit.getColumnNumber(problem.getSourceStart()) + 1));
     }
     return object("errors", errors, "diagnostics", problems);
   }
@@ -78,6 +84,28 @@ public final class AstFacts {
     if (binding instanceof IVariableBinding variable) return variable.getVariableDeclaration();
     if (binding instanceof ITypeBinding type) return type.getTypeDeclaration();
     return binding;
+  }
+
+  static List<ITypeBinding> ancestors(ITypeBinding type) {
+    List<ITypeBinding> result = new ArrayList<>();
+    ArrayDeque<ITypeBinding> pending = new ArrayDeque<>();
+    if (type.getSuperclass() != null) pending.add(type.getSuperclass());
+    pending.addAll(List.of(type.getInterfaces()));
+    Set<String> visited = new HashSet<>();
+    while (!pending.isEmpty()) {
+      ITypeBinding found = pending.removeFirst();
+      if (!visited.add(found.getKey())) continue;
+      result.add(found);
+      if (found.getSuperclass() != null) pending.add(found.getSuperclass());
+      pending.addAll(List.of(found.getInterfaces()));
+    }
+    return result;
+  }
+
+  static <T extends ASTNode> T ancestor(ASTNode node, Class<T> type) {
+    for (ASTNode current = node; current != null; current = current.getParent())
+      if (type.isInstance(current)) return type.cast(current);
+    return null;
   }
 
   static boolean qualified(SimpleName name) {

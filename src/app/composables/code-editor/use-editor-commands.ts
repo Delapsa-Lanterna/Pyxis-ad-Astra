@@ -64,8 +64,8 @@ export function useEditorCommands(
     add('关闭全部标签', '标签', '', () => host.closeFiles([...host.documents]));
     if (file.dirty.value) add('保存当前文件', '文件', 'Ctrl+S', () => host.save(file));
     if (host.analysis.supports(file) && host.analysis.displayed.value && !host.analysis.problem.value) {
-      add('跳转声明', 'Java', 'F12', () => host.analysis.navigate('declaration'));
-      add('查找引用', 'Java', 'Shift+F12', () => host.analysis.navigate('references'));
+      for (const { purpose, label, key } of host.analysis.navigationActions)
+        add(label, 'Java', key.replace('Mod', 'Ctrl').replaceAll('-', '+'), () => host.analysis.navigate(purpose));
       if (!file.readOnly) {
         add('重命名符号', 'Java', 'F2', ui.rename);
         add('参数提示', 'Java', 'Ctrl+Shift+Space', () => host.actions.parameters());

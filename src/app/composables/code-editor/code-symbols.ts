@@ -4,6 +4,8 @@ import { sourceOffset, type TextContent } from '@/shared/runtime/text-content';
 import { textStream, type TextSyntax } from '@/shared/runtime/text-syntax';
 
 export interface CodeSymbol {
+  references?: number | null;
+  detail?: string | null;
   name: string;
   kind: string;
   depth: number;

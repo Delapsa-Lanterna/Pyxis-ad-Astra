@@ -43,7 +43,7 @@ final class SourceRename {
           "engine.source_required", "Binary declarations are read-only", file, request.offset());
     ITypeBinding record =
         target instanceof IVariableBinding variable && variable.isRecordComponent()
-            ? ancestor(selected, RecordDeclaration.class).resolveBinding()
+            ? AstFacts.ancestor(selected, RecordDeclaration.class).resolveBinding()
             : null;
     if (record != null) {
       for (IVariableBinding field : record.getDeclaredFields())
@@ -80,7 +80,7 @@ final class SourceRename {
       } while (expanded);
       for (IMethodBinding known : methods) {
         keys.add(known.getKey());
-        for (ITypeBinding ancestor : ancestors(known.getDeclaringClass()))
+        for (ITypeBinding ancestor : AstFacts.ancestors(known.getDeclaringClass()))
           if (!ancestor.isFromSource())
             for (IMethodBinding external : ancestor.getDeclaredMethods())
               if (known.overrides(external)) conflicts.add("binary_override_contract");
@@ -137,7 +137,7 @@ final class SourceRename {
         if (other.getName().equals(next) && Arrays.equals(parameters(method), parameters(other)))
           conflicts.add("method_signature_collision");
     if (!conflicts.isEmpty()) return;
-    final MethodDeclaration localScope = ancestor(selected, MethodDeclaration.class);
+    final MethodDeclaration localScope = AstFacts.ancestor(selected, MethodDeclaration.class);
     for (var entry : project.asts.entrySet()) {
       List<Protocol.TextEdit> changes = new ArrayList<>();
       entry
@@ -156,7 +156,7 @@ final class SourceRename {
                         && variable.isField()
                         && !name.isDeclaration()
                         && !AstFacts.qualified(name)
-                        && ancestor(name, Javadoc.class) == null)
+                        && AstFacts.ancestor(name, Javadoc.class) == null)
                       replacement = fieldName(name, variable, next);
                   } else if (binding instanceof IVariableBinding variable
                       && !variable.isField()
@@ -164,7 +164,7 @@ final class SourceRename {
                       && current instanceof IVariableBinding field
                       && field.isField()
                       && name.getIdentifier().equals(next)
-                      && ancestor(name, MethodDeclaration.class) == localScope
+                      && AstFacts.ancestor(name, MethodDeclaration.class) == localScope
                       && !AstFacts.qualified(name))
                     replacement = fieldName(name, field, field.getName());
                   if (replacement != null)
@@ -298,22 +298,6 @@ final class SourceRename {
         .toArray(String[]::new);
   }
 
-  private static List<ITypeBinding> ancestors(ITypeBinding type) {
-    List<ITypeBinding> result = new ArrayList<>();
-    ArrayDeque<ITypeBinding> pending = new ArrayDeque<>();
-    if (type.getSuperclass() != null) pending.add(type.getSuperclass());
-    pending.addAll(List.of(type.getInterfaces()));
-    Set<String> visited = new HashSet<>();
-    while (!pending.isEmpty()) {
-      ITypeBinding found = pending.removeFirst();
-      if (!visited.add(found.getKey())) continue;
-      result.add(found);
-      if (found.getSuperclass() != null) pending.add(found.getSuperclass());
-      pending.addAll(List.of(found.getInterfaces()));
-    }
-    return result;
-  }
-
   private static String fieldName(SimpleName name, IVariableBinding field, String next) {
     ITypeBinding owner = field.getDeclaringClass();
     if (Flags.isStatic(field.getModifiers())) return owner.getQualifiedName() + "." + next;
@@ -328,12 +312,6 @@ final class SourceRename {
         return (enclosing.isSubTypeCompatible(owner) ? "this." : owner.getName() + ".this.") + next;
     }
     throw new IllegalStateException("Field context unavailable");
-  }
-
-  private static <T extends ASTNode> T ancestor(ASTNode node, Class<T> type) {
-    for (ASTNode current = node; current != null; current = current.getParent())
-      if (type.isInstance(current)) return type.cast(current);
-    return null;
   }
 
   private static ASTNode scope(ASTNode name) {

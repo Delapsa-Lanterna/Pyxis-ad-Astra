@@ -7,13 +7,20 @@ export async function verifyJavaQueries(page, output) {
   const editor = await openEditorSample(page);
   const source = '// 星🪐\r\nimport pkg.Library;\r\nclass Orbit { Object run(){ return Library.value(); } }';
   await page.evaluate(
-    ({ source }) => {
+    async ({ source }) => {
       const workspace = Reflect.get(globalThis, 'browserWorkspace');
       const root = workspace.projects.find(
         /** @param {{manifest:{modRoot:string}}} project */ (project) => project.manifest.modRoot.endsWith('/code_sample'),
       ).manifest.modRoot;
       const file = root + '/src/Third.java',
-        reference = root.replace('/code_sample', '/reference_sample') + '/src/Library.java';
+        library = workspace.projects[2],
+        reference = library.manifest.modRoot + '/src/Library.java',
+        librarySource = 'class Library { static String value(){ return "fixture"; } }';
+      library.textFiles.set(reference, librarySource);
+      await workspace.invoke('main', 'set_reference_sources', {
+        sessionIds: [library.manifest.sessionId],
+        order: workspace.projects.map(/** @param {{manifest:{sessionId:string}}} item */ (item) => item.manifest.sessionId),
+      });
       const fact = {
         purpose: 'document',
         project: 'sample',
@@ -36,15 +43,33 @@ export async function verifyJavaQueries(page, output) {
         ],
         outline: [
           { name: 'Orbit', kind: 'TypeDeclaration', depth: 0, range: { start: source.indexOf('Orbit'), end: source.indexOf('Orbit') + 5 } },
-          { name: 'run', kind: 'MethodDeclaration', depth: 1, range: { start: source.indexOf('run'), end: source.indexOf('run') + 3 } },
+          {
+            name: 'run',
+            kind: 'MethodDeclaration',
+            depth: 1,
+            references: 1,
+            detail: 'Orbit.run()',
+            range: { start: source.indexOf('run'), end: source.indexOf('run') + 3 },
+          },
         ],
-        locations: [{ file: reference, version: 1, range: { start: 6, end: 13 } }],
+        locations: [
+          {
+            file: reference,
+            version: 1,
+            range: { start: 6, end: 13 },
+            context: 'Library.value',
+            sample: 'class Library',
+            line: 1,
+            column: 7,
+            role: 'call',
+          },
+        ],
       };
       workspace.javaQueries.facts.set(file, fact);
       workspace.javaQueries.facts.set(reference, {
         ...fact,
         file: reference,
-        source: 'class Library { static String value(){ return "fixture"; } }',
+        source: librarySource,
         locations: [],
         diagnostics: [],
         outline: [
@@ -87,6 +112,17 @@ export async function verifyJavaQueries(page, output) {
   assert.match(retained.status ?? '', /等待更新/);
   await editor.getByRole('status').filter({ hasText: 'Java 分析就绪' }).waitFor();
   assert.equal(await editor.getByRole('button', { name: 'run', exact: true }).isEnabled(), true);
+  await editor.getByRole('button', { name: '查看 run 的 1 处引用', exact: true }).click();
+  await editor.getByRole('button', { name: /行 1, 列 7 · 调用 · Library.value/ }).waitFor();
+  for (const [key, label] of /** @type {const} */ ([
+    ['Alt+F12', '预览声明'],
+    ['Control+F12', '查找实现'],
+    ['Control+Alt+h', '查找调用方'],
+  ])) {
+    await surface.press(key);
+    await editor.getByRole('heading', { name: new RegExp('^' + label) }).waitFor();
+    assert.equal(await surface.getAttribute('contenteditable'), 'true');
+  }
   await editor.getByRole('button', { name: 'Java 操作', exact: true }).click();
   await editor.getByRole('button', { name: '查找引用', exact: true }).click();
   await editor.getByText('fixture-api.jar', { exact: false }).waitFor();
@@ -116,5 +152,18 @@ export async function verifyJavaQueries(page, output) {
   assert.ok(await editor.getByText('复制', { exact: true }).count());
   assert.equal(await editor.getByText('粘贴', { exact: true }).count(), 0);
   await surface.press('Escape');
+  await page.evaluate(() =>
+    Reflect.get(globalThis, 'browserWorkspace').invoke('main', 'set_reference_sources', { sessionIds: [], order: [] }),
+  );
+  await editor.getByRole('tab', { name: /引用，只读/ }).waitFor({ state: 'detached' });
+  await editor.getByRole('tab', { name: /Third.java/ }).click();
+  await editor.getByRole('status').filter({ hasText: 'Java 分析就绪' }).waitFor();
+  await surface.press('F12');
+  await editor
+    .getByText(/文件已不在当前引用范围内/)
+    .first()
+    .waitFor();
+  assert.equal(await editor.getByRole('tab', { name: /引用，只读/ }).count(), 0);
+  assert.equal(await editor.getByRole('status').filter({ hasText: 'Java 分析就绪' }).count(), 1);
   return [{ name: 'fixture diagnostics, outline, references, Ctrl-click import declaration and read-only snapshot', pass: true }];
 }

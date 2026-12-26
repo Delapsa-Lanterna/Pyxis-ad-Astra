@@ -778,3 +778,34 @@ it('visits project data in both directions without starting Java and restores a 
   expect(mocks.start).not.toHaveBeenCalled();
   expect(mocks.inspect).not.toHaveBeenCalled();
 });
+
+it('separates a peek from navigation, using the CRLF range as the authority for opening the result', async () => {
+  const { analysis, document } = await open();
+  await analysis.start();
+  const inspect = mocks.inspect.getMockImplementation()!;
+  mocks.inspect.mockImplementation(async (...args) => ({
+    ...(await inspect(...args)),
+    locations: [
+      {
+        file: document.path.value,
+        version: 2,
+        range: { start: 14, end: 19 },
+        context: 'Orbit',
+        role: 'declaration',
+        sample: 'class Orbit {}',
+        line: null,
+        column: null,
+      },
+    ],
+    binding: { name: 'Orbit', type: 'Orbit', owner: null, binary: false, parameters: null },
+    documentation: 'Current source',
+  }));
+  await analysis.navigate('peek', 4);
+  expect(analysis.relation.value).toBe('peek');
+  expect(analysis.detail.value).toContain('Current source');
+  expect(analysis.locations.value[0]?.context).toBe('Orbit');
+  expect(analysis.back.value).toHaveLength(0);
+  await analysis.locate(analysis.locations.value[0]!);
+  expect(document.document.state.value.selection.main.head).toBe(13);
+  expect(analysis.back.value).toHaveLength(1);
+});

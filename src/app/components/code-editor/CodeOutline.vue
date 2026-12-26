@@ -15,25 +15,35 @@
     <p v-if="stale" class="ui-text-muted" role="status">上次大纲 · 待更新</p>
     <p v-else-if="!entries.length" class="ui-text-muted">{{ status }}</p>
     <p v-else-if="!visible.length" class="ui-text-muted">没有匹配项</p>
-    <button
-      v-for="entry in visible"
-      :key="entry.range.start"
-      class="code-outline-entry ui-button ui-control-row ui-control-button"
-      :class="{ active: current === entry }"
-      :style="{ '--outline-depth': Math.min(entry.depth, 8) }"
-      :disabled="stale"
-      :title="entry.name"
-      :aria-label="entry.name"
-      :aria-current="current === entry ? 'location' : undefined"
-      @click="emit('locate', entry.range)"
-    >
-      <svg class="ui-control-icon" viewBox="0 0 16 16" aria-hidden="true">
-        <path
-          :d="entry.kind === 'MethodDeclaration' ? 'M3 5h10v6H3zM6 2v3m4-3v3m-4 6v3m4-3v3' : 'm8 2 6 3v6l-6 3-6-3V5zm-6 3 6 3 6-3M8 8v6'"
-        />
-      </svg>
-      <span class="ui-text-truncate">{{ entry.name }}</span>
-    </button>
+    <div v-for="entry in visible" :key="entry.range.start" class="ui-control-row code-outline-row">
+      <button
+        class="code-outline-entry ui-button ui-control-row ui-control-button"
+        :class="{ active: current === entry }"
+        :style="{ '--outline-depth': Math.min(entry.depth, 8) }"
+        :disabled="stale"
+        :title="entry.detail || entry.name"
+        :aria-label="entry.name"
+        :aria-current="current === entry ? 'location' : undefined"
+        @click="emit('locate', entry.range)"
+      >
+        <svg class="ui-control-icon" viewBox="0 0 16 16" aria-hidden="true">
+          <path
+            :d="entry.kind === 'MethodDeclaration' ? 'M3 5h10v6H3zM6 2v3m4-3v3m-4 6v3m4-3v3' : 'm8 2 6 3v6l-6 3-6-3V5zm-6 3 6 3 6-3M8 8v6'"
+          />
+        </svg>
+        <span class="ui-text-truncate">{{ entry.name }}</span>
+      </button>
+      <button
+        v-if="entry.references != null"
+        class="ui-button ui-control-button ui-text-muted code-reference-count"
+        :disabled="stale"
+        :aria-label="'查看 ' + entry.name + ' 的 ' + entry.references + ' 处引用'"
+        :title="(entry.detail || entry.name) + ' · ' + entry.references + ' 处引用'"
+        @click="emit('references', entry.range)"
+      >
+        {{ entry.references }}
+      </button>
+    </div>
     <n-button v-if="visible.length < filtered.length" size="small" @click="limit += 200"
       >显示更多 ({{ filtered.length - visible.length }})</n-button
     >
@@ -54,7 +64,7 @@ const props = defineProps<{
 }>();
 useContextMenuScope({ identity: () => props.file, canRefresh: () => !!props.refresh, refresh: (current) => props.refresh?.(current) });
 const current = computed(() => !props.stale && props.entries.findLast((entry) => entry.range.start <= props.offset));
-const emit = defineEmits<{ locate: [range: CodeSymbol['range']] }>();
+const emit = defineEmits<{ locate: [range: CodeSymbol['range']]; references: [range: CodeSymbol['range']] }>();
 const query = ref(''),
   limit = ref(200);
 watch(
@@ -66,7 +76,7 @@ watch(
 );
 const filtered = computed(() => {
   const term = props.entries.length > 12 && query.value.trim().toLowerCase();
-  return term ? props.entries.filter((entry) => entry.name.toLowerCase().includes(term)) : props.entries;
+  return term ? props.entries.filter((entry) => (entry.name + ' ' + (entry.detail ?? '')).toLowerCase().includes(term)) : props.entries;
 });
 const visible = computed(() => filtered.value.slice(0, limit.value));
 function first(event: KeyboardEvent) {

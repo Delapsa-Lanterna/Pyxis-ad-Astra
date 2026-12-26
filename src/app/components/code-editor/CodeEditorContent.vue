@@ -104,8 +104,15 @@
         >
           <template #trigger><CodeToolButton label="Java 操作" path="m5 4-4 4 4 4m6-8 4 4-4 4M9 2 7 14" :disabled="!javaReady" /></template>
           <div class="code-java-tools action-group">
-            <n-button size="small" :disabled="!javaReady" @click="run(() => analysis.navigate('declaration'))">跳转声明</n-button>
-            <n-button size="small" :disabled="!javaReady" @click="run(() => analysis.navigate('references'))">查找引用</n-button>
+            <n-button
+              v-for="item in analysis.navigationActions"
+              :key="item.purpose"
+              size="small"
+              :disabled="!javaReady"
+              :title="item.key.replace('Mod', 'Ctrl').replaceAll('-', '+')"
+              @click="run(() => analysis.navigate(item.purpose))"
+              >{{ item.label }}</n-button
+            >
             <n-button size="small" :disabled="!javaReady || active.readOnly" @click="run(() => actions.parameters())">参数提示</n-button>
             <n-button size="small" :disabled="!javaReady || active.readOnly" @click="run(() => actions.prepare('imports'))"
               >整理导入</n-button
@@ -168,6 +175,7 @@
           :file="active.path.value"
           :refresh="semantic ? analysis.refresh : active.readOnly ? undefined : host.refresh"
           @locate="locateSymbol"
+          @references="(range) => run(() => analysis.navigate('references', displayOffset(active!.document.content.value, range.start)))"
         />
       </template>
       <template #text>
@@ -239,7 +247,7 @@ import { indentUnit } from '@codemirror/language';
 import { syntaxLabels } from '@/shared/runtime/text-syntax';
 import { outlineNames, sourceSymbols, type CodeSymbol } from '@/app/composables/code-editor/code-symbols';
 import { pathBasename } from '@/shared/lib/paths';
-import { newlineLabel, sourceOffset, type TextContent } from '@/shared/runtime/text-document';
+import { newlineLabel, sourceOffset, displayOffset, type TextContent } from '@/shared/runtime/text-document';
 import { useCodeEditorWindow } from '@/app/composables/code-editor/use-code-editor-window';
 import type { TextFile } from '@/app/composables/text-file-editing/use-text-file';
 import TextEditorSurface from '@/shared/ui/TextEditorSurface.vue';

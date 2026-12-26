@@ -1,8 +1,9 @@
 import type { EditorView } from '@codemirror/view';
 import { nextTick, shallowReactive, computed, onScopeDispose, shallowRef, watch, type Ref } from 'vue';
 import { ChangeSet } from '@codemirror/state';
+import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import { createJavaQueue } from './java-editor-queue';
-import { javaEditorExtensions, javaDiagnosticMarks } from './java-editor-extensions';
+import { javaEditorExtensions, javaDiagnosticMarks, javaNavigation } from './java-editor-extensions';
 import { startJavaEditor, closeJavaEditor, syncJavaEditor, inspectJavaEditor, configureJavaEditor } from '@/services/java-analysis.service';
 import { assistJavaEditor, refreshJavaSources } from '@/services/java-analysis.service';
 import {
@@ -15,7 +16,7 @@ import {
 } from '@/shared/runtime/text-document';
 import { AppError, errorCodeOf, errorDiagnosticOf } from '@/shared/lib/errors';
 import { normalizeFsPath, pathBelongsToRoot } from '@/shared/lib/paths';
-import type { JavaInspection, JavaLocation, JavaQueryPurpose, JavaAssistPurpose } from '@/shared/types';
+import type { JavaInspection, JavaLocation, JavaQueryPurpose, JavaAssistPurpose, JavaNavigation } from '@/shared/types';
 import type { JavaEditorFile, JavaEditorFiles } from './java-editor-files';
 import { debugLog, recordQueuedLog } from '@/shared/runtime/app-log-queue';
 
@@ -31,6 +32,7 @@ export function useJavaEditor(
     results = shallowReactive(new Map<JavaEditorFile, JavaInspection>()),
     verified = shallowReactive(new Set<JavaEditorFile>()),
     referencesStale = shallowRef(false);
+  const relation = shallowRef<JavaNavigation>('references');
   const locations = shallowRef<JavaLocation[]>([]),
     detail = shallowRef('');
   const archives = shallowReactive(new WeakMap<JavaEditorFile, { label: string; origin: string }>());
@@ -285,7 +287,7 @@ export function useJavaEditor(
           ? result
           : null;
       },
-      purpose === 'hover' ? 1 : 2,
+      purpose === 'hover' || purpose === 'occurrences' ? 1 : 2,
     ).catch((error) => {
       if (host.active.value === document && captured === document.document.content.value && file === document.path.value) fail(error);
       return null;
@@ -366,7 +368,7 @@ export function useJavaEditor(
     });
   }
   function locate(location: JavaLocation, position?: number) {
-    return visit(location, position);
+    return visit({ file: location.file, range: location.range }, position);
   }
   function travel(direction: 'back' | 'forward') {
     return queueNavigation(async () => {
@@ -380,20 +382,34 @@ export function useJavaEditor(
       if (target.scroll && host.active.value?.path.value === target.location.file) view?.()?.dispatch({ effects: target.scroll });
     });
   }
-  function navigate(purpose: 'declaration' | 'references', position?: number) {
+  function navigate(purpose: JavaNavigation, position?: number) {
     return inspect(purpose, position).then(async (result) => {
       if (!result) return;
+      if (purpose === 'declaration' && result.locations[0]) {
+        await locate(result.locations[0], position);
+        return;
+      }
+      relation.value = purpose;
       referencesStale.value = false;
       locations.value = result.locations;
       detail.value = signature(result);
-      if (purpose === 'declaration' && result.locations[0]) await locate(result.locations[0], position);
     });
   }
   function signature(result: JavaInspection) {
     const binding = result.binding;
-    return binding
-      ? `${binding.type ?? ''} ${binding.owner ? binding.owner + '.' : ''}${binding.name}${binding.parameters ? '(' + binding.parameters.join(', ') + ')' : ''}${result.origin ? '\n' + result.origin : ''}`
-      : '';
+    if (!binding) return '';
+    const name = (binding.owner ? binding.owner + '.' : '') + binding.name;
+    const type = binding.type && binding.type !== name && !binding.type.endsWith('.' + name) ? binding.type + ' ' : '';
+    const params = binding.parameters ? '(' + binding.parameters.join(', ') + ')' : '';
+    const hierarchy = [binding.superclass, ...(binding.interfaces ?? [])].filter((item) => item && item !== 'java.lang.Object');
+    return [
+      type + name + params + (binding.constant != null ? ' = ' + String(binding.constant) : ''),
+      hierarchy.join(' · '),
+      result.origin,
+      result.documentation,
+    ]
+      .filter(Boolean)
+      .join('\n');
   }
   const displayed = computed(() => (host.active.value ? results.get(host.active.value) : undefined));
   const current = computed(() => (host.active.value && verified.has(host.active.value) ? displayed.value : undefined));
@@ -452,7 +468,16 @@ export function useJavaEditor(
     );
   }
   const diagnostics = computed(() => [...results.values()].flatMap((result) => result.diagnostics));
-  const commands = javaEditorExtensions({ inspect, navigate, signature, fail });
+  const feedback = useAppFeedback();
+  const commands = javaEditorExtensions({
+    active: () => host.active.value,
+    inspect,
+    navigate,
+    signature,
+    fail(error) {
+      if (!disposed) feedback.error(error, 'Java 导航失败');
+    },
+  });
   const extensions = computed(() => {
     const result = current.value;
     return result?.diagnostics.length ? [commands, javaDiagnosticMarks(host.active.value!, result)] : commands;
@@ -475,6 +500,8 @@ export function useJavaEditor(
     displayed,
     staleFiles,
     referencesStale,
+    relation,
+    navigationActions: javaNavigation,
     diagnostics,
     archives,
     locations,

@@ -82,10 +82,24 @@ final class EditorQueries {
       return result;
     }
     project.analyze();
+    if (input.purpose().equals("diagnostics")) {
+      var problems = new JsonArray();
+      for (var path : new TreeSet<>(project.asts.keySet())) {
+        for (var raw : project.summaries.get(path).getAsJsonArray("diagnostics")) {
+          var diagnostic = raw.getAsJsonObject().deepCopy();
+          diagnostic.addProperty("file", path);
+          diagnostic.addProperty("version", project.versions.get(path));
+          problems.add(diagnostic);
+        }
+      }
+      result.addProperty("inspectedFiles", project.asts.size());
+      result.add("diagnostics", problems);
+      return result;
+    }
     CompilationUnit unit =
         binary == null ? project.asts.get(file) : project.binaries.unit(project, binary);
     if (binary != null && input.purpose().equals("document")) {
-      result.add("outline", outline(unit));
+      result.add("outline", counts(project, outline(unit)));
       return result;
     }
     if (input.purpose().equals("document")) {
@@ -96,11 +110,9 @@ final class EditorQueries {
         diagnostic.getAsJsonObject().addProperty("version", project.versions.get(file));
       }
       result.add("diagnostics", diagnostics);
-      result.add("outline", summary.getAsJsonArray("outline"));
+      result.add("outline", counts(project, summary.getAsJsonArray("outline")));
       return result;
     }
-    if (!List.of("hover", "declaration", "references").contains(input.purpose()))
-      throw new IllegalArgumentException("Unknown editor query purpose");
     int length = binary == null ? copy.getBuffer().getLength() : binary.text().length();
     if (length == 0) return result;
     if (input.offset() < 0 || input.offset() > length)
@@ -117,20 +129,19 @@ final class EditorQueries {
     IBinding resolved = AstFacts.binding(selected);
     if (resolved != null && resolved.getJavaElement() != null)
       result.addProperty("origin", resolved.getJavaElement().getPath().toOSString());
-    if (!input.purpose().equals("hover")) {
-      JsonArray locations = new JsonArray();
-      for (JsonObject location : project.impact.locations(binding.key()))
-        if (location.get("declaration").getAsBoolean() == input.purpose().equals("declaration"))
-          locations.add(location);
-      if (locations.isEmpty() && input.purpose().equals("declaration")) {
-        JsonObject target =
-            binary == null ? null : BinarySources.location(binary, unit, binding.key());
-        if (target == null) target = project.binaries.declaration(project, resolved);
-        if (target != null) locations.add(target);
-      }
-      result.add("locations", locations);
-    }
+    new EditorRelations(project, input.purpose())
+        .populate(result, file, binary, unit, resolved, binding.key());
     return result;
+  }
+
+  static JsonArray counts(AnalysisProject project, JsonArray summary) {
+    var items = summary.deepCopy();
+    for (var row : items) {
+      var item = row.getAsJsonObject();
+      if (item.has("key") && !item.get("key").isJsonNull())
+        item.addProperty("references", project.impact.references(item.get("key").getAsString()));
+    }
+    return items;
   }
 
   static JsonArray outline(CompilationUnit unit) {
@@ -142,14 +153,34 @@ final class EditorQueries {
             SimpleName name =
                 node instanceof AbstractTypeDeclaration type
                     ? type.getName()
-                    : node instanceof MethodDeclaration method ? method.getName() : null;
+                    : node instanceof MethodDeclaration method
+                        ? method.getName()
+                        : node instanceof VariableDeclarationFragment variable
+                                && node.getParent() instanceof FieldDeclaration
+                            ? variable.getName()
+                            : node instanceof EnumConstantDeclaration constant
+                                ? constant.getName()
+                                : node instanceof AnnotationTypeMemberDeclaration member
+                                    ? member.getName()
+                                    : null;
             if (name == null) return;
             int depth = 0;
             for (ASTNode parent = node.getParent(); parent != null; parent = parent.getParent())
               if (parent instanceof AbstractTypeDeclaration || parent instanceof MethodDeclaration)
                 depth++;
+            IBinding target = name.resolveBinding();
             outline.add(
                 AstFacts.object(
+                    "key",
+                    target == null || target.isRecovered()
+                        ? null
+                        : AstFacts.declaration(target).getKey(),
+                    "detail",
+                    target instanceof IMethodBinding method
+                        ? EditorRelations.signature(method)
+                        : target instanceof IVariableBinding variable
+                            ? variable.getType().getQualifiedName()
+                            : null,
                     "name",
                     name.getIdentifier(),
                     "kind",

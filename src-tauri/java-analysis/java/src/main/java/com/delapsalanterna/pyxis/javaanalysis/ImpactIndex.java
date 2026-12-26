@@ -179,6 +179,23 @@ final class ImpactIndex {
     files.put(file, new Facts(shape(unit), uses, keys));
   }
 
+  JsonObject declaration(String key) {
+    var index = references.get(key);
+    if (index != null)
+      for (var file : index.values())
+        for (var location : file) if (location.declaration()) return location.json();
+    return null;
+  }
+
+  int references(String key) {
+    var index = references.get(key);
+    int total = 0;
+    if (index != null)
+      for (var file : index.values())
+        for (var location : file) if (!location.declaration()) total++;
+    return total;
+  }
+
   List<JsonObject> locations(String key) {
     Map<String, List<Location>> found = references.get(key);
     return found == null

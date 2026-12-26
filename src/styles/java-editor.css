@@ -25,6 +25,43 @@
   background: var(--color-primary);
   color: var(--color-on-primary);
 }
+.code-symbol-help {
+  max-height: min(380px, 40vh);
+  max-width: min(520px, 75vw);
+  overflow: auto;
+}
+.code-symbol-help .action-group {
+  margin-top: 6px;
+}
+.code-doc-link {
+  color: var(--color-primary);
+}
+.code-reference-count {
+  min-width: 24px;
+  flex-shrink: 0;
+}
+.code-reference-count:hover,
+.code-doc-link:hover {
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+.code-occurrence {
+  background: var(--color-primary-soft);
+}
+.code-occurrence-declaration {
+  border-bottom: 2px solid var(--color-primary);
+}
+.code-occurrence-write {
+  border-bottom: 2px solid var(--color-warning);
+}
+.code-location {
+  display: grid;
+  gap: 2px;
+  white-space: pre-wrap;
+}
+.code-outline-row .code-outline-entry {
+  min-width: 0;
+}
 .code-outline {
   height: 100%;
   padding: 8px;
