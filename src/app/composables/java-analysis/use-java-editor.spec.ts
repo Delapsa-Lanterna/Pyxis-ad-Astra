@@ -41,6 +41,7 @@ const mocks = vi.hoisted(() => ({
   assist: vi.fn<typeof assistJavaEditor>(),
   close: vi.fn(async () => {}),
   invalidate: vi.fn(),
+  info: vi.fn(),
   log: vi.fn(),
 }));
 vi.mock('@/shared/runtime/app-log-queue', async (importOriginal) => ({
@@ -69,7 +70,9 @@ vi.mock('@/services/text-file-editing.service', () => ({
 }));
 vi.mock('@/services/code-editor.service', () => ({ subscribeCodeEditor: async () => {}, finishCodeEditorOpen: async () => {} }));
 vi.mock('@/orchestrators/project-sync.orchestrator', async () => await import('@/test/unit/project-changes'));
-vi.mock('@/app/composables/use-app-feedback', () => ({ useAppFeedback: () => ({ error: vi.fn(), choose: async () => 'discard' }) }));
+vi.mock('@/app/composables/use-app-feedback', () => ({
+  useAppFeedback: () => ({ error: vi.fn(), info: mocks.info, choose: async () => 'discard' }),
+}));
 enableAutoUnmount(afterEach);
 beforeEach(() => {
   vi.clearAllMocks();
@@ -1056,6 +1059,52 @@ it('lets explicit requests publish the new path before a replacement outline or 
   expect(mocks.inspect).toHaveBeenLastCalledWith(original, 2, 'references');
 });
 
+it('uses the reported source line and a single navigation entry only for matching source text', async () => {
+  const { host, analysis, document } = await open();
+  const file = 'M:/sample/src/other/Orbit.java';
+  const from = document.path.value;
+  const declaration = { file, version: 1, range: { start: 14, end: 19 } };
+  const match = {
+    purpose: 'type' as const,
+    project: 'sample',
+    revision: 1,
+    total: 1,
+    entries: [],
+    parents: [],
+    locations: [],
+    declaration,
+  };
+  mocks.browse.mockResolvedValue(match);
+  await analysis.openType('other.Orbit', undefined, { sourceName: 'Orbit.java', line: 2 });
+  expect(host.active.value!.path.value).toBe(file);
+  const state = host.active.value!.document.state.value;
+  expect(state.selection.main.head).toBe(state.doc.line(2).from);
+  expect(mocks.info).not.toHaveBeenCalled();
+  await analysis.travel('back');
+  expect(host.active.value!.path.value).toBe(from);
+  await analysis.travel('forward');
+  expect(host.active.value!.path.value).toBe(file);
+  for (const frame of [
+    { line: 12, sourceName: 'Orbit.java' },
+    { line: 1, sourceName: 'Other.java' },
+  ]) {
+    await analysis.openType('other.Orbit', undefined, frame);
+    expect(host.active.value!.document.state.value.selection.main.head).toBe(13);
+    expect(mocks.info).toHaveBeenLastCalledWith(expect.stringContaining(frame.sourceName));
+  }
+  const archive = 'jar:file:/example.jar!/sample/Orbit.java';
+  const initial = mocks.inspect.getMockImplementation()!;
+  mocks.inspect.mockImplementation(async (file, offset, purpose) => ({
+    ...(await initial(file, offset, purpose)),
+    archiveKind: 'decompiled',
+    source: 'class Orbit {}',
+    origin: 'M:/example.jar',
+  }));
+  mocks.browse.mockResolvedValue({ ...match, declaration: { file: archive, version: 1, range: { start: 6, end: 11 } } });
+  await analysis.openType('sample.Orbit', undefined, { sourceName: 'Orbit.java', line: 1 });
+  expect(host.active.value!.document.state.value.selection.main.head).toBe(6);
+  expect(mocks.info).toHaveBeenLastCalledWith(expect.stringContaining('反编译'));
+});
 it('resolves a type before the first tab and drops stale lookups when its source changes', async () => {
   const {
     value: { host, analysis },
@@ -1146,6 +1195,8 @@ it('navigates loose game scripts by the exact binary type without registering th
   });
   await expect(analysis.openType('data.scripts.Stats$Missing')).rejects.toThrow('找不到类型');
   expect(host.documents).toHaveLength(0);
+  await analysis.openType(name, undefined, { sourceName: 'Stats.java', line: 2 });
+  expect(host.active.value!.document.state.value.selection.main.head).toBe(source.indexOf('class Stats') - 1);
   await analysis.openType(name);
   const document = host.active.value!;
   expect(document.path.value).toBe(file);

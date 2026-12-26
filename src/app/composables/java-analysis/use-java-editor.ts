@@ -15,7 +15,7 @@ import {
   type TextContent,
 } from '@/shared/runtime/text-document';
 import { AppError, errorCodeOf, errorDiagnosticOf } from '@/shared/lib/errors';
-import { normalizeFsPath, pathBelongsToRoot } from '@/shared/lib/paths';
+import { normalizeFsPath, pathBelongsToRoot, pathBasename } from '@/shared/lib/paths';
 import type {
   JavaGameArgument,
   JavaBrowseRequest,
@@ -27,6 +27,11 @@ import type {
 } from '@/shared/types';
 import type { JavaEditorFile, JavaEditorFiles } from './java-editor-files';
 import { debugLog, recordQueuedLog } from '@/shared/runtime/app-log-queue';
+
+interface StackPosition {
+  sourceName: string;
+  line: number;
+}
 
 export function useJavaEditor(
   host: JavaEditorFiles,
@@ -50,7 +55,7 @@ export function useJavaEditor(
   const relation = shallowRef<JavaNavigation>('references');
   const locations = shallowRef<JavaLocation[]>([]),
     detail = shallowRef('');
-  const archives = shallowReactive(new WeakMap<JavaEditorFile, { label: string; origin: string }>());
+  const archives = shallowReactive(new WeakMap<JavaEditorFile, { label: string; origin: string; decompiled: boolean }>());
   const tracked = new Map<JavaEditorFile, { source: TextContent; changes: ChangeSet; path: string; full: boolean; stop: () => void }>();
   const queue = createJavaQueue(),
     { serialize } = queue;
@@ -367,11 +372,11 @@ export function useJavaEditor(
         : null;
     }, 2);
   }
-  async function openType(name: string, current: () => boolean = () => true) {
+  async function openType(name: string, current: () => boolean = () => true, stack?: StackPosition) {
     const match = await browse({ purpose: 'type', name }, current);
     if (!current()) return;
     if (!match) throw new AppError('工程已变化，请重新定位类型');
-    if (match.declaration) return locate(match.declaration);
+    if (match.declaration) return visit({ file: match.declaration.file, range: match.declaration.range, stack });
     const found = await scripts?.lookup(name, (path) => {
       const file = host.documents.find((item) => normalizeFsPath(path) === normalizeFsPath(item.path.value));
       return file ? writeTextContent(file.document.content.value) : undefined;
@@ -386,7 +391,7 @@ export function useJavaEditor(
     );
     if (!target) throw new AppError('脚本中找不到类型 ' + name + '，' + file);
     if (disposed || !scripts!.accepts(file)) throw new AppError('脚本来源已变化，请重新定位');
-    await visit({ file, range: target.range, source });
+    await visit({ file, range: target.range, source, stack });
   }
   function inspect(purpose: JavaQueryPurpose, position?: number, live: () => boolean = () => true) {
     const document = host.active.value;
@@ -454,7 +459,11 @@ export function useJavaEditor(
         document = (await host.openSnapshot(location.file, result.source!, temporary)) ?? undefined;
         if (!document) return;
         if (result.archiveKind && result.origin)
-          archives.set(document, { label: result.archiveKind === 'decompiled' ? '反编译，只读' : '附带源码，只读', origin: result.origin });
+          archives.set(document, {
+            decompiled: result.archiveKind === 'decompiled',
+            label: result.archiveKind === 'decompiled' ? '反编译，只读' : '附带源码，只读',
+            origin: result.origin,
+          });
         const projection = await serialize(() => inspectJavaEditor(location.file, 0, 'document'), 2);
         if (!disposed && host.documents.includes(document)) accept(document, projection);
       }
@@ -493,14 +502,21 @@ export function useJavaEditor(
     return pending;
   }
   function visit(
-    location: { file: string; range?: JavaLocation['range']; line?: number; column?: number; source?: string },
+    location: { file: string; range?: JavaLocation['range']; line?: number; column?: number; source?: string; stack?: StackPosition },
     position?: number,
   ) {
     const from = capture(position);
     return queueNavigation(async () => {
       const target = await openLocation(location);
       if (target) {
-        if (location.line) target.document.locate(location.line, location.column);
+        const stack = location.stack;
+        if (stack) {
+          // 堆栈行号属于编译时的源码。反编译、源文件名不符或行已消失时保留绑定声明的位置。
+          if (archives.get(target)?.decompiled) feedback.info('已定位类型声明。反编译文本的行号与原始源码可能不同。');
+          else if (pathBasename(location.file) !== stack.sourceName || stack.line > target.document.state.value.doc.lines)
+            feedback.info('已定位类型声明。请核对构建时的源码版本，堆栈位置为 ' + stack.sourceName + ' 第 ' + stack.line + ' 行。');
+          else target.document.locate(stack.line);
+        } else if (location.line) target.document.locate(location.line, location.column);
         if (from) back.value = [...back.value.slice(-99), from];
         forward.value = [];
       }
