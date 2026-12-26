@@ -13,12 +13,13 @@ import { isReadInvalidated } from '@/shared/runtime/read-request';
 import { jsonSourceField } from '@/domain/json-document';
 import { compositionPath } from '@/domain/json-composition';
 import { openTextEditorWindow } from '@/windows/text-editor.window';
-import type { EntityLocationEntry, JsonEditorPageId, CsvTableKey } from '@/shared/types';
+import type { CodeLocation, EntityLocationEntry, JsonEditorPageId, CsvTableKey } from '@/shared/types';
 import { debugLog } from '@/shared/runtime/app-log-queue';
 import { computed, nextTick, watch } from 'vue';
 import { useCoreAssetsStore } from '@/stores/core-assets.store';
 import { gameCoreDirectoryPath, joinRootRelativePath, normalizeFsPath } from '@/shared/lib/paths';
 import { openWorkspaceMod } from '@/orchestrators/workspace-opening.orchestrator';
+import { listenCodeLocations } from '@/windows/window-context.window';
 import { openCodeEditor } from '@/services/code-editor.service';
 
 export function useWorkspaceNavigationActions() {
@@ -96,34 +97,113 @@ export function useWorkspaceNavigationActions() {
     );
   }
 
+  async function ensureCore(modRoot: string, game: string, sequence: number) {
+    const commands = useSaveCommandStore();
+    const result = await openWorkspaceMod(modRoot, game);
+    if (result.type === 'cancelled' || !commands.isTransitionCurrent(sequence)) return false;
+    if (result.type === 'mod-loaded') for (const warning of result.warnings) feedback.warning(warning);
+    // The newly opened Core tab changes the published session order before a first row key can be resolved.
+    await nextTick();
+    if (workspace.referenceStatus === 'pending')
+      await new Promise<void>((resolve) => {
+        const stop = watch(
+          () => workspace.referenceStatus,
+          (status) => {
+            if (status === 'pending') return;
+            stop();
+            resolve();
+          },
+        );
+      });
+    return commands.isTransitionCurrent(sequence) && workspace.referenceStatus === 'ready';
+  }
+
+  function connectCodeLocations(clear: () => void) {
+    let active = true;
+    const stop = listenCodeLocations(
+      (request) => {
+        if (!active) return;
+        confirmNavigation(
+          (sequence) => {
+            if (!active) return;
+            clear();
+            void revealCode(request, sequence).catch((error) => {
+              if (!isReadInvalidated(error)) feedback.error(error, '定位游戏配置失败');
+            });
+          },
+          { modRoot: request.modRoot, page: 'code-location' },
+        );
+      },
+      (error) => feedback.error(error, '接收代码定位失败'),
+    ).catch((error) => feedback.error(error, '登记代码定位失败'));
+    return () => {
+      active = false;
+      void stop.then((dispose) => dispose?.());
+    };
+  }
+
+  async function revealCode(input: CodeLocation, sequence: number) {
+    const { target, field, core, sessionId } = input;
+    const store = useProjectStore();
+    const owner = store.getManifest(input.modRoot);
+    const commands = useSaveCommandStore();
+    const current = () => commands.isTransitionCurrent(sequence) && store.getSessionId(input.modRoot) === sessionId;
+    if (!owner || owner.sessionId !== sessionId || workspace.referenceStatus !== 'ready') {
+      feedback.info('项目或引用已变化，请重新查找。');
+      return;
+    }
+    const game = core && owner.coreAvailable ? owner.starsectorRoot : null;
+    if (core && !game) {
+      feedback.info('原版来源已变化，请重新查找。');
+      return;
+    }
+    const modRoot = game ? gameCoreDirectoryPath(game) : owner.modRoot;
+    if (target.kind === 'settings' || target.kind === 'modInfo') {
+      if (game && !(await ensureCore(modRoot, game, sequence))) return;
+      const opened = store.getSessionId(modRoot);
+      if (!current() || !opened) return;
+      const kind = target.kind === 'modInfo' ? 'mod-info' : 'misc-config';
+      workspaceNavigation.navigateToModJson(modRoot, kind);
+      workspace.entityLocation = {
+        sessionId: opened,
+        modRoot,
+        kind,
+        id: target.kind === 'modInfo' ? 'mod-info' : 'settings',
+        field: field ?? undefined,
+      };
+      return;
+    }
+    const records = await queryEntityRecords(sessionId, {
+      core,
+      id: target.id,
+      tables: target.kind === 'table' ? { [target.table]: field ? [field] : [] } : {},
+      files: target.kind === 'file' ? { [target.entityKind]: [] } : {},
+    });
+    if (!current()) return;
+    const record = records.find((row) =>
+      target.kind === 'table'
+        ? row.kind === 'table' && row.table === target.table && row.rowKey === target.rowKey
+        : row.kind === 'file' && row.entityKind === target.entityKind && normalizeFsPath(row.relPath) === normalizeFsPath(target.relPath),
+    );
+    if (!record) {
+      feedback.info('配置来源已变化，请重新查找。');
+      return;
+    }
+    const project = { sessionId, modRoot, name: modRoot, records, lookup: [modRoot], openCore: game ?? undefined };
+    await revealRecord({ project, record, originalId: record.id, draft: false }, field ?? undefined, sequence, false, true);
+  }
+
   async function revealRecord(
     { project, record, originalId }: RecordLocation,
     field: string | undefined,
     sequence: number,
     original: boolean,
+    structured = false,
   ) {
     const store = useProjectStore();
     const modRoot = project.modRoot;
     const commands = useSaveCommandStore();
-    if (project.openCore) {
-      const result = await openWorkspaceMod(modRoot, project.openCore);
-      if (result.type === 'cancelled' || !commands.isTransitionCurrent(sequence)) return;
-      if (result.type === 'mod-loaded') for (const warning of result.warnings) feedback.warning(warning);
-      // The newly opened Core tab changes the published session order before a first row key can be resolved.
-      await nextTick();
-      if (workspace.referenceStatus === 'pending')
-        await new Promise<void>((resolve) => {
-          const stop = watch(
-            () => workspace.referenceStatus,
-            (status) => {
-              if (status === 'pending') return;
-              stop();
-              resolve();
-            },
-          );
-        });
-      if (!commands.isTransitionCurrent(sequence) || workspace.referenceStatus !== 'ready') return;
-    }
+    if (project.openCore && !(await ensureCore(modRoot, project.openCore, sequence))) return;
     const manifest = store.getManifest(modRoot);
     if (!manifest || (!project.openCore && manifest.sessionId !== project.sessionId)) {
       feedback.info('项目已切换，请重新查找。');
@@ -187,6 +267,10 @@ export function useWorkspaceNavigationActions() {
     const path = source?.target.source?.path;
     if (!path || normalizeFsPath(path) !== normalizeFsPath(joinRootRelativePath(modRoot, record.relPath))) {
       feedback.info('规格来源已变化，请重新查找。');
+      return;
+    }
+    if (structured && kind !== 'skill') {
+      await openSpecEditorWindow({ sessionId, modRoot, kind, id: originalId, field, starsectorRoot: manifest.starsectorRoot });
       return;
     }
     const position = field && source?.document ? jsonSourceField(source.document, compositionPath(field)) : null;
@@ -310,6 +394,7 @@ export function useWorkspaceNavigationActions() {
 
   return {
     coreModRoot,
+    connectCodeLocations,
     locateEntity,
     locateRecord,
     openCore,

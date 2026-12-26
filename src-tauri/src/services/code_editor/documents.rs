@@ -1,7 +1,7 @@
 use crate::errors::{AppError, AppResult};
 use crate::io::{self, FileReadBatch, FsRootBoundary};
-use crate::models::WindowIdentity;
-use crate::models::code_editor::CodeDocument;
+use crate::models::code_editor::{CodeDestination, CodeDocument, CodeLocation};
+use crate::models::{ProjectManifest, WindowIdentity};
 use crate::parsers::game::text;
 use crate::services::{project, system_open};
 use std::io::ErrorKind;
@@ -9,11 +9,13 @@ use std::path::Path;
 
 use super::sources::{core_boundary, owner_session};
 
-fn authorized_root(identity: WindowIdentity, source: Option<&str>) -> AppResult<FsRootBoundary> {
+fn authorized_manifest(
+    identity: WindowIdentity,
+    source: Option<&str>,
+) -> AppResult<ProjectManifest> {
     let owner = owner_session(identity)?;
     let Some(id) = source else {
-        return core_boundary(&project::current_project_manifest(&owner)?)?
-            .ok_or_else(|| AppError::message("code_editor.core", "当前工程没有可用的 Core"));
+        return project::current_project_manifest(&owner);
     };
     if id != owner
         && !project::reference_sources()?
@@ -26,8 +28,39 @@ fn authorized_root(identity: WindowIdentity, source: Option<&str>) -> AppResult<
             "当前工程没有引用此来源",
         ));
     }
-    let manifest = project::current_project_manifest(id)?;
+    project::current_project_manifest(id)
+}
+fn require_core(manifest: &ProjectManifest) -> AppResult<FsRootBoundary> {
+    core_boundary(manifest)?
+        .ok_or_else(|| AppError::message("code_editor.core", "当前工程没有可用的 Core"))
+}
+
+fn authorized_root(identity: WindowIdentity, source: Option<&str>) -> AppResult<FsRootBoundary> {
+    let manifest = authorized_manifest(identity, source)?;
+    if source.is_none() {
+        return require_core(&manifest);
+    }
     FsRootBoundary::new(Path::new(&manifest.mod_root), "Code project")
+}
+
+/// Only a published session or the caller's actual Core can become a main-window request.
+pub fn location(
+    identity: WindowIdentity,
+    source: Option<&str>,
+    target: CodeDestination,
+    field: Option<String>,
+) -> AppResult<CodeLocation> {
+    let manifest = authorized_manifest(identity, source)?;
+    if source.is_none() {
+        require_core(&manifest)?;
+    }
+    Ok(CodeLocation {
+        session_id: manifest.session_id,
+        mod_root: manifest.mod_root,
+        core: source.is_none(),
+        target,
+        field,
+    })
 }
 
 pub fn core_root(identity: WindowIdentity) -> AppResult<FsRootBoundary> {

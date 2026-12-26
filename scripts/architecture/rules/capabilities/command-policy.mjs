@@ -10,6 +10,7 @@ export const commandOwners = {
     'code_editor_documents',
     'preview_code_files',
     'reveal_code_path',
+    'locate_code_record',
     'subscribe_code_editor',
     'finish_code_editor_open',
   ],

@@ -1,7 +1,14 @@
 import type { EntityLocationEntry, ModEntry } from '@/shared/types';
 import { MODULE_LABELS } from '@/shared/lib/starsector';
 
-export const entityPages = { variant: 'variants', skin: 'skins', mission: 'mission', faction: 'factions' } as const;
+export const entityPages = {
+  'mod-info': 'mod-info',
+  'misc-config': 'misc-config',
+  variant: 'variants',
+  skin: 'skins',
+  mission: 'mission',
+  faction: 'factions',
+} as const;
 const labels = { variant: '装配', skin: '舰船皮肤', faction: '势力', mission: '战役', projectile: '弹体' };
 
 export interface WorkspaceSearchMatch {

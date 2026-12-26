@@ -242,7 +242,13 @@ watch(
   { immediate: true },
 );
 
+const disconnectCodeLocations = navigation.connectCodeLocations(() => {
+  fieldSubject.value = null;
+  searchOpen.value = false;
+  relations.value = null;
+});
 onUnmounted(() => {
+  disconnectCodeLocations();
   releaseRuntimeErrorContext();
   saveCommand.unregisterActiveSaveHandler(saveActiveDocument);
 });

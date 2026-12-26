@@ -21,7 +21,7 @@
 - `src/windows/current.window.ts`：当前窗口生命周期，提供关闭请求、关闭监听、最小化、最大化、拖拽、重载与显示。
 - `src/windows/managed.window.ts`：请求交付，等待所属请求的终结回执。
 - `src/windows/window-context.window.ts`：只读上下文、请求监听接纳及上下文版本的前端运行态。
-- `src/windows/window.events.ts`：窗口关闭、请求可用与实例释放的协议事件名。
+- `src/windows/window.events.ts`：窗口关闭、配置定位、请求可用与实例释放的协议事件名。
 
 ### 消费
 

@@ -34,7 +34,7 @@ export interface CsvFieldSubject extends RelationSubject {
   columns: string[];
 }
 
-export type WorkspaceEntityLocation = Exclude<EntityLocationTarget, { kind: 'projectile' }> & {
+export type WorkspaceEntityLocation = (Exclude<EntityLocationTarget, { kind: 'projectile' }> | { kind: 'mod-info' | 'misc-config' }) & {
   sessionId: string;
   modRoot: string;
   id: string;

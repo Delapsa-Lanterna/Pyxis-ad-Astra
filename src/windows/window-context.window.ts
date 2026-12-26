@@ -7,13 +7,16 @@ import {
   failNativeWindowRequest,
   failNativeWindowStartup,
 } from '@/services/window.service';
-import { listenAppEvent, type AppEventErrorHandler } from '@/shared/runtime/event.runtime';
+import { listenAppEvent, type AppEventHandler, type AppEventErrorHandler } from '@/shared/runtime/event.runtime';
 import { WINDOW_EVENTS } from './window.events';
 import { AppError, errorDiagnosticOf } from '@/shared/lib/errors';
-import type { DeepReadonly, ManagedWindowContext, WindowContextFor } from '@/shared/types';
+import type { CodeLocation, DeepReadonly, ManagedWindowContext, WindowContextFor } from '@/shared/types';
 import { logIdentity } from '@/shared/lib/log-fields';
 import { debugLog } from '@/shared/runtime/app-log-queue';
 import { initializeWindowsPathCase } from '@/shared/lib/paths';
+export function listenCodeLocations(handler: AppEventHandler<CodeLocation>, onError: AppEventErrorHandler) {
+  return listenAppEvent(WINDOW_EVENTS.codeRecordRequested, handler, onError);
+}
 let requestDrain: Promise<void> = Promise.resolve();
 export function settleWindowRequests() {
   return requestDrain;

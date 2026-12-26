@@ -1,5 +1,6 @@
 import { commandChannel, invokeCommand, invokeSaveCommand, type SaveCommandRequest } from '@/shared/runtime/command.runtime';
 import type {
+  CodeDestination,
   ErrorDiagnostic,
   CodeFileChange,
   CodeFileOperation,
@@ -39,6 +40,9 @@ export function previewCodeFiles(operation: CodeFileOperation) {
 }
 export function changeCodeFiles(payload: CodeFileChange, request?: SaveCommandRequest) {
   return invokeSaveCommand<WriteResult>('change_code_files', { payload }, [], request);
+}
+export function locateCodeRecord(source: string | null, target: CodeDestination, field?: string) {
+  return invokeCommand<void>('locate_code_record', { source, target, field: field ?? null });
 }
 export function revealCodePath(source: string | null, path: string | null) {
   return invokeCommand<void>('reveal_code_path', { source, path });

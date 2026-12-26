@@ -1,7 +1,9 @@
-use super::{core_root, documents, enqueue_in, finish, lanes, publish, release_window, sources};
+use super::{
+    core_root, documents, enqueue_in, finish, lanes, location, publish, release_window, sources,
+};
 use crate::errors::AppError;
 use crate::models::WindowIdentity;
-use crate::models::code_editor::{CodeDocument, CodeEditorDelivery};
+use crate::models::code_editor::{CodeDestination, CodeDocument, CodeEditorDelivery};
 use crate::models::{TextFileOpen, TextFileOpenResult};
 use crate::services::project::PerformanceTrace;
 use crate::services::{java_project, project, project_sync, query_root_files};
@@ -117,7 +119,28 @@ fn project_sources_describe_ready_references_without_starting_java() {
     assert!(
         matches!(&docs(Some(&sessions[0].session_id), &["mod_info.json"]).unwrap()[0], CodeDocument::Text { text } if text.contains("sample"))
     );
+    let locate = |source| {
+        location(
+            identity(),
+            source,
+            CodeDestination::Settings,
+            Some("plugins".into()),
+        )
+    };
+    let core = locate(None).unwrap();
+    assert!(core.core);
+    assert_eq!(core.session_id, sessions[0].session_id);
+    let other = locate(library).unwrap();
+    assert!(!other.core);
+    assert_eq!(other.session_id, sessions[1].session_id);
+    assert_eq!(other.mod_root, sessions[1].mod_root);
+    assert_eq!(other.field.as_deref(), Some("plugins"));
+    assert_eq!(
+        locate(Some("not-published")).unwrap_err().code(),
+        "code_editor.source"
+    );
     project::set_reference_sources(&Vec::new()).unwrap();
+    assert_eq!(locate(library).unwrap_err().code(), "code_editor.source");
     assert_eq!(
         docs(library, &["fake.png"]).unwrap_err().code(),
         "code_editor.source"

@@ -8,10 +8,15 @@ import { initializeSettingsStore } from '@/stores/settings.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { createSettingsFixture } from '@/test/fixtures/settings';
 import type { SettingsSourceChange } from '@/orchestrators/settings-persistence.orchestrator';
+import type * as WindowContext from '@/windows/window-context.window';
 import type * as WorkspaceCoreSource from '@/orchestrators/workspace-core-source.orchestrator';
 import type { AppFeedback, CloseResult, CloseScope } from '@/shared/types';
 
 enableAutoUnmount(afterEach);
+vi.mock('@/windows/window-context.window', async (importOriginal) => ({
+  ...(await importOriginal<typeof WindowContext>()),
+  listenCodeLocations: async () => () => {},
+}));
 const mocks = vi.hoisted(() => ({
   switchSource: vi.fn<typeof WorkspaceCoreSource.switchWorkspaceCoreSource>(),
   commit: vi.fn(async () => {}),

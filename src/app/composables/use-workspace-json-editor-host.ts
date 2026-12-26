@@ -39,7 +39,7 @@ export function useWorkspaceJsonEditorHost(): JsonEditorHost {
   };
   const revealDocument: JsonEditorHost['revealDocument'] = ({ sessionId, modRoot, kind }) => {
     if (disposed || project.getManifest(modRoot)?.sessionId !== sessionId) return;
-    navigateToModJson(modRoot, kind === 'misc-config' || kind === 'mod-info' ? kind : entityPages[kind]);
+    navigateToModJson(modRoot, entityPages[kind]);
   };
   return { pageTarget, entityLocation, completeEntityLocation, locateBaseHull, revealDocument };
 }

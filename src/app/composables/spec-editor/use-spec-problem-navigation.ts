@@ -63,9 +63,12 @@ export function useSpecProblemNavigation(options: {
       pending = scrollEditorTarget(options.root.value!, selectors, current).then((target) => {
         if (exact && (!target || !current())) throw new AppError('当前规格未显示字段 ' + path);
         if ((!sectionName && !exact) || !target || !current()) return;
-        target
-          .querySelector<HTMLElement>('input:not([disabled]),textarea:not([disabled]),button:not([disabled]),[tabindex="0"]')
-          ?.focus({ preventScroll: true });
+        const control = target.querySelector<HTMLElement>(
+          'input:not([disabled]),textarea:not([disabled]),select:not([disabled]),button:not([disabled]),[tabindex="0"]',
+        );
+        // A read-only identity still needs a keyboard destination without changing the tab sequence.
+        if (!control) target.tabIndex = -1;
+        (control ?? target).focus({ preventScroll: true });
       });
     };
     if (invalid) reveal();

@@ -1,12 +1,12 @@
 use crate::errors::{AppError, AppResult, ErrorDiagnostic};
 use crate::models::code_editor::{
-    CodeDocument, CodeEditorDelivery, CodeEditorOpen, CodeEditorSources, CodeFileOperation,
-    CodeFilePreview,
+    CodeDestination, CodeDocument, CodeEditorDelivery, CodeEditorOpen, CodeEditorSources,
+    CodeFileOperation, CodeFilePreview,
 };
 use crate::models::{FileEntry, TextFileOpenResult};
 use crate::services::{code_editor, query_root_files, windows};
 use tauri::ipc::Channel;
-use tauri::{AppHandle, WebviewWindow, async_runtime};
+use tauri::{AppHandle, Emitter, WebviewWindow, async_runtime};
 
 #[command_macros::command(async)]
 pub fn code_editor_sources(window: WebviewWindow) -> AppResult<CodeEditorSources> {
@@ -78,6 +78,25 @@ pub fn preview_code_files(
         windows::current_window_context(window.label())?.identity,
         operation,
     )
+}
+
+#[command_macros::command(async)]
+pub fn locate_code_record(
+    app: AppHandle,
+    window: WebviewWindow,
+    source: Option<String>,
+    target: CodeDestination,
+    field: Option<String>,
+) -> AppResult<()> {
+    let request = code_editor::location(
+        windows::current_window_context(window.label())?.identity,
+        source.as_deref(),
+        target,
+        field,
+    )?;
+    windows::focus_window(&app, "main")?;
+    app.emit_to("main", "code-record-requested", request)?;
+    Ok(())
 }
 
 #[command_macros::command(async)]

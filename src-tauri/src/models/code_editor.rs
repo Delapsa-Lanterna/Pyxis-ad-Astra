@@ -1,6 +1,37 @@
 use crate::errors::ErrorDiagnostic;
-use crate::models::{TextFileOpen, project_identity};
+use crate::models::{CsvTableKey, EntityKind, TextFileOpen, project_identity};
 use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum CodeDestination {
+    Table {
+        table: CsvTableKey,
+        id: String,
+        row_key: String,
+    },
+    File {
+        entity_kind: EntityKind,
+        id: String,
+        rel_path: String,
+    },
+    ModInfo,
+    Settings,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeLocation {
+    pub session_id: String,
+    pub mod_root: String,
+    pub core: bool,
+    pub target: CodeDestination,
+    pub field: Option<String>,
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

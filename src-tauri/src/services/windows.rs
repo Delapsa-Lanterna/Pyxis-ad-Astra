@@ -1362,7 +1362,7 @@ pub fn retarget_window(
     Ok(())
 }
 
-fn focus_window(app: &AppHandle, label: &str) -> AppResult<()> {
+pub(crate) fn focus_window(app: &AppHandle, label: &str) -> AppResult<()> {
     if let Some(window) = app.get_webview_window(label) {
         window.show()?;
         window.unminimize()?;

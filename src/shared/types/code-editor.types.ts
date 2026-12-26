@@ -1,6 +1,19 @@
+import type { EntityRecord } from './entity-query.types';
 import type { ErrorDiagnostic } from './error.types';
 import type { TextFileOpen } from './text-file-editing.types';
 
+export type CodeDestination =
+  | Omit<Extract<EntityRecord, { kind: 'table' }>, 'data' | 'name' | 'cell'>
+  | Omit<Extract<EntityRecord, { kind: 'file' }>, 'data' | 'name'>
+  | { kind: 'modInfo' }
+  | { kind: 'settings' };
+export interface CodeLocation {
+  sessionId: string;
+  modRoot: string;
+  core: boolean;
+  target: CodeDestination;
+  field: string | null;
+}
 export interface CodeEditorSource {
   sessionId: string;
   modRoot: string;

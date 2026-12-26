@@ -414,6 +414,26 @@ export function createBrowserWorkspace(
         result = changeBrowserFiles(receiver, payload as unknown as T.CodeFileChange);
         break;
       }
+      case 'locate_code_record': {
+        if (current.context?.kind !== 'code-editor') throw new Error('仅代码窗口可以交付定位请求');
+        const source = sourceList(receiver).find((entry) =>
+          args.source === null ? entry === projects[0] : entry.manifest.sessionId === args.source,
+        );
+        if (!source) throw new Error('当前工程没有引用此来源');
+        const { sessionId, modRoot } = (args.source === null ? receiver : source).manifest;
+        await emit(
+          'code-record-requested',
+          {
+            sessionId,
+            modRoot,
+            core: args.source === null,
+            target: args.target as T.CodeDestination,
+            field: args.field as string | null,
+          } satisfies T.CodeLocation,
+          'main',
+        );
+        return;
+      }
       case 'reveal_code_path':
         throw new Error('在桌面版中可使用系统文件管理器');
       case 'code_editor_documents': {

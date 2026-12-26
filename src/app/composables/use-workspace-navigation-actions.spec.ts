@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   codeEditor: vi.fn(async () => []),
+  connect: vi.fn(),
+  spec: vi.fn(),
   openMod: vi.fn(),
   entity: vi.fn(),
   records: vi.fn(),
@@ -30,6 +32,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/services/entity-query.service', () => ({ queryEntityRecords: mocks.records, querySessionEntity: mocks.entity }));
 vi.mock('@/windows/text-editor.window', () => ({ openTextEditorWindow: mocks.text }));
 vi.mock('@/services/code-editor.service', () => ({ openCodeEditor: mocks.codeEditor }));
+vi.mock('@/windows/window-context.window', () => ({ listenCodeLocations: mocks.connect }));
+vi.mock('@/windows/spec-editor.window', () => ({ openSpecEditorWindow: mocks.spec }));
 
 vi.mock('@/orchestrators/workspace-opening.orchestrator', () => ({ openWorkspaceMod: mocks.openMod }));
 
@@ -78,6 +82,62 @@ describe('useWorkspaceNavigationActions', () => {
     mocks.openMod.mockResolvedValue({ type: 'mod-loaded', warnings: [] });
   });
 
+  it('routes code locations through current records and exact spec paths and releases the listener', async () => {
+    const sessionId = 'script',
+      modRoot = 'M:/script';
+    const manifest = sessionUpdateFixture(sessionId, modRoot).content.manifest;
+    useProjectStore().registerProjectManifest(manifest);
+    const workspace = useWorkspaceStore();
+    const clear = vi.fn(),
+      stop = vi.fn();
+    mocks.connect.mockResolvedValueOnce(stop);
+    const release = useWorkspaceNavigationActions().connectCodeLocations(clear);
+    const receive = mocks.connect.mock.calls[0]![0];
+    const owner = { sessionId, modRoot, core: false };
+    const target = { kind: 'file' as const, entityKind: 'weapon' as const, id: 'light', relPath: 'data/weapons/light.wpn' };
+    const request = { ...owner, target, field: 'everyFrameEffect' };
+    mocks.records.mockResolvedValueOnce([{ ...target, relPath: 'data/weapons/wrong.wpn', data: {} }]);
+    receive(request);
+    await flushPromises();
+    expect(mocks.spec).not.toHaveBeenCalled();
+    expect(mocks.entity).not.toHaveBeenCalled();
+    mocks.records.mockResolvedValueOnce([{ ...target, data: {} }]);
+    mocks.entity.mockResolvedValueOnce({ target: { source: { path: modRoot + '/' + target.relPath } } });
+    receive(request);
+    await flushPromises();
+    expect(mocks.spec).toHaveBeenCalledExactlyOnceWith({
+      sessionId,
+      modRoot,
+      starsectorRoot: manifest.starsectorRoot,
+      kind: 'weapon',
+      field: 'everyFrameEffect',
+      id: 'light',
+    });
+    const table = { kind: 'table' as const, table: 'hullmods' as const, id: 'item', rowKey: 'second' };
+    mocks.records.mockResolvedValueOnce([
+      { ...table, rowKey: 'first', data: {} },
+      { ...table, data: {} },
+    ]);
+    receive({ ...owner, target: table, field: 'script' });
+    await flushPromises();
+    expect(workspace.entityLocation).toEqual({ sessionId, modRoot, ...table, field: 'script' });
+    receive({ ...owner, target: { kind: 'settings' }, field: 'plugins["entry"]' });
+    expect(workspace.entityLocation).toEqual({ sessionId, modRoot, kind: 'misc-config', id: 'settings', field: 'plugins["entry"]' });
+    receive({ ...owner, target: { kind: 'modInfo' }, field: 'file.modPlugin' });
+    expect(workspace.entityLocation).toEqual({ sessionId, modRoot, kind: 'mod-info', id: 'mod-info', field: 'file.modPlugin' });
+    vi.spyOn(useSaveCommandStore(), 'waitForSaves').mockResolvedValueOnce(true);
+    receive(request);
+    useProjectStore().removeProjectManifest(modRoot);
+    await flushPromises();
+    expect(mocks.records).toHaveBeenCalledTimes(3);
+    expect(mocks.spec).toHaveBeenCalledTimes(1);
+    release();
+    await flushPromises();
+    expect(stop).toHaveBeenCalledOnce();
+    receive(request);
+    expect(clear).toHaveBeenCalledTimes(6);
+    expect(mocks.feedback.error).not.toHaveBeenCalled();
+  });
   it('opens the requested nested spec value by original offset and discards a late read after navigation', async () => {
     const sessionId = 'w',
       modRoot = 'M:/spec';

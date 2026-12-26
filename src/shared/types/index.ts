@@ -288,6 +288,8 @@ export type {
   CodeFilePreview,
   CodeFileOperation,
   CodeDocument,
+  CodeDestination,
+  CodeLocation,
 } from './code-editor.types';
 export type * from './file-content.types';
 export type { JsonDocumentFile, JsonDocumentRead } from './json-file.types';

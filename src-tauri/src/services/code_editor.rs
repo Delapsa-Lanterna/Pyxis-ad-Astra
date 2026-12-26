@@ -180,7 +180,7 @@ pub fn release_window(label: &str) -> AppResult<()> {
 mod tests;
 
 mod documents;
-pub use documents::{core_root, documents, reveal_path};
+pub use documents::{core_root, documents, location, reveal_path};
 #[cfg(test)]
 mod file_tests;
 mod files;
