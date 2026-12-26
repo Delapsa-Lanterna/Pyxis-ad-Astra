@@ -14,6 +14,7 @@ import { binaryNavigation, editorQueries, sourceRefresh } from './editor-queries
 import { editorRelations } from './editor-relations.mjs';
 import { sourceExtract } from './source-extract.mjs';
 import { sourceSignature } from './source-signature.mjs';
+import { javaBrowse } from './java-browse.mjs';
 import { sourceMove } from './source-move.mjs';
 import { sourceGeneration } from './source-generation.mjs';
 import { sourceImports } from './source-imports.mjs';
@@ -130,6 +131,7 @@ else {
       report.dependencies = await dependencies(session, work.path('dependency-fixture'), javaHome);
       report.incremental = await incremental(session, work.path('incremental'), javaHome);
       report.editorQueries = {
+        browse: await javaBrowse(session, work.path('java-browse'), javaHome, join(game, 'starsector-core')),
         ...(await editorQueries(session, work.path('editor-queries'), javaHome)),
         relations: await editorRelations(session, work.path('editor-relations'), javaHome),
         sourceRefresh: await sourceRefresh(session, work.path('source-refresh'), javaHome),

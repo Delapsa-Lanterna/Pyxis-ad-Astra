@@ -71,6 +71,15 @@ pub enum AnalysisRequest {
         expected_revision: u64,
         documents: Vec<DocumentEdit>,
     },
+    Browse {
+        id: Value,
+        project: String,
+        revision: u64,
+        purpose: String,
+        name: String,
+        query: String,
+        offset: u32,
+    },
     Inspect {
         id: Value,
         project: String,
@@ -108,6 +117,7 @@ impl AnalysisRequest {
             Self::Close { .. } => "close",
             Self::RefreshSources { .. } => "refreshSources",
             Self::EditorUpdate { .. } => "editorUpdate",
+            Self::Browse { .. } => "browse",
             Self::Inspect { .. } => "inspect",
             Self::Shutdown { .. } => "shutdown",
             Self::Assist { .. } => "assist",
@@ -126,6 +136,7 @@ impl AnalysisRequest {
             | Self::Close { id, .. }
             | Self::RefreshSources { id, .. }
             | Self::EditorUpdate { id, .. }
+            | Self::Browse { id, .. }
             | Self::Inspect { id, .. }
             | Self::Shutdown { id }
             | Self::Assist { id, .. } => id,
@@ -142,6 +153,7 @@ impl AnalysisRequest {
             | Self::Close { project, .. }
             | Self::RefreshSources { project, .. }
             | Self::EditorUpdate { project, .. }
+            | Self::Browse { project, .. }
             | Self::Inspect { project, .. }
             | Self::Assist { project, .. } => Some(project),
             _ => None,
@@ -152,6 +164,7 @@ impl AnalysisRequest {
         let mut context =
             json!({"operation":self.operation(),"project":self.project(),"requestId":self.id()});
         match self {
+            Self::Browse { purpose, .. } => context["purpose"] = json!(purpose),
             Self::Inspect { file, purpose, .. } | Self::Assist { file, purpose, .. } => {
                 context["path"] = json!(file);
                 context["purpose"] = json!(purpose);
@@ -199,6 +212,31 @@ pub struct TextEdit {
     pub from: u32,
     pub to: u32,
     pub text: String,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiEntry {
+    pub type_name: String,
+    pub kind: String,
+    pub name: String,
+    pub signature: String,
+    pub key: String,
+    pub origin: String,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Browse {
+    pub purpose: String,
+    pub project: String,
+    pub revision: u64,
+    pub total: u32,
+    #[serde(default)]
+    pub entries: Vec<ApiEntry>,
+    #[serde(default)]
+    pub parents: Vec<String>,
+    pub documentation: Option<String>,
+    pub declaration: Option<SourceLocation>,
+    #[serde(default)]
+    pub locations: Vec<SourceLocation>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -286,6 +324,7 @@ pub struct AnalysisError {
 #[serde(untagged)]
 pub enum AnalysisResult {
     Assistance(Box<Assistance>),
+    Browse(Box<Browse>),
     Inspection(Box<Inspection>),
     Hello(Handshake),
     Syntax(SyntaxResult),
@@ -307,6 +346,7 @@ impl AnalysisResult {
                 | (Self::Project(_), "open" | "update" | "configure")
                 | (Self::Released(_), "close")
                 | (Self::Shutdown(_), "shutdown")
+                | (Self::Browse(_), "browse")
                 | (Self::Inspection(_), "inspect")
                 | (Self::Assistance(_), "assist")
                 | (Self::Project(_), "editorUpdate" | "refreshSources")

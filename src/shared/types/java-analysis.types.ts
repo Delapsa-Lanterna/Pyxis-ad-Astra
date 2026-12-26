@@ -22,6 +22,27 @@ export interface JavaLocation {
   version: number;
   range: { start: number; end: number };
 }
+export type JavaBrowsePurpose = 'apiPackages' | 'apiTypes' | 'apiMethods' | 'members' | 'type' | 'member';
+export type JavaBrowseRequest = { purpose: JavaBrowsePurpose; name?: string; query?: string; offset?: number };
+export interface JavaApiEntry {
+  typeName: string;
+  kind: 'class' | 'interface' | 'enum' | 'annotation' | 'record' | 'field' | 'method' | 'package';
+  name: string;
+  signature: string;
+  key: string;
+  origin: string;
+}
+export interface JavaBrowse {
+  purpose: JavaBrowsePurpose;
+  project: string;
+  revision: number;
+  total: number;
+  entries: JavaApiEntry[];
+  parents: string[];
+  declaration: JavaLocation | null;
+  documentation?: string | null;
+  locations: JavaLocation[];
+}
 export interface JavaDocumentEdit {
   file: string;
   previousFile?: string;

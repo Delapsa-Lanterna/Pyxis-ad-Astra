@@ -37,6 +37,12 @@ pub enum EditorAction {
     Sync {
         documents: Vec<DocumentEdit>,
     },
+    Browse {
+        purpose: String,
+        name: String,
+        query: String,
+        offset: u32,
+    },
     Inspect {
         file: String,
         offset: u32,
@@ -144,6 +150,20 @@ pub fn execute<R: Runtime>(
                         documents,
                     }
                 }
+                EditorAction::Browse {
+                    purpose,
+                    name,
+                    query,
+                    offset,
+                } => AnalysisRequest::Browse {
+                    id: json!(label),
+                    project: format!("session:{session_id}"),
+                    revision: 0,
+                    purpose,
+                    name,
+                    query,
+                    offset,
+                },
                 EditorAction::Inspect {
                     file,
                     offset,

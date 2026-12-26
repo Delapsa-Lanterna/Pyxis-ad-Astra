@@ -68,6 +68,7 @@ fn revision_of(result: &AnalysisResponse) -> Option<u64> {
         AnalysisResult::Project(value) => Some(value.revision),
         AnalysisResult::Analysis(value) => Some(value.revision),
         AnalysisResult::Query(value) => Some(value.revision),
+        AnalysisResult::Browse(value) => Some(value.revision),
         AnalysisResult::Inspection(value) => Some(value.revision),
         AnalysisResult::Assistance(value) => Some(value.revision),
         _ => None,
@@ -239,7 +240,9 @@ pub fn request_for_session<R: Runtime>(
         | AnalysisRequest::RefreshSources {
             expected_revision, ..
         } => *expected_revision = owner.revision,
-        AnalysisRequest::Inspect { revision, .. } => *revision = owner.revision,
+        AnalysisRequest::Browse { revision, .. } | AnalysisRequest::Inspect { revision, .. } => {
+            *revision = owner.revision
+        }
         AnalysisRequest::Assist {
             revision, purpose, ..
         } if purpose != "validate" => *revision = owner.revision,

@@ -62,5 +62,9 @@ export async function sourceScenarios(session, directory, javaHome, project, cla
     await session.request('close', { project });
     for (const [name, text] of Object.entries(inputs)) assert.equal(await readFile(join(directory, name), 'utf8'), text);
   }
-  return { entry, source, update, assist, inspect, accept, close };
+  /** @param {string} purpose @param {string} [name] @param {string} [query] @param {number} [offset] */
+  async function browse(purpose, name = '', query = '', offset = 0) {
+    return (await session.request('browse', { project, revision, purpose, name, query, offset })).value;
+  }
+  return { entry, source, update, assist, inspect, accept, browse, close };
 }

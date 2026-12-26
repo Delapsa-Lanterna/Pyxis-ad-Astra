@@ -36,6 +36,7 @@ final class Protocol {
       List<DocumentEdit> documents,
       String purpose,
       String name,
+      String query,
       java.util.Map<String, String> choices) {}
 
   record Completion(
@@ -78,6 +79,20 @@ final class Protocol {
 
   record OutlineEntry(
       String name, String kind, int depth, SourceRange range, Integer references, String detail) {}
+
+  record ApiEntry(
+      String typeName, String kind, String name, String signature, String key, String origin) {}
+
+  record Browse(
+      String purpose,
+      String project,
+      long revision,
+      int total,
+      List<ApiEntry> entries,
+      List<String> parents,
+      String documentation,
+      SourceLocation declaration,
+      List<SourceLocation> locations) {}
 
   record Inspection(
       String purpose,
@@ -221,6 +236,7 @@ final class Protocol {
           case "hello" -> Handshake.class;
           case "parse" -> SyntaxResult.class;
           case "query" -> QueryResult.class;
+          case "browse" -> Browse.class;
           case "inspect" -> Inspection.class;
           case "assist" -> Assistance.class;
           case "analyze" -> AnalysisSummary.class;

@@ -1,5 +1,5 @@
 import type { JavaDocumentEdit, JavaInspection, JavaQueryPurpose } from '@/shared/types';
-import type { JavaAssistance, JavaAssistPurpose } from '@/shared/types';
+import type { JavaBrowsePurpose, JavaBrowse, JavaAssistance, JavaAssistPurpose } from '@/shared/types';
 
 import { pathBelongsToRoot, normalizeFsPath } from '@/shared/lib/paths';
 import { AppError } from '@/shared/lib/errors';
@@ -8,10 +8,12 @@ import { AppError } from '@/shared/lib/errors';
 export function createJavaQueryPreview(readSources: (label: string) => Map<string, string>) {
   const projects = new Map<string, { revision: number; files: Map<string, { source: string; version: number }> }>();
   const facts = new Map<string, JavaInspection>();
+  const catalog = new Map<string, Partial<JavaBrowse>>();
   const assists = new Map<string, JavaAssistance>();
   return {
     facts,
     assists,
+    catalog,
     source: (label: string, file: string) => projects.get(label)?.files.get(file)?.source,
     release: (label: string) => projects.delete(label),
     invoke(
@@ -23,7 +25,9 @@ export function createJavaQueryPreview(readSources: (label: string) => Map<strin
         retained?: string[];
         file?: string;
         offset?: number;
-        purpose?: JavaQueryPurpose | JavaAssistPurpose;
+        purpose?: JavaQueryPurpose | JavaAssistPurpose | JavaBrowsePurpose;
+        query?: string;
+        name?: string;
         revision?: number;
       },
     ) {
@@ -51,6 +55,21 @@ export function createJavaQueryPreview(readSources: (label: string) => Map<strin
         }
         project.revision++;
         return;
+      }
+      if (action.kind === 'browse') {
+        const key = [action.purpose, action.name, action.query, action.offset].join(':');
+        const result: JavaBrowse = {
+          purpose: action.purpose as JavaBrowsePurpose,
+          project: label,
+          total: 0,
+          entries: [],
+          parents: [],
+          locations: [],
+          declaration: null,
+          ...catalog.get(key),
+          revision: project.revision,
+        };
+        return { result };
       }
       if (action.kind === 'assist') {
         if (action.purpose === 'validate' && action.revision !== project.revision) throw Error('Project revision is stale');

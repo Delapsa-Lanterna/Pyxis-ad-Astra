@@ -5,7 +5,7 @@ import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import { createJavaQueue } from './java-editor-queue';
 import { javaEditorExtensions, javaNavigation } from './java-editor-extensions';
 import { startJavaEditor, closeJavaEditor, syncJavaEditor, inspectJavaEditor, configureJavaEditor } from '@/services/java-analysis.service';
-import { assistJavaEditor, refreshJavaSources } from '@/services/java-analysis.service';
+import { browseJavaEditor, assistJavaEditor, refreshJavaSources } from '@/services/java-analysis.service';
 import {
   displayOffset,
   sourceOffset,
@@ -16,7 +16,7 @@ import {
 } from '@/shared/runtime/text-document';
 import { AppError, errorCodeOf, errorDiagnosticOf } from '@/shared/lib/errors';
 import { normalizeFsPath, pathBelongsToRoot } from '@/shared/lib/paths';
-import type { JavaInspection, JavaLocation, JavaQueryPurpose, JavaAssistPurpose, JavaNavigation } from '@/shared/types';
+import type { JavaBrowseRequest, JavaInspection, JavaLocation, JavaQueryPurpose, JavaAssistPurpose, JavaNavigation } from '@/shared/types';
 import type { JavaEditorFile, JavaEditorFiles } from './java-editor-files';
 import { debugLog, recordQueuedLog } from '@/shared/runtime/app-log-queue';
 
@@ -298,6 +298,31 @@ export function useJavaEditor(
       });
     return preparing;
   }
+  async function browse(request: JavaBrowseRequest, current: () => boolean = () => true) {
+    if (disposed || !current()) return null;
+    if (!available.value) await start();
+    if (disposed || !current()) return null;
+    if (!available.value) throw new AppError(problem.value);
+    return serialize(async () => {
+      if (!available.value || disposed || !current()) return null;
+      await flush();
+      if (disposed || !current()) return null;
+      const epoch = sourceEpoch.value;
+      const result = await browseJavaEditor(request);
+      return current() &&
+        !disposed &&
+        epoch === sourceEpoch.value &&
+        [...tracked.values()].every((entry) => !entry.full && entry.changes.empty)
+        ? result
+        : null;
+    }, 2);
+  }
+  async function openType(name: string) {
+    const match = await browse({ purpose: 'type', name });
+    if (!match) throw new AppError('工程已变化，请重新定位类型');
+    if (!match.declaration) throw new AppError('当前源码与类路径中找不到声明：' + name);
+    await locate(match.declaration);
+  }
   function inspect(purpose: JavaQueryPurpose, position?: number) {
     const document = host.active.value;
     if (!document || !java(document)) return Promise.resolve(null);
@@ -553,6 +578,8 @@ export function useJavaEditor(
     detail,
     extensions,
     start,
+    browse,
+    openType,
     navigate,
     inspect,
     back,

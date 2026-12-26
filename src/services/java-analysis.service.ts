@@ -1,6 +1,6 @@
 import { commandChannel, invokeCommand } from '@/shared/runtime/command.runtime';
 import type { JavaManagementAction, JavaManagementSnapshot, JavaDocumentEdit, JavaInspection, JavaQueryPurpose } from '@/shared/types';
-import type { JavaAssistance, JavaAssistPurpose } from '@/shared/types';
+import type { JavaBrowseRequest, JavaBrowse, JavaAssistance, JavaAssistPurpose } from '@/shared/types';
 
 export function subscribeJavaAnalysis(receive: (snapshot: JavaManagementSnapshot) => void) {
   const subscriptionKey = crypto.randomUUID();
@@ -35,6 +35,11 @@ export function refreshJavaSources(paths: string[], retained: string[]) {
 }
 export function syncJavaEditor(documents: JavaDocumentEdit[]) {
   return invokeCommand<void>('java_editor', { action: { kind: 'sync', documents } });
+}
+export function browseJavaEditor({ purpose, name = '', query = '', offset = 0 }: JavaBrowseRequest) {
+  return invokeCommand<{ result: JavaBrowse }>('java_editor', { action: { kind: 'browse', purpose, name, query, offset } }).then(
+    ({ result }) => result,
+  );
 }
 export function inspectJavaEditor(file: string, offset: number, purpose: JavaQueryPurpose) {
   return invokeCommand<{ result: JavaInspection }>('java_editor', { action: { kind: 'inspect', file, offset, purpose } }).then(

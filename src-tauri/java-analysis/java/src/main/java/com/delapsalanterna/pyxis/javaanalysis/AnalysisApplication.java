@@ -110,6 +110,7 @@ public final class AnalysisApplication implements IApplication {
           case "update" -> project.update(typed.expectedRevision(), typed.files());
           case "refreshSources" -> project.refreshSources(typed);
           case "editorUpdate" -> EditorQueries.update(project, typed);
+          case "browse" -> project.browse.query(project, typed);
           case "inspect" -> EditorQueries.inspect(project, typed);
           case "assist" -> SourceAssistance.query(project, typed);
           case "configure" -> project.configure(typed);

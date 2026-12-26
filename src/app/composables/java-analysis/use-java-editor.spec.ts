@@ -16,6 +16,7 @@ import { useJavaActions } from '@/app/composables/java-analysis/use-java-actions
 import type {
   startJavaEditor,
   syncJavaEditor,
+  browseJavaEditor,
   inspectJavaEditor,
   assistJavaEditor,
   refreshJavaSources,
@@ -35,6 +36,7 @@ const mocks = vi.hoisted(() => ({
   refreshSources: vi.fn<typeof refreshJavaSources>(),
   readProject: vi.fn(async () => {}),
   sources: vi.fn(async () => {}),
+  browse: vi.fn<typeof browseJavaEditor>(),
   inspect: vi.fn<typeof inspectJavaEditor>(),
   assist: vi.fn<typeof assistJavaEditor>(),
   close: vi.fn(async () => {}),
@@ -48,6 +50,7 @@ vi.mock('@/services/java-analysis.service', () => ({
   startJavaEditor: mocks.start,
   syncJavaEditor: mocks.sync,
   refreshJavaSources: mocks.refreshSources,
+  browseJavaEditor: mocks.browse,
   inspectJavaEditor: mocks.inspect,
   assistJavaEditor: mocks.assist,
   closeJavaEditor: mocks.close,
@@ -1049,4 +1052,47 @@ it('lets explicit requests publish the new path before a replacement outline or 
     expect.objectContaining({ file: original, previousFile: moved, source: 'class Orbit {int value;}' }),
   ]);
   expect(mocks.inspect).toHaveBeenLastCalledWith(original, 2, 'references');
+});
+
+it('resolves a type before the first tab and drops stale lookups when its source changes', async () => {
+  const {
+    value: { host, analysis },
+  } = mountSetup(() => {
+    const host = useTextFiles({ sessionId: 'sample', modRoot: 'M:/sample' });
+    return { host, analysis: useJavaEditor(host, 'M:/sample') };
+  });
+  await host.ready;
+  expect(host.documents).toHaveLength(0);
+  const file = 'M:/sample/src/Orbit.java';
+  const match = {
+    purpose: 'type' as const,
+    project: 'sample',
+    revision: 1,
+    total: 1,
+    entries: [],
+    parents: [],
+    locations: [],
+    declaration: { file, version: 1, range: { start: 14, end: 19 } },
+  };
+  mocks.browse.mockResolvedValue(match);
+  await analysis.openType('Orbit');
+  expect(mocks.start).toHaveBeenCalledOnce();
+  expect(mocks.browse).toHaveBeenCalledWith({ purpose: 'type', name: 'Orbit' });
+  const document = host.active.value!;
+  expect(document.path.value).toBe(file);
+  expect(document.document.state.value.selection.main.head).toBe(13);
+  let release!: (value: typeof match) => void;
+  const pending = new Promise<typeof match>((resolve) => {
+    release = resolve;
+  });
+  mocks.browse.mockReturnValueOnce(pending);
+  document.setText('class Changed {}');
+  const lookup = analysis.browse({ purpose: 'type', name: 'Changed' });
+  await flushPromises();
+  expect(mocks.sync.mock.calls.at(-1)?.[0][0]?.source).toBe('class Changed {}');
+  document.setText('class Another {}');
+  release(match);
+  expect(await lookup).toBeNull();
+  expect(await analysis.browse({ purpose: 'apiTypes' }, () => false)).toBeNull();
+  expect(mocks.browse).toHaveBeenCalledTimes(2);
 });

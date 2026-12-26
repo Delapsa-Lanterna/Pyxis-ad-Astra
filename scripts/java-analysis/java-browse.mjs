@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { sourceScenarios } from './source-scenarios.mjs';
+
+/** @param {import('./session.mjs').Session} session @param {string} directory @param {string} javaHome @param {string} core */
+export async function javaBrowse(session, directory, javaHome, core) {
+  const api = 'com.fs.starfarer.api.',
+    settings = api + 'SettingsAPI',
+    jar = join(core, 'starfarer.api.jar');
+  const code =
+    'import com.fs.starfarer.api.Global; class Entry { class Nested {} void run(){Global.getSettings().getWeaponSpec("test");} } class Extra{}';
+  const { browse, entry, update, close } = await sourceScenarios(
+    session,
+    directory,
+    javaHome,
+    'java-browse',
+    [jar, join(core, 'lwjgl.jar'), join(core, 'lwjgl_util.jar')],
+    { 'Entry.java': code },
+  );
+  try {
+    const folders = await browse('apiPackages');
+    assert.equal(folders.entries[0].typeName, 'com.fs.starfarer.api');
+    const nested = await browse('apiTypes', api + 'combat.', 'weapon');
+    assert.ok(nested.total > 0);
+    for (const type of nested.entries) assert.ok(type.typeName.startsWith(api + 'combat.'));
+    const types = await browse('apiTypes');
+    assert.equal(types.entries.length, 80);
+    const next = await browse('apiTypes', '', '', 80);
+    assert.equal(next.total, types.total);
+    assert.ok(types.entries.at(-1).typeName < next.entries[0].typeName);
+    const selected = await browse('type', api + 'impl.combat.BlinkerEffect');
+    assert.equal(selected.entries[0].origin, jar);
+    assert.ok(selected.parents.includes(api + 'combat.EveryFrameWeaponEffectPlugin'));
+    assert.match(selected.declaration.file, /\/BlinkerEffect\.java$/);
+    const methods = await browse('apiMethods');
+    assert.equal(methods.entries.length, 80);
+    const lookup = await browse('apiMethods', '', 'settingsapi getweaponspec');
+    const method = lookup.entries.find(
+      /** @param {{typeName:string,key:string}} row */ (row) => row.typeName === settings && row.key === 'getWeaponSpec(java.lang.String)',
+    );
+    assert.ok(method);
+    const call = await browse('member', method.typeName, method.key);
+    assert.match(call.declaration.file, /\/SettingsAPI\.java$/);
+    assert.equal(call.locations.length, 1);
+    assert.equal(call.locations[0].file, entry);
+    assert.equal(call.locations[0].range.start, code.indexOf('getWeaponSpec'));
+    assert.ok((await browse('members', settings)).total >= 80);
+    assert.ok((await browse('apiMethods', settings, 'getSprite')).total > 1);
+    for (const name of ['Entry', 'Entry$Nested', 'Extra']) assert.equal((await browse('type', name)).declaration.file, entry);
+    for (const name of ['missing.Type', 'bad..name']) assert.equal((await browse('type', name)).total, 0);
+    await update('class UnsavedEntry {}');
+    assert.equal((await browse('type', 'UnsavedEntry')).declaration.file, entry);
+    assert.equal((await browse('type', 'Entry')).total, 0);
+    assert.deepEqual((await browse('member', settings, method.key)).locations, []);
+    return { packages: folders.total, types: types.total, methods: methods.total, calls: call.locations.length };
+  } finally {
+    await close();
+  }
+}
