@@ -77,3 +77,52 @@ it('starts at most two groups and drops results and queued reads after input', a
   expect(await check).toEqual([]);
   expect(read).toHaveBeenCalledTimes(2);
 });
+
+it('checks both kinds of Java lookup in a single directory read and warns only about confirmed mismatches', async () => {
+  const owner = { sessionId: 'mod', modRoot: 'M:/mod', label: 'Mod', readOnly: false };
+  const choices: GameCatalog['choices'] = new Map();
+  for (const [id, specClass] of [
+    ['missile', 'missile'],
+    ['shot', 'projectile'],
+    ['unknown', ''],
+  ] as const) {
+    const relative = id + '.proj';
+    choices.set(id, {
+      id,
+      owner,
+      label: id,
+      resource: null,
+      summary: '',
+      covered: [],
+      record: {
+        source: owner,
+        name: id,
+        relative,
+        data: { specClass },
+        target: { kind: 'file', entityKind: 'projectile', id, relPath: relative },
+      },
+    });
+  }
+  const doc = input(
+    { target: 'projectile', value: 'shot', method: 'getMissileSpec' },
+    { target: 'projectile', value: 'shot', method: 'getProjectileSpec' },
+    { target: 'projectile', value: 'missile', method: 'getProjectileSpec' },
+    { target: 'projectile', value: 'missile', method: 'getMissileSpec' },
+    { target: 'projectile', value: 'unknown', method: 'getProjectileSpec' },
+    { target: 'projectile', value: 'shot' },
+  );
+  const read = vi.fn(async () => ({ ...empty, choices }));
+  const issues = await checkGameReferences(doc, read, () => true);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(issues).toMatchObject([
+    { ...doc.references[0]!.range, severity: 'warning', line: 2, column: 4, message: 'shot 是普通弹体，getMissileSpec 会返回 null' },
+    { ...doc.references[2]!.range, severity: 'warning', line: 4, column: 4, message: 'missile 是导弹，getProjectileSpec 会返回 null' },
+  ]);
+  expect(
+    await checkGameReferences(
+      doc,
+      async () => ({ ...empty, choices, complete: false }),
+      () => true,
+    ),
+  ).toEqual([]);
+});

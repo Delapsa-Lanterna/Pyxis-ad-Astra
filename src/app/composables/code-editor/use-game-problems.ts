@@ -4,12 +4,11 @@ import { displayOffset, type TextContent } from '@/shared/runtime/text-document'
 import type { CodeProblem } from './use-code-problems';
 import type { useGameCatalog } from './use-game-catalog';
 import type { GameValue } from './code-game-completion';
-import { catalogKey, gameKey, gameLabel } from './code-game-catalog';
+import { catalogKey, gameChoiceProblem, gameKey, gameLabel } from './code-game-catalog';
 
 type Catalog = ReturnType<typeof useGameCatalog>;
 export interface GameCheck extends GameValue {
   range: { start: number; end: number };
-  method?: string;
 }
 export interface GameCheckSource {
   file: string;
@@ -60,8 +59,13 @@ export async function checkGameReferences(source: GameCheckSource, read: Catalog
         }
         for (const item of list) {
           const id = gameKey(target, item.value);
-          if (!data.choices.has(id) && !data.unlisted?.has(id))
+          const choice = data.choices.get(id);
+          if (choice) {
+            const problem = gameChoiceProblem(item.method, choice);
+            if (problem) issues.push(sourceIssue(source, item.range, 'warning', problem));
+          } else if (!data.unlisted?.has(id)) {
             issues.push(sourceIssue(source, item.range, 'warning', '当前来源中找不到' + label + ' · ' + item.value));
+          }
         }
       } catch (error) {
         if (current()) issues.push(sourceIssue(source, first.range, 'info', label + '引用检查失败 · ' + errorDiagnosticOf(error).message));

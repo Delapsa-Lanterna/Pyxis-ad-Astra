@@ -21,10 +21,10 @@ export function useGameAssistance(host: ScanHost, visit: ReturnType<typeof useJa
       feedback.error(new AppError('图片不可用：' + items.map((item) => item.relPath).join('、')), '候选预览', context),
   });
   let sequence = 0;
-  function card(session: string, target: GameTarget, item: GameChoice) {
+  function card(session: string, target: GameTarget, item: GameChoice, method?: string) {
     const dom = document.createElement('div');
     dom.className = 'code-game-info';
-    dom.textContent = describeChoice(target, item);
+    dom.textContent = describeChoice(target, item, method);
     const resource = item.resource;
     if (!resource) return { dom };
     const image = document.createElement('img');
@@ -83,7 +83,9 @@ export function useGameAssistance(host: ScanHost, visit: ReturnType<typeof useJa
       const data = await catalog.read(target, value);
       if (!data) return null;
       const choice = data.choices.get(gameKey(target, value));
-      return choice ? () => card(data.sessionId, target, choice) : () => message(missing(data, item));
+      return choice
+        ? () => card(data.sessionId, target, choice, data.complete ? item.method : undefined)
+        : () => message(missing(data, item));
     } catch (error) {
       return () => message(errorDiagnosticOf(error).message);
     }
@@ -107,12 +109,13 @@ export function useGameAssistance(host: ScanHost, visit: ReturnType<typeof useJa
 
   async function complete(
     context: CompletionContext,
-    { target, value }: GameValue,
+    game: GameValue,
     from: number,
     to: number,
     field?: FieldTarget,
     live: () => boolean = () => true,
   ) {
+    const { target, value } = game;
     const prefix = field?.prefix ?? gamePrefix(context, value, from, to);
     const inputs = catalog.inputs.value;
     const current = () => catalog.inputs.value === inputs && live();
@@ -122,7 +125,7 @@ export function useGameAssistance(host: ScanHost, visit: ReturnType<typeof useJa
       return gameOptions(
         context,
         data,
-        target,
+        game,
         prefix,
         from,
         to,

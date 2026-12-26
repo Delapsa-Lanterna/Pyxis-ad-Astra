@@ -4,7 +4,8 @@ import { EditorView } from '@codemirror/view';
 import { history, undo } from '@codemirror/commands';
 import { CompletionContext } from '@codemirror/autocomplete';
 import { describeChoice, gameOptions, gamePrefix } from './code-game-completion';
-import type { GameChoice, GameCatalog } from './code-game-catalog';
+import type { CodeRecord } from './code-script-uses';
+import { projectGameCatalog, type GameChoice, type GameCatalog } from './code-game-catalog';
 
 const owner = { sessionId: 'm', label: '星区', modRoot: 'M:/mod', readOnly: false };
 const sample = (id: string, label = id): GameChoice => ({ id, label, owner, resource: null, summary: 'ENERGY · LARGE', covered: ['Core'] });
@@ -22,7 +23,7 @@ it('ranks prefix and name, replaces the full argument as one escaped edit and in
     gameOptions(
       context,
       catalog,
-      'weapon',
+      { target: 'weapon' },
       prefix,
       from,
       to,
@@ -59,7 +60,7 @@ it('retains the full path on insertion while displaying one level of folders and
   const paths = gameOptions(
     context,
     catalog,
-    'texture',
+    { target: 'texture' },
     'graphics/s',
     1,
     11,
@@ -71,7 +72,7 @@ it('retains the full path on insertion while displaying one level of folders and
   const folders = gameOptions(
     context,
     catalog,
-    'texture',
+    { target: 'texture' },
     'gr',
     1,
     11,
@@ -80,4 +81,66 @@ it('retains the full path on insertion while displaying one level of folders and
     (id) => id,
   )!;
   expect(folders.options[0]).toMatchObject({ label: 'graphics/', type: 'folder' });
+});
+
+it('applies each bound Java lookup to the effective spec and keeps configuration IDs and unknown types available', () => {
+  const context = new CompletionContext(EditorState.create({ doc: '""' }), 1, true);
+  const base = { ...owner, sessionId: 'b', modRoot: 'M:/base', label: 'Core', readOnly: true };
+  function shot(id: string, specClass: string, source = base): CodeRecord {
+    const relative = id + '.proj';
+    return {
+      source,
+      name: '',
+      relative,
+      data: { specClass },
+      target: { kind: 'file', entityKind: 'projectile', id, relPath: relative },
+    };
+  }
+  const draft = shot('changed', 'missile', owner);
+  draft.draft = { file: 'M:/mod/changed.proj', range: () => ({ start: 0, end: 7 }) };
+  const data = projectGameCatalog(
+    {
+      revision: 1,
+      analysisRoots: [],
+      sources: [],
+      tables: [],
+      fileRoots: [owner, base],
+      compositionRoots: [base.modRoot],
+      coreRoot: base.modRoot,
+    },
+    'projectile',
+    [
+      {
+        origin: 'core',
+        options: ['shot', 'changed', 'drafting'].map((value) => ({
+          origin: 'core',
+          value,
+          label: value,
+          description: null,
+          resourceRef: null,
+        })),
+      },
+    ],
+    [draft, shot('shot', 'projectile'), shot('changed', 'projectile'), shot('drafting', 'MISSILE')],
+    [],
+  );
+  const ids = (method?: string) =>
+    gameOptions(
+      context,
+      data,
+      { target: 'projectile', method },
+      '',
+      1,
+      1,
+      () => null,
+      () => true,
+      (id) => id,
+    )!.options.map((item) => item.label);
+  expect(ids('getProjectileSpec')).toEqual(['shot', 'drafting']);
+  expect(ids('getMissileSpec')).toEqual(['changed', 'drafting']);
+  expect(ids()).toEqual(['shot', 'changed', 'drafting']);
+  const choice = data.choices.get('changed')!;
+  expect(choice.record).toBe(draft);
+  expect(describeChoice('projectile', choice, 'getProjectileSpec')).toContain('changed 是导弹，getProjectileSpec 会返回 null');
+  expect(describeChoice('projectile', choice, 'getMissileSpec')).not.toContain('null');
 });

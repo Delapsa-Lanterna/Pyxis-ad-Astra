@@ -56,6 +56,7 @@ it('binds Java targets to the same candidate IDs used in configuration fields', 
   ];
   for (const kind of targets) if (kind !== 'texture') expect(referenceKind(gameSource(kind)), kind).toBe(kind);
   expect(gameSelection('weapon', true)).toEqual({ core: true, tables: { weapons: [] }, files: { weapon: ['type', 'size'] } });
+  expect(gameSelection('projectile', true).files).toEqual({ projectile: ['specClass'] });
   expect(gameSelection('ship', false).files).toHaveProperty('skin');
   expect(gameSelection('variant', false).files).toHaveProperty('variant');
   expect(gameSelection('wings', false)).toEqual({ core: false, tables: { wings: [] }, files: {} });
