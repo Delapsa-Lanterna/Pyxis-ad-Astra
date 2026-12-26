@@ -85,6 +85,7 @@ final class Protocol {
 
   record Browse(
       String purpose,
+      String template,
       String binaryName,
       String project,
       long revision,

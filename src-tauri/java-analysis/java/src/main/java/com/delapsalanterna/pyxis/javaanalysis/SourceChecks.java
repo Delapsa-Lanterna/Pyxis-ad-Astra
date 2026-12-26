@@ -22,10 +22,14 @@ final class SourceChecks {
   }
 
   static CompilationUnit preview(AnalysisProject project, String file, String text) {
+    return parseUnit(project, project.resources.get(file).getFullPath().toString(), text);
+  }
+
+  static CompilationUnit parseUnit(AnalysisProject project, String unitName, String text) {
     ASTParser parser = ASTParser.newParser(AST.getJLSLatest());
     parser.setProject(project.javaProject);
     parser.setWorkingCopyOwner(project.owner);
-    parser.setUnitName(project.resources.get(file).getFullPath().toString());
+    parser.setUnitName(unitName);
     parser.setSource(text.toCharArray());
     parser.setResolveBindings(true);
     parser.setBindingsRecovery(true);

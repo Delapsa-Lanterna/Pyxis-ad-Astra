@@ -215,8 +215,7 @@ final class SourceGeneration {
     return members;
   }
 
-  private static List<String> implementations(ITypeBinding type, AnalysisProject project)
-      throws Exception {
+  static List<String> implementations(ITypeBinding type, AnalysisProject project) throws Exception {
     List<IMethodBinding> known = new ArrayList<>(List.of(type.getDeclaredMethods()));
     List<IMethodBinding> candidates = new ArrayList<>();
     for (var parent : AstFacts.ancestors(type)) {
@@ -260,7 +259,7 @@ final class SourceGeneration {
     return result;
   }
 
-  private static String stub(AnalysisProject project, IMethodBinding method) throws Exception {
+  static String stub(AnalysisProject project, IMethodBinding method) throws Exception {
     List<String> params = new ArrayList<>(), variables = new ArrayList<>();
     String[] names = method.getParameterNames();
     ITypeBinding[] types = method.getParameterTypes();

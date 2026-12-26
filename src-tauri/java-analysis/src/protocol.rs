@@ -227,6 +227,7 @@ pub struct ApiEntry {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Browse {
     pub purpose: String,
+    pub template: Option<String>,
     #[serde(rename = "binaryName")]
     pub binary_name: Option<String>,
     pub project: String,

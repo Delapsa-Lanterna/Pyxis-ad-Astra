@@ -22,7 +22,7 @@ export interface JavaLocation {
   version: number;
   range: { start: number; end: number };
 }
-export type JavaBrowsePurpose = 'apiPackages' | 'apiTypes' | 'apiMethods' | 'members' | 'type' | 'member';
+export type JavaBrowsePurpose = 'template' | 'apiPackages' | 'apiTypes' | 'apiMethods' | 'members' | 'type' | 'member';
 export type JavaBrowseRequest = { purpose: JavaBrowsePurpose; name?: string; query?: string; offset?: number };
 export interface JavaApiEntry {
   typeName: string;
@@ -33,6 +33,7 @@ export interface JavaApiEntry {
   origin: string;
 }
 export interface JavaBrowse {
+  template?: string | null;
   binaryName?: string | null;
   purpose: JavaBrowsePurpose;
   project: string;

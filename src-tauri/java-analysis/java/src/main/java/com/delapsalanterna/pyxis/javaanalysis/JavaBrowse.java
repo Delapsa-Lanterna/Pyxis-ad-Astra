@@ -30,6 +30,7 @@ final class JavaBrowse {
     int offset = request.offset();
     if (offset < 0)
       throw new Protocol.Failure("engine.invalid_offset", "Invalid result offset", null, offset);
+    if ("template".equals(request.purpose())) return GameTemplates.query(project, request, result);
     if (Set.of("apiTypes", "apiMethods", "apiPackages").contains(request.purpose())) {
       if (types == null) index(project);
       var list =
@@ -172,7 +173,7 @@ final class JavaBrowse {
     return type.getJavaElement().getPath().toOSString();
   }
 
-  private static Protocol.ApiEntry typeRow(ITypeBinding type, String origin) {
+  static Protocol.ApiEntry typeRow(ITypeBinding type, String origin) {
     String name = type.getQualifiedName();
     return new Protocol.ApiEntry(
         name,

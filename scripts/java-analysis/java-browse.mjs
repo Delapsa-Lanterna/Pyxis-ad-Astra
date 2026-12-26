@@ -20,6 +20,46 @@ export async function javaBrowse(session, directory, javaHome, core) {
   try {
     const folders = await browse('apiPackages');
     assert.equal(folders.entries[0].typeName, 'com.fs.starfarer.api');
+
+    const templates = {
+      modPlugin: ['BaseModPlugin', 'onApplicationLoad'],
+      hullmod: ['BaseHullMod', 'applyEffectsBeforeShipCreation'],
+      system: ['BaseShipSystemScript', 'apply', 'unapply'],
+      weapon: ['EveryFrameWeaponEffectPlugin', 'advance'],
+      beam: ['BeamEffectPlugin', 'advance'],
+      onHit: ['OnHitEffectPlugin', 'onHit'],
+      onFire: ['OnFireEffectPlugin', 'onFire'],
+      combat: ['BaseEveryFrameCombatPlugin', 'init', 'advance'],
+      campaign: ['BaseCampaignEventListener', 'reportBattleOccurred'],
+      systemAI: ['ShipSystemAIScript', 'init', 'advance'],
+    };
+    for (const [kind, [name, ...hooks]] of Object.entries(templates)) {
+      const result = await browse('template', kind, 'example.Signal');
+      assert.equal(result.revision, folders.revision);
+      assert.equal(result.entries[0].name, name);
+      assert.equal(result.entries[0].origin, jar);
+      assert.match(result.template, /^package example;\n\nimport /);
+      assert.match(result.template, /public class Signal (extends|implements) /);
+      for (const hook of hooks) assert.ok(result.template.includes('public void ' + hook + '('), kind + ' ' + hook);
+      if (kind === 'campaign') assert.match(result.template, /super\(permaRegister\)/);
+      if (kind === 'onHit') assert.match(result.template, /import org\.lwjgl\.util\.vector\.Vector2f;/);
+    }
+    assert.match(
+      (await browse('template', 'beam', 'example.BeamEffectPlugin')).template,
+      /implements com\.fs\.starfarer\.api\.combat\.BeamEffectPlugin/,
+    );
+    assert.equal((await browse('type', 'example.Signal')).total, 0);
+    for (const [name, query] of [
+      ['unknown', 'Valid'],
+      ['onHit', 'bad..Name'],
+    ]) {
+      const error = await session.request(
+        'browse',
+        { project: 'java-browse', revision: folders.revision, purpose: 'template', name, query, offset: 0 },
+        true,
+      );
+      assert.equal(error.value.code, 'engine.template_unavailable');
+    }
     const nested = await browse('apiTypes', api + 'combat.', 'weapon');
     assert.ok(nested.total > 0);
     for (const type of nested.entries) assert.ok(type.typeName.startsWith(api + 'combat.'));
@@ -70,7 +110,13 @@ export async function javaBrowse(session, directory, javaHome, core) {
     assert.equal((await browse('type', 'UnsavedEntry')).declaration.file, entry);
     assert.equal((await browse('type', 'Entry')).total, 0);
     assert.deepEqual((await browse('member', settings, method.key)).locations, []);
-    return { packages: folders.total, types: types.total, methods: methods.total, calls: call.locations.length };
+    return {
+      templates: Object.keys(templates).length,
+      packages: folders.total,
+      types: types.total,
+      methods: methods.total,
+      calls: call.locations.length,
+    };
   } finally {
     await close();
   }
