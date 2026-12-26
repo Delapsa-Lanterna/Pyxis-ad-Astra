@@ -16,3 +16,16 @@ export function isCsvBusinessRow(row: CsvRow, table: CsvTableKey): boolean {
   const id = cell(row.data[csvIdentityColumn(table)]);
   return !row.isComment && id !== '' && (table !== 'skills' || !id.startsWith('#'));
 }
+
+export function renderGameCsvCell(value: string, first: boolean, comment: boolean, quoted = false) {
+  if (value.includes('\r')) throw Error('CSV 单元格无法保留回车字符');
+  const prefix = first && comment ? '#' : '';
+  const content = prefix ? value.replace(/^#/, '') : value;
+  const escaped = content.replaceAll('"', '""');
+  return (
+    prefix +
+    (!/^"*$/.test(content) && (quoted || /[",\n]/.test(content) || (first && !comment && content.startsWith('#')))
+      ? '"' + escaped + '"'
+      : escaped)
+  );
+}

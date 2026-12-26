@@ -1,5 +1,5 @@
 import type { CsvRow, CsvRowRecord } from '@/shared/types';
-import { cell } from '@/shared/lib/starsector';
+import { cell, renderGameCsvCell } from '@/shared/lib/starsector';
 
 interface RowLayout {
   start: number;
@@ -124,24 +124,13 @@ export function readGameCsv(text: string, previous?: readonly CsvRowRecord[]) {
         const i = present < 0 ? last : present;
         const origin = changed && !fixed ? source.get(key) : i;
         if (before && origin !== undefined && before.isComment === row.isComment && before.values[origin] === contents) continue;
-        cells[i] = renderCell(contents, i === 0, row.isComment);
+        cells[i] = renderGameCsvCell(contents, i === 0, row.isComment);
       }
       lines.push(cells.join(',') + (before?.ending ?? eol));
     }
     return lines.join('');
   }
   return table;
-}
-
-function renderCell(value: string, first: boolean, comment: boolean) {
-  if (value.includes('\r')) throw Error('CSV 单元格无法保留回车字符');
-  const prefix = first && comment ? '#' : '';
-  const content = prefix ? value.replace(/^#/, '') : value;
-  const escaped = content.replaceAll('"', '""');
-  return (
-    prefix +
-    (!/^"+$/.test(content) && (/[",\n]/.test(content) || (first && !comment && content.startsWith('#'))) ? '"' + escaped + '"' : escaped)
-  );
 }
 
 export function createGameCsv(header: string[]) {
