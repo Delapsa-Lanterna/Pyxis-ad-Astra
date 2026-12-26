@@ -13,6 +13,8 @@ export function useEditorCommands(
     projectSearch: (replace: boolean) => void;
     text: Readonly<Ref<CodeChoice[]>>;
     rename: () => void;
+    stepProblem: (backward: boolean) => void;
+    checkProject: () => void;
     reopen: () => Promise<void>;
     tree: Ref<boolean>;
     outline: Ref<boolean>;
@@ -51,6 +53,9 @@ export function useEditorCommands(
     add('查找当前文件符号', '导航', 'Ctrl+Shift+O', () => ui.show('@'));
     if (host.analysis.back.value.length) add('后退', '导航', 'Alt+←', () => host.analysis.travel('back'));
     if (host.analysis.forward.value.length) add('前进', '导航', 'Alt+→', () => host.analysis.travel('forward'));
+    add('下一条诊断', '诊断', 'F8', () => ui.stepProblem(false));
+    add('上一条诊断', '诊断', 'Shift+F8', () => ui.stepProblem(true));
+    if (host.analysis.scanAnchor.value) add('检查 Java 项目', '诊断', '', ui.checkProject);
     add('查找与替换', '当前文件', 'Ctrl+F', ui.search);
     add(ui.outline.value ? '收起大纲' : '展开大纲', '视图', '', () => {
       ui.outline.value = !ui.outline.value;

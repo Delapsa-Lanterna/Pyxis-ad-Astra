@@ -112,6 +112,10 @@ export function createJavaQueryPreview(readSources: (label: string) => Map<strin
       result.revision = project.revision;
       result.version = document?.version ?? 1;
       if (!document && !fixture) throw new AppError('Source unavailable', { code: 'engine.source_unavailable' });
+      if (action.purpose === 'diagnostics') {
+        result.inspectedFiles = project.files.size;
+        result.diagnostics = [...project.files.keys()].flatMap((path) => facts.get(path)?.diagnostics ?? []);
+      }
       if (action.purpose === 'source') result.source = document?.source ?? fixture?.source ?? null;
       if (action.purpose === 'hover') result.locations = [];
       return { result };

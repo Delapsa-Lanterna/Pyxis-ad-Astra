@@ -36,6 +36,7 @@
           <span class="mod-tab-name ui-text-truncate">{{ label(document) }}</span>
           <span v-if="document.readOnly" class="code-readonly"><slot name="readonly" :file="document">引用，只读</slot></span>
           <span v-if="notice(document)" class="code-tab-notice ui-text-small">{{ notice(document) }}</span>
+          <slot name="issues" :file="document" />
           <span :class="status(document).className" :title="status(document).label" aria-hidden="true" />
         </button>
         <button

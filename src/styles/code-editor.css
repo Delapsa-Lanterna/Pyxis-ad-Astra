@@ -48,6 +48,7 @@
   overflow: hidden;
 }
 .code-text-area {
+  position: relative;
   height: 100%;
 }
 .code-text-area .cm-editor .cm-scroller {
@@ -261,4 +262,48 @@
 }
 .code-review-after strong {
   color: var(--color-success);
+}
+.code-error {
+  color: var(--color-danger);
+}
+.code-warning {
+  color: var(--color-warning);
+}
+.code-problem-tools {
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.code-problem-scope {
+  width: 116px;
+}
+.code-problem-level {
+  width: 100px;
+}
+.code-problem-query {
+  min-width: 132px;
+}
+.code-problem-list .code-result-file {
+  gap: 8px;
+  margin: 8px 0 4px;
+}
+.code-result-entry[aria-current='true'] {
+  background: var(--color-primary-soft);
+}
+.code-text-area .cm-lineNumbers .cm-gutterElement.code-line-warning {
+  box-shadow: inset 3px 0 var(--color-warning);
+}
+.code-text-area .cm-lineNumbers .cm-gutterElement.code-line-error {
+  box-shadow: inset 3px 0 var(--color-danger);
+}
+.code-diagnostic-rail {
+  position: absolute;
+  inset: 4px 0 4px auto;
+  width: 6px;
+  pointer-events: none;
+}
+.code-diagnostic-rail i {
+  position: absolute;
+  width: 100%;
+  height: 3px;
+  background: currentColor;
 }

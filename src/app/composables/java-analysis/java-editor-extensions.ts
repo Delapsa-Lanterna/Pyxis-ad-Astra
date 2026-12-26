@@ -137,23 +137,3 @@ export function javaEditorExtensions({
     }),
   ];
 }
-
-export function javaDiagnosticMarks(document: JavaEditorFile, result: JavaInspection) {
-  return EditorView.decorations.of(
-    Decoration.set(
-      result.diagnostics
-        .map((diagnostic) => {
-          const from = displayOffset(document.document.content.value, diagnostic.start),
-            to = displayOffset(document.document.content.value, diagnostic.end);
-          return to > from
-            ? Decoration.mark({ class: `code-diagnostic-${diagnostic.severity}`, attributes: { title: diagnostic.message } }).range(
-                from,
-                to,
-              )
-            : null;
-        })
-        .filter((range) => range !== null)
-        .sort((a, b) => a.from - b.from),
-    ),
-  );
-}

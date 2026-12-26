@@ -37,7 +37,8 @@ export async function verifyJavaQueries(page, output) {
             severity: 'warning',
             start: source.indexOf('Orbit'),
             end: source.indexOf('Orbit') + 5,
-            line: 2,
+            line: 3,
+            column: 7,
             message: '示例警告',
           },
         ],
@@ -89,6 +90,24 @@ export async function verifyJavaQueries(page, output) {
   await editor.getByRole('button', { name: '诊断与引用', exact: true }).click();
   await editor.getByRole('button', { name: /示例警告/ }).waitFor();
   assert.equal(await editor.locator('.code-diagnostic-warning').count(), 1);
+  assert.equal(await editor.locator('.code-diagnostic-rail i').count(), 1);
+  assert.equal(await editor.locator('.cm-lineNumbers .code-line-warning').innerText(), '3');
+  assert.equal(await editor.locator('.mod-tab.active .code-warning').innerText(), '1');
+  await surface.press('F8');
+  await editor.locator('.code-editor-status').filter({ hasText: '行 3，列 7' }).waitFor();
+  const query = editor.getByRole('textbox', { name: '筛选消息或路径' });
+  await query.fill('other');
+  assert.equal(await editor.getByRole('button', { name: /示例警告/ }).count(), 0);
+  await query.fill('THIRD');
+  await editor.getByRole('button', { name: /示例警告/ }).waitFor();
+  await query.clear();
+  await editor.locator('.code-problem-scope').click();
+  await editor.getByText('Java 项目', { exact: true }).click();
+  await editor
+    .locator('.code-problem-list')
+    .getByText(/已检查 [1-9]\d* 份源码/)
+    .waitFor();
+  await editor.locator('.code-editor').screenshot({ path: join(output, 'java-diagnostics.png') });
   await surface.press('Control+End');
   const root = editor.locator('.code-editor');
   await root.evaluate((element) => {
@@ -112,6 +131,16 @@ export async function verifyJavaQueries(page, output) {
   assert.match(retained.status ?? '', /等待更新/);
   await editor.getByRole('status').filter({ hasText: 'Java 分析就绪' }).waitFor();
   assert.equal(await editor.getByRole('button', { name: 'run', exact: true }).isEnabled(), true);
+  const warning = editor.getByRole('button', { name: /示例警告/ });
+  assert.equal(await warning.isDisabled(), true);
+  await editor.getByRole('button', { name: '重新检查项目', exact: true }).click();
+  await editor
+    .locator('.code-problem-list')
+    .getByText(/已检查 [1-9]\d* 份源码/)
+    .waitFor();
+  assert.equal(await warning.isEnabled(), true);
+  await surface.press('Shift+F8');
+  await editor.locator('.code-editor-status').filter({ hasText: '行 3，列 7' }).waitFor();
   await editor.getByRole('button', { name: '查看 run 的 1 处引用', exact: true }).click();
   await editor.getByRole('button', { name: /行 1, 列 7 · 调用 · Library.value/ }).waitFor();
   for (const [key, label] of /** @type {const} */ ([

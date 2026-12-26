@@ -1,3 +1,4 @@
+import { useCodeProblems } from '@/app/composables/code-editor/use-code-problems';
 import { useCodeAnalysisSync } from '@/app/composables/code-editor/use-code-analysis-sync';
 import { AppError } from '@/shared/lib/errors';
 import { useTextFileBatch } from '@/app/composables/text-file-editing/use-text-file-batch';
@@ -808,4 +809,95 @@ it('separates a peek from navigation, using the CRLF range as the authority for 
   await analysis.locate(analysis.locations.value[0]!);
   expect(document.document.state.value.selection.main.head).toBe(13);
   expect(analysis.back.value).toHaveLength(1);
+});
+
+it('checks a project on demand, cycles matching locations and keeps stale scans inert', async () => {
+  const { host, analysis, document } = await open();
+  const problems = useCodeProblems(host.active, analysis);
+  const inspect = mocks.inspect.getMockImplementation()!;
+  const other = 'M:/sample/src/Before.java';
+  const issue = {
+    file: document.path.value,
+    version: 1,
+    start: 14,
+    end: 19,
+    line: 2,
+    column: 7,
+    message: 'Orbit message',
+    severity: 'warning',
+  };
+  const failure = { ...issue, file: other, message: 'Missing', severity: 'error' };
+  mocks.inspect.mockImplementation(async (file, offset, purpose) => ({
+    ...(await inspect(file, offset, purpose)),
+    inspectedFiles: 2,
+    diagnostics:
+      purpose === 'diagnostics' ? [issue, failure, { ...failure, message: 'Second at same offset' }] : file === other ? [failure] : [issue],
+  }));
+  await analysis.start();
+  expect(analysis.projectReport.value).toBeUndefined();
+  expect(problems.counts.value.get(issue.file)).toEqual(new Map([['warning', 1]]));
+  await problems.setScope('project');
+  expect(problems.status.value).toContain('2 份');
+  expect(problems.matches.value.map((item) => item.message)).toEqual(['Missing', 'Second at same offset', 'Orbit message']);
+  document.document.locate(2, 7);
+  await problems.step(false);
+  expect(host.active.value?.path.value).toBe(other);
+  expect(host.active.value?.document.state.value.selection.main.head).toBe(13);
+  await problems.step(false);
+  expect(problems.selected.value?.message).toBe('Second at same offset');
+  await problems.step(true);
+  expect(problems.selected.value?.message).toBe('Missing');
+  problems.query.value = 'ORBIT';
+  problems.severity.value = 'error';
+  expect(problems.matches.value).toEqual([]);
+  problems.severity.value = 'warning';
+  await problems.step(true);
+  expect(host.active.value).toBe(document);
+  expect(document.document.state.value.selection.main.head).toBe(13);
+  problems.query.value = 'before.java';
+  problems.severity.value = '';
+  expect(problems.matches.value).toHaveLength(2);
+  document.setText('new text');
+  expect(problems.status.value).toContain('重新检查');
+  expect(problems.counts.value.size).toBe(0);
+  await problems.step(false);
+  expect(host.active.value).toBe(document);
+  await analysis.refresh();
+  expect(problems.stale(failure)).toBe(true);
+  await problems.refresh();
+  expect(problems.stale(failure)).toBe(false);
+  await problems.setScope('current');
+  expect(problems.matches.value).toHaveLength(0);
+  await problems.setScope('open');
+  expect(problems.matches.value).toHaveLength(1);
+});
+
+it('rejects in-flight project reports invalidated by typing and collapses repeated scan requests', async () => {
+  const { analysis, document } = await open();
+  await analysis.start();
+  const inspect = mocks.inspect.getMockImplementation()!;
+  let begin!: () => void, release!: () => void;
+  const entered = new Promise<void>((resolve) => {
+      begin = resolve;
+    }),
+    resume = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+  mocks.inspect.mockImplementation(async (file, offset, purpose) => {
+    if (purpose === 'diagnostics') {
+      begin();
+      await resume;
+    }
+    return inspect(file, offset, purpose);
+  });
+  const request = analysis.scanProject();
+  await entered;
+  await analysis.scanProject();
+  document.setText('class Different {}');
+  release();
+  await request;
+  expect(mocks.inspect.mock.calls.filter(([, , purpose]) => purpose === 'diagnostics')).toHaveLength(1);
+  expect(analysis.projectStale.value).toBe(true);
+  expect(analysis.projectReport.value).toBeUndefined();
+  expect(analysis.scanning.value).toBe(false);
 });

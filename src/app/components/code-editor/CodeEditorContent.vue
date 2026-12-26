@@ -11,6 +11,22 @@
       @move="host.move"
     >
       <template #readonly="{ file }">{{ analysis.archives.get(file)?.label ?? '引用，只读' }}</template>
+      <template #issues="{ file }">
+        <span
+          v-for="[level, count] of problems.counts.value.get(file.path.value)"
+          :key="level"
+          class="ui-control-row ui-text-small"
+          :class="level === 'error' ? 'code-error' : 'code-warning'"
+          :title="count + (level === 'error' ? ' 个错误' : ' 个警告')"
+          aria-hidden="true"
+        >
+          <svg class="code-tool-icon ui-control-icon" viewBox="0 0 16 16" stroke-width="1.5">
+            <path v-if="level === 'error'" d="M8 1.5a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13M5.5 5.5l5 5m0-5-5 5" />
+            <path v-else d="M8 1 15 14H1ZM8 6v3m0 1.5v1.5" />
+          </svg>
+          {{ count }}
+        </span>
+      </template>
       <template #leading>
         <button
           class="mod-tabs-overview ui-button ui-control-button ui-text-muted ui-layout-grid ui-control-reset"
@@ -72,7 +88,7 @@
         />
         <CodeToolButton
           v-if="!showOverview"
-          :title="`${panel ? '收起' : '展开'}诊断与引用 (${analysis.diagnostics.value.length})`"
+          :title="`${panel ? '收起' : '展开'}诊断与引用 (${problems.matches.value.length})`"
           label="诊断与引用"
           :pressed="panel"
           :path="panel ? 'm4 6 4 4 4-4' : 'm4 10 4-4 4 4'"
@@ -193,17 +209,30 @@
             :extensions="extensions"
             line-numbers
             @position="position = $event"
-          /></div
+          />
+          <div v-if="marks?.rail.length" aria-hidden="true" class="code-diagnostic-rail">
+            <i
+              v-for="item of marks.rail"
+              :key="item.at"
+              :class="item.error ? 'code-error' : 'code-warning'"
+              :style="{ top: item.at + '%' }"
+            />
+          </div></div
       ></template>
       <template #results
         ><JavaEditorPanels
+          ref="results"
+          :issue-count="problems.matches.value.length"
+          :refresh-issues="problems.refresh"
           v-show="panel"
           :panel="panel"
           :analysis="analysis"
           :actions="actions"
           @close="panel = false"
           @open="panel = true"
-      /></template>
+          ><template #diagnostics
+            ><CodeProblems :problems="problems" :analysis="analysis" @step="stepProblem" /></template></JavaEditorPanels
+      ></template>
       <template #overview
         ><CodeOverview
           :files="documents"
@@ -242,6 +271,9 @@ import type { InputInst } from 'naive-ui/es/input';
 import { useCodeView } from '@/app/composables/code-editor/use-code-view';
 import CodeViewTools from './CodeViewTools.vue';
 import CodePalette from './CodePalette.vue';
+import CodeProblems from './CodeProblems.vue';
+import { useCodeProblems } from '@/app/composables/code-editor/use-code-problems';
+import { codeDiagnosticMarks } from '@/app/composables/code-editor/code-diagnostics';
 import { useEditorCommands } from '@/app/composables/code-editor/use-editor-commands';
 import { indentUnit } from '@codemirror/language';
 import { syntaxLabels } from '@/shared/runtime/text-syntax';
@@ -270,6 +302,25 @@ const host = useCodeEditorWindow(() => surface.value?.editorView());
 const { documents, active, location, dirty, label, close, save, saveAll, loadExternal, closing, analysis, actions, project } = host;
 const archive = computed(() => active.value && analysis.archives.get(active.value));
 const panel = ref(false);
+const results = useTemplateRef<InstanceType<typeof JavaEditorPanels>>('results');
+const problems = useCodeProblems(active, analysis);
+const marks = computed(() => {
+  const file = active.value,
+    issues = analysis.current.value?.diagnostics;
+  return file && issues?.length ? codeDiagnosticMarks(file.document.content.value, issues) : null;
+});
+function stepProblem(backward: boolean) {
+  results.value?.diagnostics();
+  run(async () => {
+    await problems.step(backward);
+    await nextTick();
+    focusWorkspace();
+  });
+}
+function checkProject() {
+  results.value?.diagnostics();
+  run(async () => problems.setScope('project'));
+}
 const overview = ref(false);
 const javaTools = ref(false);
 const showOverview = computed(() => overview.value || !active.value);
@@ -344,6 +395,8 @@ const selectionInfo = computed(() => {
 });
 const commands = useEditorCommands(host, {
   text: textView.commands,
+  stepProblem,
+  checkProject,
   overview: showOverview,
   show: showPalette,
   showOverview: openOverview,
@@ -378,6 +431,7 @@ const jumpKey = Prec.highest(
 const extensions = computed(() => [
   jumpKey,
   textView.extensions.value,
+  ...(marks.value?.extensions ?? []),
   ...(semantic.value ? [analysis.extensions.value, actions.extensions.value] : []),
 ]);
 const fileStatus = computed(() => {
@@ -480,6 +534,10 @@ let cycle: TextFile[] = [];
 function shortcut(event: KeyboardEvent) {
   if (event.key === 'Control' || event.key === 'Meta') cycle = [];
   const key = event.key.toLowerCase();
+  if (key === 'f8' && !event.altKey && !event.ctrlKey && !event.metaKey && !palette.value?.shown && !showOverview.value) {
+    if (!event.repeat) stepProblem(event.shiftKey);
+    return true;
+  }
   if (
     key === 'f2' &&
     !event.altKey &&

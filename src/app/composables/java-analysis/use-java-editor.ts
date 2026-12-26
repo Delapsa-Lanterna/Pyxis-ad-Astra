@@ -3,7 +3,7 @@ import { nextTick, shallowReactive, computed, onScopeDispose, shallowRef, watch,
 import { ChangeSet } from '@codemirror/state';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import { createJavaQueue } from './java-editor-queue';
-import { javaEditorExtensions, javaDiagnosticMarks, javaNavigation } from './java-editor-extensions';
+import { javaEditorExtensions, javaNavigation } from './java-editor-extensions';
 import { startJavaEditor, closeJavaEditor, syncJavaEditor, inspectJavaEditor, configureJavaEditor } from '@/services/java-analysis.service';
 import { assistJavaEditor, refreshJavaSources } from '@/services/java-analysis.service';
 import {
@@ -48,6 +48,8 @@ export function useJavaEditor(
   function invalidate(local: boolean) {
     hover = undefined;
     verified.clear();
+    sourceEpoch++;
+    if (projectReport.value) projectStale.value = true;
     changed ||= local;
     if (locations.value.length || detail.value) referencesStale.value = true;
     if (available && !problem.value) status.value = '等待更新';
@@ -85,6 +87,41 @@ export function useJavaEditor(
         }).catch(fail);
       }, 300);
   }
+  const projectReport = shallowRef<JavaInspection>(),
+    projectStale = shallowRef(false),
+    scanning = shallowRef(false);
+  const scanAnchor = computed(() => host.documents.find((document) => java(document) && !document.readOnly) ?? host.documents.find(java));
+  let sourceEpoch = 0;
+  async function scanProject() {
+    if (scanning.value || disposed || !scanAnchor.value) return;
+    scanning.value = true;
+    try {
+      if (!available) await start();
+      await serialize(async () => {
+        if (!available || disposed) return;
+        await flush();
+        const anchor = scanAnchor.value;
+        if (!anchor || disposed) return;
+        const epoch = sourceEpoch,
+          file = anchor.path.value;
+        const report = await inspectJavaEditor(file, 0, 'diagnostics');
+        if (
+          disposed ||
+          epoch !== sourceEpoch ||
+          anchor.path.value !== file ||
+          !host.documents.includes(anchor) ||
+          [...tracked.values()].some((entry) => entry.full || !entry.changes.empty)
+        ) {
+          if (!disposed) projectStale.value = true;
+          return;
+        }
+        projectReport.value = report;
+        projectStale.value = false;
+      });
+    } finally {
+      scanning.value = false;
+    }
+  }
   const stopDocuments = watch(
     () => host.documents.filter(java),
     (documents) => {
@@ -96,7 +133,12 @@ export function useJavaEditor(
         }
       }
       for (const document of documents) {
-        if (document.readOnly || tracked.has(document)) continue;
+        if (document.readOnly) continue;
+        const previous = tracked.get(document);
+        if (previous) {
+          if (previous.path !== document.path.value) invalidate(true);
+          continue;
+        }
         const entry = {
           source: document.document.content.value,
           changes: ChangeSet.empty(document.document.state.value.doc.length),
@@ -478,10 +520,7 @@ export function useJavaEditor(
       if (!disposed) feedback.error(error, 'Java 导航失败');
     },
   });
-  const extensions = computed(() => {
-    const result = current.value;
-    return result?.diagnostics.length ? [commands, javaDiagnosticMarks(host.active.value!, result)] : commands;
-  });
+  const extensions = computed(() => commands);
   onScopeDispose(() => {
     disposed = true;
     clearTimeout(timer);
@@ -503,6 +542,11 @@ export function useJavaEditor(
     relation,
     navigationActions: javaNavigation,
     diagnostics,
+    projectReport,
+    projectStale,
+    scanning,
+    scanAnchor,
+    scanProject,
     archives,
     locations,
     detail,
