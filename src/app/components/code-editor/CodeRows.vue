@@ -9,7 +9,7 @@
   </div>
 </template>
 <script setup lang="ts" generic="T">
-import { computed, onMounted, onScopeDispose, shallowRef, useTemplateRef } from 'vue';
+import { computed, onMounted, onScopeDispose, shallowRef, useTemplateRef, watch } from 'vue';
 import { useRetainedList } from '@/shared/runtime/retained-list';
 
 const props = defineProps<{ items: readonly T[]; height: number }>();
@@ -26,6 +26,12 @@ const viewport = useRetainedList(
   () => ({ kind: 'code' }),
   () => held.value,
 );
+// 结果行只含文字与选择控件。新进入视口的行随查询一同交付，相邻两屏仍由保留列表分帧准备。
+watch([viewport.firstVisibleIndex, viewport.lastVisibleIndex], ([first, last], [before, after]) => {
+  for (let index = first; index < last; index++) {
+    if (index < before || index >= after) void viewport.ensure(index);
+  }
+});
 function measure() {
   if (list.value) viewport.setViewportMetrics(list.value);
 }
@@ -46,7 +52,6 @@ function reveal(index: number) {
   if (top < pane.scrollTop) pane.scrollTop = top;
   else if (bottom > pane.scrollTop + pane.clientHeight) pane.scrollTop = bottom - pane.clientHeight;
   measure();
-  return viewport.ensure(index);
 }
 defineExpose({ reset, reveal });
 </script>

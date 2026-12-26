@@ -69,7 +69,7 @@
 - `src/shared/runtime/clipboard.runtime.ts`：复制文件位置与 Java 完整类名。
 - `src/shared/runtime/field-inputs.ts`：独立只读视图的输入寿命。
 - `src/shared/runtime/read-request.ts`：读取撤销判定。
-- `src/shared/runtime/retained-list.ts`：固定高度结果的视口保留与键盘定位。
+- `src/shared/runtime/retained-list.ts`：固定高度结果的视口保留与键盘定位。新进入视口的行即时挂载，相邻行分帧准备。
 - `src/shared/runtime/text-content.ts`：文本内容、原始换行与位置换算。
 - `src/shared/runtime/text-document.ts`：当前文档、编辑历史与输入状态。
 - `src/shared/runtime/text-syntax.ts`：按文件选择的语言、显示名称与分词。

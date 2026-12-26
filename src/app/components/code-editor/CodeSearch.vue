@@ -169,7 +169,7 @@ const {
   refresh,
 } = search;
 const input = useTemplateRef<InputInst>('input'),
-  list = useTemplateRef<{ reset: () => void; reveal: (index: number) => Promise<boolean> }>('list');
+  list = useTemplateRef<{ reset: () => void; reveal: (index: number) => void }>('list');
 const flags = [
   { key: 'sensitive', name: '区分大小写', text: 'Aa' },
   { key: 'word', name: '全字匹配', text: 'ab' },
@@ -256,7 +256,7 @@ function keys(event: KeyboardEvent) {
       : (index + (event.key === 'ArrowDown' ? 1 : -1) + range.length) % range.length;
   const item = range[next]!;
   current.value = item.hit;
-  void list.value?.reveal(item.index);
+  list.value?.reveal(item.index);
 }
 watch(
   () => props.visible,
