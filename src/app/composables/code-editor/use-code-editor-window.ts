@@ -56,7 +56,7 @@ export function useCodeEditorWindow(view?: () => EditorView | undefined) {
       await project.refreshSources();
       if (analysis.isStarted()) await analysis.refreshSources([], 'configure');
     },
-    open: async (path, line) => host.openFiles([{ path, line }]),
+    open: (file, line, column) => analysis.visit({ file, line, column }),
     prepare: (operation) =>
       prepareCodeSave(context.identity, {
         purpose: operation.kind === 'build' ? 'build' : 'sync',

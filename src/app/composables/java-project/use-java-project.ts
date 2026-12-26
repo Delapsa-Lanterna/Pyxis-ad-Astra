@@ -4,13 +4,14 @@ import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import { useQueryReadOwner } from '@/app/composables/use-query-read-owner';
 import { useSettingsStore } from '@/stores/settings.store';
 import { pickFileDialog } from '@/shared/runtime/dialog.runtime';
-import { normalizeFsPath, pathBelongsToRoot } from '@/shared/lib/paths';
+import { normalizeFsPath, pathBelongsToRoot, relativePathFromRoot } from '@/shared/lib/paths';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import { cloneQuerySnapshot } from '@/shared/lib/query-snapshot';
 import { AppError } from '@/shared/lib/errors';
 import type {
   ChooseOptions,
   JavaProjectAction,
+  JavaBuildLocation,
   JavaProjectOperation,
   JavaProjectSettings,
   JavaProjectSnapshot,
@@ -19,7 +20,7 @@ import type {
 
 export interface JavaProjectHost {
   changed: () => Promise<void>;
-  open: (path: string, line?: number) => Promise<unknown>;
+  open: (path: string, line?: number, column?: number) => Promise<unknown>;
   prepare: (operation: Exclude<JavaProjectOperation, { kind: 'detect' }>) => Promise<boolean>;
   deploy: (input: JavaDeploy) => Promise<void>;
 }
@@ -178,18 +179,34 @@ export function useJavaProject(host: JavaProjectHost) {
     run,
     cancel,
     locations: computed(() => {
-      const location = snapshot.value?.error?.location;
-      const entries = [
-        ...(location?.path ? [{ path: location.path, line: location.line ?? 1 }] : []),
-        ...(snapshot.value?.locations ?? []).flatMap((location) =>
-          location.path ? [{ path: location.path, line: location.line ?? 1 }] : [],
-        ),
-      ];
-      return entries.filter(
-        (entry, index) =>
-          pathBelongsToRoot(entry.path, snapshot.value!.modRoot) &&
-          entries.findIndex((other) => normalizeFsPath(other.path) === normalizeFsPath(entry.path) && other.line === entry.line) === index,
-      );
+      const groups = new Map<string, { label: string; entries: JavaBuildLocation[] }>();
+      const value = snapshot.value;
+      if (!value) return groups;
+      const seen = new Set<string>();
+      function add(entry: JavaBuildLocation) {
+        if (!pathBelongsToRoot(entry.path, value!.modRoot)) return;
+        const path = normalizeFsPath(entry.path);
+        const key = path + ':' + entry.line + ':' + entry.column;
+        if (seen.has(key)) return;
+        seen.add(key);
+        const group = groups.get(path) ?? { label: relativePathFromRoot(value!.modRoot, entry.path), entries: [] as JavaBuildLocation[] };
+        group.entries.push(entry);
+        groups.set(path, group);
+      }
+      for (const entry of value.locations) add(entry);
+      const fallback = value.error?.location;
+      if (
+        fallback?.path &&
+        !value.locations.some(
+          (other) =>
+            normalizeFsPath(other.path) === normalizeFsPath(fallback.path!) &&
+            other.line === (fallback.line ?? 1) &&
+            (!fallback.column || other.column === fallback.column),
+        )
+      ) {
+        add({ path: fallback.path, line: fallback.line ?? 1, column: fallback.column, message: value.error!.message });
+      }
+      return groups;
     }),
     toggleOutput: () => {
       outputShown.value = !outputShown.value;
@@ -235,7 +252,13 @@ export function useJavaProject(host: JavaProjectHost) {
         if (await save({ ...snapshot.value.settings, gradle: path })) await run({ kind: 'detect' });
       }
     },
-    open: host.open,
+    async open(path: string, line?: number, column?: number | null) {
+      try {
+        await host.open(path, line, column ?? undefined);
+      } catch (error) {
+        feedback.error(error, '打开工程文件失败');
+      }
+    },
     async settle() {
       if (busy.value && runningAction !== 'save') await cancel();
       await pending;

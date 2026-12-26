@@ -18,16 +18,28 @@
       <n-button size="small" @click="project.toggleOutput">{{ project.outputShown.value ? '收起输出' : '查看输出' }}</n-button>
     </div>
     <FieldHints v-if="snapshot.error" :warning="snapshot.error.message" />
-    <div v-if="project.outputShown.value" class="action-group">
-      <n-button
-        v-for="location in project.locations.value"
-        :key="location.path + ':' + location.line"
-        size="small"
-        @click="project.open(location.path, location.line)"
-        ><span class="ui-code">{{ location.path }}:{{ location.line }}</span></n-button
-      >
+    <div v-if="project.outputShown.value" class="ui-layout-grid ui-layout-stretch">
+      <p v-if="snapshot.locations.length >= 500" class="ui-text-muted ui-text-reset">显示前 500 个位置，完整输出见任务日志。</p>
+      <section v-for="[path, group] in project.locations.value" :key="path" class="ui-layout-shrink">
+        <h4 class="code-result-file ui-text-path" :title="group.entries[0]!.path">{{ group.label }} · {{ group.entries.length }}</h4>
+        <button
+          v-for="entry in group.entries"
+          :key="entry.line + ':' + entry.column"
+          type="button"
+          class="code-result-entry ui-button ui-control-row ui-control-button"
+          @click="project.open(entry.path, entry.line, entry.column)"
+        >
+          <span class="code-location"
+            ><span
+              >行 {{ entry.line }}<template v-if="entry.column">，列 {{ entry.column }}</template></span
+            >
+            <span v-if="entry.message" class="ui-code ui-text-wrap">{{ entry.message }}</span></span
+          >
+        </button>
+      </section>
+      <pre class="java-project-output ui-code">{{ snapshot.output || '当前没有操作输出' }}</pre>
+      <span v-if="snapshot.logPath" class="ui-text-muted ui-text-small ui-text-path ui-text-wrap">任务日志 · {{ snapshot.logPath }}</span>
     </div>
-    <pre v-if="project.outputShown.value" class="java-project-output ui-code">{{ snapshot.output || '当前没有操作输出' }}</pre>
   </section>
 </template>
 <script setup lang="ts">

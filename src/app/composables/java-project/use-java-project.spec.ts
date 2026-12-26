@@ -249,9 +249,9 @@ it('waits for confirmed deployment before releasing the window and exposes compi
     ],
   });
   await mounted.value.read();
-  expect(mounted.value.locations.value).toEqual([
-    { path: 'M:/sample/src/Sample.java', line: 3 },
-    { path: 'M:/sample/build.gradle.kts', line: 7 },
+  expect([...mounted.value.locations.value.values()]).toEqual([
+    { label: 'src/Sample.java', entries: [{ path: 'M:/sample/src/Sample.java', line: 3, column: null, message: '' }] },
+    { label: 'build.gradle.kts', entries: [{ path: 'M:/sample/build.gradle.kts', line: 7, column: null, message: '' }] },
   ]);
 });
 
@@ -354,4 +354,26 @@ it('keeps project selection diagnostics separate from successful task results', 
   expect(mounted.value.snapshot.value?.error).toBeNull();
   expect(mocks.warning).toHaveBeenCalledOnce();
   expect(changed).not.toHaveBeenCalled();
+});
+
+it('groups local build errors in source order, keeps separate columns and reports navigation failures', async () => {
+  const path = 'M:/sample/src/Alpha.java';
+  const first = { path, line: 2, column: 4, message: 'error: first' };
+  const second = { path: 'M:\\sample\\src\\alpha.java', line: 2, column: 12, message: 'error: second' };
+  const script = { path: 'M:/sample/build.gradle', line: 8, column: null, message: '' };
+  mocks.run.mockResolvedValue({
+    ...result,
+    error: { code: 'java_project.execution', message: 'exit', location: { path, line: 2, column: null } },
+    locations: [first, script, { ...first, path: 'M:/sample/../outside.java' }, second, first, { ...first, path: 'M:/sample2/Other.java' }],
+  });
+  const open = vi.fn().mockRejectedValue(new Error('moved file'));
+  const { value } = mountSetup(() => useJavaProject({ changed: async () => {}, prepare: async () => true, deploy: async () => {}, open }));
+  await value.ready;
+  expect([...value.locations.value.values()]).toEqual([
+    { label: 'src/Alpha.java', entries: [first, second] },
+    { label: 'build.gradle', entries: [script] },
+  ]);
+  await value.open(path, 2, 12);
+  expect(open).toHaveBeenCalledWith(path, 2, 12);
+  expect(mocks.error).toHaveBeenCalledWith(expect.any(Error), '打开工程文件失败');
 });
