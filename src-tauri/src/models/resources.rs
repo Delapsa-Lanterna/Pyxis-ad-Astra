@@ -69,7 +69,7 @@ pub struct HullReferenceGroup {
     pub options: Vec<HullReferenceOption>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Default, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct HullReferencesResult {
     pub groups: Vec<HullReferenceGroup>,
@@ -78,6 +78,8 @@ pub struct HullReferencesResult {
     pub built_in_weapon_slots: BTreeMap<String, Vec<HullWeaponSlot>>,
     pub weapon_slots: BTreeMap<String, Vec<HullWeaponSlot>>,
     pub module_slots: BTreeMap<String, Vec<HullWeaponSlot>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slot_layouts: Option<BTreeMap<String, Vec<HullWeaponSlot>>>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
@@ -124,6 +126,8 @@ pub struct ResolveModRelativePathPayload {
 pub struct HullReferencesPayload {
     pub session_id: ProjectSessionId,
     pub reference_ids: Vec<String>,
+    #[serde(default)]
+    pub slot_layout: bool,
 }
 
 project_identity::impl_session_mod_scope_required!(ResolveModRelativePathPayload);
@@ -154,6 +158,12 @@ mod tests {
         .unwrap();
 
         assert_eq!(payload.reference_ids, vec!["ship_or_skin".to_string()]);
+        assert!(!payload.slot_layout);
+        let layout: HullReferencesPayload = serde_json::from_value(json!({
+            "sessionId": "session-1", "referenceIds": ["ship_or_skin"], "slotLayout": true
+        }))
+        .unwrap();
+        assert!(layout.slot_layout);
     }
 
     #[test]

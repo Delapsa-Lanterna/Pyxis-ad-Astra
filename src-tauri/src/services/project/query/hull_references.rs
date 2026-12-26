@@ -24,18 +24,31 @@ pub fn query_hull_references(
     build_hull_references(&mut session, reference_ids)
 }
 
+/// Source editing requests physical slots as well as the three purpose-specific lists.
+/// A missing hull has no layout entry. A resolved hull can legitimately have zero slots.
+pub fn query_hull_slot_layout(
+    session_id: &str,
+    reference_ids: &[String],
+) -> AppResult<HullReferencesResult> {
+    let handle = session_handle(session_id)?;
+    let session = lock_ready_session(&handle)?;
+    let mut result = HullReferencesResult {
+        slot_layouts: Some(BTreeMap::new()),
+        ..Default::default()
+    };
+    resolve_weapon_slots(&session, reference_ids, &mut result)?;
+    Ok(result)
+}
+
 pub(super) fn build_hull_references(
     session: &mut ProjectSession,
     requested_reference_ids: &[String],
 ) -> AppResult<HullReferencesResult> {
     if !requested_reference_ids.is_empty() {
         let mut result = HullReferencesResult {
-            groups: Vec::new(),
             hull_names: resolve_requested_hull_names(session, requested_reference_ids)?,
             sprites: resolve_requested_hull_sprites(session, requested_reference_ids)?,
-            built_in_weapon_slots: BTreeMap::new(),
-            weapon_slots: BTreeMap::new(),
-            module_slots: BTreeMap::new(),
+            ..Default::default()
         };
         resolve_weapon_slots(session, requested_reference_ids, &mut result)?;
         return Ok(result);
@@ -149,9 +162,7 @@ pub(super) fn build_hull_references(
         groups,
         hull_names: BTreeMap::new(),
         sprites: BTreeMap::new(),
-        built_in_weapon_slots: BTreeMap::new(),
-        weapon_slots: BTreeMap::new(),
-        module_slots: BTreeMap::new(),
+        ..Default::default()
     })
 }
 
@@ -239,6 +250,9 @@ fn resolve_weapon_slots(
                     .find_map(|view| view.session.ship_files.get(current))
             })
             .or_else(|| core_ships.as_ref().and_then(|ships| ships.get(current)));
+        if ship.is_none() && result.slot_layouts.is_some() {
+            continue;
+        }
         let mut weapons: Vec<(Value, ResourceSource)> = ship
             .and_then(|ship| ship.data.get("weaponSlots"))
             .and_then(Value::as_array)
@@ -345,6 +359,9 @@ fn resolve_weapon_slots(
                 })
                 .collect(),
         );
+        if let Some(layouts) = result.slot_layouts.as_mut() {
+            layouts.insert(id.clone(), weapons);
+        }
     }
     Ok(())
 }
@@ -517,6 +534,36 @@ mod tests {
         )
         .unwrap();
 
+        assert!(catalog.slot_layouts.is_none() && previews.slot_layouts.is_none());
+        assert!(
+            serde_json::to_value(&previews)
+                .unwrap()
+                .get("slotLayouts")
+                .is_none()
+        );
+        let request =
+            ["mod_skin", "core_skin", "nested", "mod_fallback", "missing"].map(str::to_owned);
+        let layout = query_hull_slot_layout(&manifest.session_id, &request).unwrap();
+        assert!(
+            layout.groups.is_empty() && layout.sprites.is_empty() && layout.hull_names.is_empty()
+        );
+        let slots = layout.slot_layouts.unwrap();
+        assert!(!slots.contains_key("missing"));
+        assert!(slots["mod_fallback"].is_empty());
+        assert_eq!(
+            slots["mod_skin"]
+                .iter()
+                .map(|slot| slot.id.as_str())
+                .collect::<Vec<_>>(),
+            ["WS001", "A", "C", "D", "E", "F", "G", "H"]
+        );
+        assert_eq!(
+            slots["mod_skin"][1].r#type.as_deref(),
+            Some("STATION_MODULE")
+        );
+        assert_eq!(slots["mod_skin"][3].r#type.as_deref(), Some("DECORATIVE"));
+        assert_eq!(slots["core_skin"][0].origin, ResourceSource::Core);
+        assert_eq!(slots["nested"][0].id, "CORE_EDITABLE");
         assert_eq!(
             previews.weapon_slots["mod_ship"]
                 .iter()

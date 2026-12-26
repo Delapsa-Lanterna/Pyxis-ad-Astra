@@ -48,11 +48,11 @@ const SLOT_LABELS: Record<string, string> = {
 export function hullWeaponSlotOptions(
   result: DeepReadonly<HullReferencesResult>,
   hullId: string,
-  kind: HullSlotKind = 'builtInWeaponSlots',
+  kind: HullSlotKind | 'slotLayouts' = 'builtInWeaponSlots',
 ): SourceOptionGroup[] {
   return RESOURCE_SOURCES.map((origin) => ({
     origin,
-    options: (result[kind][hullId] ?? [])
+    options: (result[kind]?.[hullId] ?? [])
       .filter((slot) => slot.origin === origin)
       .map((slot) => ({
         value: slot.id,

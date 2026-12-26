@@ -124,6 +124,7 @@
 - Core fallback 只允许提供只读资源。
 - Core root 与所有资源路径必须 canonicalize，拒绝 `..` 与已有父链链接或 reparse point。
 - Skin 实体贴图消费 SkinFile.data.spriteName；内置槽位携带最后定义该内置武器的 Mod/Core 来源并据此分组。
+- 船体引用按需接受 slotLayout 请求，沿同一船体及涂装继承链返回完整物理槽位、可用武器槽、模块槽和内置位置。仅已解析基础船体的 ID 进入完整布局，空布局表示已知船体没有槽位。该请求省去名称与图片读取，常规引用保持原有交付范围。
 - 资源读取必须绑定请求 session；`ResourceRef` 由后端授权并交付 source 与规范化 relPath，外部 Mod 引用携带实际来源 session 与根；前端严禁构造引用、拼路径、逐项读图或把 data URL 写入 manifest，缺失 data URL 保持 `null`。
 - 单个 data URL 超过闲置预算时必须保留活跃租约，最后一个引用释放时立即逐出；隐藏、引用切换、失效和卸载交还所属工作引用。
 - 可见媒体 owner 必须按资源登记、可见性变化、引用替换和卸载增量释放；登记单行严禁扫描全部登记项。

@@ -578,29 +578,33 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
       weaponSlots: {},
       moduleSlots: {},
     };
-    for (const { source, origin, reference } of groups)
-      for (const kind of ['ship', 'skin'] as const)
-        result.groups.push({
-          origin,
-          kind,
-          ...(origin === 'reference' ? { reference } : {}),
-          options: [...source.entities.values()]
-            .filter((entity) => entity.kind === kind)
-            .map((entity) => ({
-              label: String((entity.data as T.RowData).hullName ?? entity.id),
-              value: entity.id,
-              origin,
-              kind,
-              resourceRef: entity.resourceRefs.sprite ?? null,
-            })),
-        });
+    if (payload.slotLayout) result.slotLayouts = Object.create(null);
+    else
+      for (const { source, origin, reference } of groups)
+        for (const kind of ['ship', 'skin'] as const)
+          result.groups.push({
+            origin,
+            kind,
+            ...(origin === 'reference' ? { reference } : {}),
+            options: [...source.entities.values()]
+              .filter((entity) => entity.kind === kind)
+              .map((entity) => ({
+                label: String((entity.data as T.RowData).hullName ?? entity.id),
+                value: entity.id,
+                origin,
+                kind,
+                resourceRef: entity.resourceRefs.sprite ?? null,
+              })),
+          });
     for (const id of payload.referenceIds as string[]) {
       if (!sources.some((source) => source.entities.has(source.entityKey('ship', id)) || source.entities.has(source.entityKey('skin', id))))
         continue;
       const kind = sources.some((source) => source.entities.has(source.entityKey('skin', id))) ? 'skin' : 'ship';
       const hull = project.graph(kind, id).hull!;
-      result.hullNames[id] = String(hull.spec.hullName ?? id);
-      if (hull.sprite) result.sprites[id] = hull.sprite;
+      if (!payload.slotLayout) {
+        result.hullNames[id] = String(hull.spec.hullName ?? id);
+        if (hull.sprite) result.sprites[id] = hull.sprite;
+      }
       const slots = (hull.slots as T.RowData[]).map((slot) => ({
         id: String(slot.id),
         size: String(slot.size),
@@ -608,9 +612,17 @@ export function gameQuery(project: WorkspaceProject, command: string, payload: R
         mount: String(slot.mount),
         origin: hull.sprite?.source ?? 'mod',
       }));
-      result.weaponSlots[id] = slots.filter((slot) => !['STATION_MODULE', 'DECORATIVE', 'SYSTEM'].includes(slot.type));
+      if (result.slotLayouts) result.slotLayouts[id] = slots;
+      result.weaponSlots[id] = slots.filter(
+        (slot) =>
+          ['BALLISTIC', 'ENERGY', 'MISSILE', 'HYBRID', 'SYNERGY', 'COMPOSITE', 'UNIVERSAL'].includes(slot.type) &&
+          !Object.hasOwn(hull.builtInWeapons, slot.id),
+      );
       result.moduleSlots[id] = slots.filter((slot) => slot.type === 'STATION_MODULE');
-      result.builtInWeaponSlots[id] = result.weaponSlots[id]!.filter((slot) => Object.hasOwn(hull.builtInWeapons, slot.id));
+      const byId = new Map(slots.map((slot) => [slot.id, slot]));
+      result.builtInWeaponSlots[id] = Object.keys(hull.builtInWeapons)
+        .sort()
+        .map((key) => byId.get(key) ?? { id: key, origin: hull.sprite?.source ?? 'mod' });
     }
     return result;
   }

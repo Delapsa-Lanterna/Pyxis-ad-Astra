@@ -1,4 +1,6 @@
 import type {
+  HullReferencesPayload,
+  HullReferencesResult,
   JointEditQuery,
   JointVariantCatalogResult,
   JointEditDraft,
@@ -304,8 +306,8 @@ export async function dispatch(command: string, args: Record<string, unknown>, m
         },
       ];
     }
-    case 'query_hull_references':
-      return {
+    case 'query_hull_references': {
+      const result: HullReferencesResult = {
         groups: [
           {
             origin: 'mod',
@@ -325,6 +327,16 @@ export async function dispatch(command: string, args: Record<string, unknown>, m
         },
         moduleSlots: { sample_hull: [{ id: 'MODULE', type: 'STATION_MODULE', size: 'LARGE', mount: 'TURRET', origin: 'mod' }] },
       };
+      const payload = args.payload as HullReferencesPayload;
+      if (payload.slotLayout) {
+        result.slotLayouts = payload.referenceIds.includes('sample_hull')
+          ? { sample_hull: [...result.weaponSlots.sample_hull!, ...result.moduleSlots.sample_hull!] }
+          : {};
+        result.groups = [];
+        result.hullNames = {};
+      }
+      return result;
+    }
     case 'query_joint_edit': {
       const payload = args.payload as JointEditQuery;
       if (payload.catalog)

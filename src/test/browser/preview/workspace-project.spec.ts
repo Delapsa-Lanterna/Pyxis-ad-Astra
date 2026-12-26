@@ -2257,9 +2257,22 @@ describe('complete browser workspace fixtures', () => {
     const response = (await workspace.invoke('main', 'query_hull_references', {
       payload: { sessionId: atlas.manifest.sessionId, referenceIds: [ship.id] },
     })) as { weaponSlots: Record<string, { id: string; type?: string; size?: string; mount?: string }[]> };
-    const slots = (ship.data as { weaponSlots: { id: string; type: string; size: string; mount: string }[] }).weaponSlots.filter(
-      (slot) => !['STATION_MODULE', 'DECORATIVE', 'SYSTEM'].includes(slot.type),
+    expect(response).not.toHaveProperty('slotLayouts');
+    const hull = atlas.graph('ship', ship.id).hull!;
+    const layout = (await workspace.invoke('main', 'query_hull_references', {
+      payload: { sessionId: atlas.manifest.sessionId, referenceIds: [ship.id, 'missing'], slotLayout: true },
+    })) as T.HullReferencesResult;
+    expect(layout.groups).toEqual([]);
+    expect(layout.slotLayouts).not.toHaveProperty('missing');
+    const physical = (ship.data as { weaponSlots: { id: string; type: string; size: string; mount: string }[] }).weaponSlots;
+    expect(layout.slotLayouts?.[ship.id]?.map((s) => s.id)).toEqual(physical.map((s) => s.id));
+    expect(layout.builtInWeaponSlots[ship.id]?.map((s) => s.id)).toEqual(Object.keys(hull.builtInWeapons).sort());
+    const slots = physical.filter(
+      (slot) =>
+        !['STATION_MODULE', 'DECORATIVE', 'SYSTEM', 'BUILT_IN', 'LAUNCH_BAY'].includes(slot.type) &&
+        !Object.hasOwn(hull.builtInWeapons, slot.id),
     );
+    expect(layout.weaponSlots[ship.id]).toEqual(response.weaponSlots[ship.id]);
     expect(response.weaponSlots[ship.id]).toEqual(
       slots.map(({ id, type, size, mount }) => expect.objectContaining({ id, type, size, mount })),
     );

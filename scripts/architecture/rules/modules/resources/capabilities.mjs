@@ -88,7 +88,7 @@ export const resourcesCapabilities = [
     { capability: 'cache-observe', names: ['hasHullReferencesInvalidation'], owners: readOwners },
     {
       capability: 'hull-query',
-      names: ['querySessionHullReferences', 'queryHullReferenceOptions', 'queryBuiltInWeaponSlotOptions'],
+      names: ['querySessionHullReferences', 'queryHullReferenceOptions', 'queryBuiltInWeaponSlotOptions', 'queryHullSlotLayout'],
       owners: readOwners,
     },
   ]),

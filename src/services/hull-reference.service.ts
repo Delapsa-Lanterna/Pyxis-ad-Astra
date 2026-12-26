@@ -24,6 +24,19 @@ export function querySessionHullReferences(
   return readHullReferences.read(sessionId, parameters, signal);
 }
 
+export async function queryHullSlotLayout(sessionId: string, hullId: string, signal?: AbortSignal) {
+  const result = await readHullReferences.read(sessionId, { referenceIds: [hullId], slotLayout: true }, signal);
+  const layout = result.slotLayouts!;
+  if (!Object.hasOwn(layout, hullId)) return;
+  const groups = (kind: HullSlotKind | 'slotLayouts') => hullWeaponSlotOptions(result, hullId, kind).flatMap((group) => group.options);
+  return {
+    all: groups('slotLayouts'),
+    weapons: groups('weaponSlots'),
+    modules: groups('moduleSlots'),
+    builtIn: groups('builtInWeaponSlots'),
+  };
+}
+
 export async function queryHullReferenceOptions(sessionId: string, referenceIds: readonly string[], signal?: AbortSignal) {
   return hullReferenceOptions(await querySessionHullReferences(sessionId, referenceIds, signal));
 }

@@ -45,7 +45,7 @@ pub(crate) use project::query::entity_targets::{
 pub(crate) use project::query::file_browser::{
     query_file_directory, query_file_search, query_file_text_target, query_root_files,
 };
-pub(crate) use project::query::hull_references::query_hull_references;
+pub(crate) use project::query::hull_references::{query_hull_references, query_hull_slot_layout};
 pub(crate) use project::query::joint_edit::{
     prepare_joint_edit, query_joint_edit_request, query_variant_catalog,
 };

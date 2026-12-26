@@ -6,5 +6,9 @@ use crate::services;
 pub fn query_hull_references(
     payload: HullReferencesPayload,
 ) -> Result<HullReferencesResult, AppError> {
-    services::query_hull_references(&payload.session_id, &payload.reference_ids)
+    if payload.slot_layout {
+        services::query_hull_slot_layout(&payload.session_id, &payload.reference_ids)
+    } else {
+        services::query_hull_references(&payload.session_id, &payload.reference_ids)
+    }
 }

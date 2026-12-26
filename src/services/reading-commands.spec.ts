@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { queryTableIndex, querySessionCsvRowPreview, queryCsvRowResources } from './csv-table.service';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { querySourceOptionCatalog, queryImageSourceOptions, queryTextureDirectory } from './source-catalog.service';
-import { querySessionHullReferences } from './hull-reference.service';
+import { querySessionHullReferences, queryHullSlotLayout } from './hull-reference.service';
 import {
   queryEntityLocations,
   queryEntityRecords,
@@ -285,6 +285,23 @@ describe('formal reading protocols', () => {
     const first = await querySessionHullReferences(sessionId, ['b', 'a', 'a']);
     expect(await querySessionHullReferences(sessionId, ['a', 'b'])).toBe(first);
     expect(invoke).toHaveBeenCalledOnce();
+  });
+
+  it('isolates physical layouts from ordinary queries for the same hull and distinguishes missing and empty', async () => {
+    const empty = { groups: [], hullNames: {}, sprites: {}, moduleSlots: {}, weaponSlots: {}, builtInWeaponSlots: {} };
+    invoke
+      .mockResolvedValueOnce(empty)
+      .mockResolvedValueOnce({ ...empty, slotLayouts: { a: [{ id: 'Deck', type: 'LAUNCH_BAY', origin: 'mod' }] } })
+      .mockResolvedValueOnce({ ...empty, slotLayouts: { b: [] } })
+      .mockResolvedValueOnce({ ...empty, slotLayouts: {} });
+    await querySessionHullReferences(sessionId, ['a']);
+    const layout = await queryHullSlotLayout(sessionId, 'a');
+    expect(layout?.all.map((x) => x.label)).toEqual(['Deck · 机库']);
+    expect(layout?.weapons).toEqual([]);
+    expect(await queryHullSlotLayout(sessionId, 'b')).toEqual({ all: [], weapons: [], modules: [], builtIn: [] });
+    expect(await queryHullSlotLayout(sessionId, 'missing')).toBeUndefined();
+    expect(invoke).toHaveBeenNthCalledWith(2, 'query_hull_references', { payload: { sessionId, referenceIds: ['a'], slotLayout: true } });
+    expect(invoke).toHaveBeenCalledTimes(4);
   });
 
   it('isolates editable records from shared cached entity content and versions', async () => {

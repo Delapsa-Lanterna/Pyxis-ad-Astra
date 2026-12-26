@@ -19,6 +19,12 @@ const cases = [
   ],
   ['hull-query', 'src/app/composables/use-sample.ts', 'src/services/hull-reference.service.ts', 'queryHullReferenceOptions'],
   [
+    'editor-slot-layout',
+    'src/app/composables/code-editor/use-code-language.ts',
+    'src/services/hull-reference.service.ts',
+    'queryHullSlotLayout',
+  ],
+  [
     'immersive-hull-query',
     'src/app/composables/immersive-editor/use-immersive-editor-runtime.ts',
     'src/services/hull-reference.service.ts',

@@ -51,6 +51,7 @@ export interface HullReferencesResult {
   builtInWeaponSlots: Record<string, HullWeaponSlot[]>;
   weaponSlots: Record<string, HullWeaponSlot[]>;
   moduleSlots: Record<string, HullWeaponSlot[]>;
+  slotLayouts?: Record<string, HullWeaponSlot[]>;
 }
 
 export type DraftResourceEntityKind = 'ship' | 'weapon' | 'projectile' | 'system' | 'faction' | 'mission';
@@ -77,6 +78,7 @@ export interface ResolveModRelativePathPayload {
 export interface HullReferencesPayload {
   sessionId: string;
   referenceIds: string[];
+  slotLayout?: true;
 }
 
 export interface HullWeaponSlot {
