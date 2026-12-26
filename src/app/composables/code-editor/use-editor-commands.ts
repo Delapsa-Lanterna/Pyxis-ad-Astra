@@ -74,7 +74,8 @@ export function useEditorCommands(
       if (!file.readOnly) {
         add('重命名符号', 'Java', 'F2', ui.rename);
         add('参数提示', 'Java', 'Ctrl+Shift+Space', () => host.actions.parameters());
-        add('整理导入', 'Java', '', () => host.actions.prepare('imports'));
+        for (const item of host.actions.commands.value)
+          add(item.label, 'Java', item.key.replace('Mod', 'Ctrl').replaceAll('-', '+'), () => host.actions.prepare(item.purpose));
       }
     }
     return commands.concat(ui.text.value);

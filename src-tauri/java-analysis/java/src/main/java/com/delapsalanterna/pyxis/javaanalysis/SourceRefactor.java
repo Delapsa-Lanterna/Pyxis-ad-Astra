@@ -11,8 +11,13 @@ final class SourceRefactor {
     Map<String, List<Protocol.TextEdit>> edits = new LinkedHashMap<>();
     Map<String, String> moves = new HashMap<>();
     List<String> conflicts = new ArrayList<>();
-    if (request.purpose().equals("imports"))
-      SourceImports.plan(project, request, file, edits, result);
+    if (Set.of("imports", "quickImport", "unusedImports").contains(request.purpose()))
+      SourceImports.plan(project, request, file, edits, result, conflicts);
+    else if (request.purpose().equals("removeBom")) {
+      if (project.copies.get(file).getSource().startsWith("\ufeff"))
+        edits.put(file, new ArrayList<>(List.of(new Protocol.TextEdit(0, 1, ""))));
+    } else if (request.purpose().equals("format"))
+      SourceFormat.plan(project, request, file, edits, conflicts);
     else if (request.purpose().equals("rename"))
       SourceRename.plan(project, request, file, edits, moves, conflicts);
     else throw new IllegalArgumentException("Unknown source assistance purpose");

@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+/**
+ * Exercise plans against real unsaved working copies and compare the original disk inputs.
+ * @param {import('./session.mjs').Session} session
+ * @param {string} directory
+ * @param {string} javaHome
+ * @param {string} project
+ * @param {string[]} classpath
+ * @param {Record<string,string>} [inputs]
+ */
+export async function sourceScenarios(session, directory, javaHome, project, classpath, inputs = { 'Entry.java': 'class Entry {}' }) {
+  const source = new Map();
+  for (const [name, text] of Object.entries(inputs)) {
+    const file = join(directory, name);
+    await mkdir(join(file, '..'), { recursive: true });
+    await writeFile(file, text);
+    source.set(file, text);
+  }
+  let revision = (await session.request('open', { project, sources: [directory], javaHome, classpath })).value.revision;
+  const entry = join(directory, 'Entry.java');
+  /** @param {string} text @param {string} [file] */
+  async function update(text, file = entry) {
+    revision = (
+      await session.request('editorUpdate', {
+        project,
+        expectedRevision: revision,
+        documents: [{ source: text, file, version: 0, edits: [] }],
+      })
+    ).value.revision;
+    source.set(file, text);
+  }
+  /** @param {string} purpose @param {number} [offset] @param {Record<string,unknown>} [extra] */
+  async function assist(purpose, offset = 0, extra = {}) {
+    return (await session.request('assist', { project, revision, file: entry, purpose, offset, ...extra })).value;
+  }
+  /** @param {string} [file] @param {string} [purpose] */
+  async function inspect(file = entry, purpose = 'document') {
+    return (await session.request('inspect', { project, revision, file, purpose, offset: 0 })).value;
+  }
+  /** @param {{files:{file:string,source:string,edits:{from:number,to:number,text:string}[]}[],choices:unknown[],conflicts:string[]}} plan */
+  async function accept(plan) {
+    assert.deepEqual(plan.conflicts, []);
+    assert.deepEqual(plan.choices, []);
+    assert.ok(plan.files.length);
+    for (const file of plan.files) {
+      let text = file.source;
+      assert.equal(text, source.get(file.file));
+      for (const edit of [...file.edits].reverse()) text = text.slice(0, edit.from) + edit.text + text.slice(edit.to);
+      await update(text, file.file);
+    }
+    return String(source.get(entry));
+  }
+  async function close() {
+    await session.request('close', { project });
+    for (const [name, text] of Object.entries(inputs)) assert.equal(await readFile(join(directory, name), 'utf8'), text);
+  }
+  return { entry, source, update, assist, inspect, accept, close };
+}

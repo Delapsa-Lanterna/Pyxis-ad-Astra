@@ -48,7 +48,7 @@ export function useJavaEditor(
   function invalidate(local: boolean) {
     hover = undefined;
     verified.clear();
-    sourceEpoch++;
+    sourceEpoch.value++;
     if (projectReport.value) projectStale.value = true;
     changed ||= local;
     if (locations.value.length || detail.value) referencesStale.value = true;
@@ -91,7 +91,7 @@ export function useJavaEditor(
     projectStale = shallowRef(false),
     scanning = shallowRef(false);
   const scanAnchor = computed(() => host.documents.find((document) => java(document) && !document.readOnly) ?? host.documents.find(java));
-  let sourceEpoch = 0;
+  const sourceEpoch = shallowRef(0);
   async function scanProject() {
     if (scanning.value || disposed || !scanAnchor.value) return;
     scanning.value = true;
@@ -102,12 +102,12 @@ export function useJavaEditor(
         await flush();
         const anchor = scanAnchor.value;
         if (!anchor || disposed) return;
-        const epoch = sourceEpoch,
+        const epoch = sourceEpoch.value,
           file = anchor.path.value;
         const report = await inspectJavaEditor(file, 0, 'diagnostics');
         if (
           disposed ||
-          epoch !== sourceEpoch ||
+          epoch !== sourceEpoch.value ||
           anchor.path.value !== file ||
           !host.documents.includes(anchor) ||
           [...tracked.values()].some((entry) => entry.full || !entry.changes.empty)
@@ -544,6 +544,7 @@ export function useJavaEditor(
     diagnostics,
     projectReport,
     projectStale,
+    sourceEpoch,
     scanning,
     scanAnchor,
     scanProject,

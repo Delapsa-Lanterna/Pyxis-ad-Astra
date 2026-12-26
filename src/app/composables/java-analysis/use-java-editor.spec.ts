@@ -901,3 +901,88 @@ it('rejects in-flight project reports invalidated by typing and collapses repeat
   expect(analysis.projectReport.value).toBeUndefined();
   expect(analysis.scanning.value).toBe(false);
 });
+
+it('binds explicit import choices to the initial cursor and invalidates previews across sources', async () => {
+  const { host, document, analysis, actions } = await open();
+  await host.openFiles([{ path: 'M:/sample/src/Other.java' }]);
+  host.activate(document.path.value);
+  await analysis.start();
+  const proposal: JavaAssistance = {
+    assistance: true,
+    purpose: 'quickImport',
+    argument: 0,
+    project: 'sample',
+    revision: 2,
+    file: document.path.value,
+    version: 2,
+    files: [],
+    choices: [{ name: 'List', candidates: ['java.util.List', 'java.awt.List'] }],
+    conflicts: [],
+    candidates: [],
+  };
+  mocks.assist.mockResolvedValueOnce(proposal);
+  document.document.locate(2, 7);
+  await actions.prepare('quickImport');
+  expect(actions.complete.value).toBe(false);
+  expect(actions.canApply.value).toBe(false);
+  actions.chooseImport('List', 'java.util.List');
+  document.document.locate(2, 3);
+  mocks.assist.mockResolvedValueOnce({
+    ...proposal,
+    choices: [],
+    files: [
+      {
+        file: document.path.value,
+        source: '// 星🪐\r\nclass Orbit {}',
+        target: null,
+        version: 2,
+        edits: [{ from: 8, to: 8, text: 'import java.util.List;\r\n' }],
+      },
+    ],
+  });
+  await actions.confirmImports();
+  expect(mocks.assist).toHaveBeenLastCalledWith(document.path.value, 14, 'quickImport', null, { List: 'java.util.List' }, 0);
+  expect(actions.canApply.value).toBe(true);
+  host.documents[1]!.setText('class Update {}');
+  expect(actions.stale.value).toBe(true);
+  await actions.apply();
+  expect(document.dirty.value).toBe(false);
+  expect(mocks.assist).toHaveBeenCalledTimes(2);
+  actions.cancel();
+  expect(actions.plan.value).toBeNull();
+  expect(actions.choices.value).toEqual({});
+});
+
+it('formats the selected raw range with the current indentation and discards cancelled assistance', async () => {
+  const { document, analysis, actions } = await open();
+  document.setText('// 星🪐\r\nclass Orbit {}\r\n');
+  await analysis.start();
+  document.document.dispatch(document.document.state.value.update({ selection: { anchor: 7, head: 21 } }));
+  let release!: (value: JavaAssistance) => void;
+  mocks.assist.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  );
+  const pending = actions.prepare('format');
+  await flushPromises();
+  expect(mocks.assist).toHaveBeenLastCalledWith(document.path.value, 8, 'format', null, { end: '22', indent: expect.any(String) }, 0);
+  actions.cancel();
+  release({
+    assistance: true,
+    purpose: 'format',
+    argument: 0,
+    project: 'sample',
+    revision: 2,
+    file: document.path.value,
+    version: 2,
+    files: [],
+    choices: [],
+    conflicts: [],
+    candidates: [],
+  });
+  await pending;
+  expect(actions.plan.value).toBeNull();
+  expect(actions.preparing.value).toBe(false);
+});

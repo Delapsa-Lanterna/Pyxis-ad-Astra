@@ -51,53 +51,18 @@
       </template>
     </section>
     <section v-else class="code-results-content ui-content-fill ui-content-scroll" aria-label="修改预览">
-      <p v-if="!actions.plan.value" class="ui-text-muted">生成导入或重命名预览后在此查看</p>
-      <template v-else>
-        <p
-          v-if="!actions.plan.value.files.length && !actions.plan.value.choices.length && !actions.conflicts.value.length"
-          class="ui-text-muted"
-        >
-          没有需要修改的内容
-        </p>
-        <p v-for="conflict in actions.conflicts.value" :key="conflict">{{ conflict }}</p>
-        <label v-for="choice in actions.plan.value.choices" :key="choice.name"
-          >{{ choice.name
-          }}<n-select
-            :value="actions.choices.value[choice.name]"
-            @update:value="(value: string) => actions.chooseImport(choice.name, value)"
-            :options="choice.candidates.map((value) => ({ label: value, value }))"
-        /></label>
-        <n-button v-if="actions.plan.value.choices.length" @click="run(() => actions.prepare('imports'))">接纳导入选择</n-button>
-        <div v-for="file in actions.plan.value.files" :key="file.file">
-          <h3 class="code-result-file ui-text-path ui-text-truncate" :title="file.file">{{ pathBasename(file.file) }}</h3>
-          <p class="ui-text-path ui-text-wrap">{{ file.file }}</p>
-          <p v-if="file.target" class="ui-text-path ui-text-wrap">目标路径：{{ file.target }}</p>
-          <div v-for="edit in file.edits" :key="edit.from" class="code-edit-preview">
-            <p>字符 {{ edit.from }}–{{ edit.to }}</p>
-            <div>
-              <span>原文</span>
-              <pre>{{ file.source.slice(edit.from, edit.to) }}</pre>
-            </div>
-            <div>
-              <span>修改后</span>
-              <pre>{{ edit.text }}</pre>
-            </div>
-          </div>
-        </div>
-      </template>
+      <p v-if="!actions.plan.value" class="ui-text-muted">选择 Java 修改操作后在此查看原文与改动</p>
+      <JavaEditPreview v-else :analysis="analysis" :plan="actions.plan.value" :actions="actions" />
     </section>
     <footer v-if="selected === 'changes' && actions.plan.value" class="code-results-actions action-group">
-      <n-button
-        :disabled="!actions.plan.value.files.length || !!actions.plan.value.conflicts.length || !!actions.plan.value.choices.length"
-        @click="run(actions.apply)"
-        >接纳整批修改</n-button
-      >
-      <n-button @click="actions.cancel">取消</n-button>
+      <n-button :disabled="!actions.canApply.value" :loading="actions.applying.value" @click="run(actions.apply)">接纳整批修改</n-button>
+      <n-button :disabled="actions.applying.value" @click="actions.cancel">取消</n-button>
     </footer>
   </section>
 </template>
 <script setup lang="ts">
 import { computed, ref, watch, useTemplateRef } from 'vue';
+import JavaEditPreview from './JavaEditPreview.vue';
 import { pathBasename } from '@/shared/lib/paths';
 import type { useJavaEditor } from '@/app/composables/java-analysis/use-java-editor';
 import type { useJavaActions } from '@/app/composables/java-analysis/use-java-actions';

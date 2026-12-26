@@ -12,6 +12,7 @@ import { performanceComparison } from './performance.mjs';
 import { incremental } from './incremental.mjs';
 import { binaryNavigation, editorQueries, sourceRefresh } from './editor-queries.mjs';
 import { editorRelations } from './editor-relations.mjs';
+import { sourceImports } from './source-imports.mjs';
 import { sourceActions } from './source-actions.mjs';
 
 const { values } = parseArgs({
@@ -130,7 +131,15 @@ else {
         sourceRefresh: await sourceRefresh(session, work.path('source-refresh'), javaHome),
         binaryNavigation: await binaryNavigation(session, work.path('binary-navigation'), javaHome),
       };
-      report.sourceActions = await sourceActions(session, work.path('source-actions'), javaHome);
+      report.sourceActions = {
+        ...(await sourceActions(session, work.path('source-actions'), javaHome)),
+        importPreview: await sourceImports(
+          session,
+          work.path('source-imports'),
+          javaHome,
+          join(game, 'starsector-core', 'starfarer.api.jar'),
+        ),
+      };
       for (const newline of ['\n', '\r\n']) {
         const source = '// 🪐' + newline + 'record Orbit(int radius) {}';
         const parsed = (await session.request('parse', { source, version: 1 })).value;

@@ -3,6 +3,7 @@ package com.delapsalanterna.pyxis.javaanalysis;
 import com.google.gson.*;
 import java.util.*;
 import org.eclipse.jdt.core.*;
+import org.eclipse.jdt.core.compiler.IProblem;
 import org.eclipse.jdt.core.dom.*;
 import org.eclipse.jdt.core.dom.rewrite.ImportRewrite;
 import org.eclipse.jdt.core.search.*;
@@ -37,10 +38,7 @@ final class SourceImports {
               names.add(parameter.getName().getIdentifier());
           }
         });
-    String newline =
-        source.indexOf('\n') < 0
-            ? source.indexOf('\r') < 0 ? "\n" : "\r"
-            : source.startsWith("\r\n", source.indexOf('\n') - 1) ? "\r\n" : "\n";
+    String newline = SourceFormat.newline(source);
     if (!unit.imports().isEmpty()) {
       ASTNode first = (ASTNode) unit.imports().get(0);
       return new Insertion(unit.getExtendedStartPosition(first), "", newline, names);
@@ -63,109 +61,149 @@ final class SourceImports {
       Protocol.Request request,
       String file,
       Map<String, List<Protocol.TextEdit>> edits,
-      JsonObject result)
+      JsonObject result,
+      List<String> conflicts)
       throws Exception {
-    CompilationUnit ast = project.asts.get(file);
-    ImportRewrite rewrite = ImportRewrite.create(ast, true);
-    rewrite.setImportOrder(new String[] {"java", "javax", "org", "com"});
-    rewrite.setOnDemandImportThreshold(99);
-    rewrite.setStaticOnDemandImportThreshold(99);
-    for (Object raw : ast.imports()) {
-      ImportDeclaration item = (ImportDeclaration) raw;
-      String name = item.getName().getFullyQualifiedName() + (item.isOnDemand() ? ".*" : "");
-      if (item.isStatic()) rewrite.removeStaticImport(name);
-      else rewrite.removeImport(name);
-    }
-    Set<String> types = new TreeSet<>();
-    Map<String, Boolean> statics = new TreeMap<>();
-    ast.accept(
-        new ASTVisitor(true) {
-          @Override
-          public boolean visit(ImportDeclaration node) {
-            return false;
-          }
-
-          @Override
-          public boolean visit(PackageDeclaration node) {
-            return false;
-          }
-
-          @Override
-          public boolean visit(SimpleName name) {
-            if (name.isDeclaration()) return true;
-            IBinding binding = name.resolveBinding();
-            if (binding instanceof ITypeBinding type
-                && !type.isRecovered()
-                && !type.isTypeVariable()
-                && !type.isPrimitive()
-                && !(name.getParent() instanceof QualifiedName))
-              types.add(type.getTypeDeclaration().getQualifiedName());
-            if ((name.getParent() instanceof SimpleType || name.getParent() instanceof Annotation)
-                && (binding == null || binding.isRecovered()))
-              types.add("?" + name.getIdentifier());
-            if (binding instanceof IMethodBinding method
-                && Flags.isStatic(method.getModifiers())
-                && name.getParent() instanceof MethodInvocation invocation
-                && invocation.getExpression() == null)
-              statics.put(
-                  method.getDeclaringClass().getQualifiedName() + "." + method.getName(), false);
-            if (binding instanceof IVariableBinding field
-                && field.isField()
-                && Flags.isStatic(field.getModifiers())
-                && !AstFacts.qualified(name))
-              statics.put(
-                  field.getDeclaringClass().getQualifiedName() + "." + field.getName(), true);
-            return true;
-          }
-        });
-    List<Protocol.ImportChoice> choices = new ArrayList<>();
-    for (String type : types) {
-      if (type.startsWith("?")) {
-        String simple = type.substring(1);
-        List<String> candidates = new ArrayList<>();
-        new SearchEngine(project.owner)
-            .searchAllTypeNames(
-                null,
-                SearchPattern.R_EXACT_MATCH,
-                simple.toCharArray(),
-                SearchPattern.R_EXACT_MATCH,
-                IJavaSearchConstants.TYPE,
-                SearchEngine.createJavaSearchScope(new IJavaElement[] {project.javaProject}),
-                new TypeNameMatchRequestor() {
-                  @Override
-                  public void acceptTypeNameMatch(TypeNameMatch match) {
-                    candidates.add(match.getFullyQualifiedName());
-                  }
-                },
-                IJavaSearchConstants.WAIT_UNTIL_READY_TO_SEARCH,
-                null);
-        List<String> resolved = candidates.stream().distinct().sorted().toList();
-        String selected = request.choices() == null ? null : request.choices().get(simple);
-        if (resolved.size() == 1) selected = resolved.get(0);
-        if (selected == null) {
-          choices.add(new Protocol.ImportChoice(simple, resolved));
-          continue;
-        }
-        if (!resolved.contains(selected))
-          throw new Protocol.Failure(
-              "engine.import_choice", "Import choice is outside candidates", file, null);
-        type = selected;
+    CompilationUnit original = project.asts.get(file);
+    String source = project.copies.get(file).getSource(), updated = source;
+    CompilationUnit ast = original;
+    boolean single = request.purpose().equals("quickImport");
+    if (!request.purpose().equals("unusedImports")) {
+      Set<String> missing = missingTypes(original, single ? request.offset() : null);
+      if (single && missing.isEmpty()) {
+        conflicts.add("no_import_at_cursor");
+        return;
       }
-      rewrite.addImport(type);
+      if (!missing.isEmpty()) {
+        ImportRewrite rewrite = ImportRewrite.create(original, true);
+        rewrite.setImportOrder(new String[] {"java", "javax", "org", "com"});
+        rewrite.setOnDemandImportThreshold(99);
+        List<Protocol.ImportChoice> choices = new ArrayList<>();
+        String pkg =
+            original.getPackage() == null
+                ? ""
+                : original.getPackage().getName().getFullyQualifiedName();
+        for (String simple : missing) {
+          List<String> resolved = candidates(project, simple, pkg);
+          String selected = request.choices() == null ? null : request.choices().get(simple);
+          if (resolved.size() == 1) selected = resolved.get(0);
+          if (selected == null) {
+            choices.add(new Protocol.ImportChoice(simple, resolved));
+            continue;
+          }
+          if (!resolved.contains(selected))
+            throw new Protocol.Failure(
+                "engine.import_choice", "Import choice is outside candidates", file, null);
+          if (!rewrite.addImport(selected).equals(simple)) {
+            conflicts.add("import_name_conflict");
+            return;
+          }
+        }
+        if (!choices.isEmpty()) {
+          result.add("choices", Protocol.JSON.toJsonTree(choices));
+          return;
+        }
+        var additions = ranges(rewrite.rewriteImports(null));
+        additions.sort(Comparator.comparingInt(Protocol.TextEdit::from));
+        updated = EditorQueries.apply(source, additions);
+        ast = SourceChecks.preview(project, file, updated);
+      }
     }
-    if (!choices.isEmpty()) {
-      result.add("choices", Protocol.JSON.toJsonTree(choices));
-      return;
+    if (!single) {
+      String cleaned = cleanup(ast, updated);
+      if (!cleaned.equals(updated)) {
+        updated = cleaned;
+        ast = SourceChecks.preview(project, file, updated);
+      }
     }
-    for (var entry : statics.entrySet()) {
-      int separator = entry.getKey().lastIndexOf('.');
-      rewrite.addStaticImport(
-          entry.getKey().substring(0, separator),
-          entry.getKey().substring(separator + 1),
-          entry.getValue());
+    if (updated.equals(source)) return;
+    if (SourceChecks.newErrors(original, ast)) conflicts.add("edit_compilation_changed");
+    else if (!SourceChecks.comments(original, source).equals(SourceChecks.comments(ast, updated)))
+      conflicts.add("edit_comments_changed");
+    else edits.put(file, new ArrayList<>(List.of(SourceChecks.difference(source, updated))));
+  }
+
+  // Rebuilding from simple type names loses imports used by qualified members such as Map.Entry,
+  // static references, and comments. Let the compiler establish which imports are unused.
+  private static String cleanup(CompilationUnit ast, String text) {
+    List<Protocol.TextEdit> edits = new ArrayList<>();
+    Set<ImportDeclaration> removed = new HashSet<>();
+    for (IProblem problem : ast.getProblems()) {
+      if (problem.getID() != IProblem.UnusedImport && problem.getID() != IProblem.DuplicateImport)
+        continue;
+      ImportDeclaration item =
+          AstFacts.ancestor(
+              NodeFinder.perform(ast, problem.getSourceStart(), 1), ImportDeclaration.class);
+      if (item == null || !removed.add(item)) continue;
+      int from = item.getStartPosition(), to = from + item.getLength();
+      int begin = from, end = to;
+      while (begin > 0 && horizontal(text.charAt(begin - 1))) begin--;
+      while (end < text.length() && horizontal(text.charAt(end))) end++;
+      if ((begin == 0 || newline(text.charAt(begin - 1)))
+          && (end == text.length() || newline(text.charAt(end)))) {
+        from = begin;
+        to = end == text.length() ? end : end + (text.startsWith("\r\n", end) ? 2 : 1);
+      }
+      edits.add(new Protocol.TextEdit(from, to, ""));
     }
-    var ranges = ranges(rewrite.rewriteImports(null));
-    if (!ranges.isEmpty()) edits.put(file, ranges);
+    edits.sort(Comparator.comparingInt(Protocol.TextEdit::from));
+    return EditorQueries.apply(text, edits);
+  }
+
+  private static boolean horizontal(char c) {
+    return c == ' ' || c == '\t';
+  }
+
+  private static boolean newline(char c) {
+    return c == '\n' || c == '\r';
+  }
+
+  static Set<String> missingTypes(CompilationUnit ast, Integer offset) {
+    Set<String> names = new TreeSet<>();
+    for (IProblem problem : ast.getProblems()) {
+      int start = problem.getSourceStart(), end = problem.getSourceEnd() + 1;
+      if (start < 0 || end <= start || offset != null && (offset < start || offset > end)) continue;
+      int id = problem.getID();
+      if (id != IProblem.UndefinedType
+          && id != IProblem.UndefinedName
+          && id != IProblem.UnresolvedVariable) continue;
+      ASTNode node = NodeFinder.perform(ast, start, 1);
+      if (!(node instanceof SimpleName name) || AstFacts.qualified(name)) continue;
+      if (id != IProblem.UndefinedType
+          && (!(name.getParent() instanceof MethodInvocation call && call.getExpression() == name
+                  || name.getParent() instanceof QualifiedName access
+                      && access.getQualifier() == name)
+              || !Character.isUpperCase(name.getIdentifier().codePointAt(0)))) continue;
+      names.add(name.getIdentifier());
+    }
+    return names;
+  }
+
+  private static List<String> candidates(AnalysisProject project, String simple, String pkg)
+      throws Exception {
+    Set<String> candidates = new TreeSet<>();
+    new SearchEngine(project.owner)
+        .searchAllTypeNames(
+            null,
+            SearchPattern.R_EXACT_MATCH,
+            simple.toCharArray(),
+            SearchPattern.R_EXACT_MATCH,
+            IJavaSearchConstants.TYPE,
+            SearchEngine.createJavaSearchScope(new IJavaElement[] {project.javaProject}),
+            new TypeNameMatchRequestor() {
+              @Override
+              public void acceptTypeNameMatch(TypeNameMatch match) {
+                if (match.getAccessibility() == IAccessRule.K_NON_ACCESSIBLE
+                    || Flags.isPrivate(match.getModifiers())) return;
+                if (!Flags.isPublic(match.getModifiers()) && !match.getPackageName().equals(pkg))
+                  return;
+                if (!match.getPackageName().isEmpty())
+                  candidates.add(match.getFullyQualifiedName());
+              }
+            },
+            IJavaSearchConstants.WAIT_UNTIL_READY_TO_SEARCH,
+            null);
+    return List.copyOf(candidates);
   }
 
   static List<Protocol.TextEdit> ranges(TextEdit change) {

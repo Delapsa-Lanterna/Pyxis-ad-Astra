@@ -130,8 +130,14 @@
               >{{ item.label }}</n-button
             >
             <n-button size="small" :disabled="!javaReady || active.readOnly" @click="run(() => actions.parameters())">参数提示</n-button>
-            <n-button size="small" :disabled="!javaReady || active.readOnly" @click="run(() => actions.prepare('imports'))"
-              >整理导入</n-button
+            <n-button
+              v-for="item of actions.commands.value"
+              :key="item.purpose"
+              size="small"
+              :disabled="!javaReady || actions.preparing.value"
+              :title="item.key.replace('Mod', 'Ctrl').replaceAll('-', '+')"
+              @click="run(() => actions.prepare(item.purpose))"
+              >{{ item.label }}</n-button
             >
             <n-input
               v-model:value="actions.name.value"
@@ -323,6 +329,9 @@ function checkProject() {
 }
 const overview = ref(false);
 const javaTools = ref(false);
+watch(actions.plan, (plan) => {
+  if (plan) javaTools.value = false;
+});
 const showOverview = computed(() => overview.value || !active.value);
 const treeShown = ref(true),
   outlineShown = ref(false);

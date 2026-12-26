@@ -28,6 +28,11 @@ export async function verifySourceActions(page, output) {
       choices: [],
       conflicts: [],
     };
+    workspace.javaQueries.assists.set(file + ':format', {
+      ...common,
+      purpose: 'format',
+      files: [{ file, version: 1, source: 'class Orbit {int n;}', target: null, edits: [{ from: 13, to: 19, text: '\n    int n;\n' }] }],
+    });
     workspace.javaQueries.assists.set(file + ':rename', {
       ...common,
       purpose: 'rename',
@@ -65,15 +70,33 @@ export async function verifySourceActions(page, output) {
   await editor.getByRole('button', { name: 'Java 操作', exact: true }).click();
   await editor.getByRole('button', { name: '整理导入', exact: true }).click();
   await editor.getByRole('region', { name: '修改预览' }).locator('.n-select').click();
+  const choose = editor.getByRole('button', { name: '接纳导入选择' });
+  assert.equal(await choose.isDisabled(), true);
   await editor.getByText('java.util.List', { exact: true }).click();
+  assert.equal(await choose.isEnabled(), true);
+  await editor.getByRole('button', { name: '取消', exact: true }).click();
+  await surface.fill('class Orbit {int n;}');
+  await surface.press('Control+Alt+l');
+  const apply = editor.getByRole('button', { name: '接纳整批修改', exact: true });
+  await editor.getByRole('button', { name: '行 1，列 14', exact: true }).waitFor();
+  assert.equal(await apply.isEnabled(), true);
+  assert.equal(await surface.innerText(), 'class Orbit {int n;}');
+  await surface.press('End');
+  await surface.press('Space');
+  await editor.getByText('来源已变化，请重新生成预览').waitFor();
+  assert.equal(await apply.isDisabled(), true);
   await editor.getByRole('button', { name: '取消', exact: true }).click();
   await surface.fill('class Orbit {}\r\n');
   await editor.getByRole('button', { name: 'Java 操作', exact: true }).click();
   await editor.getByRole('textbox', { name: '重命名的新名称' }).fill('Beacon');
   await editor.getByRole('button', { name: '预览重命名', exact: true }).click();
   await editor.getByRole('region', { name: '修改预览' }).waitFor();
+  await editor.getByRole('button', { name: '行 1，列 7', exact: true }).waitFor();
+  assert.equal(await editor.getByLabel('原文', { exact: true }).innerText(), 'class Orbit {}');
+  assert.equal(await editor.getByLabel('修改后', { exact: true }).innerText(), 'class Beacon {}');
   assert.match(await surface.innerText(), /class Orbit/);
-  await editor.getByRole('button', { name: '接纳整批修改', exact: true }).click();
+  await editor.locator('.code-editor').screenshot({ path: join(output, 'java-preview.png') });
+  await apply.click();
   await surface.filter({ hasText: 'class Beacon' }).waitFor();
   await surface.focus();
   await surface.press('Control+z');

@@ -113,12 +113,9 @@
 .code-results-content {
   padding: 8px;
 }
-.code-edit-preview pre {
+.code-java-edit pre {
+  max-height: 360px;
   overflow: auto;
-  margin: 4px 0 8px;
-  padding: 8px;
-  background: var(--color-panel-muted);
-  font-family: var(--font-field);
 }
 .code-diagnostic-error,
 .code-diagnostic-warning {

@@ -76,7 +76,8 @@ export interface JavaInspection {
   }[];
   locations: JavaLocation[];
 }
-export type JavaAssistPurpose = 'complete' | 'signature' | 'imports' | 'rename' | 'validate';
+export type JavaEditPurpose = 'imports' | 'quickImport' | 'unusedImports' | 'removeBom' | 'format' | 'rename';
+export type JavaAssistPurpose = 'complete' | 'signature' | JavaEditPurpose | 'validate';
 export interface JavaSourceEdit {
   file: string;
   version: number;
