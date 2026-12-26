@@ -25,6 +25,7 @@ import { miscConfigDefinition } from '@/domain/misc-config';
 import { isRowData } from '@/shared/lib/row-data';
 import { createJavaComponentPreview } from './java-analysis';
 import { createJavaQueryPreview } from './java-queries';
+import { changeBrowserFiles, previewBrowserFiles } from './code-files';
 import { createCodeEditorPreview } from './code-editor';
 import { createJavaProjectPreview } from './java-project';
 import type { JavaProjectAction } from '@/shared/types/java-project.types';
@@ -205,7 +206,7 @@ export function createBrowserWorkspace(
     label: string,
     receiver: ReturnType<typeof project>,
     result: T.WriteResult,
-    reason: 'save' | 'refresh' = 'save',
+    reason: 'save' | 'refresh' | 'undo' | 'redo' = 'save',
     requestId = 'external-' + ++revision,
   ) {
     const { sessionId } = receiver.manifest,
@@ -405,6 +406,16 @@ export function createBrowserWorkspace(
     }
     let result: unknown;
     switch (command) {
+      case 'preview_code_files':
+      case 'change_code_files': {
+        const identity = current.context?.identity;
+        if (identity?.type !== 'code-editor' || identity.sessionId !== sessionId) throw new Error('文件操作仅适用于当前项目');
+        if (command === 'preview_code_files') return previewBrowserFiles(receiver, args.operation as T.CodeFileOperation);
+        result = changeBrowserFiles(receiver, payload as unknown as T.CodeFileChange);
+        break;
+      }
+      case 'reveal_code_path':
+        throw new Error('在桌面版中可使用系统文件管理器');
       case 'code_editor_documents': {
         const source = sourceList(receiver).find((entry) =>
           args.source === null ? entry === projects[0] : entry.manifest.sessionId === args.source,
@@ -990,7 +1001,7 @@ export function createBrowserWorkspace(
         const query = command === 'query_file_search' ? String(payload.query).trim() : null;
         const needle = query?.toLowerCase();
         const candidates = new Set<string>();
-        for (const file of files) {
+        for (const file of [...files, ...source.directories]) {
           if (!file.startsWith(root + prefix)) continue;
           const path = file.slice(root.length);
           let end = path.indexOf('/', prefix.length);
@@ -1136,7 +1147,17 @@ export function createBrowserWorkspace(
         update.modRoot = sessionRoot(receiver.manifest);
         update.content.manifest = { ...receiver.manifest, modRoot: update.modRoot };
       });
-      notify(label, receiver, saved, command === 'refresh_project_sources' ? 'refresh' : 'save', request.id);
+      notify(
+        label,
+        receiver,
+        saved,
+        command === 'apply_file_change_set'
+          ? (payload.direction as 'undo' | 'redo')
+          : command === 'refresh_project_sources'
+            ? 'refresh'
+            : 'save',
+        request.id,
+      );
     }
     return result;
   }

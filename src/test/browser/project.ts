@@ -3,11 +3,12 @@ import { nexerelinFactionPath } from '@/domain/json-editor/json-config-entities'
 import { associatedSpecKind } from '@/domain/csv-editor/associated-specs';
 import type * as T from '@/shared/types';
 import { TABLE_KEYS } from '@/shared/types';
+import { browserDisk, restoreDisk, type BrowserFileChange } from './code-files';
 import { createBrowserModel } from './model';
 import { entityTargetFixture } from '../fixtures/entity-target';
 import { MISC_CONFIG_DEFINITIONS } from '@/domain/misc-config';
 import { entityContentId, entityContentIdField } from '@/domain/project/entity-definitions';
-import { gameFiles, gameImages, gameRoot, coreRoot, gameTablePaths } from './sample-data';
+import { gameAudio, gameFiles, gameImages, gameRoot, coreRoot, gameTablePaths } from './sample-data';
 import { createGameCsv, readGameCsv } from './format';
 import { isCsvBusinessRow } from '@/domain/csv-editor/csv-rule-context';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
@@ -57,8 +58,9 @@ export function createWorkspaceProject(root: string, index: number, files = game
   let sources: () => GameSource[];
   let layerSources: () => GameSource[] = () => [];
   const history: T.FileHistorySnapshot = { revision: 0, undoStack: [], redoStack: [] };
-  const snapshots: Map<string, string>[] = [];
-  const redos: Map<string, string>[] = [];
+  const directories = new Set<string>();
+  const snapshots: { text: Map<string, string>; fileChange?: BrowserFileChange }[] = [];
+  const redos: typeof snapshots = [];
   let committed = new Map(textFiles);
   const version = (path: string) => ({ path, fingerprint: textFiles.has(path) ? (versions.get(path) ?? '1') : null });
   function resources(kind: T.EntityKind | T.ResourceOwnerKind, id: string, data: T.RowData) {
@@ -102,7 +104,9 @@ export function createWorkspaceProject(root: string, index: number, files = game
     manifest.modInfo =
       root === coreRoot
         ? { id: 'starsector-core', name: '远行星号原版', version: '0.98a-RC8' }
-        : JSON.parse(textFiles.get(root + '/mod_info.json')!);
+        : textFiles.has(root + '/mod_info.json')
+          ? JSON.parse(textFiles.get(root + '/mod_info.json')!)
+          : null;
     manifest.baseVersions = [...versions.keys()].map(version);
     for (const table of TABLE_KEYS) {
       const path = root + '/' + gameTablePaths[table],
@@ -317,18 +321,20 @@ export function createWorkspaceProject(root: string, index: number, files = game
     value: V,
     target: T.WriteContentTarget | null,
     paths: string[],
-    { replay, submitted }: { replay?: boolean; submitted?: T.CsvRowRecord[] } = {},
+    { replay, submitted, fileChange }: { replay?: boolean; submitted?: T.CsvRowRecord[]; fileChange?: BrowserFileChange } = {},
   ) {
-    const changed = [...new Set([...committed.keys(), ...textFiles.keys()])].filter((path) => committed.get(path) !== textFiles.get(path));
+    const changed =
+      fileChange?.paths ??
+      [...new Set([...committed.keys(), ...textFiles.keys()])].filter((path) => committed.get(path) !== textFiles.get(path));
     if (changed.length && !replay) {
-      snapshots.push(committed);
+      snapshots.push(fileChange ? { text: fileChange.before.text, fileChange } : { text: committed });
       redos.length = 0;
       history.redoStack = [];
       history.undoStack.push({
         id: revision,
         timestamp: Date.now(),
         paths: changed,
-        label: target?.kind === 'csv' ? target.table : (target?.kind ?? 'text'),
+        label: fileChange?.label ?? (target?.kind === 'csv' ? target.table : (target?.kind ?? 'text')),
       });
     }
     revision++;
@@ -338,18 +344,22 @@ export function createWorkspaceProject(root: string, index: number, files = game
     const result = model.receipt(value, target ?? undefined);
     result.baseVersions = paths.map(version);
     result.invalidation = { ...result.invalidation, session: target !== null, paths, tables: [...TABLE_KEYS] };
+    if (fileChange?.rename) result.invalidation.renames = [fileChange.rename];
     result.sessionUpdates[0]!.content.invalidation = result.invalidation;
     history.revision++;
     result.history = structuredClone(history);
+    const previous = fileChange?.before;
     result.changes = changed.map((path) => ({
-      kind: 'file',
+      kind: previous?.directories.has(path) || directories.has(path) ? 'directory' : 'file',
       beforePath: path,
       afterPath: path,
-      beforeExists: committed.has(path),
-      afterExists: textFiles.has(path),
+      beforeExists: previous
+        ? previous.text.has(path) || previous.directories.has(path) || previous.audio.has(path) || previous.images.has(path)
+        : committed.has(path),
+      afterExists: textFiles.has(path) || directories.has(path) || gameImages.has(path) || gameAudio.has(path),
       afterText: textFiles.get(path) ?? null,
-      beforeBinary: false,
-      afterBinary: false,
+      beforeBinary: Boolean(previous?.images.has(path) || previous?.audio.has(path)),
+      afterBinary: gameImages.has(path) || gameAudio.has(path),
       beforeFiles: [],
       afterFiles: [],
     }));
@@ -368,12 +378,25 @@ export function createWorkspaceProject(root: string, index: number, files = game
       to = direction === 'undo' ? redos : snapshots;
     const previous = from.pop();
     if (!previous) return model.receipt(null);
-    to.push(new Map(textFiles));
+    const { fileChange } = previous;
+    if (fileChange) {
+      const before = browserDisk(root, textFiles, directories);
+      to.push({ text: before.text, fileChange: { ...fileChange, before } });
+    } else to.push({ text: new Map(textFiles) });
     const stack = direction === 'undo' ? history.undoStack : history.redoStack;
     (direction === 'undo' ? history.redoStack : history.undoStack).push(stack.pop()!);
+    if (fileChange) {
+      const before = to.at(-1)!.fileChange!.before;
+      restoreDisk(root, textFiles, directories, fileChange.before);
+      const rename = fileChange.rename;
+      return write(null, null, fileChange.paths, {
+        replay: true,
+        fileChange: { ...fileChange, before, rename: direction === 'undo' && rename ? [rename[1], rename[0]] : rename },
+      });
+    }
     textFiles.clear();
-    previous.forEach((text, path) => textFiles.set(path, text));
-    return write(null, { kind: 'json', origin: { kind: 'modInfo' } }, [...previous.keys()], { replay: true });
+    previous.text.forEach((text, path) => textFiles.set(path, text));
+    return write(null, { kind: 'json', origin: { kind: 'modInfo' } }, [...previous.text.keys()], { replay: true });
   }
   const graph = (
     kind: T.JointEditKind,
@@ -606,6 +629,7 @@ export function createWorkspaceProject(root: string, index: number, files = game
     nextCsvRowKey,
     entities,
     textFiles,
+    directories,
     versions,
     history,
     snapshots,
