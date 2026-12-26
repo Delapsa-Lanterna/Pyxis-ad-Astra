@@ -15,10 +15,22 @@
     @change="commit"
     @keydown.capture="keepInputComposition"
     @keydown="keydown"
+    @click.ctrl.exact="openScript"
   >
-    <template v-if="sourceOrigin" #suffix
-      ><span class="ui-text-muted ui-text-small">(来自 {{ sourceOrigin }})</span></template
-    >
+    <template v-if="sourceOrigin || className" #suffix>
+      <span v-if="sourceOrigin" class="ui-text-muted ui-text-small">(来自 {{ sourceOrigin }})</span>
+      <n-button
+        v-if="className"
+        text
+        type="primary"
+        size="tiny"
+        :title="'打开 ' + className + ' (F12)'"
+        :aria-label="'打开 Java 类 ' + className"
+        @mousedown.left.stop.prevent
+        @click.stop="openScript"
+        >Java</n-button
+      >
+    </template>
   </n-input>
 </template>
 <script setup lang="ts">
@@ -40,6 +52,7 @@ import {
   wrapSchemaTagValues,
 } from '@/domain/schema/schema-values';
 import { formatJsonInput, parseJsonInput } from '@/shared/lib/json-input';
+import { useScriptLink } from '@/app/composables/field-editor/use-script-link';
 import { useRawFieldInput } from '@/shared/runtime/raw-field-input';
 import { focusFieldInput } from '@/shared/runtime/focus-field-input';
 const props = defineProps<{
@@ -102,7 +115,28 @@ const { raw, invalid, update, commit, cancel } = useRawFieldInput<unknown>({
     input.value?.focus();
   },
 });
+const scriptLink = useScriptLink();
+const className = computed(() =>
+  props.field.script && props.runtimeContext ? (raw.value || (inherited.value ? display() : '')).trim() : '',
+);
+function openScript() {
+  if (className.value) scriptLink(props.runtimeContext!, className.value);
+}
 function keydown(event: KeyboardEvent) {
+  if (
+    !event.isComposing &&
+    event.key === 'F12' &&
+    className.value &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    !event.metaKey &&
+    !event.shiftKey
+  ) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) openScript();
+    return;
+  }
   if (event.key === 'Escape') {
     cancel();
     event.preventDefault();

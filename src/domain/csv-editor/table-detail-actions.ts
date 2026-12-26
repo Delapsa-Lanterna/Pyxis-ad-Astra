@@ -1,10 +1,16 @@
-import { rowSpecId } from '@/shared/lib/starsector';
+import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
+import type { CsvColumnSchema } from '@/domain/schema/schema.types';
+import { cell, rowSpecId } from '@/shared/lib/starsector';
 import type { SpecEditorKind, EntityKind, CsvRowRecord, CsvTableKey } from '@/shared/types';
 import { isCsvCommentRow } from '@/domain/csv-editor/csv-comment-row';
 import { associatedSpecEditorKinds, associatedSpecKind } from '@/domain/csv-editor/associated-specs';
 import { specEditorWindowLabel } from '@/domain/spec-editor/spec-editor-definitions';
 
+export function rowScript(row: CsvRowRecord | null | undefined, column?: CsvColumnSchema | null) {
+  return row && column?.script && !isCsvCommentRow(row) ? cell(row.data[column.key]).trim() : '';
+}
 export type TableDetailAction =
+  | { type: 'script'; sessionId: string; modRoot: string; rowKey: string; table: CsvTableKey; column: CsvColumnSchema; javaType: string }
   | {
       type: 'wing-navigation';
       destination: 'hull' | 'variant';
@@ -54,6 +60,13 @@ export function detailActionsForRow(
         disabled: !String(row.data.variant ?? '').trim(),
       })),
     ];
+  const scripts: TableDetailAction[] = [];
+  for (const column of getCsvColumnSchemas(table)) {
+    const javaType = rowScript(row, column);
+    if (javaType)
+      scripts.push({ type: 'script', sessionId: context.sessionId, modRoot: context.modRoot, table, rowKey: row.rowKey, column, javaType });
+  }
+  if (scripts.length) return scripts;
   const specKind = associatedSpecKind(table);
   const editorActions: TableDetailAction[] = associatedSpecEditorKinds(table).map((kind) => ({
     type: 'editor-window' as const,
@@ -81,6 +94,7 @@ export function detailActionsForRow(
 }
 
 export function detailActionLabel(action: TableDetailAction): string {
+  if (action.type === 'script') return action.column.key === 'ai' ? '打开 AI 脚本' : '打开 Java 脚本';
   if (action.type === 'wing-navigation') return action.destination === 'hull' ? '跳转到船体' : '跳转到装配';
   if (action.type === 'weapon-fire-preview') return '开火预览';
   if (action.type === 'text-editor') return '文本编辑器';
@@ -89,6 +103,7 @@ export function detailActionLabel(action: TableDetailAction): string {
 }
 
 export function detailActionHint(action: TableDetailAction): string {
+  if (action.type === 'script') return '定位 Java 类 ' + action.javaType;
   if (action.type === 'wing-navigation') {
     if (action.disabled) return '请先为战机联队指定装配';
     return action.destination === 'hull' ? '定位这套装配使用的船体或皮肤' : '定位战机联队使用的装配';
@@ -110,6 +125,7 @@ export function detailActionHint(action: TableDetailAction): string {
 }
 
 export function detailActionKey(action: TableDetailAction): string {
+  if (action.type === 'script') return JSON.stringify([action.type, action.sessionId, action.table, action.rowKey, action.column.key]);
   if (action.type === 'wing-navigation')
     return JSON.stringify([action.type, action.destination, action.modRoot, action.sessionId, action.rowKey]);
   if (action.type === 'weapon-fire-preview') return JSON.stringify([action.type, action.modRoot, action.sessionId, action.id]);

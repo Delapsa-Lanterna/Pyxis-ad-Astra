@@ -29,6 +29,7 @@ import { applySchemaFieldUpdate, getNestedValue, prepareSchemaAtPath } from '@/d
 import type { RowData, JsonValue, JsonComposition } from '@/shared/types';
 
 const mocks = vi.hoisted(() => ({
+  openCode: vi.fn(async () => []),
   queryImages: vi.fn(async () => [
     {
       origin: 'mod',
@@ -39,6 +40,7 @@ const mocks = vi.hoisted(() => ({
   queryCoreGraphics: vi.fn(async () => ['graphics/one.png', 'graphics/two.png']),
 }));
 const slotUiStubs = { ...editorUiStubs, 'n-select': defineComponent({ extends: nSelect, methods: { focusInput: vi.fn() } }) };
+vi.mock('@/services/code-editor.service', () => ({ openCodeEditor: mocks.openCode }));
 vi.mock('@/services/source-catalog.service', () => ({ queryImageSourceOptions: mocks.queryImages }));
 
 vi.mock('@/services/core-assets.service', () => ({
@@ -113,6 +115,30 @@ function mountBoundField(field: FieldSchema, initial: JsonValue | undefined, run
 }
 
 describe('SchemaFieldRenderer smart mode', () => {
+  it('uses the typed script name without committing the field or navigating ordinary text', async () => {
+    const field = fieldFixture('string', { script: true });
+    const { value, inputs } = mountBoundField(field, 'example.Initial');
+    const input = wrapper!.get('input');
+    input.element.value = 'game.Outer$Inner';
+    await input.trigger('input');
+    await input.trigger('keydown', { key: 'F12' });
+    expect(mocks.openCode).toHaveBeenCalledExactlyOnceWith({
+      sessionId: 'field',
+      modRoot: 'M:/field',
+      files: [],
+      javaType: 'game.Outer$Inner',
+    });
+    expect(inputs.dirty.value).toBe(true);
+    expect(value.value).toBe('example.Initial');
+    await input.trigger('keydown', { key: 'Escape' });
+    await input.trigger('keydown', { key: 'F12' });
+    expect(mocks.openCode).toHaveBeenLastCalledWith(expect.objectContaining({ javaType: 'example.Initial' }));
+    wrapper!.unmount();
+    mountBoundField(fieldFixture('string'), 'sample.Other');
+    await wrapper!.get('input').trigger('keydown', { key: 'F12' });
+    expect(mocks.openCode).toHaveBeenCalledTimes(2);
+  });
+
   it.each(['float', 'object', 'array'] as const)('restores an available reference through the accessible %s icon action', async (type) => {
     const value = type === 'float' ? 4 : type === 'object' ? {} : [];
     const inheritedValue = type === 'float' ? 2 : type === 'object' ? { inherited: true } : ['inherited'];

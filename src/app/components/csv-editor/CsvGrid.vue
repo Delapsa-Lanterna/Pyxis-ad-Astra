@@ -117,6 +117,8 @@ import { useFieldInputActions } from '@/app/composables/use-field-input-actions'
 import { useThumbnailPreload } from '@/app/composables/use-thumbnail-preload';
 import { resourceThumbnailRequest } from '@/app/composables/use-resource-thumbnail';
 import { sourceValue } from '@/domain/field-editor/csv-source-options';
+import { useScriptLink } from '@/app/composables/field-editor/use-script-link';
+import { rowScript } from '@/domain/csv-editor/table-detail-actions';
 import { useFieldEditMode } from '@/app/composables/field-editor/use-field-edit-mode';
 import { provideCsvGridMedia, useCsvGridImages } from '@/app/composables/csv-editor/use-csv-grid-media';
 import { useCsvRowDrag } from '@/app/composables/csv-editor/use-csv-row-drag';
@@ -430,8 +432,22 @@ onScopeDispose(() => resizeObserver.disconnect());
 
 const handleScroll = () => viewport.scheduleViewport(() => syncViewportMetrics(false));
 
+const scriptLink = useScriptLink();
+function scriptAt(rowKey: string, column: string) {
+  return rowScript(props.model.rowsByKey[rowKey], props.model.columns.find((entry) => entry.key === column)?.schema);
+}
+function openScript(rowKey: string, column: string) {
+  void commitBefore(() => {
+    const name = scriptAt(rowKey, column);
+    if (name) scriptLink(context.target, name);
+  });
+}
 function activateCell(row: CsvRowRecord, column: CsvGridColumn, event: MouseEvent) {
   if (range.consumeClick()) return;
+  if (event.ctrlKey && !event.shiftKey && !event.altKey && rowScript(row, column.schema)) {
+    if (event.type === 'click') openScript(row.rowKey, column.key);
+    return;
+  }
   const pickerOpen = editorTarget.value?.rowKey === row.rowKey && editorTarget.value.column === column.key;
   const bounds = range.bounds.value;
   const selected =
@@ -554,11 +570,16 @@ useContextMenuScope({
       },
     }));
     const column = cell.dataset.columnKey!;
-    if (!props.canExplain || row?.dataset.rowKey !== props.selectedRowKey || column !== selectedColumn.value) return actions;
-    return [
-      ...actions,
-      { label: '数值与来源', disabled: bulk.busy.value || context.range?.disabled(), run: () => emit('explain', column) },
-    ];
+    const key = row?.dataset.rowKey;
+    const items =
+      key && scriptAt(key, column)
+        ? [
+            { label: '打开 Java 类  F12', disabled: bulk.busy.value || context.range?.disabled(), run: () => openScript(key, column) },
+            ...actions,
+          ]
+        : actions;
+    if (!props.canExplain || key !== props.selectedRowKey || column !== selectedColumn.value) return items;
+    return [...items, { label: '数值与来源', disabled: bulk.busy.value || context.range?.disabled(), run: () => emit('explain', column) }];
   },
 });
 
@@ -690,6 +711,10 @@ useWindowShortcuts({
       return true;
     }
     if (event.ctrlKey || event.metaKey || event.altKey) return false;
+    if (selected && event.key === 'F12' && !event.shiftKey && scriptAt(props.selectedRowKey, selectedColumn.value)) {
+      if (!event.repeat) openScript(props.selectedRowKey, selectedColumn.value);
+      return true;
+    }
     if (selected && event.key === 'F2') {
       openEditor(props.selectedRowKey, selectedColumn.value, { kind: 'raw' });
       return true;

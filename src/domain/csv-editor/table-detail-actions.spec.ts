@@ -5,6 +5,16 @@ import { detailActionHint, detailActionKey, detailActionLabel, detailActionsForR
 const context = { modRoot: 'C:/mods/alpha', sessionId: 's1', starsectorRoot: null };
 
 describe('detailActionsForRow', () => {
+  it('distinguishes two script columns on the same row and skips comments and blank names', () => {
+    const row = { rowKey: 'a', data: { id: 'probe', plugin: 'sample.Use', ai: 'game.AI$Nested' }, isComment: false };
+    const actions = detailActionsForRow(context, 'abilities', row);
+    expect(actions.map(detailActionLabel)).toEqual(['打开 Java 脚本', '打开 AI 脚本']);
+    expect(actions.map(detailActionHint)).toEqual(['定位 Java 类 sample.Use', '定位 Java 类 game.AI$Nested']);
+    expect(new Set(actions.map(detailActionKey)).size).toBe(2);
+    expect(detailActionsForRow(context, 'abilities', { ...row, isComment: true })).toEqual([]);
+    expect(detailActionsForRow(context, 'hullmods', { ...row, data: { id: 'h', script: '  ' } })).toEqual([]);
+  });
+
   it('returns no actions without a row', () => {
     expect(detailActionsForRow(context, 'ships', null)).toEqual([]);
     expect(detailActionsForRow(context, 'ships', undefined)).toEqual([]);

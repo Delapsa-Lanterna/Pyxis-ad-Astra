@@ -7,7 +7,8 @@ import { openSpecEditorWindow } from '@/windows/spec-editor.window';
 import { openWeaponFirePreviewWindow } from '@/windows/weapon-fire-preview.window';
 
 import { useCsvEditorStore } from '@/stores/csv-editor.store';
-import type { TableDetailAction } from '@/domain/csv-editor/table-detail-actions';
+import { useScriptLink } from '@/app/composables/field-editor/use-script-link';
+import { rowScript, type TableDetailAction } from '@/domain/csv-editor/table-detail-actions';
 import { openTextEditorWindow, type TextEditorRequest } from '@/windows/text-editor.window';
 
 import { querySessionEntityEditTarget } from '@/services/entity-query.service';
@@ -138,7 +139,28 @@ export function useCsvEditorActions(model: CsvEditorModel, host: CsvEditorHost, 
       if (current()) feedback.error(error, '跳转联队引用失败');
     }
   }
+  const scriptLink = useScriptLink(feedback);
+  async function navigateScript(action: Extract<TableDetailAction, { type: 'script' }>) {
+    const revision = contextRevision;
+    try {
+      const inputs = tables.getTableInputs(action.modRoot, action.table);
+      if (
+        (await inputs.commit()) === false ||
+        revision !== contextRevision ||
+        !active() ||
+        view.currentTab !== action.table ||
+        view.selectedRowKey !== action.rowKey ||
+        model.target.value?.sessionId !== action.sessionId
+      )
+        return;
+      const name = rowScript(view.selectedRowRecord, action.column);
+      if (name) scriptLink(action, name);
+    } catch (error) {
+      if (active()) feedback.error(error, '打开 Java 类失败');
+    }
+  }
   function handleDetailAction(action: TableDetailAction) {
+    if (action.type === 'script') return void navigateScript(action);
     if (action.type === 'wing-navigation') {
       void navigateToWingReference(action);
     } else if (action.type === 'immersive-editor') {
