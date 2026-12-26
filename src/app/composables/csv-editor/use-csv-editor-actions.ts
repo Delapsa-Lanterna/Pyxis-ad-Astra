@@ -7,7 +7,8 @@ import { openSpecEditorWindow } from '@/windows/spec-editor.window';
 import { openWeaponFirePreviewWindow } from '@/windows/weapon-fire-preview.window';
 
 import { useCsvEditorStore } from '@/stores/csv-editor.store';
-import { useScriptLink } from '@/app/composables/field-editor/use-script-link';
+import { useScriptCreation, useScriptLink } from '@/app/composables/field-editor/use-script-link';
+import { cell, isCsvBusinessRow } from '@/shared/lib/starsector';
 import { rowScript, type TableDetailAction } from '@/domain/csv-editor/table-detail-actions';
 import { openTextEditorWindow, type TextEditorRequest } from '@/windows/text-editor.window';
 
@@ -140,21 +141,46 @@ export function useCsvEditorActions(model: CsvEditorModel, host: CsvEditorHost, 
     }
   }
   const scriptLink = useScriptLink(feedback);
+  const scripts = useScriptCreation(feedback);
   async function navigateScript(action: Extract<TableDetailAction, { type: 'script' }>) {
     const revision = contextRevision;
+    const current = () =>
+      revision === contextRevision &&
+      active() &&
+      view.currentTab === action.table &&
+      view.selectedRowKey === action.rowKey &&
+      model.target.value?.sessionId === action.sessionId &&
+      model.target.value.modRoot === action.modRoot;
     try {
+      if (!current()) return;
       const inputs = tables.getTableInputs(action.modRoot, action.table);
-      if (
-        (await inputs.commit()) === false ||
-        revision !== contextRevision ||
-        !active() ||
-        view.currentTab !== action.table ||
-        view.selectedRowKey !== action.rowKey ||
-        model.target.value?.sessionId !== action.sessionId
-      )
+      if ((await inputs.commit()) === false || !current()) return;
+      if (action.mode === 'open') {
+        const name = rowScript(view.selectedRowRecord, action.column);
+        if (name) scriptLink(action, name);
         return;
-      const name = rowScript(view.selectedRowRecord, action.column);
-      if (name) scriptLink(action, name);
+      }
+      const column = action.column.key;
+      const available = () =>
+        !view.currentTableLocked &&
+        view.currentHeader.includes(column) &&
+        !!view.selectedRowRecord &&
+        isCsvBusinessRow(view.selectedRowRecord, action.table);
+      if (!available()) return;
+      const id = cell(view.selectedRow!.id),
+        previous = cell(view.selectedRow![column]);
+      await scripts.create(action, { template: 'hullmod', field: '船体插件 ' + id + ' · ' + column, previous }, (name) => {
+        if (
+          !current() ||
+          !available() ||
+          inputs.dirty.value ||
+          cell(view.selectedRow!.id) !== id ||
+          cell(view.selectedRow![column]) !== previous
+        )
+          return false;
+        tables.updateCellValue({ ...model.target.value!, rowKey: action.rowKey, column }, name);
+        return true;
+      });
     } catch (error) {
       if (active()) feedback.error(error, '打开 Java 类失败');
     }

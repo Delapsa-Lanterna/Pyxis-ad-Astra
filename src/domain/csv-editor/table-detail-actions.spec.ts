@@ -12,7 +12,15 @@ describe('detailActionsForRow', () => {
     expect(actions.map(detailActionHint)).toEqual(['定位 Java 类 sample.Use', '定位 Java 类 game.AI$Nested']);
     expect(new Set(actions.map(detailActionKey)).size).toBe(2);
     expect(detailActionsForRow(context, 'abilities', { ...row, isComment: true })).toEqual([]);
-    expect(detailActionsForRow(context, 'hullmods', { ...row, data: { id: 'h', script: '  ' } })).toEqual([]);
+    const plugin = { ...row, data: { id: 'h', script: '  ' } };
+    const blank = detailActionsForRow(context, 'hullmods', plugin);
+    expect(blank.map(detailActionLabel)).toEqual(['新建并关联脚本']);
+    expect(blank.some((a) => a.type === 'script' && a.mode === 'open')).toBe(false);
+    const full = detailActionsForRow(context, 'hullmods', { ...plugin, data: { id: 'h', script: 'a.Original' } });
+    expect(full.map(detailActionLabel)).toEqual(['打开 Java 脚本', '新建并关联脚本']);
+    expect(new Set(full.map(detailActionKey)).size).toBe(2);
+    expect(detailActionsForRow({ ...context, header: ['id'] }, 'hullmods', { ...row, data: { id: 'h' } })).toEqual([]);
+    expect(detailActionsForRow(context, 'hullmods', { ...plugin, isComment: true })).toEqual([]);
   });
 
   it('returns no actions without a row', () => {

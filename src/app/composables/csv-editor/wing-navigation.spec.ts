@@ -15,7 +15,8 @@ import { sessionUpdateFixture } from '@/test/fixtures/write-result';
 import { csvTableIndex } from '@/test/fixtures/csv-row';
 import type { AppFeedback } from '@/shared/types';
 import { detailActionsForRow } from '@/domain/csv-editor/table-detail-actions';
-const mocks = vi.hoisted(() => ({ resolve: vi.fn() }));
+const mocks = vi.hoisted(() => ({ resolve: vi.fn(), open: vi.fn() }));
+vi.mock('@/services/code-editor.service', () => ({ openCodeEditor: mocks.open }));
 vi.mock('@/orchestrators/joint-edit.orchestrator', () => ({ resolveWingReference: mocks.resolve }));
 vi.mock('@/orchestrators/immersive-editor.orchestrator', () => ({ openEntityImmersiveEditor: vi.fn() }));
 let wrapper: VueWrapper;
@@ -194,4 +195,58 @@ describe('wing navigation view lifetime', () => {
     expect(mocks.resolve).not.toHaveBeenCalled();
     expect(own.workspace.entityLocation).toBeNull();
   });
+});
+
+describe('hullmod script link', () => {
+  it.each(['accept', 'input', 'selection', 'change-id', 'cancel'])(
+    'retains the selected row and applies at most one undoable edit on %s',
+    async (reason) => {
+      const own = harness();
+      const { modRoot, sessionId } = own.target;
+      const target = { modRoot, sessionId, table: 'hullmods' } as const;
+      const row = { rowKey: 'plugin', isComment: false, data: { id: 'sample', script: 'previous.Plugin' } };
+      own.tables.switchTab(modRoot, target.table);
+      own.tables.applyTableIndex(target, csvTableIndex([row], { table: target.table }));
+      own.tables.selectRowByKey(target, row.rowKey);
+      await flushPromises();
+      const action = detailActionsForRow({ ...target, starsectorRoot: null }, target.table, row).find(
+        (a) => a.type === 'script' && a.mode === 'create',
+      )!;
+      let finish!: (result: unknown) => void;
+      mocks.open.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+      own.actions.handleDetailAction(action);
+      await flushPromises();
+      expect(mocks.open).toHaveBeenCalledExactlyOnceWith({
+        sessionId,
+        modRoot,
+        files: [],
+        script: { template: 'hullmod', field: '船体插件 sample · script', previous: 'previous.Plugin' },
+      });
+      if (reason === 'input' || reason === 'change-id')
+        own.tables.updateCellValue({ ...target, rowKey: row.rowKey, column: reason === 'input' ? 'script' : 'id' }, 'later');
+      if (reason === 'selection') {
+        own.tables.selectRowByKey(target, null);
+        own.tables.selectRowByKey(target, row.rowKey);
+      }
+      finish(reason === 'cancel' ? [] : [{ path: 'src/demo/Plugin.java', javaType: 'demo.Plugin', diagnostic: null }]);
+      await flushPromises();
+      const view = csvEditorView(target);
+      expect(view.selectedRowRecord?.data.script).toBe(
+        reason === 'accept' ? 'demo.Plugin' : reason === 'input' ? 'later' : 'previous.Plugin',
+      );
+      if (reason === 'accept') {
+        await own.actions.undoCurrentTableEdit();
+        expect(view.selectedRowRecord?.data.script).toBe('previous.Plugin');
+        expect(view.hasCurrentTableChanges).toBe(false);
+        await own.actions.redoCurrentTableEdit();
+        expect(view.selectedRowRecord?.data.script).toBe('demo.Plugin');
+      }
+      expect(feedback.error).not.toHaveBeenCalled();
+    },
+  );
 });

@@ -176,7 +176,9 @@ const summaryItems = computed<SchemaPreviewItem[]>(() => {
 const detailActions = computed<TableDetailAction[]>(() => {
   const row = view.selectedRowRecord;
   const target = props.model.target.value;
-  return target ? detailActionsForRow({ ...target, starsectorRoot: props.starsectorRoot }, view.currentTab, row) : [];
+  return target
+    ? detailActionsForRow({ ...target, starsectorRoot: props.starsectorRoot, header: view.currentHeader }, view.currentTab, row)
+    : [];
 });
 
 interface SchemaPreviewItem {
