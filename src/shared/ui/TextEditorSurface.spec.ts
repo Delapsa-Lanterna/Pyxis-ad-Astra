@@ -181,3 +181,30 @@ it('leaves native composition, ordinary keys and explicit browser replacements i
     document.dispose();
   }
 });
+
+it.each(['forward', 'backward'] as const)('uses the pending %s browser range before its selectionchange arrives', (direction) => {
+  completionTimers();
+  const file = sampleDocument('first line\r\nsecond');
+  const wrapper = mount(TextEditorSurface, { attachTo: document.body, props: { document: file } });
+  try {
+    const view = wrapper.vm.editorView()!;
+    const native = window.getSelection()!;
+    const from = view.domAtPos(2),
+      to = view.domAtPos(13);
+    const [anchor, head] = direction === 'forward' ? ([from, to] as const) : ([to, from] as const);
+    native.setBaseAndExtent(anchor.node, anchor.offset, head.node, head.offset);
+    expect(view.state.selection.main.empty).toBe(true);
+    const event = new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: 'x\ny' });
+    Object.defineProperty(event, 'getTargetRanges', { value: () => [] });
+    view.contentDOM.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(writeTextContent(file.content.value)).toBe('fix\r\nycond');
+    expect(file.undo()).toBe(true);
+    expect(writeTextContent(file.content.value)).toBe('first line\r\nsecond');
+    expect(view.state.selection.main.anchor).toBe(direction === 'forward' ? 2 : 13);
+    expect(view.state.selection.main.head).toBe(direction === 'forward' ? 13 : 2);
+  } finally {
+    wrapper.unmount();
+    file.dispose();
+  }
+});

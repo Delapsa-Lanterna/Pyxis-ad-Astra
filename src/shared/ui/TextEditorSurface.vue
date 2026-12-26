@@ -138,6 +138,22 @@ function bind() {
           )
             return false;
           event.preventDefault();
+          // 同一事件内先选中再输入时，selectionchange 可能尚未交给 CodeMirror。
+          // 原生选区只描述一个范围，多光标仍以编辑器的完整选区为准。
+          if (!target && editor.state.selection.ranges.length === 1) {
+            const native = editor.dom.ownerDocument.getSelection();
+            if (
+              native?.anchorNode &&
+              native.focusNode &&
+              editor.contentDOM.contains(native.anchorNode) &&
+              editor.contentDOM.contains(native.focusNode)
+            ) {
+              const anchor = editor.posAtDOM(native.anchorNode, native.anchorOffset);
+              const head = editor.posAtDOM(native.focusNode, native.focusOffset);
+              if (anchor !== selection.anchor || head !== selection.head)
+                editor.dispatch({ selection: { anchor, head }, userEvent: 'select' });
+            }
+          }
           editor.dispatch({ ...editor.state.replaceSelection(event.data), userEvent: 'input.type', scrollIntoView: true });
           return true;
         }
