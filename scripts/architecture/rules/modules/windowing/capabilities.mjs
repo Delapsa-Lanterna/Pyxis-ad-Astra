@@ -27,7 +27,7 @@ export const windowsCapabilities = [
       names: ['requestWindowSave'],
       owners: [
         { layer: 'orchestrators', domain: 'mod-save' },
-        { path: 'src/app/composables/code-editor/use-code-editor-window.ts', layer: 'app' },
+        { path: 'src/app/composables/code-editor/code-save.ts', layer: 'app' },
       ],
     },
     {

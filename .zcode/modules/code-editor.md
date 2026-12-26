@@ -56,7 +56,7 @@
 - `src/services/hull-reference.service.ts`：船体及涂装槽位布局。
 - `src/services/java-project.service.ts`：成功产物的类型化部署请求。
 - `src/services/source-catalog.service.ts`：实体来源、图片目录与所属资源引用。
-- `src/services/window.service.ts`：构建前跨窗口保存请求。
+- `src/services/window.service.ts`：文件操作前查询主窗口待处理路径，构建、同步与配置切换前请求按范围保存。
 - `src/shared/lib/errors.ts`：原始错误和位置转换。
 - `src/shared/lib/paths.ts`：文件路径比较及范围。
 - `src/shared/lib/row-data.ts`：结构化配置的对象判定。

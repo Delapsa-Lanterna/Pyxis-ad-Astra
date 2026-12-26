@@ -14,6 +14,12 @@ const cases = [
     'queryEntityLocations',
   ],
   [
+    'code-save-wait',
+    'src/app/composables/code-editor/code-save.ts',
+    'src/orchestrators/project-sync.orchestrator.ts',
+    'settleSavedContent',
+  ],
+  [
     'code-deployment-wait',
     'src/app/composables/code-editor/use-code-editor-window.ts',
     'src/orchestrators/project-sync.orchestrator.ts',

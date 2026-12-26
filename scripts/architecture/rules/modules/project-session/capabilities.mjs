@@ -47,6 +47,7 @@ export const projectCapabilities = [
       owners: [
         { path: 'src/app/composables/text-file-editing/use-text-file-batch.ts', layer: 'app' },
         { path: 'src/app/composables/code-editor/use-code-editor-window.ts', layer: 'app' },
+        { path: 'src/app/composables/code-editor/code-save.ts', layer: 'app' },
       ],
     },
     {
