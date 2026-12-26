@@ -1,5 +1,6 @@
 import { commandChannel, invokeCommand, invokeSaveCommand, type SaveCommandRequest } from '@/shared/runtime/command.runtime';
 import type {
+  ErrorDiagnostic,
   CodeFileChange,
   CodeFileOperation,
   CodeFilePreview,
@@ -29,8 +30,8 @@ export function openCodeEditor(input: CodeEditorOpen) {
 export function subscribeCodeEditor(receive: (delivery: CodeEditorDelivery) => void) {
   return invokeCommand<void>('subscribe_code_editor', { channel: commandChannel(receive) });
 }
-export function finishCodeEditorOpen(key: string, results: TextFileOpenResult[]) {
-  return invokeCommand<void>('finish_code_editor_open', { key, results });
+export function finishCodeEditorOpen(key: string, results: TextFileOpenResult[], diagnostic?: ErrorDiagnostic) {
+  return invokeCommand<void>('finish_code_editor_open', { key, results, diagnostic });
 }
 
 export function previewCodeFiles(operation: CodeFileOperation) {

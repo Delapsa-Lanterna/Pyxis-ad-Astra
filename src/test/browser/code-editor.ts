@@ -1,7 +1,7 @@
 import type { CodeEditorDelivery, TextFileOpenResult, CodeEditorOpen, NativeWindowRequest, WindowRequestReceipt } from '@/shared/types';
 
 export function createCodeEditorPreview(openWindow: (owner: string, request: NativeWindowRequest) => Promise<WindowRequestReceipt>) {
-  type Task = { delivery: CodeEditorDelivery; resolve: (results: TextFileOpenResult[]) => void };
+  type Task = { delivery: CodeEditorDelivery; reject: (error: unknown) => void; resolve: (results: TextFileOpenResult[]) => void };
   const queues = new Map<string, Task[]>();
   const channels = new Map<string, { onmessage: (delivery: CodeEditorDelivery) => void }>();
   function publish(label: string) {
@@ -22,9 +22,9 @@ export function createCodeEditorPreview(openWindow: (owner: string, request: Nat
           minWidth: 800,
           minHeight: 520,
         });
-        return new Promise<TextFileOpenResult[]>((resolve) => {
+        return new Promise<TextFileOpenResult[]>((resolve, reject) => {
           const queue = queues.get(opened.label) ?? [];
-          queue.push({ delivery: { key: String(args.key), files: input.files }, resolve });
+          queue.push({ delivery: { key: String(args.key), files: input.files, javaType: input.javaType }, reject, resolve });
           queues.set(opened.label, queue);
           if (queue.length === 1) publish(opened.label);
         });
@@ -35,20 +35,26 @@ export function createCodeEditorPreview(openWindow: (owner: string, request: Nat
         return;
       }
       const queue = queues.get(label)!;
-      const task = queue.shift()!;
+      const task = queue[0]!;
       if (task.delivery.key !== args.key) throw new Error('Code editor queue owner mismatch');
-      task.resolve(args.results as TextFileOpenResult[]);
+      queue.shift();
+      if (args.diagnostic) task.reject(args.diagnostic);
+      else task.resolve(args.results as TextFileOpenResult[]);
       publish(label);
       return undefined;
     },
     release(label: string) {
-      for (const task of queues.get(label) ?? [])
-        task.resolve(
-          task.delivery.files.map((file) => ({
-            path: file.path,
-            diagnostic: { code: 'code_editor.released', message: 'Preview window released', location: null },
-          })),
-        );
+      for (const task of queues.get(label) ?? []) {
+        if (task.delivery.javaType || !task.delivery.files.length)
+          task.reject({ code: 'code_editor.released', message: 'Preview window released', location: null });
+        else
+          task.resolve(
+            task.delivery.files.map((file) => ({
+              path: file.path,
+              diagnostic: { code: 'code_editor.released', message: 'Preview window released', location: null },
+            })),
+          );
+      }
       queues.delete(label);
       channels.delete(label);
     },

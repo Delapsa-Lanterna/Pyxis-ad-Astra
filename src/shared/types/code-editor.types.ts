@@ -27,10 +27,12 @@ export interface CodeEditorOpen {
   sessionId: string;
   modRoot: string;
   files: TextFileOpen[];
+  javaType?: string;
 }
 export interface CodeEditorDelivery {
   key: string;
   files: TextFileOpen[];
+  javaType?: string;
 }
 
 export type CodeFileOperation =

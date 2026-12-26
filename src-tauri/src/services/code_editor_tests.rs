@@ -1,6 +1,7 @@
 use super::{core_root, documents, enqueue_in, finish, lanes, publish, release_window, sources};
+use crate::errors::AppError;
 use crate::models::WindowIdentity;
-use crate::models::code_editor::CodeDocument;
+use crate::models::code_editor::{CodeDocument, CodeEditorDelivery};
 use crate::models::{TextFileOpen, TextFileOpenResult};
 use crate::services::project::PerformanceTrace;
 use crate::services::{java_project, project, project_sync, query_root_files};
@@ -143,26 +144,32 @@ fn code_editor_queue_keeps_fifo_receipts_and_releases_pending_files() {
     let label = "code-editor-fifo-fixture";
     let first = enqueue_in(
         lanes().unwrap().entry(label.into()).or_default(),
-        "first".into(),
-        vec![file("A.java")],
+        CodeEditorDelivery {
+            key: "first".into(),
+            files: vec![file("A.java")],
+            java_type: None,
+        },
     )
     .unwrap();
     let second = enqueue_in(
         lanes().unwrap().entry(label.into()).or_default(),
-        "second".into(),
-        vec![file("B.java")],
+        CodeEditorDelivery {
+            key: "second".into(),
+            files: vec![file("B.java")],
+            java_type: None,
+        },
     )
     .unwrap();
-    assert!(finish(label, "second", vec![]).is_err());
+    assert!(finish(label, "second", Ok(vec![])).is_err());
     let waiter = Arc::clone(&first);
     let waiting = thread::spawn(move || waiter.wait().unwrap());
     finish(
         label,
         "first",
-        vec![TextFileOpenResult {
+        Ok(vec![TextFileOpenResult {
             path: "A.java".into(),
             diagnostic: None,
-        }],
+        }]),
     )
     .unwrap();
     assert_eq!(waiting.join().unwrap()[0].path, "A.java");
@@ -185,8 +192,11 @@ fn code_editor_delivery_failure_completes_waiters_and_allows_resubscription() {
     let label = "code-editor-channel-fixture";
     let task = enqueue_in(
         lanes().unwrap().entry(label.into()).or_default(),
-        "pending".into(),
-        vec![file("Sample.java")],
+        CodeEditorDelivery {
+            key: "pending".into(),
+            files: vec![file("Sample.java")],
+            java_type: None,
+        },
     )
     .unwrap();
     {
@@ -204,4 +214,33 @@ fn code_editor_delivery_failure_completes_waiters_and_allows_resubscription() {
         "code_editor.delivery_failed"
     );
     release_window(label).unwrap();
+}
+
+#[test]
+fn code_editor_type_failures_settle_the_current_request_and_release_later_lookups() {
+    let label = "code-editor-type";
+    let send = |key: &str| {
+        enqueue_in(
+            lanes().unwrap().entry(label.into()).or_default(),
+            CodeEditorDelivery {
+                key: key.into(),
+                files: vec![],
+                java_type: Some("game.星$Nested".into()),
+            },
+        )
+        .unwrap()
+    };
+    let first = send("a");
+    let second = send("b");
+    let json = serde_json::to_value(&first.delivery).unwrap();
+    assert_eq!(json["javaType"], "game.星$Nested");
+    let error = AppError::message("type.missing", "Unavailable")
+        .at_position(3, Some(5))
+        .diagnostic();
+    finish(label, "a", Err(error)).unwrap();
+    let received = first.wait().unwrap_err();
+    assert_eq!(received.code, "type.missing");
+    assert_eq!(received.location.unwrap().line, Some(3));
+    release_window(label).unwrap();
+    assert_eq!(second.wait().unwrap_err().code, "code_editor.released");
 }

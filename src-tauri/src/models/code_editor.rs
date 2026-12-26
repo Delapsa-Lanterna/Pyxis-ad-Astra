@@ -8,10 +8,14 @@ pub struct CodeEditorOpen {
     pub session_id: String,
     pub mod_root: String,
     pub files: Vec<TextFileOpen>,
+    pub java_type: Option<String>,
 }
 #[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CodeEditorDelivery {
     pub key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub java_type: Option<String>,
     pub files: Vec<TextFileOpen>,
 }
 #[derive(Clone, Debug, Serialize)]

@@ -1,7 +1,7 @@
-use crate::errors::{AppError, AppResult};
+use crate::errors::{AppError, AppResult, ErrorDiagnostic};
+use crate::models::TextFileOpenResult;
 use crate::models::code_editor::{CodeEditorDelivery, CodeEditorOpen, CodeFileChange};
 use crate::models::{ManagedWindowInput, ManagedWindowRequest, WindowIdentity};
-use crate::models::{TextFileOpen, TextFileOpenResult};
 use crate::services::windows;
 use crate::services::windows::OpenedWindow;
 use std::collections::{BTreeMap, VecDeque};
@@ -14,23 +14,41 @@ struct Lane {
     tasks: VecDeque<Arc<OpenTask>>,
     channel: Option<Channel<CodeEditorDelivery>>,
 }
+type Receipt = Result<Vec<TextFileOpenResult>, ErrorDiagnostic>;
 pub struct OpenTask {
     delivery: CodeEditorDelivery,
-    result: Mutex<Option<Vec<TextFileOpenResult>>>,
+    result: Mutex<Option<Receipt>>,
     changed: Condvar,
 }
 impl OpenTask {
-    pub fn wait(&self) -> AppResult<Vec<TextFileOpenResult>> {
-        let mut result = self.result.lock().map_err(|_| lock_error())?;
+    pub fn wait(&self) -> Receipt {
+        let mut result = self.result.lock().map_err(|_| lock_error().diagnostic())?;
         while result.is_none() {
-            result = self.changed.wait(result).map_err(|_| lock_error())?;
+            result = self
+                .changed
+                .wait(result)
+                .map_err(|_| lock_error().diagnostic())?;
         }
-        Ok(result
+        result
             .as_ref()
-            .expect("file queue delivered a receipt")
-            .clone())
+            .expect("editor queue delivered a receipt")
+            .clone()
     }
-    fn complete(&self, result: Vec<TextFileOpenResult>) -> AppResult<()> {
+    fn fail(&self, diagnostic: ErrorDiagnostic) -> AppResult<()> {
+        if self.delivery.files.is_empty() || self.delivery.java_type.is_some() {
+            return self.complete(Err(diagnostic));
+        }
+        self.complete(Ok(self
+            .delivery
+            .files
+            .iter()
+            .map(|file| TextFileOpenResult {
+                path: file.path.clone(),
+                diagnostic: Some(diagnostic.clone()),
+            })
+            .collect()))
+    }
+    fn complete(&self, result: Receipt) -> AppResult<()> {
         *self.result.lock().map_err(|_| lock_error())? = Some(result);
         self.changed.notify_all();
         Ok(())
@@ -63,7 +81,14 @@ pub(crate) fn open_window(
             min_height: 520.0,
         },
     )?;
-    let task = enqueue(&opened.label, key, input.files)?;
+    let task = enqueue(
+        &opened.label,
+        CodeEditorDelivery {
+            key,
+            files: input.files,
+            java_type: input.java_type,
+        },
+    )?;
     Ok((opened, task))
 }
 fn lock_error() -> AppError {
@@ -79,32 +104,22 @@ fn publish(lane: &mut Lane) -> AppResult<()> {
         let diagnostic =
             AppError::message("code_editor.delivery_failed", error.to_string()).diagnostic();
         for pending in lane.tasks.drain(..) {
-            pending.complete(
-                pending
-                    .delivery
-                    .files
-                    .iter()
-                    .map(|file| TextFileOpenResult {
-                        path: file.path.clone(),
-                        diagnostic: Some(diagnostic.clone()),
-                    })
-                    .collect(),
-            )?;
+            pending.fail(diagnostic.clone())?;
         }
         lane.channel = None;
         return Err(error.into());
     }
     Ok(())
 }
-pub fn enqueue(label: &str, key: String, files: Vec<TextFileOpen>) -> AppResult<Arc<OpenTask>> {
+fn enqueue(label: &str, delivery: CodeEditorDelivery) -> AppResult<Arc<OpenTask>> {
     let mut lanes = lanes()?;
     windows::current_window_context(label)?;
     let lane = lanes.entry(label.into()).or_default();
-    enqueue_in(lane, key, files)
+    enqueue_in(lane, delivery)
 }
-fn enqueue_in(lane: &mut Lane, key: String, files: Vec<TextFileOpen>) -> AppResult<Arc<OpenTask>> {
+fn enqueue_in(lane: &mut Lane, delivery: CodeEditorDelivery) -> AppResult<Arc<OpenTask>> {
     let task = Arc::new(OpenTask {
-        delivery: CodeEditorDelivery { key, files },
+        delivery,
         result: Mutex::new(None),
         changed: Condvar::new(),
     });
@@ -129,7 +144,7 @@ pub fn subscribe(label: &str, channel: Channel<CodeEditorDelivery>) -> AppResult
     lane.channel = Some(channel);
     publish(lane)
 }
-pub fn finish(label: &str, key: &str, results: Vec<TextFileOpenResult>) -> AppResult<()> {
+pub fn finish(label: &str, key: &str, results: Receipt) -> AppResult<()> {
     let mut lanes = lanes()?;
     let lane = lanes
         .get_mut(label)
@@ -151,19 +166,10 @@ pub fn finish(label: &str, key: &str, results: Vec<TextFileOpenResult>) -> AppRe
 pub fn release_window(label: &str) -> AppResult<()> {
     if let Some(lane) = lanes()?.remove(label) {
         for task in lane.tasks {
-            let results = task
-                .delivery
-                .files
-                .iter()
-                .map(|file| TextFileOpenResult {
-                    path: file.path.clone(),
-                    diagnostic: Some(
-                        AppError::message("code_editor.released", "Code editor window released")
-                            .diagnostic(),
-                    ),
-                })
-                .collect();
-            task.complete(results)?;
+            task.fail(
+                AppError::message("code_editor.released", "Code editor window released")
+                    .diagnostic(),
+            )?;
         }
     }
     Ok(())

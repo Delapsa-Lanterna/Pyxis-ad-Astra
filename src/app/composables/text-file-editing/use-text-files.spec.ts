@@ -28,6 +28,7 @@ import { useJavaActions } from '@/app/composables/java-analysis/use-java-actions
 import { Transaction } from '@codemirror/state';
 
 const mocks = vi.hoisted(() => ({
+  lookup: vi.fn<(name: string) => Promise<void>>(async () => {}),
   wait: vi.fn<() => Promise<void>>(async () => {}),
   load: vi.fn<typeof loadTextFile>(),
   write: vi.fn<typeof saveTextFile>(),
@@ -528,7 +529,22 @@ describe('code editor document host', () => {
   });
 });
 
+it('acknowledges type requests once with their original failure before receiving a new request', async () => {
+  const { value: host } = mountSetup(() => createHost());
+  await host.ready;
+  mocks.lookup.mockClear().mockRejectedValueOnce({ code: 'java.missing', message: 'Type unavailable', location: null });
+  const request = { key: 'lookup', files: [], javaType: 'sample.Outer$Inner' };
+  mocks.receive!(request);
+  mocks.receive!(request);
+  await flushPromises();
+  expect(mocks.lookup).toHaveBeenCalledExactlyOnceWith(request.javaType);
+  expect(mocks.receipts).toHaveBeenCalledWith('lookup', [], expect.objectContaining({ code: 'java.missing', message: 'Type unavailable' }));
+  mocks.receive!({ ...request, key: 'another' });
+  await flushPromises();
+  expect(mocks.receipts).toHaveBeenLastCalledWith('another', []);
+});
+
 function createHost() {
   const host = useTextFiles(owner);
-  return { ...host, ready: useCodeFileRequests(host, host.ready) };
+  return { ...host, ready: useCodeFileRequests(host, host.ready, mocks.lookup) };
 }

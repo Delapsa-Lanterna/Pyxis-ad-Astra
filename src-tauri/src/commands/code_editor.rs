@@ -1,4 +1,4 @@
-use crate::errors::{AppError, AppResult};
+use crate::errors::{AppError, AppResult, ErrorDiagnostic};
 use crate::models::code_editor::{
     CodeDocument, CodeEditorDelivery, CodeEditorOpen, CodeEditorSources, CodeFileOperation,
     CodeFilePreview,
@@ -38,18 +38,19 @@ pub async fn open_code_editor(
     window: WebviewWindow,
     key: String,
     input: CodeEditorOpen,
-) -> AppResult<Vec<TextFileOpenResult>> {
-    let (opened, task) = code_editor::open_window(&app, window.label(), key, input)?;
+) -> Result<Vec<TextFileOpenResult>, ErrorDiagnostic> {
+    let (opened, task) = code_editor::open_window(&app, window.label(), key, input)
+        .map_err(|error| error.diagnostic())?;
     let owner = window.label().to_string();
     async_runtime::spawn_blocking(move || {
         if let Err(error) = windows::await_window_request(&owner, opened.request_id) {
-            code_editor::release_window(&opened.label)?;
-            return Err(AppError::message("code_editor.window_open", error.message));
+            code_editor::release_window(&opened.label).map_err(|failure| failure.diagnostic())?;
+            return Err(error);
         }
         task.wait()
     })
     .await
-    .map_err(|error| AppError::message("code_editor.queue_wait", error.to_string()))?
+    .map_err(|error| AppError::message("code_editor.queue_wait", error.to_string()).diagnostic())?
 }
 #[command_macros::command]
 pub fn subscribe_code_editor(
@@ -63,8 +64,9 @@ pub fn finish_code_editor_open(
     window: WebviewWindow,
     key: String,
     results: Vec<TextFileOpenResult>,
+    diagnostic: Option<ErrorDiagnostic>,
 ) -> AppResult<()> {
-    code_editor::finish(window.label(), &key, results)
+    code_editor::finish(window.label(), &key, diagnostic.map_or(Ok(results), Err))
 }
 
 #[command_macros::command(async)]
