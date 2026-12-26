@@ -66,7 +66,6 @@ import type { useCodeEditorWindow } from '@/app/composables/code-editor/use-code
 import { sourceSymbols } from '@/app/composables/code-editor/code-symbols';
 import { displayOffset } from '@/shared/runtime/text-document';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
-import type { TextFileOpen } from '@/shared/types';
 
 const props = defineProps<{ host: ReturnType<typeof useCodeEditorWindow>; commands: CodeChoice[]; overview: boolean }>();
 const emit = defineEmits<{ focus: [] }>();
@@ -102,22 +101,13 @@ const files = computed(() =>
       ...props.host.recent.value.map((item) => ({ path: item.path.value, readOnly: item.readOnly })),
       ...props.host.closed.slice().reverse(),
     ],
-    open,
+    (target) => analysis.visit({ file: target.path, line: target.line, column: target.column }),
     () => query.value,
   ),
 );
-async function open(target: TextFileOpen, readOnly: boolean) {
-  if (readOnly) {
-    await analysis.openSource(target.path);
-    if (target.line && active.value?.path.value === target.path) active.value.document.locate(target.line, target.column);
-  } else {
-    const [result] = await props.host.openFiles([target]);
-    if (result?.diagnostic) feedback.error(result.diagnostic, '打开文件失败');
-  }
-}
 function move(line: number, column: number) {
   const current = file.value;
-  if (current) current.document.locate(line, column);
+  return current ? analysis.visit({ file: current.path.value, line, column }) : undefined;
 }
 const symbols = computed(() => {
   const target = file.value;

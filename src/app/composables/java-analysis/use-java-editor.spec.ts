@@ -751,3 +751,30 @@ it('yields between documents to completion, navigation and hover with a single q
   await analysis.inspect('hover', 4);
   expect(calls.filter((value) => value === 'hover')).toHaveLength(2);
 });
+
+it('visits project data in both directions without starting Java and restores a closed reference', async () => {
+  const read = vi.fn(async () => '星🪐\r\nconfig');
+  const {
+    value: { host, analysis },
+  } = mountSetup(() => {
+    const host = useTextFiles({ sessionId: 'sample', modRoot: 'M:/sample' });
+    return { host, analysis: useJavaEditor(host, 'M:/sample', ref(['M:/reference/src']), undefined, read) };
+  });
+  await host.ready;
+  await host.openFiles([{ path: 'M:/sample/info.json', line: 2, column: 4 }]);
+  const original = host.active.value;
+  const file = 'M:/reference/data/test.wpn';
+  await analysis.visit({ file, range: { start: 6, end: 8 } });
+  expect(host.active.value?.readOnly).toBe(true);
+  expect(host.active.value?.document.state.value.selection.main.head).toBe(5);
+  await analysis.travel('back');
+  expect(host.active.value).toBe(original);
+  expect(original!.document.state.value.selection.main.head).toBe(10);
+  await host.closeSnapshot(file);
+  await analysis.travel('forward');
+  expect(host.active.value?.path.value).toBe(file);
+  expect(host.active.value?.document.state.value.selection.main.head).toBe(5);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(mocks.start).not.toHaveBeenCalled();
+  expect(mocks.inspect).not.toHaveBeenCalled();
+});

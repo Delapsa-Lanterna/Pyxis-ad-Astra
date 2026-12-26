@@ -24,6 +24,7 @@ export function useJavaEditor(
   modRoot: string,
   roots?: Readonly<Ref<string[]>>,
   view?: () => EditorView | undefined,
+  readReference?: (path: string) => Promise<string>,
 ) {
   const status = shallowRef('打开 Java 文件后启动分析'),
     problem = shallowRef(''),
@@ -68,9 +69,9 @@ export function useJavaEditor(
       });
     }
   }
-  const java = (document: JavaEditorFile) =>
-    document.path.value.endsWith('.java') &&
-    (document.path.value.startsWith('jar:') || !roots || roots.value.some((root) => pathBelongsToRoot(document.path.value, root)));
+  const javaPath = (path: string) =>
+    path.endsWith('.java') && (path.startsWith('jar:') || !roots || roots.value.some((root) => pathBelongsToRoot(path, root)));
+  const java = (document: JavaEditorFile) => javaPath(document.path.value);
   function schedule() {
     const requested = ++generation;
     hover = undefined;
@@ -305,6 +306,10 @@ export function useJavaEditor(
         const opened = await host.openFiles([{ path: location.file }]);
         if (opened[0]?.diagnostic) throw new AppError(opened[0].diagnostic.message, { cause: opened[0].diagnostic });
         document = host.documents.find((file) => normalizeFsPath(file.path.value) === normalizeFsPath(location.file));
+      } else if (readReference && !javaPath(location.file)) {
+        const source = await readReference(location.file);
+        if (disposed) return;
+        document = (await host.openSnapshot(location.file, source, temporary)) ?? undefined;
       } else {
         if (!available) await start();
         if (!available || disposed) return;
@@ -349,14 +354,19 @@ export function useJavaEditor(
     );
     return pending;
   }
-  function locate(location: JavaLocation, position?: number) {
+  function visit(location: { file: string; range?: JavaLocation['range']; line?: number; column?: number }, position?: number) {
     const from = capture(position);
     return queueNavigation(async () => {
-      if (await openLocation(location)) {
-        if (from) back.value = [...back.value, from];
+      const target = await openLocation(location);
+      if (target) {
+        if (location.line) target.document.locate(location.line, location.column);
+        if (from) back.value = [...back.value.slice(-99), from];
         forward.value = [];
       }
     });
+  }
+  function locate(location: JavaLocation, position?: number) {
+    return visit(location, position);
   }
   function travel(direction: 'back' | 'forward') {
     return queueNavigation(async () => {
@@ -442,7 +452,7 @@ export function useJavaEditor(
     );
   }
   const diagnostics = computed(() => [...results.values()].flatMap((result) => result.diagnostics));
-  const commands = javaEditorExtensions({ inspect, navigate, travel, signature, fail });
+  const commands = javaEditorExtensions({ inspect, navigate, signature, fail });
   const extensions = computed(() => {
     const result = current.value;
     return result?.diagnostics.length ? [commands, javaDiagnosticMarks(host.active.value!, result)] : commands;
@@ -477,6 +487,7 @@ export function useJavaEditor(
     forward,
     travel,
     locate,
+    visit,
     openSource: (file: string, temporary = false) =>
       queueNavigation(async () => {
         await openLocation({ file }, temporary);
@@ -506,10 +517,7 @@ export function useJavaEditor(
         }
         for (const file of host.documents.filter((file) => file.readOnly)) {
           if (disposed) return;
-          if (!java(file)) {
-            await host.closeSnapshot(file.path.value);
-            continue;
-          }
+          if (!java(file)) continue;
           if (mode === 'files' && !paths.some((path) => pathBelongsToRoot(file.path.value, path))) continue;
           try {
             const value = await inspectJavaEditor(file.path.value, 0, 'source');

@@ -11,6 +11,7 @@ export function useCodeAnalysisSync(
   refreshSources: () => Promise<void>,
   refreshAnalysis: (paths: string[], mode: 'files' | 'configure' | 'references') => Promise<void>,
   invalidateFiles: () => void,
+  included?: (session: string) => boolean,
 ) {
   const feedback = useAppFeedback();
   let disposed = false,
@@ -20,7 +21,8 @@ export function useCodeAnalysisSync(
     if (
       change?.sourcePaths.length ||
       event.result.sessionUpdates.some(
-        ({ sessionId, content }) => sessionId === owner.sessionId && (content.invalidation.session || content.invalidation.paths.length),
+        ({ sessionId, content }) =>
+          (sessionId === owner.sessionId || included?.(sessionId)) && (content.invalidation.session || content.invalidation.paths.length),
       )
     )
       invalidateFiles();

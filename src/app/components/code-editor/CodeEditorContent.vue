@@ -214,7 +214,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import { Prec } from '@codemirror/state';
-import { keymap } from '@codemirror/view';
+import { keymap, type EditorView } from '@codemirror/view';
 import type { InputInst } from 'naive-ui/es/input';
 import { useCodeView } from '@/app/composables/code-editor/use-code-view';
 import CodeViewTools from './CodeViewTools.vue';
@@ -224,7 +224,7 @@ import { indentUnit } from '@codemirror/language';
 import { syntaxLabels } from '@/shared/runtime/text-syntax';
 import { outlineNames, sourceSymbols, type CodeSymbol } from '@/app/composables/code-editor/code-symbols';
 import { pathBasename } from '@/shared/lib/paths';
-import { displayOffset, newlineLabel, sourceOffset, type TextContent } from '@/shared/runtime/text-document';
+import { newlineLabel, sourceOffset, type TextContent } from '@/shared/runtime/text-document';
 import { useCodeEditorWindow } from '@/app/composables/code-editor/use-code-editor-window';
 import type { TextFile } from '@/app/composables/text-file-editing/use-text-file';
 import TextEditorSurface from '@/shared/ui/TextEditorSurface.vue';
@@ -307,6 +307,14 @@ const commands = useEditorCommands(host, {
 });
 const jumpKey = Prec.highest(
   keymap.of([
+    ...(['back', 'forward'] as const).map((direction) => ({
+      key: direction === 'back' ? 'Alt-ArrowLeft' : 'Alt-ArrowRight',
+      run: (view: EditorView) => {
+        if (view.composing) return false;
+        run(() => analysis.travel(direction));
+        return true;
+      },
+    })),
     {
       key: 'Mod-g',
       run: (view) => {
@@ -371,12 +379,7 @@ const outlineStatus = computed(() =>
 function locateSymbol(range: CodeSymbol['range']) {
   const file = active.value;
   if (!file || outlineStale.value) return;
-  if (useSemantic.value) run(() => analysis.locate({ file: file.path.value, version: analysis.current.value!.version, range }));
-  else {
-    const offset = displayOffset(file.document.content.value, range.start);
-    const line = file.document.state.value.doc.lineAt(offset);
-    surface.value?.locate(line.number, offset - line.from + 1);
-  }
+  run(() => analysis.visit({ file: file.path.value, range }));
 }
 
 const feedback = useAppFeedback();
@@ -417,11 +420,7 @@ async function reopen() {
   const file = host.closed.at(-1);
   if (!file) return;
   if (file.readOnly) {
-    await analysis.locate({ file: file.path, range: { start: 0, end: 0 }, version: 1 });
-    if (active.value?.path.value === file.path) {
-      active.value.document.locate(file.line!, file.column);
-      activate(active.value);
-    }
+    await analysis.visit({ file: file.path, line: file.line, column: file.column });
     return;
   }
   const [result] = await host.openFiles([{ path: file.path, line: file.line, column: file.column }]);

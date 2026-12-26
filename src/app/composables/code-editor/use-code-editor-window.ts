@@ -6,6 +6,7 @@ import { useCodeAnalysisSync } from './use-code-analysis-sync';
 import { useTextFiles } from '@/app/composables/text-file-editing/use-text-files';
 import { useJavaEditor } from '@/app/composables/java-analysis/use-java-editor';
 import { useJavaActions } from '@/app/composables/java-analysis/use-java-actions';
+import { useCodeSnapshots } from './use-code-snapshots';
 import { useCodeProject } from './use-code-project';
 import { useWindowContext } from '@/windows/window-context.window';
 import { useManagedWindowRequests } from '@/app/composables/use-managed-window-requests';
@@ -26,7 +27,8 @@ export function useCodeEditorWindow(view?: () => EditorView | undefined) {
     for (const result of await host.openFiles([{ path }], temporary))
       if (result.diagnostic) feedback.error(result.diagnostic, '打开文件失败');
   });
-  const analysis = useJavaEditor(host, context.identity.modRoot, project.analysisRoots, view);
+  const analysis = useJavaEditor(host, context.identity.modRoot, project.analysisRoots, view, project.catalog.readReference);
+  useCodeSnapshots(host, project.catalog, analysis);
   const engineering = useJavaProject({
     changed: async () => {
       await project.refreshSources();
@@ -67,8 +69,10 @@ export function useCodeEditorWindow(view?: () => EditorView | undefined) {
     project.refreshSources,
     analysis.refreshSources,
     project.catalog.invalidate,
+    (session) => project.catalog.roots.value.some((root) => root.sessionId === session),
   );
-  const actions = useJavaActions(host, analysis, useTextFileBatch(host, context.identity).apply);
+  const batch = useTextFileBatch(host, context.identity);
+  const actions = useJavaActions(host, analysis, batch.apply);
   const feedback = useAppFeedback();
   const closing = useWindowCloseState();
   const ready = useCodeFileRequests(host, host.ready);
@@ -98,5 +102,5 @@ export function useCodeEditorWindow(view?: () => EditorView | undefined) {
   onMounted(() => {
     void participant.install().catch((error) => feedback.error(error, '代码编辑器操作失败'));
   });
-  return { ...host, ready, analysis, actions, closing, project, engineering };
+  return { ...host, ready, analysis, actions, closing, project, engineering, batch };
 }

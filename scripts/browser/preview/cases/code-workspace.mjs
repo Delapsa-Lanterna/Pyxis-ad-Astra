@@ -97,6 +97,9 @@ export async function verifyCodeWorkspace(page, output) {
     library.manifest.modInfo.name = 'Reference sample';
     const file = library.manifest.modRoot + '/src/Library.java';
     library.textFiles.set(file, 'class Library {}');
+    library.textFiles.set(library.manifest.modRoot + '/data/sample-ref.wpn', '星🪐\r\noriginal');
+    const core = workspace.projects[0];
+    core.textFiles.set(core.manifest.modRoot + '/data/sample-core.ship', '{"id":"sample-core"}');
     workspace.javaQueries.facts.set(file, { source: 'class Library {}', diagnostics: [], outline: [], locations: [] });
     await workspace.invoke('main', 'set_reference_sources', {
       sessionIds: [library.manifest.sessionId],
@@ -107,10 +110,28 @@ export async function verifyCodeWorkspace(page, output) {
   await tree.getByText('Library.java', { exact: true }).dblclick();
   await editor.getByRole('tab').filter({ hasText: '引用，只读' }).waitFor();
   assert.equal(await surface.getAttribute('contenteditable'), 'false');
+  for (const [name, position] of /** @type {const} */ ([
+    ['sample-ref.wpn', '2:3'],
+    ['sample-core.ship', '1:7'],
+  ])) {
+    await surface.press('Control+p');
+    await quick.getByRole('combobox').fill(name + ':' + position);
+    await quick.getByRole('option').filter({ hasText: name }).first().click();
+    await editor.getByRole('tab', { selected: true }).filter({ hasText: name }).waitFor();
+    assert.equal(await surface.getAttribute('contenteditable'), 'false');
+  }
+  await surface.press('Alt+ArrowLeft');
+  await editor.locator('footer').filter({ hasText: '行 2，列 3' }).waitFor();
+  assert.match(await surface.innerText(), /original/);
+  await surface.press('Alt+ArrowRight');
+  await editor.locator('footer').filter({ hasText: '行 1，列 7' }).waitFor();
+  assert.match(await surface.innerText(), /sample-core/);
   await page.evaluate(() =>
     Reflect.get(globalThis, 'browserWorkspace').invoke('main', 'set_reference_sources', { sessionIds: [], order: [] }),
   );
   await tree.getByRole('button', { name: 'Reference sample (引用，只读)', exact: true }).waitFor({ state: 'detached' });
+  await editor.getByRole('tab').filter({ hasText: 'sample-ref.wpn' }).waitFor({ state: 'detached' });
+  assert.equal(await editor.getByRole('tab').filter({ hasText: 'sample-core.ship' }).count(), 1);
   await editor.getByRole('tab').filter({ hasText: 'Orbit.java' }).click();
   await main.getByRole('button', { name: '打开原版', exact: true }).click();
   await reveal();

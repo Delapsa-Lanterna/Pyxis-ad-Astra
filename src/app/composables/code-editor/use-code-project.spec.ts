@@ -8,6 +8,7 @@ import { initializeSettingsStore } from '@/stores/settings.store';
 import { createSettingsFixture } from '@/test/fixtures/settings';
 import { projectChangeFixture } from '@/test/unit/project-changes';
 import { useTextFiles } from '@/app/composables/text-file-editing/use-text-files';
+import { useCodeSnapshots } from './use-code-snapshots';
 import { useCodeProject } from './use-code-project';
 import type { CodeEditorSources, FileDirectory } from '@/shared/types';
 
@@ -15,11 +16,15 @@ const mocks = vi.hoisted(() => ({
   sources: vi.fn<() => Promise<CodeEditorSources>>(),
   directory: vi.fn<(session: string, path: string | null) => Promise<FileDirectory>>(),
   catalog: vi.fn(),
+  core: vi.fn(),
+  documents: vi.fn(),
   snapshot: vi.fn<(path: string) => Promise<void>>(async () => {}),
   feedback: vi.fn(),
 }));
 vi.mock('@/services/code-editor.service', () => ({
   queryCodeEditorSources: mocks.sources,
+  queryCodeDocuments: mocks.documents,
+  queryCodeCoreFiles: mocks.core,
   subscribeCodeEditor: async () => {},
   finishCodeEditorOpen: async () => {},
 }));
@@ -74,12 +79,11 @@ beforeEach(() => {
 async function setup() {
   const mounted = mountSetup(() => {
     const host = useTextFiles(owner);
-    return {
-      host,
-      project: useCodeProject(async (path, readOnly, temporary) =>
-        readOnly ? mocks.snapshot(path) : host.openFiles([{ path }], temporary),
-      ),
-    };
+    const project = useCodeProject(async (path, readOnly, temporary) =>
+      readOnly ? mocks.snapshot(path) : host.openFiles([{ path }], temporary),
+    );
+    useCodeSnapshots(host, project.catalog, { supports: (file) => file.path.value.endsWith('.java') });
+    return { host, project };
   });
   await mounted.value.host.ready;
   await mounted.value.project.ready;
@@ -331,7 +335,7 @@ it('shares a lazy catalog read across file pickers and rebuilds it after invalid
   await Promise.all([catalog.load(), catalog.load()]);
   expect(mocks.catalog.mock.calls).toEqual([
     ['sample', '', null],
-    ['reference', '', 'src'],
+    ['reference', '', null],
   ]);
   expect(catalog.files.value.map((f) => f.path)).toEqual(['M:/sample/src/Entry.java', 'M:/reference/src/Entry.java']);
   await catalog.load();
@@ -356,4 +360,37 @@ it('shares a lazy catalog read across file pickers and rebuilds it after invalid
   await flushPromises();
   expect(mocks.catalog).toHaveBeenCalledTimes(5);
   expect(catalog.files.value).toEqual([]);
+});
+
+it('loads roots on demand, opens a config snapshot and withdraws it with the reference', async () => {
+  const core = { sessionId: null, modRoot: 'M:/Core', label: 'Core', readOnly: true };
+  const config = { sessionId: 'other', modRoot: 'M:/other', label: 'Other', readOnly: true };
+  mocks.sources.mockResolvedValueOnce({ fileRoots: [source, config, core], sources: [source], revision: 1, analysisRoots: [] });
+  mocks.core.mockResolvedValue([{ name: 'a.wpn', relPath: 'data/a.wpn', kind: 'file', sizeBytes: 5, modifiedAt: null }]);
+  mocks.documents.mockResolvedValue([{ kind: 'text', text: '{"id":"new"}' }]);
+  const { project, host } = await setup();
+  const { catalog } = project;
+  await catalog.load('local');
+  expect(mocks.catalog).toHaveBeenCalledExactlyOnceWith('sample', '', null);
+  expect(mocks.core).not.toHaveBeenCalled();
+  await catalog.load('core');
+  expect(catalog.files.value.map((f) => f.relative)).toEqual(['src/Entry.java', 'data/a.wpn']);
+  const path = 'M:/Core/data/a.wpn';
+  expect(await catalog.readReference(path)).toContain('new');
+  expect(mocks.documents).toHaveBeenCalledExactlyOnceWith(null, ['data/a.wpn']);
+  await expect(catalog.readReference('M:/Core/../a.wpn')).rejects.toThrow('引用范围');
+  await expect(catalog.readReference('M:/sample/src/Entry.java')).rejects.toThrow('引用范围');
+  await host.openSnapshot('M:/other/config.json', 'old');
+  const file = host.active.value!;
+  catalog.invalidate();
+  await flushPromises();
+  expect(file.document.content.value.text.toString()).toBe('{"id":"new"}');
+  mocks.documents.mockResolvedValueOnce([{ kind: 'problem', diagnostic: { code: 'text.missing', message: 'missing', location: null } }]);
+  catalog.invalidate();
+  await flushPromises();
+  expect(file.problem.value?.message).toBe('missing');
+  expect(file.document.content.value.text.toString()).toBe('{"id":"new"}');
+  await project.refreshSources();
+  await host.settle();
+  expect(host.documents).toEqual([]);
 });
