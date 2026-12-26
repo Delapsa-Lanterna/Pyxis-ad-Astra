@@ -56,6 +56,7 @@ JSON 文档编辑模块提供 Mod 信息、势力、战役、装配、舰船皮�
 - `src-tauri/src/services/project/write/entity_write/`：实体内容构造、关联规格、描述、索引及父引用的写入准备。
 - `src/app/components/field-editor/SchemaFormRenderer.vue`：schema 字段表单展示。
 - `src/app/components/media/ResourceThumbnail.vue`：授权图片与配置选项消费的缩略图展示。
+- `src/app/composables/code-editor/use-form-source.ts`：字段来源、保存协调和代码窗口定位。
 - `src/app/composables/field-editor/use-field-source-options.ts`：来源读取、路径选择、输入模式、行身份及选项媒体寿命。
 - `src/app/composables/use-app-feedback.ts`：窗口反馈的提供与消费入口。
 - `src/app/composables/use-context-menu.ts`：窗口菜单状态、目标操作、事件生命周期与业务根登记。
@@ -115,6 +116,7 @@ JSON 文档编辑模块提供 Mod 信息、势力、战役、装配、舰船皮�
 - JSON 文档会话拥有 base、draft、dirty、活动输入、外部基线和对象快照历史。
 - 文档领域统一解释本地包装、有效内容与局部覆盖条件，会话、视图和保存消费同一投影。
 - JSON 保存编排直接交付具有准确内容类型的 WriteResult，文档接纳消费同次内容、身份和版本。
+- 原文动作定位最近聚焦或按下的字段。表单按文档类型去除包装根，保留文件自身的同名键。战役区分登记行、描述和正文，势力区分主文件与配套配置，按主文件协调保存后交付实际目标。
 - JSON 页面消费完整宿主目标、定位请求及具体动作。字段定位按请求身份选择条目，等待完整文档和表单挂载，复核当前文档后交付焦点。Mod 信息与势力的文件字段按表单根补齐路径，已带 `file` 根的路径直接交付。每份保留文档拥有独立 effectScope，登记表按编辑状态和最近使用顺序管理。
 - 共同列表与文档宿主装配 JSON 页面，类型定义与能力提供 schema、内容转换、排序、媒体及关联文件规则。
 - 文档类型定义提供所属逻辑文档的身份字段并消费正式实体 ID 规则，独立文件定义提供装配与皮肤的标题、排序及引用差异。

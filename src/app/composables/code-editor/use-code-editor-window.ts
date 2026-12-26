@@ -111,10 +111,8 @@ export function useCodeEditorWindow(view?: () => EditorView | undefined) {
       if (host.isDisposed() || file !== host.active.value || content !== file.document.content.value) return;
       if (host.modified(file) || file.problem.value || file.pendingPath.value || file.session.hasPendingExternalValue.value)
         throw new AppError('请先处理原文的修改或外部变化');
-      const range =
-        doc?.fields?.kind === 'json' && language.snapshot.value === doc && doc.content === content
-          ? doc.fields.positions.field(field)
-          : undefined;
+      const fields = doc && language.snapshot.value === doc && doc.content === content ? doc.fields : undefined;
+      const range = fields?.kind === 'csv' ? fields.indexCell(field) : fields?.positions.field(field);
       if (!range) throw new AppError('已打开文件，未能在原文中定位字段 ' + field.join('.'));
       const offset = displayOffset(content, range.start),
         line = file.document.state.value.doc.lineAt(offset);

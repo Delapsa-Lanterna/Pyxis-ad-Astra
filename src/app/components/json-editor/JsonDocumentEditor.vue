@@ -1,5 +1,10 @@
 <template>
-  <section class="editor-content ui-content-column ui-content-contained ui-content-surface-muted" :inert="document.handoffLocked.value">
+  <section
+    class="editor-content ui-content-column ui-content-contained ui-content-surface-muted"
+    :inert="document.handoffLocked.value"
+    @focusin="source.track"
+    @pointerdown.capture="source.track"
+  >
     <div v-if="definition.kind === 'mod-info' && document.sourceMissing.value" class="ui-notice">
       <span>来源已删除</span><n-button size="small" @click="document.recreateSources">重新创建来源</n-button>
     </div>
@@ -22,6 +27,14 @@
       <template #actions>
         <n-button v-if="definition.file?.immersiveKind" @click="openImmersive">沉浸式编辑器</n-button>
         <n-button v-if="definition.kind === 'skin'" :disabled="!canNavigateBaseHull" @click="navigateToBaseHull">跳转到船体</n-button>
+        <n-button
+          aria-label="在代码编辑器中打开"
+          title="在代码编辑器中打开当前字段的原文"
+          :disabled="actionsLocked || document.sourceMissing.value || source.opening.value"
+          @pointerdown.left.prevent
+          @click="source.open"
+          >原文</n-button
+        >
         <n-button
           v-if="['variant', 'skin', 'faction'].includes(definition.kind)"
           aria-label="关联与使用位置"
@@ -127,10 +140,16 @@ import { provideFieldInputs } from '@/shared/runtime/field-inputs';
 import { useProjectSyncStore } from '@/stores/project-sync.store';
 import { useSaveCommandStore } from '@/stores/save-command.store';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
+import { useFormSource } from '@/app/composables/code-editor/use-form-source';
 import { useJsonDocumentView } from '@/app/composables/json-editor/use-json-document-view';
 import type { JsonDocumentSession } from '@/app/composables/json-editor/use-json-document-session';
 import type { JsonEditorHost } from '@/app/composables/json-editor/json-editor-context';
-import { jsonDocumentContent, type JsonDocumentDefinition, type JsonDocumentRecord } from '@/domain/json-editor/json-document-definitions';
+import {
+  jsonDocumentContent,
+  jsonFormSource,
+  type JsonDocumentDefinition,
+  type JsonDocumentRecord,
+} from '@/domain/json-editor/json-document-definitions';
 import EditorCollapse from '@/app/components/editors/common/EditorCollapse.vue';
 import EditorCollapseItem from '@/app/components/editors/common/EditorCollapseItem.vue';
 import EditorHeader from '@/app/components/editors/common/EditorHeader.vue';
@@ -148,6 +167,15 @@ const props = defineProps<{
   remove: (record: JsonDocumentRecord, deleteSource: boolean) => Promise<boolean>;
 }>();
 const feedback = useAppFeedback();
+const source = useFormSource(
+  () => (props.document.active.value ? props.document.targetKey.value : null),
+  (field) => ({
+    owner: props.document.record.value.target,
+    ...jsonFormSource(props.document.record.value, field),
+    dirty: props.document.dirty.value || props.document.sourceMissing.value,
+  }),
+  feedback,
+);
 const commands = useSaveCommandStore();
 const emit = defineEmits<{ inspect: [subject: RelationSubject] }>();
 const { commitBefore } = useFieldInputActions(props.document.inputs, feedback);

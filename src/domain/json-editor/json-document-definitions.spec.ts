@@ -4,6 +4,7 @@ import { entityTargetFixture } from '@/test/fixtures/entity-target';
 import {
   JSON_DOCUMENT_DEFINITIONS,
   jsonDocumentMedia,
+  jsonFormSource,
   jsonDocumentRecord,
   jsonDocumentSummary,
   jsonDocumentIssues,
@@ -100,5 +101,34 @@ describe('complete and composed deletion validation', () => {
     expect(jsonDocumentIssues(definition, schema, { file: {} }, { ...composition, replace: true })).toHaveLength(1);
     expect(jsonDocumentIssues(definition, schema, { file: {} }, { layers: [], excluded: [], replace: false })).toEqual([]);
     expect(jsonDocumentIssues(definition, schema, { file: { sample: [{}] } }, composition)).toHaveLength(1);
+  });
+});
+
+describe('form source addresses', () => {
+  const owner = { sessionId: 's1', modRoot: 'M:/mod' };
+  const base = { baseVersions: [], resources: {}, document: null, value: { file: {}, descriptor: {} } };
+  it('distinguishes the three mission files and prepares their shared descriptor', () => {
+    const target = { ...owner, kind: 'mission' as const, id: 'x', entity: entityTargetFixture('mission', 'x') };
+    const file = (...keys: string[]) => jsonFormSource({ ...base, target }, keys);
+    const savePath = 'M:/mod/data/missions/x/descriptor.json';
+    expect(file('descriptor', 'title')).toMatchObject({ path: savePath, field: ['title'] });
+    expect(file('list', 'mission')).toEqual({ savePath, path: 'M:/mod/data/missions/mission_list.csv', field: ['mission', 'x'] });
+    expect(file('text', 'content')).toEqual({ savePath, path: 'M:/mod/data/missions/x/mission_text.txt', field: [] });
+  });
+  it('keeps real file keys and removes only the roots introduced by forms', () => {
+    const fixed = { ...owner, entity: null, id: 'strings' };
+    const address = (kind: 'mod-info' | 'misc-config') => jsonFormSource({ ...base, target: { ...fixed, kind } }, ['file', 'a.b', 'name']);
+    expect(address('mod-info')).toMatchObject({ path: 'M:/mod/mod_info.json', field: ['a.b', 'name'] });
+    expect(address('misc-config')).toMatchObject({ path: 'M:/mod/data/strings/strings.json', field: ['a.b', 'name'] });
+    const source = (kind: 'variant' | 'skin' | 'faction', name: string) =>
+      jsonFormSource({ ...base, target: { ...owner, kind, id: 'demo', entity: entityTargetFixture(kind, 'demo') } }, [name, 'entry']);
+    expect(source('variant', 'file').field).toEqual(['file', 'entry']);
+    expect(source('skin', 'file').field).toEqual(['file', 'entry']);
+    expect(source('faction', 'file').field).toEqual(['entry']);
+    expect(source('faction', 'nexerelin')).toEqual({
+      path: 'M:/mod/data/config/exerelinFactionConfig/demo.json',
+      savePath: 'M:/mod/data/world/factions/demo.faction',
+      field: ['entry'],
+    });
   });
 });

@@ -51,3 +51,11 @@ it('looks up a column near the end of a 5000 row document', () => {
   const text = ['id,script', ...Array.from({ length: 5000 }, (_, index) => 'a' + index + ',sample.Script')].join('\r\n');
   expect(inspect(text).locate(text.length)).toMatchObject({ record: 4999, column: 1, path: 'script', id: 'a4999' });
 });
+
+it('finds a mission registration after comments and quoted newlines in its physical index file', () => {
+  const text = 'mission,label\r\n#demo,comment\r\nother,"one\ntwo"\r\n"demo",test';
+  const csv = inspect(text, 'data/missions/mission_list.csv');
+  const start = text.indexOf('"demo"');
+  expect(csv.indexCell(['mission', 'demo'])).toEqual({ start, end: start + 6 });
+  expect(csv.indexCell(['mission', 'removed'])).toBeUndefined();
+});

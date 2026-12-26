@@ -50,6 +50,12 @@ export function codeCsvFields(parsed: Table, text: string, relative: string, tab
     const id = row.values[header.lastIndexOf(idKey, row.values.length - 1)] ?? '';
     return isCsvBusinessRow({ isComment: row.comment, data: { [idKey]: id } }, table) ? id.trim() : undefined;
   }
+  function indexCell([key, id]: string[]) {
+    const index = rows.findIndex((row) => !row.comment && row.values[header.lastIndexOf(key!, row.values.length - 1)]?.trim() === id);
+    if (index < 0) return;
+    const row = rows[index]!;
+    return csvCellRange(row, header.lastIndexOf(key!, row.values.length - 1));
+  }
   function locate(offset: number): CsvPoint | undefined {
     const index = precedingIndex(rows.length, offset, (n) => rows[n]!.start);
     const row = index < 0 ? titles : rows[index]!;
@@ -74,6 +80,6 @@ export function codeCsvFields(parsed: Table, text: string, relative: string, tab
     if (index >= 0) point.id = identity(index);
     return point;
   }
-  return { kind: 'csv' as const, table, header, rows, identity, locate };
+  return { kind: 'csv' as const, table, header, rows, identity, indexCell, locate };
 }
 export type CsvFields = ReturnType<typeof codeCsvFields>;

@@ -67,6 +67,8 @@ const mocks = vi.hoisted(() => ({
   miscList: vi.fn<typeof MiscConfigServiceModule.queryMiscConfigFiles>(),
   miscSave: vi.fn<typeof MiscConfigServiceModule.saveMiscConfig>(),
   miscDelete: vi.fn<typeof MiscConfigServiceModule.deleteMiscConfig>(),
+  prepareSource: vi.fn(),
+  openSource: vi.fn(),
   openImmersive: vi.fn<typeof ImmersiveEditorOrchestratorModule.openVariantImmersiveEditor>(),
   hullTarget: vi.fn<typeof EntityQueryServiceModule.querySessionEntityEditTarget>(),
   hullNames: vi.fn(async () => ({ hullNames: {} as Record<string, string> })),
@@ -81,6 +83,8 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 vi.mock('@/app/composables/use-app-feedback', () => ({ useAppFeedback: () => mocks.feedback }));
+vi.mock('@/app/composables/code-editor/code-save', () => ({ prepareCodeSave: mocks.prepareSource }));
+vi.mock('@/services/code-editor.service', () => ({ openCodeEditor: mocks.openSource }));
 vi.mock('@/orchestrators/immersive-editor.orchestrator', () => ({ openVariantImmersiveEditor: mocks.openImmersive }));
 vi.mock('@/app/composables/use-core-schema', () => ({
   useCoreSchema: () => ({
@@ -905,6 +909,29 @@ describe('JSON common workspace and form', () => {
       expect(mocks.openImmersive).not.toHaveBeenCalled();
     },
   );
+  it.each([
+    ['variants', 'variantId', 'data/variants/a.variant', ['variantId']],
+    ['skins', 'skinHullId', 'data/hulls/skins/a.skin', ['skinHullId']],
+    ['factions', 'file.id', 'data/world/factions/a.faction', ['id']],
+    ['mission', 'list.mission', 'data/missions/mission_list.csv', ['mission', 'a']],
+  ] as const)('opens the current %s source without changing specialized actions', async (page, key, relative, field) => {
+    await mountPage(page);
+    const original = wrapper!.get('[aria-label="在代码编辑器中打开"]');
+    await wrapper!.get('[data-field-path="' + key + '"]').trigger('pointerdown');
+    mocks.prepareSource.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    await original.trigger('click');
+    await flushPromises();
+    expect(mocks.openSource).not.toHaveBeenCalled();
+    await original.trigger('click');
+    await flushPromises();
+    expect(mocks.openSource).toHaveBeenCalledExactlyOnceWith({
+      sessionId: 's1',
+      modRoot: 'M:/one',
+      files: [],
+      configuration: { path: 'M:/one/' + relative, field, readOnly: false },
+    });
+    expect(mocks.openImmersive).not.toHaveBeenCalled();
+  });
   it('reports a skin immersive open failure once', async () => {
     const error = new Error('open failed');
     mocks.openImmersive.mockRejectedValueOnce(error);

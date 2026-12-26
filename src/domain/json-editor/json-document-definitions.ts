@@ -18,7 +18,7 @@ import { cloneQuerySnapshot } from '@/shared/lib/query-snapshot';
 import { aggregateSchemaSources } from '@/domain/schema/schema-sources';
 import { schemaDocumentIssues } from '@/domain/schema/schema-validation';
 import type { FileSchema } from '@/domain/schema/schema.types';
-import { configFactionListItems } from './json-config-entities';
+import { configFactionListItems, nexerelinFactionPath } from './json-config-entities';
 import { variantFileDefinition, skinFileDefinition, jsonFileTitle, type JsonFileDefinition } from './json-file-definitions';
 import { projectJsonValue } from '@/domain/json-document';
 import { miscConfigDefinition } from '@/domain/misc-config';
@@ -93,6 +93,40 @@ export const JSON_DOCUMENT_DEFINITIONS: Record<JsonEditorPageId, JsonDocumentDef
 export function configDocumentKey(target: ConfigDocumentTarget): string {
   return JSON.stringify([target.sessionId, target.modRoot, target.kind, target.id, target.entity?.write.relPath ?? null]);
 }
+/** The mission directory and the form's synthetic roots are not JSON addresses. */
+export function jsonFormSource(record: JsonDocumentRecord, field: string[]) {
+  const { target } = record,
+    { kind, modRoot, id } = target;
+  const path =
+    kind === 'mod-info'
+      ? modRoot + '/' + JSON_DOCUMENT_DEFINITIONS['mod-info'].directory
+      : kind === 'misc-config'
+        ? modRoot + '/' + miscConfigDefinition(id).path
+        : target.entity!.write.path;
+  if (kind === 'mission') {
+    const savePath = path + '/descriptor.json';
+    if (field[0] === 'text') return { savePath, path: path + '/mission_text.txt', field: [] };
+    if (field[0] === 'list') {
+      const link = target.entity!.linkedRecord;
+      return {
+        savePath,
+        path: modRoot + '/' + (link?.kind === 'index' ? link.path : 'data/missions/mission_list.csv'),
+        field: ['mission', id],
+      };
+    }
+    return { path: savePath, field: field.slice(1), local: jsonDocumentContent(kind, record.value) };
+  }
+  if (kind === 'faction' && field[0] === 'nexerelin')
+    return { savePath: path, path: modRoot + '/' + nexerelinFactionPath(id), field: field.slice(1) };
+  const wrapped = kind === 'mod-info' || kind === 'misc-config' || kind === 'faction';
+  return {
+    path,
+    field: wrapped && field[0] === 'file' ? field.slice(1) : field,
+    local: jsonDocumentContent(kind, record.value),
+    composition: kind === 'misc-config' ? undefined : record.composition,
+  };
+}
+
 export function jsonDocumentOrigin(target: ConfigDocumentTarget): JsonDocumentOrigin {
   switch (target.kind) {
     case 'mod-info':
