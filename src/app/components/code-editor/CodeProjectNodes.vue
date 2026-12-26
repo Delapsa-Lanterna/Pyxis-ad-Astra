@@ -13,12 +13,7 @@
       :render-prefix="fileTreePrefix"
       :render-label="label"
       :node-props="rowProps"
-      @update:expanded-keys="
-        (keys) => {
-          project.cancelReveal();
-          entry.browser.actions.setExpanded(keys);
-        }
-      "
+      @update:expanded-keys="emit('expand', $event)"
       @update:selected-keys="
         (keys) => {
           project.cancelReveal();
@@ -42,6 +37,7 @@ const props = defineProps<{
   drop: string | null;
   run: (action: () => Promise<unknown>) => void;
 }>();
+const emit = defineEmits<{ expand: [keys: (string | number)[]] }>();
 const stage = useTemplateRef<HTMLElement>('stage');
 // 所有来源共用项目树滚动条。只在本来源内换算 Naive UI 树行的位置，目录展开和键盘导航始终使用完整的浏览状态。
 const height = 30,
@@ -118,5 +114,15 @@ function measure(top: number, bottom: number) {
   const visible = Math.max(0, Math.min(bottom, bounds.bottom) - Math.max(top, bounds.top));
   viewport.setViewportMetrics({ scrollTop: Math.max(0, top - bounds.top), clientHeight: visible });
 }
-defineExpose({ measure });
+function firstChildBottom(path?: string) {
+  let index = 0;
+  if (path) {
+    const parent = positions.value.get(path);
+    if (parent === undefined || !rows.value[parent]!.children?.length) return;
+    index = parent + 1;
+  }
+  const below = rows.value.length - index - 1;
+  return stage.value!.getBoundingClientRect().bottom - below * height;
+}
+defineExpose({ measure, firstChildBottom });
 </script>

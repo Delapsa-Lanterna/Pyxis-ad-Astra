@@ -58,7 +58,7 @@
           :aria-expanded="entry.opened"
           :aria-label="entry.source.label + (entry.source.readOnly ? ' (引用，只读)' : '')"
           :title="entry.source.modRoot"
-          @click="run(() => project.toggle(entry))"
+          @click="run(() => toggle(entry))"
         >
           <svg class="code-project-chevron ui-control-icon" :class="{ opened: entry.opened }" viewBox="0 0 16 16" aria-hidden="true">
             <path d="m6 4 4 4-4 4" />
@@ -91,6 +91,7 @@
             :draggable="!!files && !entry.source.readOnly"
             :dragging="dragging"
             :drop="drop"
+            @expand="changeTree(entry, () => entry.browser.actions.setExpanded($event))"
           />
           <p
             v-if="
@@ -133,11 +134,63 @@ useContextMenuScope({
 });
 const tree = useTemplateRef<HTMLElement>('tree');
 const nodes = useTemplateRef<InstanceType<typeof CodeProjectNodes>[]>('nodes');
+// 用户在滚动区底端展开时，首行可能还没挂载。只跟随这次手动展开，目录异步返回时尊重用户后续的滚动。
+let opening: { entry: CodeProjectBranch; path?: string; top: number } | undefined;
+function changeTree(entry: CodeProjectBranch, action: () => void) {
+  props.project.cancelReveal();
+  const { view } = entry.browser;
+  const before = view.expanded;
+  action();
+  opening = undefined;
+  if (view.expanded.length > before.length) {
+    const previous = new Set(before);
+    const path = view.expanded.find((value) => !previous.has(value));
+    if (path) opening = { entry, path, top: tree.value!.scrollTop };
+  }
+}
+async function toggle(entry: CodeProjectBranch) {
+  props.project.cancelReveal();
+  opening = entry.opened ? undefined : { entry, top: tree.value!.scrollTop };
+  await props.project.toggle(entry);
+  await nextTick();
+  if (opening?.entry === entry && !opening.path && !entry.browser.view.rows.length) {
+    if (tree.value?.scrollTop === opening.top) groupFor(entry)?.firstElementChild?.scrollIntoView({ block: 'nearest' });
+    opening = undefined;
+  }
+}
+function showFirstChild(box: HTMLElement, limit: number) {
+  if (!opening) return;
+  const { entry, path, top } = opening;
+  if (
+    !entry.opened ||
+    top !== box.scrollTop ||
+    !props.project.branches.includes(entry) ||
+    (path && !entry.browser.view.expanded.includes(path))
+  ) {
+    opening = undefined;
+    return;
+  }
+  const bottom = nodes.value?.find((node) => node.$props.entry === entry)?.firstChildBottom(path);
+  if (bottom === undefined) return;
+  opening = undefined;
+  if (bottom <= limit) return;
+  box.scrollTop += Math.ceil(bottom - limit);
+  props.project.setScroll(box.scrollTop);
+}
 function measure() {
-  const bounds = tree.value?.getBoundingClientRect();
-  if (!bounds?.height) return;
+  const box = tree.value;
+  if (!box) return;
+  const bounds = box.getBoundingClientRect();
+  if (!bounds.height) return;
+  showFirstChild(box, bounds.bottom);
   for (const branch of nodes.value ?? []) branch.measure(bounds.top, bounds.bottom);
 }
+watch(
+  () => props.project.searchText.value,
+  () => {
+    opening = undefined;
+  },
+);
 const observer = new ResizeObserver(measure);
 onMounted(() => {
   observer.observe(tree.value!);
@@ -165,13 +218,16 @@ function run(action: () => Promise<unknown>) {
   void action().catch((error) => feedback.error(error, '读取项目文件失败'));
 }
 const follow = defineModel<boolean>('follow', { default: true });
+function groupFor(entry: CodeProjectBranch) {
+  return tree.value?.querySelectorAll('.file-browser-tree')[props.project.branches.indexOf(entry)];
+}
 function scrollToSelection(entry: CodeProjectBranch) {
-  const group = tree.value?.querySelectorAll('.file-browser-tree')[props.project.branches.indexOf(entry)];
-  group?.querySelector('.n-tree-node--selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  groupFor(entry)?.querySelector('.n-tree-node--selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   measure();
 }
 async function reveal(explicit = false) {
   if (!props.activePath || (!follow.value && !explicit)) return;
+  opening = undefined;
   const selected = await props.project.reveal(props.activePath, explicit);
   if (!selected) return;
   await nextTick();
@@ -268,8 +324,7 @@ function navigate(event: KeyboardEvent, entry: CodeProjectBranch) {
     return;
   event.preventDefault();
   event.stopPropagation();
-  props.project.cancelReveal();
-  entry.browser.actions.navigate(event.key);
+  changeTree(entry, () => entry.browser.actions.navigate(event.key));
   void nextTick(() => scrollToSelection(entry));
 }
 </script>

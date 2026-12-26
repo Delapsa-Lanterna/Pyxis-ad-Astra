@@ -181,9 +181,35 @@ export async function verifyCodeWorkspace(page, output) {
     return String(library.manifest.modInfo.name);
   });
   await tree.getByRole('button', { name: libraryName + ' (引用，只读)', exact: true }).click();
-  await tree.getByText('Library.java', { exact: true }).dblclick();
+  const libraryFile = tree.getByText('Library.java', { exact: true });
+  const assertVisible = /** @param {import('playwright').Locator} item */ async (item) => {
+    assert.equal(
+      await item.evaluate((element) => {
+        const area = element.closest('.code-rows')?.getBoundingClientRect();
+        const row = element.closest('[data-code-path]')?.getBoundingClientRect();
+        return !!area && !!row && row.top >= area.top && row.bottom <= area.bottom;
+      }),
+      true,
+    );
+  };
+  await assertVisible(libraryFile);
+  await libraryFile.dblclick();
   await editor.getByRole('tab').filter({ hasText: '引用，只读' }).waitFor();
   assert.equal(await surface.getAttribute('contenteditable'), 'false');
+  const branch = tree.locator('.file-browser-tree').first();
+  const folder = branch.locator('[data-code-path="src"]');
+  const firstChild = branch.locator('[data-code-path="src/Orbit.java"]');
+  for (const action of ['click', 'ArrowRight', 'Enter']) {
+    await folder.evaluate((element) => {
+      const area = element.closest('.code-rows');
+      if (area) area.scrollTop += element.getBoundingClientRect().bottom - area.getBoundingClientRect().bottom;
+    });
+    if (action === 'click') await folder.getByText('src', { exact: true }).click();
+    else await branch.press(action);
+    await assertVisible(firstChild);
+    await branch.press('ArrowLeft');
+    await firstChild.waitFor({ state: 'detached' });
+  }
   for (const [name, position] of /** @type {const} */ ([
     ['sample-ref.wpn', '2:3'],
     ['sample-core.ship', '1:7'],
@@ -290,6 +316,7 @@ export async function verifyCodeWorkspace(page, output) {
         .screenshot({ path: join(output, `code-workspace-${theme}-${width}.png`), animations: 'disabled' });
     }
   return [
+    { name: 'source and folder expansion reveal the first child by mouse and keyboard', pass: true },
     { name: 'project search cycles all results and retains omitted changes outside the viewport', pass: true },
     { name: 'configuration and form saves preserve file identity, source coordinates and final focus', pass: true },
     {
