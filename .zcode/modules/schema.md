@@ -50,8 +50,10 @@
 - `src/shared/lib/paths.ts`：路径标签纯投影。
 - `src/shared/lib/starsector/value.ts`：JSON 值复制。
 - `src/shared/types/core-assets.types.ts`：发现字段协议。
+- `src/shared/types/entity-query.types.ts`：物理实体类别。
 - `src/shared/types/json.types.ts`：JSON 数据形状。
 - `src/shared/types/project-session.types.ts`：字段来源对应的查询范围和变更资源。
+- `src/shared/types/spec-editor.types.ts`：规格文件类别。
 - `src/shared/types/tables.types.ts`：正式表键。
 
 ## 边界
@@ -62,6 +64,7 @@
 - 来源声明提供可解释的名称和配置路径，实际候选由来源目录查询。
 - 值规则按字段定义解释类型、条件、初值、结构更新和路径。
 - Core 字段合并消费已经取得的发现记录，交付补全后的定义。
+- 字段遍历按实际数据交付已声明的嵌套属性、数组下标、条目数组和字典键值，保留完整物理路径与保留键规则。消费整值的规则可在所属字段结束递归。
 - JSON 字符串字段的 `script` 与 CSV 列的同名标记交付 Java 类名语义，包含设置字典的值和技能效果组内的具体字段。
 - CSV schema 的 validation 分组交付整数列、必填值、必读列、脚本列与数值提醒边界，加载器将分组声明投影到列定义。
 - CSV 列的 `description` 交付字段纯文本说明，`summary` 交付字段速览选择，注册表按列声明顺序交付。

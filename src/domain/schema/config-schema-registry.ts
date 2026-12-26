@@ -1,3 +1,4 @@
+import { SPEC_EDITOR_KINDS, type EntityRecordKind } from '@/shared/types';
 import type { FieldSchema, FileSchema } from './schema.types';
 import { parseFileSchema } from './schema-asset-parser';
 import { validateOptionCatalog } from './value-catalogs';
@@ -43,4 +44,16 @@ const SCHEMAS = Object.fromEntries(
 );
 export function getSchema(id: string): FileSchema | null {
   return Object.hasOwn(SCHEMAS, id) ? SCHEMAS[id]! : null;
+}
+
+export const ENTITY_SCHEMA_KINDS = [
+  'variant',
+  'skin',
+  'faction',
+  ...SPEC_EDITOR_KINDS,
+  'skill',
+] as const satisfies readonly EntityRecordKind[];
+
+export function entitySchema(kind: EntityRecordKind) {
+  return getSchema(SPEC_EDITOR_KINDS.some((spec) => spec === kind) ? 'spec-' + kind : kind)!;
 }

@@ -1,8 +1,9 @@
 import { associatedSpecKind } from '@/domain/csv-editor/associated-specs';
 import { DESCRIPTION_KINDS } from '@/domain/csv-editor/csv-rule-context';
-import { getSchema } from '@/domain/schema/config-schema-registry';
+import { entitySchema, ENTITY_SCHEMA_KINDS } from '@/domain/schema/config-schema-registry';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { parseCsvFieldSource } from '@/domain/schema/schema-source-definitions';
+import { containsSchemaField, visitSchemaValue } from '@/domain/schema/schema-visit';
 import type { FieldSchema } from '@/domain/schema/schema.types';
 import { cell, csvIdentityColumn } from '@/shared/lib/starsector';
 import {
@@ -35,19 +36,12 @@ function target(source?: string): EntityReferenceKind | undefined {
   return parsed && parsed.column === csvIdentityColumn(parsed.table) ? tableEntityKind(parsed.table) : undefined;
 }
 
-function refers(field: FieldSchema): boolean {
-  return (
-    !!target(field.source) ||
-    !!field.nested?.some(refers) ||
-    !!(field.item && refers(field.item)) ||
-    !!(field.keySchema && refers(field.keySchema)) ||
-    !!(field.valueSchema && refers(field.valueSchema))
-  );
+function refers(field: FieldSchema) {
+  return containsSchemaField(field, (item) => !!target(item.source));
 }
 
 function fileFields(kind: EntityRecordKind): FieldSchema[] {
-  if (kind === 'skill') return [];
-  const schema = getSchema(kind === 'variant' || kind === 'skin' || kind === 'faction' ? kind : 'spec-' + kind)!;
+  const schema = entitySchema(kind);
   const fields = schema.sections!.flatMap((section) => section.fields).filter(refers);
   if (kind === 'ship') {
     const defs = schema.definitions!;
@@ -56,9 +50,7 @@ function fileFields(kind: EntityRecordKind): FieldSchema[] {
   return fields.map((field) => (kind === 'faction' ? { ...field, key: field.key.replace(/^file\./, '') } : field));
 }
 
-const files = new Map(
-  (['variant', 'skin', 'faction', 'ship', 'weapon', 'system', 'skill', 'projectile'] as const).map((kind) => [kind, fileFields(kind)]),
-);
+const files = new Map(ENTITY_SCHEMA_KINDS.map((kind) => [kind, fileFields(kind)]));
 const tables = new Map(TABLE_KEYS.map((table) => [table, getCsvColumnSchemas(table).filter((field) => target(field.source))]));
 
 export function relationSelection(core: boolean): EntityRecordSelection {
@@ -83,35 +75,15 @@ export function entityUses(record: PhysicalRecord): EntityUse[] {
     if (typeof value === 'string' && value.trim()) uses.push({ kind, id: value.trim(), path, ...(ordinal ? { ordinal } : {}) });
   }
   function inspect(field: FieldSchema, value: unknown, path: string) {
-    if (value == null) return;
     const kind = target(field.source);
-    if (kind) {
-      if (Array.isArray(value)) value.forEach((entry, index) => add(kind, entry, path + '[' + index + ']'));
-      else add(kind, value, path);
-      return;
-    }
-    if (Array.isArray(value)) {
-      if (field.item) value.forEach((entry, index) => inspect(field.item!, entry, path + '[' + index + ']'));
-      else if (field.format === 'array-of-entries')
-        value.forEach((entry, index) => {
-          if (entry && !Array.isArray(entry)) inspect(field, entry, path + '[' + index + ']');
-        });
-      return;
-    }
-    if (typeof value !== 'object') return;
-    for (const [key, entry] of Object.entries(value)) {
-      const child = field.nested?.find((item) => item.key === key);
-      const at = path + '[' + JSON.stringify(key) + ']';
-      if (child) inspect(child, entry, at);
-      else if (!field.reservedKeys?.includes(key)) {
-        if (field.keySchema) inspect(field.keySchema, key, at);
-        if (field.valueSchema) inspect(field.valueSchema, entry, at);
-      }
-    }
+    if (!kind) return false;
+    if (Array.isArray(value)) value.forEach((entry, index) => add(kind, entry, path + '[' + index + ']'));
+    else add(kind, value, path);
+    return true;
   }
   const data = record.data;
   if (record.kind === 'file') {
-    for (const field of files.get(record.entityKind)!) inspect(field, data[field.key], field.key);
+    for (const field of files.get(record.entityKind)!) visitSchemaValue(field, data[field.key], field.key, inspect);
   } else {
     const table = record.table;
     for (const field of tables.get(table)!) {
