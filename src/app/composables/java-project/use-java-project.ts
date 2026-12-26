@@ -31,11 +31,11 @@ export function useJavaProject(host: JavaProjectHost) {
     reads = useQueryReadOwner(),
     snapshot = ref<JavaProjectSnapshot | null>(null),
     busy = ref(false),
+    polling = ref(false),
     executing = ref<'build' | 'sync' | null>(null),
     outputShown = ref(false);
   let alive = true,
     cancelled = false,
-    polling: ReturnType<typeof setInterval> | undefined,
     reading: Promise<void> | undefined;
   let pending: Promise<void> = Promise.resolve(),
     cancelWaiting = () => {};
@@ -72,6 +72,20 @@ export function useJavaProject(host: JavaProjectHost) {
     reading = work;
     return work;
   }
+  // 文件变化或重开窗口也可能读到正在执行的任务。进度跟随后端，取消权仍属于发起者。
+  watch(
+    () => polling.value || snapshot.value?.active,
+    (needed, _, onCleanup) => {
+      if (!needed) return;
+      const timer = setInterval(() => {
+        if (reading) return;
+        void read().catch((error) => {
+          if (alive) feedback.error(error, '读取工程进度失败');
+        });
+      }, 250);
+      onCleanup(() => clearInterval(timer));
+    },
+  );
   function choose(options: ChooseOptions) {
     return Promise.race([feedback.choose(options), interrupted]);
   }
@@ -86,8 +100,7 @@ export function useJavaProject(host: JavaProjectHost) {
   function finish() {
     runningAction = undefined;
     executing.value = null;
-    clearInterval(polling);
-    polling = undefined;
+    polling.value = false;
     busy.value = false;
   }
   function show(value: JavaProjectSnapshot) {
@@ -108,13 +121,7 @@ export function useJavaProject(host: JavaProjectHost) {
         const prepare = action.kind === 'sync' || action.kind === 'build';
         if (prepare && !(await Promise.race([host.prepare(action), interrupted.then(() => false)]))) return;
         if (cancelled) return;
-        polling = setInterval(
-          () =>
-            void read().catch((error) => {
-              if (alive) feedback.error(error, '读取工程进度失败');
-            }),
-          250,
-        );
+        polling.value = true;
         let prepared = snapshot.value;
         if (prepare) {
           prepared = await javaProject({ kind: 'refresh' });
@@ -192,7 +199,6 @@ export function useJavaProject(host: JavaProjectHost) {
   onScopeDispose(() => {
     alive = false;
     reads.revoke();
-    clearInterval(polling);
     if (busy.value) void cancel().catch((error) => feedback.error(error, '释放工程任务失败'));
   });
   return {

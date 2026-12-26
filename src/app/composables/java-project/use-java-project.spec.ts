@@ -288,6 +288,54 @@ it('cancels an outstanding output confirmation and releases its waiter', async (
   expect(mocks.run.mock.calls.some(([action]) => action.kind === 'build')).toBe(false);
   expect(mounted.value.busy.value).toBe(false);
 });
+it('follows a running snapshot from outside the window until the selected task can be started', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  try {
+    const active: JavaProjectSnapshot = {
+      ...result,
+      active: true,
+      taskId: 'external',
+      phase: 'running',
+      gradle: { source: 'system', path: 'gradle.bat' },
+    };
+    mocks.run.mockResolvedValue(active);
+    const { value, wrapper } = mountSetup(() =>
+      useJavaProject({ changed: async () => {}, open: async () => {}, prepare: async () => true, deploy: async () => {} }),
+    );
+    await value.ready;
+    value.runner.tasks.value = [':jar'];
+    expect(value.runner.available.value).toBe(false);
+    let finish!: (snapshot: JavaProjectSnapshot) => void;
+    mocks.run.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await vi.advanceTimersByTimeAsync(750);
+    expect(mocks.run).toHaveBeenCalledTimes(2);
+    finish({ ...active, revision: 2, taskId: 'next' });
+    await flushPromises();
+    expect(value.snapshot.value?.taskId).toBe('next');
+    mocks.run.mockResolvedValue({ ...active, revision: 3, taskId: 'next', active: false, phase: 'succeeded' });
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(value.runner.available.value).toBe(true);
+    expect(value.runner.tasks.value).toEqual([':jar']);
+    expect(value.runner.recent.value).toEqual([]);
+    expect(mocks.run.mock.calls.map(([action]) => action.kind)).toEqual(['read', 'read', 'read']);
+
+    mocks.run.mockResolvedValue({ ...active, revision: 4 });
+    await value.read();
+    expect(value.runner.available.value).toBe(false);
+    wrapper.unmount();
+    await vi.advanceTimersByTimeAsync(750);
+    expect(mocks.run).toHaveBeenCalledTimes(4);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('shares one pending read and prevents it from overwriting a completed operation', async () => {
   const mounted = mountSetup(() =>
     useJavaProject({ changed: async () => {}, open: async () => {}, prepare: async () => true, deploy: async () => {} }),
