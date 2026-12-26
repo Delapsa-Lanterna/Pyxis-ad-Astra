@@ -1,7 +1,6 @@
-import { acceptCompletion, autocompletion, type CompletionContext } from '@codemirror/autocomplete';
-import { Prec } from '@codemirror/state';
+import type { CompletionContext } from '@codemirror/autocomplete';
 import { EditorView, hoverTooltip, keymap, type TooltipView } from '@codemirror/view';
-import { completionInfoPosition, displayOffset, sourceOffset } from '@/shared/runtime/text-document';
+import { textCompletions, displayOffset, sourceOffset } from '@/shared/runtime/text-document';
 import { fieldTarget } from './code-field-target';
 import { fieldOptions, fieldHelp, optionSource } from './code-field-completion';
 import { fieldGameTarget } from './code-field-schema';
@@ -64,13 +63,7 @@ export function codeFieldExtensions(
     return game.open({ target: link.target, value: link.value }, current);
   }
   return [
-    Prec.high(keymap.of([{ key: 'Tab', run: acceptCompletion }])),
-    autocompletion({
-      positionInfo: (_view, list, option, info, space) => completionInfoPosition(list, option, info, space),
-      activateOnTypingDelay: 120,
-      activateOnCompletion: (item) => item.type === 'folder',
-      override: [complete],
-    }),
+    textCompletions(120, complete),
     keymap.of([
       {
         key: 'F12',

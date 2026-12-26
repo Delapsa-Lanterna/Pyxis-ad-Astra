@@ -1,8 +1,9 @@
-import { afterEach, expect, it } from 'vitest';
+import { completionStatus, startCompletion } from '@codemirror/autocomplete';
+import { afterEach, expect, it, vi, onTestFinished } from 'vitest';
 import { enableAutoUnmount, mount } from '@vue/test-utils';
 import { shallowRef } from 'vue';
 import { ViewPlugin } from '@codemirror/view';
-import { createTextDocument, readTextContent } from '@/shared/runtime/text-document';
+import { createTextDocument, readTextContent, textCompletions } from '@/shared/runtime/text-document';
 import { createFieldInputs } from '@/shared/runtime/field-inputs';
 import TextEditorSurface from './TextEditorSurface.vue';
 
@@ -37,5 +38,88 @@ it('preserves live plugins when the current document receives new extensions', a
   } finally {
     wrapper.unmount();
     document.dispose();
+  }
+});
+
+function completionTimers() {
+  // JSDOM 没有 Range.getClientRects。只推进补全时钟，矩形布局在真实浏览器中核对。
+  const frames = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(0);
+  onTestFinished(() => frames.mockRestore());
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+}
+function sampleDocument(text: string) {
+  return createTextDocument(shallowRef(readTextContent(text)), shallowRef(null), shallowRef(100), createFieldInputs());
+}
+it.each(['switch', 'close', 'unmount', 'change source'] as const)(
+  'retires delayed completion before %s and retains the text history',
+  async (mode) => {
+    completionTimers();
+    const first = sampleDocument('class First {}'),
+      second = sampleDocument('log');
+    const read = vi.fn(() => null);
+    const wrapper = mount(TextEditorSurface, { props: { document: first, extensions: textCompletions(75, read) } });
+    try {
+      const start = wrapper.vm.editorView()!;
+      start.dispatch({ changes: { from: 0, insert: 'A' }, selection: { anchor: 1 }, userEvent: 'input.type' });
+      expect(completionStatus(first.state.value)).toBe('pending');
+      if (mode === 'close') first.dispose();
+      if (mode === 'unmount') wrapper.unmount();
+      else await wrapper.setProps({ document: mode === 'change source' ? first : second, extensions: [], label: '预览内容' });
+      await vi.advanceTimersByTimeAsync(200);
+      expect(read).not.toHaveBeenCalled();
+      expect(completionStatus(first.state.value)).toBe(null);
+      if (mode !== 'unmount') {
+        const view = wrapper.vm.editorView()!;
+        expect(view.contentDOM.getAttribute('aria-label')).toBe('预览内容');
+        expect(view.state.doc.toString()).toBe(mode === 'change source' ? 'Aclass First {}' : 'log');
+        expect(wrapper.findAll('.cm-editor')).toHaveLength(1);
+      }
+      if (mode !== 'close') {
+        expect(first.state.value.selection.main.head).toBe(1);
+        expect(first.undo()).toBe(true);
+        expect(first.state.value.doc.toString()).toBe('class First {}');
+      }
+    } finally {
+      wrapper.unmount();
+      first.dispose();
+      second.dispose();
+    }
+  },
+);
+it('keeps the live request through display changes, aborts it on handoff and rejects a late view callback', async () => {
+  completionTimers();
+  const first = sampleDocument('source'),
+    second = sampleDocument('log');
+  let reply!: (value: null) => void;
+  const abort = vi.fn();
+  const extensions = textCompletions(75, (context) => {
+    context.addEventListener('abort', abort);
+    return new Promise<null>((resolve) => {
+      reply = resolve;
+    });
+  });
+  const wrapper = mount(TextEditorSurface, { props: { document: first, extensions } });
+  try {
+    const old = wrapper.vm.editorView()!;
+    expect(startCompletion(old)).toBe(true);
+    await vi.advanceTimersByTimeAsync(80);
+    await wrapper.setProps({ lineNumbers: true });
+    expect(wrapper.vm.editorView()).toBe(old);
+    expect(abort).not.toHaveBeenCalled();
+    await wrapper.setProps({ document: second, extensions: [] });
+    expect(abort).toHaveBeenCalledOnce();
+    reply(null);
+    old.dispatch({ changes: { from: 0, insert: 'late' } });
+    await vi.advanceTimersByTimeAsync(250);
+    expect(first.state.value.doc.toString()).toBe('source');
+    expect(second.state.value.doc.toString()).toBe('log');
+    expect(completionStatus(second.state.value)).toBe(null);
+  } finally {
+    wrapper.unmount();
+    first.dispose();
+    second.dispose();
   }
 });

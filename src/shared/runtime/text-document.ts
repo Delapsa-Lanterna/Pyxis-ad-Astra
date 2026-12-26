@@ -17,7 +17,7 @@ import {
   sameTextContent,
   type TextContent,
 } from './text-content';
-export { completionInfoPosition } from './text-features';
+export { textCompletions, textCompletionSource } from './text-features';
 export {
   readTextContent,
   writeTextContent,

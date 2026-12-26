@@ -1,4 +1,4 @@
-import { EditorState, type Text } from '@codemirror/state';
+import { EditorState, Facet, Prec, type Text } from '@codemirror/state';
 import { hasLongTextLine } from './text-content';
 import {
   type Rect,
@@ -24,7 +24,7 @@ import {
   indentUnit,
   syntaxHighlighting,
 } from '@codemirror/language';
-import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
+import { autocompletion, acceptCompletion, type CompletionSource, closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { createTextSearchPanel, textFoldMarker, textFoldPlaceholder } from '@/shared/ui/text-editor-controls';
 import { tags } from '@lezer/highlight';
 import { highlightSelectionMatches, openSearchPanel, search, searchKeymap } from '@codemirror/search';
@@ -106,6 +106,20 @@ export const textSearchFeatures = [
     'No matches found': '没有匹配结果',
   }),
 ];
+
+export const textCompletionSource = Facet.define<CompletionSource, CompletionSource | undefined>({ combine: (items) => items[0] });
+export function textCompletions(delay: number, source: CompletionSource) {
+  return [
+    textCompletionSource.of(source),
+    Prec.high(keymap.of([{ key: 'Tab', run: acceptCompletion }])),
+    autocompletion({
+      positionInfo: (_view, list, option, info, space) => completionInfoPosition(list, option, info, space),
+      activateOnTypingDelay: delay,
+      activateOnCompletion: (item) => item.type === 'folder',
+      override: [source],
+    }),
+  ];
+}
 
 // Keep every row clickable. Reserve space outside the list even while the image is decoding.
 export function completionInfoPosition(list: Rect, option: Rect, info: Rect, space: Rect) {

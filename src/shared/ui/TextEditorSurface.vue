@@ -8,15 +8,16 @@
 </template>
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, useTemplateRef, watch } from 'vue';
-import { EditorState, RangeSet, type Extension } from '@codemirror/state';
+import { EditorState, RangeSet, Transaction, type Extension } from '@codemirror/state';
 import { Decoration, EditorView, GutterMarker, gutterLineClass, keymap, lineNumbers as numberedGutter } from '@codemirror/view';
 import { defaultKeymap } from '@codemirror/commands';
 import { openSearchPanel } from '@codemirror/search';
-import type { TextDocument } from '@/shared/runtime/text-document';
+import { textCompletionSource, type TextDocument } from '@/shared/runtime/text-document';
 import { registerTextEditorMenu } from '@/shared/runtime/text-editor-menu';
 const props = defineProps<{
   document: TextDocument;
   disabled?: boolean;
+  label?: string;
   lineNumbers?: boolean;
   line?: number;
   extensions?: Extension;
@@ -36,6 +37,50 @@ function position() {
     line = state.doc.lineAt(offset);
   emit('position', { line: line.number, column: offset - line.from + 1 });
 }
+function retire(previous: TextDocument) {
+  const editor = view!;
+  if (editor.state.facet(textCompletionSource)) {
+    // 重交当前选区会同时撤销排队及在途补全。单独关闭候选框不会取消已发出的查询。
+    const reset = editor.state.update({ selection: editor.state.selection, annotations: Transaction.addToHistory.of(false) });
+    editor.update([reset]);
+    if (previous.state.value === reset.startState) previous.dispatch(reset);
+  }
+  stopMenu?.();
+  view = undefined;
+  editor.destroy();
+}
+function sync(previous: TextDocument | undefined) {
+  const state = bound!.state.value,
+    transaction = bound!.transaction;
+  let focus = false;
+  if (view) {
+    const incremental = previous === bound && transaction?.startState === view.state;
+    const source = view.state.facet(textCompletionSource);
+    // CodeMirror 的补全插件有延迟的接纳、失焦和输入法回调，回调持有 EditorView。
+    // 换文件或卸载补全源时隔离旧视图。诊断、字号等同文档更新继续复用视图。
+    if (source && (!incremental || source !== state.facet(textCompletionSource))) {
+      focus = view.hasFocus;
+      retire(previous!);
+    } else {
+      if (incremental) view.update([transaction]);
+      else view.setState(state);
+      return view;
+    }
+  }
+  view = new EditorView({
+    parent: host.value!,
+    state,
+    dispatchTransactions(transactions, editor) {
+      if (editor !== view) return;
+      editor.update(transactions);
+      bound!.dispatchTransactions(transactions);
+      position();
+    },
+  });
+  stopMenu = registerTextEditorMenu(view);
+  if (focus) view.focus();
+  return view;
+}
 function bind() {
   if (!host.value) return;
   if (view?.composing) {
@@ -44,6 +89,7 @@ function bind() {
   }
   stop?.();
   if (view && bound) bound.scroll = view.scrollSnapshot();
+  const previous = bound;
   const sameDocument = bound === props.document;
   bound = props.document;
   const line = props.line;
@@ -72,7 +118,7 @@ function bind() {
     keymap.of(defaultKeymap),
     EditorState.readOnly.of(Boolean(props.disabled)),
     EditorView.editable.of(!props.disabled),
-    EditorView.contentAttributes.of({ 'aria-label': '文件内容', spellcheck: 'false', tabindex: '0' }),
+    EditorView.contentAttributes.of({ 'aria-label': props.label ?? '文件内容', spellcheck: 'false', tabindex: '0' }),
     EditorView.decorations.compute(['doc'], (state) => {
       const from = marker(state);
       return from === null ? Decoration.none : Decoration.set([Decoration.line({ class: 'text-editor-error-line' }).range(from)]);
@@ -88,49 +134,36 @@ function bind() {
       : [],
   ];
   bound.configureSurface(extensions);
-  if (view) {
-    const transaction = bound.transaction;
-    if (sameDocument && transaction?.startState === view.state) view.update([transaction]);
-    else view.setState(bound.state.value);
-  } else {
-    view = new EditorView({
-      parent: host.value,
-      state: bound.state.value,
-      dispatchTransactions(transactions, editor) {
-        editor.update(transactions);
-        bound!.dispatchTransactions(transactions);
-        position();
-      },
-    });
-    stopMenu = registerTextEditorMenu(view);
-  }
-  if (!sameDocument) {
-    if (bound.scroll) view.dispatch({ effects: bound.scroll });
-    else view.dispatch({ effects: EditorView.scrollIntoView(bound.state.value.selection.main.head, { y: 'start' }) });
+  const previousView = view;
+  const current = sync(previous);
+  if (!sameDocument || previousView !== current) {
+    if (bound.scroll) current.dispatch({ effects: bound.scroll });
+    else current.dispatch({ effects: EditorView.scrollIntoView(bound.state.value.selection.main.head, { y: 'start' }) });
   }
   stop = watch(
     bound.state,
     (state) => {
-      if (view!.state !== state) {
-        const transaction = bound!.transaction;
-        if (transaction?.startState === view!.state) view!.update([transaction]);
-        else view!.setState(state);
-      }
+      if (view!.state !== state) sync(bound);
       position();
     },
     { flush: 'sync' },
   );
   position();
 }
-watch([() => props.document, () => props.disabled, () => props.lineNumbers, () => props.line, () => props.extensions], bind, {
-  flush: 'post',
-});
+watch(
+  [() => props.document, () => props.label, () => props.disabled, () => props.lineNumbers, () => props.line, () => props.extensions],
+  bind,
+  {
+    flush: 'post',
+  },
+);
 onMounted(bind);
 onBeforeUnmount(() => {
   stop?.();
-  stopMenu?.();
-  if (view && bound) bound.scroll = view.scrollSnapshot();
-  view?.destroy();
+  if (view && bound) {
+    bound.scroll = view.scrollSnapshot();
+    retire(bound);
+  }
 });
 defineExpose({
   editorView: () => view ?? undefined,
