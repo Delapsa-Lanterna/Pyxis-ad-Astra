@@ -96,3 +96,23 @@ test('Rust syntax preserves generic type paths, references and multiline source 
     ],
   );
 });
+
+test('precise impl Trait captures preserve function scope and subsequent import positions', () => {
+  const text = [
+    'fn owned() -> impl Fn() -> i32 + use<> { let x = 1; move || x }',
+    "fn borrowed<'a, T>(x: &'a T) -> impl Fn() -> &'a T + use<'a, T> {",
+    '    use crate::catalog::Entry;',
+    '    move || x',
+    '}',
+    'use crate::catalog::read;',
+    'fn end() -> impl Fn() + use<> { || {} }',
+  ].join('\n');
+  const diagnostics = checkRustImports({ path: 'sample.rs', rel: 'sample.rs', text });
+  assert.deepEqual(
+    diagnostics.map(({ ruleId, line, symbol }) => [ruleId, line, symbol]),
+    [
+      ['rust-local-import', 3, 'crate::catalog::Entry'],
+      ['rust-late-import', 6, 'crate::catalog::read'],
+    ],
+  );
+});

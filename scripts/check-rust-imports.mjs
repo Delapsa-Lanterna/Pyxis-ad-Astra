@@ -44,7 +44,8 @@ export function rustImportFacts(text) {
       statement = index + 1;
       continue;
     }
-    if (token[0] === 'use') {
+    // A precise capture bound on impl Trait (use<'a, T> or use<>) has no import tree or terminator.
+    if (token[0] === 'use' && tokens[index + 1]?.[0] !== '<') {
       let end = index;
       while (tokens[end]?.[0] !== ';') end++;
       const last = /** @type {RegExpMatchArray} */ (tokens[end]);
