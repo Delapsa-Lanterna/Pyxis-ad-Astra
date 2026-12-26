@@ -29,6 +29,11 @@ import type {
 import type { JavaEditorFile, JavaEditorFiles } from './java-editor-files';
 import { debugLog, recordQueuedLog } from '@/shared/runtime/app-log-queue';
 
+// Java 路径适配会去掉 Windows 长路径前缀。归档项仍以协议提供的标识区分。
+function sameSource(path: string, source: string) {
+  return path === source || (!path.startsWith('jar:') && normalizeFsPath(path) === normalizeFsPath(source));
+}
+
 interface StackPosition {
   sourceName: string;
   line: number;
@@ -76,6 +81,12 @@ export function useJavaEditor(
     if (available.value && !problem.value) status.value = '等待更新';
   }
   function accept(document: JavaEditorFile, result: JavaInspection) {
+    const path = document.path.value;
+    // 单文件投影使用标签的路径，避免切换标签时丢失有效诊断。项目报告和跨文件位置保留来源。
+    if (path !== result.file && sameSource(path, result.file)) {
+      const diagnostics = result.diagnostics.map((issue) => (issue.file === result.file ? { ...issue, file: path } : issue));
+      result = { ...result, file: path, diagnostics };
+    }
     results.set(document, result);
     verified.add(document);
   }
@@ -535,7 +546,8 @@ export function useJavaEditor(
       previous.value = previous.value.slice(0, -1);
       next.value = [...next.value, from];
       await nextTick();
-      if (target.scroll && host.active.value?.path.value === target.location.file) view?.()?.dispatch({ effects: target.scroll });
+      if (target.scroll && host.active.value && sameSource(host.active.value.path.value, target.location.file))
+        view?.()?.dispatch({ effects: target.scroll });
     });
   }
   function navigate(purpose: JavaNavigation, position?: number) {
@@ -547,7 +559,8 @@ export function useJavaEditor(
         const content = file.document.content.value;
         await game.open(
           argument,
-          () => !disposed && host.active.value === file && content === file.document.content.value && file.path.value === result.file,
+          () =>
+            !disposed && host.active.value === file && content === file.document.content.value && sameSource(file.path.value, result.file),
         );
         return;
       }

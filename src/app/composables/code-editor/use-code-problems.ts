@@ -25,8 +25,14 @@ export const problemLabel = (issue: CodeProblem) =>
   (issue.column ? ', 列 ' + issue.column : '') +
   ' · ' +
   issue.message;
-function compare(a: Pick<CodeProblem, 'file' | 'start'>, b: Pick<CodeProblem, 'file' | 'start'>) {
-  return a.file < b.file ? -1 : a.file > b.file ? 1 : a.start - b.start;
+function problemOrder() {
+  const normalize = createFsPathNormalizer();
+  return (a: Pick<CodeProblem, 'file' | 'start'>, b: Pick<CodeProblem, 'file' | 'start'>) => {
+    if (a.file === b.file) return a.start - b.start;
+    const left = normalize(a.file),
+      right = normalize(b.file);
+    return left < right ? -1 : left > right ? 1 : a.start - b.start;
+  };
 }
 export function useCodeProblems(
   active: Readonly<Ref<TextFile | null>>,
@@ -70,7 +76,7 @@ export function useCodeProblems(
           (!severity.value || issue.severity === severity.value) &&
           (!needle || issue.message.toLowerCase().includes(needle) || issue.file.toLowerCase().includes(needle)),
       )
-      .sort(compare);
+      .sort(problemOrder());
   });
   const counts = computed(() => {
     const byFile = new Map<string, Map<string, number>>();
@@ -130,6 +136,7 @@ export function useCodeProblems(
       file: file.path.value,
       start: sourceOffset(file.document.content.value, file.document.state.value.selection.main.head),
     };
+    const compare = problemOrder();
     const last = selected.value;
     const index = last && !compare(last, position) ? entries.indexOf(last) : -1;
     const next =

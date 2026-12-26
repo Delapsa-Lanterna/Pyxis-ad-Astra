@@ -818,6 +818,57 @@ it('separates a peek from navigation, using the CRLF range as the authority for 
   expect(analysis.back.value).toHaveLength(1);
 });
 
+it('keeps the same Windows document associated with Java diagnostics, game links and project navigation', async () => {
+  let current: (() => boolean) | undefined;
+  const { host, analysis, document } = await open({
+    complete: async () => null,
+    preview: async () => null,
+    open: async (_, live) => {
+      current = live;
+    },
+  });
+  const path = '\\\\?\\m:\\SAMPLE\\src\\Orbit.java';
+  const file = document.path.value;
+  const argument = { target: 'weapon' as const, method: 'getWeaponSpec', value: 'sample', range: { start: 14, end: 19 } };
+  const issue = { file: path, start: 14, end: 19, version: 2, line: 2, column: 7, message: 'First', severity: 'error' };
+  const inspect = mocks.inspect.getMockImplementation()!;
+  mocks.inspect.mockImplementation(async (name, offset, purpose) => ({
+    ...(await inspect(name, offset, purpose)),
+    file: name === file ? path : name,
+    gameArguments: [argument],
+    diagnostics:
+      purpose === 'diagnostics'
+        ? [issue, { ...issue, message: 'Second' }, { ...issue, file: 'M:/sample/src/Before.java', message: 'Other' }]
+        : name === file
+          ? [issue]
+          : [],
+  }));
+  const problems = useCodeProblems(host.active, analysis);
+  await analysis.start();
+  await problems.setScope('current');
+  expect(analysis.current.value?.file).toBe(file);
+  expect(problems.matches.value).toEqual([{ ...issue, file }]);
+  expect(problems.counts.value.get(file)?.get('error')).toBe(1);
+  await host.openFiles([{ path: 'M:/sample/notes.txt' }]);
+  host.activate(file);
+  expect(analysis.current.value?.diagnostics[0]?.message).toBe('First');
+  await analysis.navigate('declaration', 0);
+  expect(current?.()).toBe(true);
+  await problems.setScope('project');
+  expect(problems.matches.value.map((entry) => entry.message)).toEqual(['Other', 'First', 'Second']);
+  await problems.locate(issue);
+  expect(host.active.value).toBe(document);
+  await problems.step(false);
+  expect(problems.selected.value?.message).toBe('Second');
+  await problems.step(true);
+  expect(problems.selected.value?.message).toBe('First');
+  document.setText('new draft');
+  expect(current?.()).toBe(false);
+  await problems.setScope('current');
+  expect(problems.stale(problems.matches.value[0]!)).toBe(true);
+  expect(problems.counts.value.size).toBe(0);
+});
+
 it('filters direct siblings from a verified project and switches to live diagnostics after a change', async () => {
   const { host, analysis, document } = await open();
   const issue = { file: document.path.value, version: 1, start: 0, end: 5, line: 1, column: 1, message: 'Current', severity: 'warning' };

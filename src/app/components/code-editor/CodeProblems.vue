@@ -41,7 +41,7 @@
       <span v-else-if="!project || (analysis.projectReport.value && !analysis.projectStale.value)">{{ empty }}</span>
     </div>
     <n-button v-if="page" size="tiny" @click="page--">上一页诊断</n-button>
-    <template v-for="[file, items] of groups" :key="file">
+    <template v-for="{ file, items } of groups" :key="file">
       <h3 class="code-result-file ui-control-row ui-text-path" :title="file">
         {{ pathBasename(file) }} <span class="ui-text-truncate ui-text-muted">{{ file }}</span>
       </h3>
@@ -73,7 +73,7 @@ import {
   type CodeProblem,
   type useCodeProblems,
 } from '@/app/composables/code-editor/use-code-problems';
-import { pathBasename } from '@/shared/lib/paths';
+import { createFsPathNormalizer, pathBasename } from '@/shared/lib/paths';
 import CodeToolButton from './CodeToolButton.vue';
 
 const { problems, analysis } = defineProps<{ problems: ReturnType<typeof useCodeProblems>; analysis: ReturnType<typeof useJavaEditor> }>();
@@ -85,13 +85,15 @@ const batch = 150,
   page = ref(0);
 const empty = problems.empty;
 const groups = computed(() => {
-  const files = new Map<string, CodeProblem[]>();
+  const normalize = createFsPathNormalizer();
+  const files = new Map<string, { file: string; items: CodeProblem[] }>();
   for (const item of matches.value.slice(page.value * batch, (page.value + 1) * batch)) {
-    const items = files.get(item.file) ?? [];
-    items.push(item);
-    files.set(item.file, items);
+    const key = normalize(item.file);
+    const group = files.get(key);
+    if (group) group.items.push(item);
+    else files.set(key, { file: item.file, items: [item] });
   }
-  return files;
+  return [...files.values()];
 });
 watch(matches, () => {
   page.value = 0;
