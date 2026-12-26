@@ -86,8 +86,7 @@ fn entry(session: &str) -> AppResult<Arc<JavaProject>> {
     if let Some(task) = &stored.last_task {
         snapshot.task_result.clone_from(task);
         if let Some(log) = &task.log_path {
-            snapshot.output = process::tail(Path::new(log))?;
-            snapshot.locations = process::locations(&snapshot.output);
+            (snapshot.output, snapshot.locations) = process::completed(Path::new(log))?;
         }
     }
     let entry = Arc::new(JavaProject {

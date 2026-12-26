@@ -1,5 +1,5 @@
 import type { FileVersion } from './project-identity.types';
-import type { ErrorDiagnostic, ErrorLocation } from './error.types';
+import type { ErrorDiagnostic } from './error.types';
 export interface GradleTask {
   path: string;
   group: string | null;
@@ -40,6 +40,12 @@ export interface JavaProjectSettings {
   gradle: string | null;
   project: string | null;
 }
+export interface JavaBuildLocation {
+  path: string;
+  line: number;
+  column: number | null;
+  message: string;
+}
 export interface JavaProjectSnapshot {
   revision: number;
   modRoot: string;
@@ -73,7 +79,7 @@ export interface JavaProjectSnapshot {
   task: string;
   exitCode: number | null;
   output: string;
-  locations: ErrorLocation[];
+  locations: JavaBuildLocation[];
   logPath: string | null;
   error: ErrorDiagnostic | null;
   milliseconds: number;

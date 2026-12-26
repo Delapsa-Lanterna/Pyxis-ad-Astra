@@ -91,8 +91,8 @@ pub(super) fn run_process(entry: &JavaProject, command: &mut Command, log: &Path
     let locations = process::locations(&output);
     Err(if let Some(location) = locations.first() {
         error
-            .at_path(location.path.as_ref().expect("parsed diagnostic path"))
-            .at_position(location.line.expect("parsed diagnostic line"), None)
+            .at_path(&location.path)
+            .at_position(location.line, location.column)
     } else {
         error.at_path(log)
     })
@@ -172,6 +172,7 @@ pub(super) fn operate(
         state.snapshot.task_result.exit_code = None;
         state.snapshot.task_result.error = None;
         state.snapshot.output.clear();
+        state.snapshot.locations.clear();
         state.snapshot.task_result.log_path = Some(io::forward_slash_path(&log));
         state.snapshot.revision += 1;
         let receipt = Arc::new(TaskReceipt::default());
@@ -243,13 +244,12 @@ pub(super) fn operate(
     if result.is_err() && matches!(operation, JavaProjectOperation::Build { .. }) {
         artifacts::release(entry, &id)?;
     }
-    let output = process::tail(&log);
+    let output = process::completed(&log);
     let mut state = entry.state.lock().map_err(unavailable)?;
-    if let Ok(output) = &output {
-        state.snapshot.output.clone_from(output);
-        state.snapshot.locations = process::locations(output);
-    }
-    let result = result.and(output);
+    let result = result.and(output.map(|(output, locations)| {
+        state.snapshot.output = output;
+        state.snapshot.locations = locations;
+    }));
     state.snapshot.task_result.phase = if entry.cancelled.load(Ordering::Acquire) {
         JavaTaskPhase::Cancelled
     } else if result.is_ok() {

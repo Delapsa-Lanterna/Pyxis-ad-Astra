@@ -359,11 +359,8 @@ fn utf8_log_tail_and_configuration_rejection_preserve_owned_state() {
         "C:/sample/source/Entry.java:3: error\nBuild file 'C:/sample/build.gradle.kts' line: 7\nC:/sample/source/Entry.java:3: duplicate",
     );
     assert_eq!(locations.len(), 2);
-    assert_eq!(locations[0].line, Some(3));
-    assert_eq!(
-        locations[1].path.as_deref(),
-        Some("C:/sample/build.gradle.kts")
-    );
+    assert_eq!(locations[0].line, 3);
+    assert_eq!(locations[1].path, "C:/sample/build.gradle.kts");
     assert_eq!(tail.len(), 8190);
     assert_eq!(tail, "中".repeat(2730));
     let manifest =
@@ -560,10 +557,9 @@ fn live_gradle_model_uses_selected_java_and_preserves_sources() {
     );
     let output = process::tail(&tasks::log(&entry).unwrap()).unwrap();
     assert!(
-        process::locations(&output).iter().any(|location| location
-            .path
-            .as_ref()
-            .is_some_and(|path| path.contains("中文"))),
+        process::locations(&output)
+            .iter()
+            .any(|location| location.path.contains("中文")),
         "{output}"
     );
     fs::write(root.join("source/main/Sample.java"), "class Sample {}").unwrap();
@@ -777,7 +773,56 @@ fn live_manual_jar_contains_only_classes_at_target_17_and_preserves_errors() {
             .unwrap()
             .contains("Missing")
     );
+    let (_, positions) = process::completed(&root.join("failure.log")).unwrap();
+    assert_eq!(positions[0].line, 1);
+    assert_eq!(positions[0].column, Some("public class Entry { ".len() + 1));
+    assert!(!positions[0].message.is_empty());
     assert_eq!(fs::read(&jar).unwrap(), successful);
     assert!(!root.join("output/classes").exists());
+    work.close().unwrap();
+}
+
+#[test]
+fn compiler_locations_follow_utf16_carets_uri_paths_and_explicit_columns() {
+    let input = concat!(
+        "D:\\中文 A\\字符.java:2: 错误: 找不到符号\r\n",
+        "\t/* 😀中文 */ \tMissing value;\r\n",
+        "\t           \t^\r\n",
+        "D:\\中文 A\\字符.java:2:22: error: another problem\n",
+        "  x\n  ^\n",
+        "e: file:///D:/%E4%B8%AD%E6%96%87%20A/build.gradle.kts:9:7: Unresolved reference: q\n",
+        "Settings file 'D:/中文 A/settings.gradle' line: 12\n",
+        "relative.java:1: ignored\nD:/other.java:0: ignored\n"
+    );
+    let entries = process::locations(input);
+    assert_eq!(entries.len(), 4);
+    assert_eq!((entries[0].line, entries[0].column), (2, Some(14)));
+    assert_eq!(entries[0].message, "错误: 找不到符号");
+    assert_eq!(entries[1].column, Some(22));
+    assert_eq!(entries[1].message, "error: another problem");
+    assert_eq!(entries[2].path, "D:/中文 A/build.gradle.kts");
+    assert_eq!((entries[2].line, entries[2].column), (9, Some(7)));
+    assert_eq!(entries[2].message, "Unresolved reference: q");
+    assert_eq!((entries[3].line, entries[3].column), (12, None));
+}
+
+#[test]
+fn completed_output_keeps_first_errors_with_bounded_cost_and_tail() {
+    let work = TestWorkspace::new("java_compiler_locations");
+    let file = work.join("output.log");
+    let mut output = "C:/src/First.java:8: error: missing\n  X x;\n  ^\n".to_owned();
+    output.push_str(&"x".repeat(150_000));
+    output.push_str("C:/suffix.java:3:4: discarded suffix\n");
+    for line in 1..600 {
+        output.push_str(&format!("C:/src/Next.java:{line}:7: error\n"));
+    }
+    fs::write(&file, output).unwrap();
+    let (tail, entries) = process::completed(&file).unwrap();
+    assert_eq!(tail.len(), 8192);
+    assert!(!tail.contains("First"));
+    assert_eq!(entries.len(), 500);
+    assert_eq!(entries[0].path, "C:/src/First.java");
+    assert_eq!(entries[0].column, Some(3));
+    assert_eq!(entries[499].line, 499);
     work.close().unwrap();
 }

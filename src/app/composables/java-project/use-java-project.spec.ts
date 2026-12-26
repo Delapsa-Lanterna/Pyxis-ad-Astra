@@ -244,8 +244,8 @@ it('waits for confirmed deployment before releasing the window and exposes compi
   mocks.run.mockResolvedValue({
     ...result,
     locations: [
-      { path: 'M:/sample/src/Sample.java', line: 3, column: null },
-      { path: 'M:/sample/build.gradle.kts', line: 7, column: null },
+      { path: 'M:/sample/src/Sample.java', line: 3, column: null, message: '' },
+      { path: 'M:/sample/build.gradle.kts', line: 7, column: null, message: '' },
     ],
   });
   await mounted.value.read();

@@ -1,4 +1,4 @@
-use crate::errors::{ErrorDiagnostic, ErrorLocation};
+use crate::errors::ErrorDiagnostic;
 use crate::models::{FileVersion, SessionModScope};
 use serde::{Deserialize, Serialize};
 
@@ -75,7 +75,7 @@ pub struct JavaProjectSnapshot {
     pub task_result: JavaTaskResult,
     pub configuration_error: Option<ErrorDiagnostic>,
     pub output: String,
-    pub locations: Vec<ErrorLocation>,
+    pub locations: Vec<JavaBuildLocation>,
     pub build: Option<JavaBuildResult>,
 }
 
@@ -225,4 +225,13 @@ pub struct JavaProjectChange {
     pub sessions: Vec<String>,
     pub source_paths: Vec<String>,
     pub configuration: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JavaBuildLocation {
+    pub path: String,
+    pub line: usize,
+    pub column: Option<usize>,
+    pub message: String,
 }
