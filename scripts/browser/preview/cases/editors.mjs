@@ -267,7 +267,36 @@ export async function verifyEditors(page, output) {
   await editor.getByRole('tab', { name: 'Item49.txt', exact: true }).waitFor();
   assert.equal(await editor.getByRole('tab', { name: 'Item49.txt', exact: true }).getAttribute('aria-selected'), 'true');
   assert.equal(await editor.getByRole('button', { name: '跳转声明', exact: true }).count(), 0);
+  const strip = editor.locator('.code-editor-tabs .mod-tabs-list');
+  assert.deepEqual(
+    await strip.evaluate((el) => {
+      function wheel(/** @type {WheelEventInit} */ extra) {
+        const previous = el.scrollLeft;
+        const event = new globalThis.WheelEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true, ...extra });
+        el.dispatchEvent(event);
+        return [el.scrollLeft - previous, event.defaultPrevented];
+      }
+      return [wheel({}), wheel({ ctrlKey: true }), wheel({ deltaX: 1 })];
+    }),
+    [
+      [-120, true],
+      [0, false],
+      [0, false],
+    ],
+  );
+  await surface.press('Control+PageUp');
+  await editor.getByRole('tab', { name: 'Item48.txt', exact: true, selected: true }).waitFor();
+  await surface.press('Control+Tab');
+  await editor.getByRole('tab', { name: 'Item49.txt', exact: true, selected: true }).waitFor();
+  assert.ok(
+    await strip.evaluate((el) => {
+      const area = el.getBoundingClientRect(),
+        selected = el.querySelector('.active')?.getBoundingClientRect();
+      return selected && selected.left >= area.left - 1 && selected.right <= area.right + 1;
+    }),
+  );
   checks.push({ name: '50 sequential file tabs activate the final file and ordinary text exposes text operations', pass: true });
+  checks.push({ name: 'wheel scrolling and keyboard navigation reveal the recent file', pass: true });
   const items = editor.getByRole('tab');
   await items.last().click({ button: 'middle' });
   await surface.press('Control+Shift+t');

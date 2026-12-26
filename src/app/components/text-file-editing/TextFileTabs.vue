@@ -1,9 +1,9 @@
 <template>
   <nav class="code-editor-tabs ui-control-row ui-content-surface-muted" aria-label="已打开文件">
     <slot name="leading" />
-    <div ref="list" class="mod-tabs-list ui-layout-row" role="tablist">
+    <div ref="list" class="mod-tabs-list ui-layout-row" role="tablist" @wheel="wheel">
       <div
-        v-for="document in files"
+        v-for="{ document, name } in shown"
         :key="document.path.value"
         class="mod-tab ui-layout-row ui-layout-center"
         :class="{
@@ -33,7 +33,7 @@
           <svg v-if="tabs.pinned.has(document)" class="code-tab-pin ui-control-icon" viewBox="0 0 16 16" aria-hidden="true">
             <path d="m9 2 5 5-2 1-2 4-6-6 4-2zM7 9l-5 5" />
           </svg>
-          <span class="mod-tab-name ui-text-truncate">{{ label(document) }}</span>
+          <span class="mod-tab-name ui-text-truncate">{{ name }}</span>
           <span v-if="document.readOnly" class="code-readonly"><slot name="readonly" :file="document">引用，只读</slot></span>
           <span v-if="notice(document)" class="code-tab-notice ui-text-small">{{ notice(document) }}</span>
           <slot name="issues" :file="document" />
@@ -41,7 +41,7 @@
         </button>
         <button
           class="mod-tab-close ui-button ui-control-button ui-text-muted ui-layout-grid ui-control-reset ui-control-pointer"
-          :aria-label="`关闭 ${label(document)}`"
+          :aria-label="`关闭 ${name}`"
           @click="emit('close', document)"
         >
           <svg class="mod-tab-close-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8" /></svg>
@@ -51,7 +51,7 @@
   </nav>
 </template>
 <script setup lang="ts">
-import { onMounted, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from 'vue';
+import { computed, onMounted, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import type { useTextFiles } from '@/app/composables/text-file-editing/use-text-files';
 import { useContextMenuScope } from '@/app/composables/use-context-menu';
 import { pathBelongsToRoot, relativePathFromRoot } from '@/shared/lib/paths';
@@ -154,7 +154,39 @@ function revealTab() {
 const observer = new ResizeObserver(revealTab);
 onMounted(() => observer.observe(list.value!));
 onScopeDispose(() => observer.disconnect());
-watch(() => [props.active, ...props.files.map((file) => file.path.value)], revealTab, { flush: 'post' });
+// 文件仍逐一进入保存和同步集合。批量追加只合并标签名称和挂载，切换、改名与关闭立即交付。
+const shown = shallowRef<{ document: TextFile; name: string }[]>([]);
+let renderFrame = 0;
+function publish() {
+  cancelAnimationFrame(renderFrame);
+  renderFrame = 0;
+  shown.value = props.files.map((document) => ({ document, name: props.label(document) }));
+}
+const paths = computed(() => props.files.map((file) => file.path.value));
+watch(
+  [() => props.active, paths],
+  ([active, order], [previous, before]) => {
+    if (order === before && !renderFrame) return;
+    if (!before || active !== previous || order.length <= before.length) publish();
+    else if (!renderFrame) renderFrame = requestAnimationFrame(publish);
+  },
+  { immediate: true },
+);
+watch([shown, () => props.active], revealTab, { flush: 'post' });
+onScopeDispose(() => cancelAnimationFrame(renderFrame));
+function wheel(event: WheelEvent) {
+  const area = list.value!;
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.deltaX || area.scrollWidth <= area.clientWidth) return;
+  const left = area.scrollLeft;
+  const unit =
+    event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+      ? area.clientWidth
+      : event.deltaMode === WheelEvent.DOM_DELTA_LINE
+        ? area.clientHeight
+        : 1;
+  area.scrollLeft += event.deltaY * unit;
+  if (area.scrollLeft !== left) event.preventDefault();
+}
 function dragOver(event: DragEvent, file: TextFile) {
   if (!dragged.value) return;
   const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect();

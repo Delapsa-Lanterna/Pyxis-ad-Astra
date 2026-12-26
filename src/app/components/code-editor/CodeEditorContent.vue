@@ -814,6 +814,14 @@ function secondaryFocus() {
   return document.activeElement?.closest('.code-reading-pane');
 }
 let cycle: TextFile[] = [];
+// 一次 Ctrl+Tab 会话固定访问顺序，成员变动立即释放旧文件。拖动只改变标签顺序。
+watch(
+  () => documents.length,
+  () => {
+    cycle = [];
+  },
+  { flush: 'sync' },
+);
 function shortcut(event: KeyboardEvent) {
   if (event.key === 'Control' || event.key === 'Meta') cycle = [];
   const key = event.key.toLowerCase();
@@ -891,7 +899,7 @@ function shortcut(event: KeyboardEvent) {
   if (palette.value?.shown) return ['w', 'tab', 'pageup', 'pagedown', 's'].includes(key) || (key === 't' && event.shiftKey);
   if (key === 'tab' || key === 'pageup' || key === 'pagedown') {
     if (!documents.length) return true;
-    if (!cycle.length || cycle.length !== documents.length || cycle.some((file) => !documents.includes(file))) {
+    if (key === 'tab' && !cycle.length) {
       const recent = new Set(host.recent.value);
       cycle = [...recent, ...documents.filter((file) => !recent.has(file))];
     }
