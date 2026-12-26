@@ -1,8 +1,8 @@
-import { Decoration, EditorView, hoverTooltip, keymap, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
+import { Decoration, EditorView, keymap, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import type { CompletionContext, CompletionResult } from '@codemirror/autocomplete';
 import { javaContextAt } from './java-completion';
 import { StateEffect } from '@codemirror/state';
-import { displayOffset } from '@/shared/runtime/text-document';
+import { displayOffset, textHover } from '@/shared/runtime/text-document';
 import type { JavaEditorFile } from './java-editor-files';
 import type { JavaGameArgument, JavaInspection, JavaQueryPurpose, JavaNavigation } from '@/shared/types';
 
@@ -115,7 +115,7 @@ export function javaEditorExtensions({
         })),
     ),
     symbolOccurrences(active, inspect),
-    hoverTooltip(async (view, position) => {
+    textHover(async (view, position) => {
       const word = view.state.wordAt(position);
       const string = stringAt(view, position);
       if (!word && !string) return null;

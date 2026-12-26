@@ -4,7 +4,7 @@
   padding: 6px 10px;
 }
 .code-parameters {
-  max-width: min(680px, 80vw);
+  max-width: min(680px, 80vw, 100%);
   max-height: min(240px, 36vh);
   overflow: auto;
 }
@@ -26,7 +26,7 @@
   color: var(--color-on-primary);
 }
 .code-symbol-help {
-  max-height: min(380px, 40vh);
+  max-height: min(380px, 40vh, 100%);
   max-width: min(520px, 75vw);
   overflow: auto;
 }

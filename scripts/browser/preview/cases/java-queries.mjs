@@ -2,6 +2,42 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { openEditorSample } from './editors.mjs';
 
+/** @param {import('playwright').Locator} surface @param {string} name */
+function tokenPosition(surface, name) {
+  return surface.evaluate((element, name) => {
+    const doc = element.ownerDocument,
+      walker = doc.createTreeWalker(element, 4),
+      bounds = element.getBoundingClientRect();
+    let node;
+    while ((node = walker.nextNode())) {
+      const index = (node.textContent ?? '').indexOf(name);
+      if (index < 0) continue;
+      const range = doc.createRange();
+      range.setStart(node, index + 1);
+      range.setEnd(node, index + 2);
+      const rect = range.getBoundingClientRect();
+      return { x: rect.x - bounds.x + rect.width / 2, y: rect.y - bounds.y + rect.height / 2 };
+    }
+    throw Error('Expected token ' + name);
+  }, name);
+}
+
+/** @param {import('playwright').Locator} tooltip */
+async function checkTooltipBounds(tooltip) {
+  await tooltip.waitFor();
+  const bounds = await tooltip.evaluate(async (element) => {
+    await new Promise((resolve) => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve)));
+    const view = element.closest('.cm-editor')?.querySelector('.cm-scroller')?.getBoundingClientRect();
+    if (!view) throw Error('Expected a text scroller');
+    const rect = element.getBoundingClientRect();
+    return [rect.left - view.left, rect.top - view.top, view.right - rect.right, view.bottom - rect.bottom];
+  });
+  assert.ok(
+    bounds.every((edge) => edge >= -1),
+    'tooltip overflow: ' + bounds.join(', '),
+  );
+}
+
 /** @param {import('playwright').Page} page @param {string} output */
 export async function verifyJavaQueries(page, output) {
   const editor = await openEditorSample(page);
@@ -28,7 +64,7 @@ export async function verifyJavaQueries(page, output) {
         file,
         version: 1,
         source,
-        origin: 'fixture-api.jar',
+        origin: 'M:/sample-game/mods/library/build/classes/starsector/modding/scripts/examples/long-directory/fixture-api.jar',
         binding: { name: 'value', owner: 'Library', type: 'java.lang.String', parameters: [], binary: false },
         diagnostics: [
           {
@@ -121,6 +157,20 @@ export async function verifyJavaQueries(page, output) {
   const expandOutline = editor.getByRole('button', { name: '展开大纲', exact: true });
   if (await expandOutline.count()) await expandOutline.click();
   await editor.getByRole('button', { name: 'run', exact: true }).waitFor();
+  const position = await tokenPosition(surface, 'value');
+  const help = editor.locator('.cm-tooltip-hover').filter({ hasText: 'Library.value' });
+  await surface.hover({ position });
+  await checkTooltipBounds(help);
+  const javaMenu = editor.getByRole('button', { name: 'Java 操作', exact: true });
+  await javaMenu.click();
+  const commands = editor.locator('.code-java-tools');
+  await commands.waitFor();
+  await javaMenu.click();
+  await commands.waitFor({ state: 'hidden' });
+  await surface.hover({ position });
+  await checkTooltipBounds(help);
+  await surface.click({ position });
+  await help.waitFor({ state: 'detached' });
   await editor.getByRole('button', { name: '诊断与引用', exact: true }).click();
   await editor.getByRole('button', { name: /示例警告/ }).waitFor();
   assert.equal(await editor.locator('.code-diagnostic-warning').count(), 1);
@@ -219,22 +269,7 @@ export async function verifyJavaQueries(page, output) {
   await editor.getByRole('button', { name: '查找引用', exact: true }).click();
   await editor.getByText('fixture-api.jar', { exact: false }).waitFor();
   await editor.getByRole('button', { name: 'Java 操作', exact: true }).click();
-  const point = await surface.evaluate((element) => {
-    const doc = element.ownerDocument,
-      walker = doc.createTreeWalker(element, 4),
-      bounds = element.getBoundingClientRect();
-    let node;
-    while ((node = walker.nextNode())) {
-      const index = (node.textContent ?? '').indexOf('Library');
-      if (index < 0) continue;
-      const range = doc.createRange();
-      range.setStart(node, index + 1);
-      range.setEnd(node, index + 2);
-      const rect = range.getBoundingClientRect();
-      return { x: rect.x - bounds.x + rect.width / 2, y: rect.y - bounds.y + rect.height / 2 };
-    }
-    throw Error('Expected import type name');
-  });
+  const point = await tokenPosition(surface, 'Library');
   await surface.click({ position: point, modifiers: ['Control'] });
   await editor.getByRole('tab', { name: /引用，只读/ }).waitFor();
   assert.equal(await surface.getAttribute('contenteditable'), 'false');
@@ -291,6 +326,7 @@ export async function verifyJavaQueries(page, output) {
   await verifyGameQueries(page, editor);
   await verifyReferenceWindow(page, editor);
   return [
+    { name: 'hover and completion stay inside the text pane and keep Java actions reachable', pass: true },
     { name: 'method links preserve selection, pause during pending analysis and stay out of copied source', pass: true },
     { name: 'multiline input, bounded Java references, keyboard ends and stale location guards', pass: true },
     {
@@ -350,7 +386,8 @@ async function verifyGameQueries(page, editor) {
   const option = list.locator('li').filter({ hasText: 'lightmg' }).first();
   await option.waitFor();
   const card = root.locator('.cm-completionInfo').filter({ hasText: /32 × 32/ });
-  await card.waitFor();
+  await checkTooltipBounds(card);
+  await checkTooltipBounds(list);
   assert.match(await card.innerText(), /lightmg\.wpn/);
   assert.equal(
     await list.evaluate((el) => {

@@ -2,6 +2,9 @@ import { EditorState, Facet, Prec, type Text } from '@codemirror/state';
 import { hasLongTextLine } from './text-content';
 import {
   type Rect,
+  type HoverTooltipSource,
+  hoverTooltip,
+  tooltips,
   crosshairCursor,
   drawSelection,
   highlightActiveLine,
@@ -69,6 +72,8 @@ export function textLanguageFeatures(path: string | null | undefined, text: Text
 }
 export const textSearchFeatures = [
   EditorState.allowMultipleSelections.of(true),
+  // 以当前正文为边界。窗口还包含工具栏、相邻分栏和独立的结果面板。
+  tooltips({ position: 'absolute', tooltipSpace: (view) => view.scrollDOM.getBoundingClientRect() }),
   drawSelection(),
   rectangularSelection(),
   crosshairCursor(),
@@ -108,6 +113,9 @@ export const textSearchFeatures = [
 ];
 
 export const textCompletionSource = Facet.define<CompletionSource, CompletionSource | undefined>({ combine: (items) => items[0] });
+export function textHover(source: HoverTooltipSource) {
+  return hoverTooltip(source, { hideOnChange: true });
+}
 export function textCompletions(delay: number, source: CompletionSource) {
   return [
     textCompletionSource.of(source),

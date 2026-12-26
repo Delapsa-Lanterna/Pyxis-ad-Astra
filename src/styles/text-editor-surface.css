@@ -16,6 +16,19 @@
   overflow: auto;
   font: 400 12px/20px var(--font-field);
 }
+.text-editor-surface .cm-tooltip-hover,
+.text-editor-surface .cm-tooltip-autocomplete {
+  max-width: 100%;
+}
+.text-editor-surface .cm-tooltip-hover {
+  overflow: auto;
+}
+.text-editor-surface .cm-tooltip-autocomplete {
+  min-width: min(250px, 100%);
+}
+.text-editor-surface .cm-tooltip.cm-tooltip-autocomplete > ul {
+  min-width: 0;
+}
 .text-editor-surface .cm-content {
   padding: 8px 0;
   font-family: var(--font-text-editor);

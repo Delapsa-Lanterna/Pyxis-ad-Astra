@@ -17,7 +17,7 @@ import {
   sameTextContent,
   type TextContent,
 } from './text-content';
-export { textCompletions, textCompletionSource } from './text-features';
+export { textCompletions, textCompletionSource, textHover } from './text-features';
 export {
   readTextContent,
   writeTextContent,

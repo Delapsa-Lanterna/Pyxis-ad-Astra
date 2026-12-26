@@ -1,6 +1,6 @@
 import type { CompletionContext } from '@codemirror/autocomplete';
-import { EditorView, hoverTooltip, keymap, type TooltipView } from '@codemirror/view';
-import { textCompletions, displayOffset, sourceOffset } from '@/shared/runtime/text-document';
+import { EditorView, keymap, type TooltipView } from '@codemirror/view';
+import { textCompletions, textHover, displayOffset, sourceOffset } from '@/shared/runtime/text-document';
 import { fieldTarget } from './code-field-target';
 import { fieldOptions, fieldHelp, optionSource } from './code-field-completion';
 import { fieldGameTarget } from './code-field-schema';
@@ -85,7 +85,7 @@ export function codeFieldExtensions(
         return true;
       },
     }),
-    hoverTooltip(async (view, pos) => {
+    textHover(async (view, pos) => {
       const doc = language.snapshot.value;
       if (!doc || doc.content.text !== view.state.doc || view.composing) return null;
       const point = get(doc, pos);
