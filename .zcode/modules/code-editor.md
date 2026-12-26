@@ -30,7 +30,7 @@
 - `src-tauri/src/services/system_open.rs`：所属工程或正式来源的系统目录打开和文件定位。
 - `src-tauri/src/services/windows.rs`：窗口创建、复用和请求接纳。
 - `src/app/components/file-browser/file-tree-renderers.ts`：目录、文件及受限条目的图标和读取状态展示。
-- `src/app/components/java-analysis/`：Java 诊断、引用和修改预览。
+- `src/app/components/java-analysis/`：Java 诊断、引用、游戏 API 浏览和修改预览。
 - `src/app/components/java-project/`：工程设置、同步与输出展示。
 - `src/app/components/text-file-editing/`：文件标签及排序交互。
 - `src/app/composables/file-browser/use-file-browser.ts`：窗口独立的浏览状态、全目录文件候选、查询及失效接纳。
@@ -119,6 +119,7 @@
 - 文件保存按所属工程、来源目录和实际变化路径分派工程读取、来源刷新及 Java 文档更新。
 - 状态栏按当前文件显示语言或所属分析状态、编码、换行与缩进。Java 大纲消费已接纳的分析投影，分析范围外及其他文件以文本结构交付大纲，定位复用原始 UTF-16 范围。
 - 命令按当前文件语言和读写身份交付，多光标、选区、注释、行操作、折叠和缩进直接使用正文历史。显示设置独立维护字号、自动换行、空白字符、缩进参考线与缩进方式，显式调整文件缩进保留开头的字节顺序标记。
+- API 浏览器与项目文件、项目搜索共用左栏，按包、类型和方法检索当前工程的游戏 API，查看声明、文档、父类型、成员与项目使用位置。声明和调用位置复用正文导航历史。
 - Java 声明、预览、引用、实现和调用方分别绑定 F12、Alt+F12、Shift+F12、Ctrl+F12 和 Ctrl+Alt+H。大纲引用数交付该声明的引用，结果面板保留调用与继承关系的实际源码位置。
 - 诊断可以按当前文件、已打开文件或显式检查的 Java 项目查看，按严重程度、消息和路径筛选。F8 和 Shift+F8 按文件与原文位置循环定位有效结果。标签、行号与正文概览只显示当前核实的错误与警告。
 - Ctrl+. 按当前位置提供 Java 快速修复和成员生成，使用与命令面板相同的选择、取消与焦点交接。生成结果进入修改预览。

@@ -59,9 +59,21 @@
   gap: 2px;
   white-space: pre-wrap;
 }
+.code-api {
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.code-api .code-region-title {
+  margin-block: 10px 2px;
+}
+.code-api .code-location {
+  margin-block: 2px;
+  overflow-wrap: anywhere;
+}
 .code-outline-row .code-outline-entry {
   min-width: 0;
 }
+.code-api,
 .code-outline {
   height: 100%;
   padding: 8px;

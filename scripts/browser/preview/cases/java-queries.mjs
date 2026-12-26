@@ -66,6 +66,29 @@ export async function verifyJavaQueries(page, output) {
           },
         ],
       };
+      const method = {
+        typeName: 'pkg.Library',
+        name: 'value',
+        signature: 'String value()',
+        key: 'value()',
+        origin: 'fixture-api.jar',
+        kind: 'method',
+      };
+      const start = source.indexOf('value()'),
+        column = start - source.lastIndexOf('\n', start);
+      workspace.javaQueries.catalog.set('apiMethods::value:0', { total: 1, entries: [method] });
+      workspace.javaQueries.catalog.set('member:pkg.Library:value():0', {
+        total: 1,
+        entries: [{ ...method, kind: 'class', name: 'Library' }],
+        declaration: {
+          file: reference,
+          version: 1,
+          range: { start: librarySource.indexOf('value'), end: librarySource.indexOf('value') + 5 },
+        },
+        locations: [
+          { file, version: 1, line: 3, column, range: { start, end: start + 5 }, context: 'Orbit.run', sample: source.split('\r\n')[2] },
+        ],
+      });
       workspace.javaQueries.facts.set(file, fact);
       workspace.javaQueries.facts.set(reference, {
         ...fact,
@@ -177,6 +200,29 @@ export async function verifyJavaQueries(page, output) {
   assert.equal(await surface.getAttribute('contenteditable'), 'false');
   assert.equal(await editor.getByRole('button', { name: '保存', exact: true }).isDisabled(), true);
   await editor.locator('.code-editor').screenshot({ path: join(output, 'java-queries.png') });
+  await root.getByRole('button', { name: '游戏 API 浏览器' }).click();
+  const api = root.getByRole('complementary', { name: '游戏 API 浏览器' }),
+    input = api.getByRole('textbox', { name: '搜索游戏 API' });
+  await api.getByRole('button', { name: '方法', exact: true }).click();
+  await input.fill('value');
+  await api.getByText('String value()', { exact: true }).waitFor();
+  await input.press('Enter');
+  await api.getByRole('button', { name: /Orbit.run/ }).click();
+  const column = source.indexOf('value()') - source.lastIndexOf('\n');
+  await root
+    .locator('.code-editor-status')
+    .filter({ hasText: '行 3，列 ' + column })
+    .waitFor();
+  assert.equal(await surface.getAttribute('contenteditable'), 'true');
+  await api.getByRole('button', { name: '打开声明' }).click();
+  await root.locator('.code-editor-status').filter({ hasText: '行 1，列 31' }).waitFor();
+  assert.equal(await surface.getAttribute('contenteditable'), 'false');
+  await api.getByRole('button', { name: '返回' }).click();
+  assert.equal(await input.inputValue(), 'value');
+  await input.press('Escape');
+  assert.equal(await input.inputValue(), '');
+  await input.press('Escape');
+  await api.waitFor({ state: 'hidden' });
   await surface.click({ button: 'right' });
   assert.ok(await editor.getByText('复制', { exact: true }).count());
   assert.equal(await editor.getByText('粘贴', { exact: true }).count(), 0);
@@ -194,5 +240,7 @@ export async function verifyJavaQueries(page, output) {
     .waitFor();
   assert.equal(await editor.getByRole('tab', { name: /引用，只读/ }).count(), 0);
   assert.equal(await editor.getByRole('status').filter({ hasText: 'Java 分析就绪' }).count(), 1);
-  return [{ name: 'fixture diagnostics, outline, references, Ctrl-click import declaration and read-only snapshot', pass: true }];
+  return [
+    { name: 'fixture diagnostics, outline, references, API navigation, Ctrl-click import declaration and read-only snapshot', pass: true },
+  ];
 }

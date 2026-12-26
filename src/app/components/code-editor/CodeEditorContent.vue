@@ -47,6 +47,16 @@
           path="M10 6a4 4 0 1 1-8 0 4 4 0 1 1 8 0zm-1 3 5 5M2 14h5"
           @click="searchShown ? closeSearch() : projectSearch(false)"
         />
+        <n-button
+          size="tiny"
+          quaternary
+          aria-label="游戏 API 浏览器"
+          title="游戏 API 浏览器"
+          :aria-pressed="apiShown"
+          :type="apiShown ? 'primary' : 'default'"
+          @click="apiShown ? closeSearch() : showApi()"
+          >API</n-button
+        >
       </template>
     </TextFileTabs>
     <CodeFileDialog v-if="project" :actions="host.fileActions" />
@@ -173,18 +183,19 @@
       v-model:tree="treeShown"
       v-model:outline="outlineShown"
       :active="Boolean(active)"
-      :searching="searchShown"
+      :searching="searchShown || apiShown"
       :results="panel"
       :overview="showOverview"
     >
       <template #tree
         ><CodeProjectTree
           v-if="project"
-          v-show="!searchShown"
+          v-show="!searchShown && !apiShown"
           :project="project"
           :files="host.fileActions"
-          :active-path="treeShown && !searchShown && !showOverview ? active?.path.value : undefined"
+          :active-path="treeShown && !searchShown && !apiShown && !showOverview ? active?.path.value : undefined"
         />
+        <JavaApiBrowser :visible="apiShown" :analysis="analysis" @close="closeSearch" @focus="focusWorkspace" />
         <CodeSearch v-if="project" ref="finder" :visible="searchShown" :host="host" @close="closeSearch" @focus="focusWorkspace" />
       </template>
       <template #outline>
@@ -298,6 +309,7 @@ import CodeOverview from './CodeOverview.vue';
 import CodeToolButton from './CodeToolButton.vue';
 import TextFileTabs from '@/app/components/text-file-editing/TextFileTabs.vue';
 import CodeOutline from './CodeOutline.vue';
+import JavaApiBrowser from '@/app/components/java-analysis/JavaApiBrowser.vue';
 import JavaEditorPanels from '@/app/components/java-analysis/JavaEditorPanels.vue';
 import { useWindowShortcuts } from '@/app/composables/use-window-shortcuts';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
@@ -337,16 +349,25 @@ const showOverview = computed(() => overview.value || !active.value);
 const treeShown = ref(true),
   outlineShown = ref(false);
 const finder = useTemplateRef<InstanceType<typeof CodeSearch>>('finder');
-const searchShown = ref(false);
+const searchShown = ref(false),
+  apiShown = ref(false);
 let restoreTree = true;
 watch(treeShown, (shown) => {
-  if (!shown) searchShown.value = false;
+  if (!shown) searchShown.value = apiShown.value = false;
 });
-function projectSearch(replace: boolean) {
-  if (!searchShown.value) restoreTree = treeShown.value;
-  treeShown.value = searchShown.value = true;
+function openSide(api: boolean) {
+  if (!apiShown.value && !searchShown.value) restoreTree = treeShown.value;
+  treeShown.value = true;
+  apiShown.value = api;
+  searchShown.value = !api;
   javaTools.value = false;
   if (palette.value?.shown) palette.value.close();
+}
+function showApi() {
+  openSide(true);
+}
+function projectSearch(replace: boolean) {
+  openSide(false);
   const state = !showOverview.value ? active.value?.document.state.value : undefined;
   const selection = state?.selection.main;
   const term =
@@ -356,7 +377,7 @@ function projectSearch(replace: boolean) {
   finder.value?.open(replace, term?.includes('\n') ? undefined : term);
 }
 function closeSearch() {
-  searchShown.value = false;
+  searchShown.value = apiShown.value = false;
   treeShown.value = restoreTree;
   focusWorkspace();
 }
@@ -417,6 +438,7 @@ const commands = useEditorCommands(host, {
   showOverview: openOverview,
   search: () => surface.value?.search(),
   projectSearch,
+  showApi,
   rename,
   reopen,
   tree: treeShown,
@@ -631,7 +653,7 @@ function escape() {
   else if (focused?.closest('.code-project-tools')) project?.setSearch('');
   else if (focused?.closest('input, textarea, select')) focused.closest<HTMLElement>('input, textarea, select')!.blur();
   else if (!showOverview.value && actions.dismissSignature()) return;
-  else if (searchShown.value) closeSearch();
+  else if (searchShown.value || apiShown.value) closeSearch();
   else if (!showOverview.value && panel.value) panel.value = false;
   else {
     run(closeCurrentWindow);
