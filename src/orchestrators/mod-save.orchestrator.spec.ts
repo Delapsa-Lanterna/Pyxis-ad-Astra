@@ -117,6 +117,19 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 describe('Mod save coordination', () => {
+  it('reports only pending local paths for file operations without saving or disclosing handles', async () => {
+    coordinatorFixture(feedback(), () => false);
+    const a = editor('a'),
+      b = editor('b'),
+      other = editor('c', 'other');
+    b.dirty.value = false;
+    const request = { target: { sessionId: 'a', modRoot: 'M:/a' }, action: { kind: 'pendingPaths' as const } };
+    await expect(requestWindowSave('main', request)).resolves.toEqual({ kind: 'paths', paths: ['M:/a/a'] });
+    b.participant.saving.value = true;
+    await expect(requestWindowSave('main', request)).resolves.toEqual({ kind: 'paths', paths: ['M:/a/a', 'M:/a/b'] });
+    for (const file of [a, b, other]) expect(file.save).not.toHaveBeenCalled();
+  });
+
   it('only includes the selected sessions and saves linked texts once even with a clean lead', async () => {
     const a = editor('a'),
       b = editor('b'),

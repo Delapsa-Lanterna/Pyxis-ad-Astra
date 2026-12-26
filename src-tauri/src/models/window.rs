@@ -58,6 +58,7 @@ pub enum WindowSaveAction {
         participants: Vec<WindowSaveParticipant>,
     },
     List,
+    PendingPaths,
     Prepare {
         preparation: WindowSavePreparation,
     },
@@ -99,6 +100,9 @@ pub struct WindowSaveMessage {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum WindowSaveReply {
+    Paths {
+        paths: Vec<String>,
+    },
     Participants {
         participants: Vec<WindowSaveParticipant>,
     },

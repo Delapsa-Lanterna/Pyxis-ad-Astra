@@ -43,9 +43,9 @@ export function useCodeEditorWindow(view?: () => EditorView | undefined) {
     host,
     project,
     async () => {
-      const reply = await requestWindowSave('main', { target: context.identity, action: { kind: 'list' } });
-      if (reply.kind !== 'participants') throw new AppError('文件操作收到无效的文档清单');
-      return reply.participants.flatMap((item) => item.paths);
+      const reply = await requestWindowSave('main', { target: context.identity, action: { kind: 'pendingPaths' } });
+      if (reply.kind !== 'paths') throw new AppError('文件操作收到无效的路径清单');
+      return reply.paths;
     },
     () => settleSavedContent(context.identity.modRoot),
     analysis.browse,

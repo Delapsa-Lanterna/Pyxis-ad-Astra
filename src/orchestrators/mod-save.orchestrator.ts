@@ -158,31 +158,33 @@ export function createModSaveCoordinator(feedback: WindowFeedback, closing: () =
               throw new AppError('输入提交已取消，请继续编辑后重试', { action: 'save-mod' });
         }
       }
+      const pending = participants(target, action.kind === 'list' || action.kind === 'pendingPaths' ? null : action.paths).filter(
+        ({ members }) =>
+          members.some(
+            (participant) =>
+              participant.editing!.dirty.value ||
+              participant.editing!.draftSession.inputs.dirty.value ||
+              participant.saving.value ||
+              saveCommands.isSaveQueued(participant),
+          ),
+      );
+      if (action.kind === 'pendingPaths')
+        return { kind: 'paths', paths: [...new Set(pending.flatMap(({ members }) => savePaths(members)))] };
       return {
         kind: 'participants',
-        participants: participants(target, action.kind === 'list' ? null : action.paths)
-          .filter(({ members }) =>
-            members.some(
-              (participant) =>
-                participant.editing!.dirty.value ||
-                participant.editing!.draftSession.inputs.dirty.value ||
-                participant.saving.value ||
-                saveCommands.isSaveQueued(participant),
-            ),
-          )
-          .map(({ id, participant, members }) => {
-            const captureKey = action.kind === 'capture' ? crypto.randomUUID() : undefined;
-            if (captureKey) {
-              const current = members.map((member) => captureDocument(member));
-              captures.set(captureKey, () => current.every((check) => check()));
-            }
-            return {
-              handle: { id, receiver: label, generation, targetKey: saveTargetKey(participant) },
-              label: members.length > 1 ? '关联文本 (' + members.length + ')' : participant.editing!.label,
-              paths: savePaths(members),
-              captureKey,
-            };
-          }),
+        participants: pending.map(({ id, participant, members }) => {
+          const captureKey = action.kind === 'capture' ? crypto.randomUUID() : undefined;
+          if (captureKey) {
+            const current = members.map((member) => captureDocument(member));
+            captures.set(captureKey, () => current.every((check) => check()));
+          }
+          return {
+            handle: { id, receiver: label, generation, targetKey: saveTargetKey(participant) },
+            label: members.length > 1 ? '关联文本 (' + members.length + ')' : participant.editing!.label,
+            paths: savePaths(members),
+            captureKey,
+          };
+        }),
       };
     }
     const entry = action.participant,

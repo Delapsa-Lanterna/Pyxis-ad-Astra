@@ -383,13 +383,22 @@ impl WindowRegistry {
         receiver: &str,
         request: WindowSaveRequest,
     ) -> AppResult<WindowSaveMessage> {
-        let batch = matches!(
-            request.action,
+        let permitted = match &request.action {
             WindowSaveAction::Batch
-                | WindowSaveAction::Prepare { .. }
-                | WindowSaveAction::Retry { .. }
-        );
-        if (batch && receiver != "main") || (!batch && owner != "main") {
+            | WindowSaveAction::Prepare { .. }
+            | WindowSaveAction::Retry { .. } => receiver == "main",
+            WindowSaveAction::PendingPaths => {
+                receiver == "main"
+                    && self.instances.get(owner).is_some_and(|instance| {
+                        matches!(instance.identity, WindowIdentity::CodeEditor { .. })
+                    })
+            }
+            WindowSaveAction::List
+            | WindowSaveAction::Capture { .. }
+            | WindowSaveAction::Finish { .. }
+            | WindowSaveAction::Save { .. } => owner == "main",
+        };
+        if !permitted {
             return Err(AppError::message(
                 "window.save_owner",
                 "保存请求不属于主窗口",
@@ -1700,6 +1709,50 @@ mod tests {
         assert!(state.receive_save("main", "main", save.clone()).is_err());
         state.register_save_receiver(&child, Channel::new(|_| Ok(())));
         assert!(state.receive_save("main", &child, save).is_err());
+    }
+
+    #[test]
+    fn code_editor_queries_main_paths_without_authorizing_participant_enumeration() {
+        let mut state = WindowRegistry::default();
+        let code = state.register(
+            WindowIdentity::CodeEditor {
+                session_id: "s".into(),
+                mod_root: "M:/mod".into(),
+            },
+            "code".into(),
+            ManagedWindowInput::CodeEditor,
+        );
+        let spec = register(&mut state, identity("weapon", "M:/mod", "s"));
+        let channel = || Channel::new(|_| Ok(()));
+        let generation = state.register_save_receiver("main", channel());
+        state.register_save_receiver(&spec, channel());
+        let mut request: WindowSaveRequest = serde_json::from_value(serde_json::json!({
+          "target":{"sessionId":"s","modRoot":"M:/mod"},"action":{"kind":"pendingPaths"}
+        }))
+        .unwrap();
+        assert!(state.receive_save(&spec, "main", request.clone()).is_err());
+        assert!(state.receive_save(&code, &spec, request.clone()).is_err());
+        assert!(state.receive_save("main", "main", request.clone()).is_err());
+        let message = state.receive_save(&code, "main", request.clone()).unwrap();
+        let result = WindowSaveReply::Paths {
+            paths: vec!["M:/mod/file".into()],
+        };
+        assert_eq!(
+            serde_json::to_value(&result).unwrap(),
+            serde_json::json!({"kind":"paths","paths":["M:/mod/file"]})
+        );
+        state.finish_save("main", message.request_id, generation, Ok(result));
+        assert!(
+            matches!(&state.save_requests[&message.request_id].result,Some(Ok(WindowSaveReply::Paths{paths})) if paths.len()==1)
+        );
+        request.target.session_id = "other".into();
+        assert!(state.receive_save(&code, "main", request.clone()).is_err());
+        request.target.session_id = "s".into();
+        request.target.mod_root = "M:/other".into();
+        assert!(state.receive_save(&code, "main", request.clone()).is_err());
+        request.target.mod_root = "M:/mod".into();
+        request.action = WindowSaveAction::List;
+        assert!(state.receive_save(&code, "main", request).is_err());
     }
 
     #[test]

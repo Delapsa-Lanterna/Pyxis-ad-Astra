@@ -105,6 +105,7 @@ export interface WindowSaveRequest {
   action:
     | { kind: 'batch' }
     | { kind: 'retry'; participants: WindowSaveParticipant[] }
+    | { kind: 'pendingPaths' }
     | { kind: 'list' }
     | { kind: 'prepare'; preparation: WindowSavePreparation }
     | { kind: 'capture' | 'finish'; paths: string[] | null }
@@ -120,7 +121,9 @@ export interface WindowSaveMessage {
   request: WindowSaveRequest;
 }
 export type WindowSaveReply =
-  { kind: 'participants'; participants: WindowSaveParticipant[] } | { kind: 'results'; items: WindowSaveItem[] };
+  | { kind: 'paths'; paths: string[] }
+  | { kind: 'participants'; participants: WindowSaveParticipant[] }
+  | { kind: 'results'; items: WindowSaveItem[] };
 export type CloseScope = { kind: 'window' } | { kind: 'sessions'; sessionIds: string[] } | { kind: 'application' };
 export type ClosePhase = 'hold' | 'settle' | 'prepare' | 'confirm' | 'beginSave' | 'save' | 'verify' | 'flush' | 'resume';
 export interface CloseDocument {

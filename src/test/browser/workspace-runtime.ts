@@ -618,6 +618,26 @@ export function createBrowserWorkspace(
         const recipient = String(args.receiver);
         const registration = saveReceivers.get(recipient);
         const request = args.request as T.WindowSaveRequest;
+        const kind = request.action.kind;
+        const allowed =
+          kind === 'batch' || kind === 'retry' || kind === 'prepare'
+            ? recipient === 'main'
+            : kind === 'pendingPaths'
+              ? recipient === 'main' && current.context?.identity.type === 'code-editor'
+              : label === 'main';
+        if (!allowed) throw new Error('保存请求不属于主窗口');
+        for (const key of [label, recipient]) {
+          if (key === 'main') continue;
+          const identity = windows.get(key)?.context?.identity;
+          if (
+            !identity ||
+            !('sessionId' in identity) ||
+            identity.sessionId !== request.target.sessionId ||
+            normalizeFsPath(identity.modRoot) !== normalizeFsPath(request.target.modRoot)
+          )
+            throw new Error('保存窗口的项目已变化');
+        }
+
         if (!registration) throw new Error('保存窗口尚未就绪');
         const { generation, channel } = registration;
         if (request.action.kind === 'save') {

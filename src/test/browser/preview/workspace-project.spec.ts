@@ -52,6 +52,30 @@ async function createSessionRequest(modRoot: string, caller: 'main' | 'owner' | 
 }
 
 describe('complete browser workspace fixtures', () => {
+  it('reserves the participant list for the main window and permits only a project-scoped path request', async () => {
+    const { workspace, project, label } = await createSessionRequest(workspaceRoots[0]!, 'owner');
+    const { sessionId, modRoot } = project.manifest;
+    const channel = { onmessage: vi.fn<(message: T.WindowSaveMessage) => void>() };
+    const generation = await workspace.invoke('main', 'register_window_save_receiver', { channel });
+    const run = (kind: string, root = modRoot) =>
+      workspace.invoke(label, 'request_window_save', {
+        receiver: 'main',
+        request: { target: { sessionId, modRoot: root }, action: { kind } },
+      });
+    try {
+      await expect(run('list')).rejects.toThrow('保存请求不属于主窗口');
+      await expect(run('pendingPaths', modRoot + '/other')).rejects.toThrow('保存窗口的项目已变化');
+      const pending = run('pendingPaths');
+      expect(channel.onmessage).toHaveBeenCalledOnce();
+      const [{ requestId }] = channel.onmessage.mock.lastCall!;
+      const result = { kind: 'paths', paths: [modRoot + '/mod_info.json'] };
+      await workspace.invoke('main', 'reply_window_save', { requestId, generation, result });
+      await expect(pending).resolves.toEqual(result);
+    } finally {
+      await workspace.invoke('main', 'unregister_window_save_receiver', { generation });
+    }
+  });
+
   it('releases pending saves on replacement and ignores replies and releases from stale generations', async () => {
     const { workspace, project, label } = await createSessionRequest(workspaceRoots[0]!, 'owner');
     const { sessionId, modRoot } = project.manifest;
