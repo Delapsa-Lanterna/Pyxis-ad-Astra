@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import cases from '@/test/fixtures/json-composition.json';
 import {
   composeJson,
+  projectJsonLayers,
   compositionOrigin,
   compositionPath,
   editComposedJson,
@@ -252,4 +253,30 @@ it('preserves numeric dictionary-key origins before inspecting nested arrays', (
   expect(compositionOrigin(local, composition, ['changes', '0'])).toBe('base');
   expect(compositionOrigin(local, composition, ['changes', '1'])).toBeNull();
   expect(compositionOrigin(local, composition, ['changes', '0', 'offsets', '1'])).toBe('base');
+});
+
+describe('read-only field projections', () => {
+  const group = (name: string) => ({ effects: [{ script: name }] });
+  const path = (index: number) => ['groups', String(index), 'effects', '0', 'script'];
+  it('maps a displayed array entry to the exact source object, including clear instructions', () => {
+    const base = { data: { groups: [group('a')], plugins: { '0': 'same' } }, replace: false };
+    const mid = { data: { groups: ['core_clearArray', group('b')], plugins: { '0': 'same' } }, replace: false };
+    const local = { data: { groups: [group('c')] }, replace: false };
+    const result = projectJsonLayers([base, mid, local]);
+    expect(result.data).toEqual({ groups: [group('b'), group('c')], plugins: { '0': 'same' } });
+    expect(result.origin(path(0))).toEqual({ layer: mid, path: path(1) });
+    expect(result.origin(path(1))).toEqual({ layer: local, path: path(0) });
+    expect(result.origin(path(2))).toBeNull();
+    expect(result.origin(['plugins', '0'])?.layer).toBe(mid);
+    expect(projectJsonLayers([base, mid], ['0']).origin(['plugins', '0'])?.layer).toBe(base);
+    expect(projectJsonLayers([base, mid], ['groups']).origin(path(0))?.layer).toBe(base);
+  });
+  it('keeps the last replacement through a supplemental layer and a local replacement', () => {
+    const make = (id: string, replace = false) => ({ replace, data: { entries: [{ id }] } });
+    const layers = [make('a'), make('b', true), make('c')];
+    expect(projectJsonLayers(layers).origin(['entries', '0', 'id'])?.layer).toBe(layers[1]);
+    layers.push(make('d', true));
+    expect(projectJsonLayers(layers).origin(['entries', '0', 'id'])?.layer).toBe(layers[3]);
+    expect(projectJsonLayers([]).origin(['entries'])).toBeNull();
+  });
 });

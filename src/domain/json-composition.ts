@@ -14,7 +14,10 @@ export function compositionForDraft(composition: JsonComposition | undefined, re
   return composition && replacement ? { ...composition, replace: true } : composition;
 }
 
-export function composeJson(local: RowData, composition?: JsonComposition): RowData {
+type ValueLayer = Pick<JsonComposition['layers'][number], 'data' | 'replace'>;
+type Composition<T extends ValueLayer> = Omit<JsonComposition, 'layers'> & { layers: readonly T[] };
+
+export function composeJson<T extends ValueLayer>(local: RowData, composition?: Composition<T>): RowData {
   if (!composition || composition.replace) return local;
   const override = composition.layers.findLast((layer) => layer.replace);
   if (override) return deepClone(override.data);
@@ -76,45 +79,42 @@ export function setCompositionValue(local: RowData, path: readonly string[], val
   return result;
 }
 
-type SourceLayer = JsonComposition['layers'][number];
-type PathInput = { value: JsonValue; layer: SourceLayer | null };
+type PathInput<T> = { value: JsonValue; layer: T | null };
 
 // Arrays append or replace whole items. Their displayed indices are never paths to overrides of inherited fields.
-function arraySource(inputs: PathInput[], base: SourceLayer, path: string[], depth: number) {
+function arraySource<T extends ValueLayer>(inputs: PathInput<T>[], base: T, path: string[], depth: number) {
   const index = Number(path[depth + 1]);
   let length = 0,
-    source: SourceLayer | null = null;
+    origin: { source: T; path: string[] } | null = null;
   for (const { value, layer } of inputs) {
     if (!Array.isArray(value)) continue;
     if (layer !== base && arrayReplaces(path[depth]!, length, value)) {
       length = 0;
-      source = null;
+      origin = null;
     }
     const start = layer === base ? 0 : arrayStart(value);
     const offset = index - length + start;
     if (offset >= start && offset < value.length) {
-      source =
-        layer && compositionValue(layer.data, [...path.slice(0, depth + 1), String(offset), ...path.slice(depth + 2)]) !== undefined
-          ? layer
-          : null;
+      const original = [...path.slice(0, depth + 1), String(offset), ...path.slice(depth + 2)];
+      origin = layer && compositionValue(layer.data, original) !== undefined ? { source: layer, path: original } : null;
     }
     length += value.length - start;
   }
-  return source;
+  return origin ?? { source: null, path };
 }
 
 // Follow only the selected path. Rebuilding the whole document for each field also visits unrelated values and drafts.
-function compositionField(local: RowData, composition: JsonComposition, path: string[]) {
+function compositionField<T extends ValueLayer>(local: RowData, composition: Composition<T>, path: string[]) {
   const base = composition.layers[0];
-  const empty = { source: null, restore: false };
+  const empty = { source: null, restore: false, path };
   if (!base || composition.replace || !path.length) return empty;
   const override = composition.layers.findLast((layer) => layer.replace);
-  if (override) return compositionValue(override.data, path) === undefined ? empty : { source: override, restore: false };
+  if (override) return compositionValue(override.data, path) === undefined ? empty : { source: override, restore: false, path };
 
-  let inputs: PathInput[] = composition.layers.map((layer) => ({ value: layer.data, layer }));
+  let inputs: PathInput<T>[] = composition.layers.map((layer) => ({ value: layer.data, layer }));
   inputs.push({ value: local, layer: null });
   for (const [depth, key] of path.entries()) {
-    const next: PathInput[] = [];
+    const next: PathInput<T>[] = [];
     const excluded = composition.excluded.includes(key);
     for (const { value, layer } of inputs) {
       if (excluded && layer !== base) continue;
@@ -122,12 +122,25 @@ function compositionField(local: RowData, composition: JsonComposition, path: st
     }
     const last = next.at(-1);
     if (!last) return empty;
-    if (depth === path.length - 1) return { source: last.layer, restore: last.layer === null && next.length > 1 };
-    if (Array.isArray(last.value)) return { source: arraySource(next, base, path, depth), restore: false };
+    if (depth === path.length - 1) return { source: last.layer, path, restore: last.layer === null && next.length > 1 };
+    if (Array.isArray(last.value)) return { ...arraySource(next, base, path, depth), restore: false };
     if (!isRowData(last.value)) return empty;
     inputs = next;
   }
   return empty;
+}
+
+/** Read-only projections retain the author's layer and physical array indices without creating write targets. */
+export function projectJsonLayers<T extends ValueLayer>(layers: readonly T[], excluded: string[] = []) {
+  const composition = { layers, excluded, replace: false };
+  const data = composeJson({}, composition);
+  return {
+    data,
+    origin(path: string[]) {
+      const match = compositionField({}, composition, path);
+      return match.source ? { layer: match.source, path: match.path } : null;
+    },
+  };
 }
 
 export function compositionOrigin(local: RowData, composition: JsonComposition, path: string[]): string | null {
