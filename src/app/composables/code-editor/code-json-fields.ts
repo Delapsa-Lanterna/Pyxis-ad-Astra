@@ -1,11 +1,10 @@
 import { jsonSourcePositions, projectJsonValue } from '@/domain/json-document';
-import { referenceKind } from '@/domain/schema/entity-uses';
 import { isRowData } from '@/shared/lib/row-data';
 import type { FieldSchema } from '@/domain/schema/schema.types';
 import type { JsonFileContent, FileSpan, FileText, JsonValue, RowData } from '@/shared/types';
 import type { GameCheck } from './use-game-problems';
 import { precedingIndex } from './code-field-position';
-import { childSchema, codeSchema } from './code-field-schema';
+import { childSchema, codeSchema, fieldGameTarget } from './code-field-schema';
 
 export interface JsonPoint {
   gap?: { index: number; before: string; after: string };
@@ -118,7 +117,7 @@ export function codeJsonFields(file: JsonFileContent, text: string, relative: st
       const { field, range, value } = point;
       if (!field || typeof value !== 'string' || !value.trim()) return;
       if (field.source?.startsWith('hull:')) slots.push(point);
-      const target = field.type === 'path-image' ? 'texture' : referenceKind(field.source);
+      const target = fieldGameTarget(field);
       if (target) games.push({ target, value: value.trim(), range });
     }
     function walk(id: number, path: string, value: JsonValue, field?: FieldSchema) {

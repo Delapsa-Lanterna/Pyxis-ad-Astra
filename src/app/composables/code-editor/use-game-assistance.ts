@@ -105,10 +105,17 @@ export function useGameAssistance(host: ScanHost, visit: ReturnType<typeof useJa
     await locateConfiguration(choice.record, recordIdentity(choice.record), visit);
   }
 
-  async function complete(context: CompletionContext, { target, value }: GameValue, from: number, to: number, field?: FieldTarget) {
+  async function complete(
+    context: CompletionContext,
+    { target, value }: GameValue,
+    from: number,
+    to: number,
+    field?: FieldTarget,
+    live: () => boolean = () => true,
+  ) {
     const prefix = field?.prefix ?? gamePrefix(context, value, from, to);
     const inputs = catalog.inputs.value;
-    const current = () => catalog.inputs.value === inputs;
+    const current = () => catalog.inputs.value === inputs && live();
     try {
       const data = await catalog.read(target, prefix);
       if (!data || context.aborted || !current()) return null;

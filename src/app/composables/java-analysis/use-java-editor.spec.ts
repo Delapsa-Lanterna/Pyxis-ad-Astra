@@ -1077,6 +1077,9 @@ it('resolves a type before the first tab and drops stale lookups when its source
     declaration: { file, version: 1, range: { start: 14, end: 19 } },
   };
   mocks.browse.mockResolvedValue(match);
+  await analysis.openType('Orbit', () => false);
+  expect(mocks.browse).not.toHaveBeenCalled();
+  expect(host.documents).toHaveLength(0);
   await analysis.openType('Orbit');
   expect(mocks.start).toHaveBeenCalledOnce();
   expect(mocks.browse).toHaveBeenCalledWith({ purpose: 'type', name: 'Orbit' });

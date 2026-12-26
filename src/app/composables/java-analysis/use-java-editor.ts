@@ -367,17 +367,20 @@ export function useJavaEditor(
         : null;
     }, 2);
   }
-  async function openType(name: string) {
-    const match = await browse({ purpose: 'type', name });
+  async function openType(name: string, current: () => boolean = () => true) {
+    const match = await browse({ purpose: 'type', name }, current);
+    if (!current()) return;
     if (!match) throw new AppError('工程已变化，请重新定位类型');
     if (match.declaration) return locate(match.declaration);
     const found = await scripts?.lookup(name, (path) => {
       const file = host.documents.find((item) => normalizeFsPath(path) === normalizeFsPath(item.path.value));
       return file ? writeTextContent(file.document.content.value) : undefined;
     });
+    if (!current()) return;
     if (!found || javaPath(found.file)) throw new AppError('当前源码与类路径中找不到声明：' + name);
     const { file, source } = found;
     const result = await serialize(() => inspectJavaEditor(file, 0, 'document', source), 2);
+    if (!current()) return;
     const target = result.outline.find(
       (row) => row.kind.endsWith('Declaration') && row.kind !== 'MethodDeclaration' && row.detail === name,
     );

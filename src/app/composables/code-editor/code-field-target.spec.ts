@@ -2,6 +2,7 @@ import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { history, undo } from '@codemirror/commands';
 import { CompletionContext } from '@codemirror/autocomplete';
+import { fieldLink } from './code-field-extensions';
 import { fieldOptions } from './code-field-completion';
 import { it, expect, vi } from 'vitest';
 import { readTextContent } from '@/shared/runtime/text-content';
@@ -163,4 +164,20 @@ it('joins localized fixed choices, dynamic values and slot lists without suggest
   expect(slots?.map((x) => x.label)).toEqual(['B']);
   const list = await options('id,tags\na,"damage, tes|"', 'hull.csv');
   expect(list?.map((x) => x.label)).toEqual(['test']);
+});
+
+it('navigates only script and game values, leaving headers, ordinary keys and shadowed physical cells alone', () => {
+  const text = '{"everyFrameEffect":"demo.Lamp","turretSprite":"graphics/a.png"}';
+  const result = inspectBrowserDraft('json', text);
+  if (result.kind !== 'json') throw Error('expected JSON');
+  const fields = codeJsonFields(result.file, text, 'sample.wpn');
+  expect(fieldLink(fields.locate(text.indexOf('every')))).toBeUndefined();
+  expect(fieldLink(fields.locate(text.indexOf('Lamp')))).toEqual({ target: 'java', value: 'demo.Lamp' });
+  expect(fieldLink(fields.locate(text.indexOf('a.png')))).toEqual({ target: 'texture', value: 'graphics/a.png' });
+  const cells = 'id,script,script\r\na,demo.First,demo.Last';
+  const data = inspectBrowserDraft('csv', cells);
+  if (data.kind !== 'csv') throw Error('expected CSV');
+  const parsed = codeCsvFields(data, cells, 'h.csv', [['hullmods', 'h.csv']]);
+  for (const name of ['script', 'First']) expect(fieldLink(parsed.locate(cells.indexOf(name)))).toBeUndefined();
+  expect(fieldLink(parsed.locate(cells.indexOf('Last')))).toEqual({ target: 'java', value: 'demo.Last' });
 });

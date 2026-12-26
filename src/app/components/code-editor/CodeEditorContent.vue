@@ -310,6 +310,7 @@ import CodePalette from './CodePalette.vue';
 import CodeProblems from './CodeProblems.vue';
 import CodeConfigurationUses from './CodeConfigurationUses.vue';
 import { useCodeConfiguration } from '@/app/composables/code-editor/use-code-configuration';
+import { codeFieldExtensions } from '@/app/composables/code-editor/code-field-extensions';
 import { useCodeLanguage } from '@/app/composables/code-editor/use-code-language';
 import { useGameProblems } from '@/app/composables/code-editor/use-game-problems';
 import { useCodeProblems } from '@/app/composables/code-editor/use-code-problems';
@@ -508,9 +509,11 @@ const jumpKey = Prec.highest(
     },
   ]),
 );
+const fieldExtensions = codeFieldExtensions(language, host.game, analysis, (error) => feedback.error(error, '配置字段操作失败'));
 const extensions = computed(() => [
   jumpKey,
   textView.extensions.value,
+  ...(syntax.value === 'json' || syntax.value === 'csv' ? [fieldExtensions] : []),
   ...(marks.value?.extensions ?? []),
   ...(semantic.value ? [analysis.extensions.value] : []),
   ...(analysis.canEdit.value ? [actions.extensions.value] : []),

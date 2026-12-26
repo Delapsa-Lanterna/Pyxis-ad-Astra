@@ -1,3 +1,4 @@
+import { referenceKind } from '@/domain/schema/entity-uses';
 import { compositionPath } from '@/domain/json-composition';
 import { entitySchema, schemaForSource } from '@/domain/schema/config-schema-registry';
 import { schemaFieldVariant, schemaFieldVisible } from '@/domain/schema/schema-values';
@@ -107,4 +108,8 @@ export function childSchema(parent: FieldSchema | undefined, key: string, value:
     if (!field && !parent.reservedKeys?.includes(key)) field = parent.valueSchema;
   }
   return field?.variants ? schemaFieldVariant(field, value) : field;
+}
+
+export function fieldGameTarget(field?: FieldSchema) {
+  return field?.type === 'path-image' ? 'texture' : referenceKind(field?.source);
 }

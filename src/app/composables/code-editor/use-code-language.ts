@@ -1,5 +1,6 @@
 import { computed, shallowRef, watch, type Ref } from 'vue';
 import { inspectCodeDocument } from '@/services/code-editor.service';
+import { querySourceOptionCatalog } from '@/services/source-catalog.service';
 import { queryHullSlotLayout } from '@/services/hull-reference.service';
 import { useQueryReadOwner } from '@/app/composables/use-query-read-owner';
 import type { TextFile } from '@/app/composables/text-file-editing/use-text-file';
@@ -74,10 +75,28 @@ export function useCodeLanguage(host: ScanHost & { active: Readonly<Ref<TextFile
   function read() {
     return load?.();
   }
-  async function slots(doc: FieldDocument) {
+  async function slots(doc: FieldDocument, recovered?: JsonFields) {
+    if (recovered) {
+      if (unsavedHulls.value && recovered.schema?.kind !== 'ship') return;
+      let result: SlotLayout | undefined;
+      await owner.consume('completion', doc, (signal) => readCodeSlots(recovered, doc.root.sessionId!, signal, queryHullSlotLayout), {
+        ready: (value) => {
+          result = value;
+        },
+      });
+      return result;
+    }
     await loadingSlots;
-    if (snapshot.value === doc) return layout.value;
-    return undefined;
+    return snapshot.value === doc ? layout.value : undefined;
+  }
+  async function options(doc: FieldDocument, source: string) {
+    const choices: { value: string; label: string; description?: string | null }[] = [];
+    await owner.consume('completion', doc, (signal) => querySourceOptionCatalog(doc.root.sessionId!, source, signal), {
+      ready(groups) {
+        for (const group of groups) for (const option of group.options) if (option.templateValue === undefined) choices.push(option);
+      },
+    });
+    return choices;
   }
   watch(
     [input, refreshId, () => input.value && host.project.catalog.generation.value, () => input.value && unsavedHulls.value],
@@ -178,6 +197,7 @@ export function useCodeLanguage(host: ScanHost & { active: Readonly<Ref<TextFile
     read,
     layout,
     slots,
+    options,
     cursor,
     checks,
     issues,
