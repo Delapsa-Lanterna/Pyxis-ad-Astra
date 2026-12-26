@@ -51,7 +51,19 @@ final class EditorQueries {
     if (input.revision() != project.revision)
       throw new Protocol.Failure(
           "engine.stale_project", "Project revision is stale", input.file(), input.offset());
-    var binary = project.binaries.documents.get(input.file());
+    // The editor reads game scripts through the owning catalog. The submitted text is
+    // a navigation snapshot only. Its display path must never open or shadow a working copy.
+    var binary =
+        input.source() == null
+            ? project.binaries.documents.get(input.file())
+            : new BinarySources.Document(
+                input.file(),
+                java.nio.file.Path.of(input.file()).getFileName().toString(),
+                input.source(),
+                input.file(),
+                null,
+                null,
+                "script");
     if (binary == null && input.file().startsWith("jar:"))
       throw new Protocol.Failure(
           "engine.source_unavailable",
@@ -180,7 +192,7 @@ final class EditorQueries {
                         ? EditorRelations.signature(method)
                         : target instanceof IVariableBinding variable
                             ? variable.getType().getQualifiedName()
-                            : null,
+                            : target instanceof ITypeBinding type ? type.getBinaryName() : null,
                     "name",
                     name.getIdentifier(),
                     "kind",

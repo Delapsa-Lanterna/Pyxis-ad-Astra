@@ -13,6 +13,7 @@ final class EditorRelations {
   private final JsonArray locations = new JsonArray();
   private final Map<String, String> sources = new HashMap<>();
   private final Set<String> seen = new HashSet<>();
+  private BinarySources.Document snapshot;
 
   EditorRelations(AnalysisProject project, String purpose) {
     this.project = project;
@@ -58,7 +59,10 @@ final class EditorRelations {
     var range = location.getAsJsonObject("range");
     int start = range.get("start").getAsInt(), end = range.get("end").getAsInt();
     if (!seen.add(file + "\n" + start + "-" + end)) return;
-    var binary = project.binaries.documents.get(file);
+    var binary =
+        snapshot != null && snapshot.file().equals(file)
+            ? snapshot
+            : project.binaries.documents.get(file);
     CompilationUnit unit =
         binary == null ? project.asts.get(file) : project.binaries.unit(project, binary);
     ASTNode node = NodeFinder.perform(unit, start, end - start);
@@ -241,6 +245,10 @@ final class EditorRelations {
       IBinding binding,
       String key)
       throws Exception {
+    if (binary != null) {
+      snapshot = binary;
+      sources.put(binary.file(), binary.text());
+    }
     result.addProperty("referenceCount", project.impact.references(key));
     JsonObject declaration = project.impact.declaration(key);
     if (declaration != null) result.addProperty("origin", declaration.get("file").getAsString());
@@ -276,6 +284,25 @@ final class EditorRelations {
         if (binding != null) hierarchy(binding);
       }
       case "occurrences", "references", "callers" -> {
+        if (binary != null) {
+          var names = new ArrayList<SimpleName>();
+          unit.accept(
+              new ASTVisitor() {
+                @Override
+                public boolean visit(SimpleName name) {
+                  if (!purpose.equals("occurrences") && name.isDeclaration()) return true;
+                  IBinding target = name.resolveBinding();
+                  if (target != null && key.equals(AstFacts.declaration(target).getKey()))
+                    names.add(name);
+                  return true;
+                }
+              });
+          for (var name : names)
+            add(
+                AstFacts.object("file", file, "version", 1, "range", AstFacts.range(name)),
+                null,
+                null);
+        }
         var byFile = project.impact.references.get(key);
         if (byFile != null) {
           for (var entry : byFile.entrySet()) {

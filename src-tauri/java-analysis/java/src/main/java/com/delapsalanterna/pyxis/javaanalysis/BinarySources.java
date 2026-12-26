@@ -20,7 +20,7 @@ final class BinarySources {
       String kind) {}
 
   final Map<String, Document> documents = new HashMap<>();
-  private final Map<String, CompilationUnit> parsed = new LinkedHashMap<>(32, 0.75f, true);
+  private final Map<Document, CompilationUnit> parsed = new LinkedHashMap<>(32, 0.75f, true);
   private final Map<String, Document> attached = new LinkedHashMap<>(32, 0.75f, true);
   private long revision;
 
@@ -29,10 +29,10 @@ final class BinarySources {
       parsed.clear();
       revision = project.revision;
     }
-    if (parsed.size() >= 32 && !parsed.containsKey(document.file()))
+    if (parsed.size() >= 32 && !parsed.containsKey(document))
       parsed.remove(parsed.keySet().iterator().next());
     return parsed.computeIfAbsent(
-        document.file(),
+        document,
         ignored -> {
           ASTParser parser = ASTParser.newParser(AST.getJLSLatest());
           parser.setProject(project.javaProject);

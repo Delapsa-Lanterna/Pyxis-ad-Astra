@@ -9,7 +9,7 @@ export async function javaBrowse(session, directory, javaHome, core) {
     jar = join(core, 'starfarer.api.jar');
   const code =
     'import com.fs.starfarer.api.Global; class Entry { class Nested {} void run(){Global.getSettings().getWeaponSpec("test");} } class Extra{}';
-  const { browse, entry, update, close } = await sourceScenarios(
+  const { browse, entry, inspect, update, close } = await sourceScenarios(
     session,
     directory,
     javaHome,
@@ -48,6 +48,18 @@ export async function javaBrowse(session, directory, javaHome, core) {
     assert.ok((await browse('apiMethods', settings, 'getSprite')).total > 1);
     for (const name of ['Entry', 'Entry$Nested', 'Extra']) assert.equal((await browse('type', name)).declaration.file, entry);
     for (const name of ['missing.Type', 'bad..name']) assert.equal((await browse('type', name)).total, 0);
+    const path = join(directory, '..', 'data', 'Sample.java');
+    const script = 'package data; public class Sample { static class Nested {} int value=1; int read(){return value;} }';
+    const outline = (await inspect(path, 'document', 0, script)).outline;
+    assert.equal(outline[0].detail, 'data.Sample');
+    assert.equal(outline[1].detail, 'data.Sample$Nested');
+    const declaration = await inspect(path, 'declaration', script.lastIndexOf('value'), script);
+    assert.equal(declaration.locations[0].range.start, script.indexOf('value'));
+    const uses = await inspect(path, 'references', script.indexOf('value'), script);
+    assert.equal(uses.locations[0].range.start, script.lastIndexOf('value'));
+    assert.equal((await inspect(path, 'document', 0, script.replace('data;', 'other;'))).outline[0].detail, 'other.Sample');
+    assert.equal((await browse('type', 'data.Sample')).total, 0);
+    assert.equal((await inspect(entry, 'diagnostics')).inspectedFiles, 1);
     await update('class UnsavedEntry {}');
     assert.equal((await browse('type', 'UnsavedEntry')).declaration.file, entry);
     assert.equal((await browse('type', 'Entry')).total, 0);

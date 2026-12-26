@@ -81,6 +81,7 @@ pub enum AnalysisRequest {
         offset: u32,
     },
     Inspect {
+        source: Option<String>,
         id: Value,
         project: String,
         revision: u64,

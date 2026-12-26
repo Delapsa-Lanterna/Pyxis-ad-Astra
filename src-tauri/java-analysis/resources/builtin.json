@@ -184,8 +184,8 @@
   "files": [
     {
       "path": "engine.jar",
-      "bytes": 224828,
-      "sha256": "f0c1433b1b6448a0ddbab2ee8df57addace9a0ce0799da964f2cea8851270a77"
+      "bytes": 226336,
+      "sha256": "b8c0e7f19439c806313a366031a0375575e1d3a19fd8d332363999466739a166"
     },
     {
       "path": "launcher.jar",

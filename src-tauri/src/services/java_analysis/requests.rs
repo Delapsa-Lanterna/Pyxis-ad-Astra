@@ -74,6 +74,10 @@ fn normalize_request(request: &mut AnalysisRequest) -> AppResult<()> {
                 }
             }
         }
+        // Loose game scripts are in-memory navigation snapshots, never filesystem requests.
+        AnalysisRequest::Inspect {
+            source: Some(_), ..
+        } => {}
         AnalysisRequest::Inspect { file, .. } if file.starts_with("jar:") => {}
         AnalysisRequest::Query { file, .. }
         | AnalysisRequest::Inspect { file, .. }

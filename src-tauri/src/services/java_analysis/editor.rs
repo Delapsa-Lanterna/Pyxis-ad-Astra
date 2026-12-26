@@ -44,6 +44,7 @@ pub enum EditorAction {
         offset: u32,
     },
     Inspect {
+        source: Option<String>,
         file: String,
         offset: u32,
         purpose: String,
@@ -165,10 +166,12 @@ pub fn execute<R: Runtime>(
                     offset,
                 },
                 EditorAction::Inspect {
+                    source,
                     file,
                     offset,
                     purpose,
                 } => AnalysisRequest::Inspect {
+                    source,
                     id: json!(label),
                     project: format!("session:{session_id}"),
                     revision: 0,
