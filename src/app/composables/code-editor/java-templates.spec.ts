@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { javaQualifiedName, javaTemplate } from './java-templates';
+import { javaDeclarations, javaQualifiedName, javaTemplate } from './java-templates';
 
 it('uses the closest source root, preserves spelling and creates a valid top level declaration', () => {
   const roots = ['M:/project/src', 'M:/project/src/generated'];
@@ -18,4 +18,12 @@ it('uses the declared package and unambiguous top level name even for uncommitte
   expect(javaQualifiedName(file, 'record Item(int size) {}')).toBe('Item');
   expect(() => javaQualifiedName(file, 'class A {} class B {}')).toThrow('顶层');
   expect(() => javaQualifiedName(file, '// class A {}')).toThrow('顶层');
+});
+
+it('collects the package and every top-level type for the log filter', () => {
+  expect(javaDeclarations('/*package q;*/ package mod . scripts; class Outer {class Nested{}} enum Mode{} interface Tick{}')).toEqual({
+    parts: ['mod', 'scripts'],
+    names: ['Outer', 'Mode', 'Tick'],
+  });
+  expect(javaDeclarations('class NoPackage {}')).toEqual({ parts: [], names: ['NoPackage'] });
 });

@@ -55,7 +55,7 @@
 - `src/orchestrators/window-identity.orchestrator.ts`：部署目标预约与释放。
 - `src/services/entity-query.service.ts`：按来源批量读取物理配置记录。
 - `src/services/hull-reference.service.ts`：船体及涂装槽位布局。
-- `src/services/java-project.service.ts`：成功产物的类型化部署请求。
+- `src/services/java-project.service.ts`：成功产物的类型化部署请求与当前游戏的日志读取。
 - `src/services/source-catalog.service.ts`：实体来源、图片目录与所属资源引用。
 - `src/services/window.service.ts`：文件操作前查询主窗口待处理路径，构建、同步与配置切换前请求按范围保存。
 - `src/shared/lib/errors.ts`：原始错误和位置转换。
@@ -71,6 +71,7 @@
 - `src/shared/runtime/text-syntax.ts`：按文件选择的语言、显示名称与分词。
 - `src/shared/types/code-editor.types.ts`：多文件请求和单文件结果。
 - `src/shared/types/file-content.types.ts`：配置的原文字节区间、键及节点。
+- `src/shared/types/java-project.types.ts`：按字节定位的日志增量与文件游标。
 - `src/shared/types/text-file-editing.types.ts`：文件打开与逐文件结果。
 - `src/shared/ui/TextEditorSurface.vue`：共享活动文本视图与滚动交接。
 - `src/stores/file-browser.store.ts`：浏览实例状态工厂。
@@ -135,6 +136,7 @@
 - 文件根和 Java 源码根各自按用途交付。Core 根按实际可用路径单独标识，与已打开会话共用同一路径时复用该会话。检索按窗口所属会话、已发布引用和可用 Core 校验来源，逐项授权相对路径。每批至多 32 项，每份正文上限 4 MiB，累计达到 4 MiB 即交付已处理前缀。二进制、超限与读取错误分别报告。
 - Ctrl+Shift+F 和 Ctrl+Shift+H 在项目栏切换全文查找和替换。查找支持大小写、Unicode 全字和可取消正则，正则替换接受编号组、命名组、完整匹配和转义换行。窄窗口保留用户打开的检索区域。分批结果按来源、文件及行列呈现，二进制、超限和失败单列。
 - 每次检索最多显示 2,500 处，超过结果上限、预览过大或读取失败时阻止批量替换。仅当前项目可选择修改，预览按处展示前后文并显式确认。查询、草稿与来源变化撤销确认，通过关联草稿共同撤销与保存。
+- 游戏日志按所选编码解码，末尾未写完的字符随增量接续。仅可见且未暂停时在上一次读取完成一秒后再次读取，读取失败保留最后内容并等待手动恢复。类名与包名筛选按需在项目符号线程提取本项目 Java 顶层声明，优先使用未保存正文，按整条异常记录匹配。
 - 项目符号在后台线程按文件语言提取，先交付已打开正文，待改名路径替代原路径，每次保留至多 25,000 项。草稿变化和文件目录失效结束旧结果。符号只提供定位，Java 语义查询以分析服务为准。
 - 当前项目支持新建文件和目录、复制、移动、改名、删除。新建包含缺少的父目录，复制和移动以已有目录为目标；同路径的大小写改名保留请求拼写。引用和独立 Core 快照只交付定位与读取。
 - 代码窗口在文件目标预约期间向主窗口核对同项目待处理路径，来源、目标或其子项存在未提交的修改时保留预览并提示冲突。

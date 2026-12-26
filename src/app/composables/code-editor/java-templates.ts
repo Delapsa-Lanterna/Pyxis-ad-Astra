@@ -47,7 +47,7 @@ export function javaTemplate(target: string, roots: string[], kind: Exclude<Java
 }
 
 // Use the declared package, including for files outside a source root.
-export function javaQualifiedName(file: string, text: string) {
+export function javaDeclarations(text: string) {
   const tree = javaLanguage.parser.parse(text),
     declaration = tree.topNode.getChild('PackageDeclaration'),
     node = declaration?.getChild('ScopedIdentifier') ?? declaration?.getChild('Identifier');
@@ -65,6 +65,11 @@ export function javaQualifiedName(file: string, text: string) {
     const name = child.getChild(child.name === 'AnnotationTypeDeclaration' ? 'Identifier' : 'Definition');
     if (name) names.push(text.slice(name.from, name.to));
   }
+  return { parts, names };
+}
+
+export function javaQualifiedName(file: string, text: string) {
+  const { parts, names } = javaDeclarations(text);
   const base = pathBasename(file).replace(/\.java$/iu, '');
   const selected = names.includes(base) ? base : names.length === 1 ? names[0] : undefined;
   if (!selected) throw new AppError('无法确定当前文件的顶层 Java 类型');

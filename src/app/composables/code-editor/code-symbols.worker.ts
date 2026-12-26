@@ -1,9 +1,14 @@
+import { javaDeclarations } from './java-templates';
 import { sourceSymbols } from './code-symbols';
 import { textSyntax } from '@/shared/runtime/text-syntax';
 import { hasLongTextLine, readTextContent, displayOffset } from '@/shared/runtime/text-content';
 
-self.onmessage = ({ data }: MessageEvent<{ files: { name: string; text: string }[]; limit: number }>) => {
+self.onmessage = ({ data }: MessageEvent<{ sources: string[] } | { files: { name: string; text: string }[]; limit: number }>) => {
   try {
+    if ('sources' in data) {
+      self.postMessage({ result: data.sources.map(javaDeclarations) });
+      return;
+    }
     let remaining = data.limit;
     const result = data.files.map(({ name, text }) => {
       if (!remaining) return [];
