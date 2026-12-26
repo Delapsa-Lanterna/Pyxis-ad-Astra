@@ -158,17 +158,29 @@ export function useWorkspaceNavigationActions() {
       return;
     }
     const modRoot = game ? gameCoreDirectoryPath(game) : owner.modRoot;
-    if (target.kind === 'settings' || target.kind === 'modInfo') {
+    if (target.kind === 'mission' || target.kind === 'miscConfig' || target.kind === 'modInfo') {
       if (game && !(await ensureCore(modRoot, game, sequence))) return;
       const opened = store.getSessionId(modRoot);
       if (!current() || !opened) return;
+      if (target.kind === 'mission') {
+        const mission = await querySessionEntity(opened, 'mission', target.id);
+        if (!current() || store.getSessionId(modRoot) !== opened) return;
+        if (
+          !mission?.target.source ||
+          normalizeFsPath(mission.target.source.path) !== normalizeFsPath(joinRootRelativePath(modRoot, 'data/missions/' + target.id))
+        ) {
+          feedback.info('战役来源已变化，请重新查找。');
+          return;
+        }
+        return showEntity(opened, modRoot, { kind: 'mission', id: mission.id, name: mission.id }, field ?? undefined);
+      }
       const kind = target.kind === 'modInfo' ? 'mod-info' : 'misc-config';
       workspaceNavigation.navigateToModJson(modRoot, kind);
       workspace.entityLocation = {
         sessionId: opened,
         modRoot,
         kind,
-        id: target.kind === 'modInfo' ? 'mod-info' : 'settings',
+        id: target.kind === 'modInfo' ? 'mod-info' : target.file,
         field: field ?? undefined,
       };
       return;

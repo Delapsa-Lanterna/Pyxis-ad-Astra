@@ -52,7 +52,7 @@ export function scriptSelection(core: boolean): EntityRecordSelection {
 
 export interface CodeRecord {
   source: CodeFileRoot;
-  target: CodeDestination;
+  target: Exclude<CodeDestination, { kind: 'mission' }>;
   name: string;
   relative: string;
   data: RowData;
@@ -63,9 +63,9 @@ export interface ScriptUse {
   field: string;
   state: 'active' | 'hidden' | 'external' | 'duplicate' | 'unknown';
 }
-function jsonFields(target: CodeDestination) {
+function jsonFields(target: CodeRecord['target']) {
   if (target.kind === 'file') return files.get(target.entityKind)!;
-  return target.kind === 'settings' ? settingsFields : manifestFields;
+  return target.kind === 'miscConfig' ? settingsFields : manifestFields;
 }
 function inspectFields(record: CodeRecord, data: RowData, consume: (path: string, name: string) => void) {
   const target = record.target;
@@ -138,7 +138,7 @@ export function indexScriptUses(sources: CodeEditorSources, records: CodeRecord[
       continue;
     }
     try {
-      const projected = projectJsonLayers(layers, first.target.kind === 'settings' ? settingsExclusions : []);
+      const projected = projectJsonLayers(layers, first.target.kind === 'miscConfig' ? settingsExclusions : []);
       inspectFields(first, projected.data, (path) => {
         const origin = projected.origin(compositionPath(path));
         if (!origin) return;
@@ -155,7 +155,7 @@ export function indexScriptUses(sources: CodeEditorSources, records: CodeRecord[
   for (const record of records) {
     inspectFields(record, record.data, (path, name) => {
       const state = states.get(record) ?? (active.get(record)?.has(pathKey(compositionPath(path))) ? 'active' : 'hidden');
-      const field = record.target.kind === 'modInfo' || record.target.kind === 'settings' ? 'file.' + path : path;
+      const field = record.target.kind === 'modInfo' || record.target.kind === 'miscConfig' ? 'file.' + path : path;
       const use = { record, field, state };
       const uses = byName.get(name);
       if (uses) uses.push(use);

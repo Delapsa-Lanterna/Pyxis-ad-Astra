@@ -211,7 +211,11 @@ async function revealField(
     if ((await props.document.inputs.commit()) === false) return;
     if (!current()) return;
     const wrapped =
-      !companion && !props.document.schema.value.root && ['faction', 'mod-info', 'misc-config'].includes(props.definition.kind);
+      !companion &&
+      !props.document.schema.value.root &&
+      ['faction', 'mod-info', 'misc-config'].includes(props.definition.kind) &&
+      !path?.startsWith('file.') &&
+      !path?.startsWith('file[');
     await view.locate(path ? { ...issue, path: wrapped ? `file.${path}` : path } : issue, view.$el.parentElement, current);
   } catch (error) {
     feedback.error(error, '定位 JSON 字段失败');

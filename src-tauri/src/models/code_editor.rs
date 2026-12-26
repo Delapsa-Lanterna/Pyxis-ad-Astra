@@ -1,6 +1,6 @@
 use crate::errors::ErrorDiagnostic;
 use crate::models::file_content::JsonFileContent;
-use crate::models::{CsvTableKey, EntityKind, TextFileOpen, project_identity};
+use crate::models::{CsvTableKey, EntityKind, MiscConfigKind, TextFileOpen, project_identity};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -21,7 +21,12 @@ pub enum CodeDestination {
         rel_path: String,
     },
     ModInfo,
-    Settings,
+    MiscConfig {
+        file: MiscConfigKind,
+    },
+    Mission {
+        id: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize)]

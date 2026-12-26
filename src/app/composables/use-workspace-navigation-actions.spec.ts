@@ -121,7 +121,7 @@ describe('useWorkspaceNavigationActions', () => {
     receive({ ...owner, target: table, field: 'script' });
     await flushPromises();
     expect(workspace.entityLocation).toEqual({ sessionId, modRoot, ...table, field: 'script' });
-    receive({ ...owner, target: { kind: 'settings' }, field: 'plugins["entry"]' });
+    receive({ ...owner, target: { kind: 'miscConfig', file: 'settings' }, field: 'plugins["entry"]' });
     expect(workspace.entityLocation).toEqual({ sessionId, modRoot, kind: 'misc-config', id: 'settings', field: 'plugins["entry"]' });
     receive({ ...owner, target: { kind: 'modInfo' }, field: 'file.modPlugin' });
     expect(workspace.entityLocation).toEqual({ sessionId, modRoot, kind: 'mod-info', id: 'mod-info', field: 'file.modPlugin' });
@@ -137,6 +137,27 @@ describe('useWorkspaceNavigationActions', () => {
     receive(request);
     expect(clear).toHaveBeenCalledTimes(6);
     expect(mocks.feedback.error).not.toHaveBeenCalled();
+  });
+  it('uses registered fixed files and checks the actual mission directory before showing a descriptor', async () => {
+    const sessionId = 'script',
+      modRoot = 'M:/script';
+    useProjectStore().registerProjectManifest(sessionUpdateFixture(sessionId, modRoot).content.manifest);
+    const workspace = useWorkspaceStore();
+    mocks.connect.mockResolvedValueOnce(vi.fn());
+    const stop = useWorkspaceNavigationActions().connectCodeLocations(vi.fn());
+    const receive = mocks.connect.mock.calls[0]![0],
+      owner = { sessionId, modRoot, core: false };
+    receive({ ...owner, target: { kind: 'miscConfig', file: 'strings' }, field: 'file["tag.key"]' });
+    expect(workspace.entityLocation).toEqual({ sessionId, modRoot, kind: 'misc-config', id: 'strings', field: 'file["tag.key"]' });
+    const request = { ...owner, target: { kind: 'mission', id: 'sample' }, field: 'descriptor.title' };
+    for (const id of ['wrong', 'sample']) {
+      mocks.entity.mockResolvedValueOnce({ id: 'sample', target: { source: { path: modRoot + '/data/missions/' + id } } });
+      receive(request);
+      await flushPromises();
+      expect(workspace.entityLocation?.kind).toBe(id === 'sample' ? 'mission' : 'misc-config');
+    }
+    expect(workspace.entityLocation).toEqual({ sessionId, modRoot, kind: 'mission', id: 'sample', field: 'descriptor.title' });
+    stop();
   });
   it('opens the requested nested spec value by original offset and discards a late read after navigation', async () => {
     const sessionId = 'w',

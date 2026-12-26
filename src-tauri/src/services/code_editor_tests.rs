@@ -2,11 +2,10 @@ use super::{
     core_root, documents, enqueue_in, finish, lanes, location, publish, release_window, sources,
 };
 use crate::errors::AppError;
-use crate::models::TextFileOpen;
-use crate::models::WindowIdentity;
 use crate::models::code_editor::{
     CodeDestination, CodeDocument, CodeEditorDelivery, CodeEditorResult, CodeScriptRequest,
 };
+use crate::models::{MiscConfigKind, TextFileOpen, WindowIdentity};
 use crate::services::project::PerformanceTrace;
 use crate::services::{java_project, project, project_sync, query_root_files};
 use crate::test_support::{self, TestWorkspace};
@@ -149,10 +148,26 @@ fn project_sources_describe_ready_references_without_starting_java() {
         location(
             identity(),
             source,
-            CodeDestination::Settings,
+            CodeDestination::MiscConfig {
+                file: MiscConfigKind::Settings,
+            },
             Some("plugins".into()),
         )
     };
+    for target in [
+        serde_json::json!({"kind":"miscConfig","file":"engineStyles"}),
+        serde_json::json!({"kind":"mission","id":"demo"}),
+        serde_json::json!({"kind":"modInfo"}),
+    ] {
+        let decoded: CodeDestination = serde_json::from_value(target.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), target);
+    }
+    assert!(
+        serde_json::from_value::<CodeDestination>(
+            serde_json::json!({"kind":"miscConfig","file":"other"})
+        )
+        .is_err()
+    );
     let core = locate(None).unwrap();
     assert!(core.core);
     assert_eq!(core.session_id, sessions[0].session_id);

@@ -4,6 +4,7 @@ import { locateCodeRecord } from '@/services/code-editor.service';
 import type { useJavaEditor } from '@/app/composables/java-analysis/use-java-editor';
 import { AppError, errorDiagnosticOf } from '@/shared/lib/errors';
 import type { JavaGameArgument, CodeEditorSources } from '@/shared/types';
+import { collectScriptUses } from './code-configuration';
 import type { ScriptUse } from './code-script-uses';
 import { gameRecordFile, scanInputs, type ScanHost } from './use-code-scan';
 
@@ -13,10 +14,7 @@ function configurationFile(file: string) {
 
 /** The references panel and API browser share one index. Release authored drafts with the last reader. */
 export function useCodeConfiguration(host: ScanHost) {
-  const scripts = usePositions(host, configurationFile, async (sources, signal) => {
-    const { collectScriptUses } = await import('./code-configuration');
-    return collectScriptUses(host, sources, signal, configurationFile);
-  });
+  const scripts = usePositions(host, configurationFile, (sources, signal) => collectScriptUses(host, sources, signal, configurationFile));
   function forGame(argument: JavaGameArgument) {
     return usePositions(host, gameRecordFile, async (sources, signal) => {
       const { collectGameUses } = await import('./code-game-uses');

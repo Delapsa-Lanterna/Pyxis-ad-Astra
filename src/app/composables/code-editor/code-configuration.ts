@@ -123,7 +123,7 @@ export async function collectCodeRecords(
           signal.throwIfAborted();
           const record: CodeRecord = {
             source,
-            target: { kind },
+            target: kind === 'settings' ? { kind: 'miscConfig', file: kind } : { kind },
             name: kind === 'settings' ? '游戏设置' : 'Mod 信息',
             relative,
             data: projectJsonValue(parsed.file.content) as RowData,

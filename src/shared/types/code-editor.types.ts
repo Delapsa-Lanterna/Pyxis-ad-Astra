@@ -1,5 +1,6 @@
 import type { CsvTableKey } from './project-identity.types';
 import type { JsonFileContent } from './file-content.types';
+import type { JsonDocumentOrigin } from './document-identity.types';
 import type { EntityRecord } from './entity-query.types';
 import type { ErrorDiagnostic } from './error.types';
 import type { TextFileOpen, TextFileOpenResult } from './text-file-editing.types';
@@ -7,8 +8,8 @@ import type { TextFileOpen, TextFileOpenResult } from './text-file-editing.types
 export type CodeDestination =
   | Omit<Extract<EntityRecord, { kind: 'table' }>, 'data' | 'name' | 'cell'>
   | Omit<Extract<EntityRecord, { kind: 'file' }>, 'data' | 'name'>
-  | { kind: 'modInfo' }
-  | { kind: 'settings' };
+  | Exclude<JsonDocumentOrigin, { kind: 'entity' }>
+  | { kind: 'mission'; id: string };
 export interface CodeLocation {
   sessionId: string;
   modRoot: string;

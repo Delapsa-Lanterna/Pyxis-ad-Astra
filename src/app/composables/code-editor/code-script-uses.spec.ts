@@ -26,7 +26,13 @@ function weapon(source: CodeFileRoot, data: RowData, relative = path): CodeRecor
   return { source, target: { kind: 'file', entityKind: 'weapon', relPath: relative, id: 'blinker' }, name: '灯', relative, data };
 }
 function config(source: CodeFileRoot, kind: 'modInfo' | 'settings', data: RowData): CodeRecord {
-  return { source, target: { kind }, name: kind, relative: kind === 'settings' ? settingsPath : manifestPath, data };
+  return {
+    source,
+    target: kind === 'settings' ? { kind: 'miscConfig', file: kind } : { kind },
+    name: kind,
+    relative: kind === 'settings' ? settingsPath : manifestPath,
+    data,
+  };
 }
 function row(source: CodeFileRoot, rowKey: string, script?: string): CodeRecord {
   return {
