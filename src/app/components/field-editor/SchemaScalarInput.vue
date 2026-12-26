@@ -17,7 +17,7 @@
     @keydown="keydown"
     @click.ctrl.exact="openScript"
   >
-    <template v-if="sourceOrigin || className" #suffix>
+    <template v-if="sourceOrigin || className || template" #suffix>
       <span v-if="sourceOrigin" class="ui-text-muted ui-text-small">(来自 {{ sourceOrigin }})</span>
       <n-button
         v-if="className"
@@ -29,6 +29,18 @@
         @mousedown.left.stop.prevent
         @click.stop="openScript"
         >Java</n-button
+      >
+      <n-button
+        v-if="template"
+        text
+        type="primary"
+        size="tiny"
+        title="新建并关联 Java 脚本"
+        aria-label="新建并关联 Java 脚本"
+        :disabled="creating"
+        @mousedown.left.stop.prevent
+        @click.stop="newScript"
+        >新建</n-button
       >
     </template>
   </n-input>
@@ -52,7 +64,7 @@ import {
   wrapSchemaTagValues,
 } from '@/domain/schema/schema-values';
 import { formatJsonInput, parseJsonInput } from '@/shared/lib/json-input';
-import { useScriptLink } from '@/app/composables/field-editor/use-script-link';
+import { useScriptLink, useScriptCreation, scriptTemplates } from '@/app/composables/field-editor/use-script-link';
 import { useRawFieldInput } from '@/shared/runtime/raw-field-input';
 import { focusFieldInput } from '@/shared/runtime/focus-field-input';
 const props = defineProps<{
@@ -119,6 +131,41 @@ const scriptLink = useScriptLink();
 const className = computed(() =>
   props.field.script && props.runtimeContext ? (raw.value || (inherited.value ? display() : '')).trim() : '',
 );
+const template = computed(() =>
+  props.field.script && props.field.editable !== false && props.runtimeContext ? scriptTemplates.get(props.field.key) : undefined,
+);
+const { creating, create } = useScriptCreation();
+function newScript() {
+  const context = props.runtimeContext,
+    kind = template.value;
+  if (!context || !kind) return;
+  const { sessionId, modRoot, document, sourceContextKey } = context;
+  const { inputKey, value } = props;
+  const field = props.fieldPath ?? props.field.key;
+  const previous = raw.value || (inherited.value ? display() : '');
+  const before = raw.value;
+  void create(context, { template: kind, field, previous }, (name) => {
+    const owner = props.runtimeContext;
+    if (
+      !owner ||
+      owner.sessionId !== sessionId ||
+      owner.modRoot !== modRoot ||
+      // 同一目标在新建 Java 文件的内容通知中可能重读并换用新文档，写回时使用当前文档。
+      owner.sourceContextKey !== sourceContextKey ||
+      (!sourceContextKey && kind !== 'modPlugin' && owner.document !== document) ||
+      props.inputKey !== inputKey ||
+      (props.fieldPath ?? props.field.key) !== field ||
+      template.value !== kind ||
+      raw.value !== before ||
+      (props.value !== value && display() !== previous)
+    )
+      return false;
+    update(name);
+    const problem = commit();
+    if (problem) throw new AppError(problem);
+    return true;
+  });
+}
 function openScript() {
   if (className.value) scriptLink(props.runtimeContext!, className.value);
 }

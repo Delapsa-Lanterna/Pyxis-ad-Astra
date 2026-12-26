@@ -1,3 +1,5 @@
+import type { openCodeEditor } from '@/services/code-editor.service';
+import { NInput } from 'naive-ui/es/input';
 import { EDIT_MODES } from '@/shared/types';
 import { defineComponent } from 'vue';
 import SchemaScalarInput from '@/app/components/field-editor/SchemaScalarInput.vue';
@@ -29,7 +31,8 @@ import { applySchemaFieldUpdate, getNestedValue, prepareSchemaAtPath } from '@/d
 import type { RowData, JsonValue, JsonComposition } from '@/shared/types';
 
 const mocks = vi.hoisted(() => ({
-  openCode: vi.fn(async () => []),
+  openCode: vi.fn<typeof openCodeEditor>(async () => []),
+  notice: vi.fn(),
   queryImages: vi.fn(async () => [
     {
       origin: 'mod',
@@ -55,7 +58,7 @@ vi.mock('@/services/app-log.service', () => ({
 vi.mock('@/app/composables/use-app-feedback', () => ({
   useAppFeedback: () => ({
     success: vi.fn(),
-    info: vi.fn(),
+    info: mocks.notice,
     warning: vi.fn(),
     error: vi.fn(),
     confirmDanger: vi.fn<AppFeedback['confirmDanger']>(),
@@ -137,6 +140,102 @@ describe('SchemaFieldRenderer smart mode', () => {
     mountBoundField(fieldFixture('string'), 'sample.Other');
     await wrapper!.get('input').trigger('keydown', { key: 'F12' });
     expect(mocks.openCode).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['file.modPlugin', 'modPlugin'],
+    ['everyFrameEffect', 'weapon'],
+    ['statsScript', 'system'],
+    ['aiScript', 'systemAI'],
+    ['beamEffect', 'beam'],
+    ['onFireEffect', 'onFire'],
+    ['onHitEffect', 'onHit'],
+  ])('links %s through its own template and emits one existing document edit', async (key, template) => {
+    const document = createJsonDocument(null, { value: prepareValue({ [key.split('.').at(-1)!]: 'example.Initial' }).value });
+    const context = { sessionId: 's', modRoot: 'M:/mod', document, documentRoot: key.includes('.') ? ['file'] : [] };
+    wrapper = mount(SchemaScalarInput, {
+      props: { inputKey: key, field: fieldFixture('string', { key, script: true }), value: 'example.Initial', runtimeContext: context },
+      global: { components: { NInput }, stubs: { 'n-button': nButton } },
+    });
+    mocks.openCode.mockResolvedValueOnce([{ path: 'src/demo/Script.java', javaType: 'demo.Script', diagnostic: null }]);
+    await wrapper.get('button[aria-label="新建并关联 Java 脚本"]').trigger('click');
+    await flushPromises();
+    expect(mocks.openCode).toHaveBeenLastCalledWith({
+      sessionId: 's',
+      modRoot: 'M:/mod',
+      files: [],
+      script: { template, field: key, previous: 'example.Initial' },
+    });
+    expect(wrapper.emitted('update')).toEqual([
+      [
+        expect.objectContaining({
+          kind: 'set',
+          value: 'demo.Script',
+          fileEdit: expect.objectContaining({ kind: 'replace', path: [key.split('.').at(-1)] }),
+        }),
+      ],
+    ]);
+  });
+  it.each(['same', 'different'])('links after a clean reload of the %s script target', async (identity) => {
+    const current = (id: string) => ({
+      sessionId: 's',
+      modRoot: 'M:/mod',
+      sourceContextKey: id,
+      document: createJsonDocument(null, { value: prepareValue({ statsScript: 'same.Type' }).value }),
+    });
+    const field = fieldFixture('string', { key: 'statsScript', script: true });
+    wrapper = mount(SchemaScalarInput, {
+      props: { inputKey: 'script', field, value: 'same.Type', runtimeContext: current('first') },
+      global: { components: { NInput }, stubs: { 'n-button': nButton } },
+    });
+    let finish!: (result: Awaited<ReturnType<typeof mocks.openCode>>) => void;
+    mocks.openCode.mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          finish = done;
+        }),
+    );
+    await wrapper.get('button[aria-label="新建并关联 Java 脚本"]').trigger('click');
+    await wrapper.setProps({ runtimeContext: current(identity === 'same' ? 'first' : 'second') });
+    finish([{ path: 'src/demo/Script.java', javaType: 'demo.Script', diagnostic: null }]);
+    await flushPromises();
+    if (identity === 'same') expect(wrapper.emitted('update')).toEqual([[expect.objectContaining({ kind: 'set', value: 'demo.Script' })]]);
+    else expect(wrapper.emitted('update')).toBeUndefined();
+  });
+  it.each(['cancel', 'typing', 'value', 'target', 'dispose'])('preserves the field on %s during script creation', async (reason) => {
+    const context = { sessionId: 's', modRoot: 'M:/mod' };
+    wrapper = mount(SchemaScalarInput, {
+      props: {
+        inputKey: 'script',
+        field: fieldFixture('string', { key: 'statsScript', script: true }),
+        value: 'example.Initial',
+        runtimeContext: context,
+      },
+      global: { components: { NInput }, stubs: { 'n-button': nButton } },
+    });
+    let finish!: (result: Awaited<ReturnType<typeof mocks.openCode>>) => void;
+    mocks.openCode.mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          finish = done;
+        }),
+    );
+    mocks.notice.mockClear();
+    const field = wrapper;
+    await field.get('button[aria-label="新建并关联 Java 脚本"]').trigger('click');
+    if (reason === 'typing') await field.get('input').setValue('manual.Input');
+    if (reason === 'value') await field.setProps({ value: 'external.Change' });
+    if (reason === 'target') await field.setProps({ runtimeContext: { ...context, sessionId: 's2' } });
+    if (reason === 'dispose') {
+      field.unmount();
+      wrapper = null;
+    }
+    const before = field.emitted('update')?.length ?? 0;
+    finish(reason === 'cancel' ? [] : [{ path: 'src/demo/Script.java', javaType: 'demo.Script', diagnostic: null }]);
+    await flushPromises();
+    expect(field.emitted('update')?.length ?? 0).toBe(before);
+    if (reason === 'cancel') expect(mocks.notice).not.toHaveBeenCalled();
+    else expect(mocks.notice).toHaveBeenCalledWith(expect.stringContaining('demo.Script'), { paths: ['src/demo/Script.java'] });
   });
 
   it.each(['float', 'object', 'array'] as const)('restores an available reference through the accessible %s icon action', async (type) => {

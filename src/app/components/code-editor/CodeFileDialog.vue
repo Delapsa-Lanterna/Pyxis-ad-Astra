@@ -43,22 +43,24 @@
       <div v-if="message || issue" role="alert" class="ui-notice ui-text-wrap">{{ message || issue }}</div>
       <span v-else-if="reading" role="status">{{ editing.kind === 'java' ? '正在核对类型与源码…' : '正在检查文件…' }}</span>
       <template v-if="preview">
-        <div v-if="generated" class="ui-text-wrap">
-          <div>{{ generated.base }}</div>
-          <div class="ui-text-path ui-text-muted">{{ generated.origin }}</div>
-          <div v-if="template === 'campaign'">构造时传入 true 会永久注册监听器，传入 false 由调用方安排注册。</div>
-          <div v-if="template === 'systemAI'">舰船系统需将 aiType 设为 CUSTOM，并在 aiScript 填写类名。</div>
-        </div>
-        <div v-if="'target' in preview.request.operation" class="ui-text-path ui-text-wrap">→ {{ preview.request.operation.target }}</div>
-        <div role="status">
-          {{ preview.files.length }} 个文件 · {{ preview.directories.length }} 个目录 · {{ preview.bytes.toLocaleString() }} 字节
-        </div>
-        <div v-if="entries.length > 1 || source" class="ui-content-scroll code-review">
-          <pre v-if="source" class="code-review-after ui-text-path">{{ source }}</pre>
-          <div v-else v-for="item of entries.slice(0, limit)" :key="item" class="ui-text-path ui-text-wrap">{{ item }}</div>
-          <n-button v-if="limit < entries.length" size="small" @click="limit += 50"
-            >显示更多 (剩余 {{ entries.length - limit }} 项)</n-button
-          >
+        <div class="ui-content-scroll" role="region" aria-label="文件操作预览" tabindex="0">
+          <div v-if="generated" class="ui-text-wrap">
+            <div>{{ generated.base }}</div>
+            <div class="ui-text-path ui-text-muted">{{ generated.origin }}</div>
+            <div v-if="template === 'campaign'">构造时传入 true 会永久注册监听器，传入 false 由调用方安排注册。</div>
+            <div v-if="template === 'systemAI'">舰船系统需将 aiType 设为 CUSTOM，并在 aiScript 填写类名。</div>
+          </div>
+          <div v-if="'target' in preview.request.operation" class="ui-text-path ui-text-wrap">→ {{ preview.request.operation.target }}</div>
+          <div role="status">
+            {{ preview.files.length }} 个文件 · {{ preview.directories.length }} 个目录 · {{ preview.bytes.toLocaleString() }} 字节
+          </div>
+          <div v-if="entries.length > 1 || source" class="code-review">
+            <pre v-if="source" class="code-review-after ui-text-path">{{ source }}</pre>
+            <div v-else v-for="item of entries.slice(0, limit)" :key="item" class="ui-text-path ui-text-wrap">{{ item }}</div>
+            <n-button v-if="limit < entries.length" size="small" @click="limit += 50"
+              >显示更多 (剩余 {{ entries.length - limit }} 项)</n-button
+            >
+          </div>
         </div>
         <div v-if="editing.kind === 'delete'" class="ui-text-wrap">将从磁盘删除以上内容。当前会话可在文件历史中撤销。</div>
         <div v-if="editing.kind === 'move' || editing.kind === 'copy'" class="ui-text-muted ui-text-wrap">
