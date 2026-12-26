@@ -1,0 +1,93 @@
+import { DocInput } from '@codemirror/language';
+import { javaLanguage } from '@codemirror/lang-java';
+import { sourceOffset, type TextContent } from '@/shared/runtime/text-document';
+import { textStream, type TextSyntax } from '@/shared/runtime/text-syntax';
+
+export interface CodeSymbol {
+  name: string;
+  kind: string;
+  depth: number;
+  range: { start: number; end: number };
+}
+
+const outlines = new WeakMap<TextContent, { mode: TextSyntax; entries: CodeSymbol[] }>();
+export const outlineNames: Record<TextSyntax, string> = {
+  java: '类与方法大纲',
+  json: '配置字段',
+  csv: '表格列',
+  xml: '元素大纲',
+  properties: '配置项',
+  groovy: '构建脚本',
+  kotlin: '构建脚本',
+  log: '警告与异常',
+  plain: '文本标题',
+};
+
+// These are navigation hints for incomplete drafts. Semantic queries use JDT or the game parsers.
+export function sourceSymbols(content: TextContent, mode: TextSyntax): CodeSymbol[] {
+  const cached = outlines.get(content);
+  if (cached?.mode === mode) return cached.entries;
+  const entries: CodeSymbol[] = [];
+  const text = content.text;
+  function add(name: string, kind: string, depth: number, from: number, to: number) {
+    if (!name) return;
+    entries.push({ name, kind, depth, range: { start: sourceOffset(content, from), end: sourceOffset(content, to) } });
+  }
+  if (mode === 'plain' || mode === 'log') {
+    const match = mode === 'plain' ? /^\s*(#{1,6})\s+(.+)/ : /(?:^|\s)(ERROR|WARN|FATAL|Caused by:|\S+(?:Exception|Error)\b).*/;
+    let start = 0;
+    for (const line of text.iterLines()) {
+      const found = match.exec(line);
+      if (found)
+        add(found[2] ?? found[0].trim(), mode, mode === 'plain' ? found[1]!.length - 1 : 0, start + found.index, start + line.length);
+      start += line.length + 1;
+    }
+  } else {
+    const language = mode === 'java' ? javaLanguage : textStream(mode);
+    const input = mode === 'csv' ? text.line(1).text : new DocInput(text);
+    const tree = language.parser.parse(input);
+    let depth = 0,
+      scriptName = false;
+    tree.iterate({
+      enter(item) {
+        const { name: tag, from, to } = item;
+        if (tag === 'Document' || tag === 'Program') return;
+        if (mode === 'java') {
+          if (tag !== 'Definition') return;
+          let owner = item.node.parent;
+          if (owner?.name === 'VariableDeclarator') owner = owner.parent;
+          if (
+            !owner ||
+            !/^(?:(?:Class|Method|Constructor|Field|Interface|Enum|Record|AnnotationType)Declaration|EnumConstant)$/.test(owner.name)
+          )
+            return;
+          let level = 0;
+          for (let parent = owner.parent; parent; parent = parent.parent)
+            if (/^(?:Class|Interface|Enum|Record|AnnotationType)Body$/.test(parent.name)) level++;
+          add(text.sliceString(from, to), owner.name, level, from, to);
+          return;
+        }
+        const word = text.sliceString(from, to);
+        if (tag === 'bracket') {
+          depth = Math.max(0, depth + ('[{('.includes(word) ? 1 : -1));
+          return;
+        }
+        if (tag === 'tagName') {
+          if (word.startsWith('</')) depth = Math.max(0, depth - 1);
+          else add(word.slice(1), tag, depth++, from + 1, to);
+          return;
+        }
+        if (tag === 'angleBracket') depth = Math.max(0, depth - 1);
+        if (tag === 'comment') return;
+        const script = mode === 'kotlin' || mode === 'groovy';
+        if (tag === 'propertyName' || (script && (scriptName || /^(?:plugins|dependencies|repositories)$/.test(word)))) {
+          const label = word.replace(/^["']|["']$/g, '');
+          add(label, tag, Math.max(0, depth - Number(mode === 'json')), from, to);
+        }
+        scriptName = script && /^(?:task|fun|def|val|var|register|create|class|interface|object)$/.test(word);
+      },
+    });
+  }
+  outlines.set(content, { mode, entries });
+  return entries;
+}

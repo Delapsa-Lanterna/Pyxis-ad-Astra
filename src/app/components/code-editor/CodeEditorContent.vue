@@ -131,14 +131,16 @@
     >
       <template #tree><CodeProjectTree v-if="project" :project="project" /></template>
       <template #outline>
-        <JavaOutline
-          :entries="analysis.displayed.value?.outline ?? []"
-          :stale="Boolean(analysis.displayed.value && !analysis.current.value)"
-          :status="analysis.status.value"
+        <CodeOutline
+          v-if="outlineShown && active"
+          :heading="outlineNames[syntax]"
+          :entries="symbols"
+          :stale="outlineStale"
+          :status="outlineStatus"
           :offset="activeOffset"
-          :file="active?.path.value ?? ''"
-          :refresh="analysis.refresh"
-          @locate="(range) => run(() => analysis.locate({ file: active!.path.value, version: analysis.current.value!.version, range }))"
+          :file="active.path.value"
+          :refresh="semantic ? analysis.refresh : active.readOnly ? undefined : host.refresh"
+          @locate="locateSymbol"
         />
       </template>
       <template #text>
@@ -177,26 +179,27 @@
       /></template>
     </CodeWorkspaceLayout>
     <footer class="code-editor-status ui-control-row ui-text-muted ui-text-small">
-      <span role="status" class="ui-text-truncate" :title="analysis.problem.value ?? analysis.status.value">{{
-        analysis.status.value
-      }}</span>
-      <n-button v-if="analysis.problem.value" size="tiny" @click="run(analysis.start)">重试分析</n-button>
+      <span role="status" class="ui-text-truncate" :title="fileStatus">{{ fileStatus }}</span>
+      <n-button v-if="(semantic || showOverview) && analysis.problem.value" size="tiny" @click="run(analysis.start)">重试分析</n-button>
       <span
         >{{ documents.length }} 个文件<template v-if="active && !showOverview">
-          · {{ active.session.savingStatus.value ? '保存中' : active.dirty.value ? '未保存' : '已保存' }} · 行 {{ position.line }}，列
-          {{ position.column }}</template
+          · {{ active.readOnly ? '只读' : active.session.savingStatus.value ? '保存中' : active.dirty.value ? '未保存' : '已保存' }} · 行
+          {{ position.line }}，列 {{ position.column }}</template
         ></span
       >
     </footer>
-    <div v-if="analysis.problem.value" class="ui-notice" role="alert">
+    <div v-if="(semantic || showOverview) && analysis.problem.value" class="ui-notice" role="alert">
       {{ analysis.problem.value }}。请在设置的 Java 分析卡片检查组件和 Java 17。
     </div>
   </main>
 </template>
 <script setup lang="ts">
-import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue';
+import { indentUnit } from '@codemirror/language';
+import { syntaxLabels } from '@/shared/runtime/text-syntax';
+import { outlineNames, sourceSymbols, type CodeSymbol } from '@/app/composables/code-editor/code-symbols';
 import { pathBasename } from '@/shared/lib/paths';
-import { sourceOffset } from '@/shared/runtime/text-document';
+import { displayOffset, newlineLabel, sourceOffset, type TextContent } from '@/shared/runtime/text-document';
 import { useCodeEditorWindow } from '@/app/composables/code-editor/use-code-editor-window';
 import type { TextFile } from '@/app/composables/text-file-editing/use-text-file';
 import TextEditorSurface from '@/shared/ui/TextEditorSurface.vue';
@@ -205,7 +208,7 @@ import CodeWorkspaceLayout from './CodeWorkspaceLayout.vue';
 import CodeOverview from './CodeOverview.vue';
 import CodeToolButton from './CodeToolButton.vue';
 import TextFileTabs from '@/app/components/text-file-editing/TextFileTabs.vue';
-import JavaOutline from '@/app/components/java-analysis/JavaOutline.vue';
+import CodeOutline from './CodeOutline.vue';
 import JavaEditorPanels from '@/app/components/java-analysis/JavaEditorPanels.vue';
 import { useWindowShortcuts } from '@/app/composables/use-window-shortcuts';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
@@ -226,7 +229,65 @@ const javaReady = computed(() => Boolean(analysis.displayed.value) && !analysis.
 const activeOffset = computed(() =>
   active.value ? sourceOffset(active.value.document.content.value, active.value.document.state.value.selection.main.head) : 0,
 );
-const extensions = computed(() => [analysis.extensions.value, actions.extensions.value]);
+const syntax = computed(() => active.value?.document.syntax.value ?? 'plain');
+const semantic = computed(() => !!active.value && analysis.supports(active.value));
+const extensions = computed(() => (semantic.value ? [analysis.extensions.value, actions.extensions.value] : []));
+const fileStatus = computed(() => {
+  const file = active.value;
+  if (!file || showOverview.value) return analysis.status.value;
+  const content = file.document.content.value;
+  const encoding = content.text.sliceString(0, 1) === '\uFEFF' ? 'UTF-8 BOM' : 'UTF-8';
+  const unit = file.document.state.value.facet(indentUnit);
+  return [
+    semantic.value ? analysis.status.value : syntaxLabels[syntax.value],
+    encoding,
+    newlineLabel(content),
+    unit === '\t' ? 'Tab' : unit.length + ' 空格',
+  ].join(' · ');
+});
+const localOutline = shallowRef<{ content: TextContent; entries: CodeSymbol[] }>();
+const useSemantic = computed(() => semantic.value && !analysis.problem.value);
+watch(
+  [active, syntax, useSemantic, outlineShown, () => active.value?.document.content.value],
+  ([file, mode, analyzed, shown, content], previous, onCleanup) => {
+    if (!file || !shown || analyzed || !content || file.document.lightweight.value) {
+      localOutline.value = undefined;
+      return;
+    }
+    const render = () => {
+      localOutline.value = { content, entries: sourceSymbols(content, mode) };
+    };
+    if (localOutline.value && previous[0] === file && previous[1] === mode) {
+      const timer = setTimeout(render, 150);
+      onCleanup(() => clearTimeout(timer));
+    } else render();
+  },
+);
+const symbols = computed(() => (useSemantic.value ? analysis.displayed.value?.outline : localOutline.value?.entries) ?? []);
+const outlineStale = computed(() =>
+  useSemantic.value
+    ? !!analysis.displayed.value && !analysis.current.value
+    : !!localOutline.value && localOutline.value.content !== active.value?.document.content.value,
+);
+const outlineStatus = computed(() =>
+  useSemantic.value
+    ? analysis.current.value
+      ? '当前文件没有类或方法'
+      : analysis.status.value
+    : active.value?.document.lightweight.value
+      ? '轻量显示已暂停大纲'
+      : '当前文件没有可定位的条目',
+);
+function locateSymbol(range: CodeSymbol['range']) {
+  const file = active.value;
+  if (!file || outlineStale.value) return;
+  if (useSemantic.value) run(() => analysis.locate({ file: file.path.value, version: analysis.current.value!.version, range }));
+  else {
+    const offset = displayOffset(file.document.content.value, range.start);
+    const line = file.document.state.value.doc.lineAt(offset);
+    surface.value?.locate(line.number, offset - line.from + 1);
+  }
+}
 
 const feedback = useAppFeedback();
 const editor = useTemplateRef<HTMLElement>('editor');

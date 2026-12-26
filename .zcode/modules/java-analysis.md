@@ -13,7 +13,7 @@ Java 分析模块管理 Java 17 语法与语义分析、固定第三方依赖、
 - `src-tauri/src/commands/java_analysis.rs`：组件状态、任务、取消与目录管理的命令边界。
 - `src-tauri/src/services/java_analysis.rs`：运行态装配、配置根、诊断与应用关闭交接。
 - `src-tauri/src/services/java_analysis/`：类型化请求路径、正式会话输入和寿命、组件后台队列及 Java 环境。
-- `src/app/components/java-analysis/`：组件管理卡片及 Java 大纲、查询结果和修改预览。
+- `src/app/components/java-analysis/`：组件管理卡片及 Java 查询结果和修改预览。
 - `src/app/composables/java-analysis/`：组件管理、Java 会话交接、查询动作及 CodeMirror 扩展。
 - `src/services/java-analysis.service.ts`：Java 组件管理命令的类型化交接。
 

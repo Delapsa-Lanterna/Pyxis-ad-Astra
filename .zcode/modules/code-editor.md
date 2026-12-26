@@ -26,7 +26,7 @@
 - `src-tauri/src/services/project/session/references.rs`：已发布可引用会话顺序和修订。
 - `src-tauri/src/services/windows.rs`：窗口创建、复用和请求接纳。
 - `src/app/components/file-browser/file-tree-renderers.ts`：目录、文件及受限条目的图标和读取状态展示。
-- `src/app/components/java-analysis/`：Java 大纲、诊断、引用和修改预览。
+- `src/app/components/java-analysis/`：Java 诊断、引用和修改预览。
 - `src/app/components/java-project/`：工程设置、同步与输出展示。
 - `src/app/components/text-file-editing/`：文件标签及排序交互。
 - `src/app/composables/file-browser/use-file-browser.ts`：窗口独立的浏览状态、查询及失效接纳。
@@ -44,6 +44,8 @@
 - `src/services/window.service.ts`：构建前跨窗口保存请求。
 - `src/shared/lib/errors.ts`：原始错误和位置转换。
 - `src/shared/lib/paths.ts`：文件路径比较及范围。
+- `src/shared/runtime/text-document.ts`：文本内容、原始换行与位置换算。
+- `src/shared/runtime/text-syntax.ts`：按文件选择的语言、显示名称与分词。
 - `src/shared/types/code-editor.types.ts`：多文件请求和单文件结果。
 - `src/shared/types/text-file-editing.types.ts`：文件打开与逐文件结果。
 - `src/shared/ui/TextEditorSurface.vue`：共享活动文本视图与滚动交接。
@@ -95,6 +97,7 @@
 - 来源分组必须消费正式引用顺序和实际分析范围。
 - 当前来源可编辑文件与引用只读快照必须通过所属明确动作交付。
 - 文件保存按所属工程、来源目录和实际变化路径分派工程读取、来源刷新及 Java 文档更新。
+- 状态栏按当前文件显示语言或所属分析状态、编码、换行与缩进。Java 大纲消费已接纳的分析投影，分析范围外及其他文件以文本结构交付大纲，定位复用原始 UTF-16 范围。
 - 空窗口和普通文本保持分析惰性，所属 Java 文件首次打开后启动分析。
 - 源码根外的 Java 文件必须展示实际分析范围。
 - 窗口释放必须结束本次浏览、文本、分析和文件请求寿命。
