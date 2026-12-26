@@ -78,6 +78,7 @@ export interface VariantPanelEntry {
   hull: JointHull;
   spec: Readonly<RowData>;
   weapons: VariantWeapon[];
+  bayCount: number;
   wings: VariantWing[];
   mods: VariantHullmod[];
   stats: ImmersiveStat[];
@@ -103,6 +104,12 @@ export interface VariantPanel {
   resources: ResourceRef[];
 }
 
+function emptyBay(index: number): VariantWing {
+  return { index, id: '', name: '空置战机甲板', count: 1, cost: 0, builtin: false, resource: null };
+}
+export function variantWingAt(variant: VariantPanelEntry, index: number): VariantWing {
+  return variant.wings[index] ?? emptyBay(index);
+}
 export function variantCandidateResources(entry: ReadonlyVariantEntry, kind: 'weapons' | 'wings'): ResourceRef[] {
   if (kind === 'wings') {
     const scene = immersiveCatalogScene(entry);
@@ -258,29 +265,28 @@ export function projectVariantPanel(
         };
       });
       const fitted = Array.isArray(variant.wings) ? variant.wings : [];
-      const bays = Math.max(
-        Math.trunc(immersiveNumber({ 'fighter bays': fieldValue('fighter bays') ?? '' }, 'fighter bays', 0)),
-        hull.builtInWings.length,
-        fitted.length,
-      );
-      const wings = Array.from({ length: bays }, (_, index): VariantWing => {
+      // A hull may declare INT_MAX bays. Only stored positions have equipment, costs or references to project.
+      const storedBays = Math.max(hull.builtInWings.length, fitted.length);
+      const bayCount = Math.max(gameInt32(base('fighter bays').value), storedBays);
+      const wings = Array.from({ length: storedBays }, (_, index): VariantWing => {
         const builtin = Boolean(hull.builtInWings[index]),
           id = hull.builtInWings[index] || schemaStringValue(fitted[index]);
+        if (!id) return emptyBay(index);
         const row = csv('wings', id),
           wing = content(row),
           wingVariant = specRecord('variant', schemaStringValue(wing.variant));
         const fighterHull = graph.variants[wingVariant?.key ?? ''];
         const nameSource = fighterHull?.fields.name;
         const fighterName = schemaStringValue(hullFieldValue(nameSource, data));
-        const cost = builtin || !id ? 0 : row?.value.state === 'present' ? equipmentOpCost('wings', wing) : NaN;
-        if (id && !builtin && row?.value.state === 'present') {
+        const cost = builtin ? 0 : row?.value.state === 'present' ? equipmentOpCost('wings', wing) : NaN;
+        if (!builtin && row?.value.state === 'present') {
           const issue = equipmentOpIssue('wings', wing, cost);
           if (issue) diagnostics.push(problem('wing_op_invalid', `wings[${index}]`, issue + ' · ' + id));
         }
         return {
           index,
           id,
-          name: [fighterName, schemaStringValue(content(wingVariant).displayName)].filter(Boolean).join(' ') || id || '空置战机甲板',
+          name: [fighterName, schemaStringValue(content(wingVariant).displayName)].filter(Boolean).join(' ') || id,
           count: immersiveNumber(wing, 'num', 1, 'wings'),
           cost,
           builtin,
@@ -468,6 +474,7 @@ export function projectVariantPanel(
         hull,
         spec,
         weapons,
+        bayCount,
         wings,
         mods,
         stats,

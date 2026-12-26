@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { variantJointFixture } from '@/test/fixtures/joint-edit/variant-joint-edit';
 import { fixtureCsvRecord, fixtureSpecRecord } from '@/test/fixtures/joint-edit/joint-record';
-import { projectVariantPanel, variantOpSegments, variantPreviewInputs } from './variant-panel';
+import { projectVariantPanel, variantOpSegments, variantPreviewInputs, variantWingAt } from './variant-panel';
 import { immersiveSnapshotScene } from '../hull-scene';
 import { variantEditableRecords, immersiveDisplayValues } from '../source-records';
 import { jointObject } from '@/domain/joint-edit';
@@ -410,6 +410,36 @@ describe('variant base configuration projection', () => {
     expect(variant.diagnostics.filter((issue) => issue.path === 'weaponSlots["WS2"]').map((issue) => issue.code)).toEqual(
       code ? [code] : [],
     );
+  });
+  it('keeps unfilled bays implicit even at the largest valid fighter bay count', () => {
+    const snapshot = variantJointFixture();
+    const csv = jointObject(snapshot.records.find((record) => record.key === 'csv')!.value);
+    const raw = jointObject(snapshot.records.find((record) => record.key === 'variant')!.value);
+    for (const count of [10000, 2147483647]) {
+      const variant = projectVariantPanel(snapshot, {
+        csv: { state: 'present', value: { ...csv, 'fighter bays': String(count) } },
+      }).variants[0]!;
+      expect(variant.bayCount).toBe(count);
+      expect(variant.wings).toHaveLength(1);
+      expect(variantWingAt(variant, count - 1)).toMatchObject({ index: count - 1, id: '', cost: 0, builtin: false });
+      expect(variant.opUsed).toBe(71);
+      expect(raw.wings).toEqual(['sarissa_wing']);
+    }
+  });
+  it('charges every installed wing beyond the viewport and preserves built-ins and vacant positions', () => {
+    const snapshot = variantJointFixture();
+    snapshot.hull!.builtInWings = ['sarissa_wing'];
+    const data = equipVariantWing(jointObject(snapshot.records.find((record) => record.key === 'variant')!.value), 99, 'sarissa_wing');
+    const variant = projectVariantPanel(snapshot, { variant: { state: 'present', value: data } }).variants[0]!;
+    expect(variant.bayCount).toBe(100);
+    expect(variantWingAt(variant, 0)).toMatchObject({ id: 'sarissa_wing', cost: 0, builtin: true });
+    expect(variantWingAt(variant, 98)).toMatchObject({ index: 98, id: '', cost: 0 });
+    expect(variantWingAt(variant, 99)).toMatchObject({ index: 99, id: 'sarissa_wing', cost: 12, builtin: false });
+    expect(variant.opUsed).toBe(71);
+    const missing = equipVariantWing(data, 99, 'missing');
+    const changed = projectVariantPanel(snapshot, { variant: { state: 'present', value: missing } }).variants[0]!;
+    expect(changed.diagnostics).toContainEqual(expect.objectContaining({ code: 'variant.wing_missing', path: 'wings[99]' }));
+    expect(changed.opUsed).toBeNaN();
   });
   it('retains excess bays and reports unknown costs and flux limits', () => {
     const snapshot = variantJointFixture();

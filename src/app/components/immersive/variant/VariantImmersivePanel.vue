@@ -87,27 +87,15 @@
         <ImmersiveText :text="lastWing.label" font="heading" />
       </div>
     </aside>
-    <aside v-if="current.wings.length" class="variant-wing-list">
-      <ImmersiveText text="战机甲板" font="ship-title" />
-      <div class="variant-wing-bays ui-layout-grid">
-        <button
-          v-for="wing in current.wings"
-          :key="wing.index"
-          class="variant-wing-tile ui-button ui-control-center ui-layout-clip ui-control-pointer ui-control-reset"
-          :disabled="wing.builtin"
-          :aria-label="wing.name + ' · 战机甲板 ' + (wing.index + 1)"
-          @click="openWingPicker(wing.index, $event)"
-          @contextmenu.prevent.stop="removeEquipment('wings', wing.index)"
-        >
-          <VariantWingIcon v-if="wing.id" :root="vm.joint.currentTarget.value!" :id="wing.id" :size="64" :renderer-size="72" />
-          <img class="ui-image" v-else-if="deckIcon" :src="deckIcon" width="64" height="64" alt="空置战机甲板" />
-          <ImmersiveFallbackIcon v-else kind="fighter" :size="64" label="空置战机甲板" />
-          <strong class="variant-wing-tile-value" v-if="wing.id && !wing.builtin"
-            ><ImmersiveText :text="formatVariantNumber(wing.cost)" font="heading"
-          /></strong>
-        </button>
-      </div>
-    </aside>
+    <VariantWingBays
+      v-if="current.bayCount"
+      :key="current.key"
+      :variant="current"
+      :root="vm.joint.currentTarget.value!"
+      :deck-icon="deckIcon"
+      @pick="openWingPicker"
+      @remove="removeEquipment('wings', $event)"
+    />
     <Teleport :to="hullmodPicker?.surface ?? 'body'" :disabled="!hullmodPicker?.surface">
       <VariantRefitStats
         :catalog="catalogs.hullmods.snapshot.value"
@@ -194,7 +182,7 @@
 import { computed, inject, ref, shallowRef, watch, nextTick, onScopeDispose, useTemplateRef } from 'vue';
 import { immersiveBlockedKey } from '../immersive-render-context';
 import type { VariantPanel } from '@/domain/immersive/variant/variant-panel';
-import { formatVariantNumber } from '@/domain/immersive/variant/variant-panel';
+import { variantWingAt } from '@/domain/immersive/variant/variant-panel';
 import {
   equipVariantWing,
   repeatCostProblem,
@@ -218,10 +206,9 @@ import VariantCandidateDetails from './VariantCandidateDetails.vue';
 import VariantHullmodPicker from './VariantHullmodPicker.vue';
 import VariantWeaponGroups from './VariantWeaponGroups.vue';
 import VariantRefitStats from './VariantRefitStats.vue';
-import VariantWingIcon from './VariantWingIcon.vue';
+import VariantWingBays from './VariantWingBays.vue';
 import { useVariantCatalog } from '@/app/composables/immersive-editor/variant/use-variant-catalog';
 import type { ImmersiveRenderContext } from '../immersive-render-context';
-import ImmersiveFallbackIcon from '../ImmersiveFallbackIcon.vue';
 import { useResourceMediaRegistry } from '@/app/composables/use-resource-media-registry';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 const props = defineProps<{ panel: VariantPanel; render: ImmersiveRenderContext; vm: ReturnType<typeof useImmersiveVariantEditor> }>();
@@ -282,7 +269,13 @@ const deckIcon = computed(() =>
   deckRef.value ? (deckMedia.dataUrl(props.vm.joint.currentTarget.value!.sessionId, deckRef.value) ?? '') : '',
 );
 watch(
-  () => [props.vm.joint.currentTarget.value!.sessionId, current.value?.wings.some((wing) => !wing.id) ? deckRef.value : undefined] as const,
+  [
+    () => props.vm.joint.currentTarget.value!.sessionId,
+    () => {
+      const variant = current.value;
+      return variant && (variant.bayCount > variant.wings.length || variant.wings.some((wing) => !wing.id)) ? deckRef.value : undefined;
+    },
+  ],
   ([session, resource]) => {
     void deckMedia.replaceCollection(session, 'empty-decks', resource ? [resource] : []);
   },
@@ -307,7 +300,7 @@ const currentId = computed(() =>
             ([slot]) => slot === current.value!.weapons[picker.value!.index]!.slot.id,
           )?.[1] ?? '')
         : picker.value.kind === 'wings'
-          ? current.value.wings[picker.value.index]!.id
+          ? variantWingAt(current.value, picker.value.index).id
           : '',
 );
 const moduleContext = computed(() => {
@@ -356,7 +349,7 @@ async function openPicker(kind: JointVariantCatalogKind, index: number, anchor =
 }
 async function prepareEquipment(kind: JointVariantCatalogKind, index: number) {
   if (!current.value || !(await props.vm.commitVariantInputs()) || blocked.value) return false;
-  if (kind === 'wings' && current.value.wings[index]!.builtin) return false;
+  if (kind === 'wings' && (index >= current.value.bayCount || variantWingAt(current.value, index).builtin)) return false;
   if (kind === 'weapons' || kind === 'variants') {
     const weapon = current.value.weapons[index]!;
     if (
@@ -504,7 +497,7 @@ async function repeatWing(index: number) {
     wing = lastWing.value!;
   if (!(await prepareEquipment('wings', index)) || current.value?.key !== key) return;
   const variant = current.value!,
-    target = variant.wings[index]!;
+    target = variantWingAt(variant, index);
   const entry = catalogs.wings.entries.value.find((candidate) => candidate.id === wing.id);
   if (!entry) {
     feedback.info('战机联队来源不可用。普通点击战机甲板可打开选择器重新选择。');
@@ -634,6 +627,12 @@ watch(
     }
   },
   { flush: 'sync' },
+);
+watch(
+  () => current.value?.bayCount,
+  (count) => {
+    if (picker.value?.kind === 'wings' && picker.value.index >= (count ?? 0)) closePicker();
+  },
 );
 watch(
   () => current.value?.key,

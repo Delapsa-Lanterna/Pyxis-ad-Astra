@@ -191,6 +191,8 @@ describe('variant equipment actions', () => {
   it('preserves bay identity on removal and fills intervening empty bays', () => {
     expect(equipVariantWing({ wings: ['first', 'second'] }, 0, '').wings).toEqual(['', 'second']);
     expect(equipVariantWing({}, 2, 'wing').wings).toEqual(['', '', 'wing']);
+    expect(equipVariantWing({}, 63, '')).toEqual({});
+    expect(equipVariantWing({ wings: ['first'] }, 64, '')).toEqual({ wings: ['first'] });
   });
   it('updates hullmod membership atomically across category conversions', () => {
     const data = { hullMods: ['other'], permaMods: [], sMods: [], sModdedBuiltIns: ['builtin'] };

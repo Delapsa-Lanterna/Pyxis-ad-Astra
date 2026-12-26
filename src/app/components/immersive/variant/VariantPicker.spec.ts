@@ -77,7 +77,7 @@ function harness(
   currentId = 'compatible',
   inPanel: boolean | 'teleport' = false,
   emptyDeck = false,
-  secondWing = false,
+  bayCount = 1,
   withModule = false,
 ) {
   const source = { source: 'mod' as const, root: 'M:/mod', path: 'M:/mod/table.csv', relPath: 'table.csv' };
@@ -161,8 +161,8 @@ function harness(
   const snapshot = variantJointFixture();
   const values = Object.fromEntries(snapshot.records.map((record) => [record.key, record.value]));
   if (emptyDeck) values.variant = { state: 'present', value: { ...jointObject(values.variant), wings: [''] } };
+  values.csv = { state: 'present', value: { ...jointObject(values.csv), 'fighter bays': String(bayCount) } };
   const panel = projectVariantPanel(snapshot, values);
-  if (secondWing) panel.variants[0]!.wings.push({ ...panel.variants[0]!.wings[0]!, index: 1, id: '', name: '空置战机甲板', cost: 0 });
   if (withModule) panel.variants.push({ ...panel.variants[0]!, key: 'module', role: 'variant/module', name: 'Module' });
   const displaySnapshot = shallowRef(snapshot);
   const displayValues = shallowRef(values);
@@ -270,7 +270,7 @@ describe('variant candidate picker', () => {
   it.each(['autofire', 'weapons'])('selects the requested module and reveals its existing weapon group control: %s', async (field) => {
     const previous = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
     Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
-    const own = harness('weapons', 2, false, [], '', true, false, false, true);
+    const own = harness('weapons', 2, false, [], '', true, false, 1, true);
     try {
       const panel = own.wrapper.findComponent(VariantImmersivePanel);
       const before = JSON.stringify(own.displayValues.value);
@@ -289,7 +289,7 @@ describe('variant candidate picker', () => {
     }
   });
   it('repeats the chosen weapon across modules while Enter still opens its picker', async () => {
-    const own = harness('weapons', 2, false, [], '', true, false, false, true);
+    const own = harness('weapons', 2, false, [], '', true, false, 1, true);
     await own.wrapper.get('.test-slot').trigger('click');
     await flushPromises();
     await own.wrapper.get('[data-entry-id="incompatible"]').trigger('click');
@@ -312,8 +312,54 @@ describe('variant candidate picker', () => {
     expect(own.wrapper.find('.variant-picker').exists()).toBe(true);
     own.wrapper.unmount();
   });
+  it('mounts nearby bays and edits the original index after expanding the empty tail', async () => {
+    const own = harness('wings', 2, false, [], '', true, false, 2147483647, true);
+    onTestFinished(() => own.wrapper.unmount());
+    const tiles = () => own.wrapper.findAll('.variant-wing-tile');
+    const slot = (index: number) => own.wrapper.find('[data-bay-index="' + index + '"]');
+    const next = own.wrapper.get<HTMLElement>('.variant-wing-viewport');
+    const original = JSON.stringify(own.displayValues.value);
+    expect(tiles().length).toBeLessThanOrEqual(24);
+    expect(slot(0).exists()).toBe(true);
+    expect(slot(65).exists()).toBe(false);
+    next.element.scrollLeft = 14 * 74;
+    await next.trigger('scroll');
+    expect(slot(0).exists()).toBe(false);
+    expect(slot(64).attributes('aria-label')).toBe('空置战机甲板 · 战机甲板 65');
+    expect(slot(65).exists()).toBe(false);
+    await next.get('[title="已展开 65 / 2147483647 个战机甲板"]').trigger('click');
+    await flushPromises();
+    expect(document.activeElement).toBe(slot(65).element);
+    expect(own.vm.updateVariant).not.toHaveBeenCalled();
+    expect(JSON.stringify(own.displayValues.value)).toBe(original);
+    await slot(65).trigger('click');
+    await flushPromises();
+    expect(own.wrapper.getComponent(VariantPicker).props('currentId')).toBe('');
+    await own.wrapper.get('[data-entry-id="compatible"]').trigger('click');
+    await flushPromises();
+    await slot(66).trigger('click', { shiftKey: true });
+    await flushPromises();
+    await slot(65).trigger('contextmenu');
+    await flushPromises();
+    const update = vi.mocked(own.vm.updateVariant);
+    expect(update).toHaveBeenCalledTimes(3);
+    const data = jointObject(own.displayValues.value.variant);
+    const first = update.mock.calls[0]![1](data);
+    expect(first.wings).toEqual(['sarissa_wing', ...Array(64).fill(''), 'compatible']);
+    const repeated = update.mock.calls[1]![1](first);
+    expect(repeated.wings).toEqual(['sarissa_wing', ...Array(64).fill(''), 'compatible', 'compatible']);
+    expect(update.mock.calls[2]![1](repeated).wings).toEqual(['sarissa_wing', ...Array(65).fill(''), 'compatible']);
+    own.wrapper
+      .findAllComponents(NSelect)
+      .find((select) => !select.props('multiple'))!
+      .vm.$emit('update:value', 'module');
+    await flushPromises();
+    expect(slot(0).exists()).toBe(true);
+    expect(slot(65).exists()).toBe(false);
+    expect(tiles().length).toBeLessThanOrEqual(24);
+  });
   it('repeats the chosen fighter on Shift-click and shows both placement hints', async () => {
-    const own = harness('wings', 2, false, [], '', true, false, true);
+    const own = harness('wings', 2, false, [], '', true, false, 2);
     await own.wrapper.get('.variant-wing-tile').trigger('click');
     await flushPromises();
     await own.wrapper.get('[data-entry-id="compatible"]').trigger('click');

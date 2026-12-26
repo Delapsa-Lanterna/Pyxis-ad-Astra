@@ -138,7 +138,9 @@ export function moveVariantWeapon(data: Readonly<RowData>, slotId: string, desti
   return { ...data, weaponGroups: groups };
 }
 export function equipVariantWing(data: Readonly<RowData>, index: number, id: string): RowData {
-  const wings = Array.isArray(data.wings) ? [...data.wings] : [];
+  const stored = Array.isArray(data.wings) ? data.wings : [];
+  if (!id && index >= stored.length) return data;
+  const wings = [...stored];
   while (wings.length <= index) wings.push('');
   wings[index] = id;
   return { ...data, wings };
