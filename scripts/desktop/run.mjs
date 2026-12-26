@@ -2,6 +2,7 @@ import { parseArgs } from 'node:util';
 import { resolve, join } from 'node:path';
 import { stat, readFile } from 'node:fs/promises';
 import { TestWorkspace } from '../shared/test-workspace.mjs';
+import { output as javaOutput } from '../java-analysis/runtime.mjs';
 import { executable, cacheDirectory, desktopConfiguration, root } from './config.mjs';
 import { fileHash, reserveReport, scriptFingerprints } from '../shared/test-output.mjs';
 import { createTestRun } from '../shared/test-report.mjs';
@@ -24,6 +25,7 @@ const { values } = parseArgs({
     shape: { type: 'string' },
     phase: { type: 'string', default: 'all' },
     screenshots: { type: 'boolean' },
+    'prepared-java': { type: 'boolean' },
     'isolated-desktop': { type: 'boolean' },
     'user-desktop': { type: 'boolean' },
     'dry-run': { type: 'boolean' },
@@ -45,6 +47,7 @@ const options = {
   phase: values.phase,
   screenshots: values.screenshots ?? false,
   isolatedDesktop: !values['user-desktop'],
+  preparedJava: values['prepared-java'] ? join(javaOutput, 'dependencies') : undefined,
 };
 if (values['dry-run'])
   console.log(
@@ -84,6 +87,7 @@ else {
     const app = await startDesktop({
       exe: options.exe,
       isolatedDesktop: options.isolatedDesktop,
+      preparedJava: options.preparedJava,
       performanceMonitor: options.suite === 'workspace-opening',
       artifacts: output.artifacts,
       errors,

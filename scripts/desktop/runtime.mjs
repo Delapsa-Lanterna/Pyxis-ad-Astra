@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawn, execFile } from 'node:child_process';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { resolve, join } from 'node:path';
+import { dirname, resolve, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright';
@@ -24,7 +24,28 @@ export async function waitFor(page, expression) {
   await until(() => page.evaluate(expression), expression);
 }
 
-/** @param {{exe:string,isolatedDesktop?:boolean,performanceMonitor?:boolean,artifacts:string,errors:string[],resources:{released:boolean,desktops:{name:string,pid:number,released:boolean}[]}}} options */
+/** @param {import('playwright').Page} page @param {string} source @param {string} roaming */
+async function prepareJava(page, source, roaming) {
+  const refresh = () =>
+    page.evaluate(() =>
+      Reflect.get(globalThis, '__TAURI_INTERNALS__').invoke('manage_java_analysis', {
+        action: { kind: 'refresh' },
+        operationKey: crypto.randomUUID(),
+      }),
+    );
+  const before = await refresh();
+  assert.equal(before.installation, 'missing', before.error ?? 'Expected an empty Java installation');
+  const target = resolve(before.installationPath);
+  assert.equal(dirname(target), join(roaming, 'java-analysis', 'dependencies'));
+  await cp(source, target, { recursive: true, force: false, errorOnExist: true });
+  // The normal component boundary verifies the full inventory and locked hashes before timing.
+  const current = await refresh();
+  assert.equal(current.installation, 'installed', current.error ?? 'Prepared Java inventory differs from the packaged catalog');
+  assert.equal(current.instances, 0);
+  return { version: current.jdtVersion, bytes: current.installedBytes };
+}
+
+/** @param {{exe:string,isolatedDesktop?:boolean,preparedJava?:string,performanceMonitor?:boolean,artifacts:string,errors:string[],resources:{released:boolean,desktops:{name:string,pid:number,released:boolean}[]}}} options */
 export async function startDesktop(options) {
   const config = await desktopConfiguration(options.isolatedDesktop);
   const roaming = resolve(process.env.APPDATA ?? '', config.identifier);
@@ -203,10 +224,12 @@ export async function startDesktop(options) {
     assert.ok(main);
     const page = main;
     await waitFor(page, 'document.querySelector("#app")?.__vue_app__?.config?.globalProperties?.$pinia?._s?.has("workspace")');
+    const prepared = options.preparedJava ? await prepareJava(page, options.preparedJava, roaming) : undefined;
     const session = await context.newCDPSession(page);
     const environment = {
       isolation: config.isolation,
-      ...(options.performanceMonitor ? { performanceMonitor: true, toolCache: 'empty', osCache: 'retained' } : {}),
+      ...(prepared ? { preparedJava: prepared } : {}),
+      ...(options.performanceMonitor ? { performanceMonitor: true, toolCache: prepared ? 'java' : 'empty', osCache: 'retained' } : {}),
       browser: connected.version(),
       nativeDesktop,
       ...(await page.evaluate('({width:innerWidth,height:innerHeight,dpr:devicePixelRatio})')),

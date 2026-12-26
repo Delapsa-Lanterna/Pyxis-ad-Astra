@@ -157,6 +157,7 @@ for (const mode of ['', '--isolated-desktop', '--user-desktop'])
       assert.equal(config.isolatedDesktop, isolatedDesktop);
       assert.equal(config.isolation, isolatedDesktop ? 'win32-desktop' : 'user-desktop');
       assert.ok(config.exe.includes('desktop-testing'));
+      assert.equal(config.preparedJava, undefined);
       await absent(output);
       const build = await execute(process.execPath, ['scripts/desktop/build.mjs', '--dry-run']);
       assert.ok(JSON.parse(build.stdout).args.includes('build'));
@@ -164,6 +165,28 @@ for (const mode of ['', '--isolated-desktop', '--user-desktop'])
       await work.close();
     }
   });
+
+test('prepared Java dry run identifies only the build cache and creates no output', async () => {
+  const work = await TestWorkspace.create(tmpdir(), 'desktop-prepared');
+  try {
+    const output = work.path('report.json');
+    const result = await execute(process.execPath, [
+      runner,
+      '--suite',
+      'code-workspace',
+      '--dry-run',
+      '--prepared-java',
+      '--output',
+      output,
+    ]);
+    const config = JSON.parse(result.stdout);
+    assert.equal(config.preparedJava, resolve('src-tauri/target/java-analysis/dependencies'));
+    assert.equal(config.isolatedDesktop, true);
+    await absent(output);
+  } finally {
+    await work.close();
+  }
+});
 
 test('desktop selection rejects conflicting modes before startup', async () => {
   await assert.rejects(execute(process.execPath, [runner, '--dry-run', '--isolated-desktop', '--user-desktop']), {
