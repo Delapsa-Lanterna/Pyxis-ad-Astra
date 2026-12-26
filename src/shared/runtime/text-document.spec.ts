@@ -17,6 +17,7 @@ import {
   sourceOffset,
   displayOffset,
   sourceSlice,
+  textSourceTransaction,
   type TextDocument,
 } from './text-document';
 
@@ -140,6 +141,28 @@ describe('immutable text documents', () => {
     doc.undo();
     expect(doc.state.value.facet(language)?.name).toBe('kotlin');
     expect(raw()).toBe(source);
+  });
+  it('keeps only the separator map in source edit, undo and redo effects', () => {
+    const source = '文'.repeat(20001) + '\r\na\nb\rc';
+    const { doc, raw } = open(source);
+    const metadata = () => {
+      const { endings, newline, uniform } = doc.content.value;
+      expect(doc.transaction?.effects.map((effect) => effect.value)).toContainEqual({ endings, newline, uniform });
+    };
+    const edit = textSourceTransaction(doc.state.value, [
+      { from: 0, to: 0, text: '!' },
+      { from: source.length, to: source.length, text: '\n新\r\n行' },
+    ]);
+    doc.dispatch(edit);
+    const changed = '!' + source + '\n新\r\n行';
+    expect(raw()).toBe(changed);
+    metadata();
+    expect(doc.undo()).toBe(true);
+    expect(raw()).toBe(source);
+    metadata();
+    expect(doc.redo()).toBe(true);
+    expect(raw()).toBe(changed);
+    metadata();
   });
   it('uses the current first newline for insertion and LF after the last newline is removed', () => {
     const { doc, raw } = open('a\r\nb\nc');

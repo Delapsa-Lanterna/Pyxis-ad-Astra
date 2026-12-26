@@ -27,7 +27,11 @@ export {
   sourceSlice,
   type TextContent,
 } from './text-content';
-const restoreContent = StateEffect.define<TextContent>();
+// 正文由 CodeMirror 的逆向修改还原。行尾历史只保留分隔符，避免每次换行都引用整份旧正文。
+const restoreEndings = StateEffect.define<Omit<TextContent, 'text'>>();
+function lineEndingEffect({ endings, newline, uniform }: TextContent) {
+  return restoreEndings.of({ endings, newline, uniform });
+}
 const restorePosition = StateEffect.define<object>();
 const capturedPositions = new WeakSet<object>();
 const historyPosition = StateField.define<object>({
@@ -59,7 +63,7 @@ const contentField = StateField.define<TextContent>({
   update(value, transaction) {
     for (let i = transaction.effects.length - 1; i >= 0; i--) {
       const effect = transaction.effects[i]!;
-      if (effect.is(restoreContent)) return { ...effect.value, text: transaction.newDoc };
+      if (effect.is(restoreEndings)) return { ...effect.value, text: transaction.newDoc };
     }
     if (!transaction.docChanged) return value;
     let endings = value.endings,
@@ -101,9 +105,7 @@ export function textSourceTransaction(state: EditorState, edits: readonly { from
   return state.update({
     changes,
     effects:
-      endings === original.endings
-        ? []
-        : restoreContent.of({ ...original, endings, uniform, newline: separators[endings.sliceString(0, 1)] ?? '\n' }),
+      endings === original.endings ? [] : restoreEndings.of({ endings, uniform, newline: separators[endings.sliceString(0, 1)] ?? '\n' }),
     annotations: [isolateHistory.of('full'), Transaction.userEvent.of('input.refactor')],
   });
 }
@@ -169,7 +171,7 @@ export function createTextDocument(
           const position = transaction.startState.field(historyPosition);
           if (capturedPositions.has(position) && position !== transaction.state.field(historyPosition))
             effects.push(restorePosition.of(position));
-          if (before.endings !== after.endings || before.newline !== after.newline) effects.push(restoreContent.of(before));
+          if (before.endings !== after.endings || before.newline !== after.newline) effects.push(lineEndingEffect(before));
           return effects;
         }),
       ],
@@ -205,7 +207,7 @@ export function createTextDocument(
         dispatch(
           state.value.update({
             changes: state.value.doc.eq(next.text) ? undefined : { from: 0, to: state.value.doc.length, insert: next.text },
-            effects: restoreContent.of(next),
+            effects: lineEndingEffect(next),
             annotations: Transaction.addToHistory.of(false),
           }),
         );
@@ -312,7 +314,7 @@ export function createTextDocument(
         dispatch(
           state.value.update({
             changes: { from: 0, to: state.value.doc.length, insert: next.text },
-            effects: restoreContent.of(next),
+            effects: lineEndingEffect(next),
             annotations: [Transaction.userEvent.of('input'), isolateHistory.of('full')],
           }),
         );
@@ -357,7 +359,7 @@ export function createTextReader(source: TextDocument, path: Readonly<Ref<string
         document.dispatch(
           document.state.value.update({
             changes: transaction.changes,
-            effects: restoreContent.of(next),
+            effects: lineEndingEffect(next),
             annotations: Transaction.addToHistory.of(false),
           }),
         );
