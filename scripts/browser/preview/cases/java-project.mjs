@@ -53,6 +53,38 @@ export async function verifyJavaProject(page, output) {
         .getByRole('region', { name: '工程任务与产物' })
         .screenshot({ path: join(output, `java-build-${theme}-${width}.png`), animations: 'disabled' });
     }
+  const deployment = editor.getByRole('region', { name: '工程任务与产物' });
+  const calls = () =>
+    page.evaluate(() => Reflect.get(globalThis, 'browserWorkspace').calls.map(/** @param {{command:string}} row */ (row) => row.command));
+  const start = (await calls()).length;
+  /** @param {'部署'|'恢复上一版'} action @param {boolean} accept */
+  async function decide(action, accept) {
+    await deployment.getByRole('button', { name: action, exact: true }).click();
+    const dialog = editor.getByRole('dialog').filter({ hasText: action === '部署' ? '部署 Java 产物？' : '恢复上一版 Java 产物？' });
+    await dialog.getByText(/未列入 mod_info.json/).waitFor();
+    if (action === '恢复上一版') assert.match(await dialog.innerText(), /文件历史 #\d+ 的替换前内容/);
+    await dialog.getByRole('button', { name: accept ? action : '返回', exact: true }).click();
+    await dialog.waitFor({ state: 'hidden' });
+  }
+  await deployment.getByText('目标文件尚未创建').waitFor();
+  await decide('部署', true);
+  await deployment.getByText('产物与目标文件内容一致。').waitFor();
+  const folder = editor.getByRole('complementary', { name: '项目文件', exact: true });
+  await folder.getByText('jars', { exact: true }).click();
+  await folder.getByText('sample.jar', { exact: true }).waitFor();
+  const applied = (await calls()).slice(start);
+  assert.equal(applied.filter(/** @param {string} command */ (command) => command === 'code_editor_sources').length, 1);
+  assert.equal(await deployment.getByRole('button', { name: '恢复上一版' }).count(), 0);
+  await editor.getByRole('button', { name: '使用 javac 编译并生成 JAR', exact: true }).click();
+  await deployment.getByText('产物与目标文件内容不同。').waitFor();
+  await decide('部署', true);
+  await deployment.getByText(/本次会话 2 次/).waitFor();
+  await decide('恢复上一版', false);
+  await deployment.getByText(/本次会话 2 次/).waitFor();
+  await decide('恢复上一版', true);
+  await deployment.getByText('目标文件 842 字节 · preview-artifact', { exact: true }).waitFor();
+  await deployment.getByText(/本次会话 3 次/).waitFor();
+  assert.equal((await calls()).slice(start).filter(/** @param {string} command */ (command) => command === 'save_project').length, 3);
   const main = page.frameLocator('iframe[data-window="main"]');
   await main.getByRole('button', { name: '工作区菜单', exact: true }).click();
   await main.getByText('设置', { exact: true }).click();
@@ -110,6 +142,12 @@ export async function verifyJavaProject(page, output) {
   await editor.getByRole('tab').last().click();
   await editor.getByRole('button', { name: '打开代码总览', exact: true }).click();
   assert.equal(await overview.evaluate((element) => element.scrollTop), scroll);
+  await deployment.locator('summary').click();
+  const expandedScroll = await overview.evaluate((element) => element.scrollTop);
+  await editor.getByRole('tab').last().click();
+  await editor.getByRole('button', { name: '打开代码总览', exact: true }).click();
+  assert.equal(await overview.evaluate((element) => element.scrollTop), expandedScroll);
+  assert.equal(await deployment.locator('details').evaluate((el) => el.hasAttribute('open')), true);
   assert.equal(await editor.getByRole('textbox', { name: 'Gradle 任务参数' }).inputValue(), '-Psample=value');
   assert.match(await task.innerText(), /:inspectAssets/);
   await editor.getByRole('button', { name: '运行 Gradle', exact: true }).click();
@@ -154,6 +192,7 @@ export async function verifyJavaProject(page, output) {
   await editor.getByRole('button', { name: '打开代码总览', exact: true }).click();
   assert.equal(await editor.getByRole('textbox', { name: 'Gradle 任务参数' }).inputValue(), '-Psample=value');
   return [
+    { name: 'deployment creates a visible JAR, refreshes its project once and restores the exact previous version', pass: true },
     { name: 'editor build shortcut, output, deployment and recent Gradle selections share one task draft', pass: true },
     { name: 'project overview, settings, local reuse, build result, deployment preview cancellation and theme layouts', pass: true },
   ];

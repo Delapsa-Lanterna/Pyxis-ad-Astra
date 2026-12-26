@@ -272,11 +272,8 @@ export function useJavaProject(host: JavaProjectHost) {
             choices: [{ label: restoring ? '恢复上一版' : '部署', value: 'deploy', type: 'primary' }],
             cancelText: '返回',
           });
-          if (choice && !cancelled) {
-            await host.deploy(preview.request);
-            await host.changed();
-            await read();
-          }
+          // 部署经正式保存队列接纳，工程描述和分析输入由同一份路径变化触发。
+          if (choice && !cancelled) await host.deploy(preview.request);
         } catch (error) {
           if (alive) feedback.error(error, typeof artifact === 'string' ? '部署 Java 产物失败' : '恢复上一版 Java 产物失败');
         } finally {

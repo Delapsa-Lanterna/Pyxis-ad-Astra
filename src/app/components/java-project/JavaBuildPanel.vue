@@ -144,7 +144,7 @@
         >
       </div>
     </template>
-    <JavaDeployments v-if="visible && section !== 'tasks'" :project="project" :compact="section === 'deploy'" />
+    <JavaDeployments v-if="section !== 'tasks'" :visible="visible" :project="project" :compact="section === 'deploy'" />
     <JavaProjectTasks v-if="!section" :project="project" />
   </section>
 </template>

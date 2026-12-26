@@ -453,7 +453,8 @@ it('checks only the visible target and rejects results from an earlier choice or
         }),
     )
     .mockResolvedValue(current);
-  const mounted = mountSetup(() => useDeploymentCheck(value));
+  const visible = ref(true);
+  const mounted = mountSetup(() => useDeploymentCheck(value, () => visible.value));
   const check = mounted.value;
   await flushPromises();
   expect(mocks.inspect).not.toHaveBeenCalled();
@@ -466,6 +467,37 @@ it('checks only the visible target and rejects results from an earlier choice or
   await flushPromises();
   expect(check.state.value).toEqual(current);
   expect(check.checking.value).toBe(false);
+  visible.value = false;
+  value.snapshot.value!.revision++;
+  await flushPromises();
+  expect(mocks.inspect).toHaveBeenCalledTimes(2);
+  expect(check.state.value).toEqual(current);
+  mocks.inspect.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  );
+  visible.value = true;
+  await flushPromises();
+  expect(check.checking.value).toBe(true);
+  expect(check.state.value).toEqual(current);
+  release(current);
+  await flushPromises();
+  value.runner.target.value = first;
+  mocks.inspect.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  );
+  await flushPromises();
+  expect(check.state.value).toBeNull();
+  value.runner.target.value = second;
+  await flushPromises();
+  release(stale);
+  await flushPromises();
+  expect(check.state.value).toEqual(current);
   mocks.inspect.mockRejectedValueOnce(new Error('文件占用'));
   check.refresh();
   await flushPromises();
@@ -496,7 +528,8 @@ it('names the exact reviewed versions, separates unsaved inputs and confirms eac
     base = { path, fingerprint: 'after' };
   const request = { sessionId: 'one', modRoot: result.modRoot, artifact: key, target, baseVersions: [base] };
   const before = { path, id: '17', fingerprint: 'before', bytes: 150 };
-  const saved = vi.fn(async () => {});
+  const saved = vi.fn(async () => {}),
+    changed = vi.fn(async () => {});
   mocks.run.mockResolvedValue({
     ...result,
     sources: ['M:/sample/src'],
@@ -506,7 +539,7 @@ it('names the exact reviewed versions, separates unsaved inputs and confirms eac
   mocks.preview.mockResolvedValue({ source: before, request, declared: false, exists: true, targetBytes: 160 });
   const { value } = mountSetup(() =>
     useJavaProject({
-      changed: async () => {},
+      changed,
       open: async () => {},
       prepare: async () => true,
       deploy: saved,
@@ -534,4 +567,6 @@ it('names the exact reviewed versions, separates unsaved inputs and confirms eac
   await value.deploy(key, target);
   expect(saved).toHaveBeenCalledOnce();
   expect(saved).toHaveBeenCalledWith(request);
+  expect(changed).not.toHaveBeenCalled();
+  expect(mocks.run.mock.calls.map(([action]) => action.kind)).toEqual(['read']);
 });

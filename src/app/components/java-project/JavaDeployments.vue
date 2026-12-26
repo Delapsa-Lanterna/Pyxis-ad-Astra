@@ -17,10 +17,12 @@
       placeholder="选择游戏加载 JAR"
     />
     <template #actions
-      ><n-button size="small" :disabled="!target || checking || project.busy.value" @click="refresh">重新核对</n-button></template
+      ><n-button size="small" :loading="checking" :disabled="!target || checking || project.busy.value" @click="refresh"
+        >重新核对</n-button
+      ></template
     >
     <template #hint>
-      <p v-if="checking" role="status" class="ui-text-muted ui-text-reset">正在核对文件…</p>
+      <p v-if="checking && !state" role="status" class="ui-text-muted ui-text-reset">正在核对文件…</p>
       <FieldHints v-else-if="problem" :danger="problem" />
       <div v-else-if="state" class="ui-text-wrap">
         <FieldHints v-if="!state.declared" warning="当前主 JAR 未列入 mod_info.json 的 jars 数组。" />
@@ -47,7 +49,7 @@
       <n-button
         v-if="isJar(artifact.path)"
         size="small"
-        :disabled="project.busy.value || !state || state.changedArtifacts.includes(artifact.id)"
+        :disabled="project.busy.value || checking || !state || state.changedArtifacts.includes(artifact.id)"
         @click="project.deploy(artifact.id, target!)"
         >部署</n-button
       >
@@ -72,7 +74,7 @@
       </p>
     </details>
     <template v-if="state.previous" #actions
-      ><n-button size="small" :disabled="project.busy.value" @click="project.deploy(state!.previous!, target!)"
+      ><n-button size="small" :disabled="project.busy.value || checking" @click="project.deploy(state!.previous!, target!)"
         >恢复上一版</n-button
       ></template
     >
@@ -89,9 +91,10 @@ import type { JavaProjectModel } from '@/app/composables/java-project/use-java-p
 const props = defineProps<{
   project: Pick<JavaProjectModel, 'runner' | 'snapshot' | 'busy' | 'locate' | 'deploy' | 'buildWarning'>;
   compact: boolean;
+  visible: boolean;
 }>();
 const { target, targets } = props.project.runner;
-const { state, checking, problem, refresh } = useDeploymentCheck(props.project);
+const { state, checking, problem, refresh } = useDeploymentCheck(props.project, () => props.visible);
 const build = computed(() => {
   const value = props.project.snapshot.value!;
   return value.build?.mode === value.settings.buildMode && value.build.artifacts.length ? value.build : null;

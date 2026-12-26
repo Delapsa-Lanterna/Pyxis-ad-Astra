@@ -1,23 +1,26 @@
-import { ref, shallowRef, watch } from 'vue';
+import { onScopeDispose, ref, shallowRef, watch } from 'vue';
 import { useQueryReadOwner } from '@/app/composables/use-query-read-owner';
 import { inspectJavaDeployment } from '@/services/java-project.service';
 import type { JavaDeployState } from '@/shared/types';
 import { errorMessageOf } from '@/shared/lib/errors';
 import type { JavaProjectModel } from './use-java-project';
 
-export function useDeploymentCheck(project: Pick<JavaProjectModel, 'runner' | 'snapshot' | 'busy'>) {
+export function useDeploymentCheck(project: Pick<JavaProjectModel, 'runner' | 'snapshot' | 'busy'>, visible: () => boolean) {
   const reads = useQueryReadOwner(),
     state = shallowRef<JavaDeployState | null>(null),
     problem = ref(''),
     checking = ref(false);
   const { target } = project.runner;
+  let displayed: string | null = null;
   function refresh() {
     reads.revoke();
-    state.value = null;
-    problem.value = '';
     const selected = target.value;
+    // 同一路径核对期间保留上次展示的行高，防止总览重新显示时浏览器截短滚动位置。
+    if (selected !== displayed) state.value = null;
+    displayed = selected;
+    problem.value = '';
     checking.value = false;
-    if (!selected || project.busy.value || project.snapshot.value?.active) return;
+    if (!visible() || !selected || project.busy.value || project.snapshot.value?.active) return;
     checking.value = true;
     reads.schedule(
       'deployment',
@@ -27,6 +30,7 @@ export function useDeploymentCheck(project: Pick<JavaProjectModel, 'runner' | 's
             state.value = value;
           },
           error(error) {
+            state.value = null;
             problem.value = errorMessageOf(error);
           },
           settled() {
@@ -35,6 +39,11 @@ export function useDeploymentCheck(project: Pick<JavaProjectModel, 'runner' | 's
         }),
     );
   }
-  watch([target, project.busy, () => project.snapshot.value?.revision, () => project.snapshot.value?.active], refresh, { immediate: true });
+  onScopeDispose(() => {
+    state.value = null;
+  });
+  watch([visible, target, project.busy, () => project.snapshot.value?.revision, () => project.snapshot.value?.active], refresh, {
+    immediate: true,
+  });
   return { state, problem, checking, refresh };
 }
