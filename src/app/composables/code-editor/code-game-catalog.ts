@@ -15,8 +15,7 @@ import {
 } from '@/shared/types';
 import { collectCodeRecords } from './code-configuration';
 import type { CodeRecord } from './code-script-uses';
-import { gameRecordFile } from './use-code-configuration';
-import type { ScanHost } from './use-code-scan';
+import { gameRecordFile, type ScanHost } from './use-code-scan';
 
 export type GameTarget = EntityReferenceKind | 'texture';
 export interface GameChoice {

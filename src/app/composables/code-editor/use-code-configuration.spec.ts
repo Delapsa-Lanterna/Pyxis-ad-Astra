@@ -182,3 +182,45 @@ it('shares pending game catalogs, tracks configuration drafts and revokes late d
   expect(await game.read('texture', '../a.png')).toBeUndefined();
   expect(mocks.images).toHaveBeenCalledTimes(2);
 });
+
+it('isolates physical game uses from the shared script index and releases them with the panel', async () => {
+  const { catalog, host } = await setup();
+  mocks.records.mockImplementation(async (_session, { core }) =>
+    core
+      ? []
+      : [
+          ...saved,
+          {
+            kind: 'file',
+            entityKind: 'variant',
+            relPath: 'data/variants/ship.variant',
+            id: 'ship',
+            name: '舰船',
+            data: { weaponGroups: [{ weapons: { LEFT: 'test', RIGHT: 'test' } }] },
+          },
+        ],
+  );
+  const { value: uses } = mountSetup(() =>
+    catalog.forGame({ target: 'weapon', value: 'test', method: 'getWeaponSpec', range: { start: 0, end: 4 } }),
+  );
+  const close = uses.retain();
+  await finish();
+  expect(catalog.index.value).toBeUndefined();
+  expect(uses.index.value?.get('test')?.map((match) => match.field)).toEqual([
+    'weaponGroups[0]["weapons"]["LEFT"]',
+    'weaponGroups[0]["weapons"]["RIGHT"]',
+  ]);
+  await host.openFiles([{ path: 'M:/mod/data/variants/ship.variant' }]);
+  host.active.value!.setText('{"variantId":"ship","weaponGroups":[{"weapons":{"LEFT":"other","RIGHT":"test"}}]}');
+  expect(uses.index.value).toBeUndefined();
+  uses.refresh();
+  await finish();
+  const matches = uses.index.value!.get('test')!;
+  expect(matches).toHaveLength(1);
+  const match = matches[0]!;
+  expect(match.field).toBe('weaponGroups[0]["weapons"]["RIGHT"]');
+  const range = match.record.draft!.range(match.field)!;
+  expect(host.active.value!.document.content.value.text.sliceString(range.start, range.end)).toBe('"test"');
+  close();
+  expect(uses.index.value).toBeUndefined();
+});

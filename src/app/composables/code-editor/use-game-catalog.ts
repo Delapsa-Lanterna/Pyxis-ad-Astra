@@ -2,9 +2,8 @@ import { watch, onScopeDispose } from 'vue';
 import { useQueryReadOwner } from '@/app/composables/use-query-read-owner';
 import { createRuntimeCache } from '@/shared/runtime/cache';
 import { subscribeCacheLimits, windowCacheLimits } from '@/shared/runtime/cache-limits';
-import { scanInputs, type ScanHost } from './use-code-scan';
+import { gameRecordFile, scanInputs, type ScanHost } from './use-code-scan';
 import { catalogKey, loadGameCatalog, type GameCatalog, type GameTarget } from './code-game-catalog';
-import { gameRecordFile } from './use-code-configuration';
 
 export function useGameCatalog(host: ScanHost) {
   const owner = useQueryReadOwner();

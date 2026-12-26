@@ -3,12 +3,9 @@ import { useQueryReadOwner } from '@/app/composables/use-query-read-owner';
 import { locateCodeRecord } from '@/services/code-editor.service';
 import type { useJavaEditor } from '@/app/composables/java-analysis/use-java-editor';
 import { AppError, errorDiagnosticOf } from '@/shared/lib/errors';
+import type { JavaGameArgument, CodeEditorSources } from '@/shared/types';
 import type { ScriptUse } from './code-script-uses';
-import { scanInputs, type ScanHost } from './use-code-scan';
-
-export function gameRecordFile(file: string) {
-  return /\.(?:ship|skin|variant|wpn|proj|skill|system|faction|csv)$/i.test(file);
-}
+import { gameRecordFile, scanInputs, type ScanHost } from './use-code-scan';
 
 function configurationFile(file: string) {
   return /\.(?:wpn|proj|skill|system|csv|json)$/i.test(file);
@@ -16,12 +13,32 @@ function configurationFile(file: string) {
 
 /** The references panel and API browser share one index. Release authored drafts with the last reader. */
 export function useCodeConfiguration(host: ScanHost) {
+  const scripts = usePositions(host, configurationFile, async (sources, signal) => {
+    const { collectScriptUses } = await import('./code-configuration');
+    return collectScriptUses(host, sources, signal, configurationFile);
+  });
+  function forGame(argument: JavaGameArgument) {
+    return usePositions(host, gameRecordFile, async (sources, signal) => {
+      const { collectGameUses } = await import('./code-game-uses');
+      const { matches, problems } = await collectGameUses(host, sources, signal, argument);
+      return { byName: new Map([[argument.value, matches]]), problems };
+    });
+  }
+  return { ...scripts, forGame };
+}
+
+export type ConfigurationUse = Omit<ScriptUse, 'state'> & { state?: ScriptUse['state'] };
+function usePositions<T extends ConfigurationUse>(
+  host: ScanHost,
+  include: (path: string) => boolean,
+  load: (sources: CodeEditorSources, signal: AbortSignal) => Promise<{ byName: Map<string, T[]>; problems: string[] }>,
+) {
   const owner = useQueryReadOwner();
   const readers = shallowRef(0);
-  const index = shallowRef<Map<string, ScriptUse[]>>();
+  const index = shallowRef<Map<string, T[]>>();
   const pending = shallowRef(false);
   const problems = shallowRef<string[]>([]);
-  const inputs = scanInputs(host, configurationFile);
+  const inputs = scanInputs(host, include);
   const active = computed(() => (readers.value > 0 ? inputs.value : null));
   let timer: ReturnType<typeof setTimeout> | undefined;
   function refresh() {
@@ -33,28 +50,20 @@ export function useCodeConfiguration(host: ScanHost) {
     problems.value = [];
     if (!active.value || !sources) return;
     owner.schedule(
-      'scripts',
+      'positions',
       () =>
-        void owner.consume(
-          'scripts',
-          sources,
-          async (signal) => {
-            const { collectScriptUses } = await import('./code-configuration');
-            return collectScriptUses(host, sources, signal, configurationFile);
+        void owner.consume('positions', sources, (signal) => load(sources, signal), {
+          ready(result) {
+            index.value = result.byName;
+            problems.value = result.problems;
           },
-          {
-            ready(result) {
-              index.value = result.byName;
-              problems.value = result.problems;
-            },
-            error(error) {
-              problems.value = [errorDiagnosticOf(error).message];
-            },
-            settled() {
-              pending.value = false;
-            },
+          error(error) {
+            problems.value = [errorDiagnosticOf(error).message];
           },
-        ),
+          settled() {
+            pending.value = false;
+          },
+        }),
     );
   }
   watch(

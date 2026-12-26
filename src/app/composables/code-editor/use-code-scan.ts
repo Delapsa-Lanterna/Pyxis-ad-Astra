@@ -7,6 +7,10 @@ import type { useTextFiles } from '@/app/composables/text-file-editing/use-text-
 import type { useCodeProject } from './use-code-project';
 import { fileInScope, type CodeFile, type CodeScope } from './use-code-catalog';
 
+export function gameRecordFile(file: string) {
+  return /\.(?:ship|skin|variant|wpn|proj|skill|system|faction|csv)$/i.test(file);
+}
+
 export const searchScopes: { value: CodeScope; label: string }[] = [
   { value: 'local', label: '当前项目' },
   { value: 'reference', label: '引用' },

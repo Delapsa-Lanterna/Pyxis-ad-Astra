@@ -201,7 +201,7 @@
         />
         <JavaApiBrowser :visible="apiShown" :analysis="analysis" @close="closeSearch" @focus="focusWorkspace">
           <template #configuration="{ typeName }"
-            ><CodeScriptUses :name="typeName" :analysis="analysis" :catalog="configuration"
+            ><CodeConfigurationUses :name="typeName" :analysis="analysis" :catalog="configuration"
           /></template>
         </JavaApiBrowser>
         <CodeSearch v-if="project" ref="finder" :visible="searchShown" :host="host" @close="closeSearch" @focus="focusWorkspace" />
@@ -258,7 +258,16 @@
           @open="panel = true"
           ><template #diagnostics><CodeProblems :problems="problems" :analysis="analysis" @step="stepProblem" /></template
           ><template #configuration="{ typeName }"
-            ><CodeScriptUses :name="typeName" :analysis="analysis" :catalog="configuration" /></template></JavaEditorPanels
+            ><CodeConfigurationUses :name="typeName" :analysis="analysis" :catalog="configuration"
+          /></template>
+          <template #game="{ argument }">
+            <CodeConfigurationUses
+              :key="argument.target + ':' + argument.value"
+              :name="argument.value"
+              :argument="argument"
+              :analysis="analysis"
+              :catalog="configuration"
+            /> </template></JavaEditorPanels
       ></template>
       <template #overview
         ><CodeOverview
@@ -299,7 +308,7 @@ import { useCodeView } from '@/app/composables/code-editor/use-code-view';
 import CodeViewTools from './CodeViewTools.vue';
 import CodePalette from './CodePalette.vue';
 import CodeProblems from './CodeProblems.vue';
-import CodeScriptUses from './CodeScriptUses.vue';
+import CodeConfigurationUses from './CodeConfigurationUses.vue';
 import { useCodeConfiguration } from '@/app/composables/code-editor/use-code-configuration';
 import { useCodeProblems } from '@/app/composables/code-editor/use-code-problems';
 import { codeDiagnosticMarks } from '@/app/composables/code-editor/code-diagnostics';

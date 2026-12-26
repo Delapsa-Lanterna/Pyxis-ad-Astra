@@ -6,9 +6,8 @@ import type { FieldSchema } from '@/domain/schema/schema.types';
 import { normalizeFsPath } from '@/shared/lib/paths';
 import { TABLE_KEYS, type EntityRecordSelection, type JavaGameArgument, type CodeEditorSources } from '@/shared/types';
 import type { CodeRecord } from './code-script-uses';
-import type { ScanHost } from './use-code-scan';
+import { gameRecordFile, type ScanHost } from './use-code-scan';
 import { collectCodeRecords } from './code-configuration';
-import { gameRecordFile } from './use-code-configuration';
 
 const image = (item: FieldSchema) => item.type === 'path-image';
 const images = new Map(
@@ -69,6 +68,7 @@ export function gameUses(rows: CodeRecord[], { value, target }: Pick<JavaGameArg
 }
 
 export async function collectGameUses(host: ScanHost, sources: CodeEditorSources, signal: AbortSignal, argument: JavaGameArgument) {
+  if (!argument.value) return { matches: [], problems: [] };
   const select = argument.target === 'texture' ? textureSelection : relationSelection;
   const { records, problems } = await collectCodeRecords(host, sources, signal, gameRecordFile, select);
   return { matches: gameUses(records, argument), problems };
