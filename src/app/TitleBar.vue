@@ -70,6 +70,7 @@
         class="titlebar-button ui-button ui-control-button ui-text-soft ui-layout-grid ui-control-reset"
         type="button"
         :title="settings.isDark ? '切换到浅色' : '切换到暗色'"
+        :aria-label="settings.isDark ? '切换到浅色' : '切换到暗色'"
         @click="settings.toggleTheme"
       >
         <svg class="titlebar-button-icon ui-control-icon" v-if="settings.isDark" viewBox="0 0 24 24" aria-hidden="true">
@@ -85,6 +86,7 @@
         class="titlebar-button ui-button ui-control-button ui-text-soft ui-layout-grid ui-control-reset"
         type="button"
         title="最小化"
+        aria-label="最小化"
         @click="minimizeWindow"
       >
         <svg class="titlebar-button-icon ui-control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg>
@@ -93,6 +95,7 @@
         class="titlebar-button ui-button ui-control-button ui-text-soft ui-layout-grid ui-control-reset"
         type="button"
         :title="isMaximized ? '还原' : '最大化'"
+        :aria-label="isMaximized ? '还原' : '最大化'"
         @click="toggleMaximize"
       >
         <svg class="titlebar-button-icon ui-control-icon" v-if="isMaximized" viewBox="0 0 24 24" aria-hidden="true">
@@ -104,6 +107,7 @@
         class="titlebar-button close ui-button ui-control-button ui-text-soft ui-layout-grid ui-control-reset"
         type="button"
         title="关闭"
+        aria-label="关闭"
         @click="closeWindow"
       >
         <svg class="titlebar-button-icon ui-control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg>

@@ -22,7 +22,7 @@ beforeEach(() => {
 afterEach(() => wrapper?.unmount());
 
 describe('child window titlebar', () => {
-  it.each(['沉浸式编辑器', '文本编辑器', 'Spec 编辑器', '开火预览'])(
+  it.each(['沉浸式编辑器', '文本编辑器', 'Spec 编辑器', '开火预览', '代码编辑器'])(
     'presents %s and its owning Mod with native window actions',
     async (title) => {
       const pinia = createPinia();
@@ -33,6 +33,7 @@ describe('child window titlebar', () => {
       expect(wrapper.get('.titlebar-text-value').text()).toBe(title);
       expect(wrapper.get('.titlebar-text-label').text()).toBe('Owning Mod');
       expect(wrapper.findAll('button').map((button) => button.attributes('title'))).toEqual(['最小化', '最大化', '关闭']);
+      expect(wrapper.findAll('button').map((button) => button.attributes('aria-label'))).toEqual(['最小化', '最大化', '关闭']);
       await wrapper.get('button[title="最小化"]').trigger('click');
       expect(actions.minimize).toHaveBeenCalledOnce();
       actions.maximized.mockResolvedValue(true);
@@ -40,7 +41,10 @@ describe('child window titlebar', () => {
       await flushPromises();
       expect(actions.maximize).toHaveBeenCalledOnce();
       expect(wrapper.get('button[title="还原"]').attributes('title')).toBe('还原');
-      await wrapper.get('button[title="关闭"]').trigger('click');
+      expect(wrapper.get('button[title="还原"]').attributes('aria-label')).toBe('还原');
+      // 悬停期间公共说明框暂时清空 title，操作名称仍须可用。
+      wrapper.get('button[title="关闭"]').element.setAttribute('title', '');
+      await wrapper.get('button[aria-label="关闭"]').trigger('click');
       expect(actions.close).toHaveBeenCalledOnce();
       await wrapper.setProps({ subtitle: 'Updated Mod' });
       expect(wrapper.get('.titlebar-text-label').text()).toBe('Updated Mod');
