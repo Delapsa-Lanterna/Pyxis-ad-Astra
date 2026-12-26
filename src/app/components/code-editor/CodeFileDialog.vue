@@ -37,8 +37,14 @@
         </div>
       </template>
       <div v-if="message || issue" role="alert" class="ui-notice ui-text-wrap">{{ message || issue }}</div>
-      <span v-else-if="reading" role="status">正在检查文件…</span>
+      <span v-else-if="reading" role="status">{{ editing.kind === 'java' ? '正在核对类型与源码…' : '正在检查文件…' }}</span>
       <template v-if="preview">
+        <div v-if="generated" class="ui-text-wrap">
+          <div>{{ generated.base }}</div>
+          <div class="ui-text-path ui-text-muted">{{ generated.origin }}</div>
+          <div v-if="template === 'campaign'">构造时传入 true 会永久注册监听器，传入 false 由调用方安排注册。</div>
+          <div v-if="template === 'systemAI'">舰船系统需将 aiType 设为 CUSTOM，并在 aiScript 填写类名。</div>
+        </div>
         <div v-if="'target' in preview.request.operation" class="ui-text-path ui-text-wrap">→ {{ preview.request.operation.target }}</div>
         <div role="status">
           {{ preview.files.length }} 个文件 · {{ preview.directories.length }} 个目录 · {{ preview.bytes.toLocaleString() }} 字节
@@ -78,7 +84,7 @@ import { keepInputComposition } from '@/shared/runtime/field-inputs';
 import { javaTemplates } from '@/app/composables/code-editor/java-templates';
 import type { useCodeFileActions } from '@/app/composables/code-editor/use-code-file-actions';
 const props = defineProps<{ actions: ReturnType<typeof useCodeFileActions> }>();
-const { editing, input, template, preview, applying, confirm, reading, message, issue } = props.actions;
+const { editing, input, template, generated, preview, applying, confirm, reading, message, issue } = props.actions;
 const labels = {
   createFile: '新建文件',
   createDirectory: '新建目录',

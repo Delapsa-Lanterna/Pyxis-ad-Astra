@@ -1,4 +1,5 @@
 import { computed, ref, shallowRef, watch } from 'vue';
+import type { useJavaEditor } from '@/app/composables/java-analysis/use-java-editor';
 import type { useCodeProject } from './use-code-project';
 import type { useTextFiles } from '@/app/composables/text-file-editing/use-text-files';
 import type { CodeFileOperation, CodeFilePreview, CodeEditorSource } from '@/shared/types';
@@ -17,7 +18,7 @@ import {
   relativePathFromRoot,
 } from '@/shared/lib/paths';
 import { AppError, formatError } from '@/shared/lib/errors';
-import { javaQualifiedName, javaTemplate, type JavaTemplate } from './java-templates';
+import { javaQualifiedName, javaTemplate, javaTarget, type GameTemplate, type JavaTemplate } from './java-templates';
 
 const labels = {
   createFile: '新建文件',
@@ -28,10 +29,17 @@ const labels = {
   delete: '删除',
 };
 type Action = keyof typeof labels;
+type ScriptPlan = { kind: 'script'; template: GameTemplate; target: string };
 type Host = ReturnType<typeof useTextFiles>;
 type Project = ReturnType<typeof useCodeProject>;
 export const codeFileParent = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
-export function useCodeFileActions(host: Host, project: Project, mainPendingPaths: () => Promise<string[]>, settle: () => Promise<void>) {
+export function useCodeFileActions(
+  host: Host,
+  project: Project,
+  mainPendingPaths: () => Promise<string[]>,
+  settle: () => Promise<void>,
+  browse: ReturnType<typeof useJavaEditor>['browse'],
+) {
   const editing = shallowRef<{ kind: Action; source: string; title: string } | null>(null);
   const input = ref(''),
     template = ref<JavaTemplate>('class'),
@@ -59,7 +67,7 @@ export function useCodeFileActions(host: Host, project: Project, mainPendingPath
   function dismiss() {
     if (!applying.value) editing.value = null;
   }
-  function operation(): CodeFileOperation | undefined {
+  function operation(): CodeFileOperation | ScriptPlan | undefined {
     if (!editing.value) return;
     const { kind, source } = editing.value;
     if (kind === 'delete') return { kind, source };
@@ -67,16 +75,35 @@ export function useCodeFileActions(host: Host, project: Project, mainPendingPath
     if (!target || target.endsWith('/') || ((kind === 'move' || kind === 'copy') && target === source)) return;
     if (kind === 'java') {
       if (!target.endsWith('.java')) target += '.java';
-      return { kind: 'createFile', target, text: javaTemplate(absolute(target), roots.value, template.value) };
+      const type = template.value;
+      if (type === 'class' || type === 'interface' || type === 'enum')
+        return { kind: 'createFile', target, text: javaTemplate(absolute(target), roots.value, type) };
+      return { kind: 'script', target, template: type };
     }
     if (kind === 'createDirectory') return { kind, target };
     if (kind === 'createFile') return { kind, target, text: '' };
     return { kind, source, target };
   }
+  async function generate(plan: ScriptPlan, current: () => boolean) {
+    const name = javaTarget(absolute(plan.target), roots.value).qualified;
+    const result = await browse({ purpose: 'template', name: plan.template, query: name }, current);
+    const entry = result?.entries[0];
+    if (!result) throw new AppError('Java 工程已变化，请重新预览');
+    if (!result.template || !entry) throw new AppError('此工程无法生成该脚本，请检查 Java 分析组件和游戏 API 依赖');
+    return { ...plan, name, origin: entry.origin, base: entry.typeName, text: result.template };
+  }
+  const generated = shallowRef<Awaited<ReturnType<typeof generate>>>();
+  async function readPreview(plan: CodeFileOperation | ScriptPlan, signal: AbortSignal) {
+    if (plan.kind !== 'script') return { preview: await previewCodeFiles(plan) };
+    const script = await generate(plan, () => !signal.aborted);
+    signal.throwIfAborted();
+    return { preview: await previewCodeFiles({ kind: 'createFile', target: script.target, text: script.text }), script };
+  }
   watch(
-    [editing, input, template, retry],
+    [editing, input, template, retry, roots],
     (_values, _old, cleanup) => {
       preview.value = undefined;
+      generated.value = undefined;
       message.value = '';
       reading.value = false;
       reads.revoke();
@@ -96,9 +123,10 @@ export function useCodeFileActions(host: Host, project: Project, mainPendingPath
           reads.schedule(
             'preview',
             () =>
-              void reads.consume('preview', captured, () => previewCodeFiles(captured), {
+              void reads.consume('preview', captured, (signal) => readPreview(captured, signal), {
                 ready(value) {
-                  preview.value = value;
+                  preview.value = value.preview;
+                  generated.value = value.script;
                 },
                 error(error) {
                   message.value = formatError(error);
@@ -161,8 +189,14 @@ export function useCodeFileActions(host: Host, project: Project, mainPendingPath
         reservations.add(absolute(operation.target + source.slice(operation.source.length)));
       }
     } else for (const path of item.files) reservations.add(absolute(path));
+    const script = generated.value;
     let committed = false;
     try {
+      if (script) {
+        const actual = await generate(script, () => !host.isDisposed() && preview.value === item);
+        if (actual.text !== script.text || actual.name !== script.name || actual.origin !== script.origin || actual.base !== script.base)
+          throw new AppError('游戏 API 或脚本已变化，请重新预览');
+      }
       await withFileTargets(
         [...reservations].map((path) => ({ sessionId, modRoot, path })),
         async () => {
@@ -241,6 +275,7 @@ export function useCodeFileActions(host: Host, project: Project, mainPendingPath
     editing,
     input,
     template,
+    generated,
     message,
     issue,
     preview,

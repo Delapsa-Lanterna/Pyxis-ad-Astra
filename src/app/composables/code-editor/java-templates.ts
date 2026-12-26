@@ -2,10 +2,24 @@ import { javaLanguage } from '@codemirror/lang-java';
 import { closestRootForPath, relativePathFromRoot, pathBasename } from '@/shared/lib/paths';
 import { AppError } from '@/shared/lib/errors';
 
+export const gameTemplates = [
+  { value: 'modPlugin', label: 'Mod 主插件' },
+  { value: 'hullmod', label: '船体插件' },
+  { value: 'system', label: '舰船系统脚本' },
+  { value: 'weapon', label: '武器逐帧效果' },
+  { value: 'beam', label: '光束效果' },
+  { value: 'onHit', label: '弹体命中效果' },
+  { value: 'onFire', label: '弹体发射效果' },
+  { value: 'combat', label: '战斗插件' },
+  { value: 'campaign', label: '战役监听器' },
+  { value: 'systemAI', label: '舰船系统 AI' },
+] as const;
+export type GameTemplate = (typeof gameTemplates)[number]['value'];
 export const javaTemplates = [
   { value: 'class', label: '类' },
   { value: 'interface', label: '接口' },
   { value: 'enum', label: '枚举' },
+  ...gameTemplates,
 ] as const;
 export type JavaTemplate = (typeof javaTemplates)[number]['value'];
 
@@ -14,7 +28,7 @@ const reserved = new Set(
     ' ',
   ),
 );
-export function javaTemplate(target: string, roots: string[], kind: JavaTemplate) {
+export function javaTarget(target: string, roots: string[]) {
   const root = closestRootForPath(roots, target);
   if (!root) throw new AppError('请选择 Java 源码根下的路径，可在代码总览中设置源码根');
   const parts = relativePathFromRoot(root, target)
@@ -24,6 +38,11 @@ export function javaTemplate(target: string, roots: string[], kind: JavaTemplate
     throw new AppError('包名和类型名需为有效的 Java 标识符，请用 / 分隔目录');
   const name = parts.pop()!;
   if (['var', 'yield', 'record', 'sealed', 'permits'].includes(name)) throw new AppError('请输入可用的 Java 类型名');
+  return { name, parts, qualified: [...parts, name].join('.') };
+}
+
+export function javaTemplate(target: string, roots: string[], kind: Exclude<JavaTemplate, GameTemplate>) {
+  const { name, parts } = javaTarget(target, roots);
   return (parts.length ? 'package ' + parts.join('.') + ';\n\n' : '') + 'public ' + kind + ' ' + name + ' {\n\n}\n';
 }
 

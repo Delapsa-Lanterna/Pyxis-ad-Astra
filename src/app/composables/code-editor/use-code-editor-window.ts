@@ -29,16 +29,6 @@ export function useCodeEditorWindow(view?: () => EditorView | undefined) {
     for (const result of await host.openFiles([{ path }], temporary))
       if (result.diagnostic) feedback.error(result.diagnostic, '打开文件失败');
   });
-  const fileActions = useCodeFileActions(
-    host,
-    project,
-    async () => {
-      const reply = await requestWindowSave('main', { target: context.identity, action: { kind: 'list' } });
-      if (reply.kind !== 'participants') throw new AppError('文件操作收到无效的文档清单');
-      return reply.participants.flatMap((item) => item.paths);
-    },
-    () => settleSavedContent(context.identity.modRoot),
-  );
   const game = useGameAssistance({ documents: host.documents, project }, (location) => analysis.visit(location));
   const analysis: ReturnType<typeof useJavaEditor> = useJavaEditor(
     host,
@@ -48,6 +38,17 @@ export function useCodeEditorWindow(view?: () => EditorView | undefined) {
     project.catalog.readReference,
     project.catalog.scripts,
     game,
+  );
+  const fileActions = useCodeFileActions(
+    host,
+    project,
+    async () => {
+      const reply = await requestWindowSave('main', { target: context.identity, action: { kind: 'list' } });
+      if (reply.kind !== 'participants') throw new AppError('文件操作收到无效的文档清单');
+      return reply.participants.flatMap((item) => item.paths);
+    },
+    () => settleSavedContent(context.identity.modRoot),
+    analysis.browse,
   );
   useCodeSnapshots(host, project.catalog, { supports: analysis.registered });
   const engineering = useJavaProject({

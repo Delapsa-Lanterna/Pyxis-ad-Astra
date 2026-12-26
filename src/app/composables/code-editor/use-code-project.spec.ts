@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   documents: vi.fn(),
   snapshot: vi.fn<(path: string) => Promise<void>>(async () => {}),
   preview: vi.fn(),
+  browse: vi.fn(),
   write: vi.fn(),
   reserve: vi.fn(),
   pending: vi.fn<() => Promise<string[]>>(),
@@ -109,7 +110,7 @@ async function setup() {
       readOnly ? mocks.snapshot(path) : host.openFiles([{ path }], temporary),
     );
     useCodeSnapshots(host, project.catalog, { supports: (file) => file.path.value.endsWith('.java') });
-    return { host, project, actions: useCodeFileActions(host, project, mocks.pending, mocks.settle) };
+    return { host, project, actions: useCodeFileActions(host, project, mocks.pending, mocks.settle, mocks.browse) };
   });
   await mounted.value.host.ready;
   await mounted.value.project.ready;
@@ -635,4 +636,52 @@ it('reads loose script candidates in root order and stops at the first real read
   mocks.documents.mockResolvedValueOnce([{ kind: 'problem', diagnostic: { code: 'source.writer_busy', message: 'busy', location: null } }]);
   await expect(scripts.lookup('data.skills.Entry', () => undefined)).rejects.toThrow('busy');
   expect(mocks.documents).toHaveBeenCalledTimes(3);
+});
+
+it('binds a generated script to its actual API and refuses a changed origin before reserving files', async () => {
+  const { actions, host } = await setup();
+  const source = 'package light;\npublic class Pulse implements BeamEffectPlugin {}\n';
+  const reply = (origin: string) => ({ template: source, entries: [{ typeName: 'com.fs.starfarer.api.combat.BeamEffectPlugin', origin }] });
+  mocks.browse.mockResolvedValue(reply('game/starfarer.api.jar'));
+  actions.begin('java', 'src', true);
+  actions.template.value = 'beam';
+  actions.input.value = 'src/light/Pulse';
+  await vi.waitFor(() => expect(actions.confirm.value).toBe(true));
+  expect(mocks.browse).toHaveBeenCalledWith({ purpose: 'template', name: 'beam', query: 'light.Pulse' }, expect.any(Function));
+  expect(mocks.preview).toHaveBeenCalledWith({ kind: 'createFile', target: 'src/light/Pulse.java', text: source });
+  expect(actions.generated.value?.origin).toBe('game/starfarer.api.jar');
+  expect(mocks.write).not.toHaveBeenCalled();
+  mocks.browse.mockResolvedValue(reply('other/starfarer.api.jar'));
+  await actions.apply();
+  expect(actions.message.value).toContain('重新预览');
+  expect(mocks.reserve).not.toHaveBeenCalled();
+  actions.refresh();
+  await vi.waitFor(() => expect(actions.generated.value?.origin).toBe('other/starfarer.api.jar'));
+  await actions.apply();
+  expect(mocks.browse).toHaveBeenCalledTimes(4);
+  expect(mocks.write).toHaveBeenCalledOnce();
+  expect(host.active.value?.path.value).toBe('M:/sample/src/light/Pulse.java');
+});
+it('ends delayed templates on a new input and preserves native failures for explicit review', async () => {
+  const { actions } = await setup();
+  let reply!: (value: unknown) => void;
+  mocks.browse.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        reply = done;
+      }),
+  );
+  actions.begin('java', 'src', true);
+  actions.template.value = 'systemAI';
+  actions.input.value = 'src/AI';
+  await vi.waitFor(() => expect(mocks.browse).toHaveBeenCalled());
+  const live = mocks.browse.mock.calls[0]![1];
+  actions.input.value = 'src/Next';
+  expect(live()).toBe(false);
+  mocks.browse.mockRejectedValueOnce(new Error('API missing'));
+  reply({ template: 'old', entries: [{ typeName: 'old', origin: 'old' }] });
+  await vi.waitFor(() => expect(actions.message.value).toContain('API missing'));
+  expect(actions.generated.value).toBeUndefined();
+  expect(actions.confirm.value).toBe(false);
+  expect(mocks.preview).not.toHaveBeenCalled();
 });
