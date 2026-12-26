@@ -42,6 +42,7 @@ CSV 文档编辑模块管理整表文件的领域规则、运行态、展示、�
 - `src-tauri/src/services/project/write/entity_write/`：实体内容构造、关联规格、描述、索引及父引用的写入准备。
 - `src/app/components/editors/common/LocationDialog.vue`：表格修改定位、分页、键盘选择和当前项对照。
 - `src/app/components/media/ResourceThumbnail.vue`：授权图片与配置选项消费的缩略图展示。
+- `src/app/composables/code-editor/open-code-position.ts`：保存当前目标及关联修改后向代码编辑器交付原文坐标。
 - `src/app/composables/csv-editor/csv-editor-context.ts`：表格目标、清单、列宽及实体定位的宿主契约，网格行共享的列、选区和事件契约。
 - `src/app/composables/field-editor/`：字段输入模式、来源候选与选项媒体生命周期。
 - `src/app/composables/use-app-feedback.ts`：窗口反馈的提供与消费入口。
@@ -268,6 +269,7 @@ CSV 文档编辑模块管理整表文件的领域规则、运行态、展示、�
 - 已有来源的保存、删除与改名必须消费实际已加载路径；改名保留原目录，来源缺失消费所属默认创建构造。
 - 脚本列按当前业务行的类名交付详情、右键、Ctrl+点击和 F12 定位，活动输入提交后重读实际单元格。注释行保持纯文本编辑。
 - 船体插件表存在 script 列时，详情可请求创建并关联插件脚本。创建完成时复核会话、活动行、记录 ID、原文与编辑状态，通过单元格草稿交付一条可撤销的类名修改。
+- 业务行详情与当前单元格菜单均可在代码编辑器中定位原文。保存接纳后按行键和当前列核实实际单元格，新增行沿用同一条记录的正式行键。详情没有选中列时定位身份列。
 - 业务行的详情操作和当前单元格菜单交付数值与来源入口，先提交活动输入，再传递当前会话、表、行键、实体 ID 和列。移除整行覆盖复用单行删除与历史。
 - 当前展示目标必须消费工作区的当前项目投影，异步动作捕获并持续消费所属 Mod 根与 session。
 - 拖动必须归网格实例，指针取消、Escape、目标变化、基线交接及卸载释放所属捕获、插入目标与帧循环。

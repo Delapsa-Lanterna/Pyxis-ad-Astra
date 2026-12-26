@@ -19,6 +19,7 @@
     :inert="view.currentTableLocked"
     :can-explain="canExplain"
     @explain="$emit('explain', $event)"
+    @open-code="$emit('open-code', $event)"
     :editing="view.editing"
     :is-dirty="view.isDirty"
     :model="effectiveGridModel"
@@ -51,7 +52,7 @@ import { useFieldEditMode } from '@/app/composables/field-editor/use-field-edit-
 const props = defineProps<{ csvTable: CsvTableViewModel; canExplain?: boolean }>();
 const tables = useCsvEditorStore();
 const view = props.csvTable.model.view;
-defineEmits<{ explain: [column: string]; undo: []; redo: []; 'leave-grid': [reverse: boolean] }>();
+defineEmits<{ explain: [column: string]; 'open-code': [column: string]; undo: []; redo: []; 'leave-grid': [reverse: boolean] }>();
 const target = props.csvTable.target.value!;
 const grid = useTemplateRef<InstanceType<typeof CsvGrid>>('grid');
 defineExpose({

@@ -6,13 +6,15 @@ import { openEntityImmersiveEditor } from '@/orchestrators/immersive-editor.orch
 import { openSpecEditorWindow } from '@/windows/spec-editor.window';
 import { openWeaponFirePreviewWindow } from '@/windows/weapon-fire-preview.window';
 
+import { openCodePosition } from '@/app/composables/code-editor/open-code-position';
+import { useProjectStore } from '@/stores/project.store';
 import { useCsvEditorStore } from '@/stores/csv-editor.store';
 import { useScriptCreation, useScriptLink } from '@/app/composables/field-editor/use-script-link';
-import { cell, isCsvBusinessRow } from '@/shared/lib/starsector';
+import { cell, csvIdentityColumn, isCsvBusinessRow } from '@/shared/lib/starsector';
 import { rowScript, type TableDetailAction } from '@/domain/csv-editor/table-detail-actions';
 import { openTextEditorWindow, type TextEditorRequest } from '@/windows/text-editor.window';
 
-import { querySessionEntityEditTarget } from '@/services/entity-query.service';
+import { queryEntityRecords, querySessionEntityEditTarget } from '@/services/entity-query.service';
 import { resolveWingReference } from '@/orchestrators/joint-edit.orchestrator';
 import { useSaveCommandStore } from '@/stores/save-command.store';
 import { useQueryReadOwner } from '@/app/composables/use-query-read-owner';
@@ -140,6 +142,47 @@ export function useCsvEditorActions(model: CsvEditorModel, host: CsvEditorHost, 
       if (current()) feedback.error(error, '跳转联队引用失败');
     }
   }
+  let codeRequest = 0;
+  async function openCode(column: string) {
+    const target = model.target.value,
+      row = view.selectedRowRecord;
+    if (!target || !row || view.currentTableLocked || !matches(target) || !isCsvBusinessRow(row, target.table)) return;
+    const { table, sessionId } = target;
+    const { path } = useProjectStore().tableWriteTargets.find((item) => item.sessionId === sessionId && item.table === table)!;
+    const revision = contextRevision,
+      request = ++codeRequest,
+      initialKey = row.rowKey;
+    // Saving a new row rekeys the same record and its selection in one step.
+    const current = () =>
+      request === codeRequest &&
+      matches(target) &&
+      contextRevision === revision + Number(row.rowKey !== initialKey) &&
+      view.selectedRowKey === row.rowKey &&
+      !view.currentTableLocked &&
+      !tables.hasTableDirtyChanges(target);
+    try {
+      await openCodePosition(target, path, current, async () => {
+        const rowKey = row.rowKey,
+          id = cell(row.data[csvIdentityColumn(table)]).trim();
+        if (!id || !isCsvBusinessRow(row, table)) throw new AppError('请选择有 ID 的数据行');
+        const rows = await queryEntityRecords(sessionId, {
+          core: false,
+          id,
+          tables: { [table]: [column] },
+          files: {},
+          locate: { rowKey, column },
+        });
+        if (!current()) return;
+        const match = rows.find((item) => item.kind === 'table' && item.rowKey === rowKey);
+        if (match?.kind !== 'table' || cell(match.data[column]) !== cell(row.data[column]))
+          throw new AppError('表格的行或单元格已变化，请核对后重新定位');
+        if (!match.cell) throw new AppError('保存的文件里没有这一格的原文');
+        return match.cell;
+      });
+    } catch (error) {
+      if (request === codeRequest && matches(target)) feedback.error(error, '打开 CSV 原文失败', { paths: [path] });
+    }
+  }
   const scriptLink = useScriptLink(feedback);
   const scripts = useScriptCreation(feedback);
   async function navigateScript(action: Extract<TableDetailAction, { type: 'script' }>) {
@@ -236,6 +279,7 @@ export function useCsvEditorActions(model: CsvEditorModel, host: CsvEditorHost, 
     addNewRow,
     deleteSelectedRow,
     handleDetailAction,
+    openCode,
     redoCurrentTableEdit,
     save,
     undoCurrentTableEdit,

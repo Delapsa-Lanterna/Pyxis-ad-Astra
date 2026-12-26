@@ -141,6 +141,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   explain: [column: string];
+  'open-code': [column: string];
   'request-window': [start: number, count: number];
   'resize-column': [key: string, width: number];
   'select-row': [rowKey: string | null];
@@ -579,7 +580,12 @@ useContextMenuScope({
           ]
         : actions;
     if (!props.canExplain || key !== props.selectedRowKey || column !== selectedColumn.value) return items;
-    return [...items, { label: '数值与来源', disabled: bulk.busy.value || context.range?.disabled(), run: () => emit('explain', column) }];
+    const disabled = bulk.busy.value || context.range?.disabled();
+    return [
+      ...items,
+      { label: '数值与来源', disabled, run: () => emit('explain', column) },
+      { label: '在代码编辑器中打开', disabled, run: () => emit('open-code', column) },
+    ];
   },
 });
 

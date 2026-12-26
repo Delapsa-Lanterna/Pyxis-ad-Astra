@@ -42,6 +42,7 @@
             {{ detailActionLabel(action) }}
           </n-button>
           <n-button block secondary v-if="canExplain" @pointerdown.left.prevent @click="$emit('explain')">数值与来源</n-button>
+          <n-button block secondary v-if="canExplain" @pointerdown.left.prevent @click="$emit('open-code')">在代码编辑器中打开</n-button>
         </div>
         <div v-if="isCommentRow" class="muted ui-text-muted">注释行只允许编辑 CSV 内容。</div>
         <div v-else-if="!hasActions" class="muted ui-text-muted">当前模块没有专用编辑器。</div>
@@ -135,6 +136,7 @@ const props = defineProps<{
 
 defineEmits<{
   explain: [];
+  'open-code': [];
   'detail-action': [request: TableDetailAction];
 }>();
 

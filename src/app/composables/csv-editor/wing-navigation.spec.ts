@@ -15,7 +15,12 @@ import { sessionUpdateFixture } from '@/test/fixtures/write-result';
 import { csvTableIndex } from '@/test/fixtures/csv-row';
 import type { AppFeedback } from '@/shared/types';
 import { detailActionsForRow } from '@/domain/csv-editor/table-detail-actions';
-const mocks = vi.hoisted(() => ({ resolve: vi.fn(), open: vi.fn() }));
+const mocks = vi.hoisted(() => ({ resolve: vi.fn(), open: vi.fn(), prepare: vi.fn(), records: vi.fn() }));
+vi.mock('@/app/composables/code-editor/code-save', () => ({ prepareCodeSave: mocks.prepare }));
+vi.mock('@/services/entity-query.service', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  queryEntityRecords: mocks.records,
+}));
 vi.mock('@/services/code-editor.service', () => ({ openCodeEditor: mocks.open }));
 vi.mock('@/orchestrators/joint-edit.orchestrator', () => ({ resolveWingReference: mocks.resolve }));
 vi.mock('@/orchestrators/immersive-editor.orchestrator', () => ({ openEntityImmersiveEditor: vi.fn() }));
@@ -65,6 +70,9 @@ beforeEach(() => {
   setActivePinia(createPinia());
   initializeSettingsStore(createSettingsFixture());
   vi.clearAllMocks();
+  mocks.prepare.mockReset();
+  mocks.records.mockReset();
+  mocks.open.mockReset();
 });
 afterEach(() => wrapper?.unmount());
 describe('wing reference navigation', () => {
@@ -247,6 +255,63 @@ describe('hullmod script link', () => {
         expect(view.selectedRowRecord?.data.script).toBe('demo.Plugin');
       }
       expect(feedback.error).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe('CSV source navigation', () => {
+  it.each(['saved', 'rekey', 'cancel', 'missing', 'changed', 'selection', 'input', 'diagnostic'])(
+    'resolves a physical cell after %s',
+    async (reason) => {
+      const { actions, tables, target } = harness();
+      await flushPromises();
+      const path = 'M:/mod\\wings.csv',
+        rowKey = reason === 'rekey' ? 'persisted' : 'wing-row';
+      mocks.prepare.mockImplementationOnce(async () => {
+        if (reason === 'rekey')
+          tables.commitTableSave(
+            target,
+            [],
+            [{ previousKey: 'wing-row', nextKey: rowKey, rowIndex: 0 }],
+            null,
+            tables.captureSaveHistory(target.modRoot, target.table),
+          );
+        return reason !== 'cancel';
+      });
+      mocks.records.mockImplementationOnce(async () => {
+        if (reason === 'selection') {
+          tables.selectRowByKey(target, null);
+          tables.selectRowByKey(target, 'wing-row');
+        }
+        if (reason === 'input') tables.updateCellValue({ ...target, rowKey, column: 'variant' }, 'later');
+        const data = { variant: 'sample_variant' };
+        return [
+          { kind: 'table', rowKey: 'another', data, cell: { line: 2, column: 4 } },
+          {
+            kind: 'table',
+            rowKey,
+            data: reason === 'changed' ? { variant: 'different' } : data,
+            cell: reason === 'missing' ? undefined : { line: 8, column: 13, raw: data.variant },
+          },
+        ];
+      });
+      mocks.open.mockResolvedValueOnce([{ path, diagnostic: reason === 'diagnostic' ? { message: 'blocked' } : null }]);
+      await actions.openCode('variant');
+      const owner = { sessionId: 's', modRoot: 'M:/mod' };
+      expect(mocks.prepare).toHaveBeenCalledExactlyOnceWith(owner, { purpose: 'navigate', paths: [path] });
+      if (reason === 'cancel') expect(mocks.records).not.toHaveBeenCalled();
+      else
+        expect(mocks.records).toHaveBeenCalledExactlyOnceWith('s', {
+          core: false,
+          id: 'sample_wing',
+          tables: { wings: ['variant'] },
+          files: {},
+          locate: { rowKey, column: 'variant' },
+        });
+      if (['saved', 'rekey', 'diagnostic'].includes(reason))
+        expect(mocks.open).toHaveBeenCalledExactlyOnceWith({ ...owner, files: [{ path, line: 8, column: 13 }] });
+      else expect(mocks.open).not.toHaveBeenCalled();
+      expect(feedback.error).toHaveBeenCalledTimes(['missing', 'changed', 'diagnostic'].includes(reason) ? 1 : 0);
     },
   );
 });

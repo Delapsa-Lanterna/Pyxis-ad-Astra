@@ -101,6 +101,7 @@
           :csv-table="csvTable"
           :can-explain="canExplain"
           @explain="explain"
+          @open-code="actions.openCode"
           @leave-grid="leaveGrid"
           @undo="host.dispatchHistoryCommand('undo', feedback)"
           @redo="host.dispatchHistoryCommand('redo', feedback)"
@@ -140,6 +141,7 @@
             @detail-action="actions.handleDetailAction"
             :can-explain="canExplain"
             @explain="explain()"
+            @open-code="actions.openCode(tableEditor?.selectedColumn() ?? csvIdentityColumn(target.table))"
           /></aside
       ></Transition>
     </section>
