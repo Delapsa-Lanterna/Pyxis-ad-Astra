@@ -14,6 +14,7 @@ export async function verifyTextFeatures(editor) {
   assert.equal(await input.innerText(), '()');
   await input.press('Control+z');
   assert.equal((await input.innerText()).trim(), '');
+  await verifyClipboard(input, menu);
   await input.fill('value value');
   await input.press('Home');
   for (let index = 0; index < 5; index++) await input.press('Shift+ArrowRight');
@@ -84,7 +85,61 @@ export async function verifyTextFeatures(editor) {
   assert.ok(await editor.locator('.cm-search').count());
   await find.press('Escape');
   return {
-    name: 'bracket pairing, matching, selection highlighting, context editing, Java highlighting, indentation, folding, replace and undo/redo',
+    name: 'bracket pairing, matching, selection highlighting, context editing with a window-local clipboard, Java highlighting, indentation, folding, replace and undo/redo',
     pass: true,
   };
+}
+
+/** @param {import('playwright').Locator} input @param {import('playwright').Locator} menu */
+async function verifyClipboard(input, menu) {
+  // 仅替换样本窗口自己的浏览器剪贴板，右键菜单与正文事务走实际路径。
+  await input.evaluate(() => {
+    const clipboard = {
+      writes: /** @type {string[]} */ ([]),
+      reads: 0,
+      async writeText(/** @type {string} */ text) {
+        clipboard.writes.push(text);
+      },
+      async readText() {
+        clipboard.reads++;
+        return clipboard.writes.at(-1) ?? '';
+      },
+    };
+    Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: clipboard });
+  });
+  try {
+    const lines = input.locator('.cm-line');
+    const content = async () => (await lines.allTextContents()).join('\n');
+    /** @param {string} name */
+    const apply = async (name) => {
+      await (name === '粘贴' ? lines.last() : lines.first()).click({ button: 'right', position: { x: 20, y: 8 } });
+      await menu.getByText(name, { exact: true }).click();
+      await menu.waitFor({ state: 'hidden' });
+    };
+    await input.fill('class Orbit {}');
+    await input.press('Control+Home');
+    await input.press('Shift+End');
+    await apply('复制');
+    await input.press('End');
+    await input.press('Enter');
+    await apply('粘贴');
+    assert.equal(await content(), 'class Orbit {}\nclass Orbit {}');
+    await input.press('Control+z');
+    assert.equal(await content(), 'class Orbit {}\n');
+    await input.press('Control+Home');
+    await input.press('Shift+End');
+    await apply('剪切');
+    assert.equal(await content(), '\n');
+    await input.press('Control+z');
+    assert.equal(await content(), 'class Orbit {}\n');
+    assert.deepEqual(
+      await input.evaluate(() => {
+        const clipboard = globalThis.navigator.clipboard;
+        return [Reflect.get(clipboard, 'writes'), Reflect.get(clipboard, 'reads')];
+      }),
+      [['class Orbit {}', 'class Orbit {}'], 1],
+    );
+  } finally {
+    await input.evaluate(() => Reflect.deleteProperty(globalThis.navigator, 'clipboard'));
+  }
 }
