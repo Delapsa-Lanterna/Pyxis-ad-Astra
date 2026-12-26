@@ -144,6 +144,14 @@ fn search_files(
         matched_paths: matches,
     })
 }
+pub(crate) fn query_root_files(root: &FsRootBoundary) -> AppResult<Vec<FileEntry>> {
+    Ok(search_files(root, "", None)?
+        .entries
+        .into_iter()
+        .filter(|entry| entry.kind == FileKind::File)
+        .collect())
+}
+
 pub fn query_file_search(
     session: &str,
     query: &str,

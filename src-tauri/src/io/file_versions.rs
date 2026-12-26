@@ -8,9 +8,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use std::collections::BTreeMap;
 use std::fs;
-#[cfg(windows)]
 use std::fs::File;
-#[cfg(windows)]
 use std::io::Read;
 #[cfg(windows)]
 use std::os::windows::fs::OpenOptionsExt;
@@ -175,35 +173,63 @@ pub(crate) fn read_changed_bytes(
     path: &Path,
     waiting: &OnceLock<Instant>,
 ) -> AppResult<(FileVersion, Vec<u8>)> {
-    const LIMIT: Duration = Duration::from_millis(500);
-    const POLL: Duration = Duration::from_millis(10);
     read_source_bytes(path, || {
-        // Refuse a concurrent writer only during the byte copy. Readers and renames stay shareable.
-        let mut options = File::options();
-        options
-            .read(true)
-            .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE);
-        let mut file = loop {
-            match options.open(path) {
-                Ok(file) => break file,
-                Err(error) if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) => {
-                    let elapsed = waiting.get_or_init(Instant::now).elapsed();
-                    if elapsed >= LIMIT {
-                        return Err(AppError::message(
-                            "source.writer_busy",
-                            format!("source file still in use: {error}"),
-                        ));
-                    }
-                    thread::sleep(POLL.min(LIMIT - elapsed));
-                    io::recheck_source_path(path)?;
-                }
-                Err(error) => return Err(error.into()),
-            }
-        };
+        let mut file = open_stable_file(path, waiting)?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
         Ok(bytes)
     })
+}
+
+/// A search batch shares the same contention deadline as a source notification batch.
+#[derive(Default)]
+pub(crate) struct FileReadBatch {
+    #[cfg(windows)]
+    waiting: OnceLock<Instant>,
+}
+
+impl FileReadBatch {
+    pub(crate) fn read_limited(&self, path: &Path, limit: usize) -> AppResult<Option<Vec<u8>>> {
+        #[cfg(windows)]
+        let file = open_stable_file(path, &self.waiting)?;
+        #[cfg(not(windows))]
+        let file = File::open(path)?;
+        let metadata = file.metadata()?;
+        if metadata.len() > limit as u64 {
+            return Ok(None);
+        }
+        let mut bytes = Vec::with_capacity(metadata.len() as usize);
+        file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+        Ok((bytes.len() <= limit).then_some(bytes))
+    }
+}
+
+#[cfg(windows)]
+fn open_stable_file(path: &Path, waiting: &OnceLock<Instant>) -> AppResult<File> {
+    const LIMIT: Duration = Duration::from_millis(500);
+    const POLL: Duration = Duration::from_millis(10);
+    // Refuse a concurrent writer only during the byte copy. Readers and renames stay shareable.
+    let mut options = File::options();
+    options
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE);
+    loop {
+        match options.open(path) {
+            Ok(file) => return Ok(file),
+            Err(error) if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) => {
+                let elapsed = waiting.get_or_init(Instant::now).elapsed();
+                if elapsed >= LIMIT {
+                    return Err(AppError::message(
+                        "source.writer_busy",
+                        format!("source file still in use: {error}"),
+                    ));
+                }
+                thread::sleep(POLL.min(LIMIT - elapsed));
+                io::recheck_source_path(path)?;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
 }
 
 fn read_source_bytes(

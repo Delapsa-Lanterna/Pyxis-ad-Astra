@@ -1,8 +1,15 @@
 import { commandChannel, invokeCommand } from '@/shared/runtime/command.runtime';
-import type { CodeEditorDelivery, TextFileOpenResult, CodeEditorOpen, CodeEditorSources } from '@/shared/types';
+import type { CodeDocument, FileEntry, CodeEditorDelivery, TextFileOpenResult, CodeEditorOpen, CodeEditorSources } from '@/shared/types';
 
 export function queryCodeEditorSources() {
   return invokeCommand<CodeEditorSources>('code_editor_sources');
+}
+
+export function queryCodeCoreFiles() {
+  return invokeCommand<FileEntry[]>('code_editor_core_files');
+}
+export function queryCodeDocuments(source: string | null, paths: string[]) {
+  return invokeCommand<CodeDocument[]>('code_editor_documents', { source, paths });
 }
 
 export function openCodeEditor(input: CodeEditorOpen) {

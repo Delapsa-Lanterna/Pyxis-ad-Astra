@@ -43,7 +43,7 @@ pub(crate) use project::query::entity_targets::{
     query_identity_versions,
 };
 pub(crate) use project::query::file_browser::{
-    query_file_directory, query_file_search, query_file_text_target,
+    query_file_directory, query_file_search, query_file_text_target, query_root_files,
 };
 pub(crate) use project::query::hull_references::query_hull_references;
 pub(crate) use project::query::joint_edit::{

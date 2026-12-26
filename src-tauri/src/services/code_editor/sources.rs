@@ -1,11 +1,11 @@
 use crate::errors::{AppError, AppResult};
 use crate::io::{self, FsRootBoundary};
-use crate::models::WindowIdentity;
-use crate::models::code_editor::{CodeEditorSource, CodeEditorSources};
+use crate::models::code_editor::{CodeEditorSource, CodeEditorSources, CodeFileRoot};
+use crate::models::{ProjectManifest, WindowIdentity, windows_path_key};
 use crate::services::{java_project, project};
 use std::path::Path;
 
-pub fn sources(identity: WindowIdentity) -> AppResult<CodeEditorSources> {
+pub(super) fn owner_session(identity: WindowIdentity) -> AppResult<String> {
     let WindowIdentity::CodeEditor {
         session_id,
         mod_root,
@@ -17,6 +17,24 @@ pub fn sources(identity: WindowIdentity) -> AppResult<CodeEditorSources> {
         ));
     };
     project::ensure_project_session_mod_root(&session_id, &mod_root)?;
+    Ok(session_id)
+}
+
+pub(super) fn core_boundary(manifest: &ProjectManifest) -> AppResult<Option<FsRootBoundary>> {
+    if !manifest.core_available {
+        return Ok(None);
+    }
+    let root = project::core_dir(
+        manifest
+            .starsector_root
+            .as_deref()
+            .expect("available Core root"),
+    )?;
+    Ok(Some(FsRootBoundary::new(&root, "Core")?))
+}
+
+pub fn sources(identity: WindowIdentity) -> AppResult<CodeEditorSources> {
+    let session_id = owner_session(identity)?;
     let references = project::reference_sources()?;
     let mut sessions = vec![session_id.clone()];
     sessions.extend(
@@ -30,15 +48,17 @@ pub fn sources(identity: WindowIdentity) -> AppResult<CodeEditorSources> {
         revision: references.revision,
         sources: Vec::new(),
         analysis_roots: Vec::new(),
+        file_roots: Vec::new(),
     };
+    let mut core = None;
     for id in sessions {
         let manifest = project::current_project_manifest(&id)?;
         let boundary = FsRootBoundary::new(Path::new(&manifest.mod_root), "Code project")?;
         let roots = java_project::configured_inputs(&manifest)?.0;
         let read_only = id != session_id;
         result.analysis_roots.extend(roots.clone());
-        if read_only && roots.is_empty() {
-            continue;
+        if !read_only {
+            core = core_boundary(&manifest)?;
         }
         let label = manifest
             .mod_info
@@ -61,6 +81,12 @@ pub fn sources(identity: WindowIdentity) -> AppResult<CodeEditorSources> {
                     .to_string_lossy()
                     .into_owned()
             });
+        result.file_roots.push(CodeFileRoot {
+            session_id: Some(id.clone()),
+            mod_root: io::forward_slash_path(boundary.root()),
+            label: label.clone(),
+            read_only,
+        });
         for directory in if read_only {
             roots
                 .iter()
@@ -91,6 +117,22 @@ pub fn sources(identity: WindowIdentity) -> AppResult<CodeEditorSources> {
                 },
                 directory,
                 read_only,
+            });
+        }
+    }
+    if let Some(core) = core {
+        let mod_root = io::forward_slash_path(core.root());
+        let key = windows_path_key(&mod_root);
+        if !result
+            .file_roots
+            .iter()
+            .any(|root| windows_path_key(&root.mod_root) == key)
+        {
+            result.file_roots.push(CodeFileRoot {
+                session_id: None,
+                mod_root,
+                label: "Core".into(),
+                read_only: true,
             });
         }
     }

@@ -405,10 +405,46 @@ export function createBrowserWorkspace(
     }
     let result: unknown;
     switch (command) {
+      case 'code_editor_documents': {
+        const source = sourceList(receiver).find((entry) =>
+          args.source === null ? entry === projects[0] : entry.manifest.sessionId === args.source,
+        );
+        if (!source) throw new Error('当前工程没有引用此来源');
+        const result: T.CodeDocument[] = [];
+        const encoder = new TextEncoder();
+        let size = 0;
+        for (const relative of args.paths as string[]) {
+          const path = source.manifest.modRoot + '/' + relative;
+          const text = source.textFiles.get(path);
+          if (text === undefined) {
+            if (gameImages.has(path) || gameAudio.has(path)) result.push({ kind: 'binary' });
+            else
+              result.push({ kind: 'problem', diagnostic: { code: 'text.missing', message: '文件已删除或移动，' + path, location: null } });
+          } else {
+            const length = encoder.encode(text).length;
+            if (length > 4 * 1024 * 1024) result.push({ kind: 'large' });
+            else {
+              result.push({ kind: 'text', text });
+              size += length;
+              if (size >= 4 * 1024 * 1024) break;
+            }
+          }
+        }
+        return result;
+      }
       case 'code_editor_sources': {
         const selected = javaSources(receiver);
         return {
           revision,
+          fileRoots: sourceList(receiver).map(({ manifest }, index) => ({
+            sessionId:
+              index && manifest.modRoot === coreRoot && !selected.some((item) => item.project.manifest.modRoot === coreRoot)
+                ? null
+                : manifest.sessionId,
+            modRoot: manifest.modRoot,
+            label: String(manifest.modInfo?.name ?? 'Core'),
+            readOnly: index > 0,
+          })),
           analysisRoots: selected.flatMap((source) => source.roots),
           sources: selected.flatMap(({ project: { manifest }, roots }, index) =>
             (index ? roots.map((root) => relativePathFromRoot(manifest.modRoot, root)) : [null]).map((directory) => ({
@@ -943,12 +979,14 @@ export function createBrowserWorkspace(
           ),
         );
         break;
+      case 'code_editor_core_files':
       case 'query_file_directory':
       case 'query_file_search': {
-        const directory = payload.directory as string | null;
+        const source = command === 'code_editor_core_files' ? projects[0]! : receiver;
+        const directory = command === 'code_editor_core_files' ? null : (payload.directory as string | null);
         const prefix = directory ? directory + '/' : '';
-        const root = receiver.manifest.modRoot + '/';
-        const files = new Set([...receiver.textFiles.keys(), ...gameImages.keys(), ...gameAudio.keys()]);
+        const root = source.manifest.modRoot + '/';
+        const files = new Set([...source.textFiles.keys(), ...gameImages.keys(), ...gameAudio.keys()]);
         const query = command === 'query_file_search' ? String(payload.query).trim() : null;
         const needle = query?.toLowerCase();
         const candidates = new Set<string>();
@@ -958,7 +996,7 @@ export function createBrowserWorkspace(
           let end = path.indexOf('/', prefix.length);
           while (end >= 0) {
             candidates.add(path.slice(0, end));
-            if (query === null) break;
+            if (query === null && command !== 'code_editor_core_files') break;
             end = path.indexOf('/', end + 1);
           }
           if (end < 0) candidates.add(path);
@@ -979,7 +1017,7 @@ export function createBrowserWorkspace(
           let relPath = candidate;
           while (!entries.has(relPath)) {
             const path = root + relPath,
-              text = receiver.textFiles.get(path),
+              text = source.textFiles.get(path),
               slash = relPath.lastIndexOf('/');
             entries.set(relPath, {
               relPath,
@@ -992,6 +1030,7 @@ export function createBrowserWorkspace(
             relPath = relPath.slice(0, slash);
           }
         }
+        if (command === 'code_editor_core_files') return [...entries.values()].filter((entry) => entry.kind === 'file');
         return query === null ? { directory, entries: [...entries.values()] } : { query, entries: [...entries.values()], matchedPaths };
       }
       case 'query_file_text_target':
@@ -999,7 +1038,14 @@ export function createBrowserWorkspace(
           ? { sessionId, modRoot: receiver.manifest.modRoot, path: receiver.manifest.modRoot + '/' + payload.relPath }
           : null;
       case 'load_text_file': {
-        const path = [...receiver.textFiles.keys()].find((path) => normalizeFsPath(path) === normalizeFsPath(String(payload.path)))!;
+        const path = [...receiver.textFiles.keys()].find((path) => normalizeFsPath(path) === normalizeFsPath(String(payload.path)));
+        if (!path) {
+          const binary = gameImages.has(String(payload.path)) || gameAudio.has(String(payload.path));
+          throw Object.assign(new Error(binary ? '该文件为二进制内容' : '文件已删除或移动，' + payload.path), {
+            code: binary ? 'text.binary' : 'text.missing',
+            location: null,
+          });
+        }
         return {
           path,
           text: receiver.textFiles.get(path),

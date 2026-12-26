@@ -173,5 +173,7 @@ pub fn release_window(label: &str) -> AppResult<()> {
 #[path = "code_editor_tests.rs"]
 mod tests;
 
+mod documents;
+pub use documents::{core_root, documents};
 mod sources;
 pub use sources::sources;

@@ -32,7 +32,13 @@ pub fn load_text_file(root: &str, path: &str) -> AppResult<TextFileData> {
     let _lease = io::acquire_root_write_lock(Path::new(root))?;
     let path = FsRootBoundary::new(Path::new(root), "text root")?
         .resolve_absolute(Path::new(&path), "text source")?;
-    let (version, bytes) = io::read_versioned_bytes(&path)?;
+    let (version, bytes) = io::read_authorized_bytes(&path).map_err(|error| {
+        if matches!(path.try_exists(), Ok(false)) {
+            AppError::message("text.missing", format!("文件已删除或移动，{error}")).at_path(&path)
+        } else {
+            error
+        }
+    })?;
     if text::binary(&bytes) {
         return Err(AppError::message("text.binary", "该文件为二进制内容").at_path(&path));
     }
@@ -122,6 +128,9 @@ mod tests {
     fn loads_text_and_detects_binary_from_the_same_bytes() {
         let root = project_workspace("text_file_content");
         let file = root.join("sample.txt");
+        let missing = load_text_file(&root.to_string_lossy(), &file.to_string_lossy()).unwrap_err();
+        assert_eq!(missing.code(), "text.missing");
+        assert!(missing.diagnostic().location.is_some());
         fs::write(&file, "中文\r\nplain\rfinal\n").unwrap();
         let loaded =
             load_text_file(&root.to_string_lossy(), file.to_string_lossy().as_ref()).unwrap();

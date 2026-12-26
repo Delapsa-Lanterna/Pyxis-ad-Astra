@@ -9,7 +9,7 @@
 ### 拥有
 
 - `src-tauri/src/commands/file_browser.rs`：目录与文本目标查询的 IPC 装配。
-- `src-tauri/src/services/project/query/file_browser.rs`：会话根目录读取、受限条目识别与内容判定。
+- `src-tauri/src/services/project/query/file_browser.rs`：会话根目录读取、授权根内的普通文件枚举、受限条目识别与内容判定。
 - `src/app/components/file-browser/`：受控文件树、元数据列与工具栏及其测试。
 - `src/app/composables/file-browser/`：目录读取、预载、搜索和文本打开生命周期。
 - `src/domain/file-browser/`：文件树、同级排序与元数据展示纯投影。

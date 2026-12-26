@@ -58,6 +58,7 @@ beforeEach(() => {
   setActivePinia(createPinia());
   initializeSettingsStore(createSettingsFixture());
   mocks.sources.mockResolvedValue({
+    fileRoots: [source, { sessionId: 'reference', modRoot: 'M:/reference', label: 'Library', readOnly: true }],
     revision: 1,
     analysisRoots: ['M:/sample/src', 'M:/reference/src'],
     sources: [source, { sessionId: 'reference', modRoot: 'M:/reference', label: 'Library', directory: 'src', readOnly: true }],
@@ -117,7 +118,12 @@ it('loads only the current root and merges repeated expansions while preserving 
 it('refreshes expanded packages under a nested reference source root', async () => {
   const directory = 'src/main/java',
     child = directory + '/pkg';
-  mocks.sources.mockResolvedValue({ revision: 1, analysisRoots: [], sources: [{ ...source, directory, readOnly: true }] });
+  mocks.sources.mockResolvedValue({
+    revision: 1,
+    fileRoots: [{ ...source, readOnly: true }],
+    analysisRoots: [],
+    sources: [{ ...source, directory, readOnly: true }],
+  });
   let name = 'Before.java';
   mocks.directory.mockImplementation(async (_session, path) => ({
     directory: path,
@@ -173,7 +179,7 @@ it('refreshes affected directories, searches files and releases removed referenc
   expect(project.branches[0]!.browser.view.nodes.flatMap((file) => file.children ?? []).some((file) => file.label === 'Entry.java')).toBe(
     true,
   );
-  mocks.sources.mockResolvedValue({ revision: 2, sources: [source], analysisRoots: ['M:/sample/src'] });
+  mocks.sources.mockResolvedValue({ revision: 2, fileRoots: [source], sources: [source], analysisRoots: ['M:/sample/src'] });
   await project.refresh();
   expect(project.branches).toHaveLength(1);
 });
@@ -240,6 +246,7 @@ it('keeps browsing and searching scroll positions separate within the project wi
 it('keeps multiple roots of the same reference independent across refreshes', async () => {
   const { project } = await setup();
   mocks.sources.mockResolvedValue({
+    fileRoots: [source, { sessionId: 'reference', modRoot: 'M:/reference', label: 'Library', readOnly: true }],
     revision: 2,
     analysisRoots: ['M:/sample/src', 'M:/reference/src', 'M:/reference/generated'],
     sources: [

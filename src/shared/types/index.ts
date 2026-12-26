@@ -278,7 +278,14 @@ export type { PerformanceBatch, PerformanceMonitorStatus } from './performance-m
 export type { JsonComposition, JsonSourceLayer } from './json-composition.types';
 export type * from './java-analysis.types';
 export type * from './java-project.types';
-export type { CodeEditorOpen, CodeEditorDelivery, CodeEditorSource, CodeEditorSources } from './code-editor.types';
+export type {
+  CodeEditorOpen,
+  CodeEditorDelivery,
+  CodeEditorSource,
+  CodeEditorSources,
+  CodeFileRoot,
+  CodeDocument,
+} from './code-editor.types';
 export type * from './file-content.types';
 export type { JsonDocumentFile, JsonDocumentRead } from './json-file.types';
 

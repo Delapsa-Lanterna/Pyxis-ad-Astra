@@ -1,12 +1,12 @@
-use super::{enqueue_in, finish, lanes, publish, release_window, sources};
+use super::{core_root, documents, enqueue_in, finish, lanes, publish, release_window, sources};
 use crate::models::WindowIdentity;
+use crate::models::code_editor::CodeDocument;
 use crate::models::{TextFileOpen, TextFileOpenResult};
 use crate::services::project::PerformanceTrace;
-use crate::services::{java_project, project, project_sync};
+use crate::services::{java_project, project, project_sync, query_root_files};
 use crate::test_support::{self, TestWorkspace};
 use std::fs;
 use std::io::Error as IoError;
-use std::slice::from_ref;
 use std::sync::Arc;
 use std::thread;
 use tauri::Error as TauriError;
@@ -21,19 +21,38 @@ fn project_sources_describe_ready_references_without_starting_java() {
     java_project::initialize(&work.join("configuration")).unwrap();
     let previous = project::reference_sources().unwrap();
     let mut sessions = Vec::new();
-    for name in ["sample", "library"] {
+    let game = work.join("game");
+    fs::create_dir_all(game.join("starsector-core")).unwrap();
+    fs::write(game.join("starsector-core/config.txt"), b"Core").unwrap();
+    for name in ["sample", "library", "config"] {
         let path = work.join(name);
-        fs::create_dir_all(path.join("src")).unwrap();
+        fs::create_dir_all(if name == "config" {
+            path.clone()
+        } else {
+            path.join("src")
+        })
+        .unwrap();
         fs::write(
             path.join("mod_info.json"),
             format!("{{\"id\":\"{name}\",\"name\":\"{name}\"}}"),
         )
         .unwrap();
         let mut trace = PerformanceTrace::new("code.sources");
-        let manifest = project::open_project_session_traced(&path, None, &mut trace).unwrap();
+        let manifest =
+            project::open_project_session_traced(&path, Some(&game), &mut trace).unwrap();
         sessions.push(manifest);
     }
-    project::set_reference_sources(from_ref(&sessions[1].session_id)).unwrap();
+    let library_dir = work.join("library");
+    fs::write(library_dir.join("fake.png"), "\u{feff}星\r\n").unwrap();
+    fs::write(library_dir.join("fake.java"), b"PK\x03\x04").unwrap();
+    fs::write(library_dir.join("bad"), [0x80]).unwrap();
+    fs::write(library_dir.join("large"), vec![b'x'; 4 * 1024 * 1024 + 1]).unwrap();
+    fs::write(library_dir.join("limit"), vec![b'x'; 4 * 1024 * 1024]).unwrap();
+    project::set_reference_sources(&[
+        sessions[1].session_id.clone(),
+        sessions[2].session_id.clone(),
+    ])
+    .unwrap();
     let identity = || WindowIdentity::CodeEditor {
         session_id: sessions[0].session_id.clone(),
         mod_root: sessions[0].mod_root.clone(),
@@ -44,7 +63,61 @@ fn project_sources_describe_ready_references_without_starting_java() {
     assert!(snapshot.sources[1].read_only);
     assert_eq!(snapshot.sources[1].directory.as_deref(), Some("src"));
     assert_eq!(snapshot.analysis_roots.len(), 2);
+    assert_eq!(snapshot.file_roots.len(), 4);
+    assert!(!snapshot.file_roots[0].read_only);
+    assert_eq!(snapshot.file_roots[2].label, "config");
+    assert_eq!(snapshot.file_roots[3].session_id, None);
+    assert!(snapshot.file_roots[1..].iter().all(|root| root.read_only));
+    let library = Some(sessions[1].session_id.as_str());
+    let docs = |source: Option<&str>, paths: &[&str]| {
+        documents(
+            identity(),
+            source,
+            &paths.iter().map(|p| (*p).into()).collect::<Vec<_>>(),
+        )
+    };
+    let files = query_root_files(&core_root(identity()).unwrap()).unwrap();
+    assert!(files.iter().any(|file| file.rel_path == "config.txt"));
+    assert!(
+        matches!(&docs(None, &["config.txt"]).unwrap()[0], CodeDocument::Text { text } if text == "Core")
+    );
+    assert!(docs(library, &["a"; 33]).is_err());
+    assert!(docs(Some("not-published"), &["mod_info.json"]).is_err());
+    let data = docs(
+        library,
+        &[
+            "fake.png",
+            "fake.java",
+            "large",
+            "bad",
+            "../sample/mod_info.json",
+            "absent",
+        ],
+    )
+    .unwrap();
+    assert!(matches!(&data[0], CodeDocument::Text { text } if text == "\u{feff}星\r\n"));
+    assert!(matches!(data[1], CodeDocument::Binary));
+    assert!(matches!(data[2], CodeDocument::Large));
+    assert!(
+        matches!(&data[3], CodeDocument::Problem { diagnostic } if diagnostic.code == "text.invalid_utf8")
+    );
+    assert!(
+        matches!(&data[4], CodeDocument::Problem { diagnostic } if diagnostic.code.starts_with("path."))
+    );
+    assert!(
+        matches!(&data[5], CodeDocument::Problem { diagnostic } if diagnostic.location.is_some())
+    );
+    let batch = docs(library, &["limit", "fake.png"]).unwrap();
+    assert_eq!(batch.len(), 1);
+    assert!(matches!(&batch[0], CodeDocument::Text { text } if text.len() == 4 * 1024 * 1024));
+    assert!(
+        matches!(&docs(Some(&sessions[0].session_id), &["mod_info.json"]).unwrap()[0], CodeDocument::Text { text } if text.contains("sample"))
+    );
     project::set_reference_sources(&Vec::new()).unwrap();
+    assert_eq!(
+        docs(library, &["fake.png"]).unwrap_err().code(),
+        "code_editor.source"
+    );
     assert_eq!(sources(identity()).unwrap().sources.len(), 1);
     for manifest in sessions {
         project_sync::release_project_session(&manifest.session_id).unwrap();

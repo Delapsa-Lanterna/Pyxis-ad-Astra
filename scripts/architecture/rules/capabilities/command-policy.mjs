@@ -3,7 +3,14 @@ export const COMMAND_TRANSPORT = 'src/shared/runtime/command.runtime.ts';
 export const commandOwners = {
   'src/services/java-project.service.ts': ['java_project', 'preview_java_deployment'],
   'src/services/json-file.service.ts': ['read_json_document'],
-  'src/services/code-editor.service.ts': ['open_code_editor', 'code_editor_sources', 'subscribe_code_editor', 'finish_code_editor_open'],
+  'src/services/code-editor.service.ts': [
+    'open_code_editor',
+    'code_editor_sources',
+    'code_editor_core_files',
+    'code_editor_documents',
+    'subscribe_code_editor',
+    'finish_code_editor_open',
+  ],
   'src/services/java-analysis.service.ts': [
     'subscribe_java_analysis',
     'unsubscribe_java_analysis',
