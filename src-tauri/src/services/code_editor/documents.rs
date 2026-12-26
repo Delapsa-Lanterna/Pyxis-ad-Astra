@@ -107,6 +107,7 @@ pub fn documents(
         ));
     }
     let root = authorized_root(identity, source)?;
+    let _paths = io::PathReadBatch::parents_only(root.root());
     let reader = FileReadBatch::default();
     let mut result = Vec::with_capacity(paths.len());
     let mut bytes = 0;

@@ -139,6 +139,22 @@ fn project_sources_describe_ready_references_without_starting_java() {
     assert!(
         matches!(&docs(None, &["data/absent/Type.java"]).unwrap()[0], CodeDocument::Problem { diagnostic } if diagnostic.code == "text.missing")
     );
+    let nested = library_dir.join("src/search");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(nested.join("B.java"), b"second").unwrap();
+    let siblings = [
+        "src/search/A.java",
+        "src/search/B.java",
+        "src/search/A.java",
+    ];
+    for content in ["first", "changed"] {
+        fs::write(nested.join("A.java"), content).unwrap();
+        let result = docs(library, &siblings).unwrap();
+        assert_eq!(result.len(), siblings.len());
+        for (item, expected) in result.iter().zip([content, "second", content]) {
+            assert!(matches!(item, CodeDocument::Text { text } if text == expected));
+        }
+    }
     let batch = docs(library, &["limit", "fake.png"]).unwrap();
     assert_eq!(batch.len(), 1);
     assert!(matches!(&batch[0], CodeDocument::Text { text } if text.len() == 4 * 1024 * 1024));

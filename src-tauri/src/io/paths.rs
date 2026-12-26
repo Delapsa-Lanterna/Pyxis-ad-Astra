@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, Weak};
 #[derive(Default)]
 struct AuthorizedPaths {
     root: PathBuf,
-    resolved: BTreeMap<PathBuf, PathBuf>,
+    resolved: Option<BTreeMap<PathBuf, PathBuf>>,
     checked: BTreeSet<PathBuf>,
 }
 thread_local! {
@@ -31,10 +31,24 @@ impl Drop for PathReadBatch {
 }
 impl PathReadBatch {
     pub(crate) fn new(root: &Path) -> Self {
-        let state = Arc::new(Mutex::new(AuthorizedPaths {
+        Self::register(AuthorizedPaths {
+            root: root.to_path_buf(),
+            resolved: Some(BTreeMap::new()),
+            ..Default::default()
+        })
+    }
+
+    /// A search can wait for a writer between two reads of the same relative path.
+    /// Only share ancestor checks, never the resolved target or the leaf metadata.
+    pub(crate) fn parents_only(root: &Path) -> Self {
+        Self::register(AuthorizedPaths {
             root: root.to_path_buf(),
             ..Default::default()
-        }));
+        })
+    }
+
+    fn register(paths: AuthorizedPaths) -> Self {
+        let state = Arc::new(Mutex::new(paths));
         PATH_CAPTURES.with(|captures| {
             let mut captures = captures.borrow_mut();
             captures.retain(|capture| capture.strong_count() > 0);
@@ -44,7 +58,9 @@ impl PathReadBatch {
     }
     pub(crate) fn clear(&self) {
         let mut state = self.0.lock().expect("owned path capture");
-        state.resolved.clear();
+        if let Some(resolved) = &mut state.resolved {
+            resolved.clear();
+        }
         state.checked.clear();
     }
 }
@@ -172,7 +188,8 @@ pub fn canonical_path(path: &Path, label: &str) -> AppResult<PathBuf> {
             .lock()
             .expect("owned path capture")
             .resolved
-            .get(path)
+            .as_ref()
+            .and_then(|resolved| resolved.get(path))
     {
         return Ok(resolved.clone());
     }
@@ -199,11 +216,13 @@ pub fn canonical_path(path: &Path, label: &str) -> AppResult<PathBuf> {
         )
     };
     if let Some(capture) = capture {
-        let mut capture = capture.lock().expect("owned path capture");
-        capture
-            .resolved
-            .insert(path.to_path_buf(), resolved.clone());
-        capture.resolved.insert(resolved.clone(), resolved.clone());
+        if let Some(targets) = &mut capture.lock().expect("owned path capture").resolved {
+            targets.insert(path.to_path_buf(), resolved.clone());
+            targets.insert(resolved.clone(), resolved.clone());
+        } else if resolved != path {
+            // An already checked parent may have become a junction, even within this root.
+            reject_existing_path_links_in(path, label, None)?;
+        }
     }
     Ok(resolved)
 }
@@ -282,6 +301,7 @@ fn reject_existing_path_links_in(
     capture: Option<&Arc<Mutex<AuthorizedPaths>>>,
 ) -> AppResult<()> {
     for ancestor in path.ancestors() {
+        let capture = capture.filter(|_| ancestor != path);
         if capture.is_some_and(|capture| {
             capture
                 .lock()
@@ -533,6 +553,37 @@ mod tests {
             assert_eq!(error.code(), "path.link_rejected");
         }
         fs::remove_dir(link).unwrap();
+        root.close().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn search_rechecks_siblings_and_repeated_targets_after_a_parent_changes() {
+        let (root, outside, link) = TestWorkspace::junction("search_parent", "data/parked");
+        let directory = root.join("data/live");
+        fs::create_dir(&directory).unwrap();
+        for name in ["one.java", "two.java"] {
+            fs::write(directory.join(name), b"original").unwrap();
+            fs::write(outside.join(name), b"outside").unwrap();
+        }
+        let boundary = FsRootBoundary::new(&root, "source root").unwrap();
+        let resolve = |name| boundary.resolve_relative(name, "search");
+        {
+            let _batch = PathReadBatch::parents_only(boundary.root());
+            resolve("data/live/one.java").unwrap();
+            fs::rename(&directory, root.join("data/original")).unwrap();
+            fs::rename(&link, &directory).unwrap();
+            for path in [
+                "data/live/one.java",
+                "data/live/two.java",
+                "data/live/missing",
+            ] {
+                assert_eq!(resolve(path).unwrap_err().code(), "path.link_rejected");
+            }
+        }
+        fs::remove_dir(&directory).unwrap();
+        fs::rename(root.join("data/original"), &directory).unwrap();
+        resolve("data/live/one.java").unwrap();
         root.close().unwrap();
     }
 
