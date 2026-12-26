@@ -283,7 +283,6 @@
   min-width: 132px;
 }
 .code-problem-list .code-result-file {
-  gap: 8px;
   margin: 8px 0 4px;
 }
 .code-result-entry[aria-current='true'] {

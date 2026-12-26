@@ -36,6 +36,7 @@ export function useJavaEditor(
     results = shallowReactive(new Map<JavaEditorFile, JavaInspection>()),
     verified = shallowReactive(new Set<JavaEditorFile>()),
     referencesStale = shallowRef(false);
+  const referenceType = shallowRef<string>();
   const relation = shallowRef<JavaNavigation>('references');
   const locations = shallowRef<JavaLocation[]>([]),
     detail = shallowRef('');
@@ -512,6 +513,7 @@ export function useJavaEditor(
         await locate(result.locations[0], position);
         return;
       }
+      referenceType.value = purpose === 'references' ? (result.binaryName ?? undefined) : undefined;
       relation.value = purpose;
       referencesStale.value = false;
       locations.value = result.locations;
@@ -622,6 +624,7 @@ export function useJavaEditor(
     displayed,
     staleFiles,
     referencesStale,
+    referenceType,
     relation,
     navigationActions: javaNavigation,
     diagnostics,

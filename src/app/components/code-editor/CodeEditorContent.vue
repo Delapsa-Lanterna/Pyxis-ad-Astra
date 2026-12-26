@@ -199,7 +199,11 @@
           :files="host.fileActions"
           :active-path="treeShown && !searchShown && !apiShown && !showOverview ? active?.path.value : undefined"
         />
-        <JavaApiBrowser :visible="apiShown" :analysis="analysis" @close="closeSearch" @focus="focusWorkspace" />
+        <JavaApiBrowser :visible="apiShown" :analysis="analysis" @close="closeSearch" @focus="focusWorkspace">
+          <template #configuration="{ typeName }"
+            ><CodeScriptUses :name="typeName" :analysis="analysis" :catalog="configuration"
+          /></template>
+        </JavaApiBrowser>
         <CodeSearch v-if="project" ref="finder" :visible="searchShown" :host="host" @close="closeSearch" @focus="focusWorkspace" />
       </template>
       <template #outline>
@@ -252,8 +256,9 @@
           :actions="actions"
           @close="panel = false"
           @open="panel = true"
-          ><template #diagnostics
-            ><CodeProblems :problems="problems" :analysis="analysis" @step="stepProblem" /></template></JavaEditorPanels
+          ><template #diagnostics><CodeProblems :problems="problems" :analysis="analysis" @step="stepProblem" /></template
+          ><template #configuration="{ typeName }"
+            ><CodeScriptUses :name="typeName" :analysis="analysis" :catalog="configuration" /></template></JavaEditorPanels
       ></template>
       <template #overview
         ><CodeOverview
@@ -294,6 +299,8 @@ import { useCodeView } from '@/app/composables/code-editor/use-code-view';
 import CodeViewTools from './CodeViewTools.vue';
 import CodePalette from './CodePalette.vue';
 import CodeProblems from './CodeProblems.vue';
+import CodeScriptUses from './CodeScriptUses.vue';
+import { useCodeConfiguration } from '@/app/composables/code-editor/use-code-configuration';
 import { useCodeProblems } from '@/app/composables/code-editor/use-code-problems';
 import { codeDiagnosticMarks } from '@/app/composables/code-editor/code-diagnostics';
 import { useEditorCommands } from '@/app/composables/code-editor/use-editor-commands';
@@ -327,6 +334,7 @@ const archive = computed(() => active.value && analysis.archives.get(active.valu
 const panel = ref(false);
 const results = useTemplateRef<InstanceType<typeof JavaEditorPanels>>('results');
 const problems = useCodeProblems(active, analysis);
+const configuration = useCodeConfiguration(host);
 const marks = computed(() => {
   const file = active.value,
     issues = analysis.current.value?.diagnostics;

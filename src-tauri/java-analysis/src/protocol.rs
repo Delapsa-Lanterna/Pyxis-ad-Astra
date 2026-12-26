@@ -227,6 +227,8 @@ pub struct ApiEntry {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Browse {
     pub purpose: String,
+    #[serde(rename = "binaryName")]
+    pub binary_name: Option<String>,
     pub project: String,
     pub revision: u64,
     pub total: u32,
@@ -251,6 +253,7 @@ pub struct Inspection {
     pub binding: Option<Binding>,
     pub origin: Option<String>,
     pub archive_kind: Option<String>,
+    pub binary_name: Option<String>,
     #[serde(default)]
     pub diagnostics: Vec<Diagnostic>,
     #[serde(default)]

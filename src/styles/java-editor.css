@@ -78,6 +78,9 @@
   height: 100%;
   padding: 8px;
 }
+.code-result-file {
+  gap: 8px;
+}
 .code-region-title,
 .code-result-file {
   font-size: 12px;

@@ -69,6 +69,7 @@
               {{ parent }}
             </button>
           </template>
+          <slot v-if="visible && !selected.member && details.binaryName" name="configuration" :type-name="details.binaryName" />
           <h3 class="code-region-title">项目引用 · {{ details.locations.length }}</h3>
           <button
             v-for="entry of details.locations.slice(0, shown)"

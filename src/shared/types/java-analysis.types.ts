@@ -33,6 +33,7 @@ export interface JavaApiEntry {
   origin: string;
 }
 export interface JavaBrowse {
+  binaryName?: string | null;
   purpose: JavaBrowsePurpose;
   project: string;
   revision: number;
@@ -53,6 +54,7 @@ export interface JavaDocumentEdit {
 export type JavaNavigation = 'declaration' | 'references' | 'peek' | 'implementations' | 'supertypes' | 'subtypes' | 'callers' | 'callees';
 export type JavaQueryPurpose = 'document' | 'hover' | 'diagnostics' | 'occurrences' | JavaNavigation | 'source';
 export interface JavaInspection {
+  binaryName?: string | null;
   purpose: JavaQueryPurpose;
   project: string;
   revision: number;

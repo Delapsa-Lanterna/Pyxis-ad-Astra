@@ -31,6 +31,10 @@
         }}</span>
       </h3>
       <p v-if="analysis.referencesStale.value" class="ui-text-muted" role="status">源码已变化，请重新查找引用</p>
+      <template v-else-if="analysis.referenceType.value">
+        <slot name="configuration" :type-name="analysis.referenceType.value" />
+        <h3 class="code-region-title">Java 引用 · {{ analysis.locations.value.length }}</h3>
+      </template>
       <p v-else-if="!groupedResults.size" class="ui-text-muted">当前分析范围内没有匹配位置</p>
       <template v-for="[file, entries] in groupedResults" :key="file">
         <h3 class="code-result-file ui-control-row ui-text-path" :title="file">
@@ -119,7 +123,7 @@ useContextMenuScope({
 });
 const tabs = computed(() => [
   { key: 'diagnostics' as const, label: `诊断 (${issueCount})` },
-  { key: 'references' as const, label: `引用 (${analysis.locations.value.length})` },
+  { key: 'references' as const, label: analysis.referenceType.value ? '引用' : `引用 (${analysis.locations.value.length})` },
   { key: 'changes' as const, label: `修改预览 (${actions.plan.value?.files.length ?? 0})` },
 ]);
 defineExpose({ diagnostics: () => reveal('diagnostics') });

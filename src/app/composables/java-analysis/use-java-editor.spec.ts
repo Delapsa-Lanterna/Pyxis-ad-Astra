@@ -1127,6 +1127,7 @@ it('navigates loose game scripts by the exact binary type without registering th
   const empty = mocks.inspect.getMockImplementation()!;
   mocks.inspect.mockImplementation(async (path, offset, purpose, text) => {
     const result = await empty(path, offset, purpose);
+    if (purpose === 'references' && text === source) result.binaryName = name;
     if (text === source)
       result.outline = [
         {
@@ -1151,6 +1152,9 @@ it('navigates loose game scripts by the exact binary type without registering th
   expect(await analysis.assist('complete')).toBeNull();
   await analysis.navigate('references');
   expect(mocks.inspect).toHaveBeenLastCalledWith(file, source.indexOf('Child'), 'references', source);
+  expect(analysis.referenceType.value).toBe(name);
+  await analysis.navigate('supertypes');
+  expect(analysis.referenceType.value).toBeUndefined();
   await analysis.refresh();
   await analysis.scanProject();
   expect(analysis.projectReport.value).toBeDefined();

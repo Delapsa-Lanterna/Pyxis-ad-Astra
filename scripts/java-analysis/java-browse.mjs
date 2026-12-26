@@ -30,6 +30,10 @@ export async function javaBrowse(session, directory, javaHome, core) {
     assert.ok(types.entries.at(-1).typeName < next.entries[0].typeName);
     const selected = await browse('type', api + 'impl.combat.BlinkerEffect');
     assert.equal(selected.entries[0].origin, jar);
+    assert.equal(selected.binaryName, api + 'impl.combat.BlinkerEffect');
+    const ref = await inspect(selected.declaration.file, 'references', selected.declaration.range.start + 1);
+    assert.equal(ref.binaryName, selected.binaryName);
+    assert.equal((await browse('type', 'Entry.Nested')).binaryName, 'Entry$Nested');
     assert.ok(selected.parents.includes(api + 'combat.EveryFrameWeaponEffectPlugin'));
     assert.match(selected.declaration.file, /\/BlinkerEffect\.java$/);
     const methods = await browse('apiMethods');
@@ -53,10 +57,12 @@ export async function javaBrowse(session, directory, javaHome, core) {
     const outline = (await inspect(path, 'document', 0, script)).outline;
     assert.equal(outline[0].detail, 'data.Sample');
     assert.equal(outline[1].detail, 'data.Sample$Nested');
+    assert.equal((await inspect(path, 'references', script.indexOf('Nested') + 1, script)).binaryName, 'data.Sample$Nested');
     const declaration = await inspect(path, 'declaration', script.lastIndexOf('value'), script);
     assert.equal(declaration.locations[0].range.start, script.indexOf('value'));
     const uses = await inspect(path, 'references', script.indexOf('value'), script);
     assert.equal(uses.locations[0].range.start, script.lastIndexOf('value'));
+    assert.equal(uses.binaryName, null);
     assert.equal((await inspect(path, 'document', 0, script.replace('data;', 'other;'))).outline[0].detail, 'other.Sample');
     assert.equal((await browse('type', 'data.Sample')).total, 0);
     assert.equal((await inspect(entry, 'diagnostics')).inspectedFiles, 1);

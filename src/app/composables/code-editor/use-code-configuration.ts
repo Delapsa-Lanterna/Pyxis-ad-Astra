@@ -1,6 +1,8 @@
 import { computed, shallowRef, watch } from 'vue';
 import { useQueryReadOwner } from '@/app/composables/use-query-read-owner';
-import { errorDiagnosticOf } from '@/shared/lib/errors';
+import { locateCodeRecord } from '@/services/code-editor.service';
+import type { useJavaEditor } from '@/app/composables/java-analysis/use-java-editor';
+import { AppError, errorDiagnosticOf } from '@/shared/lib/errors';
 import type { ScriptUse } from './code-script-uses';
 import { scanInputs, type ScanHost } from './use-code-scan';
 
@@ -73,4 +75,12 @@ export function useCodeConfiguration(host: ScanHost) {
     };
   }
   return { index, pending, problems, retain, refresh };
+}
+
+export async function locateConfiguration(record: ScriptUse['record'], field: string, visit: ReturnType<typeof useJavaEditor>['visit']) {
+  if (record.draft) {
+    const range = record.draft.range(field);
+    if (!range) throw new AppError('原文已变化，请重新查找字段 ' + field);
+    await visit({ file: record.draft.file, range });
+  } else await locateCodeRecord(record.source.sessionId, record.target, field);
 }

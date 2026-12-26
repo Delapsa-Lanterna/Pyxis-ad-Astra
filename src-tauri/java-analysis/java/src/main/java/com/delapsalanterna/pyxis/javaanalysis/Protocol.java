@@ -85,6 +85,7 @@ final class Protocol {
 
   record Browse(
       String purpose,
+      String binaryName,
       String project,
       long revision,
       int total,
@@ -96,6 +97,7 @@ final class Protocol {
 
   record Inspection(
       String purpose,
+      String binaryName,
       String project,
       long revision,
       String file,

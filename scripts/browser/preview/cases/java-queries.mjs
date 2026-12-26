@@ -89,6 +89,17 @@ export async function verifyJavaQueries(page, output) {
           { file, version: 1, line: 3, column, range: { start, end: start + 5 }, context: 'Orbit.run', sample: source.split('\r\n')[2] },
         ],
       });
+      const binaryName = 'com.fs.starfarer.api.impl.combat.TargetingFeedStats';
+      const type = {
+        typeName: binaryName,
+        kind: 'class',
+        name: 'TargetingFeedStats',
+        key: binaryName,
+        signature: binaryName,
+        origin: 'starfarer.api.jar',
+      };
+      workspace.javaQueries.catalog.set('apiTypes::TargetingFeedStats:0', { total: 1, entries: [type] });
+      workspace.javaQueries.catalog.set('type:' + binaryName + '::0', { total: 1, entries: [type], binaryName });
       workspace.javaQueries.facts.set(file, fact);
       workspace.javaQueries.facts.set(reference, {
         ...fact,
@@ -221,6 +232,14 @@ export async function verifyJavaQueries(page, output) {
   assert.equal(await input.inputValue(), 'value');
   await input.press('Escape');
   assert.equal(await input.inputValue(), '');
+  await api.getByRole('button', { name: '类型', exact: true }).click();
+  await input.fill('TargetingFeedStats');
+  await api.getByText('TargetingFeedStats', { exact: true }).click();
+  const uses = api.getByRole('region', { name: '配置引用' });
+  await uses.getByRole('button', { name: /targetingfeed .*statsScript.*targetingfeed\.system/ }).waitFor();
+  await api.getByRole('button', { name: '返回' }).click();
+  await input.press('Escape');
+  assert.equal(await input.inputValue(), '');
   await input.press('Escape');
   await api.waitFor({ state: 'hidden' });
   await surface.click({ button: 'right' });
@@ -241,6 +260,9 @@ export async function verifyJavaQueries(page, output) {
   assert.equal(await editor.getByRole('tab', { name: /引用，只读/ }).count(), 0);
   assert.equal(await editor.getByRole('status').filter({ hasText: 'Java 分析就绪' }).count(), 1);
   return [
-    { name: 'fixture diagnostics, outline, references, API navigation, Ctrl-click import declaration and read-only snapshot', pass: true },
+    {
+      name: 'fixture diagnostics, outline, references, Core script fields, API navigation, Ctrl-click import declaration and read-only snapshot',
+      pass: true,
+    },
   ];
 }

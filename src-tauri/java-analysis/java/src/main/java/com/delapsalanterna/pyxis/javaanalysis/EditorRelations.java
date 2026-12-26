@@ -284,6 +284,13 @@ final class EditorRelations {
         if (binding != null) hierarchy(binding);
       }
       case "occurrences", "references", "callers" -> {
+        // Game configurations name nested types with '$'. Only a type reference has that identity.
+        if (purpose.equals("references")
+            && binding instanceof ITypeBinding type
+            && !type.isRecovered()
+            && (type.isClass() || type.isInterface() || type.isEnum() || type.isRecord())) {
+          result.addProperty("binaryName", type.getTypeDeclaration().getBinaryName());
+        }
         if (binary != null) {
           var names = new ArrayList<SimpleName>();
           unit.accept(
