@@ -8,6 +8,7 @@ import { useJavaEditor } from '@/app/composables/java-analysis/use-java-editor';
 import { useJavaActions } from '@/app/composables/java-analysis/use-java-actions';
 import { useCodeSnapshots } from './use-code-snapshots';
 import { useCodeFileActions } from './use-code-file-actions';
+import { useGameAssistance } from './use-game-assistance';
 import { useCodeProject } from './use-code-project';
 import { useWindowContext } from '@/windows/window-context.window';
 import { useManagedWindowRequests } from '@/app/composables/use-managed-window-requests';
@@ -38,13 +39,15 @@ export function useCodeEditorWindow(view?: () => EditorView | undefined) {
     },
     () => settleSavedContent(context.identity.modRoot),
   );
-  const analysis = useJavaEditor(
+  const game = useGameAssistance({ documents: host.documents, project }, (location) => analysis.visit(location));
+  const analysis: ReturnType<typeof useJavaEditor> = useJavaEditor(
     host,
     context.identity.modRoot,
     project.analysisRoots,
     view,
     project.catalog.readReference,
     project.catalog.scripts,
+    game,
   );
   useCodeSnapshots(host, project.catalog, { supports: analysis.registered });
   const engineering = useJavaProject({
@@ -127,5 +130,5 @@ export function useCodeEditorWindow(view?: () => EditorView | undefined) {
   onMounted(() => {
     void participant.install().catch((error) => feedback.error(error, '代码编辑器操作失败'));
   });
-  return { ...host, ready, fileActions, analysis, actions, closing, project, engineering, batch };
+  return { ...host, ready, fileActions, analysis, game, actions, closing, project, engineering, batch };
 }

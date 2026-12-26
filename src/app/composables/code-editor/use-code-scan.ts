@@ -3,7 +3,8 @@ import { queryCodeDocuments } from '@/services/code-editor.service';
 import { normalizeFsPath, pathBasename, relativePathFromRoot } from '@/shared/lib/paths';
 import { AppError } from '@/shared/lib/errors';
 import { writeTextContent } from '@/shared/runtime/text-content';
-import type { useCodeEditorWindow } from './use-code-editor-window';
+import type { useTextFiles } from '@/app/composables/text-file-editing/use-text-files';
+import type { useCodeProject } from './use-code-project';
 import { fileInScope, type CodeFile, type CodeScope } from './use-code-catalog';
 
 export const searchScopes: { value: CodeScope; label: string }[] = [
@@ -13,7 +14,10 @@ export const searchScopes: { value: CodeScope; label: string }[] = [
   { value: 'all', label: '全部来源' },
 ];
 export const defaultExclusions = '.git, .gradle, .idea, build, out, node_modules, target, dist';
-export type ScanHost = Pick<ReturnType<typeof useCodeEditorWindow>, 'documents' | 'project'>;
+export interface ScanHost {
+  documents: ReturnType<typeof useTextFiles>['documents'];
+  project: ReturnType<typeof useCodeProject>;
+}
 export interface ScanItem {
   file: CodeFile;
   text: string;

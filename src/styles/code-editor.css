@@ -306,3 +306,16 @@
   height: 3px;
   background: currentColor;
 }
+.code-game-info {
+  display: flow-root;
+  max-width: min(360px, 65vw);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.code-game-info img {
+  max-width: min(120px, 28vw);
+  max-height: 96px;
+  float: left;
+  margin-right: 8px;
+  object-fit: contain;
+}

@@ -1,6 +1,7 @@
 import { EditorState, type Text } from '@codemirror/state';
 import { hasLongTextLine } from './text-content';
 import {
+  type Rect,
   crosshairCursor,
   drawSelection,
   highlightActiveLine,
@@ -105,3 +106,31 @@ export const textSearchFeatures = [
     'No matches found': '没有匹配结果',
   }),
 ];
+
+// Keep every row clickable. Reserve space outside the list even while the image is decoding.
+export function completionInfoPosition(list: Rect, option: Rect, info: Rect, space: Rect) {
+  const width = info.right - info.left;
+  const height = info.bottom - info.top;
+  const left = list.left - space.left;
+  const right = space.right - list.right;
+  const above = list.top - space.top;
+  const below = space.bottom - list.bottom;
+  const gap = 3;
+  const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));
+  const side = Math.max(left, right) - gap;
+  if (side >= width || (side >= 140 && Math.max(above, below) < 70)) {
+    const top = clamp(option.top, space.top + gap, space.bottom - height - gap);
+    const horizontal = right >= width + gap || right >= left ? 'left' : 'right';
+    const maxHeight = space.bottom - top - gap;
+    return {
+      style: `${horizontal}:calc(100% + ${gap}px);top:${top - list.top}px;max-width:${side}px;max-height:${maxHeight}px;overflow:auto`,
+    };
+  }
+  const vertical = below >= height + gap || below >= above ? 'top' : 'bottom';
+  const maxHeight = Math.max(above, below) - gap;
+  if (maxHeight < 18) return { style: 'display:none' };
+  const x = clamp(list.left, space.left + gap, space.right - width - gap);
+  return {
+    style: `${vertical}:calc(100% + ${gap}px);left:${x - list.left}px;max-width:${space.right - space.left - 2 * gap}px;max-height:${maxHeight}px;overflow:auto`,
+  };
+}

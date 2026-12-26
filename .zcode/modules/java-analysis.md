@@ -38,7 +38,7 @@ Java 分析模块管理 Java 17 语法与语义分析、固定第三方依赖、
 - `src/app/composables/use-app-feedback.ts`：组件动作的确认与一次最终反馈。
 - `src/app/composables/use-context-menu.ts`：大纲与诊断区域的重新分析动作登记。
 - `src/shared/runtime/dialog.runtime.ts`：Java 可执行文件及离线 ZIP 的选择能力。
-- `src/shared/runtime/text-document.ts`：原始换行位置与修改范围转换。
+- `src/shared/runtime/text-document.ts`：原始换行位置与修改范围转换、补全说明定位。
 - `src/shared/types/java-analysis.types.ts`：组件管理、环境、源码范围与按用途查询的结果协议。
 - `src/stores/settings.store.ts`：自定义 Java 路径的正式保存输入。
 

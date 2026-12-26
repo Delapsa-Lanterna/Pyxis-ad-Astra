@@ -4,7 +4,7 @@ import { Transaction } from '@codemirror/state';
 import { Text } from '@codemirror/state';
 import { ensureSyntaxTree, foldEffect, foldedRanges, indentUnit, language } from '@codemirror/language';
 import { SearchQuery, getSearchQuery, setSearchQuery } from '@codemirror/search';
-import { textIndentation } from './text-features';
+import { textIndentation, completionInfoPosition } from './text-features';
 import type { EditContext } from '@/shared/types';
 import { createFieldInputs } from './field-inputs';
 import {
@@ -231,4 +231,19 @@ describe('immutable text documents', () => {
     expect(sameTextContent(value.value, captured)).toBe(true);
     expect(writeTextContent(captured)).toBe('three');
   });
+});
+
+it('puts completion details outside the list with bounded space on every side', () => {
+  const space = { left: 0, top: 0, right: 532, bottom: 466 };
+  const list = { left: 65, right: 531, top: 150, bottom: 270 };
+  const info = { left: 0, top: 0, right: 180, bottom: 98 };
+  const style = (changes: Partial<typeof list>) => {
+    const bounds = { ...list, ...changes };
+    return completionInfoPosition(bounds, bounds, info, space).style;
+  };
+  expect(style({})).toContain('top:calc(100%');
+  expect(style({ top: 330, bottom: 450 })).toContain('bottom:calc(100%');
+  expect(style({ left: 230 })).toContain('right:calc(100%');
+  expect(style({ right: 300 })).toContain('left:calc(100%');
+  expect(style({ top: 200, bottom: 432 })).toContain('max-height:197px');
 });

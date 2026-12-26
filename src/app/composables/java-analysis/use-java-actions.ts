@@ -1,7 +1,7 @@
 import { computed, shallowRef, watch } from 'vue';
 import { acceptCompletion, autocompletion } from '@codemirror/autocomplete';
 import { Prec } from '@codemirror/state';
-import { displayOffset, sourceOffset } from '@/shared/runtime/text-document';
+import { completionInfoPosition, displayOffset, sourceOffset } from '@/shared/runtime/text-document';
 import { javaCodeAt, javaContextAt, javaOptions, parameterHint } from './java-completion';
 import { EditorView, keymap, showTooltip } from '@codemirror/view';
 import type { JavaEditorFiles } from './java-editor-files';
@@ -59,6 +59,7 @@ export function useJavaActions(
     ),
     Prec.high(keymap.of([{ key: 'Tab', run: acceptCompletion }])),
     autocompletion({
+      positionInfo: (_view, list, option, info, space) => completionInfoPosition(list, option, info, space),
       activateOnTypingDelay: 75,
       activateOnCompletion: (item) => item.type === 'folder',
       override: [
