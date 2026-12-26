@@ -1,6 +1,10 @@
 import type { EditorView } from '@codemirror/view';
 import { useTextFileBatch } from '@/app/composables/text-file-editing/use-text-file-batch';
 import { onMounted, watch } from 'vue';
+import { displayOffset } from '@/shared/runtime/text-content';
+import { AppError } from '@/shared/lib/errors';
+import { normalizeFsPath, pathBelongsToRoot } from '@/shared/lib/paths';
+import { useCodeLanguage } from './use-code-language';
 import { useCodeFileRequests } from './use-code-file-requests';
 import { useCodeAnalysisSync } from './use-code-analysis-sync';
 import { useTextFiles } from '@/app/composables/text-file-editing/use-text-files';
@@ -28,6 +32,7 @@ export function useCodeEditorWindow(view?: () => EditorView | undefined) {
     for (const result of await host.openFiles([{ path }], temporary))
       if (result.diagnostic) feedback.error(result.diagnostic, '打开文件失败');
   });
+  const language = useCodeLanguage({ active: host.active, documents: host.documents, project });
   const game = useGameAssistance({ documents: host.documents, project }, (location) => analysis.visit(location));
   const analysis: ReturnType<typeof useJavaEditor> = useJavaEditor(
     host,
@@ -93,6 +98,28 @@ export function useCodeEditorWindow(view?: () => EditorView | undefined) {
       await project.ready;
       return fileActions.createScript(request);
     },
+    async ({ path, field, readOnly }) => {
+      await project.ready;
+      const local = pathBelongsToRoot(path, context.identity.modRoot);
+      if (readOnly ? local || !project.catalog.reference(path) : !local) throw new AppError('配置已不在当前工程的指定来源中，' + path);
+      await analysis.visit({ file: path });
+      if (!field.length || host.isDisposed()) return;
+      const file = host.active.value;
+      if (!file || normalizeFsPath(file.path.value) !== normalizeFsPath(path) || file.readOnly !== readOnly) return;
+      const content = file.document.content.value;
+      const doc = await language.read();
+      if (host.isDisposed() || file !== host.active.value || content !== file.document.content.value) return;
+      if (host.modified(file) || file.problem.value || file.pendingPath.value || file.session.hasPendingExternalValue.value)
+        throw new AppError('请先处理原文的修改或外部变化');
+      const range =
+        doc?.fields?.kind === 'json' && language.snapshot.value === doc && doc.content === content
+          ? doc.fields.positions.field(field)
+          : undefined;
+      if (!range) throw new AppError('已打开文件，未能在原文中定位字段 ' + field.join('.'));
+      const offset = displayOffset(content, range.start),
+        line = file.document.state.value.doc.lineAt(offset);
+      file.document.locate(line.number, offset - line.from + 1);
+    },
   );
   useManagedWindowRequests(() => ready);
   let requested = false;
@@ -121,5 +148,5 @@ export function useCodeEditorWindow(view?: () => EditorView | undefined) {
   onMounted(() => {
     void participant.install().catch((error) => feedback.error(error, '代码编辑器操作失败'));
   });
-  return { ...host, ready, fileActions, analysis, game, actions, closing, project, engineering, batch };
+  return { ...host, ready, language, fileActions, analysis, game, actions, closing, project, engineering, batch };
 }

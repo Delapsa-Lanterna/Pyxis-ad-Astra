@@ -30,7 +30,12 @@ export interface FieldDocument extends CodeInput {
   fields?: JsonFields | CsvFields;
 }
 
-export function useCodeLanguage(host: ScanHost & { active: Readonly<Ref<TextFile | null>> }) {
+export function useCodeLanguage(
+  host: Pick<ScanHost, 'documents'> & {
+    active: Readonly<Ref<TextFile | null>>;
+    project: Pick<ScanHost['project'], 'sources'> & { catalog: Pick<ScanHost['project']['catalog'], 'generation'> };
+  },
+) {
   const refreshId = shallowRef(0);
   const input = computed<CodeInput | undefined>(() => {
     const active = host.active.value;

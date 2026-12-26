@@ -65,6 +65,14 @@ pub(crate) fn open_window(
     key: String,
     input: CodeEditorOpen,
 ) -> AppResult<(OpenedWindow, Arc<OpenTask>)> {
+    if input.configuration.is_some()
+        && (!input.files.is_empty() || input.java_type.is_some() || input.script.is_some())
+    {
+        return Err(AppError::message(
+            "code_editor.configuration_request",
+            "Configuration navigation requires a separate request",
+        ));
+    }
     if input.script.is_some() && (!input.files.is_empty() || input.java_type.is_some()) {
         return Err(AppError::message(
             "code_editor.script_request",
@@ -96,6 +104,7 @@ pub(crate) fn open_window(
             files: input.files,
             java_type: input.java_type,
             script: input.script,
+            configuration: input.configuration,
         },
     )?;
     Ok((opened, task))

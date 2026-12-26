@@ -13,6 +13,8 @@ export function createCodeEditorPreview(openWindow: (owner: string, request: Nat
     async invoke(label: string, command: string, args: Record<string, unknown>) {
       if (command === 'open_code_editor') {
         const input = args.input as CodeEditorOpen;
+        if (input.configuration && (input.files.length || input.javaType !== undefined || input.script))
+          throw new Error('Configuration navigation requires a separate request');
         if (input.script && (input.files.length || input.javaType !== undefined))
           throw new Error('Script creation requires a separate request');
         const opened = await openWindow(label, {
@@ -27,7 +29,13 @@ export function createCodeEditorPreview(openWindow: (owner: string, request: Nat
         return new Promise<CodeEditorResult[]>((resolve, reject) => {
           const queue = queues.get(opened.label) ?? [];
           queue.push({
-            delivery: { key: String(args.key), files: input.files, javaType: input.javaType, script: input.script },
+            delivery: {
+              key: String(args.key),
+              files: input.files,
+              javaType: input.javaType,
+              script: input.script,
+              configuration: input.configuration,
+            },
             reject,
             resolve,
           });

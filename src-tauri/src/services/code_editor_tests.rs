@@ -3,7 +3,8 @@ use super::{
 };
 use crate::errors::AppError;
 use crate::models::code_editor::{
-    CodeDestination, CodeDocument, CodeEditorDelivery, CodeEditorResult, CodeScriptRequest,
+    CodeDestination, CodeDocument, CodeEditorDelivery, CodeEditorOpen, CodeEditorResult,
+    CodeScriptRequest,
 };
 use crate::models::{MiscConfigKind, TextFileOpen, WindowIdentity};
 use crate::services::project::PerformanceTrace;
@@ -214,6 +215,7 @@ fn code_editor_queue_keeps_fifo_receipts_and_releases_pending_files() {
         CodeEditorDelivery {
             key: "first".into(),
             files: vec![file("A.java")],
+            configuration: None,
             script: None,
             java_type: None,
         },
@@ -224,6 +226,7 @@ fn code_editor_queue_keeps_fifo_receipts_and_releases_pending_files() {
         CodeEditorDelivery {
             key: "second".into(),
             files: vec![file("B.java")],
+            configuration: None,
             script: None,
             java_type: None,
         },
@@ -265,6 +268,7 @@ fn code_editor_delivery_failure_completes_waiters_and_allows_resubscription() {
         CodeEditorDelivery {
             key: "pending".into(),
             files: vec![file("Sample.java")],
+            configuration: None,
             script: None,
             java_type: None,
         },
@@ -296,6 +300,7 @@ fn code_editor_type_failures_settle_the_current_request_and_release_later_lookup
             CodeEditorDelivery {
                 key: key.into(),
                 files: vec![],
+                configuration: None,
                 script: None,
                 java_type: Some("game.星$Nested".into()),
             },
@@ -327,6 +332,7 @@ fn code_editor_script_requests_return_only_their_own_created_type() {
                 key: key.into(),
                 files: vec![],
                 java_type: None,
+                configuration: None,
                 script: Some(CodeScriptRequest {
                     template: "system".into(),
                     field: "statsScript".into(),
@@ -355,4 +361,33 @@ fn code_editor_script_requests_return_only_their_own_created_type() {
     assert_eq!(result[0]["path"], "src/demo/After.java");
     release_window(label).unwrap();
     assert_eq!(last.wait().unwrap_err().code, "code_editor.released");
+}
+
+#[test]
+fn configuration_requests_retain_read_only_paths_and_physical_fields() {
+    let input: CodeEditorOpen = serde_json::from_value(serde_json::json!({
+        "sessionId":"s","modRoot":"M:/mod","files":[],
+        "configuration":{"path":"M:/core/a.json","field":["ids","1","a.b"],"readOnly":true}
+    }))
+    .unwrap();
+    let label = "code-editor-configuration";
+    let task = enqueue_in(
+        lanes().unwrap().entry(label.into()).or_default(),
+        CodeEditorDelivery {
+            key: "source".into(),
+            files: input.files,
+            java_type: input.java_type,
+            script: input.script,
+            configuration: input.configuration,
+        },
+    )
+    .unwrap();
+    let delivery = serde_json::to_value(&task.delivery).unwrap();
+    assert_eq!(
+        delivery["configuration"],
+        serde_json::json!({"path":"M:/core/a.json","field":["ids","1","a.b"],"readOnly":true})
+    );
+    assert!(delivery.get("script").is_none());
+    release_window(label).unwrap();
+    assert_eq!(task.wait().unwrap_err().code, "code_editor.released");
 }

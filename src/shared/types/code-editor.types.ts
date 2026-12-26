@@ -62,8 +62,9 @@ export interface CodeEditorOpen {
   files: TextFileOpen[];
   javaType?: string;
   script?: CodeScriptRequest;
+  configuration?: { path: string; field: string[]; readOnly: boolean };
 }
-export interface CodeEditorDelivery extends Pick<CodeEditorOpen, 'files' | 'javaType' | 'script'> {
+export interface CodeEditorDelivery extends Pick<CodeEditorOpen, 'files' | 'javaType' | 'script' | 'configuration'> {
   key: string;
 }
 

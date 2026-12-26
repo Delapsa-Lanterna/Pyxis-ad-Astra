@@ -1,8 +1,9 @@
 import { useTextFileBatch } from '@/app/composables/text-file-editing/use-text-file-batch';
+import { useCodeLanguage } from '@/app/composables/code-editor/use-code-language';
 import { useCodeFileRequests } from '@/app/composables/code-editor/use-code-file-requests';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
-import { ref, watch } from 'vue';
+import { ref, watch, shallowRef } from 'vue';
 import CodeEditorContent from '@/app/components/code-editor/CodeEditorContent.vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { mountSetup } from '@/test/unit/mount-setup';
@@ -29,6 +30,7 @@ import { Transaction } from '@codemirror/state';
 
 const mocks = vi.hoisted(() => ({
   create: vi.fn<(request: CodeScriptRequest) => Promise<CodeEditorResult[]>>(),
+  configuration: vi.fn<(request: NonNullable<CodeEditorDelivery['configuration']>) => Promise<void>>(async () => {}),
   lookup: vi.fn<(name: string) => Promise<void>>(async () => {}),
   wait: vi.fn<() => Promise<void>>(async () => {}),
   load: vi.fn<typeof loadTextFile>(),
@@ -60,6 +62,7 @@ vi.mock('@/app/composables/code-editor/use-code-editor-window', () => ({
     const analysis = useJavaEditor(host, owner.modRoot);
     return {
       ...host,
+      language: useCodeLanguage({ ...host, project: { sources: shallowRef(null), catalog: { generation: shallowRef(0) } } }),
       analysis,
       actions: useJavaActions(host, analysis, useTextFileBatch(host, owner).apply),
       closing: ref(false),
@@ -546,6 +549,20 @@ it('acknowledges type requests once with their original failure before receiving
   expect(mocks.receipts).toHaveBeenLastCalledWith('another', []);
 });
 
+it('routes a configuration path once and returns a revoked source error to the requesting form', async () => {
+  const { value: host } = mountSetup(() => createHost());
+  await host.ready;
+  const configuration = { path: 'M:/core/file.json', readOnly: true, field: ['effects', '2', 'id.with.dot'] };
+  const request = { key: 'source', files: [], configuration };
+  mocks.configuration.mockRejectedValueOnce({ code: 'file.unavailable', message: 'Source changed', location: null });
+  mocks.receive!(request);
+  mocks.receive!(request);
+  await flushPromises();
+  expect(mocks.configuration).toHaveBeenCalledExactlyOnceWith(configuration);
+  expect(mocks.receipts).toHaveBeenCalledWith('source', [], expect.objectContaining({ code: 'file.unavailable' }));
+  expect(mocks.load).not.toHaveBeenCalled();
+});
+
 it('delivers a single script preview per key and waits for the generated type', async () => {
   const { value: host } = mountSetup(() => createHost());
   await host.ready;
@@ -570,5 +587,5 @@ it('delivers a single script preview per key and waits for the generated type', 
 
 function createHost() {
   const host = useTextFiles(owner);
-  return { ...host, ready: useCodeFileRequests(host, host.ready, mocks.lookup, mocks.create) };
+  return { ...host, ready: useCodeFileRequests(host, host.ready, mocks.lookup, mocks.create, mocks.configuration) };
 }

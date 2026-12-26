@@ -322,7 +322,6 @@ import CodeConfigurationUses from './CodeConfigurationUses.vue';
 import { useCodeConfiguration } from '@/app/composables/code-editor/use-code-configuration';
 import { codeFieldExtensions } from '@/app/composables/code-editor/code-field-extensions';
 import { useStructuredNavigation } from '@/app/composables/code-editor/use-structured-navigation';
-import { useCodeLanguage } from '@/app/composables/code-editor/use-code-language';
 import { useGameProblems } from '@/app/composables/code-editor/use-game-problems';
 import { useCodeProblems } from '@/app/composables/code-editor/use-code-problems';
 import { codeDiagnosticMarks } from '@/app/composables/code-editor/code-diagnostics';
@@ -356,7 +355,7 @@ const { documents, active, location, dirty, label, close, save, saveAll, loadExt
 const archive = computed(() => active.value && analysis.archives.get(active.value));
 const panel = ref(false);
 const results = useTemplateRef<InstanceType<typeof JavaEditorPanels>>('results');
-const language = useCodeLanguage(host);
+const language = host.language;
 const gameChecks = useGameProblems(
   host.game.catalog,
   computed(() => {

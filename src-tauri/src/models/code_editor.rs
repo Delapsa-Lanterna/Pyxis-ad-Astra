@@ -54,6 +54,14 @@ pub struct CodeEditorResult {
     pub java_type: Option<String>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeConfigurationRequest {
+    pub path: String,
+    pub field: Vec<String>,
+    pub read_only: bool,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CodeEditorOpen {
@@ -62,6 +70,7 @@ pub struct CodeEditorOpen {
     pub files: Vec<TextFileOpen>,
     pub java_type: Option<String>,
     pub script: Option<CodeScriptRequest>,
+    pub configuration: Option<CodeConfigurationRequest>,
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,6 +80,8 @@ pub struct CodeEditorDelivery {
     pub java_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub script: Option<CodeScriptRequest>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub configuration: Option<CodeConfigurationRequest>,
     pub files: Vec<TextFileOpen>,
 }
 #[derive(Clone, Debug, Serialize)]
