@@ -176,6 +176,7 @@
 - `src/services/spec-weapon-editor.service.ts`：武器编辑数据、贴图和弹体选项目录的查询入口。
 - `src/services/text-editor.service.ts`：文本读取、身份交接、保存与转码的 IPC 参数装配。
 - `src/services/window.service.ts`：窗口 command 的类型化签名与参数装配。
+- `src/shared/lib/starsector/tables.ts`：联合校验使用的表格配套规格。
 - `src/stores/csv-editor.store.ts`：窗口装配消费的历史容量正式输入入口。
 - `src/stores/draft-sessions.store.ts`：未保存工作注册表，按 `modRoot` 聚合会话登记与判定源。
 - `src/stores/json-editor.store.ts`：文档登记、每 session 类型选择记忆及当前文档动作。

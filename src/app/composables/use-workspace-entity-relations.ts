@@ -9,7 +9,7 @@ import { useCsvEditorStore } from '@/stores/csv-editor.store';
 import { useJsonEditorStore } from '@/stores/json-editor.store';
 import { entityContentIdField } from '@/domain/project/entity-definitions';
 import { jsonDocumentContent } from '@/domain/json-editor/json-document-definitions';
-import { relationSelection, type PhysicalRecord } from '@/domain/workspace/entity-uses';
+import { relationSelection, type PhysicalRecord } from '@/domain/schema/entity-uses';
 import { entityRelations, recordKey, type RecordProject } from '@/domain/workspace/entity-relations';
 import { gameCoreDirectoryPath, normalizeFsPath } from '@/shared/lib/paths';
 import { cell, csvIdentityColumn, isCsvBusinessRow } from '@/shared/lib/starsector';

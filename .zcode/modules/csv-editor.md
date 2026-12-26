@@ -68,7 +68,7 @@ CSV 文档编辑模块管理整表文件的领域规则、运行态、展示、�
 - `src/services/source-catalog.service.ts`：表格字段候选读取及失效判断。
 - `src/services/window.service.ts`：窗口 command 的类型化签名与参数装配。
 - `src/shared/lib/starsector/rows.ts`：表格业务行判定、显示标识与关联规格标识。
-- `src/shared/lib/starsector/tables.ts`：游戏表格名称。
+- `src/shared/lib/starsector/tables.ts`：游戏表格名称、身份列、配套规格和描述类别。
 - `src/shared/runtime/app-log-queue.ts`：批量操作日志上限、行实际挂载、输入提交及驻留生命周期的详细记录。
 - `src/shared/runtime/editor-problems.ts`：文档问题聚合、原文错误优先、保存失败及问题区展示请求。
 - `src/shared/runtime/retained-list.ts`：按行键同步交接挂载身份，同批到达的窗口行统一解析，输入锚点独立保留。

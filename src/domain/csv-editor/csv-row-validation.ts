@@ -2,9 +2,8 @@ import type { CsvDraftRow, CsvTableKey, CsvValidationContext, DeepReadonly, Fiel
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { createCsvColumnValidator } from '@/domain/schema/csv-value-validation';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
-import { cell, isCsvBusinessRow } from '@/shared/lib/starsector';
+import { cell, CSV_SPEC_KINDS, DESCRIPTION_KINDS, isCsvBusinessRow } from '@/shared/lib/starsector';
 import { isRowData } from '@/shared/lib/row-data';
-import { CSV_SPEC_KINDS, DESCRIPTION_KINDS } from './csv-rule-context';
 
 interface CheckedRows {
   table: CsvTableKey;

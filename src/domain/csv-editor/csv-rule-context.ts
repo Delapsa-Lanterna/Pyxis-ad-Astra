@@ -2,20 +2,8 @@ import type { CsvDraftRow, CsvTableKey, CsvValidationRequest, EntityKind, Projec
 import { pathBelongsToRoot } from '@/shared/lib/paths';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { matchesFieldSourceInvalidation } from '@/domain/schema/schema-source-definitions';
-import { cell, isCsvBusinessRow } from '@/shared/lib/starsector';
+import { cell, CSV_SPEC_KINDS, DESCRIPTION_KINDS, isCsvBusinessRow } from '@/shared/lib/starsector';
 
-export const CSV_SPEC_KINDS: Partial<Record<CsvTableKey, EntityKind>> = {
-  ships: 'ship',
-  weapons: 'weapon',
-  shipSystems: 'system',
-  skills: 'skill',
-};
-export const DESCRIPTION_KINDS = new Map<string, readonly EntityKind[]>([
-  ['SHIP', ['ship', 'skin']],
-  ['WEAPON', ['weapon']],
-  ['SHIP_SYSTEM', ['system']],
-  ['FACTION', ['faction']],
-]);
 export function hasCsvValidationInvalidation(invalidation: ProjectInvalidation, request: CsvValidationRequest): boolean {
   if (invalidation.session || request.sources.some((source) => matchesFieldSourceInvalidation(invalidation, source))) return true;
   const affects = (path: string) =>

@@ -1,4 +1,4 @@
-import type { CsvTableKey } from '@/shared/types';
+import type { CsvTableKey, EntityKind } from '@/shared/types';
 
 export const MODULE_LABELS: Record<CsvTableKey, string> = {
   ships: '舰船',
@@ -28,3 +28,16 @@ export function csvIdentityColumn(table: CsvTableKey) {
       return 'id';
   }
 }
+
+export const CSV_SPEC_KINDS: Partial<Record<CsvTableKey, 'ship' | 'weapon' | 'system' | 'skill'>> = {
+  ships: 'ship',
+  weapons: 'weapon',
+  shipSystems: 'system',
+  skills: 'skill',
+};
+export const DESCRIPTION_KINDS = new Map<string, readonly EntityKind[]>([
+  ['SHIP', ['ship', 'skin']],
+  ['WEAPON', ['weapon']],
+  ['SHIP_SYSTEM', ['system']],
+  ['FACTION', ['faction']],
+]);

@@ -1,11 +1,9 @@
-import { associatedSpecKind } from '@/domain/csv-editor/associated-specs';
-import { DESCRIPTION_KINDS } from '@/domain/csv-editor/csv-rule-context';
 import { entitySchema, ENTITY_SCHEMA_KINDS } from '@/domain/schema/config-schema-registry';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { parseCsvFieldSource } from '@/domain/schema/schema-source-definitions';
 import { containsSchemaField, visitSchemaValue } from '@/domain/schema/schema-visit';
 import type { FieldSchema } from '@/domain/schema/schema.types';
-import { cell, csvIdentityColumn } from '@/shared/lib/starsector';
+import { cell, csvIdentityColumn, CSV_SPEC_KINDS, DESCRIPTION_KINDS } from '@/shared/lib/starsector';
 import {
   TABLE_KEYS,
   type CsvTableKey,
@@ -25,10 +23,10 @@ export interface EntityUse {
 }
 
 export function tableEntityKind(table: CsvTableKey) {
-  return associatedSpecKind(table) ?? table;
+  return CSV_SPEC_KINDS[table] ?? table;
 }
 
-function target(source?: string): EntityReferenceKind | undefined {
+export function referenceKind(source?: string): EntityReferenceKind | undefined {
   if (source === 'csv:variants.variantId') return 'variant';
   if (source === 'csv:factions.id') return 'faction';
   if (source === 'csv:projectiles.id') return 'projectile';
@@ -37,7 +35,7 @@ function target(source?: string): EntityReferenceKind | undefined {
 }
 
 function refers(field: FieldSchema) {
-  return containsSchemaField(field, (item) => !!target(item.source));
+  return containsSchemaField(field, (item) => !!referenceKind(item.source));
 }
 
 function fileFields(kind: EntityRecordKind): FieldSchema[] {
@@ -51,7 +49,7 @@ function fileFields(kind: EntityRecordKind): FieldSchema[] {
 }
 
 const files = new Map(ENTITY_SCHEMA_KINDS.map((kind) => [kind, fileFields(kind)]));
-const tables = new Map(TABLE_KEYS.map((table) => [table, getCsvColumnSchemas(table).filter((field) => target(field.source))]));
+const tables = new Map(TABLE_KEYS.map((table) => [table, getCsvColumnSchemas(table).filter((field) => referenceKind(field.source))]));
 
 export function relationSelection(core: boolean): EntityRecordSelection {
   return {
@@ -75,7 +73,7 @@ export function entityUses(record: PhysicalRecord): EntityUse[] {
     if (typeof value === 'string' && value.trim()) uses.push({ kind, id: value.trim(), path, ...(ordinal ? { ordinal } : {}) });
   }
   function inspect(field: FieldSchema, value: unknown, path: string) {
-    const kind = target(field.source);
+    const kind = referenceKind(field.source);
     if (!kind) return false;
     if (Array.isArray(value)) value.forEach((entry, index) => add(kind, entry, path + '[' + index + ']'));
     else add(kind, value, path);
@@ -88,7 +86,7 @@ export function entityUses(record: PhysicalRecord): EntityUse[] {
     const table = record.table;
     for (const field of tables.get(table)!) {
       const raw = data[field.key];
-      const kind = table === 'simOpponents' && cell(raw).trim().endsWith('_wing') ? 'wings' : target(field.source)!;
+      const kind = table === 'simOpponents' && cell(raw).trim().endsWith('_wing') ? 'wings' : referenceKind(field.source)!;
       add(kind, raw, field.key);
     }
     if (table === 'descriptions') {

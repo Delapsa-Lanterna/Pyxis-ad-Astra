@@ -50,8 +50,6 @@
 - `src/app/composables/use-window-close-state.ts`：窗口操作锁、具名关闭请求、内容参与登记和卸载释放。
 - `src/app/composables/use-window-shortcuts.ts`：窗口键盘监听、命中路由及关闭屏蔽。
 - `src/domain/csv-editor/associated-spec-candidates.ts`：表格草稿、操作历史、关联规格及展示投影。
-- `src/domain/csv-editor/associated-specs.ts`：表格与规格的配套种类。
-- `src/domain/csv-editor/csv-rule-context.ts`：按描述文本类别解释实体引用。
 - `src/domain/json-composition.ts`：有序数组下标与字典键的路径解析。
 - `src/domain/json-document.ts`：物理字段原文与行列位置。
 - `src/domain/json-editor/json-document-definitions.ts`：活动文档的本地实体内容。
@@ -59,7 +57,7 @@
 - `src/domain/mod-creation/new-mod-template.ts`：模板与校验，拥有 ID/名称/版本规则与 mod-info 默认值。
 - `src/domain/project/entity-definitions.ts`：实体内容的身份键。
 - `src/domain/project/load-diagnostics.ts`：加载警告与打开失败的诊断投影。
-- `src/domain/schema/`：实体与表格字段声明、来源和集合结构。
+- `src/domain/schema/`：实体与表格字段声明、来源、集合结构和物理引用规则。
 - `src/orchestrators/core-assets.orchestrator.ts`：显式响应式根输入、根代次、共享 Promise、接纳与失败日志。
 - `src/orchestrators/file-history-replay.orchestrator.ts`：明确目标的回放计划、复核及实际结果。
 - `src/orchestrators/mod-creation.orchestrator.ts`：最小 Mod 骨架的实际创建结果。

@@ -48,6 +48,7 @@
 - `src-tauri/src/parsers/game/`：游戏 JSON/CSV 的正式读取入口、文档方法、数值及文本格式能力。
 - `src/shared/lib/input-number.ts`：完整浮点及安全整数解析。
 - `src/shared/lib/paths.ts`：路径标签纯投影。
+- `src/shared/lib/starsector/tables.ts`：表格身份列、配套规格和描述类别。
 - `src/shared/lib/starsector/value.ts`：JSON 值复制。
 - `src/shared/types/core-assets.types.ts`：发现字段协议。
 - `src/shared/types/entity-query.types.ts`：物理实体类别。
@@ -65,6 +66,7 @@
 - 值规则按字段定义解释类型、条件、初值、结构更新和路径。
 - Core 字段合并消费已经取得的发现记录，交付补全后的定义。
 - 字段遍历按实际数据交付已声明的嵌套属性、数组下标、条目数组和字典键值，保留完整物理路径与保留键规则。消费整值的规则可在所属字段结束递归。
+- 实体引用按来源声明识别身份列，统一交付引用所需字段和物理使用位置。装配、描述、模拟对手和特殊物品按游戏记录类型解释目标。
 - JSON 字符串字段的 `script` 与 CSV 列的同名标记交付 Java 类名语义，包含设置字典的值和技能效果组内的具体字段。
 - CSV schema 的 validation 分组交付整数列、必填值、必读列、脚本列与数值提醒边界，加载器将分组声明投影到列定义。
 - CSV 列的 `description` 交付字段纯文本说明，`summary` 交付字段速览选择，注册表按列声明顺序交付。

@@ -4,7 +4,7 @@ import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { csvValueError } from '@/domain/schema/csv-value-validation';
 import { readCsvGameValue, weaponFieldNeedsSpec } from '@/domain/schema/csv-game-values';
 import { recordDirectory, recordKey, type RecordLocation, type RecordProject } from './entity-relations';
-import { tableEntityKind, type PhysicalRecord } from './entity-uses';
+import { tableEntityKind, type PhysicalRecord } from '@/domain/schema/entity-uses';
 
 function legacyColumn(table: CsvTableKey, field: string) {
   if (table === 'ships' && field === 'cr %/day') return 'repair %/day';

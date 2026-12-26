@@ -1,5 +1,5 @@
 import type { EntityLocationEntry, RelationSubject } from '@/shared/types';
-import { entityUses, tableEntityKind, type PhysicalRecord, type EntityReferenceKind, type EntityUse } from './entity-uses';
+import { entityUses, tableEntityKind, type PhysicalRecord, type EntityReferenceKind, type EntityUse } from '@/domain/schema/entity-uses';
 
 export interface RecordProject {
   sessionId: string;
