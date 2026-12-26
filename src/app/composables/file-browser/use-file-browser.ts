@@ -13,6 +13,11 @@ import { recordPerformance, startPerformance, performanceMonitorEnabled } from '
 import type { FileDirectoryState, FileSortKey, ProjectManifest, FileEntry, AppFeedback } from '@/shared/types';
 
 export type FileBrowserTarget = Readonly<Pick<ProjectManifest, 'sessionId' | 'modRoot'>>;
+// List the source without replacing an active tree search or changing its expansion.
+export async function browserFiles(sessionId: string, directory: string | null) {
+  const result = await queryFileSearch(sessionId, '', directory);
+  return result.entries.filter((entry) => entry.kind === 'file');
+}
 export function useFileBrowser(
   getTarget: () => FileBrowserTarget | null,
   openFile: (target: FileBrowserTarget, path: string, reads: ReturnType<typeof createReadOwner>) => Promise<unknown>,

@@ -38,19 +38,41 @@ export async function verifyCodeWorkspace(page, output) {
     );
   assert.equal(await javaCalls(), 0);
   const tree = editor.getByRole('complementary', { name: '项目文件' });
-  await tree.getByText('notes.txt', { exact: true }).dblclick();
+  await tree.getByText('notes.txt', { exact: true }).click();
+  const notes = editor.getByRole('tab', { name: 'notes.txt', exact: true });
+  await notes.waitFor();
+  assert.equal(await notes.getAttribute('aria-description'), '临时预览 · 已保存');
+  await page.keyboard.press('Enter');
+  await editor.locator('[aria-description="已保存"]').filter({ hasText: 'notes.txt' }).waitFor();
   const surface = editor.getByRole('textbox', { name: '文件内容' });
   await surface.filter({ hasText: 'Sample text' }).waitFor();
   assert.equal(await javaCalls(), 0);
+  await surface.press('Control+g');
+  const quick = editor.getByRole('dialog', { name: '快速导航' });
+  await quick.getByRole('combobox', { name: '跳转到行列' }).fill(':1:4');
+  await quick.getByRole('option', { name: /行 1，列 4/ }).click();
+  await editor.locator('footer').filter({ hasText: '行 1，列 4' }).waitFor();
+  await surface.press('Control+Shift+p');
+  await quick.getByRole('combobox', { name: '执行命令' }).fill('>固定标签');
+  await quick.getByRole('combobox').press('Enter');
+  assert.equal(await notes.getAttribute('aria-description'), '已固定 · 已保存');
   await surface.fill('Changed text');
   await main.getByRole('tab').first().click();
   await reveal();
   await navigation.click();
   assert.equal(await editor.getByRole('tab').count(), 1);
   assert.match(await surface.innerText(), /Changed text/);
-  await tree.getByText('Outside.java', { exact: true }).dblclick();
+  await surface.press('Control+p');
+  await quick.getByRole('combobox', { name: '快速打开文件' }).fill('Out:1:7');
+  await quick.getByRole('option').filter({ hasText: 'Outside.java' }).waitFor();
+  await quick.getByRole('combobox').press('Enter');
   await editor.getByRole('status').filter({ hasText: '源码根之外' }).waitFor();
   assert.equal(await javaCalls(), 0);
+  await surface.press('Control+Shift+o');
+  await quick.getByRole('combobox', { name: '查找当前文件符号' }).fill('@Out');
+  await quick.getByRole('option').filter({ hasText: 'Outside' }).waitFor();
+  await quick.getByRole('combobox').press('Escape');
+  assert.equal(await surface.evaluate((element) => element.ownerDocument.activeElement === element), true);
   const search = editor.getByRole('textbox', { name: '搜索项目文件' });
   await search.fill('Orbit');
   await search.press('Enter');
@@ -116,7 +138,7 @@ export async function verifyCodeWorkspace(page, output) {
     }
   return [
     {
-      name: 'formal navigation, empty window, text, root scope, lazy Java and loaded switching',
+      name: 'formal navigation, preview, keyboard promotion, quick file, line, command, symbol and loaded switching',
       pass: true,
       openMilliseconds,
       switchReadsAndIpc: switched,

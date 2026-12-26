@@ -1,15 +1,11 @@
 import { computed, onScopeDispose, shallowReactive, shallowRef, watch } from 'vue';
 import { createTextFile, type TextFile } from '@/app/composables/text-file-editing/use-text-file';
+import { textFilesAccepted } from './use-text-file-batch';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import { useFieldInputActions } from '@/app/composables/use-field-input-actions';
 import { useSaveCommandStore } from '@/stores/save-command.store';
 import { committedFileText } from '@/domain/project-sync/committed-text';
-import {
-  listenSavedContent,
-  refreshProjectSourcePaths,
-  sessionContentUpdate,
-  settleSavedContent,
-} from '@/orchestrators/project-sync.orchestrator';
+import { listenSavedContent, refreshProjectSourcePaths, sessionContentUpdate } from '@/orchestrators/project-sync.orchestrator';
 import { loadTextFile } from '@/services/text-file-editing.service';
 import { errorDiagnosticOf } from '@/shared/lib/errors';
 import { isAbsoluteFsPath, joinRootRelativePath, normalizeFsPath, pathBelongsToRoot, renamedPath } from '@/shared/lib/paths';
@@ -179,18 +175,13 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
     return results.every(Boolean);
   }
   const modified = (file: TextFile) => file.document.composing || file.dirty.value || !!file.group.value?.dirty();
-  async function accepted(files: TextFile[]) {
-    // Native writes can finish together while their ordered deliveries are still queued in this window.
-    if (files.some((file) => file.session.savingStatus.value)) await settleSavedContent(owner.modRoot);
-    return !disposed && files.every((file) => !file.session.savingStatus.value);
-  }
   function closeFiles(requested: readonly TextFile[], remember = true) {
     return serialize(async () => {
       const files = [...new Set(requested)].filter((file) => documents.includes(file));
       if (!files.length) return false;
       // A discarded document releases its own input finalizer. Only a save waits for composition.
       for (const file of files) if (!(await commands.waitForParticipant(file.participant))) return false;
-      if (!(await accepted(files))) return false;
+      if (!(await textFilesAccepted(files, owner.modRoot)) || disposed) return false;
       const dirty = files.filter(modified);
       if (dirty.length) {
         // Capture clean tabs too. A new edit while the summary is open must stop the whole close.
@@ -221,7 +212,7 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
         if (!choice || disposed || !valid.every((check) => check())) return false;
         if (choice === 'save') {
           const saved = await Promise.all(changes.map((file) => save(file)));
-          if (!saved.every(Boolean) || !(await accepted(files)) || files.some(modified)) return false;
+          if (!saved.every(Boolean) || !(await textFilesAccepted(files, owner.modRoot)) || disposed || files.some(modified)) return false;
         } else for (const file of changes) file.group.value?.discard();
       }
       release(files, remember);

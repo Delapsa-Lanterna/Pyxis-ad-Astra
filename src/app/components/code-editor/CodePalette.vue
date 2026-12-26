@@ -1,0 +1,222 @@
+<template>
+  <div v-if="shown" class="code-palette-layer" @mousedown.self.prevent="close">
+    <section class="code-palette ui-content-surface ui-control-border ui-content-column" role="dialog" aria-label="快速导航" @keydown="key">
+      <n-input
+        ref="input"
+        v-model:value="value"
+        :input-props="{
+          'aria-label': label,
+          role: 'combobox',
+          'aria-controls': 'code-choices',
+          'aria-expanded': true,
+          'aria-activedescendant': items.length ? 'code-choice-' + cursor : undefined,
+          spellcheck: false,
+        }"
+        :placeholder="placeholder"
+      />
+      <div class="code-palette-tools ui-control-row">
+        <n-button
+          v-for="mode in modes"
+          :key="mode.prefix"
+          size="tiny"
+          quaternary
+          :type="mode === current ? 'primary' : 'default'"
+          :title="mode.shortcut"
+          :disabled="mode.document && !file"
+          @click="show(mode.prefix)"
+          >{{ mode.name }}</n-button
+        >
+        <span class="ui-content-fill" />
+        <span class="ui-text-muted ui-text-small" role="status">{{
+          loading ? '读取中…' : matches.total ? cursor + 1 + ' / ' + matches.total : '0 项'
+        }}</span>
+      </div>
+      <p v-if="problem" class="ui-notice" role="alert">{{ problem }}</p>
+      <div id="code-choices" ref="list" role="listbox" :aria-label="label" class="ui-content-scroll">
+        <button
+          v-for="(item, i) in items"
+          :id="'code-choice-' + i"
+          :key="i"
+          type="button"
+          role="option"
+          tabindex="-1"
+          :aria-selected="i === cursor"
+          :title="[item.name, item.detail, item.hint].filter(Boolean).join('\n')"
+          class="code-palette-entry ui-control-row ui-control-button ui-button ui-text-normal"
+          @mousedown.prevent
+          @click="choose(item)"
+        >
+          <strong class="ui-text-truncate" :class="{ 'ui-text-path': current.prefix !== '>' }">{{ item.name }}</strong>
+          <span class="ui-text-muted ui-text-truncate ui-content-fill ui-text-small" :class="{ 'ui-text-path': current.prefix !== '>' }">{{
+            item.detail
+          }}</span>
+          <span v-if="item.hint" class="ui-text-truncate ui-text-soft ui-text-small">{{ item.hint }}</span>
+        </button>
+        <p v-if="!items.length && !loading && !problem" class="ui-text-muted" role="status">{{ empty }}</p>
+        <n-button v-if="items.length < matches.total" size="tiny" @click="more">显示更多</n-button>
+      </div>
+    </section>
+  </div>
+</template>
+<script setup lang="ts">
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
+import type { InputInst } from 'naive-ui/es/input';
+import { fileChoices, parseQuickPath, parseQuickLine, quickMatches, type CodeChoice } from '@/app/composables/code-editor/quick-open';
+import type { useCodeEditorWindow } from '@/app/composables/code-editor/use-code-editor-window';
+import { sourceSymbols } from '@/app/composables/code-editor/code-symbols';
+import { displayOffset } from '@/shared/runtime/text-document';
+import { useAppFeedback } from '@/app/composables/use-app-feedback';
+import type { TextFileOpen } from '@/shared/types';
+
+const props = defineProps<{ host: ReturnType<typeof useCodeEditorWindow>; commands: CodeChoice[]; overview: boolean }>();
+const emit = defineEmits<{ focus: [] }>();
+const feedback = useAppFeedback();
+const { active, analysis, project } = props.host;
+const shown = ref(false),
+  value = ref(''),
+  cursor = ref(0),
+  limit = ref(80);
+const input = useTemplateRef<InputInst>('input'),
+  list = useTemplateRef<HTMLElement>('list');
+const modes = [
+  { prefix: '', name: '文件', shortcut: 'Ctrl+P', label: '快速打开文件', hint: '文件名、路径或 文件名:行:列' },
+  { prefix: '>', name: '命令', shortcut: 'Ctrl+Shift+P', label: '执行命令', hint: '搜索命令' },
+  { prefix: '@', name: '当前符号', shortcut: 'Ctrl+Shift+O', label: '查找当前文件符号', hint: '按名称查找', document: true },
+  { prefix: ':', name: '行列', shortcut: 'Ctrl+G', label: '跳转到行列', hint: '行号或 行号:列号', document: true },
+];
+const current = computed(() => modes.find((mode) => mode.prefix && value.value.startsWith(mode.prefix)) ?? modes[0]!);
+const label = computed(() => current.value.label);
+const query = computed(() => value.value.slice(current.value.prefix.length).trim());
+const file = computed(() => (props.overview ? null : active.value));
+const placeholder = computed(() => current.value.hint);
+const filesMode = computed(() => shown.value && !current.value.prefix);
+const loading = computed(() => filesMode.value && project.catalog.loading.value);
+const problem = computed(() => filesMode.value && (project.problem.value || project.catalog.problem.value));
+watch([filesMode, () => project?.catalog.generation.value], () => {
+  if (filesMode.value) void project.catalog.load();
+});
+const files = computed(() =>
+  fileChoices(
+    project.catalog.files.value,
+    [
+      ...props.host.recent.value.map((item) => ({ path: item.path.value, readOnly: item.readOnly })),
+      ...props.host.closed.slice().reverse(),
+    ],
+    open,
+    () => query.value,
+  ),
+);
+async function open(target: TextFileOpen, readOnly: boolean) {
+  if (readOnly) {
+    await analysis.openSource(target.path);
+    if (target.line && active.value?.path.value === target.path) active.value.document.locate(target.line, target.column);
+  } else {
+    const [result] = await props.host.openFiles([target]);
+    if (result?.diagnostic) feedback.error(result.diagnostic, '打开文件失败');
+  }
+}
+function move(line: number, column: number) {
+  const current = file.value;
+  if (current) current.document.locate(line, column);
+}
+const symbols = computed(() => {
+  const target = file.value;
+  if (!target || target.document.lightweight.value) return [];
+  const content = target.document.content.value;
+  const entries =
+    (analysis.supports(target) ? analysis.current.value?.outline : null) ?? sourceSymbols(content, target.document.syntax.value);
+  return entries.map((entry) => {
+    const offset = displayOffset(content, entry.range.start),
+      line = content.text.lineAt(offset);
+    return {
+      name: entry.name,
+      keywords: entry.name,
+      detail: line.text.trim(),
+      hint: '第 ' + line.number + ' 行',
+      run: () => move(line.number, offset - line.from + 1),
+    };
+  });
+});
+const matches = computed(() => {
+  const prefix = current.value.prefix;
+  if (prefix === '>') return quickMatches(props.commands, query.value, limit.value);
+  if (prefix === '@') return quickMatches(symbols.value, query.value, limit.value);
+  if (prefix === ':') {
+    const point = parseQuickLine(query.value),
+      doc = file.value?.document.state.value.doc;
+    if (!point || !doc || point.line > doc.lines) return { items: [], total: 0 };
+    const line = doc.line(point.line);
+    const column = Math.min(point.column, line.length + 1);
+    return {
+      items: [{ name: '行 ' + point.line + '，列 ' + column, detail: line.text, run: () => move(point.line, column) }] as CodeChoice[],
+      total: 1,
+    };
+  }
+  return quickMatches(files.value, parseQuickPath(query.value).query, limit.value);
+});
+const items = computed(() => matches.value.items);
+const empty = computed(() => {
+  if (current.value.document && !file.value) return '请先打开文件';
+  if (current.value.prefix === ':') return '请输入 1 到 ' + file.value!.document.state.value.doc.lines + ' 之间的行号，可追加列号';
+  if (current.value.prefix === '@' && file.value?.document.lightweight.value) return '轻量显示已暂停大纲';
+  return '没有匹配项';
+});
+watch(value, () => {
+  cursor.value = 0;
+  limit.value = 80;
+  if (list.value) list.value.scrollTop = 0;
+});
+watch(
+  () => (shown.value ? items.value.length : 0),
+  (n) => {
+    cursor.value = Math.max(0, Math.min(n - 1, cursor.value));
+  },
+);
+function show(prefix = '') {
+  value.value = prefix;
+  cursor.value = 0;
+  limit.value = 80;
+  shown.value = true;
+  void nextTick(() => input.value?.focus());
+}
+function close() {
+  shown.value = false;
+  emit('focus');
+}
+function more() {
+  limit.value += 80;
+  input.value?.focus();
+}
+async function choose(item: CodeChoice) {
+  close();
+  try {
+    await item.run();
+  } catch (error) {
+    feedback.error(error, '快速导航失败');
+  }
+}
+function key(event: KeyboardEvent) {
+  if (event.isComposing) return;
+  const name = event.key;
+  if (!['Escape', 'Enter', 'ArrowDown', 'ArrowUp', 'PageUp', 'PageDown', 'Tab'].includes(name)) return;
+  if (name === 'Enter' && (event.target as HTMLElement).closest('button')) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (name === 'Escape') {
+    close();
+    return;
+  }
+  if (name === 'Enter') {
+    const selected = items.value[cursor.value];
+    if (selected) void choose(selected);
+    return;
+  }
+  if (!matches.value.total) return;
+  const step = name.startsWith('Page') ? 8 : 1;
+  const next = cursor.value + (name.endsWith('Up') || (name === 'Tab' && event.shiftKey) ? -step : step);
+  if (next >= items.value.length && next < matches.value.total) more();
+  cursor.value = Math.min(items.value.length - 1, Math.max(0, next));
+  void nextTick(() => list.value?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }));
+}
+defineExpose({ show, shown, close });
+</script>

@@ -99,6 +99,7 @@ async function open() {
       mocks.readProject,
       mocks.sources,
       analysis.refreshSources,
+      vi.fn(),
     );
     return {
       host,

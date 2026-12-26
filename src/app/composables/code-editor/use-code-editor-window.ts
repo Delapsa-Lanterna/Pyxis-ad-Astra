@@ -66,6 +66,7 @@ export function useCodeEditorWindow(view?: () => EditorView | undefined) {
     engineering.read,
     project.refreshSources,
     analysis.refreshSources,
+    project.catalog.invalidate,
   );
   const actions = useJavaActions(host, analysis, useTextFileBatch(host, context.identity).apply);
   const feedback = useAppFeedback();

@@ -14,6 +14,12 @@ import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import type { DocumentSaveResult } from '@/shared/runtime/document-editor';
 import { useSettingsStore } from '@/stores/settings.store';
 
+// Native writes can finish together while their ordered deliveries are still queued in this window.
+export async function textFilesAccepted(files: TextFile[], root: string) {
+  if (files.some((file) => file.session.savingStatus.value)) await settleSavedContent(root);
+  return files.every((file) => !file.session.savingStatus.value);
+}
+
 export function useTextFileBatch(host: TextFiles, owner: { sessionId: string; modRoot: string }) {
   const settings = useSettingsStore();
   const closedUndo = new WeakSet<object>(),

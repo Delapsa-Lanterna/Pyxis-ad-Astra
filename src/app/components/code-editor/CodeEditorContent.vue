@@ -24,8 +24,10 @@
             <path d="M4 6h16M4 12h16M4 18h16" />
           </svg>
         </button>
+        <CodeToolButton label="快速打开 (Ctrl+P)" path="M2 3h12v10H2zM4 6l2 2-2 2m4 0h4" @click="showPalette()" />
       </template>
     </TextFileTabs>
+    <CodePalette ref="palette" :host="host" :commands="commands" :overview="showOverview" @focus="focusWorkspace" />
     <header class="code-editor-header ui-control-row">
       <span class="code-editor-path ui-text-path ui-text-truncate" :title="showOverview ? undefined : active?.path.value">{{
         showOverview ? '代码总览' : active ? label(active) : '请选择要打开的文件'
@@ -103,6 +105,12 @@
             >
             <n-input
               v-model:value="actions.name.value"
+              ref="renameInput"
+              @keydown.enter="
+                (event: KeyboardEvent) => {
+                  if (!event.isComposing && actions.name.value) run(() => actions.prepare('rename'));
+                }
+              "
               size="small"
               placeholder="新名称"
               :disabled="!javaReady || active.readOnly"
@@ -199,6 +207,11 @@
 </template>
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue';
+import { Prec } from '@codemirror/state';
+import { keymap } from '@codemirror/view';
+import type { InputInst } from 'naive-ui/es/input';
+import CodePalette from './CodePalette.vue';
+import { useEditorCommands } from '@/app/composables/code-editor/use-editor-commands';
 import { indentUnit } from '@codemirror/language';
 import { syntaxLabels } from '@/shared/runtime/text-syntax';
 import { outlineNames, sourceSymbols, type CodeSymbol } from '@/app/composables/code-editor/code-symbols';
@@ -235,7 +248,55 @@ const activeOffset = computed(() =>
 );
 const syntax = computed(() => active.value?.document.syntax.value ?? 'plain');
 const semantic = computed(() => !!active.value && analysis.supports(active.value));
-const extensions = computed(() => (semantic.value ? [analysis.extensions.value, actions.extensions.value] : []));
+const palette = useTemplateRef<InstanceType<typeof CodePalette>>('palette');
+const renameInput = useTemplateRef<InputInst>('renameInput');
+let focusingRename = false;
+function rename() {
+  if (!javaReady.value || showOverview.value || active.value?.readOnly) return;
+  const view = surface.value?.editorView();
+  const range = view?.state.wordAt(view.state.selection.main.head);
+  actions.name.value = range ? view!.state.sliceDoc(range.from, range.to) : '';
+  if (renameInput.value) {
+    renameInput.value.select();
+  } else {
+    focusingRename = true;
+    javaTools.value = true;
+  }
+}
+watch(renameInput, (input) => {
+  if (input && focusingRename) {
+    focusingRename = false;
+    input.select();
+  }
+});
+function showPalette(prefix = '') {
+  javaTools.value = false;
+  palette.value?.show(prefix);
+}
+const commands = useEditorCommands(host, {
+  overview: showOverview,
+  show: showPalette,
+  showOverview: openOverview,
+  search: () => surface.value?.search(),
+  rename,
+  reopen,
+  tree: treeShown,
+  outline: outlineShown,
+  panel,
+});
+const jumpKey = Prec.highest(
+  keymap.of([
+    {
+      key: 'Mod-g',
+      run: (view) => {
+        if (view.composing) return false;
+        showPalette(':');
+        return true;
+      },
+    },
+  ]),
+);
+const extensions = computed(() => [jumpKey, ...(semantic.value ? [analysis.extensions.value, actions.extensions.value] : [])]);
 const fileStatus = computed(() => {
   const file = active.value;
   if (!file || showOverview.value) return analysis.status.value;
@@ -343,8 +404,25 @@ async function reopen() {
 let cycle: TextFile[] = [];
 function shortcut(event: KeyboardEvent) {
   if (event.key === 'Control' || event.key === 'Meta') cycle = [];
-  if (!(event.ctrlKey || event.metaKey) || event.altKey) return false;
   const key = event.key.toLowerCase();
+  if (
+    key === 'f2' &&
+    !event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    !palette.value?.shown &&
+    !document.activeElement?.closest('input, textarea, select')
+  ) {
+    if (!event.repeat) rename();
+    return true;
+  }
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) return false;
+  if (key === 'p' || (!showOverview.value && ((key === 'o' && event.shiftKey) || (key === 'g' && !event.shiftKey)))) {
+    if (!event.repeat) showPalette(key === 'p' ? (event.shiftKey ? '>' : '') : key === 'o' ? '@' : ':');
+    return true;
+  }
+  if (palette.value?.shown) return ['w', 'tab', 'pageup', 'pagedown', 's'].includes(key) || (key === 't' && event.shiftKey);
   if (key === 'tab' || key === 'pageup' || key === 'pagedown') {
     if (!documents.length) return true;
     if (!cycle.length || cycle.length !== documents.length || cycle.some((file) => !documents.includes(file))) {

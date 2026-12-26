@@ -1,4 +1,5 @@
 import { computed, effectScope, onScopeDispose, shallowReactive, shallowRef } from 'vue';
+import { useCodeCatalog } from './use-code-catalog';
 import { useFileBrowser } from '@/app/composables/file-browser/use-file-browser';
 import { createFileBrowserState } from '@/stores/file-browser.store';
 import { queryCodeEditorSources } from '@/services/code-editor.service';
@@ -15,6 +16,7 @@ export function useCodeProject(openFile: (path: string, readOnly: boolean, tempo
     branches = shallowReactive<CodeProjectBranch[]>([]),
     searchText = shallowRef(''),
     problem = shallowRef('');
+  const catalog = useCodeCatalog(sources);
   const browseScroll = shallowRef(0),
     searchScroll = shallowRef(0);
   let disposed = false,
@@ -67,6 +69,7 @@ export function useCodeProject(openFile: (path: string, readOnly: boolean, tempo
         for (const entry of previous.values()) entry.release();
         branches.splice(0, branches.length, ...next);
         sources.value = value;
+        catalog.invalidate();
         problem.value = '';
       },
       error: (error) => {
@@ -133,6 +136,7 @@ export function useCodeProject(openFile: (path: string, readOnly: boolean, tempo
       if (!browser.view.directories.get(parent)?.entries && !(await browser.actions.load(parent))) return;
       if (!current()) return;
     }
+    return undefined;
   }
   const ready = refreshSources();
   onScopeDispose(() => {
@@ -141,6 +145,7 @@ export function useCodeProject(openFile: (path: string, readOnly: boolean, tempo
   });
   return {
     sources,
+    catalog,
     branches,
     problem,
     searchText,

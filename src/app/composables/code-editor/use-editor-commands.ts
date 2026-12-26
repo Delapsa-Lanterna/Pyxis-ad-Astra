@@ -1,0 +1,61 @@
+import { computed, type Ref } from 'vue';
+import type { useCodeEditorWindow } from './use-code-editor-window';
+import type { CodeChoice } from './quick-open';
+
+export function useEditorCommands(
+  host: ReturnType<typeof useCodeEditorWindow>,
+  ui: {
+    overview: Readonly<Ref<boolean>>;
+    show: (mode: string) => void;
+    showOverview: () => Promise<void>;
+    search: () => void;
+    rename: () => void;
+    reopen: () => Promise<void>;
+    tree: Ref<boolean>;
+    outline: Ref<boolean>;
+    panel: Ref<boolean>;
+  },
+) {
+  return computed<CodeChoice[]>(() => {
+    const file = ui.overview.value ? null : host.active.value;
+    const commands: CodeChoice[] = [];
+    function add(name: string, detail: string, hint: string, run: () => unknown) {
+      commands.push({ name, detail, hint, keywords: detail + ' ' + hint, run });
+    }
+    add('快速打开文件', '文件', 'Ctrl+P', () => ui.show(''));
+    add('打开代码总览', '工程与构建', '', ui.showOverview);
+    add(ui.tree.value ? '收起项目树' : '展开项目树', '视图', '', () => {
+      ui.tree.value = !ui.tree.value;
+    });
+    add('刷新项目', '项目文件', '', () => host.project.refresh());
+    if (host.closed.length) add('重新打开已关闭标签', '标签', 'Ctrl+Shift+T', ui.reopen);
+    if (host.dirty.value) add('保存全部', '文件', 'Ctrl+Shift+S', host.saveAll);
+    if (!file) return commands;
+    add('跳转到行列', '导航', 'Ctrl+G', () => ui.show(':'));
+    add('查找当前文件符号', '导航', 'Ctrl+Shift+O', () => ui.show('@'));
+    if (host.analysis.back.value.length) add('后退', '导航', 'Alt+←', () => host.analysis.travel('back'));
+    if (host.analysis.forward.value.length) add('前进', '导航', 'Alt+→', () => host.analysis.travel('forward'));
+    add('查找与替换', '当前文件', 'Ctrl+F', ui.search);
+    add(ui.outline.value ? '收起大纲' : '展开大纲', '视图', '', () => {
+      ui.outline.value = !ui.outline.value;
+    });
+    add(ui.panel.value ? '收起诊断与引用' : '展开诊断与引用', '视图', '', () => {
+      ui.panel.value = !ui.panel.value;
+    });
+    add(host.pinned.has(file) ? '取消固定' : '固定标签', '标签', '', () => host.pin(file));
+    add('关闭当前文件', '标签', 'Ctrl+W', () => host.close(file));
+    add('关闭其他标签', '标签', '', () => host.closeFiles(host.documents.filter((f) => f !== file && !host.pinned.has(f))));
+    add('关闭全部标签', '标签', '', () => host.closeFiles([...host.documents]));
+    if (file.dirty.value) add('保存当前文件', '文件', 'Ctrl+S', () => host.save(file));
+    if (host.analysis.supports(file) && host.analysis.displayed.value && !host.analysis.problem.value) {
+      add('跳转声明', 'Java', 'F12', () => host.analysis.navigate('declaration'));
+      add('查找引用', 'Java', 'Shift+F12', () => host.analysis.navigate('references'));
+      if (!file.readOnly) {
+        add('重命名符号', 'Java', 'F2', ui.rename);
+        add('参数提示', 'Java', 'Ctrl+Shift+Space', () => host.actions.parameters());
+        add('整理导入', 'Java', '', () => host.actions.prepare('imports'));
+      }
+    }
+    return commands;
+  });
+}

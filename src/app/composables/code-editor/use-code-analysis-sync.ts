@@ -10,12 +10,20 @@ export function useCodeAnalysisSync(
   refreshProject: () => Promise<void>,
   refreshSources: () => Promise<void>,
   refreshAnalysis: (paths: string[], mode: 'files' | 'configure' | 'references') => Promise<void>,
+  invalidateFiles: () => void,
 ) {
   const feedback = useAppFeedback();
   let disposed = false,
     stop: (() => void) | undefined;
   void listenSavedContent((event) => {
     const change = event.result.javaProjectChange;
+    if (
+      change?.sourcePaths.length ||
+      event.result.sessionUpdates.some(
+        ({ sessionId, content }) => sessionId === owner.sessionId && (content.invalidation.session || content.invalidation.paths.length),
+      )
+    )
+      invalidateFiles();
     if (!change) return;
     const own = change.modRoot !== null && normalizeFsPath(change.modRoot) === normalizeFsPath(owner.modRoot);
     // A published reference also receives its ordinary same-root delivery.

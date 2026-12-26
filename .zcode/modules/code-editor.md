@@ -29,7 +29,7 @@
 - `src/app/components/java-analysis/`：Java 诊断、引用和修改预览。
 - `src/app/components/java-project/`：工程设置、同步与输出展示。
 - `src/app/components/text-file-editing/`：文件标签及排序交互。
-- `src/app/composables/file-browser/use-file-browser.ts`：窗口独立的浏览状态、查询及失效接纳。
+- `src/app/composables/file-browser/use-file-browser.ts`：窗口独立的浏览状态、全目录文件候选、查询及失效接纳。
 - `src/app/composables/java-analysis/`：草稿交接、查询接纳及 Java 界面扩展。
 - `src/app/composables/java-project/`：工程设置和同步寿命装配。
 - `src/app/composables/text-file-editing/`：文件集合、关联修改、保存与释放。
@@ -93,6 +93,8 @@
 
 - 一个正式项目必须复用一个代码窗口，重复进入保留当前文件与阅读状态。
 - 撤销与重做由焦点所在的正文或输入框消费。当前文件保存只交付可见正文，总览提供显式保存全部。Esc 按控件、浮层、结果面板与窗口逐层退出。
+- 快速导航共用一个输入框。Ctrl+P 按来源路径、文件名、词首和访问顺序筛选并接纳行列后缀，Ctrl+Shift+P 执行当前可用命令，Ctrl+Shift+O 定位当前文件符号，Ctrl+G 定位行列，F2 交付 Java 改名预览输入。
+- 文件目录按需读取，重叠源码根按 Windows 路径去重。来源接纳及文件变更结束旧读取，打开与保存继续核对实际文件。
 - Ctrl+Tab 按访问顺序切换，Ctrl+PageUp 和 Ctrl+PageDown 按标签顺序切换；中键或 Ctrl+W 关闭文件，Ctrl+Shift+T 按已关闭位置重新读取，Ctrl+Shift+S 保存全部。
 - 原生打开请求必须按接纳顺序交付，每项持有所属结果。
 - 来源分组必须消费正式引用顺序和实际分析范围。

@@ -14,6 +14,7 @@ import type { CodeEditorSources, FileDirectory } from '@/shared/types';
 const mocks = vi.hoisted(() => ({
   sources: vi.fn<() => Promise<CodeEditorSources>>(),
   directory: vi.fn<(session: string, path: string | null) => Promise<FileDirectory>>(),
+  catalog: vi.fn(),
   snapshot: vi.fn<(path: string) => Promise<void>>(async () => {}),
   feedback: vi.fn(),
 }));
@@ -32,14 +33,17 @@ vi.mock('@/services/file-browser.service', () => ({
           modRoot: session === 'sample' ? 'M:/sample' : 'M:/reference',
           path: (session === 'sample' ? 'M:/sample/' : 'M:/reference/') + path,
         },
-  queryFileSearch: async () => ({
-    query: 'Entry',
-    entries: [
-      { name: 'src', relPath: 'src', kind: 'directory', sizeBytes: null, modifiedAt: null },
-      { name: 'Entry.java', relPath: 'src/Entry.java', kind: 'file', sizeBytes: 4, modifiedAt: null },
-    ],
-    matchedPaths: ['src/Entry.java'],
-  }),
+  queryFileSearch: async (...args: unknown[]) => {
+    await mocks.catalog(...args);
+    return {
+      query: 'Entry',
+      entries: [
+        { name: 'src', relPath: 'src', kind: 'directory', sizeBytes: null, modifiedAt: null },
+        { name: 'Entry.java', relPath: 'src/Entry.java', kind: 'file', sizeBytes: 4, modifiedAt: null },
+      ],
+      matchedPaths: ['src/Entry.java'],
+    };
+  },
 }));
 vi.mock('@/services/text-file-editing.service', () => ({
   loadTextFile: async (_s: string, _r: string, path: string) => ({ path, text: 'sample', entity: null, baseVersions: [] }),
@@ -311,4 +315,38 @@ it('stops late path expansion on collapse and missing ancestors', async () => {
   expect(project.branches[0]!.browser.view.expanded).toEqual([]);
   expect(await project.reveal('M:/sample/absent/Child.java')).toBeUndefined();
   expect(mocks.directory).toHaveBeenCalledTimes(2);
+});
+
+it('shares a lazy catalog read across file pickers and rebuilds it after invalidation', async () => {
+  const { project } = await setup();
+  expect(mocks.catalog).not.toHaveBeenCalled();
+  const { catalog } = project;
+  await Promise.all([catalog.load(), catalog.load()]);
+  expect(mocks.catalog.mock.calls).toEqual([
+    ['sample', '', null],
+    ['reference', '', 'src'],
+  ]);
+  expect(catalog.files.value.map((f) => f.path)).toEqual(['M:/sample/src/Entry.java', 'M:/reference/src/Entry.java']);
+  await catalog.load();
+  expect(mocks.catalog).toHaveBeenCalledTimes(2);
+  catalog.invalidate();
+  expect(catalog.files.value).toEqual([]);
+  await catalog.load();
+  expect(mocks.catalog).toHaveBeenCalledTimes(4);
+  await project.refreshSources();
+  expect(catalog.files.value).toEqual([]);
+  let finish!: () => void;
+  mocks.catalog.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const pending = catalog.load();
+  await project.refreshSources();
+  finish();
+  await pending;
+  await flushPromises();
+  expect(mocks.catalog).toHaveBeenCalledTimes(5);
+  expect(catalog.files.value).toEqual([]);
 });
