@@ -95,8 +95,11 @@ final class Protocol {
       SourceLocation declaration,
       List<SourceLocation> locations) {}
 
+  record GameArgument(String target, String method, String value, SourceRange range) {}
+
   record Inspection(
       String purpose,
+      List<GameArgument> gameArguments,
       String binaryName,
       String project,
       long revision,

@@ -52,8 +52,30 @@ export interface JavaDocumentEdit {
   edits: { from: number; to: number; text: string }[];
 }
 export type JavaNavigation = 'declaration' | 'references' | 'peek' | 'implementations' | 'supertypes' | 'subtypes' | 'callers' | 'callees';
-export type JavaQueryPurpose = 'document' | 'hover' | 'diagnostics' | 'occurrences' | JavaNavigation | 'source';
+export type JavaQueryPurpose = 'document' | 'hover' | 'diagnostics' | 'occurrences' | 'game' | JavaNavigation | 'source';
+export interface JavaGameArgument {
+  target:
+    | 'weapon'
+    | 'ship'
+    | 'system'
+    | 'projectile'
+    | 'variant'
+    | 'skill'
+    | 'faction'
+    | 'hullmods'
+    | 'wings'
+    | 'commodities'
+    | 'industries'
+    | 'abilities'
+    | 'marketConditions'
+    | 'specialItems'
+    | 'texture';
+  method: string;
+  value: string;
+  range: JavaLocation['range'];
+}
 export interface JavaInspection {
+  gameArguments?: JavaGameArgument[];
   binaryName?: string | null;
   purpose: JavaQueryPurpose;
   project: string;

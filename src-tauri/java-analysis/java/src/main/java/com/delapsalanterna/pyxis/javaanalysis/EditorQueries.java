@@ -112,6 +112,7 @@ final class EditorQueries {
         binary == null ? project.asts.get(file) : project.binaries.unit(project, binary);
     if (binary != null && input.purpose().equals("document")) {
       result.add("outline", counts(project, outline(unit)));
+      result.add("gameArguments", GameArguments.collect(unit));
       return result;
     }
     if (input.purpose().equals("document")) {
@@ -123,6 +124,7 @@ final class EditorQueries {
       }
       result.add("diagnostics", diagnostics);
       result.add("outline", counts(project, summary.getAsJsonArray("outline")));
+      result.add("gameArguments", summary.get("gameArguments"));
       return result;
     }
     int length = binary == null ? copy.getBuffer().getLength() : binary.text().length();
@@ -130,6 +132,14 @@ final class EditorQueries {
     if (input.offset() < 0 || input.offset() > length)
       throw new IllegalArgumentException("Offset is outside source");
     ASTNode selected = NodeFinder.perform(unit, Math.min(input.offset(), length - 1), 0);
+    if (selected instanceof StringLiteral literal) {
+      JsonObject argument = GameArguments.read(literal);
+      if (argument != null) {
+        new EditorRelations(project, input.purpose()).game(result, file, binary, unit, argument);
+        return result;
+      }
+    }
+    if (input.purpose().equals("game")) return result;
     Protocol.SemanticNode facts =
         binary == null ? project.semanticNodes.get(file).get(selected) : null;
     if (facts == null)
