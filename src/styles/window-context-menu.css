@@ -1,5 +1,8 @@
 .window-context-menu {
   min-width: 160px;
+  max-height: calc(max(var(--context-y), 100vh - var(--context-y)) - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .window-context-menu .context-menu-danger {
   color: var(--color-danger) !important;

@@ -421,6 +421,16 @@ describe('window context menu', () => {
       expect(dropdown().props('value')).toBeUndefined();
     }
   });
+  it('keeps a scrolling menu usable and dismisses it on an outside scroll', async () => {
+    setup();
+    await open(wrapper.get('textarea').element);
+    document.querySelector('.window-context-menu')!.dispatchEvent(new Event('scroll'));
+    await flushPromises();
+    expect(dropdown().exists()).toBe(true);
+    wrapper.get('main').element.dispatchEvent(new Event('scroll'));
+    await flushPromises();
+    expect(dropdown().exists()).toBe(false);
+  });
   it('skips disabled actions during keyboard navigation', async () => {
     setup();
     await open(wrapper.get('textarea').element);

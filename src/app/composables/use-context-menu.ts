@@ -173,7 +173,8 @@ export function useWindowContextMenu(host: ContextMenuHost) {
     selected.value = -1;
   });
   const options = computed<MenuOption[]>(() => {
-    const captured = menu.value!;
+    const captured = menu.value;
+    if (!captured) return [];
     if (captured.scope?.windowActions) return [action('设置'), action('关于'), divider, action('最小化'), action('退出')];
     const input = captured.target instanceof HTMLInputElement || captured.target instanceof HTMLTextAreaElement;
     const readonly =
@@ -270,18 +271,21 @@ export function useWindowContextMenu(host: ContextMenuHost) {
     return true;
   }
   host.bindPriorityKeys(handleKey);
+  function scroll(event: Event) {
+    if (menu.value && !(event.target instanceof Element && event.target.closest('.window-context-menu'))) close();
+  }
   onMounted(() => {
     document.addEventListener('contextmenu', open);
     document.addEventListener('input', close, true);
     window.addEventListener('blur', close);
-    window.addEventListener('scroll', close, true);
+    window.addEventListener('scroll', scroll, true);
   });
   onScopeDispose(() => {
     close();
     document.removeEventListener('contextmenu', open);
     document.removeEventListener('input', close, true);
     window.removeEventListener('blur', close);
-    window.removeEventListener('scroll', close, true);
+    window.removeEventListener('scroll', scroll, true);
   });
   return { menu, options, close, select, activeKey, preventBlur };
 }
