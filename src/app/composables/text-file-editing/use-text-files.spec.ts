@@ -332,6 +332,29 @@ describe('code editor document host', () => {
     expect(mocks.load).toHaveBeenCalledOnce();
     expect(host.documents).toHaveLength(2);
   });
+  it('resolves aliases against the latest tab path while another load is in flight', async () => {
+    const { value: host } = mountSetup(() => createHost());
+    await host.ready;
+    const path = 'M:/sample/Old.java';
+    const next = 'M:/sample/New.java';
+    const current = (await host.preload(path))!.document;
+    mocks.load.mockImplementationOnce(async () => {
+      current.pendingPath.value = next;
+      return loaded(next);
+    });
+    const found = await host.preload('M:/sample/new.java');
+    expect(found?.created).toBe(false);
+    expect(found?.document).toBe(current);
+    await host.openFiles([{ path: 'm:\\SAMPLE\\new.java' }]);
+    expect(host.active.value).toBe(current);
+    expect(host.label(current)).toBe('New.java');
+    current.pendingPath.value = null;
+    await host.openFiles([{ path }]);
+    expect(host.active.value).toBe(current);
+    expect(host.label(current)).toBe('Old.java');
+    expect(mocks.load).toHaveBeenCalledTimes(2);
+    expect(useSaveCommandStore().editTargets).toHaveLength(1);
+  });
   it('releases failed and duplicate preload participants and stays responsive', async () => {
     const { value: host } = mountSetup(() => createHost());
     await host.ready;

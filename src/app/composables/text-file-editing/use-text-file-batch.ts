@@ -187,11 +187,12 @@ export function useTextFileBatch(host: TextFiles, owner: { sessionId: string; mo
     for (const change of plan.files) {
       if (!pathBelongsToRoot(change.file, owner.modRoot) || (change.target && !pathBelongsToRoot(change.target, owner.modRoot)))
         throw error('修改包含只读引用来源');
-      let document = host.documents.find((file) => normalizeFsPath(file.path.value) === normalizeFsPath(change.file));
+      const key = normalizeFsPath(change.file);
+      let document = host.documents.find((file) => file.pathKey.value === key);
       if (!document) {
         const results = await host.openFiles([{ path: change.file }]);
         if (results[0]?.diagnostic) throw new AppError(results[0].diagnostic.message, { cause: results[0].diagnostic });
-        document = host.documents.find((file) => normalizeFsPath(file.path.value) === normalizeFsPath(change.file))!;
+        document = host.documents.find((file) => file.pathKey.value === key)!;
       }
       await document.document.waitForInput();
       if (
@@ -223,7 +224,7 @@ export function useTextFileBatch(host: TextFiles, owner: { sessionId: string; mo
     if (selected.some(({ change }) => change.target)) {
       const occupied = new Map<string, TextFile>();
       for (const file of host.documents) {
-        occupied.set(normalizeFsPath(file.path.value), file);
+        occupied.set(file.pathKey.value, file);
         const source = file.session.currentTarget.value?.path;
         if (source) occupied.set(normalizeFsPath(source), file);
       }

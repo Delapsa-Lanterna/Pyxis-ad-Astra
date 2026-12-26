@@ -40,6 +40,9 @@ export function createTextFile(
       (target) => target?.path ?? path,
     );
     const { session, document } = fileState;
+    const visiblePath = computed(() => pendingPath.value ?? session.currentTarget.value?.path ?? path);
+    // 跟随磁盘改名和待写回路径一起失效。比较时复用 Windows 文件身份，展示保留原拼写。
+    const pathKey = computed(() => normalizeFsPath(visiblePath.value));
     function acceptSnapshot(text: string) {
       session.loadBaseForTarget({
         target: { ...owner, path },
@@ -59,11 +62,10 @@ export function createTextFile(
           ...(pendingPath.value ? [{ ...owner, path: pendingPath.value }] : []),
         ]),
         label: path,
-        reveal: () => activate?.(pendingPath.value ?? session.currentTarget.value?.path ?? path),
+        reveal: () => activate?.(visiblePath.value),
         dirty: computed(
           () =>
-            session.dirty.value ||
-            (!!pendingPath.value && normalizeFsPath(pendingPath.value) !== normalizeFsPath(session.currentTarget.value?.path ?? path)),
+            session.dirty.value || (!!pendingPath.value && pathKey.value !== normalizeFsPath(session.currentTarget.value?.path ?? path)),
         ),
         draftSession: session,
         saveGroup: () => group.value?.saveGroup(),
@@ -86,7 +88,8 @@ export function createTextFile(
       participant,
       dirty: participant.editing.dirty,
       problem: shallowRef<ErrorDiagnostic | null>(null),
-      path: computed(() => pendingPath.value ?? session.currentTarget.value?.path ?? path),
+      path: visiblePath,
+      pathKey,
       acceptSnapshot,
       load: async () => {
         if (source !== undefined) acceptSnapshot(source);

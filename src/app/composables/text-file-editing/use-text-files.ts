@@ -97,8 +97,7 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
       preview.value = file;
     }
     active.value = file;
-    for (let i = closed.length - 1; i >= 0; i--)
-      if (normalizeFsPath(closed[i]!.path) === normalizeFsPath(file.path.value)) closed.splice(i, 1);
+    for (let i = closed.length - 1; i >= 0; i--) if (normalizeFsPath(closed[i]!.path) === file.pathKey.value) closed.splice(i, 1);
   }
   let queue: Promise<void> = Promise.resolve();
   const opening = new Set<TextFile>();
@@ -113,7 +112,7 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
   }
   function find(path: string) {
     const key = normalizeFsPath(path);
-    return documents.find((file) => normalizeFsPath(file.path.value) === key);
+    return documents.find((file) => file.pathKey.value === key);
   }
   function activate(path: string, temporary = false) {
     const file = find(path)!;
@@ -183,7 +182,8 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
   const modified = (file: TextFile) => file.document.composing || file.dirty.value || !!file.group.value?.dirty();
   function closeFiles(requested: readonly TextFile[], remember = true) {
     return serialize(async () => {
-      const files = [...new Set(requested)].filter((file) => documents.includes(file));
+      const open = new Set(documents);
+      const files = [...new Set(requested)].filter((file) => open.has(file));
       if (!files.length) return false;
       // A discarded document releases its own input finalizer. Only a save waits for composition.
       for (const file of files) if (!(await commands.waitForParticipant(file.participant))) return false;
