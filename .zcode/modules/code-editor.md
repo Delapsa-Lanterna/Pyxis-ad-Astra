@@ -81,7 +81,7 @@
 ### 装配
 
 - `src-tauri/src/lib.rs`：命令登记及窗口销毁后的队列释放。
-- `src-tauri/src/services/project_save.rs`：当前项目的文件操作排队、实际写入与历史交接。
+- `src-tauri/src/services/project_save.rs`：当前项目的文件操作与部署身份复核、排队、实际写入与历史交接。
 - `src/app/CodeEditorApp.vue`：窗口壳与编辑器内容装配。
 - `src/main.ts`：代码编辑器窗口的按需根装载。
 

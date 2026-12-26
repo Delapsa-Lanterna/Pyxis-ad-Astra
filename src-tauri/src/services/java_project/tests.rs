@@ -2,10 +2,10 @@
 use super::process::JAVA_ENCODING;
 use super::*;
 use crate::models::java_project::GradleProject;
-use crate::models::java_project::JavaArtifact;
 use crate::models::java_project::{GradleModel, JavaBuildResult, JavaProjectSettings};
+use crate::models::java_project::{JavaArtifact, JavaDeploySource};
 use crate::models::java_project::{JavaBuildMode, JavaTaskPhase, JavaTaskResult};
-use crate::models::{FileChangeReplayDirection, SaveAction, WindowIdentity};
+use crate::models::{FileChangeReplayDirection, SaveAction, TextSave, WindowIdentity};
 use crate::services::project::PerformanceTrace;
 use crate::services::project::test_support::project_workspace;
 use crate::services::{project_save, write_transactions};
@@ -185,9 +185,14 @@ fn deployment_versions_binary_history_noop_and_artifact_changes() {
         session_id: manifest.session_id.clone(),
         mod_root: manifest.mod_root.clone(),
     };
-    assert!(deployment::preview(identity.clone(), "artifact", "unregistered.jar").is_err());
-    let preview = deployment::preview(identity.clone(), "artifact", "jars/sample.jar").unwrap();
+    let artifact = || JavaDeploySource::Build("artifact".into());
+    assert!(deployment::preview(identity.clone(), artifact(), "unregistered.jar").is_err());
+    let preview = deployment::preview(identity.clone(), artifact(), "jars/sample.jar").unwrap();
     assert!(!preview.exists);
+    assert!(preview.declared);
+    let initial = deployment::inspect(identity.clone(), "jars/sample.jar").unwrap();
+    assert!(initial.target.fingerprint.is_none());
+    assert!(initial.previous.is_none());
     let saved =
         project_save::execute_save_action(SaveAction::DeployJavaArtifact(preview.request)).unwrap();
     assert_eq!(fs::read(work.join("jars/sample.jar")).unwrap(), bytes);
@@ -210,19 +215,108 @@ fn deployment_versions_binary_history_noop_and_artifact_changes() {
     )
     .unwrap();
     assert_eq!(fs::read(work.join("jars/sample.jar")).unwrap(), bytes);
-    let current = deployment::preview(identity.clone(), "artifact", "jars/sample.jar").unwrap();
+    let current = deployment::preview(identity.clone(), artifact(), "jars/sample.jar").unwrap();
     let noop =
         project_save::execute_save_action(SaveAction::DeployJavaArtifact(current.request.clone()))
             .unwrap();
     assert!(noop.changes.is_empty());
+    let status = || deployment::inspect(identity.clone(), "jars/sample.jar").unwrap();
+    let first = status();
+    assert_eq!(first.history.len(), 1);
+    assert_eq!(first.bytes, bytes.len() as u64);
+    assert!(first.previous.is_none());
+    assert!(first.declared);
+    assert_eq!(first.target.fingerprint, Some(io::fingerprint(&bytes)));
+    let mut empty = current.request.clone();
+    empty.base_versions.clear();
+    let mut wrong = current.request.clone();
+    wrong.base_versions = vec![io::file_version(&artifact_path).unwrap()];
+    for mismatched in [empty, wrong] {
+        assert_eq!(
+            project_save::execute_save_action(SaveAction::DeployJavaArtifact(mismatched))
+                .unwrap_err()
+                .code(),
+            "write.version_conflict"
+        );
+    }
+    let older = [0x50, 0x4b, 0, 0xff, 7];
+    let destination = work.join("jars/sample.jar");
+    fs::write(&destination, older).unwrap();
+    let approved = deployment::preview(identity.clone(), artifact(), "jars/sample.jar").unwrap();
+    let mut queued = SaveAction::DeployJavaArtifact(approved.request);
+    assert!(queued.versions().is_empty());
+    let saved = project_save::execute_save_action(queued).unwrap();
+    assert_eq!(saved.history.undo_stack.len(), 2);
+    let recover = || {
+        deployment::preview(
+            identity.clone(),
+            JavaDeploySource::Previous(status().previous.unwrap()),
+            "jars/sample.jar",
+        )
+    };
+    let stale = recover().unwrap();
+    assert_eq!(stale.source.fingerprint, io::fingerprint(&older));
+    let notes = work.join("notes.txt");
+    fs::write(&notes, "before").unwrap();
+    project_save::execute_save_action(SaveAction::SaveTextFile(TextSave {
+        session_id: Some(manifest.session_id.clone()),
+        mod_root: manifest.mod_root.clone(),
+        path: notes.to_string_lossy().into_owned(),
+        text: "next".into(),
+        base_versions: vec![io::file_version(&notes).unwrap()],
+    }))
+    .unwrap();
+    assert_eq!(
+        project_save::execute_save_action(SaveAction::DeployJavaArtifact(stale.request))
+            .unwrap_err()
+            .code(),
+        "history.version_conflict"
+    );
+    let fresh = recover().unwrap();
+    fs::write(&destination, [0xff, 7]).unwrap();
+    assert_eq!(recover().unwrap_err().code(), "write.version_conflict");
+    assert_eq!(
+        project_save::execute_save_action(SaveAction::DeployJavaArtifact(fresh.request))
+            .unwrap_err()
+            .code(),
+        "write.version_conflict"
+    );
+    assert_eq!(fs::read(&destination).unwrap(), [0xff, 7]);
+    fs::write(&destination, bytes).unwrap();
+    let restored = project_save::execute_save_action(SaveAction::DeployJavaArtifact(
+        recover().unwrap().request,
+    ))
+    .unwrap();
+    assert_eq!(restored.history.undo_stack.len(), 4);
+    assert_eq!(fs::read(&destination).unwrap(), older);
+    assert_eq!(fs::read(&notes).unwrap(), b"next");
+    assert_eq!(status().history.len(), 3);
+    write_transactions::replay(
+        &manifest.session_id,
+        &manifest.mod_root,
+        FileChangeReplayDirection::Undo,
+        restored.history.undo_stack.last().unwrap().id,
+        restored.history.revision,
+    )
+    .unwrap();
+    assert_eq!(fs::read(&destination).unwrap(), bytes);
+    assert_eq!(fs::read(&notes).unwrap(), b"next");
+    assert_eq!(status().history.len(), 2);
+
     fs::write(work.join("jars/sample.jar"), [0xff, 9]).unwrap();
     assert!(
         project_save::execute_save_action(SaveAction::DeployJavaArtifact(current.request)).is_err()
     );
-    let next = deployment::preview(identity.clone(), "artifact", "jars/sample.jar").unwrap();
+    let next = deployment::preview(identity.clone(), artifact(), "jars/sample.jar").unwrap();
     fs::write(&artifact_path, [0xff, 8]).unwrap();
     assert_eq!(
-        deployment::preview(identity, "artifact", "jars/sample.jar")
+        deployment::inspect(identity.clone(), "jars/sample.jar")
+            .unwrap()
+            .changed_artifacts,
+        ["artifact"]
+    );
+    assert_eq!(
+        deployment::preview(identity, artifact(), "jars/sample.jar")
             .unwrap_err()
             .code(),
         "java_project.artifact_changed"

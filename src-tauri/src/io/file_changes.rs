@@ -1338,7 +1338,7 @@ fn snapshot_file_content(path: &Path) -> AppResult<(Option<String>, Option<Strin
     Ok(snapshot_content(bytes))
 }
 
-fn snapshot_content(bytes: Vec<u8>) -> (Option<String>, Option<String>) {
+pub(crate) fn snapshot_content(bytes: Vec<u8>) -> (Option<String>, Option<String>) {
     if text::binary(&bytes) {
         return (None, Some(STANDARD.encode(bytes)));
     }

@@ -129,6 +129,94 @@ pub(crate) fn clear_root_history(root: &str) -> AppResult<FileHistorySnapshot> {
     Ok(snapshot(history))
 }
 
+pub(crate) struct FileWrites {
+    pub revision: u64,
+    pub entries: Vec<FileHistoryEntrySummary>,
+    pub previous: Option<u64>,
+}
+
+fn replaced_file<'a>(
+    entry: &'a HistoryEntry,
+    path: &str,
+    label: &str,
+) -> Option<&'a FileChangeRecord> {
+    let [change] = entry.changes.as_slice() else {
+        return None;
+    };
+    (entry.summary.label == label
+        && matches!(change.kind, FileChangeKind::File)
+        && change.before_path == change.after_path
+        && windows_path_key(&change.after_path) == path
+        && change.after_exists)
+        .then_some(change)
+}
+
+fn affects_file(entry: &HistoryEntry, path: &str) -> bool {
+    entry
+        .summary
+        .paths
+        .iter()
+        .any(|item| io::relative_path_contains(&windows_path_key(item), path))
+}
+
+// A new write may reuse the previous contents of one file without replaying unrelated changes.
+pub(crate) fn file_writes(root: &str, path: &str, label: &str) -> AppResult<FileWrites> {
+    let histories = lock_histories()?;
+    let Some(history) = histories.get(&windows_path_key(root)) else {
+        return Ok(FileWrites {
+            revision: 0,
+            entries: Vec::new(),
+            previous: None,
+        });
+    };
+    let path = windows_path_key(path);
+    let mut matching = history
+        .undo
+        .iter()
+        .rev()
+        .filter(|entry| affects_file(entry, &path))
+        .peekable();
+    let previous = matching.peek().and_then(|entry| {
+        replaced_file(entry, &path, label)
+            .filter(|change| change.before_exists)
+            .map(|_| entry.summary.id)
+    });
+    let entries = matching
+        .filter(|entry| replaced_file(entry, &path, label).is_some())
+        .map(|entry| entry.summary.clone())
+        .collect();
+    Ok(FileWrites {
+        revision: history.revision,
+        entries,
+        previous,
+    })
+}
+
+pub(crate) fn previous_file(
+    root: &str,
+    path: &str,
+    label: &str,
+    id: u64,
+    revision: u64,
+) -> AppResult<FileChangeRecord> {
+    let path = windows_path_key(path);
+    lock_histories()?
+        .get(&windows_path_key(root))
+        .filter(|history| history.revision == revision)
+        .and_then(|history| {
+            history
+                .undo
+                .iter()
+                .rev()
+                .find(|entry| affects_file(entry, &path))
+        })
+        .filter(|entry| entry.summary.id == id)
+        .and_then(|entry| replaced_file(entry, &path, label))
+        .filter(|change| change.before_exists)
+        .cloned()
+        .ok_or_else(history_conflict)
+}
+
 pub(crate) fn prepare_replay(
     root: &str,
     direction: FileChangeReplayDirection,
@@ -222,7 +310,6 @@ mod tests {
     use crate::io;
     #[cfg(test)]
     use crate::models;
-    #[cfg(windows)]
     #[cfg(test)]
     use std::fs;
     #[cfg(test)]
@@ -308,6 +395,64 @@ mod tests {
         );
         release_root_history(&roots[1].to_string_lossy()).unwrap();
         work.close().unwrap();
+    }
+
+    #[test]
+    fn previous_file_preserves_unrelated_history_and_rejects_stale_or_superseded_writes() {
+        let directory = TestWorkspace::new("history_file_source");
+        let root = directory
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let target = directory.join("result.jar");
+        let label = "binary";
+        let created = io::build_text_change(&target, Some("first".into())).unwrap();
+        let path = &created.after_path;
+        let write = |change: &FileChangeRecord, name| {
+            record_write(&root, slice::from_ref(change), &[], name).unwrap()
+        };
+        assert!(file_writes(&root, path, label).unwrap().entries.is_empty());
+        write(&created, label);
+        assert!(file_writes(&root, path, label).unwrap().previous.is_none());
+        fs::write(&target, "first").unwrap();
+        let updated = io::build_text_change(&target, Some("second".into())).unwrap();
+        let saved = write(&updated, label);
+        let id = saved.undo_stack.last().unwrap().id;
+        let other =
+            io::build_text_change(&directory.join("source.java"), Some("source".into())).unwrap();
+        let unrelated = write(&other, "source");
+        let files = file_writes(&root, &path.to_uppercase(), label).unwrap();
+        assert_eq!(files.previous, Some(id));
+        assert_eq!(files.entries.len(), 2);
+        assert_eq!(files.entries[0].id, id);
+        assert_eq!(files.revision, unrelated.revision);
+        assert!(previous_file(&root, path, label, id, saved.revision).is_err());
+        assert!(previous_file(&root, path, "source", id, files.revision).is_err());
+        assert!(previous_file(&root, &other.after_path, label, id, files.revision).is_err());
+        assert_eq!(
+            previous_file(&root, path, label, id, files.revision)
+                .unwrap()
+                .before_text
+                .as_deref(),
+            Some("first")
+        );
+        assert_eq!(
+            snapshot_for_root(&root)
+                .unwrap()
+                .undo_stack
+                .last()
+                .unwrap()
+                .label,
+            "source"
+        );
+        let superseded = write(&updated, "other");
+        assert!(file_writes(&root, path, label).unwrap().previous.is_none());
+        assert!(previous_file(&root, path, label, id, superseded.revision).is_err());
+        clear_root_history(&root).unwrap();
+        assert!(file_writes(&root, path, label).unwrap().entries.is_empty());
+        release_root_history(&root).unwrap();
+        directory.close().unwrap();
     }
 
     #[test]

@@ -10,7 +10,7 @@ mod tests;
 
 #[cfg(test)]
 pub(crate) use records::snapshot_for_root;
-pub(crate) use records::{accept_replay, prepare_replay, record_write};
+pub(crate) use records::{accept_replay, file_writes, prepare_replay, previous_file, record_write};
 pub use records::{release_root_history, set_history_limit};
 
 pub fn query_file_history(session_id: &str, root: &str) -> AppResult<FileHistorySnapshot> {

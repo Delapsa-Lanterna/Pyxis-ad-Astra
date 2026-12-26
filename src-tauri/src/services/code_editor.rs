@@ -1,7 +1,5 @@
 use crate::errors::{AppError, AppResult, ErrorDiagnostic};
-use crate::models::code_editor::{
-    CodeEditorDelivery, CodeEditorOpen, CodeEditorResult, CodeFileChange,
-};
+use crate::models::code_editor::{CodeEditorDelivery, CodeEditorOpen, CodeEditorResult};
 use crate::models::{ManagedWindowInput, ManagedWindowRequest, WindowIdentity};
 use crate::services::windows;
 use crate::services::windows::OpenedWindow;
@@ -207,8 +205,8 @@ mod files;
 pub use files::{change_files, preview_files};
 
 /// Check the actual submitting window before enqueueing a file change.
-pub fn authorize_file_owner(label: &str, input: &CodeFileChange) -> AppResult<()> {
-    files::authorize_change(windows::current_window_context(label)?.identity, input)
+pub fn authorize_file_owner(label: &str, session: &str) -> AppResult<()> {
+    files::authorize_change(windows::current_window_context(label)?.identity, session)
 }
 mod sources;
 pub use sources::sources;

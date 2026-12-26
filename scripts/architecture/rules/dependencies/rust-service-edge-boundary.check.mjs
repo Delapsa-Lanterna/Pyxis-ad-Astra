@@ -18,6 +18,20 @@ test('Java engineering supplies inputs and owns its lifecycle edges', () => {
   assert.deepEqual(rustServiceEdgeBoundaryRule.check(context), []);
 });
 
+test('only deployment may inspect the latest replacement of one file', () => {
+  const deployment = 'src-tauri/src/services/java_project/deployment.rs';
+  const history = 'use crate::services::file_history::{file_writes,previous_file};';
+  assert.deepEqual(rustServiceEdgeBoundaryRule.check(architectureFixtures({ [deployment]: history })), []);
+  /** @type {[string,string][]} */
+  const forbidden = [
+    [deployment, 'use crate::services::file_history::accept_replay;'],
+    [deployment, 'use crate::services::windows::current_window_context;'],
+    ['src-tauri/src/services/java_project/build.rs', history],
+  ];
+  for (const [path, source] of forbidden)
+    assert.equal(rustServiceEdgeBoundaryRule.check(architectureFixtures({ [path]: source })).length, 1);
+});
+
 test('application lifecycle releases the Java analysis infrastructure', () => {
   const allowed = architectureFixtures({
     'src-tauri/src/services/app_lifecycle.rs': 'fn close(){crate::services::java_analysis::shutdown(app);}',

@@ -134,6 +134,7 @@ export function createJavaProjectPreview() {
       return {
         source,
         exists: false,
+        declared: entries.get(project.manifest.modRoot)!.gameJars.includes(target),
         targetBytes: 0,
         request: {
           sessionId: project.manifest.sessionId,

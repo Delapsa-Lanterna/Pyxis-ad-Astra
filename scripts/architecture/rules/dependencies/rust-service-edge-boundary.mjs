@@ -75,7 +75,10 @@ export const rustServiceEdgeBoundaryRule = defineRule(
         const historyScope =
           file.rel === 'src-tauri/src/services/file_history.rs' &&
           parts.join('::') === 'services::project::ensure_project_session_mod_root';
-        if (historyScope || to === from || allowedServiceEdges.has(from + ' -> ' + to) || rejected.has(to)) continue;
+        const deployHistory =
+          file.rel === 'src-tauri/src/services/java_project/deployment.rs' &&
+          ['services::file_history::file_writes', 'services::file_history::previous_file'].includes(parts.join('::'));
+        if (historyScope || deployHistory || to === from || allowedServiceEdges.has(from + ' -> ' + to) || rejected.has(to)) continue;
         report(file, edge, 'backend service ' + from + ' must not depend on service ' + to, {
           target: 'crate::' + parts.join('::'),
           expected: from,

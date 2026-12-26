@@ -241,8 +241,8 @@ pub fn preview_files(
     })
 }
 
-pub fn authorize_change(identity: WindowIdentity, request: &CodeFileChange) -> AppResult<()> {
-    if owner_session(identity)? != request.session_id {
+pub fn authorize_change(identity: WindowIdentity, session: &str) -> AppResult<()> {
+    if owner_session(identity)? != session {
         return Err(AppError::message(
             "code_editor.owner",
             "文件操作仅适用于当前项目",

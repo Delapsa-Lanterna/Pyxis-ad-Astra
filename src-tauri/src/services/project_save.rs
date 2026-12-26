@@ -5,7 +5,7 @@ use crate::models::{
     EntityIdentityChange, EntityKind, FileChangeReplayDirection, SaveAction, SaveEdit, SaveRequest,
     WriteContent, WriteResult,
 };
-use crate::services::java_project::deployment;
+use crate::services::java_project::deployment::{self, DEPLOY_LABEL};
 use crate::services::project::PerformanceTrace;
 use crate::services::project::write::{
     config_entity, csv_patch, entity_write::content, joint_edit, json_recovery,
@@ -26,7 +26,10 @@ pub async fn submit_project_save(
     request: SaveRequest,
 ) -> AppResult<WriteResult<Value>> {
     if let SaveAction::ChangeCodeFiles(input) = &request.action {
-        code_editor::authorize_file_owner(&owner, input)?;
+        code_editor::authorize_file_owner(&owner, &input.session_id)?;
+    }
+    if let SaveAction::DeployJavaArtifact(input) = &request.action {
+        code_editor::authorize_file_owner(&owner, &input.session_id)?;
     }
     let (root, session, reason) = match &request.action {
         SaveAction::RefreshProjectSources(input) => (
@@ -160,7 +163,7 @@ pub(crate) fn execute_save_action(mut action: SaveAction) -> AppResult<WriteResu
         ),
         SaveAction::DeployJavaArtifact(input) => (
             json_result(&transaction, deployment::write(&input)?)?,
-            "部署 Java 产物",
+            DEPLOY_LABEL,
         ),
         SaveAction::SaveEditorSpec(input) => (
             json_result(&transaction, content::write_spec_request(&input)?)?,

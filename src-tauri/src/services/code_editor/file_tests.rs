@@ -188,11 +188,11 @@ fn refuses_stale_confirmations_contents_parent_scope_and_operation_changes() {
         source: "src/file".into(),
         target: "copy".into(),
     });
-    assert!(authorize_change(identity(&manifest), &changed).is_ok());
+    assert!(authorize_change(identity(&manifest), &changed.session_id).is_ok());
     let mut foreign = changed.clone();
     foreign.session_id.push('x');
     assert_eq!(
-        authorize_change(identity(&manifest), &foreign)
+        authorize_change(identity(&manifest), &foreign.session_id)
             .unwrap_err()
             .code(),
         "code_editor.owner"

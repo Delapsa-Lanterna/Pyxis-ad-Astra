@@ -28,7 +28,7 @@ pub(super) fn deploy_targets(settings: &JavaProjectSettings, game_jars: &[String
     }
     targets
 }
-pub(super) fn artifact(entry: &JavaProject, id: &str) -> AppResult<JavaArtifact> {
+pub(super) fn read_artifact(entry: &JavaProject, id: &str) -> AppResult<(JavaArtifact, Vec<u8>)> {
     let artifact = entry
         .state
         .lock()
@@ -39,20 +39,17 @@ pub(super) fn artifact(entry: &JavaProject, id: &str) -> AppResult<JavaArtifact>
         .and_then(|build| build.artifacts.iter().find(|item| item.id == id))
         .cloned()
         .ok_or_else(|| AppError::message("java_project.artifact", "构建产物已变化，请重新选择"))?;
-    if io::file_version(Path::new(&artifact.path))?
-        .fingerprint
-        .as_ref()
-        != Some(&artifact.fingerprint)
-    {
+    let (version, bytes) = io::read_versioned_bytes(Path::new(&artifact.path))?;
+    if version.fingerprint.as_ref() != Some(&artifact.fingerprint) {
         return Err(AppError::message(
             "java_project.artifact_changed",
             "产物已被修改，请重新构建或选择",
         ));
     }
-    Ok(artifact)
+    Ok((artifact, bytes))
 }
 pub(super) fn locate(entry: &JavaProject, id: &str) -> AppResult<()> {
-    system_open::open_path(Path::new(&artifact(entry, id)?.path))
+    system_open::open_path(Path::new(&read_artifact(entry, id)?.0.path))
 }
 pub(super) fn release(entry: &JavaProject, id: &str) -> AppResult<()> {
     let directory = entry

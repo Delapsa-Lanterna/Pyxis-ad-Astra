@@ -229,6 +229,7 @@ pub fn run() {
                     commands::java_analysis_context,
                     commands::java_editor,
                     commands::java_project,
+                    commands::inspect_java_deployment,
                     commands::preview_java_deployment,
                     commands::unregister_save_window,
                     commands::abandon_project_saves,

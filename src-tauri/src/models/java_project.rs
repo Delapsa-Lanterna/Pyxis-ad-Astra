@@ -1,5 +1,5 @@
 use crate::errors::ErrorDiagnostic;
-use crate::models::{FileVersion, SessionModScope};
+use crate::models::{FileHistoryEntrySummary, FileVersion, SessionModScope};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -156,7 +156,7 @@ pub struct JavaBuildResult {
 pub struct JavaDeploy {
     pub session_id: String,
     pub mod_root: String,
-    pub artifact: String,
+    pub artifact: JavaDeploySource,
     pub target: String,
     pub base_versions: Vec<FileVersion>,
 }
@@ -175,6 +175,32 @@ pub struct JavaDeployPreview {
     pub request: JavaDeploy,
     pub target_bytes: u64,
     pub exists: bool,
+    pub declared: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JavaPrevious {
+    pub entry_id: u64,
+    pub revision: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum JavaDeploySource {
+    Build(String),
+    Previous(JavaPrevious),
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JavaDeployState {
+    pub target: FileVersion,
+    pub bytes: u64,
+    pub declared: bool,
+    pub changed_artifacts: Vec<String>,
+    pub history: Vec<FileHistoryEntrySummary>,
+    pub previous: Option<JavaPrevious>,
 }
 
 #[derive(Deserialize)]

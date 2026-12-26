@@ -1,3 +1,4 @@
+import type { FileHistoryEntrySummary } from './file-history.types';
 import type { FileVersion } from './project-identity.types';
 import type { ErrorDiagnostic } from './error.types';
 export interface GradleTask {
@@ -22,7 +23,7 @@ export interface JavaBuildResult {
 export interface JavaDeploy {
   sessionId: string;
   modRoot: string;
-  artifact: string;
+  artifact: string | JavaPrevious;
   target: string;
   baseVersions: FileVersion[];
 }
@@ -31,6 +32,19 @@ export interface JavaDeployPreview {
   request: JavaDeploy;
   targetBytes: number;
   exists: boolean;
+  declared: boolean;
+}
+export interface JavaPrevious {
+  entryId: number;
+  revision: number;
+}
+export interface JavaDeployState {
+  target: FileVersion;
+  bytes: number;
+  declared: boolean;
+  changedArtifacts: string[];
+  history: FileHistoryEntrySummary[];
+  previous: JavaPrevious | null;
 }
 export interface JavaProjectSettings {
   buildMode: 'manual' | 'gradle';

@@ -21,10 +21,13 @@ Java 工程模块维护源码与依赖输入、工程配置、同步与构建、
 - `src-tauri/src/diagnostics.rs`：任务身份、阶段、耗时及失败日志。
 - `src-tauri/src/errors.rs`：原始错误与位置交付。
 - `src-tauri/src/io/mod.rs`：授权路径、文本和二进制快照及文件版本。
+- `src-tauri/src/models/file_history.rs`：部署历史条目摘要。
 - `src-tauri/src/models/java_project.rs`：工程设置、有效描述和任务回执。
 - `src-tauri/src/models/project_session.rs`：正式项目身份与 Mod 信息。
 - `src-tauri/src/parsers/tool_json.rs`：工具私有配置与自有 Gradle 模型解析。
 - `src-tauri/src/services/app_settings.rs`：正式游戏目录和手动 Java 路径。
+- `src-tauri/src/services/file_history.rs`：已写入产物的历史读取入口。
+- `src-tauri/src/services/file_history/records.rs`：目标文件的同路径写入摘要及上一版快照。
 - `src-tauri/src/services/project/mod.rs`：项目就绪清单、根授权及引用来源。
 - `src-tauri/src/services/project/session.rs`：正式就绪会话身份与清单。
 - `src-tauri/src/services/project/session/references.rs`：已发布引用来源的正式顺序。
@@ -35,6 +38,7 @@ Java 工程模块维护源码与依赖输入、工程配置、同步与构建、
 - `src/app/composables/use-query-read-owner.ts`：工程读取的在途接纳与作用域释放。
 - `src/shared/lib/paths.ts`：项目内相对路径展示与路径范围判断。
 - `src/shared/runtime/dialog.runtime.ts`：Gradle 可执行文件选择。
+- `src/shared/types/file-history.types.ts`：按部署目标展示的历史条目。
 - `src/shared/types/java-project.types.ts`：前端工程动作与快照。
 - `src/shared/ui/FieldRow.vue`：所属设置行展示。
 - `src/stores/settings.store.ts`：Java 设置变化接纳。
@@ -62,7 +66,8 @@ Java 工程模块维护源码与依赖输入、工程配置、同步与构建、
 - 同步任务归后端持有，窗口消费状态与有限输出。
 - 文本编辑保留草稿与历史，配置更新通过宿主连接浏览和分析。
 - 手动构建使用所选完整 JDK，在私有工作目录生成仅含编译结果的 JAR；Gradle 产物消费实际执行任务的输出。
-- 成功产物绑定身份、输入和内容指纹；失败保留上一份成功产物，部署核对源产物与目标版本。
+- 成功产物绑定身份、输入和内容指纹；失败保留上一份成功产物。目标状态区分 Mod 声明与工具主 JAR，按磁盘实际内容分别核对产物和目标。
+- 部署预览交付受权目标及单份实际文件版本，出队后复核同一目标、版本和源产物。本进程同路径的最近部署可按历史版本和条目身份取原内容，当前文件仍为该次写入时才允许恢复。恢复按独立部署再次确认并新建历史，其他文件保持原状。
 - 同步与构建共享项目任务寿命，原始输出归任务日志，窗口接纳最后 8 KiB。任务完成与重新打开时从日志开头按路径、行、列收录前 500 个位置，每行读取前 64 KiB，消息保留前 512 个字符。javac 指针和构建工具显式列号按一基 UTF-16 位置交付。
 - 工程窗口按本 Mod 根过滤编译位置，按实际文件分组并保留同一行的不同列。构建脚本和诊断复用正文导航，未提供列时定位行首。
 - 工程描述按变更路径与源码根、构建配置、类路径及已登记构建输入的交集失效，构建保存所属输入版本，任务阶段和诊断由任务实现统一接纳。

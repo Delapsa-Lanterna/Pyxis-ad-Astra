@@ -135,7 +135,7 @@ pub fn version_after_change(change: &FileChangeRecord) -> AppResult<FileVersion>
     })
 }
 
-fn snapshot_bytes(text: Option<&str>, binary: Option<&str>) -> AppResult<Vec<u8>> {
+pub(crate) fn snapshot_bytes(text: Option<&str>, binary: Option<&str>) -> AppResult<Vec<u8>> {
     if let Some(text) = text {
         return Ok(text.as_bytes().to_vec());
     }

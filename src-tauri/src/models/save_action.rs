@@ -79,7 +79,6 @@ impl SaveAction {
             Self::SaveEditorSpec(input) => &mut input.base_versions,
             Self::SaveTextFile(input) => &mut input.base_versions,
             Self::SaveTextBatch(input) => &mut input.base_versions,
-            Self::DeployJavaArtifact(input) => &mut input.base_versions,
             Self::TranscodeFileToUtf8(input) => &mut input.base_versions,
             Self::CreateCsvTable(input) => &mut input.base_versions,
             Self::SaveCsvPatch(input) => &mut input.base_versions,
@@ -101,6 +100,7 @@ impl SaveAction {
             Self::DeleteMiscConfig(input) => &mut input.base_versions,
             // Explicit reviews must still match the exact selection after queue handoff.
             Self::ChangeCodeFiles(_)
+            | Self::DeployJavaArtifact(_)
             | Self::ApplyFileChangeSet(_)
             | Self::RefreshProjectSources(_) => &mut [],
         }
