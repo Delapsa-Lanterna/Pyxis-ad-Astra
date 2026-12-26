@@ -1,10 +1,10 @@
 import type { CanvasRuntime } from './use-canvas-runtime';
 import type { CanvasTarget, EditorTarget } from '@/domain/editors/editor-types';
 
-export function useCanvasSelection(
+export function useCanvasSelection<T extends CanvasTarget>(
   state: Pick<CanvasRuntime<unknown>, 'select' | 'clear' | 'inspectorLock'>,
-  targets: (x: number, y: number) => CanvasTarget[],
-  radius: (target: CanvasTarget) => number,
+  targets: (x: number, y: number) => T[],
+  radius: (target: T) => number,
   nearestFallback = true,
 ) {
   const matches = (target: CanvasTarget | null, identity: EditorTarget | null) =>

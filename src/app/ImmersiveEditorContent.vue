@@ -172,7 +172,9 @@ function closeWindow() {
 }
 useWindowShortcuts({
   commands: {
-    close: closeWindow,
+    close: () => {
+      if (!variantPanel.value?.cancelPicker()) closeWindow();
+    },
     save: () => {
       void vm.save();
     },

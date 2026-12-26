@@ -126,7 +126,7 @@
 </template>
 <script setup lang="ts">
 import { useLayoutFrame } from '@/shared/runtime/use-layout-frame';
-import { computed, ref, useTemplateRef, nextTick, onMounted, onScopeDispose, watch, type ComputedRef } from 'vue';
+import { computed, ref, useTemplateRef, nextTick, onMounted, onBeforeUnmount, onScopeDispose, watch, type ComputedRef } from 'vue';
 import { debugLog } from '@/shared/runtime/app-log-queue';
 import { keepInputComposition, useFieldInputs } from '@/shared/runtime/field-inputs';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
@@ -371,16 +371,29 @@ watch(
   { flush: 'post' },
 );
 watch(comparing, locate, { flush: 'post' });
+let opener: Element | null;
+function focusPicker() {
+  locate();
+  surface.value!.focus({ preventScroll: true });
+}
 watch(
-  () => props.suspended,
-  (suspended) => {
-    if (!suspended) {
-      locate();
-      surface.value!.focus({ preventScroll: true });
+  [() => props.anchor, () => props.suspended],
+  ([anchor, suspended], [previous]) => {
+    if (anchor !== previous) {
+      hover.close();
+      opener = document.activeElement;
     }
+    if (!suspended) focusPicker();
   },
   { flush: 'post' },
 );
+onBeforeUnmount(() => {
+  if (
+    opener instanceof HTMLElement &&
+    (surface.value?.contains(document.activeElement) || hover.surface.value?.contains(document.activeElement))
+  )
+    opener.focus({ preventScroll: true });
+});
 const inputs = useFieldInputs()!,
   feedback = useAppFeedback(),
   prefix = 'variant-picker/manual';
@@ -451,8 +464,8 @@ function compareKey(event: KeyboardEvent) {
 }
 const scheduleLocate = useLayoutFrame(locate);
 onMounted(() => {
-  surface.value!.focus({ preventScroll: true });
-  locate();
+  opener = document.activeElement;
+  focusPicker();
   observer = new ResizeObserver(scheduleLocate);
   observer.observe(surface.value!);
   window.addEventListener('resize', locate);

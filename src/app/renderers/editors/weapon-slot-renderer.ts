@@ -36,6 +36,49 @@ function radiusFor(size: string): number {
   return radius ?? SLOT_RADIUS.MEDIUM;
 }
 
+function mountZoom(refit: WeaponSlotVisualOptions['refit']) {
+  return refit ? refit.scale * (refit.highlighted && !refit.builtin ? 1 : 0.66) : undefined;
+}
+
+const polygonScale = 0.92,
+  triangleScale = 1.1,
+  triangleBack = 0.78,
+  triangleTip = 1.1;
+
+// Test the mount, not its facing line or firing arc. Keep centre distance for resolving overlaps.
+export function weaponSlotTarget(dx: number, dy: number, type: string, size: string, refit: WeaponSlotVisualOptions['refit']) {
+  const distance = Math.hypot(dx, dy);
+  const radius = radiusFor(size.toUpperCase()) * (mountZoom(refit) ?? 1);
+  const x = Math.abs(dx),
+    y = Math.abs(dy);
+  let extent = distance;
+  switch (type.toUpperCase()) {
+    case 'BALLISTIC':
+    case 'COMPOSITE':
+      extent = Math.max(x, y);
+      break;
+    case 'MISSILE':
+      extent = x + y;
+      break;
+    case 'SYSTEM':
+    case 'BUILT_IN': {
+      // The upright pentagon repeats every 72 degrees around its downward edge normal.
+      const half = Math.PI / 5;
+      const angle = Math.atan2(dx, dy);
+      const offset = angle - Math.round(angle / (2 * half)) * 2 * half;
+      extent = (distance * Math.cos(offset)) / (polygonScale * Math.cos(half));
+      break;
+    }
+    case 'STATION_MODULE':
+      extent = Math.max(x, x / 2 + (y * Math.sqrt(3)) / 2) / ((polygonScale * Math.sqrt(3)) / 2);
+      break;
+    case 'DECORATIVE':
+      extent = Math.max(-dx / triangleBack, (dx + (triangleBack + triangleTip) * y) / triangleTip) / triangleScale;
+      break;
+  }
+  return { distance, radius: extent ? (radius * distance) / extent : radius };
+}
+
 function usesSizeLayers(type: string) {
   return type === 'BALLISTIC' || type === 'ENERGY' || type === 'MISSILE';
 }
@@ -98,9 +141,9 @@ function drawHexagon(ctx: CanvasRenderingContext2D, radius: number) {
 
 function drawTriangle(ctx: CanvasRenderingContext2D, radius: number) {
   ctx.beginPath();
-  ctx.moveTo(-radius * 0.78, -radius);
-  ctx.lineTo(radius * 1.1, 0);
-  ctx.lineTo(-radius * 0.78, radius);
+  ctx.moveTo(-radius * triangleBack, -radius);
+  ctx.lineTo(radius * triangleTip, 0);
+  ctx.lineTo(-radius * triangleBack, radius);
   ctx.closePath();
 }
 
@@ -149,11 +192,11 @@ function drawOutline(ctx: CanvasRenderingContext2D, type: string, radius: number
   } else if (type === 'LAUNCH_BAY') {
     stroke(drawHash, radius * 0.8);
   } else if (type === 'DECORATIVE') {
-    stroke(drawTriangle, radius * 1.1);
+    stroke(drawTriangle, radius * triangleScale);
   } else if (type === 'STATION_MODULE') {
-    stroke(drawHexagon, radius * 0.92);
+    stroke(drawHexagon, radius * polygonScale);
   } else {
-    stroke(drawPentagon, radius * 0.92);
+    stroke(drawPentagon, radius * polygonScale);
   }
 }
 
@@ -208,7 +251,7 @@ export function drawWeaponSlotVisual(ctx: CanvasRenderingContext2D, options: Wea
   }
 
   const refit = options.refit;
-  const zoom = refit ? refit.scale * (refit.builtin ? 0.66 : refit.highlighted ? 1 : 0.66) : undefined;
+  const zoom = mountZoom(refit);
   const mountAlpha = refit
     ? (refit.highlighted ? 1 : 0.25) * (refit.builtin ? 0.3 : 0.5) * (usesSizeLayers(type) ? 1 : 0.7)
     : options.style.alpha;

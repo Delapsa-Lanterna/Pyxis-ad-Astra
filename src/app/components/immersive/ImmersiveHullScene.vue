@@ -12,12 +12,12 @@
       ref="canvas"
       role="img"
       :aria-label="variant.name + ' 舰船与槽位预览'"
-      @mousedown="down"
-      @mousemove="move"
+      @mousedown="pointer"
+      @mousemove="pointer"
       @mouseup="navigation.finish"
       @mouseleave="leave"
       @wheel.prevent="navigation.wheel"
-      @contextmenu="contextMenu"
+      @contextmenu="pointer"
     />
     <div
       v-if="!iconSize && hoverWeapon"
@@ -40,7 +40,7 @@ import { useCanvasSelection } from '@/app/composables/canvas/use-canvas-selectio
 import { createCanvasRuntime } from '@/app/composables/canvas/use-canvas-runtime';
 import { watchCanvasPixelRatio } from '@/app/composables/canvas/use-canvas-surface';
 import { useLayoutFrame } from '@/shared/runtime/use-layout-frame';
-import { drawWeaponSlotVisual, weaponSlotStyle } from '@/app/renderers/editors/weapon-slot-renderer';
+import { drawWeaponSlotVisual, weaponSlotStyle, weaponSlotTarget } from '@/app/renderers/editors/weapon-slot-renderer';
 import { paintImmersiveHull } from '@/app/renderers/immersive/hull-scene';
 import { immersiveHullPoint, type ImmersiveWingLayout } from '@/domain/immersive/hull-scene';
 import { IMMERSIVE_COLORS } from '@/domain/immersive/appearance';
@@ -236,14 +236,27 @@ const interactiveSlots = computed(() =>
       return type !== 'DECORATIVE' && type !== 'LAUNCH_BAY';
     }),
 );
+function refitMount(index: number) {
+  const weapon = props.variant.weapons[index]!;
+  if (weapon.slot.type === 'STATION_MODULE') return undefined;
+  return { scale: viewport.scale.value, highlighted: state.selected.value === index, builtin: weapon.builtin };
+}
 const selection = useCanvasSelection(
   state,
   (x, y) =>
     interactiveSlots.value.map(({ weapon, index }) => {
       const p = point(weapon.slot);
-      return { kind: 'slot', i: index, distance: Math.hypot(x - p.x, y - p.y) };
+      const target = weaponSlotTarget(
+        x - p.x,
+        y - p.y,
+        schemaStringValue(weapon.slot.type),
+        schemaStringValue(weapon.slot.size),
+        refitMount(index),
+      );
+      return { kind: 'slot', i: index, ...target };
     }),
-  () => 24,
+  // Retain the original minimum target for small or zoomed-out mounts.
+  (target) => Math.max(24, target.radius),
   false,
 );
 function paint() {
@@ -323,9 +336,7 @@ function drawSlots(ctx: CanvasRenderingContext2D) {
       mount: schemaStringValue(slot.mount),
       type: schemaStringValue(slot.type),
       size: schemaStringValue(slot.size),
-      ...(slot.type === 'STATION_MODULE'
-        ? {}
-        : { refit: { scale: viewport.scale.value, highlighted: state.selected.value === index, builtin: weapon.builtin } }),
+      refit: refitMount(index),
       style: {
         ...weaponSlotStyle(schemaStringValue(slot.type), state.selected.value === index ? 1 : 0.6),
         centerRadius: 0,
@@ -366,8 +377,8 @@ function activateSelected() {
     emit('slot', index, anchor);
   }
 }
-function contextMenu(event: MouseEvent) {
-  const target = selection.byPointer(event.offsetX, event.offsetY);
+function contextMenu(event: MouseEvent, x: number, y: number) {
+  const target = selection.byPointer(x, y);
   if (target) {
     event.preventDefault();
     if (!(props.refitSlots && props.variant.weapons[target.i]!.builtin)) emit('remove', target.i);
@@ -387,16 +398,23 @@ function navigate(event: KeyboardEvent) {
     paint();
   }
 }
-function down(event: MouseEvent) {
-  stage.value!.focus({ preventScroll: true });
-  if (navigation.start(event) || event.button !== 0) return;
-  if (selection.byPointer(event.offsetX, event.offsetY)) activateSelected();
-  else emit('blank');
-  paint();
-}
-function move(event: MouseEvent) {
-  if (navigation.move(event)) return;
-  selection.byPointer(event.offsetX, event.offsetY);
+function pointer(event: MouseEvent) {
+  // Overlay gaps have their own offset origin. All mounts use the canvas viewport in CSS pixels.
+  const bounds = event.target === canvas.value ? null : canvas.value!.getBoundingClientRect();
+  const x = bounds ? event.clientX - bounds.left : event.offsetX,
+    y = bounds ? event.clientY - bounds.top : event.offsetY;
+  if (event.type === 'contextmenu') return contextMenu(event, x, y);
+  if (event.type === 'mousedown') {
+    if (navigation.start(event) || event.button !== 0) return;
+    // A native mousedown focus change would reclaim focus after the picker mounts.
+    event.preventDefault();
+    stage.value!.focus({ preventScroll: true });
+    if (selection.byPointer(x, y)) activateSelected();
+    else emit('blank');
+  } else {
+    if (navigation.move(event)) return;
+    selection.byPointer(x, y);
+  }
   paint();
 }
 function leave() {
@@ -449,5 +467,5 @@ function pan(dx: number, dy: number) {
   viewport.panBy(dx, dy);
   paint();
 }
-defineExpose({ fit, pan });
+defineExpose({ fit, pan, pointer, leave, wheel: navigation.wheel });
 </script>

@@ -3,6 +3,11 @@
     v-if="current"
     class="variant-immersive-panel ui-layout-clip ui-layout-stretch"
     @mousedown.capture="startRightDrag"
+    @mousedown="sceneGap"
+    @mousemove="sceneGap"
+    @mouseout="sceneGap"
+    @contextmenu="sceneGap"
+    @wheel="sceneGap"
     @mouseup.capture="finishPointerGesture"
     @keydown.capture="finishPointerGesture"
     @contextmenu.capture="finishRightClick"
@@ -368,6 +373,39 @@ async function prepareEquipment(kind: JointVariantCatalogKind, index: number) {
 }
 let rightOrigin = { clientX: 0, clientY: 0 },
   rightDragged = false;
+// Only the empty layout boxes share the scene. Descendants (including disabled controls),
+// native scrollbar gutters and the contents of dialogs retain their own input.
+function sceneGap(event: MouseEvent) {
+  const target = event.target;
+  if (
+    !(target instanceof HTMLElement) ||
+    !target.matches(
+      '.variant-refit-header, .variant-refit-tools, .immersive-actions, .immersive-buttons, .action-group, .immersive-stat-row, ' +
+        '.variant-refit-actions, .variant-wing-list, .variant-wing-viewport, .variant-wing-columns, .variant-wing-bays, ' +
+        '.variant-refit-stats, .variant-op-display, .variant-stat-stack, .variant-base-stats, .variant-defense-stats, ' +
+        '.variant-flux-row, .variant-flux-controls, .variant-mod-widget, .variant-mod-list, .variant-mod-row',
+    )
+  )
+    return;
+  if (event.type === 'mouseout') return scene.value!.leave();
+  if (target.matches('.variant-wing-viewport, .variant-mod-list, .variant-refit-stats')) {
+    const bounds = target.getBoundingClientRect();
+    if (event.clientX - bounds.left >= target.clientWidth || event.clientY - bounds.top >= target.clientHeight) return;
+  }
+  if (event instanceof WheelEvent) {
+    for (const area of event.composedPath()) {
+      if (area === event.currentTarget) break;
+      if (
+        area instanceof HTMLElement &&
+        area.matches('.variant-wing-viewport, .variant-mod-list, .variant-refit-stats') &&
+        (area.scrollHeight > area.clientHeight || area.scrollWidth > area.clientWidth)
+      )
+        return;
+    }
+    event.preventDefault();
+    scene.value!.wheel(event);
+  } else scene.value!.pointer(event);
+}
 function startRightDrag(event: MouseEvent) {
   pointerGesture = { button: event.button, shiftKey: event.shiftKey };
   if (event.button !== 2) return;
@@ -590,6 +628,11 @@ async function selectModule(key: string) {
   return true;
 }
 defineExpose({
+  cancelPicker() {
+    if (!candidatePicker.value || blocked.value) return false;
+    candidatePicker.value.cancel();
+    return true;
+  },
   async locate(recordKey: string, path: string[], accepts: () => boolean) {
     if (!props.panel.variants.some((variant) => variant.key === recordKey)) return false;
     if (!(await selectModule(recordKey))) return true;

@@ -403,6 +403,41 @@ describe('variant scene pointer dismissal', () => {
     await flushPromises();
     expect(creates.mock.calls).toHaveLength(released);
   });
+  it('uses the zoomed outline, the nearest overlapping mount and the same coordinates for removal', async () => {
+    installCanvas2DStub();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(60, 40, 1000, 700));
+    const variant = projectVariantPanel(variantJointFixture(), {}).variants[0]!;
+    const weapons = [0, 40].map((offset) => ({
+      ...variant.weapons[1]!,
+      builtin: false,
+      slot: { ...variant.weapons[1]!.slot, type: 'ENERGY', size: 'LARGE', locations: [0, -offset] },
+    }));
+    const own = mount(ImmersiveHullScene, {
+      props: { variant: { ...variant, weapons }, sessionId: 's', refitSlots: true },
+      global: { stubs: { ImmersiveText: true } },
+    });
+    onTestFinished(() => own.unmount());
+    const canvas = own.get('canvas');
+    await canvas.trigger('mousedown', { button: 0, clientX: 470, clientY: 350 });
+    expect(own.emitted('blank')).toHaveLength(1);
+    await canvas.trigger('wheel', { deltaY: -1 });
+    await canvas.trigger('wheel', { deltaY: -1 });
+    const down = new MouseEvent('mousedown', { button: 0, clientX: 470, clientY: 350, cancelable: true });
+    expect(canvas.element.dispatchEvent(down)).toBe(false);
+    expect(own.emitted('slot')).toEqual([[0, { x: 560, y: 390 }]]);
+    await canvas.trigger('mousedown', { button: 0, clientX: 450, clientY: 350 });
+    await canvas.trigger('mousedown', { button: 0, clientX: 532, clientY: 350 });
+    expect(own.emitted('slot')?.map(([index]) => index)).toEqual([0, 0, 1]);
+    await canvas.trigger('contextmenu', { button: 2, clientX: 470, clientY: 350 });
+    expect(own.emitted('remove')).toEqual([[0]]);
+  });
   it('distinguishes a blank left click from a weapon hit and right-button navigation', async () => {
     installCanvas2DStub();
     vi.stubGlobal(

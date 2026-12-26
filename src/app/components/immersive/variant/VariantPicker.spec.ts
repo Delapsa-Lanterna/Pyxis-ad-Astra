@@ -168,6 +168,9 @@ function harness(
   const displayValues = shallowRef(values);
   const cancelVariantAction = vi.fn();
   const pan = vi.fn();
+  const pointer = vi.fn(),
+    leave = vi.fn(),
+    wheel = vi.fn();
   const vm = {
     snapshot: displaySnapshot,
     displaySnapshot,
@@ -236,7 +239,7 @@ function harness(
               '<div class="test-refit-stats"><button ref="picker" class="test-hullmods" @click="$emit(\'picker\')">插件</button><button class="test-capacitor-step" @click="onStep(\'fluxCapacitors\', 1)">+</button><button class="test-vent-step" @click="onStep(\'fluxVents\', 1)">+</button></div>',
           },
           ImmersiveHullScene: {
-            methods: { pan },
+            methods: { pan, pointer, leave, wheel },
             emits: ['slot', 'module', 'blank', 'remove'],
             template:
               '<div><button class="test-module" @click="$emit(\'module\', 1, {x: 400, y: 300})">模块槽</button><button class="test-slot" @click="$emit(\'slot\', 1, {x: 400, y: 300})" @keydown.enter="$emit(\'slot\', 1, {x: 400, y: 300})" @contextmenu.prevent="$emit(\'remove\', 1)">槽位</button><button class="test-blank" @click="$emit(\'blank\')">空白网格</button></div>',
@@ -263,6 +266,9 @@ function harness(
     displayValues,
     vm,
     pan,
+    pointer,
+    leave,
+    wheel,
     picker: wrapper.findComponent(VariantPicker),
   };
 }
@@ -503,6 +509,56 @@ describe('variant candidate picker', () => {
     expect(appFeedback.choose).toHaveBeenCalledTimes(3);
     expect(next.vm.updateVariant).toHaveBeenCalledOnce();
     next.wrapper.unmount();
+  });
+  it.each(['.test-slot', '.test-module', '.variant-wing-tile'])('keeps Escape within the picker opened from %s', async (selector) => {
+    const own = harness('weapons', 2, false, [], '', 'teleport');
+    onTestFinished(() => own.wrapper.unmount());
+    const trigger = own.wrapper.get<HTMLButtonElement>(selector);
+    const panel = own.wrapper.getComponent(VariantImmersivePanel);
+    for (let n = 0; n < 2; n++) {
+      trigger.element.focus();
+      await trigger.trigger('click');
+      await flushPromises();
+      const picker = own.wrapper.getComponent(VariantPicker);
+      expect(document.activeElement).toBe(picker.get('.variant-picker').element);
+    }
+    const surface = own.wrapper.getComponent(VariantPicker).get('.variant-picker');
+    await surface.trigger('keydown', { key: 'Escape' });
+    await flushPromises();
+    expect(own.wrapper.findComponent(VariantPicker).exists()).toBe(false);
+    expect(document.activeElement).toBe(trigger.element);
+    await trigger.trigger('click');
+    await flushPromises();
+    trigger.element.focus();
+    expect(panel.vm.cancelPicker()).toBe(true);
+    await flushPromises();
+    expect(panel.vm.cancelPicker()).toBe(false);
+    expect(document.activeElement).toBe(trigger.element);
+  });
+  it('shares empty refit gaps with the scene and keeps controls and drags separate', async () => {
+    const own = harness('wings', 2, false, [], '', true);
+    onTestFinished(() => own.wrapper.unmount());
+    for (const gap of ['.variant-refit-tools', '.variant-refit-actions', '.variant-wing-bays']) {
+      const box = own.wrapper.get(gap);
+      own.pointer.mockClear();
+      for (const event of ['mousemove', 'mousedown', 'contextmenu', 'mouseout']) await box.trigger(event);
+      expect(own.pointer.mock.calls.map(([event]) => event.type)).toEqual(['mousemove', 'mousedown', 'contextmenu']);
+    }
+    expect(own.leave).toHaveBeenCalledTimes(3);
+    own.pointer.mockClear();
+    for (const control of ['.variant-wing-tile', '.variant-cut-button', '.test-hullmods']) {
+      await own.wrapper.get(control).trigger('mousedown');
+      await own.wrapper.get(control).trigger('mousemove');
+    }
+    const gap = own.wrapper.get('.variant-wing-bays');
+    await gap.trigger('mousedown', { button: 2, clientX: 40, clientY: 50 });
+    await gap.trigger('mousemove', { buttons: 2, clientX: 60, clientY: 50 });
+    await gap.trigger('mouseup', { button: 2 });
+    await gap.trigger('contextmenu');
+    expect(own.pointer).not.toHaveBeenCalled();
+    expect(own.pan).toHaveBeenCalledWith(20, 0);
+    await gap.trigger('wheel', { deltaY: -1 });
+    expect(own.wheel).toHaveBeenCalledOnce();
   });
   it.each(['blur', 'pointercancel'])('pans across overlays and ends on %s', async (boundary) => {
     const own = harness('weapons', 2, false, [], '', true);

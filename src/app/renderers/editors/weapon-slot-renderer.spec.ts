@@ -1,9 +1,42 @@
 import { describe, expect, it } from 'vitest';
 import { createCanvasRecorder } from '@/test/unit/canvas-recorder';
 import { WEAPON_COLORS } from '@/shared/lib/starsector';
-import { drawWeaponSlotVisual, drawLaunchBayPortVisual, weaponSlotStyle, launchBayPortStyle } from './weapon-slot-renderer';
+import {
+  drawWeaponSlotVisual,
+  weaponSlotTarget,
+  drawLaunchBayPortVisual,
+  weaponSlotStyle,
+  launchBayPortStyle,
+} from './weapon-slot-renderer';
 
 const point = { x: 10, y: 20 };
+
+describe('refit outline picking', () => {
+  it.each([
+    ['ENERGY', 39, 0, true],
+    ['ENERGY', 40, 0, false],
+    ['BALLISTIC', 37, 37, true],
+    ['COMPOSITE', -37, -37, true],
+    ['MISSILE', -20, 18, true],
+    ['MISSILE', 22, 22, false],
+    ['SYSTEM', 0, 28, true],
+    ['SYSTEM', 0, 32, false],
+    ['STATION_MODULE', 31, 0, true],
+    ['STATION_MODULE', 33, 0, false],
+    ['DECORATIVE', -32, 35, true],
+    ['DECORATIVE', 32, 35, false],
+  ] as const)('matches the %s outline at (%i, %i)', (type, x, y, hit) => {
+    const refit = type === 'STATION_MODULE' ? undefined : { scale: 1.5, highlighted: false, builtin: false };
+    const target = weaponSlotTarget(x, y, type, 'LARGE', refit);
+    expect(target.distance <= target.radius).toBe(hit);
+  });
+  it('keeps built-in outlines compact during selection', () => {
+    for (const builtin of [true, false]) {
+      const target = weaponSlotTarget(48, 0, 'ENERGY', 'LARGE', { scale: 1.5, highlighted: true, builtin });
+      expect(target.distance <= target.radius).toBe(!builtin);
+    }
+  });
+});
 
 describe('drawWeaponSlotVisual', () => {
   it.each([
