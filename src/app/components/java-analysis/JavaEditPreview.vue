@@ -2,6 +2,7 @@
   <div class="code-review">
     <div class="action-group">
       <strong>{{ actions.title.value }}</strong>
+      <span v-if="plan.purpose === 'implement'" class="ui-text-muted">生成方法骨架，请按插件逻辑填写方法体</span>
       <span>{{ plan.files.length }} 个文件 · {{ items.length }} 处修改</span>
       <span v-if="actions.stale.value" class="ui-notice" role="status">来源已变化，请重新生成预览</span>
     </div>

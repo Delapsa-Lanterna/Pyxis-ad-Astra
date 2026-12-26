@@ -76,8 +76,19 @@ export interface JavaInspection {
   }[];
   locations: JavaLocation[];
 }
-export type JavaEditPurpose = 'imports' | 'quickImport' | 'unusedImports' | 'removeBom' | 'format' | 'rename';
-export type JavaAssistPurpose = 'complete' | 'signature' | JavaEditPurpose | 'validate';
+export type JavaEditPurpose =
+  | 'imports'
+  | 'quickImport'
+  | 'unusedImports'
+  | 'removeBom'
+  | 'format'
+  | 'rename'
+  | 'addOverride'
+  | 'implement'
+  | 'constructor'
+  | 'getters'
+  | 'setters';
+export type JavaAssistPurpose = 'complete' | 'signature' | 'actions' | JavaEditPurpose | 'validate';
 export interface JavaSourceEdit {
   file: string;
   version: number;
@@ -109,6 +120,7 @@ export interface JavaAssistance {
   files: JavaSourceEdit[];
   choices: { name: string; candidates: string[] }[];
   conflicts: string[];
+  actions?: JavaEditPurpose[];
 }
 
 export interface JavaManagementSnapshot {

@@ -340,6 +340,8 @@ pub struct Assistance {
     pub choices: Vec<ImportChoice>,
     #[serde(default)]
     pub conflicts: Vec<String>,
+    #[serde(default)]
+    pub actions: Vec<String>,
     pub argument: u32,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]

@@ -15,6 +15,7 @@ export function useEditorCommands(
     rename: () => void;
     stepProblem: (backward: boolean) => void;
     checkProject: () => void;
+    suggest: () => void;
     reopen: () => Promise<void>;
     tree: Ref<boolean>;
     outline: Ref<boolean>;
@@ -72,6 +73,7 @@ export function useEditorCommands(
       for (const { purpose, label, key } of host.analysis.navigationActions)
         add(label, 'Java', key.replace('Mod', 'Ctrl').replaceAll('-', '+'), () => host.analysis.navigate(purpose));
       if (!file.readOnly) {
+        add('快速修复与生成', 'Java', 'Ctrl+.', ui.suggest);
         add('重命名符号', 'Java', 'F2', ui.rename);
         add('参数提示', 'Java', 'Ctrl+Shift+Space', () => host.actions.parameters());
         for (const item of host.actions.commands.value)

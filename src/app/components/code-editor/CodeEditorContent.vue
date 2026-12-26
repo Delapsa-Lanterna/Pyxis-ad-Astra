@@ -129,6 +129,7 @@
               @click="run(() => analysis.navigate(item.purpose))"
               >{{ item.label }}</n-button
             >
+            <n-button size="small" :disabled="!javaReady || active.readOnly" title="Ctrl+." @click="suggest">快速修复与生成</n-button>
             <n-button size="small" :disabled="!javaReady || active.readOnly" @click="run(() => actions.parameters())">参数提示</n-button>
             <n-button
               v-for="item of actions.commands.value"
@@ -386,6 +387,10 @@ watch(renameInput, (input) => {
     input.select();
   }
 });
+function suggest() {
+  javaTools.value = false;
+  if (palette.value) run(palette.value.suggest);
+}
 function showPalette(prefix = '') {
   javaTools.value = false;
   palette.value?.show(prefix);
@@ -406,6 +411,7 @@ const commands = useEditorCommands(host, {
   text: textView.commands,
   stepProblem,
   checkProject,
+  suggest,
   overview: showOverview,
   show: showPalette,
   showOverview: openOverview,
@@ -543,6 +549,20 @@ let cycle: TextFile[] = [];
 function shortcut(event: KeyboardEvent) {
   if (event.key === 'Control' || event.key === 'Meta') cycle = [];
   const key = event.key.toLowerCase();
+  if (
+    (key === '.' || event.code === 'Period') &&
+    (event.ctrlKey || event.metaKey) &&
+    !event.altKey &&
+    !event.shiftKey &&
+    !showOverview.value &&
+    !palette.value?.shown &&
+    javaReady.value &&
+    !active.value?.readOnly &&
+    !document.activeElement?.closest('input, textarea, select')
+  ) {
+    if (!event.repeat) suggest();
+    return true;
+  }
   if (key === 'f8' && !event.altKey && !event.ctrlKey && !event.metaKey && !palette.value?.shown && !showOverview.value) {
     if (!event.repeat) stepProblem(event.shiftKey);
     return true;

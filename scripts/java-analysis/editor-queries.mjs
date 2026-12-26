@@ -269,7 +269,17 @@ export async function binaryNavigation(session, directory, javaHome) {
     assert.equal(attached.archiveKind, 'attached');
     assert.equal(nested.archiveKind, 'decompiled');
     assert.match(attached.origin, /library-sources\.jar$/);
-    return { decompiled: [target.file, helper.file], attached: attached.origin };
+    const replacement = implementation.replace('number){return Helper.resolve(number)', 'value){return Helper.resolve(value)');
+    const sidecar = join(directory, 'library-sources.jar');
+    await writeFile(join(library, 'sample/Library.java'), replacement);
+    await run('archive-navigation-replacement', javaTool('jar'), ['cf', sidecar, '-C', library, 'sample/Library.java']);
+    const rebuilt = (await inspect(entry, 'declaration', caller.indexOf('value'))).locations[0];
+    assert.notEqual(rebuilt.file, attachment.file);
+    assert.equal((await inspect(rebuilt.file, 'source')).source, replacement);
+    assert.equal((await inspect(attachment.file, 'source')).source, implementation);
+    await unlink(sidecar);
+    assert.deepEqual((await inspect(entry, 'declaration', caller.indexOf('value'))).locations, [target]);
+    return { decompiled: [target.file, helper.file], attached: attached.origin, rebuilt: rebuilt.file, detached: true };
   } finally {
     await session.request('close', { project });
   }

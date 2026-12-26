@@ -255,7 +255,19 @@ final class EditorRelations {
         if (declaration != null) {
           String target = declaration.get("file").getAsString();
           documentation(target, project.asts.get(target), key, result);
-        } else if (binary != null) documentation(file, unit, key, result);
+        } else if (binary != null && unit.findDeclaringNode(key) != null)
+          documentation(file, unit, key, result);
+        else {
+          var source = project.binaries.attached(project, binding);
+          if (source != null) {
+            var ast = project.binaries.unit(project, source);
+            if (ast.findDeclaringNode(key) != null) {
+              result.addProperty("origin", source.origin());
+              sources.put(source.file(), source.text());
+              documentation(source.file(), ast, key, result);
+            }
+          }
+        }
       }
       case "callees" -> {
         if (binding != null) calls(binding);

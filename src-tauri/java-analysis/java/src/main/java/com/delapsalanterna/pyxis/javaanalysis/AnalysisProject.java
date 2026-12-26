@@ -69,12 +69,7 @@ final class AnalysisProject implements AutoCloseable {
       activeRoots.add(roots.size() - 1);
       classpath.add(JavaCore.newSourceEntry(sourceFolder.getFullPath()));
     }
-    for (String jar : input.classpath())
-      classpath.add(
-          JavaCore.newLibraryEntry(
-              org.eclipse.core.runtime.Path.fromOSString(Path.of(jar).toRealPath().toString()),
-              null,
-              null));
+    for (String jar : input.classpath()) classpath.add(BinarySources.library(jar));
     javaHome = Path.of(input.javaHome()).toRealPath();
     classpath.add(
         JavaCore.newLibraryEntry(
@@ -491,12 +486,7 @@ final class AnalysisProject implements AutoCloseable {
     }
     for (int index : activeRoots)
       classpath.add(JavaCore.newSourceEntry(resource.getFolder("source" + index).getFullPath()));
-    for (String jar : input.classpath())
-      classpath.add(
-          JavaCore.newLibraryEntry(
-              org.eclipse.core.runtime.Path.fromOSString(Path.of(jar).toRealPath().toString()),
-              null,
-              null));
+    for (String jar : input.classpath()) classpath.add(BinarySources.library(jar));
     classpath.add(
         JavaCore.newLibraryEntry(
             org.eclipse.core.runtime.Path.fromOSString(

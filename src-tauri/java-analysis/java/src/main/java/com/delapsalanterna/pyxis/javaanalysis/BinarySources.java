@@ -20,7 +20,8 @@ final class BinarySources {
       String kind) {}
 
   final Map<String, Document> documents = new HashMap<>();
-  private final Map<String, CompilationUnit> parsed = new HashMap<>();
+  private final Map<String, CompilationUnit> parsed = new LinkedHashMap<>(32, 0.75f, true);
+  private final Map<String, Document> attached = new LinkedHashMap<>(32, 0.75f, true);
   private long revision;
 
   CompilationUnit unit(AnalysisProject project, Document document) {
@@ -28,6 +29,8 @@ final class BinarySources {
       parsed.clear();
       revision = project.revision;
     }
+    if (parsed.size() >= 32 && !parsed.containsKey(document.file()))
+      parsed.remove(parsed.keySet().iterator().next());
     return parsed.computeIfAbsent(
         document.file(),
         ignored -> {
@@ -61,7 +64,39 @@ final class BinarySources {
         : AstFacts.object("file", document.file(), "version", 1, "range", AstFacts.range(name));
   }
 
-  JsonObject declaration(AnalysisProject project, IBinding binding) throws Exception {
+  static IClasspathEntry library(String jar) throws Exception {
+    Path path = Path.of(jar).toRealPath();
+    Path source = attachment(path);
+    return JavaCore.newLibraryEntry(
+        org.eclipse.core.runtime.Path.fromOSString(path.toString()),
+        source == null ? null : org.eclipse.core.runtime.Path.fromOSString(source.toString()),
+        null);
+  }
+
+  private static Path attachment(Path path) throws Exception {
+    String name = path.getFileName().toString();
+    if (!name.toLowerCase(Locale.ROOT).endsWith(".jar")) return null;
+    Path source = path.resolveSibling(name.substring(0, name.length() - 4) + "-sources.jar");
+    // The game distributes its Java sources beside the API JAR under the same basename.
+    if (name.equalsIgnoreCase("starfarer.api.jar") && !Files.isRegularFile(source))
+      source = path.resolveSibling("starfarer.api.zip");
+    return Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)
+            && source.toRealPath().getParent().equals(path.getParent())
+        ? source
+        : null;
+  }
+
+  private record Target(Path path, ImpactIndex.Archive archive, String className, String typeKey) {
+    String unitName() {
+      return className + ".java";
+    }
+
+    String prefix() {
+      return "jar:" + path.toUri() + "!/" + archive.digest() + "/";
+    }
+  }
+
+  private static Target target(AnalysisProject project, IBinding binding) {
     if (binding == null || binding.getJavaElement() == null) return null;
     var element = binding.getJavaElement();
     if (!(element.getAncestor(IJavaElement.CLASS_FILE) instanceof IOrdinaryClassFile file))
@@ -72,40 +107,53 @@ final class BinarySources {
     var archive = project.impact.archives.get(path.toString());
     if (archive == null) return null;
     String className = type.getFullyQualifiedName('$').replace('.', '/');
-    String unitName = className + ".java";
-    String jarName = path.getFileName().toString();
-    Path attachment =
-        path.resolveSibling(jarName.substring(0, jarName.length() - 4) + "-sources.jar");
-    String prefix = "jar:" + path.toUri() + "!/" + archive.digest() + "/";
-    Document document = null;
-    if (Files.isRegularFile(attachment)
-        && attachment.toRealPath().getParent().equals(path.getParent())) {
-      try (var jar = new JarFile(attachment.toFile())) {
-        var entry = jar.getJarEntry(unitName);
-        if (entry != null) {
-          String id = prefix + "sources-" + entry.getCrc() + "/" + unitName;
-          document = documents.get(id);
-          if (document == null) {
-            try (var stream = jar.getInputStream(entry)) {
-              document =
-                  new Document(
-                      id,
-                      unitName,
-                      new String(stream.readAllBytes(), StandardCharsets.UTF_8),
-                      attachment.toString(),
-                      path.toString(),
-                      archive.digest(),
-                      "attached");
-            }
-          }
-        }
+    return new Target(path, archive, className, type.getKey());
+  }
+
+  Document attached(AnalysisProject project, IBinding binding) throws Exception {
+    var target = target(project, binding);
+    if (target == null) return null;
+    Path path = target.path(), source = attachment(path);
+    if (source == null) return null;
+    // Sidecars can appear, disappear or be rebuilt without changing the classpath.
+    try (var jar = new JarFile(source.toFile())) {
+      var entry = jar.getJarEntry(target.unitName());
+      if (entry == null) return null;
+      String id = target.prefix() + "sources-" + entry.getCrc() + "/" + target.unitName();
+      var document = documents.get(id);
+      if (document == null) document = attached.get(id);
+      if (document != null && source.toString().equals(document.origin())) return document;
+      try (var stream = jar.getInputStream(entry)) {
+        document =
+            new Document(
+                id,
+                target.unitName(),
+                new String(stream.readAllBytes(), StandardCharsets.UTF_8),
+                source.toString(),
+                path.toString(),
+                target.archive().digest(),
+                "attached");
       }
+      if (attached.size() >= 32) attached.remove(attached.keySet().iterator().next());
+      attached.put(id, document);
+      return document;
     }
+  }
+
+  JsonObject declaration(AnalysisProject project, IBinding binding) throws Exception {
+    var found = target(project, binding);
+    if (found == null) return null;
+    Path path = found.path();
+    String className = found.className(), unitName = found.unitName(), prefix = found.prefix();
+    var archive = found.archive();
+    var document = attached(project, binding);
     String key = AstFacts.declaration(binding).getKey();
     if (document != null) {
-      documents.put(document.file(), document);
       JsonObject target = location(document, unit(project, document), key);
-      if (target != null) return target;
+      if (target != null) {
+        documents.put(document.file(), document);
+        return target;
+      }
     }
     String id = prefix + "classes/" + unitName;
     document = documents.get(id);
@@ -126,17 +174,29 @@ final class BinarySources {
     var ast = unit(project, document);
     var target = location(document, ast, key);
     // Synthetic members can be absent from the Java representation. Open their enclosing type.
-    return target != null ? target : location(document, ast, type.getKey());
+    return target != null ? target : location(document, ast, found.typeKey());
   }
 
-  void configure(Map<String, ImpactIndex.Archive> archives) {
-    documents
-        .values()
-        .removeIf(
-            document -> {
-              var archive = archives.get(document.archive());
-              return archive == null || !archive.digest().equals(document.digest());
-            });
+  private static boolean attachedCurrent(Document document) throws Exception {
+    var path = attachment(Path.of(document.archive()));
+    if (path == null || !path.toString().equals(document.origin())) return false;
+    try (var jar = new JarFile(path.toFile())) {
+      var entry = jar.getJarEntry(document.unitName());
+      return entry != null
+          && document.file().endsWith("/sources-" + entry.getCrc() + "/" + document.unitName());
+    }
+  }
+
+  void configure(Map<String, ImpactIndex.Archive> archives) throws Exception {
+    attached.clear();
+    var iterator = documents.values().iterator();
+    while (iterator.hasNext()) {
+      var document = iterator.next();
+      var archive = archives.get(document.archive());
+      if (archive == null
+          || !archive.digest().equals(document.digest())
+          || document.kind().equals("attached") && !attachedCurrent(document)) iterator.remove();
+    }
     parsed.clear();
   }
 }

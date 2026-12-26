@@ -47,10 +47,7 @@ export function useJavaActions(
   );
   const commands = [
     keymap.of(
-      [
-        { key: 'Mod-Alt-o', purpose: 'imports' as const },
-        { key: 'Mod-Alt-l', purpose: 'format' as const },
-      ].map(({ key, purpose }) => ({
+      edits.keys.map(({ key, purpose }) => ({
         key,
         run(view: EditorView) {
           if (view.composing || !edits.commands.value.some((item) => item.purpose === purpose)) return false;

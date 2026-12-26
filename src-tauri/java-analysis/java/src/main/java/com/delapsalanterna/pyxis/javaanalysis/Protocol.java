@@ -67,6 +67,7 @@ final class Protocol {
       List<SourceEdit> files,
       List<ImportChoice> choices,
       List<String> conflicts,
+      List<String> actions,
       int argument) {}
 
   record TextEdit(int from, int to, String text) {}

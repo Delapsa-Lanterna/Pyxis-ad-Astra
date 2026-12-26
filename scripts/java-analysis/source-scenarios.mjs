@@ -36,9 +36,9 @@ export async function sourceScenarios(session, directory, javaHome, project, cla
   async function assist(purpose, offset = 0, extra = {}) {
     return (await session.request('assist', { project, revision, file: entry, purpose, offset, ...extra })).value;
   }
-  /** @param {string} [file] @param {string} [purpose] */
-  async function inspect(file = entry, purpose = 'document') {
-    return (await session.request('inspect', { project, revision, file, purpose, offset: 0 })).value;
+  /** @param {string} [file] @param {string} [purpose] @param {number} [offset] */
+  async function inspect(file = entry, purpose = 'document', offset = 0) {
+    return (await session.request('inspect', { project, revision, file, purpose, offset })).value;
   }
   /** @param {{files:{file:string,source:string,edits:{from:number,to:number,text:string}[]}[],choices:unknown[],conflicts:string[]}} plan */
   async function accept(plan) {

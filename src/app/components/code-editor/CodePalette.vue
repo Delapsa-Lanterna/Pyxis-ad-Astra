@@ -74,7 +74,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import type { InputInst } from 'naive-ui/es/input';
 import { fileChoices, parseQuickPath, parseQuickLine, quickMatches, type CodeChoice } from '@/app/composables/code-editor/quick-open';
 import type { useCodeEditorWindow } from '@/app/composables/code-editor/use-code-editor-window';
@@ -102,15 +102,20 @@ const modes = [
   { prefix: ':', name: '行列', shortcut: 'Ctrl+G', label: '跳转到行列', hint: '行号或 行号:列号', document: true },
 ];
 const current = computed(() => modes.find((mode) => mode.prefix && value.value.startsWith(mode.prefix)) ?? modes[0]!);
-const label = computed(() => current.value.label);
+const context = shallowRef<CodeChoice[]>(),
+  pending = ref(false);
+const quick = computed(() => current.value.prefix === '>' && context.value !== undefined);
+const label = computed(() => (quick.value ? '快速修复与生成' : current.value.label));
 const query = computed(() => value.value.slice(current.value.prefix.length).trim());
 const file = computed(() => (props.overview ? null : active.value));
-const placeholder = computed(() => current.value.hint);
+const placeholder = computed(() => (quick.value ? '按当前位置筛选操作' : current.value.hint));
 const filesMode = computed(() => shown.value && !current.value.prefix);
 const projectMode = computed(() => shown.value && current.value.prefix === '#');
 const listing = useCodeSymbols(props.host, projectMode);
 const { scope } = listing;
-const loading = computed(() => (projectMode.value ? listing.busy.value : filesMode.value && project.catalog.loading.value));
+const loading = computed(() =>
+  quick.value ? pending.value : projectMode.value ? listing.busy.value : filesMode.value && project.catalog.loading.value,
+);
 const problem = computed(() =>
   projectMode.value ? listing.problem.value : filesMode.value && (project.problem.value || project.catalog.problem.value),
 );
@@ -152,7 +157,7 @@ const symbols = computed(() => {
 });
 const matches = computed(() => {
   const prefix = current.value.prefix;
-  if (prefix === '>') return quickMatches(props.commands, query.value, limit.value);
+  if (prefix === '>') return quickMatches(context.value ?? props.commands, query.value, limit.value);
   if (prefix === '#') return quickMatches(listing.items.value, query.value, limit.value);
   if (prefix === '@') return quickMatches(symbols.value, query.value, limit.value);
   if (prefix === ':') {
@@ -173,6 +178,7 @@ const empty = computed(() => {
   if (current.value.document && !file.value) return '请先打开文件';
   if (current.value.prefix === ':') return '请输入 1 到 ' + file.value!.document.state.value.doc.lines + ' 之间的行号，可追加列号';
   if (current.value.prefix === '@' && file.value?.document.lightweight.value) return '轻量显示已暂停大纲';
+  if (quick.value && !query.value) return '当前位置没有可用修复或生成操作';
   return '没有匹配项';
 });
 watch([value, scope], () => {
@@ -186,7 +192,23 @@ watch(
     cursor.value = Math.max(0, Math.min(n - 1, cursor.value));
   },
 );
+let generation = 0;
+async function suggest() {
+  show('>');
+  const token = generation;
+  pending.value = true;
+  context.value = [];
+  try {
+    const choices = await props.host.actions.suggestions();
+    if (token === generation) context.value = choices;
+  } finally {
+    if (token === generation) pending.value = false;
+  }
+}
 function show(prefix = '') {
+  generation++;
+  context.value = undefined;
+  pending.value = false;
   value.value = prefix;
   cursor.value = 0;
   limit.value = 80;
@@ -194,6 +216,9 @@ function show(prefix = '') {
   void nextTick(() => input.value?.focus());
 }
 function close() {
+  generation++;
+  context.value = undefined;
+  pending.value = false;
   shown.value = false;
   emit('focus');
 }
@@ -232,5 +257,5 @@ function key(event: KeyboardEvent) {
   cursor.value = Math.min(items.value.length - 1, Math.max(0, next));
   void nextTick(() => list.value?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }));
 }
-defineExpose({ show, shown, close });
+defineExpose({ show, shown, close, suggest });
 </script>

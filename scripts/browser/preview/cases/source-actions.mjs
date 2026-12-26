@@ -28,6 +28,24 @@ export async function verifySourceActions(page, output) {
       choices: [],
       conflicts: [],
     };
+    workspace.javaQueries.assists.set(file + ':actions', {
+      ...common,
+      purpose: 'actions',
+      actions: ['getters', 'setters'],
+    });
+    workspace.javaQueries.assists.set(file + ':getters', {
+      ...common,
+      purpose: 'getters',
+      files: [
+        {
+          file,
+          version: 1,
+          source: 'class Orbit {int n;}',
+          target: null,
+          edits: [{ from: 19, to: 19, text: ' int getN() { return n; }' }],
+        },
+      ],
+    });
     workspace.javaQueries.assists.set(file + ':format', {
       ...common,
       purpose: 'format',
@@ -76,6 +94,13 @@ export async function verifySourceActions(page, output) {
   assert.equal(await choose.isEnabled(), true);
   await editor.getByRole('button', { name: '取消', exact: true }).click();
   await surface.fill('class Orbit {int n;}');
+  await surface.press('Control+.');
+  const quick = editor.getByRole('combobox', { name: '快速修复与生成' });
+  await editor.getByRole('option', { name: /生成 Getter/ }).waitFor();
+  await quick.press('Enter');
+  await editor.getByLabel('修改后', { exact: true }).filter({ hasText: 'getN()' }).waitFor();
+  assert.equal(await surface.innerText(), 'class Orbit {int n;}');
+  await editor.getByRole('button', { name: '取消', exact: true }).click();
   await surface.press('Control+Alt+l');
   const apply = editor.getByRole('button', { name: '接纳整批修改', exact: true });
   await editor.getByRole('button', { name: '行 1，列 14', exact: true }).waitFor();
@@ -113,5 +138,5 @@ export async function verifySourceActions(page, output) {
         .locator('.code-editor')
         .screenshot({ path: join(output, `source-actions-${theme}-${width}.png`), animations: 'disabled' });
     }
-  return [{ name: 'automatic completion, typed parameter hints, preview, grouped undo/redo and batch save', pass: true }];
+  return [{ name: 'automatic completion, typed parameter hints, quick actions, preview, grouped undo/redo and batch save', pass: true }];
 }

@@ -12,6 +12,7 @@ import { performanceComparison } from './performance.mjs';
 import { incremental } from './incremental.mjs';
 import { binaryNavigation, editorQueries, sourceRefresh } from './editor-queries.mjs';
 import { editorRelations } from './editor-relations.mjs';
+import { sourceGeneration } from './source-generation.mjs';
 import { sourceImports } from './source-imports.mjs';
 import { sourceActions } from './source-actions.mjs';
 
@@ -132,6 +133,7 @@ else {
         binaryNavigation: await binaryNavigation(session, work.path('binary-navigation'), javaHome),
       };
       report.sourceActions = {
+        generation: await sourceGeneration(session, work.path('source-generation'), javaHome, join(game, 'starsector-core')),
         ...(await sourceActions(session, work.path('source-actions'), javaHome)),
         importPreview: await sourceImports(
           session,

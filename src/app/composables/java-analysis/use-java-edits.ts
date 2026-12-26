@@ -19,10 +19,16 @@ const conflictLabels: Record<string, string> = {
   edit_comments_changed: '修改会影响原有注释，请手动调整导入',
   import_name_conflict: '同名类型已存在，请在源码中使用完整限定名',
   no_import_at_cursor: '请将光标放在需要导入的类型或静态调用的类名上',
+  no_matching_member: '当前位置没有可生成的成员，请检查所属类型、已有实现和字段修饰符',
   format_unavailable: '当前范围无法格式化，请检查语法与选区',
 };
 
 const labels: Record<JavaEditPurpose, string> = {
+  addOverride: '添加 @Override',
+  constructor: '生成构造器',
+  getters: '生成 Getter',
+  setters: '生成 Setter',
+  implement: '实现抽象方法',
   rename: '重命名符号',
   imports: '整理导入',
   quickImport: '导入光标处的类型',
@@ -59,20 +65,46 @@ export function useJavaEdits(
       !preparing.value,
   );
   const bom = computed(() => host.active.value?.document.content.value.text.sliceString(0, 1) === '\uFEFF');
+  const keys = [
+    { purpose: 'imports' as const, key: 'Mod-Alt-o' },
+    { purpose: 'format' as const, key: 'Mod-Alt-l' },
+  ];
   const commands = computed(() => {
     const file = host.active.value;
     if (!file || file.readOnly || !analysis.supports(file)) return [];
     const items: { purpose: JavaEditPurpose; key: string; label: string }[] = [];
-    function add(purpose: JavaEditPurpose, key = '') {
-      items.push({ purpose, key, label: labels[purpose] });
+    function add(purpose: JavaEditPurpose) {
+      items.push({ purpose, key: keys.find((item) => item.purpose === purpose)?.key ?? '', label: labels[purpose] });
     }
-    add('imports', 'Mod-Alt-o');
+    add('imports');
     add('quickImport');
     add('unusedImports');
-    if (!file.document.lightweight.value) add('format', 'Mod-Alt-l');
+    if (!file.document.lightweight.value) add('format');
+    add('addOverride');
+    add('implement');
+    add('constructor');
+    add('getters');
+    add('setters');
     if (bom.value) add('removeBom');
     return items;
   });
+  async function suggestions() {
+    const file = host.active.value;
+    if (!file || file.readOnly || !analysis.supports(file)) return [];
+    const selection = file.document.state.value.selection;
+    const epoch = analysis.sourceEpoch.value;
+    const current = () =>
+      host.active.value === file && file.document.state.value.selection.eq(selection) && analysis.sourceEpoch.value === epoch;
+    const result = await analysis.assist('actions', selection.main.from, null, {}, 0, current);
+    return (result?.actions ?? []).map((purpose) => ({
+      name: labels[purpose],
+      detail: '快速修复与生成',
+      run: () => {
+        if (!current()) throw new AppError('源码或光标已变化，请重新选择操作');
+        return prepare(purpose);
+      },
+    }));
+  }
   let intent = 0,
     position = 0;
   function cancel() {
@@ -94,9 +126,11 @@ export function useJavaEdits(
     }
     const options: Record<string, string> = { ...choices.value };
     const state = file.document.state.value;
-    if (purpose === 'format') {
+    if (['format', 'constructor', 'implement', 'getters', 'setters'].includes(purpose)) {
       const unit = state.facet(indentUnit);
       options.indent = unit === '\t' ? 'tab' : String(unit.length);
+    }
+    if (purpose === 'format') {
       if (state.selection.ranges.length > 1) throw new AppError('请选中一段连续的 Java 代码');
       if (!state.selection.main.empty) options.end = String(sourceOffset(file.document.content.value, state.selection.main.to));
     }
@@ -140,6 +174,8 @@ export function useJavaEdits(
     name,
     choices,
     commands,
+    keys,
+    suggestions,
     stale,
     complete,
     canApply,
