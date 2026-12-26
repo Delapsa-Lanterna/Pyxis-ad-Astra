@@ -1,9 +1,22 @@
-import { onScopeDispose, provide, type InjectionKey, type Ref } from 'vue';
+import { inject, nextTick, onScopeDispose, provide, type InjectionKey, type Ref } from 'vue';
+import { AppError } from '@/shared/lib/errors';
 import type { FieldProblem } from '@/shared/types';
-import { specFieldLocations, type SpecFieldLocation, type SpecSection } from '@/domain/spec-editor/spec-fields';
+import { specFieldLocations, specFieldPath, type SpecFieldLocation, type SpecSection } from '@/domain/spec-editor/spec-fields';
 import type { useEditorDocument } from '@/app/composables/editors/use-editor-document';
 import { scrollEditorTarget } from '@/app/components/editors/common/editor-collapse';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
+
+type RevealField = (path: string) => Promise<void>;
+const windowLocator: InjectionKey<{ reveal?: RevealField }> = Symbol('spec-window-field');
+export function provideSpecFieldLocator() {
+  const current: { reveal?: RevealField } = {};
+  provide(windowLocator, current);
+  return async (path: string) => {
+    await nextTick();
+    if (!current.reveal) throw new AppError('规格尚未加载，无法定位字段 ' + path);
+    await current.reveal(path);
+  };
+}
 
 export const specFieldNavigationKey: InjectionKey<{
   locations: () => ReturnType<typeof specFieldLocations>;
@@ -21,13 +34,14 @@ export function useSpecProblemNavigation(options: {
   let revision = 0;
   const feedback = useAppFeedback();
   onScopeDispose(() => revision++);
-  function locate(path: string, invalid: boolean, sectionName?: string) {
+  async function locate(path: string, invalid: boolean, sectionName?: string, exact = false) {
     const captured = ++revision,
       accepts = options.document.captureActionContext();
     const current = () => captured === revision && accepts();
+    let pending: Promise<void> | undefined;
     const reveal = () => {
       if (!current()) return;
-      const parts = path.replace(/\["([^"]+)"\]/g, '.$1');
+      const parts = specFieldPath(path);
       const sections = options.sections();
       const prepared = options.prepare?.(path);
       const section =
@@ -39,26 +53,42 @@ export function useSpecProblemNavigation(options: {
         )?.name ??
         sections[0]!.name;
       options.expanded.value = [section];
-      const paths = [path, parts, ...Array.from(parts.matchAll(/[.[]/g), (match) => parts.slice(0, match.index)).reverse()];
+      const paths = [path, parts].concat(
+        exact ? [] : Array.from(parts.matchAll(/[.[]/g), (match) => parts.slice(0, match.index)).reverse(),
+      );
       const selectors = [...new Set(paths)].map(
         (path) => (sectionName ? '.n-collapse-item--active ' : '') + '[data-field-path="' + CSS.escape(path) + '"]',
       );
-      selectors.push('.n-collapse-item--active');
-      void scrollEditorTarget(options.root.value!, selectors, current)
-        .then((target) => {
-          if (!sectionName || !target || !current()) return;
-          target
-            .querySelector<HTMLElement>('input:not([disabled]),textarea:not([disabled]),button:not([disabled]),[tabindex="0"]')
-            ?.focus({ preventScroll: true });
-        })
-        .catch((error: unknown) => feedback.error(error));
+      if (!exact) selectors.push('.n-collapse-item--active');
+      pending = scrollEditorTarget(options.root.value!, selectors, current).then((target) => {
+        if (exact && (!target || !current())) throw new AppError('当前规格未显示字段 ' + path);
+        if ((!sectionName && !exact) || !target || !current()) return;
+        target
+          .querySelector<HTMLElement>('input:not([disabled]),textarea:not([disabled]),button:not([disabled]),[tabindex="0"]')
+          ?.focus({ preventScroll: true });
+      });
     };
     if (invalid) reveal();
-    else void options.document.run(reveal);
+    else await options.document.run(reveal);
+    if (exact && !pending) throw new AppError('请先完成当前输入，再定位 ' + path);
+    await pending;
   }
-  provide(specProblemNavigationKey, (issue) => locate(issue.path, issue.code === 'field.input_invalid'));
+  const scope = inject(windowLocator, null);
+  const locations = () => specFieldLocations(options.sections(), options.custom?.() ?? []);
+  if (scope) {
+    const reveal: RevealField = (path) => locate(path, false, locations().find((item) => item.path === path)?.section, true);
+    scope.reveal = reveal;
+    onScopeDispose(() => {
+      if (scope.reveal === reveal) delete scope.reveal;
+    });
+  }
+  provide(specProblemNavigationKey, (issue) => {
+    void locate(issue.path, issue.code === 'field.input_invalid').catch((error) => feedback.error(error));
+  });
   provide(specFieldNavigationKey, {
-    locations: () => specFieldLocations(options.sections(), options.custom?.() ?? []),
-    locate: ({ path, section }) => locate(path, false, section),
+    locations,
+    locate: ({ path, section }) => {
+      void locate(path, false, section).catch((error) => feedback.error(error));
+    },
   });
 }

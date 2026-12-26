@@ -21,7 +21,7 @@ import type { RowData, SpecEditorKind } from '@/shared/types/index';
 import SpecEditorContent from './SpecEditorContent.vue';
 import { createSpecProblems } from '@/app/composables/spec-editor/use-spec-problems';
 
-const mocks = vi.hoisted(() => ({ createWindow: vi.fn(), kind: 'ship' as SpecEditorKind }));
+const mocks = vi.hoisted(() => ({ createWindow: vi.fn(), requests: vi.fn(), kind: 'ship' as SpecEditorKind }));
 vi.mock('@/app/composables/spec-editor/use-spec-editor-window-view-model', () => ({
   useSpecEditorWindowViewModel: () => mocks.createWindow(),
 }));
@@ -43,7 +43,7 @@ vi.mock('@/windows/window-context.window', () => ({
   useWindowContext: () =>
     computed(() => ({ identity: { sessionId: 's1', modRoot: 'M:/mod', id: 'XY', kind: mocks.kind }, input: { starsectorRoot: null } })),
 }));
-vi.mock('@/app/composables/use-managed-window-requests', () => ({ useManagedWindowRequests: vi.fn() }));
+vi.mock('@/app/composables/use-managed-window-requests', () => ({ useManagedWindowRequests: mocks.requests }));
 let wrapper: ReturnType<typeof mount> | null = null;
 beforeEach(() => {
   vi.clearAllMocks();
@@ -57,7 +57,7 @@ afterEach(() => {
   wrapper = null;
   vi.restoreAllMocks();
 });
-function setupWindow(initial = true, withMenu = false) {
+function setupWindow(initial = true, withMenu = false, realSections = false) {
   const source = normalizeShipSpec({ hullId: 'XY', hullName: 'Initial', center: [0, 0], shieldCenter: [0, 0] });
   const data = ref<{ kind: 'ship'; spec: RowData; target: typeof fileTarget } | null>(
       initial ? { kind: 'ship', target: fileTarget, spec: source } : null,
@@ -84,6 +84,7 @@ function setupWindow(initial = true, withMenu = false) {
     externalUpdateNotice: ref(''),
     missingEditorText: ref(''),
     initializeEditorWindow: vi.fn(async () => {}),
+    waitForSave: vi.fn(async () => true),
     disposeEditorWindow: vi.fn(),
     saveEditorData: vi.fn(),
     resetDraft: vi.fn(),
@@ -112,10 +113,38 @@ function setupWindow(initial = true, withMenu = false) {
         },
       })
     : SpecEditorContent;
-  wrapper = mount(content, { global: { stubs: editorUiStubs }, attachTo: document.body });
+  wrapper = mount(content, {
+    global: {
+      stubs: realSections
+        ? Object.fromEntries(Object.entries(editorUiStubs).filter(([key]) => !key.toLowerCase().includes('collapse')))
+        : editorUiStubs,
+    },
+    attachTo: document.body,
+  });
   return { vm, inputs, recording, source, wrapper };
 }
 describe('editor window refresh lifetime', () => {
+  it('reveals a requested field repeatedly, preserves input and rejects unavailable paths', async () => {
+    const { wrapper, vm } = setupWindow(true, false, true);
+    await flushPromises();
+    for (const scroll of wrapper.findAll('.editor-scroll')) Object.assign(scroll.element, { scrollTo: vi.fn() });
+    const reveal = (field: string) => mocks.requests.mock.calls[0]![0]({ kind: 'editor', input: { field } });
+    expect(wrapper.find('.n-collapse-item-stub').exists()).toBe(false);
+    expect(wrapper.find('.n-collapse-item--active').exists()).toBe(true);
+    await reveal('hullName');
+    const input = wrapper.get<HTMLInputElement>('[data-field-path="hullName"] input');
+    expect(document.activeElement).toBe(input.element);
+    await input.setValue('Changed');
+    await reveal('width');
+    expect(vm.draftDirty.value).toBe(true);
+    expect(vm.editorData.value?.spec.hullName).toBe('Changed');
+    expect(document.activeElement?.closest('[data-field-path]')?.getAttribute('data-field-path')).toBe('width');
+    await reveal('hullName');
+    expect(document.activeElement).toBe(wrapper.get('[data-field-path="hullName"] input').element);
+    await expect(reveal('notAField')).rejects.toThrow(/notAField/);
+    vm.waitForSave.mockResolvedValueOnce(false);
+    await expect(reveal('width')).rejects.toThrow('所属保存尚未完成');
+  });
   it('keeps the same editor, focus, viewport and working document while refreshing and after external acceptance', async () => {
     const { vm, inputs, recording, wrapper } = setupWindow();
     await flushPromises();

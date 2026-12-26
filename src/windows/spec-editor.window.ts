@@ -8,13 +8,14 @@ export interface SpecEditorWindowRequest {
   id: string;
   starsectorRoot?: string | null;
   title?: string;
+  field?: string;
 }
 export function openSpecEditorWindow(request: SpecEditorWindowRequest): Promise<WindowRequestReceipt> {
   const definition = specEditorWindowDefinition(request.kind);
   return requestWindow({
     identity: { type: 'spec', sessionId: request.sessionId, kind: request.kind, modRoot: request.modRoot, id: request.id },
     title: request.title ?? specEditorWindowTitle(request.kind, request.id),
-    input: { kind: 'editor', starsectorRoot: request.starsectorRoot ?? null },
+    input: { kind: 'editor', starsectorRoot: request.starsectorRoot ?? null, ...(request.field ? { field: request.field } : {}) },
     size: definition.size,
   });
 }

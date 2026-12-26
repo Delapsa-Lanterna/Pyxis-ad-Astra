@@ -120,6 +120,7 @@
 - `src/app/composables/spec-editor/spec-schema-context.ts`：所属规格目标的字段来源上下文交付。
 - `src/app/composables/spec-editor/use-spec-editor-draft-images.ts`：草稿图像读取及接纳。
 - `src/app/composables/spec-editor/use-spec-editor-window-view-model.ts`：四类规格目标会话、保存、身份与外部基线接纳。
+- `src/app/composables/spec-editor/use-spec-problem-navigation.ts`：接收窗口请求中的字段定位并等待对应检查器就绪。
 - `src/app/composables/spec-editor/use-spec-problems.ts`：会话问题聚合、原文优先级、失败保留及共享展示。
 - `src/app/composables/spec-editor/weapon/use-spec-weapon-editor-dependencies.ts`：武器字段、发射点动作、光效与资源依赖生命周期。
 - `src/app/composables/use-app-feedback.ts`：窗口反馈的提供与消费入口。

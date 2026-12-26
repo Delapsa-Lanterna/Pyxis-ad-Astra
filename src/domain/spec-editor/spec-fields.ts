@@ -52,10 +52,14 @@ export function fieldLocationState(path: string, local: RowData, baseline: RowDa
   };
 }
 
+export function specFieldPath(path: string) {
+  return path.replace(/\["([^"]+)"\]/g, '.$1');
+}
+
 export function fieldPathParents(paths: readonly string[]) {
   const result = new Set<string>();
   for (const path of paths) {
-    const field = path.replace(/\["([^"]+)"\]/g, '.$1');
+    const field = specFieldPath(path);
     result.add(field);
     for (const match of field.matchAll(/[.[]/g)) result.add(field.slice(0, match.index));
   }

@@ -378,10 +378,19 @@ pub struct TextWindowLocation {
 )]
 pub enum ManagedWindowInput {
     CodeEditor,
-    Editor { starsector_root: Option<String> },
-    TextEditor { location: TextWindowLocation },
-    ImmersiveEditor { row_key: Option<String> },
-    WeaponFirePreview { source: WeaponFirePreviewSource },
+    Editor {
+        starsector_root: Option<String>,
+        field: Option<String>,
+    },
+    TextEditor {
+        location: TextWindowLocation,
+    },
+    ImmersiveEditor {
+        row_key: Option<String>,
+    },
+    WeaponFirePreview {
+        source: WeaponFirePreviewSource,
+    },
 }
 impl ManagedWindowInput {
     pub fn kind(&self) -> &'static str {

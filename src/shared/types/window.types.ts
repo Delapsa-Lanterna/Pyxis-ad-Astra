@@ -19,7 +19,7 @@ export interface TextWindowLocation {
 }
 export type ManagedWindowInput =
   | { kind: 'code-editor' }
-  | { kind: 'editor'; starsectorRoot: string | null }
+  | { kind: 'editor'; starsectorRoot: string | null; field?: string | null }
   | { kind: 'text-editor'; location: TextWindowLocation }
   | { kind: 'immersive-editor'; rowKey: string | null }
   | { kind: 'weapon-fire-preview'; source: WeaponFirePreviewSource };

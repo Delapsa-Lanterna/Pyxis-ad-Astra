@@ -108,6 +108,7 @@ import { provideFieldInputs } from '@/shared/runtime/field-inputs';
 import { useContextMenuScope } from '@/app/composables/use-context-menu';
 import { computed, onMounted, onUnmounted, provide } from 'vue';
 import { specSchemaContext } from '@/app/composables/spec-editor/spec-schema-context';
+import { provideSpecFieldLocator } from '@/app/composables/spec-editor/use-spec-problem-navigation';
 import { specProblemsKey } from '@/app/composables/spec-editor/use-spec-problems';
 import { CONFIG_FIELD_SOURCES } from '@/domain/schema/schema-source-definitions';
 import SpecShipEditor from '@/app/components/spec-editor/ship/SpecShipEditor.vue';
@@ -193,9 +194,11 @@ useContextMenuScope({
       Object.values(CONFIG_FIELD_SOURCES).map((path) => target.value!.modRoot + '/' + path),
     ),
 });
-useManagedWindowRequests(async () => {
+const locateField = provideSpecFieldLocator();
+useManagedWindowRequests(async (request) => {
   await windowModel.initializeEditorWindow();
   if (!(await windowModel.waitForSave())) throw new Error('所属保存尚未完成');
+  if (request.kind === 'editor' && request.input.field) await locateField(request.input.field);
 });
 const closeParticipant = useWindowCloseParticipant({
   get content() {

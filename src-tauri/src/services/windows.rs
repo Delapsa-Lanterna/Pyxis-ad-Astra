@@ -1662,6 +1662,7 @@ mod tests {
             }
             _ => ManagedWindowInput::Editor {
                 starsector_root: None,
+                field: None,
             },
         };
         state.register(identity, "test".into(), input)
