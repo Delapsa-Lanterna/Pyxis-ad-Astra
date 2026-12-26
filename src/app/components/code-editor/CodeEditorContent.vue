@@ -106,6 +106,16 @@
         />
       </div>
       <div class="ui-control-row">
+        <n-button
+          v-if="structured.button.value"
+          :title="structured.title.value"
+          :aria-label="structured.title.value"
+          size="tiny"
+          quaternary
+          :loading="structured.busy.value"
+          @click="run(structured.open)"
+          >{{ structured.button.value }}</n-button
+        >
         <CodeToolButton
           v-if="!showOverview"
           label="查找与替换"
@@ -311,6 +321,7 @@ import CodeProblems from './CodeProblems.vue';
 import CodeConfigurationUses from './CodeConfigurationUses.vue';
 import { useCodeConfiguration } from '@/app/composables/code-editor/use-code-configuration';
 import { codeFieldExtensions } from '@/app/composables/code-editor/code-field-extensions';
+import { useStructuredNavigation } from '@/app/composables/code-editor/use-structured-navigation';
 import { useCodeLanguage } from '@/app/composables/code-editor/use-code-language';
 import { useGameProblems } from '@/app/composables/code-editor/use-game-problems';
 import { useCodeProblems } from '@/app/composables/code-editor/use-code-problems';
@@ -390,6 +401,7 @@ watch([actions.plan, actions.prompt], ([plan, prompt]) => {
   if (plan || prompt) javaTools.value = false;
 });
 const showOverview = computed(() => overview.value || !active.value);
+const structured = useStructuredNavigation(host, language, showOverview);
 const treeShown = ref(true),
   outlineShown = ref(false);
 const finder = useTemplateRef<InstanceType<typeof CodeSearch>>('finder');
@@ -473,6 +485,7 @@ const selectionInfo = computed(() => {
   return selected ? '选中 ' + selected : '';
 });
 const commands = useEditorCommands(host, {
+  structured,
   text: textView.commands,
   stepProblem,
   checkProject,

@@ -6,16 +6,29 @@ import { initializeSettingsStore } from '@/stores/settings.store';
 import { createSettingsFixture } from '@/test/fixtures/settings';
 import { useTextFiles } from '@/app/composables/text-file-editing/use-text-files';
 import { useCodeProject } from './use-code-project';
+import { ref } from 'vue';
+import { useStructuredNavigation } from './use-structured-navigation';
+import { useCodeLanguage } from './use-code-language';
 import { useGameCatalog } from './use-game-catalog';
 import { useCodeConfiguration } from './use-code-configuration';
 import { inspectBrowserDraft } from '@/test/browser/inspection';
 import type { EntityRecord } from '@/shared/types';
 
-const mocks = vi.hoisted(() => ({ load: vi.fn(), read: vi.fn(), records: vi.fn(), options: vi.fn(), images: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  load: vi.fn(),
+  read: vi.fn(),
+  records: vi.fn(),
+  options: vi.fn(),
+  images: vi.fn(),
+  locate: vi.fn(),
+  prepare: vi.fn(),
+}));
 vi.mock('@/services/text-file-editing.service', () => ({ loadTextFile: mocks.load }));
 vi.mock('@/services/source-catalog.service', () => ({ querySourceOptionCatalog: mocks.options, queryTextureDirectory: mocks.images }));
 vi.mock('@/services/entity-query.service', () => ({ queryEntityRecords: mocks.records }));
+vi.mock('./code-save', () => ({ prepareCodeSave: mocks.prepare }));
 vi.mock('@/services/code-editor.service', () => ({
+  locateCodeRecord: mocks.locate,
   inspectCodeDocument: (format: string, text: string) => Promise.resolve(inspectBrowserDraft(format, text)),
   queryCodeEditorSources: async () => ({
     revision: 1,
@@ -224,3 +237,50 @@ it('isolates physical game uses from the shared script index and releases them w
   close();
   expect(uses.index.value).toBeUndefined();
 });
+
+it.each(['open', 'cancel', 'switch', 'change', 'late'])(
+  'uses the initiating file and the confirmed text on a view change (%s)',
+  async (outcome) => {
+    const target = { sessionId: 'local', modRoot: 'M:/mod' };
+    const path = target.modRoot + '/data/weapons/test.wpn';
+    const text = '{\r\n "id":"test",\r\n "everyFrameEffect":"effect"\r\n}';
+    const { value } = mountSetup(() => {
+      const host = useTextFiles(target);
+      const project = useCodeProject(async () => {});
+      const overview = ref(false);
+      const language = useCodeLanguage({ ...host, project });
+      const navigation = useStructuredNavigation(host, language, overview);
+      return { host, project, language, navigation, overview };
+    });
+    const { host, project, language, navigation, overview } = value;
+    await Promise.all([project.ready, host.ready]);
+    mocks.load.mockResolvedValueOnce({ path, text, baseVersions: [], entity: null });
+    await host.openFiles([{ path }]);
+    const file = host.active.value!;
+    file.document.dispatch(file.document.state.value.update({ selection: { anchor: text.replaceAll('\r', '').indexOf('effect') } }));
+    await language.read();
+    expect(navigation.title.value).toBe('在规格编辑器中打开');
+    mocks.prepare.mockImplementationOnce(async () => {
+      if (outcome === 'switch') await host.openFiles([{ path: 'M:/mod/notes.txt' }]);
+      if (outcome === 'change') file.setText(text.replace('effect', 'next'));
+      return outcome !== 'cancel';
+    });
+    if (outcome === 'late')
+      mocks.records.mockImplementationOnce(async () => {
+        overview.value = true;
+        return saved;
+      });
+    if (outcome === 'change') await expect(navigation.open()).rejects.toThrow('已变化');
+    else await navigation.open();
+    expect(navigation.busy.value).toBe(false);
+    expect(mocks.prepare).toHaveBeenCalledExactlyOnceWith(target, { purpose: 'navigate', paths: [path] });
+    if (outcome === 'open')
+      expect(mocks.locate).toHaveBeenCalledExactlyOnceWith(
+        'local',
+        { kind: 'file', entityKind: 'weapon', relPath: 'data/weapons/test.wpn', id: 'test' },
+        'everyFrameEffect',
+      );
+    else expect(mocks.locate).not.toHaveBeenCalled();
+    expect(file.dirty.value).toBe(outcome === 'change');
+  },
+);

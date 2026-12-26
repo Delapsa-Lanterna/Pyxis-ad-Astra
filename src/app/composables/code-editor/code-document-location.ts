@@ -10,17 +10,17 @@ import type { CsvFields, CsvPoint } from './code-csv-fields';
 
 export function structuredEditorLabel(doc?: FieldDocument) {
   const fields = doc?.fields;
-  if (fields?.kind === 'csv') return fields.table ? '在表格编辑器中打开' : undefined;
+  if (fields?.kind === 'csv') return fields.table ? '表格' : undefined;
   const schema = fields?.schema;
   if (!schema || schema.kind === 'skill') return;
-  if (schema.kind && schema.kind !== 'variant' && schema.kind !== 'skin' && schema.kind !== 'faction') return '在规格编辑器中打开';
+  if (schema.kind && schema.kind !== 'variant' && schema.kind !== 'skin' && schema.kind !== 'faction') return '规格';
   if (
     schema.kind ||
     schema.mission ||
     schema.schema.id === 'mod-info' ||
     MISC_CONFIG_DEFINITIONS.some((file) => file.schema === schema.schema.id)
   )
-    return '在配置编辑器中打开';
+    return '配置';
   return undefined;
 }
 

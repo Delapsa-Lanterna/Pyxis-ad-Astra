@@ -1,12 +1,14 @@
 import { computed, type Ref } from 'vue';
 import type { useCodeEditorWindow } from './use-code-editor-window';
 import { relativePathFromRoot } from '@/shared/lib/paths';
+import type { useStructuredNavigation } from './use-structured-navigation';
 import type { CodeChoice } from './quick-open';
 
 export function useEditorCommands(
   host: ReturnType<typeof useCodeEditorWindow>,
   ui: {
     overview: Readonly<Ref<boolean>>;
+    structured: ReturnType<typeof useStructuredNavigation>;
     show: (mode: string) => void;
     showOverview: () => Promise<void>;
     showApi: () => void;
@@ -47,6 +49,7 @@ export function useEditorCommands(
     if (host.closed.length) add('重新打开已关闭标签', '标签', 'Ctrl+Shift+T', ui.reopen);
     if (host.dirty.value) add('保存全部', '文件', 'Ctrl+Shift+S', host.saveAll);
     if (!file) return commands;
+    if (ui.structured.title.value && !ui.structured.busy.value) add(ui.structured.title.value, '配置导航', '', ui.structured.open);
     const branch = host.project?.sourceFor(file.path.value);
     if (branch && !file.pendingPath.value) {
       const relative = relativePathFromRoot(branch.source.modRoot, file.path.value);
