@@ -30,7 +30,7 @@ import { highlightSelectionMatches, openSearchPanel, search, searchKeymap } from
 export function textIndentation(text: Text): string {
   const widths: number[] = [];
   for (const line of text.sliceString(0, Math.min(text.length, 16384)).split('\n').slice(0, 200)) {
-    const prefix = /^(\s+)\S/.exec(line)?.[1];
+    const prefix = /^([ \t]+)\S/.exec(line)?.[1];
     if (!prefix || /^\s*\*/.test(line)) continue;
     if (prefix.includes('\t')) return '\t';
     widths.push(prefix.length);

@@ -193,10 +193,16 @@
     <footer class="code-editor-status ui-control-row ui-text-muted ui-text-small">
       <span role="status" class="ui-text-truncate" :title="fileStatus">{{ fileStatus }}</span>
       <n-button v-if="(semantic || showOverview) && analysis.problem.value" size="tiny" @click="run(analysis.start)">重试分析</n-button>
+      <CodeViewTools
+        v-if="active && !showOverview"
+        v-model:show="viewShown"
+        :view="textView"
+        :lightweight="active.document.lightweight.value"
+      />
       <span
         >{{ documents.length }} 个文件<template v-if="active && !showOverview">
           · {{ active.readOnly ? '只读' : active.session.savingStatus.value ? '保存中' : active.dirty.value ? '未保存' : '已保存' }} · 行
-          {{ position.line }}，列 {{ position.column }}</template
+          {{ position.line }}，列 {{ position.column }}<template v-if="selectionInfo"> · {{ selectionInfo }}</template></template
         ></span
       >
     </footer>
@@ -210,6 +216,8 @@ import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { Prec } from '@codemirror/state';
 import { keymap } from '@codemirror/view';
 import type { InputInst } from 'naive-ui/es/input';
+import { useCodeView } from '@/app/composables/code-editor/use-code-view';
+import CodeViewTools from './CodeViewTools.vue';
 import CodePalette from './CodePalette.vue';
 import { useEditorCommands } from '@/app/composables/code-editor/use-editor-commands';
 import { indentUnit } from '@codemirror/language';
@@ -273,7 +281,20 @@ function showPalette(prefix = '') {
   javaTools.value = false;
   palette.value?.show(prefix);
 }
+const viewShown = ref(false);
+const textView = useCodeView(
+  () => active.value,
+  () => surface.value?.editorView(),
+);
+const selectionInfo = computed(() => {
+  const ranges = active.value?.document.state.value.selection.ranges;
+  if (!ranges) return '';
+  if (ranges.length > 1) return ranges.length + ' 个光标';
+  const selected = ranges[0]!.to - ranges[0]!.from;
+  return selected ? '选中 ' + selected : '';
+});
 const commands = useEditorCommands(host, {
+  text: textView.commands,
   overview: showOverview,
   show: showPalette,
   showOverview: openOverview,
@@ -296,7 +317,11 @@ const jumpKey = Prec.highest(
     },
   ]),
 );
-const extensions = computed(() => [jumpKey, ...(semantic.value ? [analysis.extensions.value, actions.extensions.value] : [])]);
+const extensions = computed(() => [
+  jumpKey,
+  textView.extensions.value,
+  ...(semantic.value ? [analysis.extensions.value, actions.extensions.value] : []),
+]);
 const fileStatus = computed(() => {
   const file = active.value;
   if (!file || showOverview.value) return analysis.status.value;
@@ -381,6 +406,7 @@ watch(
   [active, location],
   ([, request], [, previousRequest]) => {
     javaTools.value = false;
+    viewShown.value = false;
     if (request !== previousRequest) overview.value = false;
     if (host.preview.value === active.value && document.activeElement?.closest('.file-browser-tree')) return;
     if (!showOverview.value) void nextTick(() => surface.value?.focus());
@@ -417,6 +443,13 @@ function shortcut(event: KeyboardEvent) {
     if (!event.repeat) rename();
     return true;
   }
+  if (
+    !showOverview.value &&
+    !palette.value?.shown &&
+    !document.activeElement?.closest('input, textarea, select') &&
+    textView.shortcut(event)
+  )
+    return true;
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return false;
   if (key === 'p' || (!showOverview.value && ((key === 'o' && event.shiftKey) || (key === 'g' && !event.shiftKey)))) {
     if (!event.repeat) showPalette(key === 'p' ? (event.shiftKey ? '>' : '') : key === 'o' ? '@' : ':');
@@ -452,7 +485,8 @@ function focusWorkspace() {
 }
 function escape() {
   const focused = document.activeElement;
-  if (javaTools.value) javaTools.value = false;
+  if (viewShown.value) viewShown.value = false;
+  else if (javaTools.value) javaTools.value = false;
   else if (focused?.closest('.code-project-tools')) project?.setSearch('');
   else if (focused?.closest('input, textarea, select')) focused.closest<HTMLElement>('input, textarea, select')!.blur();
   else if (!showOverview.value && actions.dismissSignature()) return;

@@ -44,6 +44,8 @@ describe('immutable text documents', () => {
   it.each([
     ['class Sample {\n  void run() {}\n}', '  '],
     ['class Sample {\n\tvoid run() {}\n}', '\t'],
+    ['\uFEFFclass Type {}', '    '],
+    ['\uFEFFclass Type {\n  void f() {}\n}', '  '],
     ['', '    '],
     ['x'.repeat(10485760), '    '],
   ])('detects bounded indentation for a document', (source, expected) => {

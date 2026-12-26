@@ -9,6 +9,7 @@ export function useEditorCommands(
     show: (mode: string) => void;
     showOverview: () => Promise<void>;
     search: () => void;
+    text: Readonly<Ref<CodeChoice[]>>;
     rename: () => void;
     reopen: () => Promise<void>;
     tree: Ref<boolean>;
@@ -56,6 +57,6 @@ export function useEditorCommands(
         add('整理导入', 'Java', '', () => host.actions.prepare('imports'));
       }
     }
-    return commands;
+    return commands.concat(ui.text.value);
   });
 }

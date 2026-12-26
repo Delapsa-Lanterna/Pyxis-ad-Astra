@@ -48,6 +48,23 @@
 .code-text-area {
   height: 100%;
 }
+.code-text-area .cm-editor .cm-scroller {
+  font-size: var(--code-text-size);
+  line-height: 1.66667;
+}
+.code-text-area .cm-line.code-indent-guide {
+  background-image: repeating-linear-gradient(to right, var(--color-border) 0 1px, transparent 1px var(--indent-step));
+  background-repeat: no-repeat;
+  background-size: var(--indent-width) 100%;
+  background-position: 12px 0;
+}
+.code-view-tools {
+  width: min(220px, calc(100vw - 48px));
+  gap: 8px;
+}
+.code-view-actions {
+  gap: 4px;
+}
 .code-overview {
   height: 100%;
   display: flex;
