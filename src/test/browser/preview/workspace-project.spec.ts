@@ -320,6 +320,9 @@ describe('complete browser workspace fixtures', () => {
       expect(file.composition.excluded).toHaveLength(30);
       const roots = (await workspace.invoke('main', 'code_editor_sources', { sessionId: receiver })) as T.CodeEditorSources;
       expect(roots.fileRoots.map((root) => root.modRoot)).toEqual(owner.sources().map((source) => source.manifest.modRoot));
+      expect(Object.fromEntries(roots.tables)).toEqual(
+        Object.fromEntries(TABLE_KEYS.map((table) => [table, owner.manifest.tableSummaries[table].path])),
+      );
       expect(roots.compositionRoots).toEqual(file.composition.layers.map((layer) => layer.source.root));
       const obj = composeJson(file.data as T.RowData, file.composition);
       const record = (await workspace.invoke('main', 'query_entity', {

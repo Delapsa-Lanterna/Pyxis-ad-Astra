@@ -51,6 +51,7 @@ pub fn sources(identity: WindowIdentity) -> AppResult<CodeEditorSources> {
         analysis_roots: Vec::new(),
         file_roots: Vec::new(),
         composition_roots: Vec::new(),
+        tables: Vec::new(),
     };
     let mut core = None;
     for id in sessions {
@@ -60,6 +61,11 @@ pub fn sources(identity: WindowIdentity) -> AppResult<CodeEditorSources> {
         let read_only = id != session_id;
         result.analysis_roots.extend(roots.clone());
         if !read_only {
+            result.tables = manifest
+                .table_summaries
+                .iter()
+                .map(|(key, summary)| (*key, summary.path.clone()))
+                .collect();
             core = core_boundary(&manifest)?;
             if let Some(root) = &core {
                 let path = io::forward_slash_path(root.root());

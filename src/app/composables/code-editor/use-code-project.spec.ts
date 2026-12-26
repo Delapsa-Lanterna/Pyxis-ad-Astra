@@ -86,6 +86,7 @@ beforeEach(() => {
   setActivePinia(createPinia());
   initializeSettingsStore(createSettingsFixture());
   mocks.sources.mockResolvedValue({
+    tables: [],
     compositionRoots: ['M:/reference'],
     fileRoots: [source, { sessionId: 'reference', modRoot: 'M:/reference', label: 'Library', readOnly: true }],
     revision: 1,
@@ -148,6 +149,7 @@ it('refreshes expanded packages under a nested reference source root', async () 
     child = directory + '/pkg';
   mocks.sources.mockResolvedValue({
     revision: 1,
+    tables: [],
     compositionRoots: [],
     fileRoots: [{ ...source, readOnly: true }],
     analysisRoots: [],
@@ -210,6 +212,7 @@ it('refreshes affected directories, searches files and releases removed referenc
   );
   mocks.sources.mockResolvedValue({
     revision: 2,
+    tables: [],
     compositionRoots: [],
     fileRoots: [source],
     sources: [source],
@@ -281,6 +284,7 @@ it('keeps browsing and searching scroll positions separate within the project wi
 it('keeps multiple roots of the same reference independent across refreshes', async () => {
   const { project } = await setup();
   mocks.sources.mockResolvedValue({
+    tables: [],
     compositionRoots: ['M:/reference'],
     fileRoots: [source, { sessionId: 'reference', modRoot: 'M:/reference', label: 'Library', readOnly: true }],
     revision: 2,
@@ -398,6 +402,7 @@ it('loads roots on demand, opens a config snapshot and withdraws it with the ref
   const core = { sessionId: null, modRoot: 'M:/Core', label: 'Core', readOnly: true };
   const config = { sessionId: 'other', modRoot: 'M:/other', label: 'Other', readOnly: true };
   mocks.sources.mockResolvedValueOnce({
+    tables: [],
     compositionRoots: [core.modRoot, config.modRoot],
     fileRoots: [source, config, core],
     sources: [source],
@@ -470,6 +475,7 @@ it('consumes bounded prefixes, surfaces skips and discards a cancelled result', 
   mocks.sources.mockResolvedValueOnce({
     revision: 1,
     analysisRoots: [],
+    tables: [],
     compositionRoots: [core.modRoot],
     fileRoots: [source, core],
     sources: [source],
@@ -590,6 +596,7 @@ it('revokes a stale preview after edits and surfaces write and acceptance failur
 it('reads loose script candidates in root order and stops at the first real read failure', async () => {
   const core = { sessionId: null, modRoot: 'M:/Core', label: 'Core', readOnly: true };
   mocks.sources.mockResolvedValueOnce({
+    tables: [],
     compositionRoots: [core.modRoot],
     fileRoots: [source, core],
     sources: [source],

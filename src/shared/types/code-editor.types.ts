@@ -1,3 +1,4 @@
+import type { CsvTableKey } from './project-identity.types';
 import type { JsonFileContent } from './file-content.types';
 import type { EntityRecord } from './entity-query.types';
 import type { ErrorDiagnostic } from './error.types';
@@ -39,6 +40,7 @@ export interface CodeEditorSources {
   fileRoots: CodeFileRoot[];
   /** Lower JSON layers, in merge order. Entity and file lookup retains fileRoots order. */
   compositionRoots: string[];
+  tables: [CsvTableKey, string][];
   revision: number;
   sources: CodeEditorSource[];
   analysisRoots: string[];

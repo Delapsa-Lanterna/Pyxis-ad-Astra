@@ -77,6 +77,10 @@ fn project_sources_describe_ready_references_without_starting_java() {
     project::set_reference_order(Vec::new()).unwrap();
     assert_eq!(sources(identity()).unwrap().composition_roots.len(), 3);
     project::set_reference_order(previous.order).unwrap();
+    assert_eq!(snapshot.tables.len(), sessions[0].table_summaries.len());
+    for (key, path) in &snapshot.tables {
+        assert_eq!(*path, sessions[0].table_summaries[key].path);
+    }
     assert_eq!(snapshot.sources.len(), 2);
     assert!(!snapshot.sources[0].read_only);
     assert!(snapshot.sources[1].read_only);
