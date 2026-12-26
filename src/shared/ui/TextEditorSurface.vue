@@ -115,7 +115,32 @@ function bind() {
     }),
     // Native composition mutations settle before the application's input finalizer captures text.
     EditorView.domEventHandlers({
-      beforeinput(event) {
+      beforeinput(event, editor) {
+        // 浏览器逐行改写可编辑 DOM 时会生成大量临时节点。整段输入直接复用当前选区和行尾事务。
+        // 指定其他替换范围的输入与输入法组词仍交给原生处理。
+        if (
+          event.inputType === 'insertText' &&
+          event.data &&
+          /[\r\n]/.test(event.data) &&
+          event.cancelable &&
+          !event.isComposing &&
+          !bound!.composing &&
+          !editor.state.readOnly
+        ) {
+          const ranges = event.getTargetRanges();
+          const target = ranges[0],
+            selection = editor.state.selection.main;
+          if (
+            target &&
+            (ranges.length > 1 ||
+              editor.posAtDOM(target.startContainer, target.startOffset) !== selection.from ||
+              editor.posAtDOM(target.endContainer, target.endOffset) !== selection.to)
+          )
+            return false;
+          event.preventDefault();
+          editor.dispatch({ ...editor.state.replaceSelection(event.data), userEvent: 'input.type', scrollIntoView: true });
+          return true;
+        }
         if (event.inputType !== 'historyUndo' && event.inputType !== 'historyRedo') return false;
         event.preventDefault();
         if (!props.disabled) {

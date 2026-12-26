@@ -3,7 +3,8 @@ import { afterEach, expect, it, vi, onTestFinished } from 'vitest';
 import { enableAutoUnmount, mount } from '@vue/test-utils';
 import { shallowRef } from 'vue';
 import { ViewPlugin } from '@codemirror/view';
-import { createTextDocument, readTextContent, textCompletions } from '@/shared/runtime/text-document';
+import { EditorSelection } from '@codemirror/state';
+import { createTextDocument, readTextContent, textCompletions, writeTextContent } from '@/shared/runtime/text-document';
 import { createFieldInputs } from '@/shared/runtime/field-inputs';
 import TextEditorSurface from './TextEditorSurface.vue';
 
@@ -121,5 +122,62 @@ it('keeps the live request through display changes, aborts it on handoff and rej
     wrapper.unmount();
     first.dispose();
     second.dispose();
+  }
+});
+
+it('applies direct multiline input as one edit at each selection and retains the file separators', () => {
+  const original = 'x\r\ny\r\nz';
+  const document = sampleDocument(original);
+  const wrapper = mount(TextEditorSurface, { props: { document } });
+  try {
+    const view = wrapper.vm.editorView()!;
+    view.dispatch({ selection: EditorSelection.create([EditorSelection.range(0, 1), EditorSelection.range(4, 5)]) });
+    const text = '星🪐\n  tail\t ';
+    const event = new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: text });
+    Object.defineProperty(event, 'getTargetRanges', { value: () => [] });
+    view.contentDOM.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    const part = text.replace('\n', '\r\n');
+    const expected = part + '\r\ny\r\n' + part;
+    expect(writeTextContent(document.content.value)).toBe(expected);
+    expect(view.state.selection.ranges.map((r) => r.head)).toEqual([text.length, text.length * 2 + 3]);
+    expect(document.undo()).toBe(true);
+    expect(writeTextContent(document.content.value)).toBe(original);
+    expect(document.redo()).toBe(true);
+    expect(writeTextContent(document.content.value)).toBe(expected);
+  } finally {
+    wrapper.unmount();
+    document.dispose();
+  }
+});
+
+it('leaves native composition, ordinary keys and explicit browser replacements in control', async () => {
+  const document = sampleDocument('Test');
+  const wrapper = mount(TextEditorSurface, { props: { document } });
+  try {
+    const view = wrapper.vm.editorView()!;
+    function direct(options: InputEventInit = {}, target?: Range) {
+      const event = new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: 'a\nb', ...options });
+      Object.defineProperty(event, 'getTargetRanges', { value: () => (target ? [target] : []) });
+      view.contentDOM.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+      expect(view.state.doc.toString()).toBe('Test');
+    }
+    direct({ data: 'a' });
+    direct({ inputType: 'insertFromPaste' });
+    direct({ isComposing: true });
+    direct({ cancelable: false });
+    const range = view.dom.ownerDocument.createRange();
+    range.selectNodeContents(view.contentDOM);
+    direct({}, range);
+    document.startComposition();
+    direct();
+    document.finishComposition();
+    await wrapper.setProps({ disabled: true });
+    direct();
+    expect(document.canUndo.value).toBe(false);
+  } finally {
+    wrapper.unmount();
+    document.dispose();
   }
 });
