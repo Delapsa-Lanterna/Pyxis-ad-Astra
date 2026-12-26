@@ -79,11 +79,13 @@
         },
         {
           "key": "statsScript",
+          "script": true,
           "label": "效果脚本",
           "type": "string"
         },
         {
           "key": "aiScript",
+          "script": true,
           "label": "AI 脚本",
           "type": "string",
           "visibleWhen": {

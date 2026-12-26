@@ -95,6 +95,10 @@ function parseField(id: string, path: string, raw: unknown): FieldSchema {
   if (isString(record.issueCode)) field.issueCode = record.issueCode;
   if (isString(record.issueMessage)) field.issueMessage = record.issueMessage;
   if (isBoolean(record.identity)) field.identity = record.identity;
+  if (record.script !== undefined) {
+    if (!isBoolean(record.script) || field.type !== 'string') throw new Error(`schema ${id} ${path}: 脚本标记必须用于字符串字段且为布尔值`);
+    field.script = record.script;
+  }
   if (record.visibleWhen !== undefined) field.visibleWhen = parseVisibility(record.visibleWhen);
   if (isString(record.description)) field.description = record.description;
   if (isBoolean(record.required)) field.required = record.required;

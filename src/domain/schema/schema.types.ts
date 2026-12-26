@@ -29,6 +29,7 @@ export interface FieldSchema {
   issueCode?: string;
   issueMessage?: string;
   identity?: boolean;
+  script?: boolean;
   key: string;
   type: FieldType;
   label: string;

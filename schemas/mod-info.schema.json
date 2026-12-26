@@ -162,6 +162,7 @@
         },
         {
           "key": "file.modPlugin",
+          "script": true,
           "type": "string",
           "label": "Mod 插件类",
           "description": "Mod 的主插件类全限定名 (Java class path)",

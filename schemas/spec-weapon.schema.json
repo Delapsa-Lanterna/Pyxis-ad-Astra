@@ -648,12 +648,14 @@
       "fields": [
         {
           "key": "everyFrameEffect",
+          "script": true,
           "label": "逐帧效果脚本",
           "type": "string",
           "default": ""
         },
         {
           "key": "beamEffect",
+          "script": true,
           "label": "光束效果脚本",
           "type": "string",
           "default": "",

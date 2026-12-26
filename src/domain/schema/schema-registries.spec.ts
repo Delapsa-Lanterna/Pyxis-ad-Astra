@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CSV_COLUMN_CONTROLS, FIELD_TYPE_SET, type FileSchema } from './schema.types';
+import { CSV_COLUMN_CONTROLS, FIELD_TYPE_SET, type FieldSchema, type FileSchema } from './schema.types';
 import { getSchema } from './config-schema-registry';
 import { getCsvColumnSchemas } from './csv-schema-registry';
 import { parseCsvValue } from './csv-value-validation';
@@ -10,6 +10,44 @@ const CONFIG_SCHEMA_IDS = Object.keys(import.meta.glob('../../../schemas/*.schem
 );
 
 describe('schema asset registries', () => {
+  it('identifies only declared script fields in specifications, settings and CSV columns', () => {
+    const paths: string[] = [];
+    function walk(id: string, field: FieldSchema) {
+      if (field.script) paths.push(id + '.' + field.key);
+      for (const child of [...(field.nested ?? []), field.item, field.valueSchema]) if (child) walk(id, child);
+    }
+    for (const id of CONFIG_SCHEMA_IDS) {
+      const schema = getSchema(id)!;
+      if (schema.root) walk(id, schema.root);
+      for (const section of schema.sections ?? []) for (const field of section.fields) walk(id, field);
+    }
+    expect(paths.sort()).toEqual([
+      'game-settings.className',
+      'mod-info.file.modPlugin',
+      'skill.script',
+      'spec-projectile.onFireEffect',
+      'spec-projectile.onHitEffect',
+      'spec-system.aiScript',
+      'spec-system.statsScript',
+      'spec-weapon.beamEffect',
+      'spec-weapon.everyFrameEffect',
+    ]);
+    expect(
+      TABLE_KEYS.flatMap((table) =>
+        getCsvColumnSchemas(table)
+          .filter((column) => column.script)
+          .map((column) => table + '.' + column.key),
+      ).sort(),
+    ).toEqual([
+      'abilities.ai',
+      'abilities.plugin',
+      'hullmods.script',
+      'industries.plugin',
+      'marketConditions.script',
+      'specialItems.plugin',
+      'submarkets.script',
+    ]);
+  });
   it('offers only game weapon group modes in variant editing', () => {
     const weaponGroups = getSchema('variant')!
       .sections!.flatMap((section) => section.fields)

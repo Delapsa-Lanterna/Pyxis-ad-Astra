@@ -649,12 +649,14 @@
       "fields": [
         {
           "key": "onFireEffect",
+          "script": true,
           "label": "发射效果脚本",
           "type": "string",
           "default": ""
         },
         {
           "key": "onHitEffect",
+          "script": true,
           "label": "命中效果脚本",
           "type": "string",
           "default": ""

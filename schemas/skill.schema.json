@@ -1,0 +1,113 @@
+{
+  "$schema": "pyxis-ad-astra/field-schema/v1",
+  "id": "skill",
+  "displayName": "技能规格",
+  "allowExtraFields": true,
+  "sections": [
+    {
+      "id": "basic",
+      "label": "基础信息",
+      "fields": [
+        {
+          "key": "id",
+          "label": "技能 ID",
+          "type": "string",
+          "identity": true
+        },
+        {
+          "key": "governingAptitude",
+          "label": "所属能力",
+          "type": "string"
+        },
+        {
+          "key": "compressHullmods",
+          "label": "合并船体插件",
+          "type": "boolean"
+        },
+        {
+          "key": "elite",
+          "label": "精英技能",
+          "type": "boolean"
+        },
+        {
+          "key": "scope",
+          "label": "作用范围",
+          "type": "string"
+        },
+        {
+          "key": "scopeStr",
+          "label": "范围说明",
+          "type": "string"
+        },
+        {
+          "key": "scope2",
+          "label": "第二作用范围",
+          "type": "string"
+        },
+        {
+          "key": "scopeStr2",
+          "label": "第二范围说明",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "id": "effects",
+      "label": "技能效果",
+      "fields": [
+        {
+          "key": "effectGroups",
+          "label": "效果组",
+          "type": "array",
+          "item": {
+            "key": "effectGroup",
+            "label": "效果组",
+            "type": "object",
+            "allowExtraFields": true,
+            "nested": [
+              {
+                "key": "name",
+                "label": "名称",
+                "type": "string"
+              },
+              {
+                "key": "requiredSkillLevel",
+                "label": "技能等级",
+                "type": "integer"
+              },
+              {
+                "key": "effectBasedOnLevel",
+                "label": "效果按等级变化",
+                "type": "boolean"
+              },
+              {
+                "key": "effects",
+                "label": "效果",
+                "type": "array",
+                "item": {
+                  "key": "effect",
+                  "label": "效果",
+                  "type": "object",
+                  "allowExtraFields": true,
+                  "nested": [
+                    {
+                      "key": "type",
+                      "label": "类型",
+                      "type": "string"
+                    },
+                    {
+                      "key": "script",
+                      "label": "效果脚本",
+                      "type": "string",
+                      "script": true
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

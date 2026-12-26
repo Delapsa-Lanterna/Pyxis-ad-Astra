@@ -21,6 +21,7 @@
 - `schemas/planets.schema.json`：星球规格字段和动态属性的字段模式资产。
 - `schemas/settings-exclusions.json`：同路径游戏设置组合时排除的字段名。
 - `schemas/ship-roles.schema.json`：舰船角色分配、备用角色及动态装配权重的共享字段模式。
+- `schemas/skill.schema.json`：技能规格、效果组和嵌套脚本声明。
 - `schemas/skin-hull-fields.json`：舰船标量属性与皮肤覆盖字段的映射资产。
 - `schemas/skin.schema.json`：皮肤字段模式资产。
 - `schemas/sounds.schema.json`：音效数组、声音组对象及音乐目录字段。
@@ -61,6 +62,7 @@
 - 来源声明提供可解释的名称和配置路径，实际候选由来源目录查询。
 - 值规则按字段定义解释类型、条件、初值、结构更新和路径。
 - Core 字段合并消费已经取得的发现记录，交付补全后的定义。
+- JSON 字符串字段的 `script` 与 CSV 列的同名标记交付 Java 类名语义，包含设置字典的值和技能效果组内的具体字段。
 - CSV schema 的 validation 分组交付整数列、必填值、必读列、脚本列与数值提醒边界，加载器将分组声明投影到列定义。
 - CSV 列的 `description` 交付字段纯文本说明，`summary` 交付字段速览选择，注册表按列声明顺序交付。
 - 项目会话、实体构造、保存校验和字段编辑消费同一套定义。

@@ -75,6 +75,7 @@
         "label": "插件",
         "valueSchema": {
           "key": "className",
+          "script": true,
           "type": "string",
           "label": "插件类名",
           "default": ""
