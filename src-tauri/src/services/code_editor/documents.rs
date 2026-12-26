@@ -1,5 +1,5 @@
 use crate::errors::{AppError, AppResult};
-use crate::io::{self, FileReadBatch, FsRootBoundary};
+use crate::io::{self, FileReadBatch, FsRootBoundary, PathReadBatch};
 use crate::models::code_editor::{CodeDestination, CodeDocument, CodeLocation};
 use crate::models::{ProjectManifest, WindowIdentity};
 use crate::parsers::game::text;
@@ -107,7 +107,7 @@ pub fn documents(
         ));
     }
     let root = authorized_root(identity, source)?;
-    let _paths = io::PathReadBatch::parents_only(root.root());
+    let _paths = PathReadBatch::parents_only(root.root());
     let reader = FileReadBatch::default();
     let mut result = Vec::with_capacity(paths.len());
     let mut bytes = 0;
