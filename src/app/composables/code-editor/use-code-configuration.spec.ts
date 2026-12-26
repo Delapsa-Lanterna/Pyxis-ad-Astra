@@ -6,12 +6,14 @@ import { initializeSettingsStore } from '@/stores/settings.store';
 import { createSettingsFixture } from '@/test/fixtures/settings';
 import { useTextFiles } from '@/app/composables/text-file-editing/use-text-files';
 import { useCodeProject } from './use-code-project';
+import { useGameCatalog } from './use-game-catalog';
 import { useCodeConfiguration } from './use-code-configuration';
 import { inspectBrowserDraft } from '@/test/browser/inspection';
 import type { EntityRecord } from '@/shared/types';
 
-const mocks = vi.hoisted(() => ({ load: vi.fn(), read: vi.fn(), records: vi.fn() }));
+const mocks = vi.hoisted(() => ({ load: vi.fn(), read: vi.fn(), records: vi.fn(), options: vi.fn(), images: vi.fn() }));
 vi.mock('@/services/text-file-editing.service', () => ({ loadTextFile: mocks.load }));
+vi.mock('@/services/source-catalog.service', () => ({ querySourceOptionCatalog: mocks.options, queryTextureDirectory: mocks.images }));
 vi.mock('@/services/entity-query.service', () => ({ queryEntityRecords: mocks.records }));
 vi.mock('@/services/code-editor.service', () => ({
   inspectCodeDocument: (format: string, text: string) => Promise.resolve(inspectBrowserDraft(format, text)),
@@ -53,7 +55,8 @@ async function setup() {
     const host = useTextFiles({ sessionId: 'local', modRoot: 'M:/mod' });
     const project = useCodeProject(async () => {});
     const catalog = useCodeConfiguration({ documents: host.documents, project });
-    return { host, project, catalog };
+    const game = useGameCatalog({ documents: host.documents, project });
+    return { host, project, catalog, game };
   });
   await Promise.all([value.host.ready, value.project.ready]);
   return value;
@@ -141,4 +144,41 @@ it('revokes a source read while the catalog is closing and rejects late answers'
   await finish();
   expect(catalog.index.value).toBeUndefined();
   expect(mocks.read).not.toHaveBeenCalled();
+});
+
+it('shares pending game catalogs, tracks configuration drafts and revokes late directory reads', async () => {
+  const { host, project, game } = await setup();
+  mocks.options.mockResolvedValue([
+    { origin: 'mod', options: [{ origin: 'mod', label: '灯 (test)', value: 'test', description: null, resourceRef: null }] },
+  ]);
+  const one = game.read('weapon', 'te');
+  expect(game.read('weapon', 'test')).toBe(one);
+  const catalog = await one;
+  expect(catalog?.complete).toBe(true);
+  expect(catalog?.choices.get('test')?.record?.relative).toBe('data/weapons/test.wpn');
+  expect(mocks.options).toHaveBeenCalledTimes(1);
+  await host.openFiles([{ path: 'M:/mod/src/Test.java' }]);
+  host.active.value!.setText('class Test {}');
+  expect(await game.read('weapon', '')).toBe(catalog);
+  await host.openFiles([{ path: 'M:/mod/data/weapons/test.wpn' }]);
+  host.active.value!.setText('{"id":"test","type":"ENERGY","size":"LARGE"}');
+  const draft = await game.read('weapon', 'test');
+  expect(draft?.choices.get('test')?.summary).toBe('ENERGY · LARGE');
+  expect(draft?.choices.get('test')?.record?.draft?.range('id')).toEqual({ start: 6, end: 12 });
+  expect(mocks.options).toHaveBeenCalledTimes(2);
+  let reply!: (value: []) => void;
+  mocks.images.mockImplementationOnce(() => new Promise<[]>((resolve) => (reply = resolve)));
+  const late = game.read('texture', 'graphics/a.png');
+  expect(game.read('texture', 'graphics/b.png')).toBe(late);
+  await flushPromises();
+  expect(mocks.images.mock.calls[0]?.slice(0, 2)).toEqual(['local', 'graphics']);
+  project.catalog.invalidate();
+  expect(mocks.images.mock.calls[0]![2].aborted).toBe(true);
+  reply([]);
+  expect(await late).toBeUndefined();
+  mocks.images.mockResolvedValue([]);
+  expect((await game.read('texture', 'graphics/b.png'))?.choices.size).toBe(0);
+  expect(mocks.images).toHaveBeenCalledTimes(2);
+  expect(await game.read('texture', '../a.png')).toBeUndefined();
+  expect(mocks.images).toHaveBeenCalledTimes(2);
 });

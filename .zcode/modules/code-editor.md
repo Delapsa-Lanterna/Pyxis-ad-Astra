@@ -53,10 +53,13 @@
 - `src/orchestrators/window-identity.orchestrator.ts`：部署目标预约与释放。
 - `src/services/entity-query.service.ts`：按来源批量读取物理配置记录。
 - `src/services/java-project.service.ts`：成功产物的类型化部署请求。
+- `src/services/source-catalog.service.ts`：实体来源、图片目录与所属资源引用。
 - `src/services/window.service.ts`：构建前跨窗口保存请求。
 - `src/shared/lib/errors.ts`：原始错误和位置转换。
 - `src/shared/lib/paths.ts`：文件路径比较及范围。
 - `src/shared/lib/starsector/`：表格身份列、业务行判定与单元格业务值。
+- `src/shared/runtime/cache-limits.ts`：来源目录的窗口预算。
+- `src/shared/runtime/cache.ts`：候选列表和进行中读取的共享与释放。
 - `src/shared/runtime/clipboard.runtime.ts`：复制文件位置与 Java 完整类名。
 - `src/shared/runtime/read-request.ts`：读取撤销判定。
 - `src/shared/runtime/text-content.ts`：文本内容、原始换行与位置换算。
@@ -112,6 +115,7 @@
 - 撤销与重做由焦点所在的正文或输入框消费。当前文件保存只交付可见正文，总览提供显式保存全部。Esc 按控件、浮层、结果面板与窗口逐层退出。
 - 快速导航共用一个输入框。Ctrl+P 按来源路径、文件名、词首和访问顺序筛选并接纳行列后缀，Ctrl+Shift+P 执行当前可用命令，Ctrl+Shift+O 定位当前文件符号，Ctrl+T 按当前项目、引用、Core 或全部来源定位结构符号，Ctrl+G 定位行列，F2 交付 Java 改名预览输入。
 - 路径条件按 Windows 文件名匹配，逗号分隔多项。单段匹配任意层级的名称，路径从项目根开始，`*` 与 `?` 匹配段内字符，`**` 跨任意层级，排除条件优先。项目搜索以显示换行匹配，结果与修改交付原文 UTF-16 区间。
+- 游戏候选消费当前工程按来源去重的正式目录。配套表格与文件来源分别保留，查询按实体类型和图片所在目录复用，相关配置草稿或来源变化后释放。物理使用位置复用字段引用规则，按真实键、数组下标和贴图路径定位原文。
 - 脚本引用只采集字段定义标记的类名。表格按来源顺序匹配首层整行并保留重号记录，配置按物理路径及组合层计算字段来源。结果区分生效、被覆盖、后序引用、重复行与组合失败，内部类使用二进制类名。
 - 配置索引由引用查看者按需共享。当前代码窗口的合法配置草稿覆盖已接纳记录并交付原文字面量范围；读取或解析失败单列诊断。来源或配置草稿变化结束旧投影，最后一个查看者离开后释放。
 - 结构分析只消费当前正文，单次上限 4 MiB。JSON 交付去除文件头标记后的游戏文档与字节区间，CSV 交付原始正文的 UTF-16 行起点与列终点，解析失败对应当前正文的 UTF-16 位置。
