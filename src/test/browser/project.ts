@@ -59,10 +59,14 @@ export function createWorkspaceProject(root: string, index: number, files = game
   let layerSources: () => GameSource[] = () => [];
   const history: T.FileHistorySnapshot = { revision: 0, undoStack: [], redoStack: [] };
   const directories = new Set<string>();
+  const jars = new Map<string, Pick<T.JavaArtifact, 'bytes' | 'fingerprint'>>();
   const snapshots: { text: Map<string, string>; fileChange?: BrowserFileChange }[] = [];
   const redos: typeof snapshots = [];
   let committed = new Map(textFiles);
-  const version = (path: string) => ({ path, fingerprint: textFiles.has(path) ? (versions.get(path) ?? '1') : null });
+  const version = (path: string) => ({
+    path,
+    fingerprint: jars.get(path)?.fingerprint ?? (textFiles.has(path) ? (versions.get(path) ?? '1') : null),
+  });
   function resources(kind: T.EntityKind | T.ResourceOwnerKind, id: string, data: T.RowData) {
     const result: Record<string, T.ResourceRef> = {};
     function image(key: string, value: T.JsonValue | undefined) {
@@ -338,7 +342,7 @@ export function createWorkspaceProject(root: string, index: number, files = game
     result.invalidation = { ...result.invalidation, session: target !== null, paths, tables: [...TABLE_KEYS] };
     if (fileChange?.rename) result.invalidation.renames = [fileChange.rename];
     result.sessionUpdates[0]!.content.invalidation = result.invalidation;
-    history.revision++;
+    if (!fileChange || changed.length) history.revision++;
     result.history = structuredClone(history);
     const previous = fileChange?.before;
     result.changes = changed.map((path) => ({
@@ -346,12 +350,16 @@ export function createWorkspaceProject(root: string, index: number, files = game
       beforePath: path,
       afterPath: path,
       beforeExists: previous
-        ? previous.text.has(path) || previous.directories.has(path) || previous.audio.has(path) || previous.images.has(path)
+        ? previous.jars.has(path) ||
+          previous.text.has(path) ||
+          previous.directories.has(path) ||
+          previous.audio.has(path) ||
+          previous.images.has(path)
         : committed.has(path),
-      afterExists: textFiles.has(path) || directories.has(path) || gameImages.has(path) || gameAudio.has(path),
+      afterExists: jars.has(path) || textFiles.has(path) || directories.has(path) || gameImages.has(path) || gameAudio.has(path),
       afterText: textFiles.get(path) ?? null,
-      beforeBinary: Boolean(previous?.images.has(path) || previous?.audio.has(path)),
-      afterBinary: gameImages.has(path) || gameAudio.has(path),
+      beforeBinary: Boolean(previous?.jars.has(path) || previous?.images.has(path) || previous?.audio.has(path)),
+      afterBinary: jars.has(path) || gameImages.has(path) || gameAudio.has(path),
       beforeFiles: [],
       afterFiles: [],
     }));
@@ -372,14 +380,14 @@ export function createWorkspaceProject(root: string, index: number, files = game
     if (!previous) return model.receipt(null);
     const { fileChange } = previous;
     if (fileChange) {
-      const before = browserDisk(root, textFiles, directories);
+      const before = browserDisk(root, textFiles, directories, jars);
       to.push({ text: before.text, fileChange: { ...fileChange, before } });
     } else to.push({ text: new Map(textFiles) });
     const stack = direction === 'undo' ? history.undoStack : history.redoStack;
     (direction === 'undo' ? history.redoStack : history.undoStack).push(stack.pop()!);
     if (fileChange) {
       const before = to.at(-1)!.fileChange!.before;
-      restoreDisk(root, textFiles, directories, fileChange.before);
+      restoreDisk(root, textFiles, directories, jars, fileChange.before);
       const rename = fileChange.rename;
       return write(null, null, fileChange.paths, {
         replay: true,
@@ -622,6 +630,7 @@ export function createWorkspaceProject(root: string, index: number, files = game
     entities,
     textFiles,
     directories,
+    jars,
     versions,
     history,
     snapshots,

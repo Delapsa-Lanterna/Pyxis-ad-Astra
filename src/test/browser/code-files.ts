@@ -1,21 +1,41 @@
 import { normalizeFsPath, normalizeRelPath } from '@/shared/lib/paths';
-import type { CodeFileChange, CodeFileOperation, CodeFilePreview } from '@/shared/types';
+import type { CodeFileChange, CodeFileOperation, CodeFilePreview, JavaArtifact } from '@/shared/types';
 import { gameAudio, gameImages } from './sample-data';
 import type { WorkspaceProject } from './project';
 
-export function browserDisk(root: string, text: Map<string, string>, directories: Set<string>) {
+export function browserDisk(
+  root: string,
+  text: Map<string, string>,
+  directories: Set<string>,
+  jars: Map<string, Pick<JavaArtifact, 'bytes' | 'fingerprint'>>,
+) {
   const local = (source: Map<string, string>) => new Map([...source].filter(([path]) => path.startsWith(root + '/')));
-  return { text: new Map(text), directories: new Set(directories), images: local(gameImages), audio: local(gameAudio) };
+  return {
+    jars: new Map(jars),
+    text: new Map(text),
+    directories: new Set(directories),
+    images: local(gameImages),
+    audio: local(gameAudio),
+  };
 }
 export type BrowserDisk = ReturnType<typeof browserDisk>;
 export interface BrowserFileChange {
   before: BrowserDisk;
+  deployed?: string;
   rename: [string, string] | null;
   paths: string[];
   label: string;
 }
 
-export function restoreDisk(root: string, text: Map<string, string>, directories: Set<string>, snapshot: BrowserDisk) {
+export function restoreDisk(
+  root: string,
+  text: Map<string, string>,
+  directories: Set<string>,
+  jars: BrowserDisk['jars'],
+  snapshot: BrowserDisk,
+) {
+  jars.clear();
+  for (const [path, jar] of snapshot.jars) jars.set(path, jar);
   directories.clear();
   for (const directory of snapshot.directories) directories.add(directory);
   for (const [files, saved] of [
@@ -31,11 +51,8 @@ export function restoreDisk(root: string, text: Map<string, string>, directories
 const parent = (path: string) => path.slice(0, path.lastIndexOf('/'));
 const within = (path: string, base: string) => path === base || path.startsWith(base + '/');
 const reviews = new WeakMap<WorkspaceProject, { review: string; contents: string }>();
-function prepare(project: WorkspaceProject, operation: CodeFileOperation) {
-  const { modRoot, sessionId } = project.manifest,
-    prefix = modRoot + '/';
-  const disk = browserDisk(modRoot, project.textFiles, project.directories);
-  const files = [...disk.text.keys(), ...disk.images.keys(), ...disk.audio.keys()].sort();
+function browserPaths(disk: BrowserDisk, modRoot: string) {
+  const files = [...disk.text.keys(), ...disk.images.keys(), ...disk.audio.keys(), ...disk.jars.keys()].sort();
   const includeParents = (path: string) => {
     for (let dir = parent(path); dir.length > modRoot.length; dir = parent(dir)) disk.directories.add(dir);
   };
@@ -56,6 +73,22 @@ function prepare(project: WorkspaceProject, operation: CodeFileOperation) {
     }
     return result;
   };
+  return { files, names, path };
+}
+
+export function browserDeployPath(project: WorkspaceProject, relative: string) {
+  const { modRoot } = project.manifest;
+  const disk = browserDisk(project.manifest.modRoot, project.textFiles, project.directories, project.jars);
+  const target = browserPaths(disk, modRoot).path(relative);
+  if (disk.directories.has(target) || disk.images.has(target) || disk.audio.has(target)) throw new Error('请选择本项目的加载目标');
+  return target;
+}
+
+function prepare(project: WorkspaceProject, operation: CodeFileOperation) {
+  const { modRoot, sessionId } = project.manifest,
+    prefix = modRoot + '/';
+  const disk = browserDisk(modRoot, project.textFiles, project.directories, project.jars);
+  const { files, names, path } = browserPaths(disk, modRoot);
   const source = 'source' in operation ? path(operation.source) : null;
   const target = 'target' in operation ? path(operation.target, true) : null;
   if (source && !names.has(normalizeFsPath(source))) throw new Error('文件已删除或移动');
@@ -78,7 +111,10 @@ function prepare(project: WorkspaceProject, operation: CodeFileOperation) {
   }
   const content = selected.map((item) => (operation.kind === 'createFile' ? operation.text : disk.text.get(item)));
   const encoder = new TextEncoder();
-  const bytes = content.reduce<number>((size, value) => size + (value === undefined ? 0 : encoder.encode(value).length), 0);
+  const bytes = content.reduce<number>(
+    (size, value, i) => size + (value === undefined ? (disk.jars.get(selected[i]!)?.bytes ?? 0) : encoder.encode(value).length),
+    0,
+  );
   if (bytes > 32 * 1024 * 1024 || selected.length + directories.length > 4097) throw new Error('文件操作范围过大，请分批处理');
   const relative = (item: string) => item.slice(prefix.length);
   const preview: CodeFilePreview = {
@@ -95,7 +131,7 @@ function prepare(project: WorkspaceProject, operation: CodeFileOperation) {
   const contents = JSON.stringify([
     operation,
     directories,
-    selected.map((item, i) => [item, content[i] ?? disk.images.get(item) ?? disk.audio.get(item)]),
+    selected.map((item, i) => [item, content[i] ?? disk.images.get(item) ?? disk.audio.get(item) ?? disk.jars.get(item)]),
   ]);
   return { source, target, selected, directories, preview, disk, contents };
 }
@@ -125,7 +161,7 @@ export function changeBrowserFiles(project: WorkspaceProject, change: CodeFileCh
   )
     throw new Error('文件操作范围或内容已变化，请重新预览');
   reviews.delete(project);
-  const before = browserDisk(change.modRoot, project.textFiles, project.directories);
+  const before = browserDisk(change.modRoot, project.textFiles, project.directories, project.jars);
   const { operation } = change;
   const paths = new Set<string>();
   if (source) {
@@ -142,6 +178,12 @@ export function changeBrowserFiles(project: WorkspaceProject, change: CodeFileCh
     }
     for (const item of selected) {
       const destination = transfer(item);
+      const jar = disk.jars.get(item);
+      if (jar) {
+        if (destination) disk.jars.set(destination, jar);
+        if (operation.kind !== 'copy') disk.jars.delete(item);
+        continue;
+      }
       const storage = disk.text.has(item) ? disk.text : disk.images.has(item) ? disk.images : disk.audio;
       if (destination) storage.set(destination, storage.get(item)!);
       if (operation.kind !== 'copy') storage.delete(item);
@@ -156,7 +198,7 @@ export function changeBrowserFiles(project: WorkspaceProject, change: CodeFileCh
       paths.add(target!);
     }
   }
-  restoreDisk(change.modRoot, project.textFiles, project.directories, disk);
+  restoreDisk(change.modRoot, project.textFiles, project.directories, project.jars, disk);
   return project.write(null, null, [...paths], {
     fileChange: {
       before,

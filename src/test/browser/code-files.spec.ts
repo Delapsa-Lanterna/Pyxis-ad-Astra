@@ -1,7 +1,17 @@
 import { describe, it, expect } from 'vitest';
 import { createBrowserWorkspace } from './workspace-runtime';
 import { gameAudio, workspaceRoots } from './preview/game-files';
-import type { CodeFileOperation, CodeFilePreview, WriteResult, WindowRequestReceipt } from '@/shared/types';
+import type {
+  JavaDeploy,
+  JavaDeployState,
+  JavaDeployPreview,
+  JavaProjectAction,
+  JavaProjectSnapshot,
+  CodeFileOperation,
+  CodeFilePreview,
+  WriteResult,
+  WindowRequestReceipt,
+} from '@/shared/types';
 
 async function fixture() {
   const workspace = createBrowserWorkspace(),
@@ -27,10 +37,83 @@ async function fixture() {
     }) as Promise<WriteResult>;
   const apply = async (operation: CodeFileOperation) => save('change_code_files', (await preview(operation)).request);
   const replay = (direction: 'undo' | 'redo') => save('apply_file_change_set', { direction, sessionId, modRoot });
-  return { workspace, root, project, preview, apply, replay, save };
+  return { workspace, label, root, project, preview, apply, replay, save };
 }
 
 describe('project file operations', () => {
+  it('preserves declared order and merges aliases of the primary JAR', async () => {
+    const { workspace, label, project } = await fixture();
+    project.manifest.modInfo!.jars = ['lib/b.jar', 'lib/a.jar', 'LIB/A.JAR'];
+    const run = (action: JavaProjectAction) => workspace.invoke(label, 'java_project', { action }) as Promise<JavaProjectSnapshot>;
+    const { settings } = await run({ kind: 'read' });
+    expect((await run({ kind: 'save', settings: { ...settings, primaryJar: 'lib/B.jar' } })).deployTargets).toEqual([
+      'lib/b.jar',
+      'lib/a.jar',
+    ]);
+    expect((await run({ kind: 'save', settings: { ...settings, primaryJar: 'lib/other.jar' } })).deployTargets).toEqual([
+      'lib/b.jar',
+      'lib/a.jar',
+      'lib/other.jar',
+    ]);
+    expect(await workspace.invoke(label, 'inspect_java_deployment', { target: 'lib/b.jar' })).toMatchObject({ declared: true });
+  });
+  it('checks JAR versions and preserves unrelated edits across deployment, restoration and replay', async () => {
+    const { workspace, label, root, project, save, preview, apply, replay } = await fixture();
+    const target = 'jars/check.jar',
+      path = root + '/' + target;
+    const run = (action: JavaProjectAction) => workspace.invoke(label, 'java_project', { action }) as Promise<JavaProjectSnapshot>;
+    const inspect = () => workspace.invoke(label, 'inspect_java_deployment', { target }) as Promise<JavaDeployState>;
+    const review = (artifact: JavaDeploy['artifact']) =>
+      workspace.invoke(label, 'preview_java_deployment', { target, artifact }) as Promise<JavaDeployPreview>;
+    const deploy = (review: JavaDeployPreview) => save('deploy_java_artifact', review.request);
+    const initial = await run({ kind: 'read' });
+    await run({ kind: 'save', settings: { ...initial.settings, primaryJar: target } });
+    const build = async () =>
+      (await run({ kind: 'build', tasks: [], arguments: [], online: false, configuration: initial.configuration! })).build!.artifacts[0]!;
+    expect(await inspect()).toMatchObject({ bytes: 0, declared: false, previous: null, history: [], target: { path, fingerprint: null } });
+    await expect(workspace.invoke('main', 'inspect_java_deployment', { target })).rejects.toThrow('当前项目');
+    await expect(workspace.invoke(label, 'inspect_java_deployment', { target: 'other.jar' })).rejects.toThrow('加载目标');
+    const first = await build(),
+      capture = await review(first.id);
+    const installed = await deploy(capture);
+    expect(installed.changes).toMatchObject([{ beforeExists: false, afterExists: true, afterBinary: true }]);
+    expect(project.version(path).fingerprint).toBe(first.fingerprint);
+    expect((await run({ kind: 'read' })).build?.inputsChanged).toBe(false);
+    await expect(deploy(capture)).rejects.toThrow('已变化');
+    const repeat = await deploy(await review(first.id));
+    expect(repeat.changes).toHaveLength(0);
+    expect(repeat.history).toEqual(installed.history);
+    expect((await inspect()).previous).toBeNull();
+    await apply({ kind: 'createFile', target: 'src/Update.java', text: 'class Update {}' });
+    expect((await run({ kind: 'read' })).build?.inputsChanged).toBe(true);
+    const second = await build();
+    await expect(review(first.id)).rejects.toThrow('构建产物已变化');
+    await deploy(await review(second.id));
+    const state = await inspect();
+    expect(state.history.map((item) => item.label)).toEqual(['部署 Java 产物', '部署 Java 产物']);
+    expect(state.previous?.entryId).toBe(state.history[0]!.id);
+    const stale = await review(state.previous!);
+    await apply({ kind: 'createFile', target: 'note.txt', text: '保留' });
+    await expect(deploy(stale)).rejects.toThrow('文件历史已更新');
+    const restore = await review((await inspect()).previous!);
+    expect(restore.source.fingerprint).toBe(first.fingerprint);
+    await deploy(restore);
+    expect(project.version(path).fingerprint).toBe(first.fingerprint);
+    await replay('undo');
+    expect(project.version(path).fingerprint).toBe(second.fingerprint);
+    await replay('redo');
+    expect(project.version(path).fingerprint).toBe(first.fingerprint);
+    expect(project.textFiles.get(root + '/note.txt')).toBe('保留');
+    const copy = { kind: 'copy', source: target, target: 'backup.jar' } as const;
+    expect((await preview(copy)).bytes).toBe(first.bytes);
+    await apply(copy);
+    expect(project.version(root + '/backup.jar').fingerprint).toBe(first.fingerprint);
+    await apply({ kind: 'move', source: target, target: 'old.jar' });
+    expect((await inspect()).previous).toBeNull();
+    await replay('undo');
+    expect((await inspect()).previous).toBeTruthy();
+    expect(project.version(path).fingerprint).toBe(first.fingerprint);
+  });
   it('keeps empty folders, content, case and both replay directions', async () => {
     const { root, project, apply, replay, preview } = await fixture();
     await apply({ kind: 'createDirectory', target: 'sample/empty' });

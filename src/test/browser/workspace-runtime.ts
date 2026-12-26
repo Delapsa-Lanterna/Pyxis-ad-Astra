@@ -414,11 +414,20 @@ export function createBrowserWorkspace(
     let result: unknown;
     switch (command) {
       case 'preview_code_files':
+      case 'inspect_java_deployment':
+      case 'preview_java_deployment':
+      case 'deploy_java_artifact':
       case 'change_code_files': {
         const identity = current.context?.identity;
         if (identity?.type !== 'code-editor' || identity.sessionId !== sessionId) throw new Error('文件操作仅适用于当前项目');
         if (command === 'preview_code_files') return previewBrowserFiles(receiver, args.operation as T.CodeFileOperation);
-        result = changeBrowserFiles(receiver, payload as unknown as T.CodeFileChange);
+        if (command === 'inspect_java_deployment') return javaProject.inspect(receiver, String(args.target));
+        if (command === 'preview_java_deployment')
+          return javaProject.preview(receiver, args.artifact as T.JavaDeploy['artifact'], String(args.target));
+        result =
+          command === 'deploy_java_artifact'
+            ? javaProject.deploy(receiver, payload as unknown as T.JavaDeploy)
+            : changeBrowserFiles(receiver, payload as unknown as T.CodeFileChange);
         break;
       }
       case 'locate_code_record': {
@@ -502,8 +511,6 @@ export function createBrowserWorkspace(
       }
       case 'java_project':
         return javaProject.run(receiver, args.action as JavaProjectAction);
-      case 'preview_java_deployment':
-        return javaProject.preview(receiver, String(args.artifact), String(args.target));
       case 'get_window_bootstrap':
         return current.context
           ? {
@@ -1063,7 +1070,7 @@ export function createBrowserWorkspace(
         const directory = command === 'code_editor_core_files' ? null : (payload.directory as string | null);
         const prefix = directory ? directory + '/' : '';
         const root = source.manifest.modRoot + '/';
-        const files = new Set([...source.textFiles.keys(), ...gameImages.keys(), ...gameAudio.keys()]);
+        const files = new Set([...source.textFiles.keys(), ...source.jars.keys(), ...gameImages.keys(), ...gameAudio.keys()]);
         const query = command === 'query_file_search' ? String(payload.query).trim() : null;
         const needle = query?.toLowerCase();
         const candidates = new Set<string>();
@@ -1100,7 +1107,7 @@ export function createBrowserWorkspace(
               relPath,
               name: relPath.slice(slash + 1),
               kind: files.has(path) ? 'file' : 'directory',
-              sizeBytes: text === undefined ? null : encoder.encode(text).byteLength,
+              sizeBytes: text === undefined ? (source.jars.get(path)?.bytes ?? null) : encoder.encode(text).byteLength,
               modifiedAt: null,
             });
             if (query === null || slash < 0) break;

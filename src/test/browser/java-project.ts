@@ -1,11 +1,22 @@
-import type { JavaProjectAction, JavaProjectSnapshot, JavaDeployPreview, JavaProjectChange } from '@/shared/types/java-project.types';
-import type { createWorkspaceProject } from './project';
+import type {
+  JavaProjectAction,
+  JavaProjectSnapshot,
+  JavaDeployPreview,
+  JavaDeploy,
+  JavaArtifact,
+  JavaDeployState,
+  JavaProjectChange,
+} from '@/shared/types/java-project.types';
+import type { WorkspaceProject } from './project';
+import { browserDisk, browserDeployPath } from './code-files';
+import { stableDeepEqual } from '@/shared/lib/stable-compare';
 
 import { normalizeFsPath, pathBelongsToRoot, relativePathFromRoot } from '@/shared/lib/paths';
 
+const deployLabel = '部署 Java 产物';
 export function createJavaProjectPreview() {
   const entries = new Map<string, JavaProjectSnapshot>();
-  function run(project: ReturnType<typeof createWorkspaceProject>, action: JavaProjectAction) {
+  function run(project: WorkspaceProject, action: JavaProjectAction) {
     const root = project.manifest.modRoot;
     let entry = entries.get(root);
     if (!entry) {
@@ -64,13 +75,21 @@ export function createJavaProjectPreview() {
       ];
     }
     if (action.kind === 'save') {
-      entry.settings = action.settings;
-      entry.primaryJar = action.settings.primaryJar;
-      entry.deployTargets = action.settings.primaryJar ? [action.settings.primaryJar] : [];
       entry.phase = 'succeeded';
       entry.sources = (action.settings.sources ?? ['src']).map((path) => (path.startsWith(root) ? path : root + '/' + path));
       entry.revision++;
     }
+    const jars = project.manifest.modInfo?.jars;
+    entry.gameJars = Array.isArray(jars) ? jars.filter((jar): jar is string => typeof jar === 'string') : [];
+    entry.primaryJar = entry.settings.primaryJar ?? (entry.gameJars.length === 1 ? entry.gameJars[0]! : null);
+    const targets = entry.settings.primaryJar ? [...entry.gameJars, entry.settings.primaryJar] : entry.gameJars;
+    const seen = new Set<string>();
+    entry.deployTargets = targets.filter((path) => {
+      const key = normalizeFsPath(path);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
     if (action.kind === 'detect') {
       entry.taskMode = entry.settings.buildMode;
       entry.taskId = 'preview-detect';
@@ -82,6 +101,7 @@ export function createJavaProjectPreview() {
       entry.taskMode = entry.settings.buildMode;
       entry.taskId = 'preview-build';
       entry.operation = action;
+      const suffix = entry.build ? '-' + entry.revision : '';
       entry.build = {
         mode: entry.settings.buildMode,
         id: 'preview-build',
@@ -91,7 +111,14 @@ export function createJavaProjectPreview() {
         artifacts:
           entry.mode === 'gradle'
             ? []
-            : [{ id: 'preview-jar', path: root + '/tool-output/sample.jar', bytes: 842, fingerprint: 'preview-artifact' }],
+            : [
+                {
+                  id: 'preview-jar' + suffix,
+                  path: root + '/tool-output/sample.jar',
+                  bytes: 842,
+                  fingerprint: 'preview-artifact' + suffix,
+                },
+              ],
       };
       entry.phase = 'succeeded';
       entry.task = entry.build.task;
@@ -101,9 +128,88 @@ export function createJavaProjectPreview() {
     }
     return entry;
   }
+  function inspect(project: WorkspaceProject, target: string): JavaDeployState {
+    const entry = run(project, { kind: 'read' });
+    const path = browserDeployPath(project, target);
+    if (!entry.deployTargets.includes(target)) throw new Error('请选择本项目的加载目标');
+    const writes = project.history.undoStack;
+    let last = writes.length - 1;
+    while (last >= 0 && !writes[last]!.paths.some((affected) => pathBelongsToRoot(path, affected))) last--;
+    const change = project.snapshots[last]?.fileChange;
+    const jar = project.jars.get(path);
+    return {
+      target: project.version(path),
+      bytes: jar?.bytes ?? new TextEncoder().encode(project.textFiles.get(path) ?? '').length,
+      declared: entry.gameJars.includes(target),
+      changedArtifacts: [],
+      history: writes.filter((item) => item.label === deployLabel && item.paths.includes(path)).reverse(),
+      previous:
+        change?.deployed && (change.before.jars.has(path) || change.before.text.has(path))
+          ? { entryId: writes[last]!.id, revision: project.history.revision }
+          : null,
+    };
+  }
+  function resolve(project: WorkspaceProject, artifact: JavaDeploy['artifact'], target: string) {
+    const { sessionId, modRoot } = project.manifest;
+    const state = inspect(project, target);
+    const path = state.target.path;
+    let source: JavaArtifact | undefined, content: string | undefined;
+    if (typeof artifact === 'string') {
+      source = entries.get(modRoot)!.build?.artifacts.find((item) => item.id === artifact);
+      if (!source) throw new Error('构建产物已变化，请重新选择');
+    } else {
+      if (!stableDeepEqual(artifact, state.previous)) throw new Error('文件历史已更新，请重新确认');
+      const change = project.snapshots[project.history.undoStack.findIndex((item) => item.id === artifact.entryId)]!.fileChange!;
+      if (change.deployed !== state.target.fingerprint) throw new Error('部署目标已变化，请重新确认');
+      const previous = change.before.jars.get(path);
+      content = change.before.text.get(path);
+      source = {
+        id: String(artifact.entryId),
+        path,
+        bytes: previous?.bytes ?? new TextEncoder().encode(content).length,
+        fingerprint: previous?.fingerprint ?? 'text-' + artifact.entryId,
+      };
+    }
+    const preview: JavaDeployPreview = {
+      source,
+      exists: state.target.fingerprint !== null,
+      declared: state.declared,
+      targetBytes: state.bytes,
+      request: { sessionId, modRoot, artifact, target, baseVersions: [state.target] },
+    };
+    return { preview, content };
+  }
+  function deploy(project: WorkspaceProject, input: JavaDeploy) {
+    const { artifact, target } = input;
+    const {
+      preview: { source, request },
+      content: text,
+    } = resolve(project, artifact, target);
+    if (!stableDeepEqual(input, request)) throw new Error('部署目标或内容已变化，请重新确认');
+    const current = request.baseVersions[0]!,
+      path = current.path;
+    const before = browserDisk(project.manifest.modRoot, project.textFiles, project.directories, project.jars);
+    const paths = current.fingerprint === source.fingerprint ? [] : [path];
+    if (paths.length) {
+      if (text !== undefined) {
+        project.jars.delete(path);
+        project.textFiles.set(path, text);
+      } else {
+        project.textFiles.delete(path);
+        project.jars.set(path, { bytes: source.bytes, fingerprint: source.fingerprint });
+      }
+    }
+    return project.write(null, null, paths, {
+      fileChange: { label: deployLabel, paths, rename: null, before, deployed: source.fingerprint },
+    });
+  }
+
   return {
     run,
-    changed(project: ReturnType<typeof createWorkspaceProject>, paths: string[]): JavaProjectChange | undefined {
+    inspect,
+    preview: (project: WorkspaceProject, artifact: JavaDeploy['artifact'], target: string) => resolve(project, artifact, target).preview,
+    deploy,
+    changed(project: WorkspaceProject, paths: string[]): JavaProjectChange | undefined {
       const { modRoot, sessionId } = project.manifest,
         snapshot = entries.get(modRoot);
       if (!snapshot) return;
@@ -127,23 +233,9 @@ export function createJavaProjectPreview() {
           [...snapshot.sources, ...snapshot.libraries, ...snapshot.buildFiles].some((input) => pathBelongsToRoot(input, path))
         );
       });
+      if (snapshot.build && (sourcePaths.length || paths.some((path) => [...snapshot.buildFiles, ...snapshot.libraries].includes(path))))
+        snapshot.build.inputsChanged = true;
       return configuration || sourcePaths.length ? { modRoot, sessions: [sessionId], sourcePaths, configuration } : undefined;
-    },
-    preview(project: ReturnType<typeof createWorkspaceProject>, artifact: string, target: string): JavaDeployPreview {
-      const source = entries.get(project.manifest.modRoot)!.build!.artifacts.find((entry) => entry.id === artifact)!;
-      return {
-        source,
-        exists: false,
-        declared: entries.get(project.manifest.modRoot)!.gameJars.includes(target),
-        targetBytes: 0,
-        request: {
-          sessionId: project.manifest.sessionId,
-          modRoot: project.manifest.modRoot,
-          artifact,
-          target,
-          baseVersions: [project.version(project.manifest.modRoot + '/' + target)],
-        },
-      };
     },
   };
 }
