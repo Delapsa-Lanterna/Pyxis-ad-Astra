@@ -21,7 +21,7 @@ function keyText(key: FileText) {
   return typeof key === 'string' ? key : (projectJsonValue({ kind: 'text', value: key }) as string);
 }
 function address(base: string, key: string) {
-  return base ? base + '[' + JSON.stringify(key) + ']' : key;
+  return base || !key || /[.[\]]/.test(key) ? base + '[' + JSON.stringify(key) + ']' : key;
 }
 // Native spans are byte offsets. Keep the parser's tree and descend only along the cursor path.
 export function codeJsonFields(file: JsonFileContent, text: string, relative: string) {

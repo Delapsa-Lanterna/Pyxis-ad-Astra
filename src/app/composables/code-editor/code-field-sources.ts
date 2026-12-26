@@ -77,11 +77,11 @@ export function codeSlotIssues(entries: JsonPoint[], layout?: SlotLayout) {
 export function codeSchemaIssues(fields: JsonFields) {
   const { data, schema, positions } = fields;
   if (!schema) return [];
-  const wrapped = schema.prefix ? { file: data } : data;
+  const wrapped = schema.wrapper ? { [schema.wrapper]: data } : data;
   const issues: FieldIssue[] = [];
   for (const issue of schemaDocumentIssues(schema.schema, wrapped, true)) {
     const path = compositionPath(issue.path);
-    if (schema.prefix) path.shift();
+    if (schema.wrapper && path.shift() !== schema.wrapper) continue;
     const range = positions.field(path);
     if (range) issues.push({ range, message: issue.message, severity: 'warning' });
   }

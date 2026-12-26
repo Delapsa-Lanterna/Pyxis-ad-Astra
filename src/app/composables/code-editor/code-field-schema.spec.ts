@@ -16,12 +16,29 @@ it('selects file schemas by exact game path or entity extension', () => {
     ['a.skin', 'skin'],
     ['a.variant', 'variant'],
     ['a.skill', 'skill'],
+    ['Data\\Missions\\alpha\\Descriptor.json', 'mission'],
   ] as const)
     expect(codeSchema(path, {})?.schema.id, path).toBe(id);
-  for (const other of ['test/mod_info.json', 'settings.json', 'config/strings.json', 'sample.json', 'ship', 'a.json.bak'])
+  for (const other of [
+    'test/mod_info.json',
+    'settings.json',
+    'config/strings.json',
+    'sample.json',
+    'ship',
+    'a.json.bak',
+    'data/missions/descriptor.json',
+    'descriptor.json',
+    'data/missions/a/b/descriptor.json',
+  ])
     expect(codeSchema(other, {}), other).toBeUndefined();
   expect(codeSchema('mod_info.json', {})!.root.nested?.find((x) => x.key === 'modPlugin')?.script).toBe(true);
   expect(codeSchema('a.faction', {})!.root.nested?.some((x) => x.key === 'displayName')).toBe(true);
+});
+it('binds descriptor fields independently of the mission list and description text', () => {
+  const schema = codeSchema('data/missions/Alpha/descriptor.json', {})!;
+  expect(schema.mission).toBe('Alpha');
+  expect(schema.wrapper).toBe('descriptor');
+  expect(schema.root.nested?.map((x) => x.key)).toEqual(['title', 'difficulty', 'icon', 'background']);
 });
 it('projects flattened field paths and shared definitions without mutating the registry', () => {
   const before = JSON.stringify(entitySchema('ship'));

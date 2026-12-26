@@ -1,6 +1,6 @@
 import { referenceKind } from '@/domain/schema/entity-uses';
 import { compositionPath } from '@/domain/json-composition';
-import { entitySchema, schemaForSource } from '@/domain/schema/config-schema-registry';
+import { entitySchema, getSchema, schemaForSource } from '@/domain/schema/config-schema-registry';
 import { schemaFieldVariant, schemaFieldVisible } from '@/domain/schema/schema-values';
 import type { FieldSchema, FileSchema } from '@/domain/schema/schema.types';
 import type { EntityRecordKind, RowData } from '@/shared/types';
@@ -19,7 +19,8 @@ const suffixes = new Map<string, EntityRecordKind>([
 export interface CodeSchema {
   schema: FileSchema;
   kind?: EntityRecordKind;
-  prefix: string;
+  wrapper?: 'file' | 'descriptor';
+  mission?: string;
   root: FieldSchema;
   visible: (field: FieldSchema) => boolean;
 }
@@ -53,16 +54,22 @@ function extraFields(schema: FileSchema, kind?: EntityRecordKind) {
 // Sections use flattened paths such as engineSpec.maxSpeed and center[0]. Keep the schema immutable.
 export function codeSchema(relative: string, data: RowData): CodeSchema | undefined {
   const kind = suffixes.get(relative.match(/\.([^./\\]+)$/)?.[1]?.toLowerCase() ?? '');
-  const schema = kind ? entitySchema(kind) : schemaForSource(relative);
+  const mission = /^data[\\/]missions[\\/]([^\\/]+)[\\/]descriptor\.json$/i.exec(relative)?.[1];
+  const schema = kind ? entitySchema(kind) : mission ? getSchema('mission') : schemaForSource(relative);
   if (!schema) return;
-  const prefix = kind === 'faction' || schema.id === 'mod-info' || schema.root?.key === 'file' ? 'file.' : '';
-  const content = prefix ? { file: data } : data;
+  const wrapper = mission
+    ? 'descriptor'
+    : kind === 'faction' || schema.id === 'mod-info' || schema.root?.key === 'file'
+      ? 'file'
+      : undefined;
+  const content = wrapper ? { [wrapper]: data } : data;
   const root: FieldSchema = schema.root ?? { key: '', label: schema.displayName ?? schema.id, type: 'object', nested: [] };
   const hidden = new Set<FieldSchema>();
   if (!schema.root) {
     const seen = new Set<string>();
     function append(item: FieldSchema, show: boolean) {
-      const raw = prefix && item.key.startsWith(prefix) ? item.key.slice(prefix.length) : item.key;
+      if (wrapper && !item.key.startsWith(wrapper + '.')) return;
+      const raw = wrapper ? item.key.slice(wrapper.length + 1) : item.key;
       if (seen.has(raw)) return;
       seen.add(raw);
       const keys = compositionPath(raw);
@@ -93,7 +100,7 @@ export function codeSchema(relative: string, data: RowData): CodeSchema | undefi
     }
     for (const extra of extraFields(schema, kind)) append(extra, true);
   }
-  return { schema, kind, prefix, root, visible: (field) => !hidden.has(field) && schemaFieldVisible(field.visibleWhen, content) };
+  return { schema, kind, wrapper, mission, root, visible: (field) => !hidden.has(field) && schemaFieldVisible(field.visibleWhen, content) };
 }
 
 export function childSchema(parent: FieldSchema | undefined, key: string, value: unknown, array: boolean) {
@@ -111,5 +118,6 @@ export function childSchema(parent: FieldSchema | undefined, key: string, value:
 }
 
 export function fieldGameTarget(field?: FieldSchema) {
-  return field?.type === 'path-image' ? 'texture' : referenceKind(field?.source);
+  // Mission icons resolve against the descriptor directory, outside the shared graphics catalogue.
+  return field?.type === 'path-image' && field.pathBase !== 'mission' ? 'texture' : referenceKind(field?.source);
 }

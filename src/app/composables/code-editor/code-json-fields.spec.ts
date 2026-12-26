@@ -67,3 +67,12 @@ it('seeks wide configurations without line splitting or key-value confusion', ()
   }
   expect(parsed.references().slots).toHaveLength(5000);
 });
+
+it('addresses punctuation in top-level dictionary keys and scopes mission icons to their own directory', () => {
+  const text = '{"Group.A":{"key.name":"Value"}}';
+  expect(inspect('data/strings/strings.json', text).locate(text.indexOf('Value'))?.path).toBe('["Group.A"]["key.name"]');
+  const source = '{"title":"Demo","icon":"icon.jpg","background":"graphics/backgrounds/world.jpg"}';
+  const mission = inspect('data/missions/demo/descriptor.json', source);
+  expect(mission.locate(source.indexOf('Demo'))?.field?.key).toBe('title');
+  expect(mission.references().games.map((x) => x.value)).toEqual(['graphics/backgrounds/world.jpg']);
+});
