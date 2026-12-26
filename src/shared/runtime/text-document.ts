@@ -262,6 +262,9 @@ export function createTextDocument(
       stopInput = inputs.registerFinalizer(() => pendingInput);
     },
     finishComposition,
+    get composing() {
+      return !!pendingInput;
+    },
     async waitForInput() {
       await pendingInput;
     },

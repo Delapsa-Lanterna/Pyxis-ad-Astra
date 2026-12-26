@@ -1,4 +1,4 @@
-import { computed, onScopeDispose, shallowReactive, shallowRef } from 'vue';
+import { computed, onScopeDispose, shallowReactive, shallowRef, watch } from 'vue';
 import { createTextFile, type TextFile } from '@/app/composables/text-file-editing/use-text-file';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import { useFieldInputActions } from '@/app/composables/use-field-input-actions';
@@ -25,6 +25,80 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
     ),
   );
   let disposed = false;
+  const preview = shallowRef<TextFile | null>(null);
+  const pinned = shallowReactive(new Set<TextFile>());
+  const recent = shallowRef<TextFile[]>([]);
+  const closed = shallowReactive<(TextFileOpen & { readOnly: boolean })[]>([]);
+  watch(
+    active,
+    (file) => {
+      if (file) recent.value = [file, ...recent.value.filter((item) => item !== file)];
+    },
+    { flush: 'sync' },
+  );
+  watch(
+    () => {
+      const file = preview.value;
+      return file && (file.dirty.value || file.group.value || file.session.hasPendingExternalValue.value || file.problem.value);
+    },
+    (keep) => {
+      if (keep) preview.value = null;
+    },
+    { flush: 'sync' },
+  );
+  function keep(file: TextFile) {
+    if (preview.value === file) preview.value = null;
+  }
+  function pin(file: TextFile) {
+    keep(file);
+    if (pinned.has(file)) pinned.delete(file);
+    else pinned.add(file);
+  }
+  function release(files: TextFile[], remember: boolean) {
+    const removed = new Set(files);
+    const current = active.value;
+    const index = current ? documents.indexOf(current) : 0;
+    recent.value = recent.value.filter((file) => !removed.has(file));
+    const remaining = documents.filter((file) => !removed.has(file));
+    if (current && removed.has(current)) active.value = recent.value[0] ?? remaining[Math.min(index, remaining.length - 1)] ?? null;
+    documents.splice(0, documents.length, ...remaining);
+    for (const file of files) {
+      if (remember) {
+        const state = file.document.state.value,
+          offset = state.selection.main.head,
+          line = state.doc.lineAt(offset);
+        closed.push({
+          path: file.session.currentTarget.value!.path,
+          readOnly: file.readOnly,
+          line: line.number,
+          column: offset - line.from + 1,
+        });
+        if (closed.length > 50) closed.shift();
+      }
+      keep(file);
+      pinned.delete(file);
+      file.group.value?.release();
+      file.dispose();
+    }
+  }
+  async function select(file: TextFile, temporary: boolean, created: boolean) {
+    if (!temporary) keep(file);
+    else if (created) {
+      const previous = preview.value;
+      if (previous) {
+        await previous.document.waitForInput();
+        if (disposed) return;
+        if (preview.value === previous && !previous.session.saving.value) {
+          active.value = file;
+          release([previous], false);
+        }
+      }
+      preview.value = file;
+    }
+    active.value = file;
+    for (let i = closed.length - 1; i >= 0; i--)
+      if (normalizeFsPath(closed[i]!.path) === normalizeFsPath(file.path.value)) closed.splice(i, 1);
+  }
   let queue: Promise<void> = Promise.resolve();
   const opening = new Set<TextFile>();
   function serialize<T>(operation: () => Promise<T>): Promise<T> {
@@ -42,12 +116,13 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
   function locate(document: TextFile, file: TextFileOpen) {
     if (file.line !== undefined) document.document.locate(file.line, file.column);
   }
-  async function openFiles(files: TextFileOpen[]) {
+  async function openFiles(files: TextFileOpen[], temporary: boolean) {
     const results: TextFileOpenResult[] = [];
-    let selected: { document: TextFile; file: TextFileOpen } | null = null;
+    let selected: { document: TextFile; file: TextFileOpen; created: boolean } | null = null;
     for (const file of files) {
       if (disposed) break;
       let document = documents.find((entry) => normalizeFsPath(entry.path.value) === normalizeFsPath(file.path));
+      let created = false;
       try {
         if (!document) {
           document = createTextFile(owner, file.path, undefined, activate);
@@ -65,10 +140,14 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
           if (existing) {
             document.dispose();
             document = existing;
-          } else documents.push(document);
+          } else {
+            documents.push(document);
+            created = true;
+          }
         }
         locate(document, file);
-        selected = { document, file };
+        if (!temporary) keep(document);
+        selected = { document, file, created };
         results.push({ path: document.path.value, diagnostic: null });
       } catch (error) {
         if (document && !documents.includes(document)) document.dispose();
@@ -76,7 +155,8 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
       }
     }
     if (selected && !disposed) {
-      active.value = selected.document;
+      await select(selected.document, temporary, selected.created);
+      if (disposed) return results;
       location.value = { ...selected.file };
     }
     return results;
@@ -90,42 +170,60 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
     const results = await Promise.all([...documents].map((document) => save(document)));
     return results.every(Boolean);
   }
-  function close(document: TextFile) {
+  const modified = (file: TextFile) => file.document.composing || file.dirty.value || !!file.group.value?.dirty();
+  function closeFiles(requested: readonly TextFile[], remember = true) {
     return serialize(async () => {
-      if (!(await commands.waitForParticipant(document.participant))) return;
-      const dirty = () => document.dirty.value || !!document.group.value?.dirty();
-      if (dirty()) {
-        const before = document.session.draftValue.value;
-        const path = document.path.value;
-        const unchanged = document.group.value?.capture();
+      const files = [...new Set(requested)].filter((file) => documents.includes(file));
+      if (!files.length) return false;
+      // A discarded document releases its own input finalizer. Only a save waits for composition.
+      for (const file of files) if (!(await commands.waitForParticipant(file.participant))) return false;
+      if (disposed) return false;
+      const dirty = files.filter(modified);
+      if (dirty.length) {
+        // Capture clean tabs too. A new edit while the summary is open must stop the whole close.
+        const valid = files.map((file) => {
+          const path = file.path.value,
+            draft = file.session.draftValue.value,
+            group = file.group.value?.saveGroup();
+          const unchanged = file.group.value?.capture();
+          return () =>
+            path === file.path.value &&
+            draft === file.session.draftValue.value &&
+            group === file.group.value?.saveGroup() &&
+            (!unchanged || unchanged());
+        });
+        const groups = new Map<object, TextFile>();
+        for (const file of dirty) groups.set(file.group.value?.saveGroup() ?? file, file);
+        const changes = [...groups.values()];
+        const paths = changes.flatMap((file) => file.group.value?.paths() ?? [file.path.value]);
         const choice = await feedback.choose({
-          title: '关闭文件？',
-          content:
-            (document.group.value?.paths() ?? [document.path.value]).join('\n') + '\n保存或放弃操作将共同处理以上文件的全部未保存修改。',
+          title: files.length === 1 ? '关闭文件？' : '关闭 ' + files.length + ' 个文件？',
+          content: paths.join('\n') + '\n保存或放弃操作将共同处理以上文件的全部未保存修改。',
           choices: [
             { label: '保存并关闭', value: 'save', type: 'primary' },
             { label: '放弃修改并关闭', value: 'discard', type: 'warning' },
           ],
           cancelText: '继续编辑',
         });
-        if (!choice || path !== document.path.value) return;
-        if (unchanged && !unchanged()) return;
-        if (choice === 'save' && (!(await save(document)) || dirty())) return;
-        if (choice === 'discard' && before !== document.session.draftValue.value) return;
-        if (choice === 'discard') document.group.value?.discard();
+        if (!choice || disposed || !valid.every((check) => check())) return false;
+        if (choice === 'save') {
+          const saved = await Promise.all(changes.map((file) => save(file)));
+          if (disposed || !saved.every(Boolean) || files.some(modified)) return false;
+        } else for (const file of changes) file.group.value?.discard();
       }
-      const index = documents.indexOf(document);
-      if (index < 0 || disposed) return;
-      document.group.value?.release();
-      if (active.value === document) active.value = documents[index + 1] ?? documents[index - 1] ?? null;
-      documents.splice(index, 1);
-      document.dispose();
+      release(files, remember);
+      return true;
     });
   }
+  async function close(document: TextFile) {
+    await closeFiles([document]);
+  }
   function move(document: TextFile, target: TextFile, after: boolean) {
-    if (document === target) return;
-    documents.splice(documents.indexOf(document), 1);
-    documents.splice(documents.indexOf(target) + Number(after), 0, document);
+    if (document === target || !documents.includes(document) || !documents.includes(target)) return;
+    keep(document);
+    const next = documents.filter((file) => file !== document);
+    next.splice(next.indexOf(target) + Number(after), 0, document);
+    documents.splice(0, documents.length, ...next);
   }
   async function changed(event: CommittedWriteEvent) {
     const update = sessionContentUpdate(event, owner.sessionId);
@@ -184,7 +282,7 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
           )
         ) {
           await document.session.refreshTarget(target, true);
-        }
+        } else continue;
         document.problem.value = null;
       } catch (error) {
         if (!disposed && documents.includes(document)) document.problem.value = errorDiagnosticOf(error);
@@ -210,7 +308,10 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
     disposed = true;
     stop?.();
     commands.unregisterActiveSaveHandler(activeSave);
-    active.value = null;
+    active.value = preview.value = null;
+    pinned.clear();
+    closed.length = 0;
+    recent.value = [];
     for (const document of [...documents.splice(0), ...opening]) document.dispose();
     opening.clear();
   });
@@ -218,26 +319,39 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
     isDisposed: () => disposed,
     documents,
     active,
+    recent,
+    closed,
+    pinned,
+    preview,
+    keep,
+    pin,
+    modified,
+    closeFiles,
     activate,
     location,
     ready,
     settle: () => queue,
-    openFiles: (files: TextFileOpen[]) => serialize(() => openFiles(files)),
-    openSnapshot: (path: string, source: string) =>
+    openFiles: (files: TextFileOpen[], temporary = false) => serialize(() => openFiles(files, temporary)),
+    openSnapshot: (path: string, source: string, temporary = false) =>
       serialize(async () => {
         if (disposed) return null;
         let document = documents.find((entry) => normalizeFsPath(entry.path.value) === normalizeFsPath(path));
+        const created = !document;
         if (!document) {
           document = createTextFile(owner, path, source);
           await document.load();
+          if (disposed) {
+            document.dispose();
+            return null;
+          }
           documents.push(document);
         }
-        active.value = document;
-        return document;
+        await select(document, temporary, created);
+        return disposed ? null : document;
       }),
     async closeSnapshot(path: string) {
       const file = documents.find((file) => file.readOnly && file.path.value === path);
-      if (file) await close(file);
+      if (file) await closeFiles([file], false);
     },
     save,
     async refresh(current: () => boolean) {
