@@ -28,7 +28,7 @@ export function useCodeAnalysisSync(
           invalidation.tables.length ||
           invalidation.entities.length ||
           invalidation.resources.length ||
-          invalidation.queryScopes.some((scope) => scope.kind === 'csv-source-options')
+          invalidation.queryScopes.some((scope) => scope.kind === 'csv-source-options' || scope.kind === 'hull-references')
         );
       })
     )

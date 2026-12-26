@@ -68,7 +68,10 @@ export function codeSchema(relative: string, data: RowData): CodeSchema | undefi
       if (!keys.length) return;
       const key = keys[0]!;
       if (keys.length === 1) {
-        const field = key === item.key ? item : { ...item, key };
+        let field: FieldSchema = key === item.key ? item : { ...item, key };
+        if (((kind === 'skin' || kind === 'ship') && key === 'builtInWeapons') || (kind === 'skin' && key === 'weaponSlotChanges')) {
+          field = { ...field, keySchema: { type: 'enum', label: '船体槽位', key: 'slotId', source: 'hull:allSlots' } };
+        } else if (kind === 'skin' && key === 'removeWeaponSlots') field = { ...field, source: 'hull:allSlots' };
         root.nested!.push(field);
         if (!show) hidden.add(field);
         return;

@@ -53,6 +53,7 @@
 - `src/orchestrators/project-sync.orchestrator.ts`：来源变化、部署保存及正式内容交接等待。
 - `src/orchestrators/window-identity.orchestrator.ts`：部署目标预约与释放。
 - `src/services/entity-query.service.ts`：按来源批量读取物理配置记录。
+- `src/services/hull-reference.service.ts`：船体及涂装槽位布局。
 - `src/services/java-project.service.ts`：成功产物的类型化部署请求。
 - `src/services/source-catalog.service.ts`：实体来源、图片目录与所属资源引用。
 - `src/services/window.service.ts`：构建前跨窗口保存请求。
