@@ -1,12 +1,12 @@
 import { computed, shallowRef, ref, watch } from 'vue';
-import { autocompletion } from '@codemirror/autocomplete';
-import type { Completion } from '@codemirror/autocomplete';
+import { acceptCompletion, autocompletion } from '@codemirror/autocomplete';
+import { Prec } from '@codemirror/state';
+import { javaCodeAt, javaOptions, parameterHint } from './java-completion';
 import { EditorView, keymap, showTooltip } from '@codemirror/view';
 import type { JavaEditorFiles } from './java-editor-files';
 import type { TextFileEdits } from '@/shared/types';
 import type { useJavaEditor } from '@/app/composables/java-analysis/use-java-editor';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
-import { displayOffset } from '@/shared/runtime/text-document';
 import { AppError } from '@/shared/lib/errors';
 import type { JavaAssistance } from '@/shared/types';
 
@@ -73,39 +73,18 @@ export function useJavaActions(
     { flush: 'sync' },
   );
   const commands = [
+    Prec.high(keymap.of([{ key: 'Tab', run: acceptCompletion }])),
     autocompletion({
+      activateOnTypingDelay: 75,
       override: [
         async (context) => {
           const document = host.active.value;
           if (!document || document.readOnly || !analysis.supports(document) || !analysis.isReady() || document.document.lightweight.value)
             return null;
-          if (!context.explicit && !context.matchBefore(/[\p{L}\p{N}_$.]+$/u)) return null;
+          if (!javaCodeAt(context)) return null;
           const result = await analysis.assist('complete', context.pos, null, {}, 0, () => !context.aborted);
           if (!result || context.aborted) return null;
-          const content = document.document.content.value;
-          const candidates = result.candidates.filter((candidate) => candidate.from >= 0 && candidate.to >= candidate.from);
-          if (!candidates.length) return null;
-          return {
-            from: displayOffset(content, candidates[0]?.from ?? context.pos),
-            to: displayOffset(content, candidates[0]!.to),
-            options: candidates.map((candidate) => ({
-              label: candidate.label,
-              detail: candidate.detail,
-              boost: candidate.relevance,
-              apply(view: EditorView, _completion: Completion, from: number, to: number) {
-                view.dispatch({
-                  changes: {
-                    from,
-                    to,
-                    insert: candidate.text,
-                  },
-                  selection: { anchor: from + candidate.text.length },
-                  userEvent: 'input.complete',
-                });
-              },
-            })),
-            validFor: /^[\p{L}\p{N}_$]*$/u,
-          };
+          return javaOptions(context, document.document.content.value, result.candidates);
         },
       ],
     }),
@@ -139,14 +118,7 @@ export function useJavaActions(
             pos: signaturePosition.value,
             above: false,
             create() {
-              const dom = document.createElement('div');
-              dom.className = 'code-signature';
-              dom.textContent =
-                '参数 ' +
-                (signature.value!.argument + 1) +
-                '\n' +
-                signature.value!.candidates.map((candidate) => candidate.label + ' ' + candidate.detail).join('\n');
-              return { dom };
+              return { dom: parameterHint(signature.value!) };
             },
           }),
         ]

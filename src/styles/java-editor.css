@@ -3,6 +3,19 @@
   overflow-wrap: anywhere;
   padding: 6px 10px;
 }
+.code-parameters {
+  max-width: min(680px, 80vw);
+  max-height: min(240px, 36vh);
+  overflow: auto;
+}
+.code-parameters strong {
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+.code-editor .cm-tooltip-autocomplete .cm-completionDetail {
+  opacity: 0.8;
+  font-style: normal;
+}
 .code-editor .cm-tooltip {
   background: var(--color-panel);
   color: var(--color-text);

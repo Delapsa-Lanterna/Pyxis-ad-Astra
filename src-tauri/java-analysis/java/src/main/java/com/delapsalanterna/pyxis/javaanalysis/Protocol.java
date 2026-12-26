@@ -38,7 +38,18 @@ final class Protocol {
       String name,
       java.util.Map<String, String> choices) {}
 
-  record Completion(String label, String text, String detail, int from, int to, int relevance) {}
+  record Completion(
+      String label,
+      String text,
+      String detail,
+      int from,
+      int to,
+      int relevance,
+      String kind,
+      String owner,
+      List<String> parameters,
+      List<String> names,
+      List<TextEdit> imports) {}
 
   record SourceEdit(
       String file, long version, String source, String target, List<TextEdit> edits) {}

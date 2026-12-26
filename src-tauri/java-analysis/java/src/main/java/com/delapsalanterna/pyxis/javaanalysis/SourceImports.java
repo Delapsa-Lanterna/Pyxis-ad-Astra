@@ -10,6 +10,54 @@ import org.eclipse.text.edits.*;
 
 /** Builds import edits and explicit choices from the current bound source. */
 final class SourceImports {
+  // Completion may only insert a single import. Rewriting an existing block can remove a
+  // same-named type already in use and repeats JDT's rewrite for every candidate.
+  record Insertion(int at, String before, String after, Set<String> taken) {
+    Protocol.TextEdit add(String type, String simple, int offset) {
+      if (at >= offset || taken.contains(simple)) return null;
+      return new Protocol.TextEdit(at, at, before + "import " + type + ";" + after);
+    }
+  }
+
+  static Insertion insertion(String source, String language) {
+    CompilationUnit unit = ImpactIndex.syntax(source, language);
+    Set<String> names = new HashSet<>();
+    for (Object raw : unit.imports()) {
+      ImportDeclaration item = (ImportDeclaration) raw;
+      if (!item.isOnDemand())
+        names.add(Signature.getSimpleName(item.getName().getFullyQualifiedName()));
+    }
+    unit.accept(
+        new ASTVisitor() {
+          @Override
+          public void preVisit(ASTNode node) {
+            if (node instanceof AbstractTypeDeclaration type)
+              names.add(type.getName().getIdentifier());
+            if (node instanceof TypeParameter parameter)
+              names.add(parameter.getName().getIdentifier());
+          }
+        });
+    String newline =
+        source.indexOf('\n') < 0
+            ? source.indexOf('\r') < 0 ? "\n" : "\r"
+            : source.startsWith("\r\n", source.indexOf('\n') - 1) ? "\r\n" : "\n";
+    if (!unit.imports().isEmpty()) {
+      ASTNode first = (ASTNode) unit.imports().get(0);
+      return new Insertion(unit.getExtendedStartPosition(first), "", newline, names);
+    }
+    if (unit.getPackage() != null) {
+      int end =
+          unit.getExtendedStartPosition(unit.getPackage())
+              + unit.getExtendedLength(unit.getPackage());
+      return new Insertion(end, newline + newline, newline, names);
+    }
+    int start =
+        unit.types().isEmpty()
+            ? source.length()
+            : ((ASTNode) unit.types().get(0)).getStartPosition();
+    return new Insertion(start, "", newline + newline, names);
+  }
+
   static void plan(
       AnalysisProject project,
       Protocol.Request request,
@@ -116,33 +164,34 @@ final class SourceImports {
           entry.getKey().substring(separator + 1),
           entry.getValue());
     }
-    List<Protocol.TextEdit> ranges = new ArrayList<>();
-    rewrite
-        .rewriteImports(null)
-        .accept(
-            new TextEditVisitor() {
-              @Override
-              public boolean visit(InsertEdit edit) {
-                ranges.add(
-                    new Protocol.TextEdit(edit.getOffset(), edit.getOffset(), edit.getText()));
-                return true;
-              }
-
-              @Override
-              public boolean visit(ReplaceEdit edit) {
-                ranges.add(
-                    new Protocol.TextEdit(
-                        edit.getOffset(), edit.getExclusiveEnd(), edit.getText()));
-                return true;
-              }
-
-              @Override
-              public boolean visit(DeleteEdit edit) {
-                ranges.add(new Protocol.TextEdit(edit.getOffset(), edit.getExclusiveEnd(), ""));
-                return true;
-              }
-            });
+    var ranges = ranges(rewrite.rewriteImports(null));
     if (!ranges.isEmpty()) edits.put(file, ranges);
+  }
+
+  static List<Protocol.TextEdit> ranges(TextEdit change) {
+    List<Protocol.TextEdit> ranges = new ArrayList<>();
+    change.accept(
+        new TextEditVisitor() {
+          @Override
+          public boolean visit(InsertEdit edit) {
+            ranges.add(new Protocol.TextEdit(edit.getOffset(), edit.getOffset(), edit.getText()));
+            return true;
+          }
+
+          @Override
+          public boolean visit(ReplaceEdit edit) {
+            ranges.add(
+                new Protocol.TextEdit(edit.getOffset(), edit.getExclusiveEnd(), edit.getText()));
+            return true;
+          }
+
+          @Override
+          public boolean visit(DeleteEdit edit) {
+            ranges.add(new Protocol.TextEdit(edit.getOffset(), edit.getExclusiveEnd(), ""));
+            return true;
+          }
+        });
+    return ranges;
   }
 
   private SourceImports() {}

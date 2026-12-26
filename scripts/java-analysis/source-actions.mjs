@@ -147,6 +147,48 @@ export async function sourceActions(session, directory, javaHome) {
     ).value.revision;
     const constructorSignatures = await assist('signature', generic.indexOf('Entry<String>(') + 'Entry<String>('.length);
     assert.equal(constructorSignatures.candidates.length, 2);
+    /** @param {string} source @param {string} token @param {string} [purpose] */
+    async function query(source, token, purpose = 'complete') {
+      revision = (
+        await session.request('editorUpdate', {
+          project,
+          expectedRevision: revision,
+          documents: [{ file, version: ++version, source, edits: [] }],
+        })
+      ).value.revision;
+      return assist(purpose, source.lastIndexOf(token) + token.length);
+    }
+    const body = '// 星🪐\r\nclass Entry { ArrayL<String> values; }';
+    const types = (await query(body, 'ArrayL')).candidates;
+    assert.equal(types[0].detail, 'java.util.ArrayList');
+    assert.equal(types[0].kind, 'class');
+    assert.ok(!types.some(/** @param {{label:string}} item */ (item) => item.label === 'ArrayListSpliterator'));
+    const patched = patch(body, [...types[0].imports, types[0]]);
+    assert.equal(patched, '// 星🪐\r\nimport java.util.ArrayList;\r\n\r\nclass Entry { ArrayList<String> values; }');
+    const ambiguous = 'import java.awt.List; class Entry { Lis values; }';
+    const lists = (await query(ambiguous, 'Lis')).candidates;
+    const util = lists.find(/** @param {{detail:string}} item */ (item) => item.detail === 'java.util.List');
+    assert.equal(util.imports.length, 0);
+    assert.equal(patch(ambiguous, [util]), ambiguous.replace('Lis values', 'java.util.List values'));
+    const qualified = 'class Entry { java.util.Arr values; }';
+    const direct = (await query(qualified, 'Arr')).candidates.find(
+      /** @param {{detail:string}} item */ (item) => item.detail === 'java.util.ArrayList',
+    );
+    assert.equal(direct.imports.length, 0);
+    assert.equal(patch(qualified, [direct]), qualified.replace('Arr', 'ArrayList'));
+    const member = 'class Entry { void work(){ "test".sub(); } }';
+    const sub = (await query(member, '.sub')).candidates.find(
+      /** @param {{label:string,parameters:string[]}} item */ (item) => item.label === 'substring' && item.parameters.length === 2,
+    );
+    assert.equal(sub.owner, 'java.lang.String');
+    assert.equal(sub.kind, 'method');
+    assert.deepEqual(sub.parameters, ['int', 'int']);
+    assert.equal(patch(member, [sub]), member.replace('sub()', 'substring()'));
+    const partial = 'class Entry { void call(String first, int second){} void call(Object x,int n){} void run() { call("a,b" /* , */, ';
+    const help = await query(partial, ', ', 'signature');
+    assert.equal(help.argument, 1);
+    assert.equal(help.candidates.length, 2);
+    assert.ok(help.candidates.some(/** @param {{names:string[]}} item */ (item) => item.names.join(',') === 'first,second'));
     return {
       passed: true,
       protocol: 4,

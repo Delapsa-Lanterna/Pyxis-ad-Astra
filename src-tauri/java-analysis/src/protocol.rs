@@ -345,6 +345,11 @@ pub struct Completion {
     pub from: u32,
     pub to: u32,
     pub relevance: i32,
+    pub kind: String,
+    pub owner: String,
+    pub parameters: Vec<String>,
+    pub names: Vec<String>,
+    pub imports: Vec<TextEdit>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct SourceEdit {

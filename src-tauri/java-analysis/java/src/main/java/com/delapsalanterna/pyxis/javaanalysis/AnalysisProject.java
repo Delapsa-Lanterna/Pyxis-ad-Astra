@@ -44,6 +44,8 @@ final class AnalysisProject implements AutoCloseable {
     Map<String, String> options = new HashMap<>();
     JavaCore.setComplianceOptions(language, options);
     options.put(JavaCore.COMPILER_DOC_COMMENT_SUPPORT, JavaCore.ENABLED);
+    options.put(JavaCore.CODEASSIST_VISIBILITY_CHECK, JavaCore.ENABLED);
+    options.put(JavaCore.CODEASSIST_FORBIDDEN_REFERENCE_CHECK, JavaCore.ENABLED);
     return options;
   }
 

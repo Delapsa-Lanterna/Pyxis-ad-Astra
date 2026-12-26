@@ -54,7 +54,19 @@ export interface JavaAssistance {
   file: string;
   version: number;
   argument: number;
-  candidates: { label: string; text: string; detail: string; from: number; to: number; relevance: number }[];
+  candidates: {
+    label: string;
+    text: string;
+    detail: string;
+    from: number;
+    to: number;
+    relevance: number;
+    kind?: string;
+    owner?: string;
+    parameters?: string[];
+    names?: string[];
+    imports?: JavaSourceEdit['edits'];
+  }[];
   files: JavaSourceEdit[];
   choices: { name: string; candidates: string[] }[];
   conflicts: string[];
