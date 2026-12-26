@@ -64,6 +64,49 @@ export async function codeWorkspace({ launch, fixture, options, check, artifacts
     assert.equal(await page.getByRole('tab').count(), 1);
     assert.match(await surface.innerText(), /retained draft/);
   });
+  await check('file actions respect a separate open draft, preserve bytes and require a delete decision', async () => {
+    const source = 'src/first.txt',
+      copy = 'src/copy.txt',
+      target = 'src/moved.txt';
+    const row = /** @param {string} path */ (path) => tree.locator('[data-code-path="' + path + '"]');
+    const dialog = page.locator('.app-dialog');
+    const menu = page.locator('.window-context-menu');
+    /** @param {string} path @param {string} action @param {string} label @param {string} [input] */
+    async function apply(path, action, label, input) {
+      await row(path).click({ button: 'right' });
+      await menu.getByText(action, { exact: true }).click();
+      if (input) await dialog.getByRole('textbox', { name: '目标相对路径' }).fill(input);
+      await dialog.getByRole('region', { name: '文件操作预览' }).waitFor();
+      await dialog.getByRole('button', { name: label, exact: true }).click();
+      await dialog.waitFor({ state: 'detached' });
+    }
+    const disk = /** @param {string} path */ (path) => readFile(join(fixture.mod, path), 'utf8');
+    await apply('src', '新建文件', '新建文件', source);
+    await page.getByRole('tab').filter({ hasText: 'first.txt' }).waitFor();
+    assert.equal(await disk(source), '');
+    const text = '已保存的文本 Ω';
+    await surface.fill(text);
+    await page.getByRole('button', { name: '保存', exact: true }).click();
+    await page.locator('footer').filter({ hasText: '已保存' }).waitFor();
+    assert.equal(await disk(source), text);
+    await apply(source, '复制到', '确认复制', copy);
+    assert.equal(await disk(copy), text);
+    await apply(source, '移动或重命名', '确认移动', target);
+    const moved = page.getByRole('tab').filter({ hasText: 'moved.txt' });
+    await moved.waitFor();
+    await assert.rejects(disk(source), { code: 'ENOENT' });
+    assert.equal(await disk(target), text);
+    await apply(target, '删除', '取消');
+    assert.equal(await disk(target), text);
+    await apply(target, '删除', '确认删除');
+    await moved.waitFor({ state: 'detached' });
+    await assert.rejects(disk(target), { code: 'ENOENT' });
+    assert.equal(await disk(copy), text);
+    await page.getByRole('tab').filter({ hasText: 'notes.txt' }).click();
+    assert.match(await surface.innerText(), /retained draft/);
+    assert.equal(await readFile(fixture.notes, 'utf8'), 'Saved from project tree\n');
+    assert.equal((await management()).instances, 0);
+  });
   await check('outside sources keep text editing and source-root Java starts one shared JVM', async () => {
     await tree.getByText('Outside.java', { exact: true }).dblclick();
     await page.getByRole('status').filter({ hasText: '源码根之外' }).waitFor();
@@ -90,7 +133,6 @@ export async function codeWorkspace({ launch, fixture, options, check, artifacts
     const moved = join(fixture.mod, 'src/Moved.java');
     await rename(join(fixture.mod, 'src/Orbit.java'), moved);
     await page.getByRole('tab').filter({ hasText: 'Moved.java' }).waitFor();
-    await tree.getByText('src', { exact: true }).click();
     await tree.getByText('Moved.java', { exact: true }).waitFor();
     await page.screenshot({ path: join(artifacts, 'code-workspace-native.png') });
   });
@@ -100,5 +142,5 @@ export async function codeWorkspace({ launch, fixture, options, check, artifacts
     await until(() => page.isClosed(), 'code editor released');
     await until(async () => (await management()).instances === 0, 'shared JVM released');
   });
-  return { openMilliseconds, files: 3, ordinaryTextInstances: 0, javaInstances: 1, finalInstances: 0 };
+  return { openMilliseconds, files: 4, ordinaryTextInstances: 0, javaInstances: 1, finalInstances: 0 };
 }
