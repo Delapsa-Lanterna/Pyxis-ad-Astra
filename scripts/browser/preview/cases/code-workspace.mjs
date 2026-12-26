@@ -208,6 +208,8 @@ export async function verifyCodeWorkspace(page, output) {
   await editor.getByRole('tab').filter({ hasText: 'Beacon.java' }).waitFor({ state: 'detached' });
   await entry('src/Beacon.java').waitFor({ state: 'detached' });
   await editor.getByRole('tab').filter({ hasText: 'Orbit.java' }).click();
+  await verifyFormHandoff(page, main, editor);
+  await editor.getByRole('tab').filter({ hasText: 'Orbit.java' }).click();
   await main.getByRole('button', { name: '打开原版', exact: true }).click();
   await reveal();
   await navigation.click();
@@ -234,6 +236,7 @@ export async function verifyCodeWorkspace(page, output) {
         .screenshot({ path: join(output, `code-workspace-${theme}-${width}.png`), animations: 'disabled' });
     }
   return [
+    { name: 'configuration and form saves preserve file identity, source coordinates and final focus', pass: true },
     {
       name: 'project search and linked replacement, keyboard navigation, source scopes, symbol loaded switching, Java creation, move and delete confirmations',
       pass: true,
@@ -241,4 +244,70 @@ export async function verifyCodeWorkspace(page, output) {
       switchReadsAndIpc: switched,
     },
   ];
+}
+
+/**
+ * @param {import('playwright').Page} page
+ * @param {import('playwright').FrameLocator} main
+ * @param {import('playwright').FrameLocator} editor
+ */
+async function verifyFormHandoff(page, main, editor) {
+  const original = await page.evaluate(async () => {
+    const workspace = Reflect.get(globalThis, 'browserWorkspace'),
+      project = workspace.projects[1];
+    const { sessionId, modRoot } = project.manifest;
+    const path = modRoot + '/mod_info.json',
+      source = String(project.textFiles.get(path));
+    const lines = source.slice(0, source.indexOf('"name"')).split(/\r?\n/);
+    await workspace.invoke('main', 'open_code_editor', {
+      key: crypto.randomUUID(),
+      input: { sessionId, modRoot, files: [{ path, line: lines.length, column: /** @type {string} */ (lines.at(-1)).length + 2 }] },
+    });
+    return source;
+  });
+  const field = main.locator('[data-field-path="file.name"] input');
+  const raw = main.getByRole('button', { name: '在代码编辑器中打开', exact: true });
+  const form = editor.getByRole('button', { name: '在配置编辑器中打开', exact: true });
+  const surface = editor.getByRole('textbox', { name: '文件内容' });
+  const read = () =>
+    page.evaluate(() => {
+      const project = Reflect.get(globalThis, 'browserWorkspace').projects[1];
+      return String(project.textFiles.get(project.manifest.modRoot + '/mod_info.json'));
+    });
+  await form.click();
+  await main.locator('[data-field-path="file.name"] input:focus').waitFor();
+  const updated = '测试 · 本地配置';
+  await field.fill(updated);
+  for (const name of ['继续编辑', '保存并打开']) {
+    await raw.click();
+    const confirm = main.getByRole('dialog').filter({ hasText: '保存修改并打开编辑器？' });
+    await confirm.getByRole('button', { name, exact: true }).click();
+    await confirm.waitFor({ state: 'detached' });
+    if (name === '继续编辑') {
+      assert.equal(await read(), original);
+      assert.equal(await field.inputValue(), updated);
+    }
+  }
+  await surface.filter({ hasText: updated }).waitFor();
+  const saved = await read();
+  const parts = saved.slice(0, saved.indexOf(JSON.stringify(updated))).split(/\r?\n/);
+  await editor
+    .locator('footer')
+    .filter({ hasText: '行 ' + parts.length + '，列 ' + (/** @type {string} */ (parts.at(-1)).length + 1) })
+    .waitFor();
+  assert.equal(JSON.parse(saved).name, updated);
+  await surface.press('Control+a');
+  await page.keyboard.insertText(original);
+  const prefix = original.slice(0, original.indexOf('"name"')).split(/\r?\n/);
+  await surface.press('Control+Home');
+  for (let i = 1; i < prefix.length; i++) await surface.press('ArrowDown');
+  for (let i = 0; i <= /** @type {string} */ (prefix.at(-1)).length; i++) await surface.press('ArrowRight');
+  await form.click();
+  const confirm = editor.getByRole('dialog').filter({ hasText: '保存修改并打开编辑器？' });
+  await confirm.getByRole('button', { name: '保存并打开', exact: true }).click();
+  await confirm.waitFor({ state: 'detached' });
+  await main.locator('[data-field-path="file.name"] input:focus').waitFor();
+  assert.equal(await field.inputValue(), JSON.parse(original).name);
+  assert.equal(await field.evaluate((input) => input.ownerDocument.hasFocus()), true);
+  assert.equal(await read(), original);
 }
