@@ -4,7 +4,12 @@ import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import { useFieldInputActions } from '@/app/composables/use-field-input-actions';
 import { useSaveCommandStore } from '@/stores/save-command.store';
 import { committedFileText } from '@/domain/project-sync/committed-text';
-import { listenSavedContent, refreshProjectSourcePaths, sessionContentUpdate } from '@/orchestrators/project-sync.orchestrator';
+import {
+  listenSavedContent,
+  refreshProjectSourcePaths,
+  sessionContentUpdate,
+  settleSavedContent,
+} from '@/orchestrators/project-sync.orchestrator';
 import { loadTextFile } from '@/services/text-file-editing.service';
 import { errorDiagnosticOf } from '@/shared/lib/errors';
 import { isAbsoluteFsPath, joinRootRelativePath, normalizeFsPath, pathBelongsToRoot, renamedPath } from '@/shared/lib/paths';
@@ -88,7 +93,7 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
       if (previous) {
         await previous.document.waitForInput();
         if (disposed) return;
-        if (preview.value === previous && !previous.session.saving.value) {
+        if (preview.value === previous && !previous.session.savingStatus.value) {
           active.value = file;
           release([previous], false);
         }
@@ -171,13 +176,18 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
     return results.every(Boolean);
   }
   const modified = (file: TextFile) => file.document.composing || file.dirty.value || !!file.group.value?.dirty();
+  async function accepted(files: TextFile[]) {
+    // Native writes can finish together while their ordered deliveries are still queued in this window.
+    if (files.some((file) => file.session.savingStatus.value)) await settleSavedContent(owner.modRoot);
+    return !disposed && files.every((file) => !file.session.savingStatus.value);
+  }
   function closeFiles(requested: readonly TextFile[], remember = true) {
     return serialize(async () => {
       const files = [...new Set(requested)].filter((file) => documents.includes(file));
       if (!files.length) return false;
       // A discarded document releases its own input finalizer. Only a save waits for composition.
       for (const file of files) if (!(await commands.waitForParticipant(file.participant))) return false;
-      if (disposed) return false;
+      if (!(await accepted(files))) return false;
       const dirty = files.filter(modified);
       if (dirty.length) {
         // Capture clean tabs too. A new edit while the summary is open must stop the whole close.
@@ -208,7 +218,7 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
         if (!choice || disposed || !valid.every((check) => check())) return false;
         if (choice === 'save') {
           const saved = await Promise.all(changes.map((file) => save(file)));
-          if (disposed || !saved.every(Boolean) || files.some(modified)) return false;
+          if (!saved.every(Boolean) || !(await accepted(files)) || files.some(modified)) return false;
         } else for (const file of changes) file.group.value?.discard();
       }
       release(files, remember);
@@ -316,6 +326,7 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
     opening.clear();
   });
   return {
+    root: owner.modRoot,
     isDisposed: () => disposed,
     documents,
     active,
@@ -354,8 +365,7 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
       if (file) await closeFiles([file], false);
     },
     save,
-    async refresh(current: () => boolean) {
-      const document = active.value!;
+    async refresh(current: () => boolean, document = active.value!) {
       await document.document.waitForInput();
       if (!current()) return;
       const target = document.session.currentTarget.value!;

@@ -25,11 +25,13 @@
 - `src-tauri/src/services/project/query/entity_targets.rs`：已识别文本的实体目标与关联版本。
 - `src-tauri/src/services/project/session.rs`：当前会话所属根的正式授权。
 - `src/app/composables/use-app-feedback.ts`：文件错误及完整影响确认。
+- `src/app/composables/use-context-menu.ts`：标签右键动作捕获与失效。
 - `src/app/composables/use-edit-target-draft-session.ts`：草稿、磁盘基线、保存接纳与读取寿命。
 - `src/app/composables/use-field-input-actions.ts`：当前目标的外部文本载入确认。
 - `src/domain/project-sync/committed-text.ts`：正式回执中的完整文件文本。
 - `src/orchestrators/project-sync.orchestrator.ts`：保存请求、回执接纳、外部变化及项目交付等待。
 - `src/orchestrators/window-identity.orchestrator.ts`：关联保存的来源和目标预约。
+- `src/shared/runtime/clipboard.runtime.ts`：标签路径复制。
 - `src/shared/runtime/text-document.ts`：不可变文本、原始换行、输入、历史及视图状态。
 - `src/shared/types/text-file-editing.types.ts`：文件打开、读取与保存结果协议。
 - `src/stores/save-command.store.ts`：文件保存参与者及关闭校验。
@@ -72,14 +74,14 @@
 
 1. 标签关闭等待保存并捕获全部关联文件的当前内容。
 2. 确认列出关联文件及路径变化，保存或放弃覆盖已确认的全部未保存文字。
-3. 确认内容仍有效后释放文件，结束涉及该文件的关联历史并保留其它有效历史。
+3. 保存完成后等待当前窗口接纳有序回执，再核对后续输入。确认内容仍有效后释放文件，结束涉及该文件的关联历史并保留其它有效历史。
 4. 集合释放结束全部读取、监听、文件状态和保存登记。
 
 ## 规范
 
 - 同路径重复打开及已载入标签切换必须复用当前文件状态。
 - 文件集合按路径变化计算标签名称，同名文件在项目内展示相对路径，外部来源展示完整路径；只读身份与文件名分别呈现。
-- 文件标签状态灯依次表达未保存、文件错误、保存中及已保存，只读快照保留明确身份。
+- 文件标签状态灯依次表达未保存、文件错误、保存中及已保存，只读快照保留明确身份。外部变化、关联修改与待改名独立显示；关闭其他、右侧和已保存标签保留固定文件，明确关闭全部覆盖所有标签。
 - 单次预览在新文件成功读取后替换原临时文件。编辑、固定、拖动和正式打开保留当前标签，已有正式标签继续复用。关闭活动文件优先回到最近访问的文件。
 - 批量关闭按选中标签汇总未保存文件及关联集合，选择后核对全部目标和内容；保存失败或出现后续输入时保留全部标签。
 - 全文生成归保存或明确内容交接，关闭校验消费不可变内容快照。

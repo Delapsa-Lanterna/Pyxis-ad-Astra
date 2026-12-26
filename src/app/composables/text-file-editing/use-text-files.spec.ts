@@ -28,6 +28,7 @@ import { useJavaActions } from '@/app/composables/java-analysis/use-java-actions
 import { Transaction } from '@codemirror/state';
 
 const mocks = vi.hoisted(() => ({
+  wait: vi.fn<() => Promise<void>>(async () => {}),
   load: vi.fn<typeof loadTextFile>(),
   write: vi.fn<typeof saveTextFile>(),
   receive: null as ((delivery: CodeEditorDelivery) => void) | null,
@@ -47,7 +48,10 @@ vi.mock('@/services/code-editor.service', () => ({
   },
   finishCodeEditorOpen: mocks.receipts,
 }));
-vi.mock('@/orchestrators/project-sync.orchestrator', async () => await import('@/test/unit/project-changes'));
+vi.mock('@/orchestrators/project-sync.orchestrator', async () => ({
+  ...(await import('@/test/unit/project-changes')),
+  settleSavedContent: mocks.wait,
+}));
 vi.mock('@/app/composables/code-editor/use-code-editor-window', () => ({
   useCodeEditorWindow: () => {
     const host = createHost();
@@ -458,6 +462,32 @@ describe('code editor document host', () => {
     b!.document.finishComposition();
     expect(await closing).toBe(true);
     expect(mocks.write.mock.calls[0]![3]).toBe('committed');
+  });
+  it('holds the tabs until a delayed save delivery arrives and checks for edits made during delivery', async () => {
+    const { value: host } = mountSetup(() => createHost());
+    await host.ready;
+    await host.openFiles(['a', 'b'].map((name) => ({ path: 'M:/sample/' + name })));
+    const [a, b] = host.documents;
+    a!.setText('first');
+    b!.setText('second');
+    const accepting = ref(false);
+    vi.spyOn(b!.session.savingStatus, 'value', 'get').mockImplementation(() => accepting.value);
+    mocks.feedback.choose.mockResolvedValueOnce('save');
+    const write = mocks.write.getMockImplementation()!;
+    mocks.write.mockImplementationOnce(async (...args) => {
+      accepting.value = true;
+      return write(...args);
+    });
+    mocks.wait.mockImplementationOnce(async () => {
+      expect(host.documents).toHaveLength(2);
+      expect(b!.dirty.value).toBe(false);
+      a!.setText('new input');
+      accepting.value = false;
+    });
+    expect(await host.closeFiles([a!, b!])).toBe(false);
+    expect(mocks.wait).toHaveBeenCalledWith(owner.modRoot);
+    expect(host.documents).toHaveLength(2);
+    expect(a!.dirty.value).toBe(true);
   });
   it('keeps a new edit made to a second tab during a group close save', async () => {
     const { value: host } = mountSetup(() => createHost());

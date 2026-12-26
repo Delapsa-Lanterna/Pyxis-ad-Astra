@@ -229,6 +229,28 @@ describe('useWindowShortcuts commands', () => {
     expect(undo).toHaveBeenCalledOnce();
     expect(redo).toHaveBeenCalledTimes(2);
   });
+  it('routes editor keys after the target, modal and IME and consumes a held escape once', () => {
+    const shortcut = vi.fn(() => true),
+      close = vi.fn();
+    mountDispatch({ shortcut, commands: { close }, textTarget: () => undefined });
+    const input = document.createElement('input');
+    const modal = document.createElement('div');
+    modal.setAttribute('aria-modal', 'true');
+    modal.append(input);
+    document.body.append(modal);
+    press('w', { ctrlKey: true }, input);
+    modal.removeAttribute('aria-modal');
+    press('w', { ctrlKey: true, isComposing: true }, input);
+    input.addEventListener('keydown', (event) => event.preventDefault(), { once: true });
+    press('w', { ctrlKey: true }, input);
+    expect(shortcut).not.toHaveBeenCalled();
+    expect(press('w', { ctrlKey: true }, input).defaultPrevented).toBe(true);
+    expect(shortcut).toHaveBeenCalledOnce();
+    shortcut.mockReturnValue(false);
+    press('Escape');
+    press('Escape', { repeat: true });
+    expect(close).toHaveBeenCalledOnce();
+  });
   it('routes escape to the close command', () => {
     const close = vi.fn();
     mountDispatch({ commands: { close } });

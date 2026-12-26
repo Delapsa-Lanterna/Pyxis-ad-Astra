@@ -10,6 +10,7 @@ import {
 
 export interface WindowShortcutHandlers extends ShortcutKeyOptions {
   priority?: (event: KeyboardEvent) => boolean;
+  shortcut?: (event: KeyboardEvent) => boolean;
   commands?: Partial<Record<ShortcutCommand, () => void>>;
   // Plain keys (no Ctrl/Alt/Meta): never fire inside inputs, textareas, selects or
   // contenteditable targets; a hit always prevents the default behavior.
@@ -33,6 +34,10 @@ export function useWindowShortcuts(handlers: WindowShortcutHandlers) {
       if (!event.repeat) handlers.cycleRegion(event.shiftKey);
       return;
     }
+    if (handlers.shortcut && !event.isComposing && !modal() && handlers.shortcut(event)) {
+      event.preventDefault();
+      return;
+    }
     const command = shortcutCommandFromKeyEvent(event, handlers);
     if (command) {
       const commandHandler = handlers.commands?.[command];
@@ -42,7 +47,11 @@ export function useWindowShortcuts(handlers: WindowShortcutHandlers) {
         return;
       }
       event.preventDefault();
-      if (event.repeat && (command === 'saveMod' || command === 'locate' || command === 'find')) return;
+      if (
+        event.repeat &&
+        ((command === 'close' && handlers.textTarget) || command === 'saveMod' || command === 'locate' || command === 'find')
+      )
+        return;
       commandHandler();
       return;
     }

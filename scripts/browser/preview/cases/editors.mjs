@@ -250,7 +250,24 @@ export async function verifyEditors(page, output) {
   assert.equal(await editor.getByRole('tab', { name: 'Item49.txt', exact: true }).getAttribute('aria-selected'), 'true');
   assert.equal(await editor.getByRole('button', { name: '跳转声明', exact: true }).count(), 0);
   checks.push({ name: '50 sequential file tabs activate the final file and ordinary text exposes text operations', pass: true });
-  await closeEditorDocuments(editor);
+  const items = editor.getByRole('tab');
+  await items.last().click({ button: 'middle' });
+  await surface.press('Control+Shift+t');
+  await editor.getByRole('tab', { name: 'Item49.txt', exact: true, selected: true }).waitFor();
+  await surface.fill('last update');
+  await items.nth(3).click();
+  await surface.fill('first update');
+  const beforeClose = await saves();
+  await items.nth(3).click({ button: 'right' });
+  await editor.locator('.window-context-menu').getByText('关闭全部标签', { exact: true }).click();
+  const summary = await editor.getByRole('dialog').innerText();
+  assert.match(summary, /Item0\.txt/);
+  assert.match(summary, /Item49\.txt/);
+  await editor.getByRole('button', { name: '保存并关闭', exact: true }).click();
+  await overview.waitFor();
+  assert.equal(await items.count(), 0);
+  assert.equal(await saves(), beforeClose + 2);
+  checks.push({ name: 'middle close, reopen and release tabs after both ordered save receipts', pass: true });
   await editor.getByRole('heading', { name: '代码总览', exact: true }).waitFor();
   for (const theme of appThemes) {
     await page.setViewportSize({ width: 1602, height: 900 });

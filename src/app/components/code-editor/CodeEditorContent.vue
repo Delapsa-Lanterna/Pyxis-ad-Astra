@@ -2,6 +2,8 @@
   <main ref="editor" class="code-editor ui-content-contained ui-layout-grid ui-text-normal" :inert="Boolean(closing)">
     <TextFileTabs
       :files="documents"
+      :tabs="host"
+      @reopen="run(reopen)"
       :active="showOverview ? null : active"
       :label="label"
       @activate="activate"
@@ -294,7 +296,7 @@ const editor = useTemplateRef<HTMLElement>('editor');
 useContextMenuScope({
   identity: () => active.value?.path.value ?? '',
   canRefresh: (target) => Boolean(!showOverview.value && active.value && !active.value.readOnly && target.closest('.code-text-area')),
-  refresh: host.refresh,
+  refresh: (current) => host.refresh(current),
 });
 const position = ref({ line: 1, column: 1 });
 function activate(document: TextFile) {
@@ -321,6 +323,48 @@ watch(
   },
   { flush: 'post' },
 );
+async function reopen() {
+  const file = host.closed.at(-1);
+  if (!file) return;
+  if (file.readOnly) {
+    await analysis.locate({ file: file.path, range: { start: 0, end: 0 }, version: 1 });
+    if (active.value?.path.value === file.path) {
+      active.value.document.locate(file.line!, file.column);
+      activate(active.value);
+    }
+    return;
+  }
+  const [result] = await host.openFiles([{ path: file.path, line: file.line, column: file.column }]);
+  if (result?.diagnostic) feedback.error(result.diagnostic, '重新打开文件失败');
+}
+let cycle: TextFile[] = [];
+function shortcut(event: KeyboardEvent) {
+  if (event.key === 'Control' || event.key === 'Meta') cycle = [];
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) return false;
+  const key = event.key.toLowerCase();
+  if (key === 'tab' || key === 'pageup' || key === 'pagedown') {
+    if (!documents.length) return true;
+    if (!cycle.length || cycle.length !== documents.length || cycle.some((file) => !documents.includes(file))) {
+      const recent = new Set(host.recent.value);
+      cycle = [...recent, ...documents.filter((file) => !recent.has(file))];
+    }
+    const order = key === 'tab' ? cycle : documents;
+    const index = active.value ? order.indexOf(active.value) : -1;
+    const direction = key === 'pageup' || (key === 'tab' && event.shiftKey) ? -1 : 1;
+    activate(order[showOverview.value ? 0 : (index + order.length + direction) % order.length]!);
+    return true;
+  }
+  if (key === 'w' && !event.shiftKey) {
+    const file = active.value;
+    if (file && !showOverview.value && !event.repeat && !javaTools.value) run(() => close(file));
+    return true;
+  }
+  if (key === 't' && event.shiftKey) {
+    if (!event.repeat) run(reopen);
+    return true;
+  }
+  return false;
+}
 function focusWorkspace() {
   if (showOverview.value) editor.value?.querySelector<HTMLElement>('.code-overview')?.focus({ preventScroll: true });
   else surface.value?.focus();
@@ -339,11 +383,13 @@ function escape() {
   focusWorkspace();
 }
 useWindowShortcuts({
+  shortcut,
   textTarget: () => (showOverview.value ? undefined : surface.value?.editorView()?.contentDOM),
   commands: {
     save: () => {
       if (!showOverview.value && !document.activeElement?.closest('input, textarea, select')) run(() => save());
     },
+    saveMod: () => run(saveAll),
     close: escape,
     undo: () => {
       if (showOverview.value) return;
