@@ -621,6 +621,72 @@ it('loads roots on demand, opens a config snapshot and withdraws it with the ref
   expect(host.documents).toEqual([]);
 });
 
+it('matches a published Core by the actual root and keeps unrelated failures out of local searches', async () => {
+  const core = { sessionId: 'base', modRoot: 'M:/Core', label: 'Core', readOnly: true };
+  const other = { sessionId: 'library', modRoot: 'M:/library', label: 'Library', readOnly: true };
+  mocks.sources.mockResolvedValueOnce({
+    tables: [],
+    coreRoot: 'm:\\CORE',
+    compositionRoots: [core.modRoot],
+    fileRoots: [source, other, core],
+    sources: [source],
+    revision: 1,
+    analysisRoots: [],
+  });
+  const { project } = await setup();
+  const { catalog } = project;
+  mocks.catalog.mockRejectedValueOnce(new Error('unreadable'));
+  const reading = catalog.load('reference');
+  expect(catalog.loading('reference')).toBe(true);
+  expect(catalog.loading('local')).toBe(false);
+  await reading;
+  expect(catalog.problem('all')).toContain('unreadable');
+  expect(catalog.problem('reference')).toContain('Library');
+  expect(catalog.problem('core')).toBe('');
+  expect(catalog.problem('local')).toBe('');
+  await catalog.load('core');
+  expect(mocks.core).not.toHaveBeenCalled();
+  expect(mocks.catalog.mock.calls.map((args) => args[0])).toEqual(['library', 'base']);
+  expect(catalog.files.value.map((file) => file.source)).toEqual([core]);
+  expect(catalog.recent('M:/Core/file.txt', true, 'core')).toBe(true);
+  expect(catalog.recent('M:/Core/file.txt', true, 'reference')).toBe(false);
+  expect(catalog.recent('M:/old/file.txt', true, 'all')).toBe(false);
+  expect(catalog.recent('jar:lib!/A.java', true, 'all')).toBe(true);
+  expect(catalog.recent('jar:lib!/A.java', true, 'core')).toBe(false);
+  await catalog.load('reference');
+  expect(catalog.problem('all')).toBe('');
+});
+it('uses current drafts for an editable Core with either local or Core scope', async () => {
+  mocks.sources.mockResolvedValueOnce({
+    tables: [],
+    coreRoot: source.modRoot,
+    compositionRoots: [],
+    fileRoots: [source],
+    sources: [source],
+    revision: 1,
+    analysisRoots: [],
+  });
+  const { project, host } = await setup();
+  await host.openFiles([{ path: 'M:/sample/src/Entry.java' }]);
+  host.active.value!.setText('live');
+  for (const scope of ['core', 'local', 'all'] as const) {
+    const texts: string[] = [];
+    await scanCodeFiles(
+      { project, documents: host.documents },
+      scope,
+      () => true,
+      new AbortController().signal,
+      scanProgress(),
+      async (batch) => {
+        texts.push(...batch.map((item) => item.text));
+        return true;
+      },
+    );
+    expect(texts).toEqual(['live']);
+  }
+  expect(mocks.documents).not.toHaveBeenCalled();
+  expect(mocks.catalog).toHaveBeenCalledExactlyOnceWith('sample', '', null);
+});
 it('indexes drafts with pending paths once and reads only unshadowed source contents', async () => {
   const { host, project } = await setup();
   const input = scanInputs({ documents: host.documents, project });

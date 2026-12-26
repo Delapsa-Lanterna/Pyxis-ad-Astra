@@ -200,6 +200,32 @@ export async function verifyCodeWorkspace(page, output) {
   await surface.press('Alt+ArrowRight');
   await editor.locator('footer').filter({ hasText: '行 1，列 7' }).waitFor();
   assert.match(await surface.innerText(), /sample-core/);
+  await surface.press('Control+p');
+  const origins = quick.getByRole('group', { name: '文件来源' });
+  const query = quick.getByRole('combobox');
+  await query.fill('sample-');
+  const refHit = quick.getByRole('option').filter({ hasText: 'sample-ref.wpn' });
+  const coreHit = quick.getByRole('option').filter({ hasText: 'sample-core.ship' });
+  await refHit.waitFor();
+  await coreHit.waitFor();
+  await origins.getByRole('button', { name: '当前项目' }).click();
+  await refHit.waitFor({ state: 'detached' });
+  assert.equal(await coreHit.count(), 0);
+  await origins.getByRole('button', { name: '引用', exact: true }).click();
+  await refHit.waitFor();
+  assert.equal(await coreHit.count(), 0);
+  await origins.getByRole('button', { name: 'Core', exact: true }).click();
+  await coreHit.waitFor();
+  assert.equal(await refHit.count(), 0);
+  await query.fill('#Outside');
+  const symbolOrigins = quick.getByRole('group', { name: '符号来源' });
+  assert.equal(await symbolOrigins.getByRole('button', { name: '当前项目' }).getAttribute('aria-pressed'), 'true');
+  await query.fill('sample-');
+  assert.equal(await origins.getByRole('button', { name: 'Core' }).getAttribute('aria-pressed'), 'true');
+  await origins.getByRole('button', { name: '全部来源' }).click();
+  await refHit.waitFor();
+  await coreHit.waitFor();
+  await query.press('Escape');
   await page.evaluate(() =>
     Reflect.get(globalThis, 'browserWorkspace').invoke('main', 'set_reference_sources', { sessionIds: [], order: [] }),
   );

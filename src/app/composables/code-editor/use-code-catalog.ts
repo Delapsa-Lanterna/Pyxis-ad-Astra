@@ -1,4 +1,4 @@
-import { computed, shallowRef, type ShallowRef } from 'vue';
+import { computed, shallowReactive, shallowRef, type ShallowRef } from 'vue';
 import { useQueryReadOwner } from '@/app/composables/use-query-read-owner';
 import { browserFiles } from '@/app/composables/file-browser/use-file-browser';
 import { queryCodeCoreFiles, queryCodeDocuments } from '@/services/code-editor.service';
@@ -16,36 +16,55 @@ export interface CodeFile {
 }
 
 export type CodeScope = 'all' | 'local' | 'reference' | 'core';
-export function fileInScope(source: CodeFileRoot, scope: CodeScope) {
-  return scope === 'all' || scope === (!source.readOnly ? 'local' : source.sessionId === null ? 'core' : 'reference');
-}
 
 export function useCodeCatalog(sources: ShallowRef<CodeEditorSources | null>) {
   const reads = useQueryReadOwner();
-  const files = shallowRef<CodeFile[]>([]),
-    problem = shallowRef(''),
-    loading = shallowRef(false);
+  const files = shallowRef<CodeFile[]>([]);
   const generation = shallowRef(0);
   const roots = computed(() => sources.value?.fileRoots ?? []);
-  const pending = new Map<CodeFileRoot, Promise<void>>();
+  const pending = shallowReactive(new Map<CodeFileRoot, Promise<void>>());
   const loaded = new Map<CodeFileRoot, CodeFile[]>();
-  const errors = new Map<CodeFileRoot, string>();
+  const errors = shallowReactive(new Map<CodeFileRoot, string>());
+  // Core 可能已经是可编辑工程或已发布会话。来源按实际根匹配，读取仍走该会话。
+  const core = computed(() => {
+    const path = sources.value?.coreRoot;
+    if (!path) return;
+    const key = normalizeFsPath(path);
+    return roots.value.find((root) => normalizeFsPath(root.modRoot) === key);
+  });
+  function inScope(source: CodeFileRoot, scope: CodeScope) {
+    if (scope === 'all') return true;
+    if (scope === 'local') return !source.readOnly;
+    return scope === 'core' ? source === core.value : source.readOnly && source !== core.value;
+  }
+  function recent(path: string, readOnly: boolean, scope: CodeScope) {
+    if (path.startsWith('jar:')) return scope === 'all';
+    const source = readOnly ? reference(path) : roots.value.find((root) => !root.readOnly);
+    return !!source && inScope(source, scope);
+  }
+  function loading(scope: CodeScope) {
+    return [...pending.keys()].some((root) => inScope(root, scope));
+  }
+  function problem(scope: CodeScope) {
+    return [...errors]
+      .filter(([root]) => inScope(root, scope))
+      .map(([, message]) => message)
+      .join('，');
+  }
 
   function invalidate() {
     reads.revoke();
     pending.clear();
     loaded.clear();
     errors.clear();
-    loading.value = false;
     files.value = [];
-    problem.value = '';
     generation.value++;
   }
   function list(source: CodeFileRoot) {
     if (loaded.has(source)) return;
     const existing = pending.get(source);
     if (existing) return existing;
-    loading.value = true;
+
     errors.delete(source);
     const request = reads
       .consume(
@@ -77,16 +96,11 @@ export function useCodeCatalog(sources: ShallowRef<CodeEditorSources | null>) {
           },
           settled() {
             pending.delete(source);
-            problem.value = [...errors.values()].join('，');
-            loading.value = pending.size > 0;
           },
         },
       )
       .then((accepted) => {
-        if (!accepted && pending.get(source) === request) {
-          pending.delete(source);
-          loading.value = pending.size > 0;
-        }
+        if (!accepted && pending.get(source) === request) pending.delete(source);
       });
     pending.set(source, request);
     return request;
@@ -95,7 +109,7 @@ export function useCodeCatalog(sources: ShallowRef<CodeEditorSources | null>) {
     const expected = generation.value;
     for (const source of roots.value) {
       if (generation.value !== expected) break;
-      if (fileInScope(source, scope)) await list(source);
+      if (inScope(source, scope)) await list(source);
     }
   }
   function reference(path: string) {
@@ -133,5 +147,5 @@ export function useCodeCatalog(sources: ShallowRef<CodeEditorSources | null>) {
       return null;
     },
   };
-  return { files, problem, loading, generation, invalidate, load, roots, reference, readSource, readReference, scripts };
+  return { files, problem, loading, inScope, recent, generation, invalidate, load, roots, reference, readSource, readReference, scripts };
 }

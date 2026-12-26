@@ -31,7 +31,12 @@
           loading ? '读取中…' : matches.total ? cursor + 1 + ' / ' + matches.total : '0 项'
         }}</span>
       </div>
-      <div v-if="projectMode" class="code-palette-tools ui-control-row" role="group" aria-label="符号来源">
+      <div
+        v-if="projectMode || filesMode"
+        class="code-palette-tools ui-control-row"
+        role="group"
+        :aria-label="projectMode ? '符号来源' : '文件来源'"
+      >
         <n-button
           v-for="item in searchScopes"
           :key="item.value"
@@ -78,6 +83,7 @@ import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import type { InputInst } from 'naive-ui/es/input';
 import { fileChoices, parseQuickPath, parseQuickLine, quickMatches, type CodeChoice } from '@/app/composables/code-editor/quick-open';
 import type { useCodeEditorWindow } from '@/app/composables/code-editor/use-code-editor-window';
+import type { CodeScope } from '@/app/composables/code-editor/use-code-catalog';
 import { searchScopes } from '@/app/composables/code-editor/use-code-scan';
 import { useCodeSymbols } from '@/app/composables/code-editor/use-code-symbols';
 import { sourceSymbols } from '@/app/composables/code-editor/code-symbols';
@@ -112,23 +118,32 @@ const placeholder = computed(() => (quick.value ? '按当前位置筛选操作' 
 const filesMode = computed(() => shown.value && !current.value.prefix);
 const projectMode = computed(() => shown.value && current.value.prefix === '#');
 const listing = useCodeSymbols(props.host, projectMode);
-const { scope } = listing;
+const fileScope = ref<CodeScope>('all');
+const scope = computed({
+  get: () => (projectMode.value ? listing.scope.value : fileScope.value),
+  set: (value: CodeScope) => {
+    if (projectMode.value) listing.scope.value = value;
+    else fileScope.value = value;
+  },
+});
 const loading = computed(() =>
-  quick.value ? pending.value : projectMode.value ? listing.busy.value : filesMode.value && project.catalog.loading.value,
+  quick.value ? pending.value : projectMode.value ? listing.busy.value : filesMode.value && project.catalog.loading(fileScope.value),
 );
 const problem = computed(() =>
-  projectMode.value ? listing.problem.value : filesMode.value && (project.problem.value || project.catalog.problem.value),
+  projectMode.value ? listing.problem.value : filesMode.value && (project.problem.value || project.catalog.problem(fileScope.value)),
 );
-watch([filesMode, () => project?.catalog.generation.value], () => {
-  if (filesMode.value) void project.catalog.load();
+watch([filesMode, fileScope, () => project?.catalog.generation.value], () => {
+  if (filesMode.value) void project.catalog.load(fileScope.value);
 });
 const files = computed(() =>
   fileChoices(
-    project.catalog.files.value,
+    fileScope.value === 'all'
+      ? project.catalog.files.value
+      : project.catalog.files.value.filter((file) => project.catalog.inScope(file.source, fileScope.value)),
     [
       ...props.host.recent.value.map((item) => ({ path: item.path.value, readOnly: item.readOnly })),
       ...props.host.closed.slice().reverse(),
-    ],
+    ].filter((item) => project.catalog.recent(item.path, item.readOnly, fileScope.value)),
     (target) => analysis.visit({ file: target.path, line: target.line, column: target.column }),
     () => query.value,
   ),

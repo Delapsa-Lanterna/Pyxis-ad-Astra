@@ -87,9 +87,10 @@ export function useCodeSymbols(host: ReturnType<typeof useCodeEditorWindow>, ena
             if (progress.large) messages.push('轻量或超限文件 ' + progress.large + ' 份');
             const first = progress.problems[0];
             if (first) messages.push(progress.problems.length + ' 份读取失败，' + first.path + ' · ' + first.message);
-            if (host.project.catalog.problem.value) messages.push(host.project.catalog.problem.value);
+            const catalogProblem = host.project.catalog.problem(request.scope);
+            if (catalogProblem) messages.push(catalogProblem);
             problem.value = messages.join('，');
-            if (!first && !host.project.catalog.problem.value) cached = request;
+            if (!first && !catalogProblem) cached = request;
           },
           error: (error) => {
             problem.value = errorDiagnosticOf(error).message;

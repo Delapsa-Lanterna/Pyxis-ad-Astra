@@ -5,7 +5,7 @@ import { AppError } from '@/shared/lib/errors';
 import { writeTextContent } from '@/shared/runtime/text-content';
 import type { useTextFiles } from '@/app/composables/text-file-editing/use-text-files';
 import type { useCodeProject } from './use-code-project';
-import { fileInScope, type CodeFile, type CodeScope } from './use-code-catalog';
+import type { CodeFile, CodeScope } from './use-code-catalog';
 
 export function gameRecordFile(file: string) {
   return /\.(?:ship|skin|variant|wpn|proj|skill|system|faction|csv)$/i.test(file);
@@ -60,7 +60,7 @@ export async function scanCodeFiles(
   const { catalog } = host.project;
   const shadowed = new Set<string>();
   const owner = catalog.roots.value.find((source) => !source.readOnly);
-  if (owner && fileInScope(owner, scope)) {
+  if (owner && catalog.inScope(owner, scope)) {
     const ordered = [...host.documents].reverse();
     const batch: ScanItem[] = [];
     for (const document of ordered) {
@@ -83,7 +83,9 @@ export async function scanCodeFiles(
   }
   await catalog.load(scope);
   signal.throwIfAborted();
-  const files = catalog.files.value.filter((file) => fileInScope(file.source, scope) && !shadowed.has(file.key) && include(file.relative));
+  const files = catalog.files.value.filter(
+    (file) => catalog.inScope(file.source, scope) && !shadowed.has(file.key) && include(file.relative),
+  );
   for (let i = 0; i < files.length;) {
     signal.throwIfAborted();
     const source = files[i]!.source;

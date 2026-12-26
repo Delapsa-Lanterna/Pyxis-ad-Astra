@@ -45,7 +45,7 @@ async function collectClasses(host: ScanHost, signal: AbortSignal) {
   }
   const first = progress.problems[0];
   const warnings = [
-    host.project.catalog.problem.value,
+    host.project.catalog.problem('local'),
     first && progress.problems.length + ' 份读取失败，' + first.path + ' · ' + first.message,
     progress.large && '超限文件 ' + progress.large + ' 份',
     progress.binary && '二进制文件 ' + progress.binary + ' 份',

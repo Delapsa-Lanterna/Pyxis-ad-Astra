@@ -173,8 +173,9 @@ export function useProjectSearch(host: Pick<ReturnType<typeof useCodeEditorWindo
         },
         {
           ready(limited) {
+            const catalogProblem = host.project.catalog.problem(request.scope);
             if (limited) problem.value = '结果超过 ' + limit + ' 处，请缩小搜索范围';
-            else if (host.project.catalog.problem.value) problem.value = host.project.catalog.problem.value;
+            else if (catalogProblem) problem.value = catalogProblem;
             else if (original === inputs.value && revision === active) done.value = true;
           },
           error(error) {
