@@ -1,4 +1,4 @@
-import { EditorState, Facet, Prec, type Text } from '@codemirror/state';
+import { Compartment, EditorState, Facet, Prec, type Extension, type Text } from '@codemirror/state';
 import { hasLongTextLine } from './text-content';
 import {
   type Rect,
@@ -117,14 +117,28 @@ export function textHover(source: HoverTooltipSource) {
   return hoverTooltip(source, { hideOnChange: true });
 }
 export function textCompletions(delay: number, source: CompletionSource) {
+  const timing = new Compartment();
+  const manual = autocompletion({ interactionDelay: 0 });
+  const automatic: Extension = [];
+  const request: CompletionSource = async (context) => {
+    const result = await source(context);
+    // 主动请求候选后，首个按键就应操作列表。自动弹出时保留 CodeMirror 的防误触时间。
+    if (result && context.view && !context.aborted) {
+      const next = context.explicit ? manual : automatic;
+      const current = timing.get(context.view.state);
+      if (current && current !== next) context.view.dispatch({ effects: timing.reconfigure(next) });
+    }
+    return result;
+  };
   return [
     textCompletionSource.of(source),
+    timing.of(automatic),
     Prec.high(keymap.of([{ key: 'Tab', run: acceptCompletion }])),
     autocompletion({
       positionInfo: (_view, list, option, info, space) => completionInfoPosition(list, option, info, space),
       activateOnTypingDelay: delay,
       activateOnCompletion: (item) => item.type === 'folder',
-      override: [source],
+      override: [request],
     }),
   ];
 }

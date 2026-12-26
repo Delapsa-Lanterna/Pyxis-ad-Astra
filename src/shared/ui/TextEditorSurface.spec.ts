@@ -1,8 +1,8 @@
-import { completionStatus, startCompletion } from '@codemirror/autocomplete';
+import { acceptCompletion, completionStatus, selectedCompletion, startCompletion } from '@codemirror/autocomplete';
 import { afterEach, expect, it, vi, onTestFinished } from 'vitest';
 import { enableAutoUnmount, mount } from '@vue/test-utils';
 import { shallowRef } from 'vue';
-import { ViewPlugin } from '@codemirror/view';
+import { runScopeHandlers, ViewPlugin } from '@codemirror/view';
 import { EditorSelection } from '@codemirror/state';
 import { createTextDocument, readTextContent, textCompletions, writeTextContent } from '@/shared/runtime/text-document';
 import { createFieldInputs } from '@/shared/runtime/field-inputs';
@@ -90,6 +90,42 @@ it.each(['switch', 'close', 'unmount', 'change source'] as const)(
     }
   },
 );
+it.each(['Tab', 'Enter'])('accepts %s immediately after explicit completion and guards subsequent automatic suggestions', async (key) => {
+  completionTimers();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(1000);
+  onTestFinished(() => clock.mockRestore());
+  const document = sampleDocument('');
+  const extensions = textCompletions(75, ({ pos, explicit }) => ({
+    from: explicit ? pos : pos - 1,
+    options: [{ label: 'lightmg' }, { label: 'lightac' }],
+  }));
+  const wrapper = mount(TextEditorSurface, { props: { document, extensions } });
+  try {
+    const view = wrapper.vm.editorView()!;
+    const press = (key: string) => runScopeHandlers(view, new KeyboardEvent('keydown', { key }), 'editor');
+    expect(startCompletion(view)).toBe(true);
+    await vi.advanceTimersByTimeAsync(50);
+    const first = selectedCompletion(view.state)!;
+    expect(press('ArrowDown')).toBe(true);
+    const selected = selectedCompletion(view.state)!;
+    expect(selected.label).not.toBe(first.label);
+    expect(press(key)).toBe(true);
+    expect(view.state.doc.toString()).toBe(selected.label);
+    const start = view.state.doc.length;
+    view.dispatch({ changes: { from: start, insert: 'l' }, selection: { anchor: start + 1 }, userEvent: 'input.type' });
+    await vi.advanceTimersByTimeAsync(75);
+    expect(completionStatus(view.state)).toBe('active');
+    expect(acceptCompletion(view)).toBe(false);
+    expect(view.state.doc.toString()).toBe(selected.label + 'l');
+    clock.mockReturnValue(1100);
+    const automatic = selectedCompletion(view.state)!;
+    expect(acceptCompletion(view)).toBe(true);
+    expect(view.state.doc.toString()).toBe(selected.label + automatic.label);
+  } finally {
+    wrapper.unmount();
+    document.dispose();
+  }
+});
 it('keeps the live request through display changes, aborts it on handoff and rejects a late view callback', async () => {
   completionTimers();
   const first = sampleDocument('source'),
