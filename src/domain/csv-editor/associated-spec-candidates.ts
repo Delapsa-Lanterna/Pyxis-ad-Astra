@@ -1,7 +1,6 @@
 import type { AssociatedSpecChange, CsvTableState, CsvTableKey, AssociatedSpecPreparation } from '@/shared/types';
-import { rowSpecId, MODULE_LABELS } from '@/shared/lib/starsector';
+import { rowSpecId, MODULE_LABELS, isCsvBusinessRow } from '@/shared/lib/starsector';
 import { isCsvDeletedRow } from '@/domain/csv-editor/csv-dirty';
-import { isCsvBusinessRow } from './csv-rule-context';
 import { associatedSpecCreateParams } from '@/domain/csv-editor/associated-spec-creation';
 
 export interface AssociatedSpecCandidate {

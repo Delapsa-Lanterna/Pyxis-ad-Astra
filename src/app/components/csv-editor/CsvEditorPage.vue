@@ -164,8 +164,7 @@ import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import type { CsvEditorHost } from '@/app/composables/csv-editor/csv-editor-context';
 import type { FieldProblem, CsvTableTarget, RelationSubject, CsvFieldSubject } from '@/shared/types';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
-import { isCsvBusinessRow } from '@/domain/csv-editor/csv-rule-context';
-import { MODULE_LABELS, cell, csvIdentityColumn } from '@/shared/lib/starsector';
+import { MODULE_LABELS, cell, csvIdentityColumn, isCsvBusinessRow } from '@/shared/lib/starsector';
 import { csvSearchOptions, csvSearchPlaceholder } from '@/domain/csv-editor/csv-search';
 
 const settings = useSettingsStore();

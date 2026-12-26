@@ -133,5 +133,5 @@ export function useCodeCatalog(sources: ShallowRef<CodeEditorSources | null>) {
       return null;
     },
   };
-  return { files, problem, loading, generation, invalidate, load, roots, reference, readReference, scripts };
+  return { files, problem, loading, generation, invalidate, load, roots, reference, readSource, readReference, scripts };
 }

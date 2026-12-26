@@ -29,12 +29,12 @@ export function scanProgress(): ScanProgress {
   return { processed: 0, binary: 0, large: 0, problems: [] };
 }
 
-export function scanInputs(host: ScanHost) {
+export function scanInputs(host: ScanHost, include?: (path: string) => boolean) {
   // Opening an unchanged result should not restart the query that led to it.
   return computed<readonly unknown[]>((previous) => {
     const inputs: unknown[] = [host.project.catalog.generation.value];
     for (const file of host.documents)
-      if (!file.readOnly && file.dirty.value) {
+      if (!file.readOnly && file.dirty.value && (!include || include(file.path.value))) {
         inputs.push(file, file.path.value, file.document.content.value);
       }
     return previous?.length === inputs.length && inputs.every((value, i) => value === previous[i]) ? previous : inputs;

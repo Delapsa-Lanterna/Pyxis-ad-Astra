@@ -19,8 +19,8 @@ export function queryCodeEditorSources() {
   return invokeCommand<CodeEditorSources>('code_editor_sources');
 }
 
-export function inspectCodeDocument(format: 'json' | 'csv', text: string) {
-  return invokeCommand<CodeInspection>('inspect_code_document', { format, text });
+export function inspectCodeDocument<F extends 'json' | 'csv'>(format: F, text: string) {
+  return invokeCommand<Extract<CodeInspection, { kind: F | 'problem' }>>('inspect_code_document', { format, text });
 }
 
 export function queryCodeCoreFiles() {

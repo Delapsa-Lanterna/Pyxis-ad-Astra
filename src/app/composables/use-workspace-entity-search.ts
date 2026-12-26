@@ -6,8 +6,7 @@ import { useCsvEditorStore } from '@/stores/csv-editor.store';
 import { queryEntityLocations } from '@/services/entity-query.service';
 import { useAppFeedback } from './use-app-feedback';
 import { workspaceSearchMatches } from '@/domain/workspace/entity-locations';
-import { isCsvBusinessRow } from '@/domain/csv-editor/csv-rule-context';
-import { cell, csvIdentityColumn } from '@/shared/lib/starsector';
+import { cell, csvIdentityColumn, isCsvBusinessRow } from '@/shared/lib/starsector';
 import type { EntityLocationEntry } from '@/shared/types';
 
 export function useWorkspaceEntitySearch() {

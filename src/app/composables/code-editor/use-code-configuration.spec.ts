@@ -1,0 +1,143 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { enableAutoUnmount, flushPromises } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
+import { mountSetup } from '@/test/unit/mount-setup';
+import { initializeSettingsStore } from '@/stores/settings.store';
+import { createSettingsFixture } from '@/test/fixtures/settings';
+import { useTextFiles } from '@/app/composables/text-file-editing/use-text-files';
+import { useCodeProject } from './use-code-project';
+import { useCodeConfiguration } from './use-code-configuration';
+import { inspectBrowserDraft } from '@/test/browser/inspection';
+import type { EntityRecord } from '@/shared/types';
+
+const mocks = vi.hoisted(() => ({ load: vi.fn(), read: vi.fn(), records: vi.fn() }));
+vi.mock('@/services/text-file-editing.service', () => ({ loadTextFile: mocks.load }));
+vi.mock('@/services/entity-query.service', () => ({ queryEntityRecords: mocks.records }));
+vi.mock('@/services/code-editor.service', () => ({
+  inspectCodeDocument: (format: string, text: string) => Promise.resolve(inspectBrowserDraft(format, text)),
+  queryCodeEditorSources: async () => ({
+    revision: 1,
+    analysisRoots: [],
+    sources: [],
+    tables: [['hullmods', 'data/hullmods/hull_mods.csv']],
+    compositionRoots: ['M:/base'],
+    fileRoots: [
+      { sessionId: 'local', modRoot: 'M:/mod', label: 'Local', readOnly: false },
+      { sessionId: null, modRoot: 'M:/base', label: 'Core', readOnly: true },
+    ],
+  }),
+  queryCodeDocuments: mocks.read,
+}));
+vi.mock('@/orchestrators/project-sync.orchestrator', async () => await import('@/test/unit/project-changes'));
+vi.mock('@/app/composables/use-app-feedback', () => ({ useAppFeedback: () => ({ error: vi.fn() }) }));
+enableAutoUnmount(afterEach);
+const saved: EntityRecord[] = [
+  { kind: 'file', entityKind: 'weapon', relPath: 'data/weapons/test.wpn', id: 'test', name: '灯', data: { everyFrameEffect: 'Old' } },
+  { kind: 'table', table: 'hullmods', id: 'test', rowKey: 'a', name: '旧', data: { script: 'Saved' } },
+];
+beforeEach(() => {
+  vi.clearAllMocks();
+  setActivePinia(createPinia());
+  initializeSettingsStore(createSettingsFixture());
+  mocks.load.mockImplementation(async (_session, _root, path) => ({ path, text: 'before', entity: null, baseVersions: [] }));
+  mocks.read.mockImplementation(async (session: string | null, paths: string[]) => [
+    session && paths[0] === 'mod_info.json'
+      ? { kind: 'text', text: '{"modPlugin":"Mine"}' }
+      : { kind: 'problem', diagnostic: { code: 'text.missing', message: 'missing', location: null } },
+  ]);
+  mocks.records.mockImplementation(async (_session, { core }) => (core ? [] : saved));
+});
+async function setup() {
+  const { value } = mountSetup(() => {
+    const host = useTextFiles({ sessionId: 'local', modRoot: 'M:/mod' });
+    const project = useCodeProject(async () => {});
+    const catalog = useCodeConfiguration({ documents: host.documents, project });
+    return { host, project, catalog };
+  });
+  await Promise.all([value.host.ready, value.project.ready]);
+  return value;
+}
+async function finish() {
+  await flushPromises();
+  await vi.dynamicImportSettled();
+  await flushPromises();
+}
+
+it('shares one lazy projection, reads live settings and maps exact script literals in dirty CSV and weapon files', async () => {
+  const { host, catalog } = await setup();
+  const weapon = '\ufeff{"id":"test","name":"🚀",\r\n"beamEffect":"example.Outer$Inner"}';
+  const csv = 'id,script,script\r\n#ignore,Wrong\r\none,"first\ncolumn","example.Outer$Inner"\r\ntwo,Short\r\n';
+  const settings = '{"plugins":{"vendor.a":"Override"}}';
+  for (const [relative, text] of [
+    ['data/weapons/test.wpn', weapon],
+    ['data/hullmods/hull_mods.csv', csv],
+    ['data/config/settings.json', settings],
+  ] as const) {
+    await host.openFiles([{ path: 'M:/mod/' + relative }]);
+    host.active.value!.setText(text);
+  }
+  expect(mocks.read).not.toHaveBeenCalled();
+  const close = catalog.retain(),
+    release = catalog.retain();
+  await finish();
+  expect(catalog.problems.value).toEqual([]);
+  expect(mocks.records).toHaveBeenCalledTimes(2);
+  expect(mocks.records.mock.calls[1]?.slice(0, 2)).toMatchObject(['local', { core: true }]);
+  const index = catalog.index.value!;
+  expect([...index.keys()].sort()).toEqual(['Mine', 'Override', 'Short', 'example.Outer$Inner']);
+  const found = index.get('example.Outer$Inner')!;
+  expect(found).toHaveLength(2);
+  for (const { field, record } of found) {
+    const draft = record.draft!;
+    const range = draft.range(field)!;
+    expect((record.target.kind === 'file' ? weapon : csv).slice(range.start, range.end)).toBe('"example.Outer$Inner"');
+  }
+  const plugin = index.get('Override')![0]!;
+  const range = plugin.record.draft!.range(plugin.field)!;
+  expect(settings.slice(range.start, range.end)).toBe('"Override"');
+  expect(index.get('Mine')![0]?.record.draft).toBeUndefined();
+  close();
+  expect(catalog.index.value).toBe(index);
+  release();
+  expect(catalog.index.value).toBeUndefined();
+  expect(saved[0]!.data).toEqual({ everyFrameEffect: 'Old' });
+});
+it('retains a saved result with a draft diagnostic, and invalidates only configuration inputs', async () => {
+  const { host, catalog } = await setup();
+  await host.openFiles([{ path: 'M:/mod/data/weapons/test.wpn' }]);
+  const weapon = host.active.value!;
+  weapon.setText('{');
+  const close = catalog.retain();
+  await finish();
+  expect(catalog.problems.value[0]).toContain('test.wpn');
+  expect(catalog.index.value?.has('Old')).toBe(true);
+  await host.openFiles([{ path: 'M:/mod/src/Example.java' }]);
+  host.active.value!.setText('class Example {}');
+  expect(catalog.index.value?.has('Old')).toBe(true);
+  weapon.setText('{"id":"test","beamEffect":"New"}');
+  expect(catalog.index.value).toBeUndefined();
+  catalog.refresh();
+  await finish();
+  expect(catalog.index.value?.has('New')).toBe(true);
+  expect(catalog.problems.value).toEqual([]);
+  close();
+});
+it('revokes a source read while the catalog is closing and rejects late answers', async () => {
+  const { catalog } = await setup();
+  let resolve!: (value: EntityRecord[]) => void;
+  mocks.records.mockReturnValueOnce(
+    new Promise<EntityRecord[]>((done) => {
+      resolve = done;
+    }),
+  );
+  const release = catalog.retain();
+  await finish();
+  const signal = mocks.records.mock.calls[0]![2] as AbortSignal;
+  expect(signal.aborted).toBe(false);
+  release();
+  expect(signal.aborted).toBe(true);
+  resolve(saved);
+  await finish();
+  expect(catalog.index.value).toBeUndefined();
+  expect(mocks.read).not.toHaveBeenCalled();
+});

@@ -8,11 +8,11 @@ import type {
   FieldProblem,
 } from '@/shared/types';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
-import { cell, csvIdentityColumn } from '@/shared/lib/starsector';
+import { cell, csvIdentityColumn, isCsvBusinessRow } from '@/shared/lib/starsector';
 import { csvDirtyCells } from './csv-dirty';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { checkCsvRows, csvRowProblems } from './csv-row-validation';
-import { csvValidationRequest, isCsvBusinessRow } from './csv-rule-context';
+import { csvValidationRequest } from './csv-rule-context';
 
 interface CsvValidationDefinition {
   columns: string[];

@@ -1,6 +1,6 @@
 <template><span hidden /></template>
 <script setup lang="ts">
-import { csvIdentityColumn } from '@/shared/lib/starsector';
+import { csvIdentityColumn, isCsvBusinessRow } from '@/shared/lib/starsector';
 import { onMounted, onScopeDispose, watch, nextTick } from 'vue';
 import { EditorView } from '@codemirror/view';
 import { normalizeFsPath } from '@/shared/lib/paths';
@@ -21,7 +21,6 @@ import { managedWindowContext } from '@/windows/window-context.window';
 import { JSON_DOCUMENT_DEFINITIONS } from '@/domain/json-editor/json-document-definitions';
 import { buildModNavigationSections } from '@/domain/workspace/mod-navigation';
 import { queryFileDirectory } from '@/services/file-browser.service';
-import { isCsvBusinessRow } from '@/domain/csv-editor/csv-rule-context';
 import { locationSearch } from './location';
 import type { BrowserLocation } from './location';
 import type { BrowserWorkspace } from './workspace-runtime';

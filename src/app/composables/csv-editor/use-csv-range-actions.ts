@@ -1,12 +1,11 @@
 import { computed, h, reactive, ref, onScopeDispose, watch } from 'vue';
 import CsvNumberAdjustmentDialog from '@/app/components/csv-editor/CsvNumberAdjustmentDialog.vue';
 import { adjustCsvNumbers, type CsvNumberAdjustment } from '@/domain/csv-editor/csv-number-adjustment';
-import { isCsvBusinessRow } from '@/domain/csv-editor/csv-rule-context';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import type { CsvGridModel } from '@/domain/csv-editor/csv-grid-model';
 import { parseCsvClipboard, renderCsvClipboard } from '@/domain/csv-editor/csv-clipboard';
 import { readClipboardText, writeClipboardText } from '@/shared/runtime/clipboard.runtime';
-import { cell, csvIdentityColumn } from '@/shared/lib/starsector';
+import { cell, csvIdentityColumn, isCsvBusinessRow } from '@/shared/lib/starsector';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import { useCsvTableInputs } from './use-csv-table-inputs';
 import type { useCsvRangeSelection } from './use-csv-range-selection';

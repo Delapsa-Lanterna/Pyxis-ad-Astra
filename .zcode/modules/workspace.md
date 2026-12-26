@@ -51,7 +51,7 @@
 - `src/app/composables/use-window-shortcuts.ts`：窗口键盘监听、命中路由及关闭屏蔽。
 - `src/domain/csv-editor/associated-spec-candidates.ts`：表格草稿、操作历史、关联规格及展示投影。
 - `src/domain/csv-editor/associated-specs.ts`：表格与规格的配套种类。
-- `src/domain/csv-editor/csv-rule-context.ts`：定位目录中的表格草稿消费正式业务行判定。
+- `src/domain/csv-editor/csv-rule-context.ts`：按描述文本类别解释实体引用。
 - `src/domain/json-composition.ts`：有序数组下标与字典键的路径解析。
 - `src/domain/json-document.ts`：物理字段原文与行列位置。
 - `src/domain/json-editor/json-document-definitions.ts`：活动文档的本地实体内容。
@@ -75,6 +75,7 @@
 - `src/services/project-sync.service.ts`：所属同步命令与有序通道交付。
 - `src/services/query-cache.service.ts`：类型化缓存实例、共享请求、即时读取、门控及失效通知。
 - `src/services/resource-media.service.ts`：唯一持有媒体读取、合批、租约、响应式结果、闲置预算和失效。
+- `src/shared/lib/starsector/rows.ts`：表格草稿的正式业务行判定。
 - `src/shared/types/workspace-persistence.types.ts`：工作区保存请求、目录、Mod、扫描结果及列宽快照。
 - `src/shared/types/workspace.types.ts`：工作区页面与 Mod 导航契约。
 - `src/stores/core-assets.store.ts`：根与两类状态。

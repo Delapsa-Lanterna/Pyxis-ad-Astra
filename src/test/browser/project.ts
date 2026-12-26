@@ -11,7 +11,6 @@ import { MISC_CONFIG_DEFINITIONS } from '@/domain/misc-config';
 import { entityContentId, entityContentIdField } from '@/domain/project/entity-definitions';
 import { gameAudio, gameFiles, gameImages, gameRoot, coreRoot, gameTablePaths } from './sample-data';
 import { createGameCsv, readGameCsv } from './format';
-import { isCsvBusinessRow } from '@/domain/csv-editor/csv-rule-context';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { buildGameJoint } from './joint';
 import { gameQuery, gameCatalog, gameCatalogSources, catalogResult, gameCommands } from './queries';
@@ -20,7 +19,7 @@ import { jsonFileFixture } from '../fixtures/json-file';
 import { projectJsonValue } from '@/domain/json-document';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import { jointObject } from '@/domain/joint-edit';
-import { cell, csvIdentityColumn } from '@/shared/lib/starsector';
+import { cell, csvIdentityColumn, isCsvBusinessRow } from '@/shared/lib/starsector';
 
 const beamTextures: Record<string, [string, string]> = {
   SMOOTH: ['beamfringeb', 'beamcoreb'],
