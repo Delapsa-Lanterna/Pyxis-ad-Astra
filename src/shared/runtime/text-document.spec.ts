@@ -9,6 +9,7 @@ import type { EditContext } from '@/shared/types';
 import { createFieldInputs } from './field-inputs';
 import {
   createTextDocument,
+  createTextReader,
   readTextContent,
   newlineLabel,
   sameTextContent,
@@ -33,6 +34,31 @@ function open(source: string, file = 'Sample.txt') {
   return { value, context, limit, path, doc, raw: () => writeTextContent(value.value) };
 }
 describe('immutable text documents', () => {
+  it('maps an independent reading selection through edits and undo while preserving exact line separators', () => {
+    const { doc, path, raw, value } = open('one\r\ntwo\nthree', 'read.java');
+    const reader = createTextReader(doc, shallowRef(path.value!), createFieldInputs());
+    const copy = reader.document;
+    try {
+      expect(copy.state.value.doc).toBe(doc.state.value.doc);
+      copy.locate(2, 2);
+      doc.locate(3, 1);
+      doc.dispatch(doc.state.value.update({ changes: { from: 0, insert: 'new\n' } }));
+      expect(copy.state.value.selection.main.head).toBe(9);
+      expect(doc.state.value.selection.main.head).toBe(12);
+      expect(writeTextContent(copy.content.value)).toBe(raw());
+      expect(copy.canUndo.value).toBe(false);
+      expect(doc.undo()).toBe(true);
+      expect(copy.state.value.selection.main.head).toBe(5);
+      expect(writeTextContent(copy.content.value)).toBe('one\r\ntwo\nthree');
+      value.value = readTextContent('replacement\rfile');
+      expect(writeTextContent(copy.content.value)).toBe('replacement\rfile');
+      expect(copy.canUndo.value).toBe(false);
+    } finally {
+      reader.release();
+    }
+    doc.replaceSource('later');
+    expect(copy.state.value.doc.length).toBe(0);
+  });
   it.each(['', '甲🪐\n乙\r\n丙\r丁', '\r\n\r\n', 'x\ny'])('maps raw UTF-16 locations and source slices: %j', (source) => {
     const value = readTextContent(source);
     for (let from = 0; from <= value.text.length; from++) {

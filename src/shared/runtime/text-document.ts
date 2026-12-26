@@ -330,3 +330,32 @@ export function createTextDocument(
   };
 }
 export type TextDocument = ReturnType<typeof createTextDocument>;
+
+// 对照栏仅同步内容事务。它有独立的选区、查找与折叠，不接管原文件的编辑历史。
+export function createTextReader(source: TextDocument, path: Readonly<Ref<string>>, inputs: FieldInputs) {
+  const value = shallowRef(source.content.value);
+  const document = createTextDocument(value, shallowRef(null), shallowRef(0), inputs, undefined, path);
+  const stop = watch(
+    source.content,
+    (next, previous) => {
+      const transaction = source.transaction;
+      if (transaction?.docChanged && transaction.startState.doc === previous.text && transaction.newDoc === next.text) {
+        document.dispatch(
+          document.state.value.update({
+            changes: transaction.changes,
+            effects: restoreContent.of(next),
+            annotations: Transaction.addToHistory.of(false),
+          }),
+        );
+      } else value.value = next;
+    },
+    { flush: 'sync' },
+  );
+  return {
+    document,
+    release() {
+      stop();
+      document.dispose();
+    },
+  };
+}
