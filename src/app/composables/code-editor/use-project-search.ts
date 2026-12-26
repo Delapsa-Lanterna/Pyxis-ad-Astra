@@ -14,6 +14,22 @@ export interface HitGroup {
   draft: boolean;
   hits: CodeHit[];
 }
+export function searchRows(groups: HitGroup[], collapsed: ReadonlySet<string>) {
+  type Location = { group: HitGroup; hit: CodeHit; index: number; heading?: never };
+  const rows: ({ group: HitGroup; hit: undefined; heading: boolean } | Location)[] = [];
+  const targets: Location[] = [];
+  for (const group of groups) {
+    rows.push({ group, hit: undefined, heading: true }, { group, hit: undefined, heading: false });
+    if (collapsed.has(group.file.key)) continue;
+    for (const hit of group.hits) {
+      const item = { group, hit, index: rows.length };
+      rows.push(item);
+      targets.push(item);
+    }
+  }
+  return { rows, targets };
+}
+
 export function changedHit(group: HitGroup, hit: CodeHit) {
   return (
     group.source !== undefined &&

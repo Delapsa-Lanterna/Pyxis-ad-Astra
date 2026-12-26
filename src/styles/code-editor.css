@@ -246,8 +246,11 @@ button.code-editor-path:hover {
 .code-hit-row {
   gap: 4px;
 }
-.code-hit-group {
-  margin-bottom: 8px;
+.code-rows {
+  overflow-anchor: none;
+}
+.code-row {
+  height: var(--code-row-height);
 }
 .code-hit {
   color: var(--color-text);

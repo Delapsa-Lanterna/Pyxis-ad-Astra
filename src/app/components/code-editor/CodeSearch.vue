@@ -84,58 +84,55 @@
       <summary>{{ progress.problems.length }} 份读取失败</summary>
       <p v-for="issue in progress.problems" :key="issue.path" class="ui-text-wrap">{{ issue.path }} · {{ issue.message }}</p>
     </details>
-    <div ref="list" class="ui-content-scroll ui-content-fill">
-      <p v-if="!options.term" class="ui-text-muted">输入关键词，优先查找已打开的正文。引用和 Core 只读。</p>
-      <section v-for="{ group, hits } in shown" :key="group.file.key" class="code-hit-group">
-        <div class="code-hit-row ui-control-row">
-          <n-checkbox
-            v-if="options.replace && !group.file.source.readOnly"
-            :checked="checked(group)"
-            :indeterminate="mixed(group)"
-            :disabled="!changes(group).length"
-            :aria-label="'选择文件 ' + group.file.relative"
-            @update:checked="toggle(changes(group), $event)"
-          />
-          <button
-            class="code-hit-title ui-control-row ui-control-button ui-button ui-text-normal ui-content-fill"
-            :aria-expanded="!collapsed.has(group.file.key)"
-            :title="group.file.path"
-            @click="fold(group.file.key)"
+    <p v-if="!options.term" class="ui-text-muted">输入关键词，优先查找已打开的正文。引用和 Core 只读。</p>
+    <CodeRows v-else ref="list" class="ui-content-fill" :items="results.rows" :height="26" v-slot="{ item: { group, hit, heading } }">
+      <div v-if="heading" class="code-hit-row ui-control-row">
+        <n-checkbox
+          v-if="options.replace && !group.file.source.readOnly"
+          :checked="checked(group)"
+          :indeterminate="mixed(group)"
+          :disabled="!changes(group).length"
+          :aria-label="'选择文件 ' + group.file.relative"
+          @update:checked="toggle(changes(group), $event)"
+        />
+        <button
+          class="code-hit-title ui-control-row ui-control-button ui-button ui-text-normal ui-content-fill"
+          :aria-expanded="!collapsed.has(group.file.key)"
+          :title="group.file.path"
+          @click="fold(group.file.key)"
+        >
+          <span class="ui-text-truncate ui-content-fill">{{ group.file.name }}</span><span class="ui-text-small ui-text-muted">{{
+            group.hits.length
+          }}</span>
+        </button>
+      </div>
+      <div v-else-if="!hit" class="ui-text-muted ui-text-small ui-text-path ui-text-truncate" :title="group.file.path">
+        {{ group.draft ? '草稿 · ' : group.file.source.readOnly ? '只读 · ' : '' }}{{ group.file.source.label }} /
+        {{ group.file.relative }}
+      </div>
+      <div v-else class="code-hit-row ui-control-row">
+        <n-checkbox
+          v-if="options.replace && !group.file.source.readOnly"
+          :aria-label="label(hit)"
+          :disabled="!changedHit(group, hit)"
+          :checked="changedHit(group, hit) && !omitted.has(hit)"
+          @update:checked="toggle([hit], $event)"
+        />
+        <button
+          class="code-hit ui-button ui-control-button ui-control-row ui-content-fill"
+          :class="{ 'code-hit-current': current === hit }"
+          :title="label(hit) + '\n' + hit.prefix + hit.value + hit.suffix"
+          @click="jump(group, hit)"
+        >
+          <span class="ui-text-small ui-text-muted">{{ hit.line }}</span>
+          <span class="ui-text-truncate ui-text-path"
+            ><span class="ui-text-muted">{{ hit.prefix.slice(-14) }}</span
+            ><mark>{{ hit.value || '∣' }}</mark
+            >{{ hit.suffix }}</span
           >
-            <span class="ui-text-truncate ui-content-fill">{{ group.file.name }}</span><span class="ui-text-small ui-text-muted">{{
-              group.hits.length
-            }}</span>
-          </button>
-        </div>
-        <div class="ui-text-muted ui-text-small ui-text-path ui-text-truncate" :title="group.file.path">
-          {{ group.draft ? '草稿 · ' : group.file.source.readOnly ? '只读 · ' : '' }}{{ group.file.source.label }} /
-          {{ group.file.relative }}
-        </div>
-        <div v-for="hit in hits" :key="hit.from" class="code-hit-row ui-control-row">
-          <n-checkbox
-            v-if="options.replace && !group.file.source.readOnly"
-            :aria-label="label(hit)"
-            :disabled="!changedHit(group, hit)"
-            :checked="changedHit(group, hit) && !omitted.has(hit)"
-            @update:checked="toggle([hit], $event)"
-          />
-          <button
-            class="code-hit ui-button ui-control-button ui-control-row ui-content-fill"
-            :class="{ 'code-hit-current': current === hit }"
-            :title="label(hit) + '\n' + hit.prefix + hit.value + hit.suffix"
-            @click="jump(group, hit)"
-          >
-            <span class="ui-text-small ui-text-muted">{{ hit.line }}</span>
-            <span class="ui-text-truncate ui-text-path"
-              ><span class="ui-text-muted">{{ hit.prefix.slice(-14) }}</span
-              ><mark>{{ hit.value || '∣' }}</mark
-              >{{ hit.suffix }}</span
-            >
-          </button>
-        </div>
-      </section>
-      <n-button v-if="showLimit < resultCount" size="tiny" @click="showLimit += 100">显示更多</n-button>
-    </div>
+        </button>
+      </div>
+    </CodeRows>
     <CodeReview v-if="review" :search="search" />
   </aside>
 </template>
@@ -143,11 +140,12 @@
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import type { InputInst } from 'naive-ui/es/input';
 import type { useCodeEditorWindow } from '@/app/composables/code-editor/use-code-editor-window';
-import { changedHit, useProjectSearch, type HitGroup } from '@/app/composables/code-editor/use-project-search';
+import { changedHit, searchRows, useProjectSearch, type HitGroup } from '@/app/composables/code-editor/use-project-search';
 import { searchScopes } from '@/app/composables/code-editor/use-code-scan';
 import type { CodeHit } from '@/app/composables/code-editor/code-search';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import CodeToolButton from './CodeToolButton.vue';
+import CodeRows from './CodeRows.vue';
 import CodeReview from './CodeReview.vue';
 
 const props = defineProps<{ host: ReturnType<typeof useCodeEditorWindow>; visible: boolean }>();
@@ -156,7 +154,7 @@ const feedback = useAppFeedback();
 const search = useProjectSearch(props.host);
 const { enabled, options, groups, count, progress, busy, problem, message, selected, omitted, canReview, review, cancel, refresh } = search;
 const input = useTemplateRef<InputInst>('input'),
-  list = useTemplateRef<HTMLElement>('list');
+  list = useTemplateRef<{ reset: () => void; reveal: (index: number) => Promise<boolean> }>('list');
 const flags = [
   { key: 'sensitive', name: '区分大小写', text: 'Aa' },
   { key: 'word', name: '全字匹配', text: 'ab' },
@@ -189,21 +187,8 @@ const toggle = (hits: CodeHit[], selected: boolean) => {
     else omitted.add(hit);
 };
 const collapsed = ref(new Set<string>());
-const showLimit = ref(100);
 const current = shallowRef<CodeHit>();
-const resultCount = computed(() => groups.value.reduce((sum, g) => sum + (collapsed.value.has(g.file.key) ? 1 : g.hits.length), 0));
-
-const shown = computed(() => {
-  const result: { group: HitGroup; hits: CodeHit[] }[] = [];
-  let remaining = showLimit.value;
-  for (const group of groups.value) {
-    if (remaining <= 0) break;
-    const hits = collapsed.value.has(group.file.key) ? [] : group.hits.slice(0, remaining);
-    result.push({ group, hits });
-    remaining -= Math.max(1, hits.length);
-  }
-  return result;
-});
+const results = computed(() => searchRows(groups.value, collapsed.value));
 function fold(key: string) {
   if (collapsed.value.has(key)) collapsed.value.delete(key);
   else collapsed.value.add(key);
@@ -237,11 +222,12 @@ function keys(event: KeyboardEvent) {
     return;
   }
   if (!fromInput || !['ArrowUp', 'ArrowDown', 'Enter'].includes(event.key)) return;
-  const range = shown.value.flatMap(({ group, hits }) => hits.map((hit) => ({ hit, group })));
+  const range = results.value.targets;
   if (!range.length) return;
   event.preventDefault();
   event.stopPropagation();
-  const index = range.findIndex((entry) => entry.hit === current.value);
+  const selected = current.value;
+  const index = range.findIndex((entry) => entry.hit === selected);
   if (event.key === 'Enter') {
     const item = range[Math.max(0, index)]!;
     void jump(item.group, item.hit);
@@ -253,8 +239,9 @@ function keys(event: KeyboardEvent) {
         ? 0
         : range.length - 1
       : (index + (event.key === 'ArrowDown' ? 1 : -1) + range.length) % range.length;
-  current.value = range[next]!.hit;
-  void nextTick(() => list.value?.querySelector('.code-hit-current')?.scrollIntoView({ block: 'nearest' }));
+  const item = range[next]!;
+  current.value = item.hit;
+  void list.value?.reveal(item.index);
 }
 watch(
   () => props.visible,
@@ -274,8 +261,7 @@ watch(review, (shown) => {
 watch(progress, () => {
   current.value = undefined;
   collapsed.value.clear();
-  showLimit.value = 100;
-  if (list.value) list.value.scrollTop = 0;
+  list.value?.reset();
 });
 function open(replace: boolean, term?: string) {
   options.replace = replace;

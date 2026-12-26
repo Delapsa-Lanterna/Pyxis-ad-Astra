@@ -8,7 +8,7 @@ import { useTextFiles } from '@/app/composables/text-file-editing/use-text-files
 import { useTextFileBatch } from '@/app/composables/text-file-editing/use-text-file-batch';
 import { writeTextContent } from '@/shared/runtime/text-content';
 import { useCodeProject } from './use-code-project';
-import { useProjectSearch } from './use-project-search';
+import { searchRows, useProjectSearch } from './use-project-search';
 import { searchBatch, type SearchRequest } from './code-search';
 
 const mocks = vi.hoisted(() => ({ load: vi.fn(), read: vi.fn(), terminate: vi.fn() }));
@@ -139,4 +139,33 @@ it('cancels worker execution, reports partial results and rejects invalid or unc
   await flushPromises();
   expect(search.progress.value.problems).toHaveLength(1);
   expect(search.canReview.value).toBe(false);
+});
+
+it('navigates all expanded results and keeps omitted hits across folds and the search limit', async () => {
+  const { search, file } = await setup();
+  file.setText('before\r\n'.repeat(2498));
+  search.refresh();
+  await flushPromises();
+  const groups = search.groups.value;
+  const first = groups[0]!,
+    last = groups[2]!;
+  const end = last.hits[0]!;
+  const expanded = searchRows(groups, new Set());
+  expect(expanded.rows).toHaveLength(2506);
+  expect(expanded.targets.at(-1)).toMatchObject({ hit: end, index: 2505 });
+  expect(expanded.targets[100]?.hit).toBe(first.hits[100]);
+  search.omitted.add(first.hits[2475]!);
+  const folded = searchRows(groups, new Set([first.file.key]));
+  expect(folded.targets).toHaveLength(2);
+  expect(folded.targets.at(-1)).toMatchObject({ hit: end, index: 7 });
+  expect(search.selected.value).toBe(2498);
+  expect(search.canReview.value).toBe(true);
+  expect(searchRows(groups, new Set()).targets[2475]?.hit).toBe([...search.omitted][0]);
+  file.setText('before\n'.repeat(2499));
+  search.refresh();
+  await flushPromises();
+  expect(search.count.value).toBe(2500);
+  expect(search.problem.value).toContain('超过 2500');
+  expect(search.canReview.value).toBe(false);
+  expect(search.omitted.size).toBe(0);
 });

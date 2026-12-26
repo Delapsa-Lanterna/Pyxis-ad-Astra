@@ -10,6 +10,10 @@ export async function verifyCodeWorkspace(page, output) {
     project.textFiles.set(project.manifest.modRoot + '/notes.txt', 'Sample text');
     project.textFiles.set(project.manifest.modRoot + '/data/linked.txt', 'a\r\nChanged text\rb\n');
     project.textFiles.set(project.manifest.modRoot + '/build/excluded.txt', 'Changed text');
+    project.textFiles.set(
+      project.manifest.modRoot + '/data/matches.txt',
+      Array.from({ length: 320 }, (_, i) => '星🪐' + (i + 1) + ' GlassComet').join('\r\n'),
+    );
     project.textFiles.set(project.manifest.modRoot + '/src/Orbit.java', 'class Orbit {}\r\n');
     project.textFiles.set(project.manifest.modRoot + '/Outside.java', 'class Outside {}');
     return String(project.manifest.modInfo.name);
@@ -101,6 +105,30 @@ export async function verifyCodeWorkspace(page, output) {
     }),
     ['Edited', 'a\r\nEdited\rb\n', 'Changed text'],
   );
+  await find.fill('GlassComet');
+  const large = projectSearch.getByRole('button', { name: '预览替换 320 处' });
+  await large.waitFor();
+  await projectSearch.getByRole('button', { name: '重新搜索' }).waitFor();
+  await find.press('ArrowUp');
+  const tail = projectSearch.getByRole('checkbox', { name: '第 320 行，第 8 列' });
+  await tail.click();
+  const subset = projectSearch.getByRole('button', { name: '预览替换 319 处' });
+  await subset.waitFor();
+  await find.press('ArrowDown');
+  const first = projectSearch.locator('.code-hit-current').filter({ hasText: '星🪐1 GlassComet' });
+  await first.waitFor();
+  assert.ok((await projectSearch.locator('.code-hit').count()) < 320);
+  await find.press('ArrowUp');
+  await tail.waitFor();
+  assert.equal(await tail.getAttribute('aria-checked'), 'false');
+  await subset.click();
+  await dialog.getByText(/320 处候选 · 已选 319 处/).waitFor();
+  await dialog.getByRole('button', { name: '取消' }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  await find.press('Enter');
+  await editor.locator('footer').filter({ hasText: '行 320，列 8' }).waitFor();
+  await surface.press('Alt+ArrowLeft');
+  await surface.filter({ hasText: 'Edited' }).waitFor();
   await projectSearch.getByRole('button', { name: '返回项目文件' }).click();
   await surface.press('Control+t');
   await quick.getByRole('combobox').fill('#Outside');
@@ -236,6 +264,7 @@ export async function verifyCodeWorkspace(page, output) {
         .screenshot({ path: join(output, `code-workspace-${theme}-${width}.png`), animations: 'disabled' });
     }
   return [
+    { name: 'project search cycles all results and retains omitted changes outside the viewport', pass: true },
     { name: 'configuration and form saves preserve file identity, source coordinates and final focus', pass: true },
     {
       name: 'project search and linked replacement, keyboard navigation, source scopes, symbol loaded switching, Java creation, move and delete confirmations',
@@ -291,9 +320,11 @@ async function verifyFormHandoff(page, main, editor) {
   await surface.filter({ hasText: updated }).waitFor();
   const saved = await read();
   const parts = saved.slice(0, saved.indexOf(JSON.stringify(updated))).split(/\r?\n/);
+  const line = parts.at(-1);
+  assert.ok(line !== undefined);
   await editor
     .locator('footer')
-    .filter({ hasText: '行 ' + parts.length + '，列 ' + (/** @type {string} */ (parts.at(-1)).length + 1) })
+    .filter({ hasText: '行 ' + parts.length + '，列 ' + (line.length + 1) })
     .waitFor();
   assert.equal(JSON.parse(saved).name, updated);
   await surface.press('Control+a');
