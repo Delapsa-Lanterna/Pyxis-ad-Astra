@@ -259,10 +259,105 @@ export async function verifyJavaQueries(page, output) {
     .waitFor();
   assert.equal(await editor.getByRole('tab', { name: /引用，只读/ }).count(), 0);
   assert.equal(await editor.getByRole('status').filter({ hasText: 'Java 分析就绪' }).count(), 1);
+  await verifyGameQueries(page, editor);
   return [
+    {
+      name: 'game literal diagnostics, pictured completion, linked Java and physical uses, undo and nested texture directories',
+      pass: true,
+    },
     {
       name: 'fixture diagnostics, outline, references, Core script fields, API navigation, Ctrl-click import declaration and read-only snapshot',
       pass: true,
     },
   ];
+}
+
+/** @param {import('playwright').Page} page @param {import('playwright').FrameLocator} editor */
+async function verifyGameQueries(page, editor) {
+  const surface = editor.getByRole('textbox', { name: '文件内容' });
+  const root = editor.locator('.code-editor');
+  const configure = async (/** @type {string} */ value, method = 'getWeaponSpec', target = 'weapon') => {
+    const source = '// 星🪐\r\nclass Third {\r\n  void run() { Global.getSettings().' + method + '("' + value + '");\r\n}}';
+    await page.evaluate(
+      ({ source, method, target, value }) => {
+        const workspace = Reflect.get(globalThis, 'browserWorkspace');
+        const file =
+          workspace.projects.find(
+            /** @param {{manifest:{modRoot:string}}} project */ (project) => project.manifest.modRoot.endsWith('/code_sample'),
+          ).manifest.modRoot + '/src/Third.java';
+        const range = { start: source.indexOf('"') + 1, end: source.lastIndexOf('"') };
+        workspace.javaQueries.facts.set(file, {
+          file,
+          locations: [{ file, version: 1, range, role: 'read', line: 3, context: 'Third.value', sample: source.split('\r\n')[2] }],
+          diagnostics: [],
+          outline: [],
+          gameArguments: [{ method, target, value, range }],
+        });
+      },
+      { source, method, target, value },
+    );
+    return source;
+  };
+  const original = await configure('lightm_typo');
+  await surface.fill(original);
+  const marked = root.locator('.code-diagnostic-warning').filter({ hasText: 'lightm_typo' });
+  await marked.waitFor();
+  assert.match((await marked.getAttribute('title')) ?? '', /找不到武器/);
+  await surface.press('F8');
+  await editor.locator('.code-problem-scope').click();
+  await editor.getByText('当前文件', { exact: true }).click();
+  await root.getByRole('button', { name: /找不到武器/ }).waitFor();
+  await surface.press('F8');
+  await root
+    .locator('.code-editor-status')
+    .filter({ hasText: '行 3，列 ' + (original.indexOf('"') - original.indexOf('  void') + 2) })
+    .waitFor();
+  for (let i = 0; i < 'lightm'.length; i++) await surface.press('ArrowRight');
+  await surface.press('Control+Space');
+  const list = root.locator('.cm-tooltip-autocomplete');
+  const option = list.locator('li').filter({ hasText: 'lightmg' }).first();
+  await option.waitFor();
+  const card = root.locator('.cm-completionInfo').filter({ hasText: /32 × 32/ });
+  await card.waitFor();
+  assert.match(await card.innerText(), /lightmg\.wpn/);
+  assert.equal(
+    await list.evaluate((el) => {
+      const a = el.getBoundingClientRect(),
+        b = el.querySelector('.cm-completionInfo')?.getBoundingClientRect();
+      return !!b && (a.bottom <= b.top || a.top >= b.bottom || a.right <= b.left || a.left >= b.right);
+    }),
+    true,
+  );
+  const accepted = await configure('lightmg');
+  await option.click();
+  await marked.waitFor({ state: 'detached' });
+  const text = () =>
+    surface
+      .locator('.cm-line')
+      .allTextContents()
+      .then((lines) => lines.join('\r\n'));
+  assert.equal(await text(), accepted);
+  await surface.press('Shift+F12');
+  const refs = root.getByRole('region', { name: '诊断与引用' });
+  await refs.getByRole('button', { name: /broadsword_Fighter .*weaponGroups.*WS 001/ }).waitFor();
+  await refs.getByText('Java 引用 · 1', { exact: true }).waitFor();
+  await configure('lightm_typo');
+  await surface.press('Control+z');
+  assert.equal(await text(), original);
+  await marked.waitFor();
+  const path = await configure('gr', 'loadTexture', 'texture');
+  await surface.fill(path);
+  await surface.press('Control+Home');
+  await surface.press('ArrowDown');
+  await surface.press('ArrowDown');
+  await surface.press('End');
+  for (let i = 0; i < 3; i++) await surface.press('ArrowLeft');
+  await surface.press('Control+Space');
+  const directory = list.locator('li').filter({ hasText: 'graphics/' });
+  await directory.waitFor();
+  const next = await configure('graphics/', 'loadTexture', 'texture');
+  await directory.click();
+  await list.locator('li').filter({ hasText: 'ships/' }).waitFor();
+  assert.equal(await text(), next);
+  await surface.press('Escape');
 }
