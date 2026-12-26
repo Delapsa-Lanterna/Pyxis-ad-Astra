@@ -1,3 +1,4 @@
+import { setTextScope, textSearchScope, withinTextScope } from '@/shared/runtime/text-search-scope';
 import { EditorView, runScopeHandlers, type Panel } from '@codemirror/view';
 import {
   SearchQuery,
@@ -73,19 +74,19 @@ export function createTextSearchPanel(view: EditorView): Panel {
     return element;
   };
   const findRow = row('text-search-row');
-  findRow.append(
-    search,
-    button('next', 'next', findNext),
-    button('prev', 'previous', findPrevious),
-    button('select', 'all', selectMatches),
-  );
+  const next = button('next', 'next', findNext),
+    previous = button('prev', 'previous', findPrevious),
+    select = button('select', 'all', selectMatches);
+  findRow.append(search, next, previous, select);
   const close = button('close', 'close', closeSearchPanel);
   close.classList.add('ui-control-center');
   close.ariaLabel = close.textContent;
   close.replaceChildren(icon('m4 4 8 8m0-8-8 8'));
   findRow.append(close);
   const replaceRow = row('text-search-row');
-  replaceRow.append(replace, button('replace', 'replace', replaceNext), button('replaceAll', 'replace all', replaceAll));
+  const all = button('replaceAll', 'replace all', confirmAll),
+    replaceOne = button('replace', 'replace', replaceNext);
+  replaceRow.append(replace, replaceOne, all);
   const options = row('text-search-options');
   const check = (name: string, label: string) => {
     const input = document.createElement('input'),
@@ -100,6 +101,78 @@ export function createTextSearchPanel(view: EditorView): Panel {
   const sensitive = check('case', 'match case'),
     regexp = check('re', 'regexp'),
     word = check('word', 'by word');
+  const selected = check('selection', '仅在选区中');
+  const count = document.createElement('output');
+  count.setAttribute('aria-label', '匹配数');
+  options.append(count);
+  let confirming = false,
+    pending: ReturnType<typeof setTimeout> | undefined;
+  let total = 0;
+  const starts: number[] = [];
+  function cancel() {
+    confirming = false;
+    all.textContent = view.state.phrase('replace all');
+  }
+  function confirmAll() {
+    if (!confirming) {
+      confirming = true;
+      all.textContent = '确认替换 ' + total + ' 处';
+      return true;
+    }
+    cancel();
+    return replaceAll(view);
+  }
+  function report() {
+    const main = view.state.selection.main;
+    const index = starts.indexOf(main.from);
+    const current = index >= 0 && main.to === ends[index];
+    count.textContent = total ? (current ? index + 1 + ' / ' + total : '共 ' + total + ' 处') : '没有匹配结果';
+  }
+  const ends: number[] = [];
+  function measure() {
+    clearTimeout(pending);
+    pending = undefined;
+    starts.length = ends.length = total = 0;
+    cancel();
+    all.disabled = select.disabled = true;
+    next.disabled = previous.disabled = replaceOne.disabled = !query.valid;
+    if (!query.valid) {
+      count.textContent = query.search ? '正则表达式无效' : '';
+      return;
+    }
+    const cursor = query.getCursor(view.state);
+    const advance = () => {
+      const began = performance.now();
+      for (;;) {
+        const match = cursor.next();
+        if (match.done) {
+          pending = undefined;
+          select.disabled = !total || total > 1000;
+          select.title = total > 1000 ? '选择全部最多支持 1,000 处匹配' : '';
+          all.disabled = !total;
+          next.disabled = previous.disabled = replaceOne.disabled = !total;
+          report();
+          return;
+        }
+        if (total < 10000) {
+          starts.push(match.value.from);
+          ends.push(match.value.to);
+        }
+        total++;
+        if (total % 256 === 0 && performance.now() - began >= 4) {
+          pending = setTimeout(advance, 0);
+          return;
+        }
+      }
+    };
+    count.textContent = '统计中…';
+    if (view.state.doc.length > 65536) pending = setTimeout(advance, 100);
+    else advance();
+  }
+  function selectionStatus() {
+    selected.checked = !!view.state.field(textSearchScope);
+    selected.disabled = !selected.checked && !view.state.selection.ranges.some((range) => !range.empty);
+  }
   function commit() {
     const next = new SearchQuery({
       search: search.value,
@@ -107,8 +180,11 @@ export function createTextSearchPanel(view: EditorView): Panel {
       caseSensitive: sensitive.checked,
       regexp: regexp.checked,
       wholeWord: word.checked,
+      test: selected.checked ? withinTextScope : undefined,
     });
-    if (!next.eq(query)) view.dispatch({ effects: setSearchQuery.of(next) });
+    const scope = view.state.field(textSearchScope);
+    const target = selected.checked ? (scope ?? view.state.selection) : null;
+    if (!next.eq(query) || scope !== target) view.dispatch({ effects: [setSearchQuery.of(next), setTextScope.of(target)] });
   }
   function sync() {
     query = getSearchQuery(view.state);
@@ -122,6 +198,13 @@ export function createTextSearchPanel(view: EditorView): Panel {
   }
   dom.onkeydown = (event) => {
     if (event.isComposing) return;
+    if (event.key === 'Escape' && confirming) {
+      cancel();
+      event.preventDefault();
+      event.stopPropagation();
+      search.focus();
+      return;
+    }
     if (runScopeHandlers(view, event, 'search-panel')) event.preventDefault();
     else if (event.key === 'Enter' && (event.target === search || event.target === replace)) {
       event.preventDefault();
@@ -130,12 +213,20 @@ export function createTextSearchPanel(view: EditorView): Panel {
     }
   };
   sync();
+  selectionStatus();
+  measure();
   return {
+    destroy: () => clearTimeout(pending),
     dom,
     top: true,
     mount: () => search.select(),
     update: (update) => {
-      if (!getSearchQuery(update.state).eq(query) || update.state.readOnly !== update.startState.readOnly) sync();
+      const changed = !getSearchQuery(update.state).eq(query) || update.state.readOnly !== update.startState.readOnly;
+      const scopeChanged = update.state.field(textSearchScope) !== update.startState.field(textSearchScope);
+      if (changed) sync();
+      if (changed || scopeChanged || update.selectionSet) selectionStatus();
+      if (changed || scopeChanged || update.docChanged) measure();
+      else if (update.selectionSet && !pending && query.valid) report();
     },
   };
 }

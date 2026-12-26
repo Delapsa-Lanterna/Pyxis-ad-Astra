@@ -1,5 +1,13 @@
 import { EditorState, type Text } from '@codemirror/state';
-import { keymap } from '@codemirror/view';
+import {
+  crosshairCursor,
+  drawSelection,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  keymap,
+  rectangularSelection,
+} from '@codemirror/view';
+import { textSearchScope } from './text-search-scope';
 import { indentWithTab } from '@codemirror/commands';
 import { foldBlocks, indentationFold, textStream, textSyntax } from './text-syntax';
 import { java } from '@codemirror/lang-java';
@@ -68,6 +76,13 @@ export function textLanguageFeatures(path: string | null | undefined, text: Text
   ];
 }
 export const textSearchFeatures = [
+  EditorState.allowMultipleSelections.of(true),
+  drawSelection(),
+  rectangularSelection(),
+  crosshairCursor(),
+  highlightActiveLine(),
+  highlightActiveLineGutter(),
+  textSearchScope,
   closeBrackets(),
   bracketMatching(),
   highlightSelectionMatches(),

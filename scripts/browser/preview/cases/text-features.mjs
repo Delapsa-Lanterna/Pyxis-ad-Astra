@@ -66,6 +66,8 @@ export async function verifyTextFeatures(editor) {
   }
   await editor.getByRole('textbox', { name: '替换', exact: true }).fill('count');
   await editor.getByRole('button', { name: '替换全部', exact: true }).click();
+  assert.equal((await input.locator('.cm-line').allTextContents()).join('\n'), source);
+  await editor.getByRole('button', { name: '确认替换 2 处', exact: true }).click();
   await find.press('Escape');
   assert.equal(await editor.locator('.cm-search').count(), 0);
   assert.ok((await input.locator('.cm-line').allTextContents()).join('\n').includes('int count = 1; // count'));
