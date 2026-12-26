@@ -93,10 +93,10 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
 });
-async function open() {
+async function open(game?: Parameters<typeof useJavaEditor>[6]) {
   const mounted = mountSetup(() => {
     const host = useTextFiles({ sessionId: 'sample', modRoot: 'M:/sample' });
-    const analysis = useJavaEditor(host, 'M:/sample');
+    const analysis = useJavaEditor(host, 'M:/sample', undefined, undefined, undefined, undefined, game);
     useCodeAnalysisSync(
       { sessionId: 'sample', modRoot: 'M:/sample' },
       () => ['M:/sample/src'],
@@ -1167,4 +1167,41 @@ it('navigates loose game scripts by the exact binary type without registering th
   expect(mocks.sync).not.toHaveBeenCalled();
   await expect(analysis.openType(name)).rejects.toThrow('脚本内容已变化');
   expect(host.documents).toHaveLength(1);
+});
+
+it('uses only verified game arguments for completion, declaration and reference actions across CRLF', async () => {
+  const frames = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(0);
+  onTestFinished(() => frames.mockRestore());
+  const game = { complete: vi.fn(async () => null), preview: vi.fn(async () => null), open: vi.fn(async () => {}) };
+  const { analysis, actions, document } = await open(game);
+  const source = '// 星🪐\r\nclass Orbit { Object x=s.getWeaponSpec("amp"); String y="amp"; }';
+  const start = source.indexOf('amp');
+  const argument = { target: 'weapon' as const, method: 'getWeaponSpec', value: 'amp', range: { start, end: start + 3 } };
+  const inspect = mocks.inspect.getMockImplementation()!;
+  mocks.inspect.mockImplementation(async (file, offset, purpose) => ({
+    ...(await inspect(file, offset, purpose)),
+    gameArguments: purpose === 'document' || offset === start + 1 ? [argument] : [],
+  }));
+  document.setText(source);
+  await analysis.start();
+  await analysis.navigate('references', start);
+  expect(analysis.gameReference.value).toEqual(argument);
+  expect(analysis.detail.value).toBe('getWeaponSpec("amp")');
+  await analysis.navigate('references', source.lastIndexOf('amp'));
+  expect(analysis.gameReference.value).toBeUndefined();
+  await analysis.navigate('declaration', start);
+  expect(game.open).toHaveBeenCalledWith(argument, expect.any(Function));
+  document.document.configureSurface(actions.extensions.value);
+  const view = new EditorView({ state: document.document.state.value });
+  onTestFinished(() => view.destroy());
+  view.dispatch({ selection: { anchor: start } });
+  startCompletion(view);
+  await vi.waitFor(() => expect(game.complete).toHaveBeenCalledTimes(1));
+  expect(game.complete).toHaveBeenCalledWith(expect.objectContaining({ pos: start }), argument, start - 1, start + 2);
+  expect(mocks.assist).not.toHaveBeenCalled();
+  expect(mocks.inspect.mock.calls.map((args) => args[2])).not.toContain('game');
+  const calls = mocks.inspect.mock.calls.length;
+  const pending = analysis.inspect('game', start, () => false);
+  expect(await pending).toBeNull();
+  expect(mocks.inspect).toHaveBeenCalledTimes(calls);
 });

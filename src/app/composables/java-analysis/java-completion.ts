@@ -138,8 +138,8 @@ export function javaContextAt(doc: Text, position: number) {
   const { mode, quote } = scan(line.text.slice(0, position - line.from), start);
   return { mode, quote: quote < 0 ? -1 : line.from + quote };
 }
-export function javaCodeAt(context: CompletionContext) {
-  return (context.explicit || !!context.matchBefore(/[\p{ID_Continue}$.]+$/u)) && !javaContextAt(context.state.doc, context.pos).mode;
+export function javaCodeAt(context: CompletionContext, location = javaContextAt(context.state.doc, context.pos)) {
+  return (context.explicit || !!context.matchBefore(/[\p{ID_Continue}$.]+$/u)) && !location.mode;
 }
 
 export function parameterHint(result: Pick<JavaAssistance, 'argument' | 'candidates'>) {
