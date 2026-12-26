@@ -145,6 +145,43 @@ fn manual_configuration_uses_its_sources_with_a_cached_gradle_model() {
 }
 
 #[test]
+fn game_log_requires_a_matching_code_window_and_game_root() {
+    let work = project_workspace("game_log_owner");
+    fs::create_dir(work.join("jars")).unwrap();
+    let artifact_path = work.join("mod_info.json");
+    fs::write(&artifact_path, r#"{"id":"log_sample"}"#).unwrap();
+    let manifest =
+        project::open_project_session_traced(&work, None, &mut PerformanceTrace::new("java.log"))
+            .unwrap();
+    assert_eq!(
+        window_project(WindowIdentity::TextEditor {
+            session_id: manifest.session_id.clone(),
+            mod_root: manifest.mod_root.clone(),
+            path: artifact_path.to_string_lossy().into_owned()
+        })
+        .unwrap_err()
+        .code(),
+        "java_project.window"
+    );
+    assert_eq!(
+        window_project(WindowIdentity::CodeEditor {
+            session_id: manifest.session_id.clone(),
+            mod_root: work.join("jars").to_string_lossy().into_owned()
+        })
+        .unwrap_err()
+        .code(),
+        "session.mod_root_mismatch"
+    );
+    assert_eq!(
+        game_log::read(&manifest.session_id, None)
+            .unwrap_err()
+            .code(),
+        "java_project.log_root"
+    );
+    work.close().unwrap();
+}
+
+#[test]
 fn deployment_versions_binary_history_noop_and_artifact_changes() {
     let work = project_workspace("java_deployment");
     fs::write(

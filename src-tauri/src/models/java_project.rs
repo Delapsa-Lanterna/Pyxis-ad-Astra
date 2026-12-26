@@ -261,3 +261,25 @@ pub struct JavaBuildLocation {
     pub column: Option<usize>,
     pub message: String,
 }
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameLogCursor {
+    pub offset: u64,
+    pub fingerprint: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameLogChunk {
+    pub path: String,
+    /// Absent until the file exists.
+    pub cursor: Option<GameLogCursor>,
+    /// Absolute first retained byte after applying this reply.
+    pub start: u64,
+    /// Append to the retained bytes only when the previous tail still matches.
+    pub append: bool,
+    pub clipped_line: bool,
+    /// Raw bytes keep split multibyte sequences intact across reads.
+    pub bytes_base64: String,
+}

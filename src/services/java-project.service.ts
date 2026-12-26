@@ -1,8 +1,20 @@
 import { invokeCommand, invokeSaveCommand, type SaveCommandRequest } from '@/shared/runtime/command.runtime';
-import type { JavaProjectAction, JavaProjectSnapshot, JavaDeploy, JavaDeployPreview, JavaDeployState, WriteResult } from '@/shared/types';
+import type {
+  GameLogChunk,
+  GameLogCursor,
+  JavaProjectAction,
+  JavaProjectSnapshot,
+  JavaDeploy,
+  JavaDeployPreview,
+  JavaDeployState,
+  WriteResult,
+} from '@/shared/types';
 
 export function javaProject(action: JavaProjectAction) {
   return invokeCommand<JavaProjectSnapshot>('java_project', { action });
+}
+export function readGameLog(cursor: GameLogCursor | null) {
+  return invokeCommand<GameLogChunk>('read_game_log', { cursor });
 }
 export function inspectJavaDeployment(target: string) {
   return invokeCommand<JavaDeployState>('inspect_java_deployment', { target });

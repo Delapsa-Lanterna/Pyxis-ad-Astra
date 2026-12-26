@@ -1,4 +1,4 @@
-use super::{JavaProject, artifacts, entry, unavailable};
+use super::{JavaProject, artifacts, entry, unavailable, window_project};
 use crate::diagnostics;
 use crate::errors::{AppError, AppResult};
 use crate::io::{self, FileChangeSetBuilder, FsRootBoundary};
@@ -29,17 +29,7 @@ fn is_jar(path: &Path) -> bool {
 }
 
 fn resolve(identity: WindowIdentity, target: &str) -> AppResult<Target> {
-    let WindowIdentity::CodeEditor {
-        session_id,
-        mod_root,
-    } = identity
-    else {
-        return Err(AppError::message(
-            "java_project.window",
-            "Code editor window required",
-        ));
-    };
-    project::ensure_project_session_mod_root(&session_id, &mod_root)?;
+    let (session_id, mod_root) = window_project(identity)?;
     let project = entry(&session_id)?;
     let manifest = project::current_project_manifest(&session_id)?;
     let boundary = FsRootBoundary::new(Path::new(&mod_root), "Deploy root")?;

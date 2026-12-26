@@ -1,10 +1,10 @@
-use crate::errors::{AppError, AppResult};
-use crate::models::WindowIdentity;
+use crate::errors::AppResult;
 use crate::models::java_project::{
-    JavaDeployPreview, JavaDeploySource, JavaDeployState, JavaProjectAction, JavaProjectSnapshot,
+    GameLogChunk, GameLogCursor, JavaDeployPreview, JavaDeploySource, JavaDeployState,
+    JavaProjectAction, JavaProjectSnapshot,
 };
-use crate::services::java_project::deployment;
-use crate::services::{java_project, project, windows};
+use crate::services::java_project::{deployment, game_log};
+use crate::services::{java_project, windows};
 use tauri::WebviewWindow;
 
 #[command_macros::command(async)]
@@ -13,18 +13,19 @@ pub fn java_project(
     action: JavaProjectAction,
 ) -> AppResult<JavaProjectSnapshot> {
     let identity = windows::current_window_context(window.label())?.identity;
-    let WindowIdentity::CodeEditor {
-        session_id,
-        mod_root,
-    } = identity
-    else {
-        return Err(AppError::message(
-            "java_project.window",
-            "Code editor window required",
-        ));
-    };
-    project::ensure_project_session_mod_root(&session_id, &mod_root)?;
-    java_project::execute(&session_id, window.label(), action)
+    let (session, _) = java_project::window_project(identity)?;
+    java_project::execute(&session, window.label(), action)
+}
+
+/// Reads the owning project's game log. The cursor identifies bytes, never a file.
+#[command_macros::command(async)]
+pub fn read_game_log(
+    window: WebviewWindow,
+    cursor: Option<GameLogCursor>,
+) -> AppResult<GameLogChunk> {
+    let identity = windows::current_window_context(window.label())?.identity;
+    let (session, _) = java_project::window_project(identity)?;
+    game_log::read(&session, cursor)
 }
 #[command_macros::command(async)]
 pub fn preview_java_deployment(

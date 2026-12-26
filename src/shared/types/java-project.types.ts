@@ -113,3 +113,16 @@ export interface JavaProjectChange {
   sourcePaths: string[];
   configuration: boolean;
 }
+
+export interface GameLogCursor {
+  offset: number;
+  fingerprint: string;
+}
+export interface GameLogChunk {
+  path: string;
+  cursor: GameLogCursor | null;
+  start: number;
+  append: boolean;
+  clippedLine: boolean;
+  bytesBase64: string;
+}

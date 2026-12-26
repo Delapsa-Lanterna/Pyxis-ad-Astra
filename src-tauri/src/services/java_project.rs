@@ -3,6 +3,7 @@ mod build;
 mod configuration;
 pub mod deployment;
 pub mod environment;
+pub mod game_log;
 mod gradle;
 pub mod inputs;
 mod process;
@@ -13,7 +14,7 @@ use crate::io;
 use crate::models::java_project::{
     JavaProjectAction, JavaProjectChange, JavaProjectOperation, JavaProjectSnapshot,
 };
-use crate::models::{ProjectManifest, windows_path_case, windows_path_key};
+use crate::models::{ProjectManifest, WindowIdentity, windows_path_case, windows_path_key};
 use crate::parsers;
 use crate::services::project;
 use configuration::{StoredProject, build_path, paths, persist};
@@ -54,6 +55,21 @@ struct JavaProject {
 pub fn initialize(directory: &Path) -> AppResult<()> {
     *ROOT.lock().map_err(unavailable)? = Some(directory.join("java-project"));
     Ok(())
+}
+/// Returns the session and root only for a code window whose project is still open.
+pub(crate) fn window_project(identity: WindowIdentity) -> AppResult<(String, String)> {
+    let WindowIdentity::CodeEditor {
+        session_id,
+        mod_root,
+    } = identity
+    else {
+        return Err(AppError::message(
+            "java_project.window",
+            "Code editor window required",
+        ));
+    };
+    project::ensure_project_session_mod_root(&session_id, &mod_root)?;
+    Ok((session_id, mod_root))
 }
 fn project_key(mod_root: &Path) -> AppResult<String> {
     // Keep the canonical spelling (including namespace and separators) in the persisted hash.
