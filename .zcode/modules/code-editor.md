@@ -58,6 +58,7 @@
 - `src/services/window.service.ts`：构建前跨窗口保存请求。
 - `src/shared/lib/errors.ts`：原始错误和位置转换。
 - `src/shared/lib/paths.ts`：文件路径比较及范围。
+- `src/shared/lib/row-data.ts`：结构化配置的对象判定。
 - `src/shared/lib/starsector/`：表格身份列、业务行判定与单元格业务值。
 - `src/shared/runtime/cache-limits.ts`：来源目录的窗口预算。
 - `src/shared/runtime/cache.ts`：候选列表和进行中读取的共享与释放。
@@ -67,6 +68,7 @@
 - `src/shared/runtime/text-document.ts`：当前文档、编辑历史与输入状态。
 - `src/shared/runtime/text-syntax.ts`：按文件选择的语言、显示名称与分词。
 - `src/shared/types/code-editor.types.ts`：多文件请求和单文件结果。
+- `src/shared/types/file-content.types.ts`：配置的原文字节区间、键及节点。
 - `src/shared/types/text-file-editing.types.ts`：文件打开与逐文件结果。
 - `src/shared/ui/TextEditorSurface.vue`：共享活动文本视图与滚动交接。
 - `src/stores/file-browser.store.ts`：浏览实例状态工厂。
