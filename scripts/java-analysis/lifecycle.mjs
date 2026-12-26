@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile, copyFile, readdir, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { summarize } from '../shared/sample-statistics.mjs';
 import { run, javaTool, sha256, versions } from './runtime.mjs';
 
@@ -187,18 +187,40 @@ export async function dependencies(session, directory, javaHome) {
   const initial = await query();
   assert.equal(initial.call.binding.type, 'int');
   assert.deepEqual(initial.call.binding.parameters, ['java.lang.String']);
-  const binary = (
-    await session.request('inspect', {
-      project: 'dependencies',
-      revision,
-      file: client,
-      offset: source.indexOf('value'),
-      purpose: 'declaration',
-    })
-  ).value;
-  assert.deepEqual(binary.binding.parameters, ['java.lang.String']);
-  assert.ok(binary.origin.replaceAll('\\', '/').includes('integer.jar'));
-  assert.deepEqual(binary.locations, []);
+  // Binary declarations stay outside the editable source index. Navigation resolves a read-only snapshot.
+  assert.deepEqual(initial.declarations, []);
+  /** @param {string} archive @param {string} type */
+  async function declaration(archive, type) {
+    const binary = (
+      await session.request('inspect', {
+        project: 'dependencies',
+        revision,
+        file: client,
+        offset: source.indexOf('value'),
+        purpose: 'declaration',
+      })
+    ).value;
+    assert.deepEqual(binary.binding.parameters, ['java.lang.String']);
+    assert.equal(resolve(binary.origin), resolve(archive));
+    assert.equal(binary.locations.length, 1);
+    const target = binary.locations[0];
+    assert.equal(target.role, 'declaration');
+    assert.equal(resolve(target.origin), resolve(archive));
+    assert.equal(target.context, 'Library.value');
+    const text = (await session.request('inspect', { project: 'dependencies', revision, file: target.file, offset: 0, purpose: 'source' }))
+      .value;
+    assert.equal(text.archiveKind, 'decompiled');
+    assert.equal(text.source.slice(target.range.start, target.range.end), 'value');
+    assert.match(text.source.slice(target.range.start), /^value\(String /);
+    assert.ok(target.sample.includes(type + ' value(String '));
+    return target.file;
+  }
+  /** @param {string} file */
+  async function unavailable(file) {
+    const stale = await session.request('inspect', { project: 'dependencies', revision, file, offset: 0, purpose: 'source' }, true);
+    assert.equal(stale.value.code, 'engine.source_unavailable');
+  }
+  await declaration(integer, 'int');
   /** @param {string[]} classpath */
   const configure = async (classpath) => {
     await session.request('configure', { project: 'dependencies', expectedRevision: revision, classpath, javaHome, language: '17' });
@@ -208,6 +230,7 @@ export async function dependencies(session, directory, javaHome) {
   assert.equal((await query()).call.binding.type, 'java.lang.String');
   await configure([fixed]);
   assert.equal((await query()).call.binding.type, 'int');
+  const previous = await declaration(fixed, 'int');
   const old = await stat(fixed);
   const oldHash = sha256(await readFile(fixed));
   await copyFile(string, fixed);
@@ -216,10 +239,14 @@ export async function dependencies(session, directory, javaHome) {
   const replacement = await query();
   assert.equal(replacement.call.binding.type, 'java.lang.String');
   assert.equal(replacement.reparsedFiles, 1);
+  await unavailable(previous);
+  const current = await declaration(fixed, 'String');
+  assert.notEqual(current, previous);
   await session.request('analyze', { project: 'dependencies', forceFull: true });
   assert.equal((await query()).call.binding.type, replacement.call.binding.type);
   assert.equal(replacement.version, 1);
   await configure([]);
+  await unavailable(current);
   assert.ok((await session.request('analyze', { project: 'dependencies' })).value.errors > 0);
   await configure([string]);
   assert.equal((await session.request('analyze', { project: 'dependencies' })).value.errors, 0);
@@ -235,6 +262,7 @@ export async function dependencies(session, directory, javaHome) {
     samePathJar: { beforeBytes: old.size, beforeSha256: oldHash, afterSha256: currentHash },
     documentVersion: replacement.version,
     samePathReparsedFiles: replacement.reparsedFiles,
+    archiveNavigation: { previous, current, retiredOnReplaceAndRemoval: true },
     projectFiles: 17,
     removedDependencyDiagnosed: true,
     restoredDependencyResolved: true,
