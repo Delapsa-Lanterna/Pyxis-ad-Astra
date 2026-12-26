@@ -12,6 +12,7 @@ import { floatValue, prepareValue } from '@/domain/schema/game-number';
 import type { DeepReadonly, JsonValue, RowData } from '@/shared/types';
 import type {
   FilePath,
+  FileSpan,
   FileText,
   FileValue,
   JsonFileContent,
@@ -110,6 +111,30 @@ function originalSpan(file: DeepReadonly<JsonFileContent>, path: DeepReadonly<Fi
     id = next;
   }
   return file.original.nodes[id]!.span;
+}
+
+/** Convert many parser spans to raw UTF-16 offsets in one pass. The optional prefix belongs to the plain text editor. */
+export function jsonSourcePositions(file: DeepReadonly<JsonFileContent>, prefix = 0) {
+  const bytes = new TextEncoder().encode(file.source);
+  const units = bytes.length === file.source.length ? null : new Uint32Array(bytes.length + 1);
+  if (units) {
+    let count = 0;
+    for (let i = 0; i < bytes.length; i++) {
+      units[i] = count;
+      const byte = bytes[i]!;
+      if ((byte & 0xc0) !== 0x80) count += byte >= 0xf0 ? 2 : 1;
+    }
+    units[bytes.length] = count;
+  }
+  const offset = (at: number) => prefix + (units ? units[at]! : at);
+  const range = ({ start, end }: FileSpan) => ({ start: offset(start), end: offset(end) });
+  return {
+    range,
+    field(path: DeepReadonly<FilePath>) {
+      const span = originalSpan(file, path);
+      return span ? range(span) : undefined;
+    },
+  };
 }
 
 /** Source spans count UTF-8 bytes. Editor line and column positions start at one and count UTF-16 units. */

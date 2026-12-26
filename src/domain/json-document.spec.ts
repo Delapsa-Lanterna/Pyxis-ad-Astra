@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { jsonFileFixture } from '@/test/fixtures/json-file';
-import { createJsonDocument, jsonSourceField } from './json-document';
+import { createJsonDocument, jsonSourceField, jsonSourcePositions } from './json-document';
 import { generatedTarget, prepareValue } from '@/domain/schema/game-number';
 import type { JsonFileContent, FileSpan, FileValue } from '@/shared/types';
 
@@ -31,6 +31,16 @@ it.each(['\n', '\r\n', '\r'])('maps nested source bytes to the UTF-16 position a
   expect(createJsonDocument(file).raw(['items', '0', 'A.B'])).toBe(before.slice(start, start + 4));
 });
 
+it.each(['literal', '前缀🙃', 'é\n'])('locates every scalar using one byte index after a plain text BOM and %j', (prefix) => {
+  const file = jsonFileFixture({ prefix, 名: ['Å中🛸', 'last'] });
+  const raw = '\ufeff' + file.source;
+  const positions = jsonSourcePositions(file, 1);
+  const span = positions.field(['名', '0'])!;
+  expect(raw.slice(span.start, span.end)).toBe('"Å中🛸"');
+  expect(positions.field(['名', '1'])?.start).toBe(raw.indexOf('"last"'));
+  expect(positions.field(['missing'])).toBeUndefined();
+  expect(positions.range(file.original.nodes[file.original.root]!.span)).toEqual({ start: 1, end: raw.length });
+});
 it('keeps whole-file intent outside the value across capture, concurrent edits and undo', () => {
   const sparse = { __replaceBase: { custom: 23 }, name: 'local' };
   const source = document(prepareValue(sparse).value);
