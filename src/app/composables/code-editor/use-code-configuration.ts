@@ -6,6 +6,10 @@ import { AppError, errorDiagnosticOf } from '@/shared/lib/errors';
 import type { ScriptUse } from './code-script-uses';
 import { scanInputs, type ScanHost } from './use-code-scan';
 
+export function gameRecordFile(file: string) {
+  return /\.(?:ship|skin|variant|wpn|proj|skill|system|faction|csv)$/i.test(file);
+}
+
 function configurationFile(file: string) {
   return /\.(?:wpn|proj|skill|system|csv|json)$/i.test(file);
 }

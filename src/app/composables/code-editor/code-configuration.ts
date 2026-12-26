@@ -8,7 +8,7 @@ import { createFsPathNormalizer, joinRootRelativePath, relativePathFromRoot } fr
 import { cell, csvIdentityColumn, isCsvBusinessRow } from '@/shared/lib/starsector';
 import { isReadInvalidated } from '@/shared/runtime/read-request';
 import { writeTextContent } from '@/shared/runtime/text-content';
-import type { CodeEditorSources, CodeFileRoot, CodeInspection, CsvTableKey, RowData } from '@/shared/types';
+import type { CodeEditorSources, CodeFileRoot, CodeInspection, CsvTableKey, EntityRecordSelection, RowData } from '@/shared/types';
 import { type CodeRecord, scriptSelection, indexScriptUses, manifestPath, settingsPath } from './code-script-uses';
 import type { ScanHost } from './use-code-scan';
 
@@ -55,6 +55,19 @@ export async function collectScriptUses(
   signal: AbortSignal,
   include: (path: string) => boolean,
 ) {
+  const { records, problems } = await collectCodeRecords(host, sources, signal, include, scriptSelection, true);
+  const result = indexScriptUses(sources, records);
+  return { byName: result.byName, problems: [...problems, ...result.problems] };
+}
+
+export async function collectCodeRecords(
+  host: ScanHost,
+  sources: CodeEditorSources,
+  signal: AbortSignal,
+  include: (path: string) => boolean,
+  select: (core: boolean) => EntityRecordSelection,
+  includeSettings = false,
+) {
   const records: CodeRecord[] = [],
     problems: string[] = [];
   const normalize = createFsPathNormalizer();
@@ -69,7 +82,7 @@ export async function collectScriptUses(
 
   const read = async (source: CodeFileRoot) => {
     signal.throwIfAborted();
-    const selection = scriptSelection(source.sessionId === null);
+    const selection = select(source.sessionId === null);
     const local: CodeRecord[] = [];
     const issue = (relative: string, error: unknown) => {
       signal.throwIfAborted();
@@ -96,30 +109,31 @@ export async function collectScriptUses(
       issue('', error);
     }
 
-    for (const [kind, relative] of [
-      ['modInfo', manifestPath],
-      ['settings', settingsPath],
-    ] as const) {
-      const draft = source.readOnly ? undefined : drafts.get(normalize(relative));
-      try {
-        const text = draft?.text ?? (await host.project.catalog.readSource(source, joinRootRelativePath(source.modRoot, relative), true));
-        signal.throwIfAborted();
-        if (text === null) continue;
-        const parsed = checked(await inspectCodeDocument('json', text));
-        signal.throwIfAborted();
-        const record: CodeRecord = {
-          source,
-          target: { kind },
-          name: kind === 'settings' ? '游戏设置' : 'Mod 信息',
-          relative,
-          data: projectJsonValue(parsed.file.content) as RowData,
-        };
-        if (draft) record.draft = jsonDraft(draft.file, text, parsed);
-        local.push(record);
-      } catch (error) {
-        issue(relative, error);
+    if (includeSettings)
+      for (const [kind, relative] of [
+        ['modInfo', manifestPath],
+        ['settings', settingsPath],
+      ] as const) {
+        const draft = source.readOnly ? undefined : drafts.get(normalize(relative));
+        try {
+          const text = draft?.text ?? (await host.project.catalog.readSource(source, joinRootRelativePath(source.modRoot, relative), true));
+          signal.throwIfAborted();
+          if (text === null) continue;
+          const parsed = checked(await inspectCodeDocument('json', text));
+          signal.throwIfAborted();
+          const record: CodeRecord = {
+            source,
+            target: { kind },
+            name: kind === 'settings' ? '游戏设置' : 'Mod 信息',
+            relative,
+            data: projectJsonValue(parsed.file.content) as RowData,
+          };
+          if (draft) record.draft = jsonDraft(draft.file, text, parsed);
+          local.push(record);
+        } catch (error) {
+          issue(relative, error);
+        }
       }
-    }
     if (source.readOnly || !drafts.size) return local;
     const shadowed = new Set<string>(),
       edits: CodeRecord[] = [];
@@ -149,8 +163,7 @@ export async function collectScriptUses(
     for (const record of selected) records.push(record);
   }
   signal.throwIfAborted();
-  const result = indexScriptUses(sources, records);
-  return { byName: result.byName, problems: [...problems, ...result.problems] };
+  return { records, problems };
 }
 
 function jsonDraft(file: string, text: string, parsed: Extract<CodeInspection, { kind: 'json' }>) {

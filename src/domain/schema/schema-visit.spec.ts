@@ -41,6 +41,25 @@ describe('authored schema paths', () => {
       ['effectGroups[1]["effects"][1]["script"]', 'second'],
     ]);
   });
+  it('selects the active variant before walking an image pair', () => {
+    const texture = entitySchema('weapon')
+      .sections!.flatMap((section) => section.fields)
+      .find((field) => field.key === 'textureType')!;
+    expect(containsSchemaField(texture, (item) => item.type === 'path-image')).toBe(true);
+    const types: string[] = [];
+    for (const value of ['SMOOTH', ['a', 'b'], false])
+      visitSchemaValue(texture, value, texture.key, (field, _v, path) => {
+        types.push(field.type + ' ' + path);
+        return false;
+      });
+    expect(types).toEqual([
+      'enum textureType',
+      'array textureType',
+      'path-image textureType[0]',
+      'path-image textureType[1]',
+      'json textureType',
+    ]);
+  });
   it('escapes dictionary keys and respects lookalike fields', () => {
     const root = getSchema('game-settings')!.root!;
     expect(containsSchemaField(root, script)).toBe(true);

@@ -1,3 +1,4 @@
+import { schemaFieldVariant } from './schema-values';
 import type { FieldSchema } from './schema.types';
 
 type Predicate = (field: FieldSchema) => boolean;
@@ -6,6 +7,7 @@ export function containsSchemaField(field: FieldSchema, matches: Predicate): boo
   const includes = (child: FieldSchema) => containsSchemaField(child, matches);
   return (
     matches(field) ||
+    !!field.variants?.some(includes) ||
     !!field.nested?.some(includes) ||
     !!(field.item && includes(field.item)) ||
     !!(field.keySchema && includes(field.keySchema)) ||
@@ -21,7 +23,9 @@ export function visitSchemaValue(
   visit: (field: FieldSchema, value: unknown, path: string) => boolean,
 ) {
   function inspect(field: FieldSchema, value: unknown, path: string) {
-    if (value == null || visit(field, value, path)) return;
+    if (value == null) return;
+    if (field.variants) field = schemaFieldVariant(field, value);
+    if (visit(field, value, path)) return;
     if (Array.isArray(value)) {
       if (field.item) value.forEach((entry, index) => inspect(field.item!, entry, path + '[' + index + ']'));
       else if (field.format === 'array-of-entries')
