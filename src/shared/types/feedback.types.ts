@@ -29,6 +29,8 @@ export interface ChoiceOption {
 }
 
 export interface ChooseOptions {
+  /** Continue only after the dialog has returned focus to its caller. */
+  waitForFocusReturn?: boolean;
   cancelText?: string | null;
   title: string;
   type?: FeedbackLevel;

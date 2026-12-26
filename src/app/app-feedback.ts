@@ -1,4 +1,4 @@
-import { h, type VNode } from 'vue';
+import { h, nextTick, type VNode } from 'vue';
 import { NButton } from 'naive-ui/es/button';
 import type { DialogApiInjection } from 'naive-ui/es/dialog/src/DialogProvider';
 import type { MessageApiInjection } from 'naive-ui/es/message/src/MessageProvider';
@@ -195,9 +195,24 @@ function showChoose(dialog: DialogApiInjection, options: ChooseOptions): Promise
         ? 'warning'
         : 'info');
   return new Promise((resolve) => {
-    const cancel = () => resolve(null);
+    let decision: string | null | undefined;
+    function finish(value: string | null) {
+      if (decision !== undefined) return;
+      decision = value;
+      if (!options.waitForFocusReturn) resolve(value);
+    }
+    function close(value: string | null) {
+      finish(value);
+      instance.destroy();
+    }
     const instance = dialog.create({
       class: 'app-dialog',
+      // A focus trap can restore the previous editor on unmount, even after the destination already took focus.
+      onAfterLeave: options.waitForFocusReturn
+        ? () => {
+            void nextTick(() => resolve(decision ?? null));
+          }
+        : undefined,
       type,
       title: options.title,
       content: () => h('div', { class: 'dialog-text' }, [typeof options.content === 'function' ? options.content() : options.content]),
@@ -215,10 +230,7 @@ function showChoose(dialog: DialogApiInjection, options: ChooseOptions): Promise
                   {
                     type: choice.type ?? 'default',
                     size: 'small',
-                    onClick: () => {
-                      instance.destroy();
-                      resolve(choice.value);
-                    },
+                    onClick: () => close(choice.value),
                   },
                   { default: () => choice.label },
                 ),
@@ -228,25 +240,16 @@ function showChoose(dialog: DialogApiInjection, options: ChooseOptions): Promise
                   NButton,
                   {
                     size: 'small',
-                    onClick: () => {
-                      instance.destroy();
-                      resolve(null);
-                    },
+                    onClick: () => close(null),
                   },
                   { default: () => options.cancelText ?? '取消' },
                 ),
             ],
           },
         ),
-      onClose: cancel,
-      onEsc: () => {
-        cancel();
-        instance.destroy();
-      },
-      onMaskClick: () => {
-        cancel();
-        instance.destroy();
-      },
+      onClose: () => finish(null),
+      onEsc: () => close(null),
+      onMaskClick: () => close(null),
     });
   });
 }

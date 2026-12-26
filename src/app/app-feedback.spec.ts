@@ -200,6 +200,27 @@ describe('text confirmation actions', () => {
     options[route]();
     expect(await pending).toBeNull();
   });
+  it.each(['save', 'cancel', 'onClose', 'onEsc', 'onMaskClick', 'destroy'] as const)(
+    'waits for the focus trap to leave before navigation on %s',
+    async (route) => {
+      const { feedback, dialogs } = harness();
+      const received = vi.fn();
+      const pending = feedback
+        .choose({ title: '保存并打开', waitForFocusReturn: true, choices: [{ label: '保存', value: 'save' }] })
+        .then(received);
+      const options = dialogs.create.mock.lastCall![0];
+      wrapper = mount({ render: options.action });
+      if (route === 'save' || route === 'cancel') await wrapper.findAll('button')[route === 'save' ? 0 : 1]!.trigger('click');
+      else if (route !== 'destroy') options[route]();
+      await flushPromises();
+      expect(received).not.toHaveBeenCalled();
+      if (route === 'save') options.onClose();
+      options.onAfterLeave();
+      expect(received).not.toHaveBeenCalled();
+      await pending;
+      expect(received).toHaveBeenCalledExactlyOnceWith(route === 'save' ? 'save' : null);
+    },
+  );
   it('shows one close action on a result', async () => {
     const { feedback, dialogs } = harness();
     const pending = feedback.choose({ title: '保存结果', choices: [], cancelText: '关闭' });

@@ -259,6 +259,7 @@ describe('Mod save coordination', () => {
       expect(caller.choose).toHaveBeenCalledWith(
         expect.objectContaining({
           title: '保存修改并打开编辑器？',
+          waitForFocusReturn: true,
           content: 'M:/a/example.wpn',
           choices: [expect.objectContaining({ label: '保存并打开' })],
         }),

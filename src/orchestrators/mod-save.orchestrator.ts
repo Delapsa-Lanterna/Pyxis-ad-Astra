@@ -155,6 +155,7 @@ export function createModSaveCoordinator(feedback: WindowFeedback, closing: () =
     )[purpose];
     const choice = await feedback.choose({
       title,
+      waitForFocusReturn: purpose === 'navigate',
       content: paths.join('\n'),
       choices: [{ label, value: 'save', type: 'primary' }],
       cancelText: '继续编辑',
