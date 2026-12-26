@@ -20,6 +20,7 @@ import {
 export { textCompletions, textCompletionSource, textHover } from './text-features';
 export {
   readTextContent,
+  longLineLimit,
   writeTextContent,
   sameTextContent,
   sourceOffset,

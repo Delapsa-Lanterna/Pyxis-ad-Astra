@@ -187,6 +187,46 @@ it('applies direct multiline input as one edit at each selection and retains the
   }
 });
 
+it('handles input on long lines in editor history while keeping pairing and native input boundaries', () => {
+  completionTimers();
+  const line = 'a'.repeat(20001);
+  const document = sampleDocument(line + '\r\nshort');
+  const wrapper = mount(TextEditorSurface, { props: { document } });
+  try {
+    const view = wrapper.vm.editorView()!;
+    function type(data: string, options: InputEventInit = {}, target?: Range) {
+      const event = new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data, ...options });
+      Object.defineProperty(event, 'getTargetRanges', { value: () => (target ? [target] : []) });
+      view.contentDOM.dispatchEvent(event);
+      return event.defaultPrevented;
+    }
+    document.locate(1, line.length + 1);
+    expect(type('中', { isComposing: true })).toBe(false);
+    expect(type('x', { cancelable: false })).toBe(false);
+    const range = view.dom.ownerDocument.createRange();
+    range.selectNodeContents(view.contentDOM);
+    expect(type('x', {}, range)).toBe(false);
+    expect(type('(')).toBe(true);
+    expect(writeTextContent(document.content.value)).toBe(line + '()\r\nshort');
+    expect(view.state.selection.main.head).toBe(line.length + 1);
+    document.separateHistory();
+    expect(type('星🪐')).toBe(true);
+    expect(writeTextContent(document.content.value)).toBe(line + '(星🪐)\r\nshort');
+    expect(document.undo()).toBe(true);
+    expect(writeTextContent(document.content.value)).toBe(line + '()\r\nshort');
+    expect(document.undo()).toBe(true);
+    expect(writeTextContent(document.content.value)).toBe(line + '\r\nshort');
+    expect(document.redo()).toBe(true);
+    expect(document.redo()).toBe(true);
+    expect(writeTextContent(document.content.value)).toBe(line + '(星🪐)\r\nshort');
+    document.locate(2, 3);
+    expect(type('x')).toBe(false);
+  } finally {
+    wrapper.unmount();
+    document.dispose();
+  }
+});
+
 it('leaves native composition, ordinary keys and explicit browser replacements in control', async () => {
   const document = sampleDocument('Test');
   const wrapper = mount(TextEditorSurface, { props: { document } });

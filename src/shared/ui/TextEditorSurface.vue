@@ -1,7 +1,7 @@
 <template>
   <div class="text-editor-surface ui-content-contained">
     <div v-if="document.lightweight.value" class="ui-notice" role="status">
-      轻量显示：文件含超过 20,000 个字符的单行，语法高亮、缩进和折叠已暂停。
+      轻量显示：文件含超过 {{ longLineLimit.toLocaleString('zh-CN') }} 个字符的单行，语法高亮、缩进和折叠已暂停。
     </div>
     <div ref="host" class="text-editor-view ui-content-contained" />
   </div>
@@ -12,7 +12,7 @@ import { EditorState, RangeSet, Transaction, type Extension } from '@codemirror/
 import { Decoration, EditorView, GutterMarker, gutterLineClass, keymap, lineNumbers as numberedGutter } from '@codemirror/view';
 import { defaultKeymap } from '@codemirror/commands';
 import { openSearchPanel } from '@codemirror/search';
-import { textCompletionSource, type TextDocument } from '@/shared/runtime/text-document';
+import { longLineLimit, textCompletionSource, type TextDocument } from '@/shared/runtime/text-document';
 import { registerTextEditorMenu } from '@/shared/runtime/text-editor-menu';
 const props = defineProps<{
   document: TextDocument;
@@ -114,6 +114,20 @@ function restoreScroll(current: EditorView, document: TextDocument, resized = fa
     },
   });
 }
+function directInput(state: EditorState, text: string) {
+  if (text.length > longLineLimit || /[\r\n]/.test(text)) return true;
+  if (state.doc.length <= longLineLimit) return false;
+  const { from, to } = state.selection.main;
+  return state.doc.lineAt(from).length > longLineLimit || (from !== to && state.doc.lineAt(to).length > longLineLimit);
+}
+function insertText(editor: EditorView, text: string) {
+  const { state } = editor;
+  const { from, to } = state.selection.main;
+  // 直接输入也要先交给 CodeMirror 的输入处理器，保留括号配对和已有选区行为。
+  let change: Transaction | undefined;
+  const insert = () => (change ??= state.update({ ...state.replaceSelection(text), userEvent: 'input.type', scrollIntoView: true }));
+  if (!state.facet(EditorView.inputHandler).some((handle) => handle(editor, from, to, text, insert))) editor.dispatch(insert());
+}
 function bind() {
   if (!host.value) return;
   if (view?.composing) {
@@ -135,16 +149,17 @@ function bind() {
     // Native composition mutations settle before the application's input finalizer captures text.
     EditorView.domEventHandlers({
       beforeinput(event, editor) {
-        // 浏览器逐行改写可编辑 DOM 时会生成大量临时节点。整段输入直接复用当前选区和行尾事务。
+        // 浏览器逐行改写会生成大量临时节点。长行的局部文字节点还会让浏览器撤销栈持有整条旧行。
+        // 这两类输入直接交给正文事务，复用编辑器的历史。
         // 指定其他替换范围的输入与输入法组词仍交给原生处理。
         if (
           event.inputType === 'insertText' &&
           event.data &&
-          /[\r\n]/.test(event.data) &&
           event.cancelable &&
           !event.isComposing &&
           !bound!.composing &&
-          !editor.state.readOnly
+          !editor.state.readOnly &&
+          directInput(editor.state, event.data)
         ) {
           const ranges = event.getTargetRanges();
           const target = ranges[0],
@@ -173,7 +188,7 @@ function bind() {
                 editor.dispatch({ selection: { anchor, head }, userEvent: 'select' });
             }
           }
-          editor.dispatch({ ...editor.state.replaceSelection(event.data), userEvent: 'input.type', scrollIntoView: true });
+          insertText(editor, event.data);
           return true;
         }
         if (event.inputType !== 'historyUndo' && event.inputType !== 'historyRedo') return false;
