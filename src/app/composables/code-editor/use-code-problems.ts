@@ -1,4 +1,6 @@
 import { computed, shallowRef, type Ref } from 'vue';
+import { createFsPathNormalizer } from '@/shared/lib/paths';
+import { codeFileParent } from './use-code-file-actions';
 import { sourceOffset } from '@/shared/runtime/text-document';
 import type { JavaInspection } from '@/shared/types';
 import type { TextFile } from '@/app/composables/text-file-editing/use-text-file';
@@ -12,6 +14,7 @@ export const levels = [
 ] as const;
 export const problemScopes = [
   { value: 'current', label: '当前文件' },
+  { value: 'directory', label: '当前目录' },
   { value: 'open', label: '已打开文件' },
   { value: 'project', label: 'Java 项目' },
 ] as const;
@@ -38,11 +41,26 @@ export function useCodeProblems(
     supplemental?.issues.value.length ? [...analysis.diagnostics.value, ...supplemental.issues.value] : analysis.diagnostics.value,
   );
   const project = computed(() => scope.value === 'project');
-  const stale = (issue: CodeProblem) => (project.value ? analysis.projectStale.value : analysis.staleFiles.value.has(issue.file));
+  const directory = computed(() => scope.value === 'directory');
+  const scanDirectory = computed(() => {
+    const file = active.value;
+    return directory.value && !!file && analysis.registered(file) && !analysis.archives.has(file);
+  });
+  // 已核实的工程报告包含未打开源码。报告过期时切回实时诊断，保持当前标签可操作。
+  const directoryReport = computed(() => (scanDirectory.value && !analysis.projectStale.value ? analysis.projectReport.value : undefined));
+  const stale = (issue: CodeProblem) =>
+    project.value ? analysis.projectStale.value : !directoryReport.value && analysis.staleFiles.value.has(issue.file);
   const scopeIssues = computed(() => {
     if (project.value) return analysis.projectReport.value?.diagnostics ?? [];
-    if (scope.value === 'current') return all.value.filter((entry) => entry.file === active.value?.path.value);
-    return all.value;
+    if (scope.value === 'open') return all.value;
+    const file = active.value?.path.value;
+    if (!file) return [];
+    if (!directory.value) return all.value.filter((entry) => entry.file === file);
+    const normalize = createFsPathNormalizer();
+    const parent = codeFileParent(normalize(file));
+    const report = directoryReport.value;
+    const issues = report ? report.diagnostics.concat(supplemental?.issues.value ?? []) : all.value;
+    return issues.filter((entry) => codeFileParent(normalize(entry.file)) === parent);
   });
   const matches = computed(() => {
     const needle = query.value.trim().toLowerCase();
@@ -71,6 +89,17 @@ export function useCodeProblems(
       if (!analysis.projectReport.value) return '打开分析范围内的 Java 文件后检查项目';
       return '已检查 ' + analysis.projectReport.value.inspectedFiles + ' 份源码';
     }
+    if (directory.value) {
+      if (scanDirectory.value && analysis.scanning.value) return '正在检查 Java 源码';
+      const coverage = directoryReport.value
+        ? '项目检查的同级源码 · 游戏引用仅当前文件'
+        : scanDirectory.value
+          ? '同级已打开文件 · 刷新可检查未打开源码'
+          : '同级已分析标签与当前配置';
+      if (supplemental?.pending.value) return coverage + ' · 正在检查当前文件';
+      if (!directoryReport.value && scopeIssues.value.some(stale)) return coverage + ' · 上次诊断待更新';
+      return coverage;
+    }
     if (supplemental?.pending.value) return '正在检查当前文件';
     if (analysis.staleFiles.value.size) return '上次诊断 · 待更新';
     return '';
@@ -82,11 +111,11 @@ export function useCodeProblems(
       : analysis.status.value;
   });
   function refresh() {
-    return project.value ? analysis.scanProject() : (supplemental?.refresh?.() ?? analysis.refresh());
+    return project.value || scanDirectory.value ? analysis.scanProject() : (supplemental?.refresh?.() ?? analysis.refresh());
   }
   async function setScope(value: typeof scope.value) {
     scope.value = value;
-    if (project.value && (!analysis.projectReport.value || analysis.projectStale.value)) await refresh();
+    if ((project.value || scanDirectory.value) && (!analysis.projectReport.value || analysis.projectStale.value)) await refresh();
   }
   async function locate(issue: CodeProblem) {
     if (stale(issue)) return;
@@ -122,6 +151,7 @@ export function useCodeProblems(
     scopeIssues,
     counts,
     project,
+    scanDirectory,
     status,
     stale,
     setScope,

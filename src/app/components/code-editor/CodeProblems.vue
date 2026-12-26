@@ -28,7 +28,7 @@
         <CodeToolButton label="上一条诊断 (Shift+F8)" path="m4 10 4-4 4 4" @click="emit('step', true)" />
         <CodeToolButton label="下一条诊断 (F8)" path="m4 6 4 4 4-4" @click="emit('step', false)" />
         <CodeToolButton
-          :label="project ? '重新检查项目' : '刷新诊断'"
+          :label="project || problems.scanDirectory.value ? '重新检查项目' : '刷新诊断'"
           path="M13 7a5 5 0 1 0-1 5M13 2v5H8"
           :disabled="analysis.scanning.value || (project && !analysis.scanAnchor.value)"
           @click="run(problems.refresh)"

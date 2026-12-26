@@ -818,6 +818,50 @@ it('separates a peek from navigation, using the CRLF range as the authority for 
   expect(analysis.back.value).toHaveLength(1);
 });
 
+it('filters direct siblings from a verified project and switches to live diagnostics after a change', async () => {
+  const { host, analysis, document } = await open();
+  const issue = { file: document.path.value, version: 1, start: 0, end: 5, line: 1, column: 1, message: 'Current', severity: 'warning' };
+  const game = { ...issue, message: 'Asset' };
+  const pending = ref(false);
+  const supplemental = { issues: ref([game]), pending };
+  const problems = useCodeProblems(host.active, analysis, supplemental);
+  const inspect = mocks.inspect.getMockImplementation()!;
+  const siblings = [
+    { ...issue, file: 'm:\\SAMPLE\\SRC\\Other.java', message: 'Sibling' },
+    { ...issue, file: 'M:/sample/src/child/Nested.java', message: 'Nested' },
+    { ...issue, file: 'M:/sample/src2/Neighbor.java', message: 'Prefix' },
+    { ...issue, file: 'M:/reference/src/Library.java', message: 'Reference' },
+  ];
+  mocks.inspect.mockImplementation(async (file, offset, purpose) => ({
+    ...(await inspect(file, offset, purpose)),
+    inspectedFiles: 5,
+    diagnostics: purpose === 'diagnostics' ? [issue, ...siblings] : [issue],
+  }));
+  await analysis.start();
+  await problems.setScope('directory');
+  const scans = () => mocks.inspect.mock.calls.filter(([, , purpose]) => purpose === 'diagnostics').length;
+  expect(scans()).toBe(1);
+  expect(problems.matches.value.map((item) => item.message)).toEqual(['Current', 'Asset', 'Sibling']);
+  expect(problems.status.value).toContain('同级源码');
+  await problems.setScope('project');
+  expect(problems.matches.value).toHaveLength(5);
+  await problems.setScope('directory');
+  expect(scans()).toBe(1);
+  document.setText('new');
+  supplemental.issues.value = [];
+  expect(problems.status.value).toContain('已打开');
+  expect(problems.matches.value.map((item) => item.message)).toEqual(['Current']);
+  expect(problems.stale(issue)).toBe(true);
+  await problems.refresh();
+  expect(scans()).toBe(2);
+  expect(problems.stale(issue)).toBe(false);
+  await host.openFiles([{ path: 'M:/sample/src/child/config.wpn' }]);
+  supplemental.issues.value = [{ ...game, file: host.active.value!.path.value }];
+  expect(problems.matches.value.map((item) => item.message)).toEqual(['Asset']);
+  expect(problems.status.value).toContain('当前配置');
+  expect(scans()).toBe(2);
+});
+
 it('checks a project on demand, cycles matching locations and keeps stale scans inert', async () => {
   const { host, analysis, document } = await open();
   const problems = useCodeProblems(host.active, analysis);

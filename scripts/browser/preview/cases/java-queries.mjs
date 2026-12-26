@@ -136,6 +136,11 @@ export async function verifyJavaQueries(page, output) {
   await editor.getByRole('button', { name: /示例警告/ }).waitFor();
   await query.clear();
   await editor.locator('.code-problem-scope').click();
+  await editor.getByText('当前目录', { exact: true }).click();
+  const diagnostics = editor.locator('.code-problem-list');
+  await diagnostics.getByText(/项目检查的同级源码/).waitFor();
+  assert.equal(await diagnostics.getByRole('button', { name: /示例警告/ }).count(), 1);
+  await editor.locator('.code-problem-scope').click();
   await editor.getByText('Java 项目', { exact: true }).click();
   await editor
     .locator('.code-problem-list')
