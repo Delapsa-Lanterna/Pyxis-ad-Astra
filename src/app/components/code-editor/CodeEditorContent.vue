@@ -25,6 +25,12 @@
           </svg>
         </button>
         <CodeToolButton label="快速打开 (Ctrl+P)" path="M2 3h12v10H2zM4 6l2 2-2 2m4 0h4" @click="showPalette()" />
+        <CodeToolButton
+          label="项目搜索 (Ctrl+Shift+F)"
+          :pressed="searchShown"
+          path="M10 6a4 4 0 1 1-8 0 4 4 0 1 1 8 0zm-1 3 5 5M2 14h5"
+          @click="searchShown ? closeSearch() : projectSearch(false)"
+        />
       </template>
     </TextFileTabs>
     <CodePalette ref="palette" :host="host" :commands="commands" :overview="showOverview" @focus="focusWorkspace" />
@@ -136,12 +142,19 @@
       v-model:tree="treeShown"
       v-model:outline="outlineShown"
       :active="Boolean(active)"
+      :searching="searchShown"
       :results="panel"
       :overview="showOverview"
     >
       <template #tree
-        ><CodeProjectTree v-if="project" :project="project" :active-path="treeShown && !showOverview ? active?.path.value : undefined"
-      /></template>
+        ><CodeProjectTree
+          v-if="project"
+          v-show="!searchShown"
+          :project="project"
+          :active-path="treeShown && !searchShown && !showOverview ? active?.path.value : undefined"
+        />
+        <CodeSearch v-if="project" ref="finder" :visible="searchShown" :host="host" @close="closeSearch" @focus="focusWorkspace" />
+      </template>
       <template #outline>
         <CodeOutline
           v-if="outlineShown && active"
@@ -228,6 +241,7 @@ import { newlineLabel, sourceOffset, type TextContent } from '@/shared/runtime/t
 import { useCodeEditorWindow } from '@/app/composables/code-editor/use-code-editor-window';
 import type { TextFile } from '@/app/composables/text-file-editing/use-text-file';
 import TextEditorSurface from '@/shared/ui/TextEditorSurface.vue';
+import CodeSearch from './CodeSearch.vue';
 import CodeProjectTree from './CodeProjectTree.vue';
 import CodeWorkspaceLayout from './CodeWorkspaceLayout.vue';
 import CodeOverview from './CodeOverview.vue';
@@ -250,6 +264,30 @@ const javaTools = ref(false);
 const showOverview = computed(() => overview.value || !active.value);
 const treeShown = ref(true),
   outlineShown = ref(false);
+const finder = useTemplateRef<InstanceType<typeof CodeSearch>>('finder');
+const searchShown = ref(false);
+let restoreTree = true;
+watch(treeShown, (shown) => {
+  if (!shown) searchShown.value = false;
+});
+function projectSearch(replace: boolean) {
+  if (!searchShown.value) restoreTree = treeShown.value;
+  treeShown.value = searchShown.value = true;
+  javaTools.value = false;
+  if (palette.value?.shown) palette.value.close();
+  const state = !showOverview.value ? active.value?.document.state.value : undefined;
+  const selection = state?.selection.main;
+  const term =
+    state && selection && !selection.empty && selection.to - selection.from <= 512
+      ? state.sliceDoc(selection.from, selection.to)
+      : undefined;
+  finder.value?.open(replace, term?.includes('\n') ? undefined : term);
+}
+function closeSearch() {
+  searchShown.value = false;
+  treeShown.value = restoreTree;
+  focusWorkspace();
+}
 const javaReady = computed(() => Boolean(analysis.displayed.value) && !analysis.problem.value);
 const activeOffset = computed(() =>
   active.value ? sourceOffset(active.value.document.content.value, active.value.document.state.value.selection.main.head) : 0,
@@ -299,6 +337,7 @@ const commands = useEditorCommands(host, {
   show: showPalette,
   showOverview: openOverview,
   search: () => surface.value?.search(),
+  projectSearch,
   rename,
   reopen,
   tree: treeShown,
@@ -493,6 +532,7 @@ function escape() {
   else if (focused?.closest('.code-project-tools')) project?.setSearch('');
   else if (focused?.closest('input, textarea, select')) focused.closest<HTMLElement>('input, textarea, select')!.blur();
   else if (!showOverview.value && actions.dismissSignature()) return;
+  else if (searchShown.value) closeSearch();
   else if (!showOverview.value && panel.value) panel.value = false;
   else {
     run(closeCurrentWindow);
@@ -500,6 +540,23 @@ function escape() {
   }
   focusWorkspace();
 }
+// CodeMirror can resolve a shifted letter as its unshifted search key, e.g. with Caps Lock.
+useWindowShortcuts({
+  priority(event) {
+    if (
+      !event.shiftKey ||
+      !(event.ctrlKey || event.metaKey) ||
+      event.altKey ||
+      !(event.target instanceof HTMLElement) ||
+      !editor.value?.contains(event.target)
+    )
+      return false;
+    const key = event.key.toLowerCase();
+    if (key !== 'f' && key !== 'h') return false;
+    if (!event.repeat) projectSearch(key === 'h');
+    return true;
+  },
+});
 useWindowShortcuts({
   shortcut,
   textTarget: () => (showOverview.value ? undefined : surface.value?.editorView()?.contentDOM),

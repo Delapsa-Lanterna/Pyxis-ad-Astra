@@ -9,6 +9,7 @@ export function useEditorCommands(
     show: (mode: string) => void;
     showOverview: () => Promise<void>;
     search: () => void;
+    projectSearch: (replace: boolean) => void;
     text: Readonly<Ref<CodeChoice[]>>;
     rename: () => void;
     reopen: () => Promise<void>;
@@ -25,6 +26,8 @@ export function useEditorCommands(
     }
     add('快速打开文件', '文件', 'Ctrl+P', () => ui.show(''));
     add('查找项目符号', '导航', 'Ctrl+T', () => ui.show('#'));
+    add('在项目中查找', '项目搜索', 'Ctrl+Shift+F', () => ui.projectSearch(false));
+    add('在项目中替换', '项目搜索', 'Ctrl+Shift+H', () => ui.projectSearch(true));
     add('打开代码总览', '工程与构建', '', ui.showOverview);
     add(ui.tree.value ? '收起项目树' : '展开项目树', '视图', '', () => {
       ui.tree.value = !ui.tree.value;

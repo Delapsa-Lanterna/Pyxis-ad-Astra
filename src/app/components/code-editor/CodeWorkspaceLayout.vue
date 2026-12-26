@@ -87,7 +87,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref, useTemplateRef, watch } from 'vue';
 
-defineProps<{ active: boolean; results: boolean; overview?: boolean }>();
+const props = defineProps<{ active: boolean; results: boolean; overview?: boolean; searching?: boolean }>();
 const tree = defineModel<boolean>('tree', { required: true });
 const outline = defineModel<boolean>('outline', { required: true });
 const workspace = useTemplateRef<HTMLElement>('workspace');
@@ -111,7 +111,10 @@ watch([tree, outline], ([treeOpen, outlineOpen], [previousTree, previousOutline]
 watch(
   width,
   (value) => {
-    if (value < 640) tree.value = outline.value = false;
+    if (value < 640) {
+      outline.value = false;
+      if (!props.searching) tree.value = false;
+    } else if (value < 800 && tree.value && outline.value) outline.value = false;
   },
   { immediate: true },
 );

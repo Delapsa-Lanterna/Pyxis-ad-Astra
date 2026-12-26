@@ -187,3 +187,66 @@
   background: var(--color-primary-soft);
   color: var(--color-primary);
 }
+
+.code-search {
+  gap: 8px;
+}
+.code-search > :not(.ui-content-scroll) {
+  flex-shrink: 0;
+}
+.code-search .ui-content-fill.ui-content-scroll {
+  min-height: 80px;
+}
+.code-search-scope {
+  min-width: 96px;
+}
+.code-hit-title,
+.code-hit {
+  padding: 4px;
+  text-align: left;
+  gap: 8px;
+  border-radius: 4px;
+}
+.code-hit-title {
+  font-weight: 600;
+}
+.code-hit-row {
+  gap: 4px;
+}
+.code-hit-group {
+  margin-bottom: 8px;
+}
+.code-hit {
+  color: var(--color-text);
+}
+.code-hit mark {
+  color: var(--color-text);
+  font-weight: 600;
+  background-color: var(--color-primary-soft);
+}
+.code-hit:hover,
+.code-hit-current,
+.code-hit-title:hover {
+  background-color: var(--color-panel-muted);
+}
+.code-review > div {
+  margin-bottom: 12px;
+}
+.code-review pre {
+  margin: 0;
+  padding: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.code-review-before {
+  background-color: var(--color-danger-highlight-soft);
+}
+.code-review-before strong {
+  color: var(--color-danger);
+}
+.code-review-after {
+  background-color: var(--color-primary-soft);
+}
+.code-review-after strong {
+  color: var(--color-success);
+}

@@ -59,6 +59,7 @@
         </template>
         <n-tree
           :data="entry.browser.view.nodes"
+          :animated="false"
           block-line
           :expanded-keys="entry.browser.view.expanded"
           :selected-keys="entry.browser.view.selected"

@@ -17,14 +17,15 @@ it('keeps an explicitly reopened narrow sidebar through height changes and relea
       disconnect = disconnect;
     },
   );
+  const searching = ref(false);
   const tree = ref(true),
     outline = ref(false);
   const wrapper = mount(
     defineComponent({
       components: { CodeWorkspaceLayout },
-      setup: () => ({ tree, outline }),
+      setup: () => ({ tree, outline, searching }),
       template:
-        '<CodeWorkspaceLayout v-model:tree="tree" v-model:outline="outline" active :results="false"><template #text>Sample</template></CodeWorkspaceLayout>',
+        '<CodeWorkspaceLayout v-model:tree="tree" v-model:outline="outline" active :results="false" :searching="searching"><template #text>Sample</template></CodeWorkspaceLayout>',
     }),
     { global: { stubs: { NSplit: { template: '<div><slot name="1"/><slot name="2"/><slot name="resize-trigger"/></div>' } } } },
   );
@@ -47,6 +48,13 @@ it('keeps an explicitly reopened narrow sidebar through height changes and relea
     tree.value = true;
     await nextTick();
     expect(tree.value && outline.value).toBe(true);
+    searching.value = true;
+    await nextTick();
+    await reportSize(532, 460);
+    expect(tree.value).toBe(true);
+    expect(outline.value).toBe(false);
+    await reportSize(512, 405);
+    expect(tree.value).toBe(true);
   } finally {
     wrapper.unmount();
   }

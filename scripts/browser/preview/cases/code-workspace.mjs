@@ -4,13 +4,15 @@ import { join } from 'node:path';
 
 /** @param {import('playwright').Page} page @param {string} output */
 export async function verifyCodeWorkspace(page, output) {
-  await page.evaluate(() => {
+  const projectName = await page.evaluate(() => {
     const workspace = Reflect.get(globalThis, 'browserWorkspace'),
       project = workspace.projects[1];
-    project.manifest.modInfo.name = 'Code sample';
     project.textFiles.set(project.manifest.modRoot + '/notes.txt', 'Sample text');
+    project.textFiles.set(project.manifest.modRoot + '/data/linked.txt', 'a\r\nChanged text\rb\n');
+    project.textFiles.set(project.manifest.modRoot + '/build/excluded.txt', 'Changed text');
     project.textFiles.set(project.manifest.modRoot + '/src/Orbit.java', 'class Orbit {}\r\n');
     project.textFiles.set(project.manifest.modRoot + '/Outside.java', 'class Outside {}');
+    return String(project.manifest.modInfo.name);
   });
   const main = page.frameLocator('iframe[data-window="main"]');
   await main.getByRole('tab').first().click();
@@ -46,6 +48,17 @@ export async function verifyCodeWorkspace(page, output) {
   await editor.locator('[aria-description="已保存"]').filter({ hasText: 'notes.txt' }).waitFor();
   const surface = editor.getByRole('textbox', { name: '文件内容' });
   await surface.filter({ hasText: 'Sample text' }).waitFor();
+  const projectSearch = editor.getByRole('complementary', { name: '项目搜索' });
+  const find = projectSearch.getByRole('textbox', { name: '查找项目正文' });
+  for (const key of ['f', 'h', 'F', 'H']) {
+    await surface.press('Control+Shift+' + key);
+    await find.waitFor();
+    assert.equal(await find.evaluate((element) => element.ownerDocument.activeElement === element), true);
+    assert.equal(await projectSearch.getByRole('textbox', { name: '项目替换为' }).count(), Number(key.toLowerCase() === 'h'));
+    assert.equal(await editor.locator('.cm-search').count(), 0);
+    await find.press('Escape');
+    await projectSearch.waitFor({ state: 'hidden' });
+  }
   assert.equal(await javaCalls(), 0);
   await surface.press('Control+g');
   const quick = editor.getByRole('dialog', { name: '快速导航' });
@@ -62,6 +75,39 @@ export async function verifyCodeWorkspace(page, output) {
   await navigation.click();
   assert.equal(await editor.getByRole('tab').count(), 1);
   assert.match(await surface.innerText(), /Changed text/);
+  await surface.press('Control+Shift+h');
+  await find.fill('Changed text');
+  await projectSearch.getByRole('textbox', { name: '项目替换为' }).fill('Edited');
+  const preview = projectSearch.getByRole('button', { name: '预览替换 2 处' });
+  await preview.click();
+  const dialog = editor.locator('.app-dialog').filter({ hasText: '预览项目替换' });
+  await dialog.getByRole('button', { name: '取消' }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.match(await surface.innerText(), /Changed text/);
+  await preview.click();
+  await dialog.getByRole('button', { name: '确认替换 2 处' }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  await projectSearch.getByText(/已修改 2 个草稿/).waitFor();
+  await surface.press('Control+z');
+  await surface.filter({ hasText: 'Changed text' }).waitFor();
+  await surface.press('Control+y');
+  await surface.filter({ hasText: 'Edited' }).waitFor();
+  await surface.press('Control+s');
+  await editor.locator('footer').filter({ hasText: '已保存' }).waitFor();
+  assert.deepEqual(
+    await page.evaluate(() => {
+      const { manifest, textFiles } = Reflect.get(globalThis, 'browserWorkspace').projects[1];
+      return ['notes.txt', 'data/linked.txt', 'build/excluded.txt'].map((path) => textFiles.get(manifest.modRoot + '/' + path));
+    }),
+    ['Edited', 'a\r\nEdited\rb\n', 'Changed text'],
+  );
+  await projectSearch.getByRole('button', { name: '返回项目文件' }).click();
+  await surface.press('Control+t');
+  await quick.getByRole('combobox').fill('#Outside');
+  await quick.getByRole('option').filter({ hasText: 'Outside.java' }).first().click();
+  await editor.getByRole('status').filter({ hasText: '源码根之外' }).waitFor();
+  await surface.press('Alt+ArrowLeft');
+  await surface.filter({ hasText: 'Edited' }).waitFor();
   await surface.press('Control+p');
   await quick.getByRole('combobox', { name: '快速打开文件' }).fill('Out:1:7');
   await quick.getByRole('option').filter({ hasText: 'Outside.java' }).waitFor();
@@ -91,10 +137,9 @@ export async function verifyCodeWorkspace(page, output) {
   assert.equal(switched, 0);
   await search.fill('');
   await search.press('Enter');
-  await page.evaluate(async () => {
+  const libraryName = await page.evaluate(async () => {
     const workspace = Reflect.get(globalThis, 'browserWorkspace'),
       library = workspace.projects[2];
-    library.manifest.modInfo.name = 'Reference sample';
     const file = library.manifest.modRoot + '/src/Library.java';
     library.textFiles.set(file, 'class Library {}');
     library.textFiles.set(library.manifest.modRoot + '/data/sample-ref.wpn', '星🪐\r\noriginal');
@@ -105,8 +150,9 @@ export async function verifyCodeWorkspace(page, output) {
       sessionIds: [library.manifest.sessionId],
       order: workspace.projects.map(/** @param {{manifest:{sessionId:string}}} item */ (item) => item.manifest.sessionId),
     });
+    return String(library.manifest.modInfo.name);
   });
-  await tree.getByRole('button', { name: 'Reference sample (引用，只读)', exact: true }).click();
+  await tree.getByRole('button', { name: libraryName + ' (引用，只读)', exact: true }).click();
   await tree.getByText('Library.java', { exact: true }).dblclick();
   await editor.getByRole('tab').filter({ hasText: '引用，只读' }).waitFor();
   assert.equal(await surface.getAttribute('contenteditable'), 'false');
@@ -129,7 +175,7 @@ export async function verifyCodeWorkspace(page, output) {
   await page.evaluate(() =>
     Reflect.get(globalThis, 'browserWorkspace').invoke('main', 'set_reference_sources', { sessionIds: [], order: [] }),
   );
-  await tree.getByRole('button', { name: 'Reference sample (引用，只读)', exact: true }).waitFor({ state: 'detached' });
+  await tree.getByRole('button', { name: libraryName + ' (引用，只读)', exact: true }).waitFor({ state: 'detached' });
   await editor.getByRole('tab').filter({ hasText: 'sample-ref.wpn' }).waitFor({ state: 'detached' });
   assert.equal(await editor.getByRole('tab').filter({ hasText: 'sample-core.ship' }).count(), 1);
   await editor.getByRole('tab').filter({ hasText: 'Orbit.java' }).click();
@@ -150,16 +196,17 @@ export async function verifyCodeWorkspace(page, output) {
   await main.getByRole('tab').first().click();
   for (const theme of appThemes)
     for (const width of [800, 1280]) {
-      await page.setViewportSize({ width, height: 900 });
+      await page.setViewportSize({ width: 2 * width + 1, height: 1800 });
+      assert.equal(await editor.locator('.code-editor').evaluate((element) => element.clientWidth), width);
       await page.evaluate((theme) => Reflect.get(globalThis, 'browserWorkspace').setAppearance({ theme }), theme);
-      await tree.getByRole('button', { name: 'Code sample', exact: true }).waitFor();
+      await tree.getByRole('button', { name: projectName, exact: true }).waitFor();
       await editor
         .locator('.code-editor')
         .screenshot({ path: join(output, `code-workspace-${theme}-${width}.png`), animations: 'disabled' });
     }
   return [
     {
-      name: 'formal navigation, preview, keyboard promotion, quick file, line, command, symbol and loaded switching',
+      name: 'project search and linked replacement, keyboard navigation, source scopes, symbol and loaded switching',
       pass: true,
       openMilliseconds,
       switchReadsAndIpc: switched,
