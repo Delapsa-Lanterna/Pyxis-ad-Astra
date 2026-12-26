@@ -26,6 +26,10 @@ export function useJavaEditor(
   roots?: Readonly<Ref<string[]>>,
   view?: () => EditorView | undefined,
   readReference?: (path: string) => Promise<string>,
+  scripts?: {
+    accepts: (path: string) => boolean;
+    lookup: (name: string, live: (path: string) => string | undefined) => Promise<{ file: string; source: string } | null>;
+  },
 ) {
   const status = shallowRef('打开 Java 文件后启动分析'),
     problem = shallowRef(''),
@@ -75,7 +79,14 @@ export function useJavaEditor(
   }
   const javaPath = (path: string) =>
     path.endsWith('.java') && (path.startsWith('jar:') || !roots || roots.value.some((root) => pathBelongsToRoot(path, root)));
-  const java = (document: JavaEditorFile) => javaPath(document.path.value);
+  const registered = (document: JavaEditorFile) => javaPath(document.path.value);
+  const script = (document: JavaEditorFile) => !!scripts && !registered(document) && scripts.accepts(document.path.value);
+  const java = (document: JavaEditorFile) => registered(document) || script(document);
+  function inspectFile(document: JavaEditorFile, offset: number, purpose: JavaQueryPurpose) {
+    return script(document)
+      ? inspectJavaEditor(document.path.value, offset, purpose, writeTextContent(document.document.content.value))
+      : inspectJavaEditor(document.path.value, offset, purpose);
+  }
   function schedule() {
     const requested = ++generation;
     hover = undefined;
@@ -104,7 +115,7 @@ export function useJavaEditor(
         if (!anchor || disposed) return;
         const epoch = sourceEpoch.value,
           file = anchor.path.value;
-        const report = await inspectJavaEditor(file, 0, 'diagnostics');
+        const report = await inspectFile(anchor, 0, 'diagnostics');
         if (
           disposed ||
           epoch !== sourceEpoch.value ||
@@ -122,6 +133,8 @@ export function useJavaEditor(
       scanning.value = false;
     }
   }
+  // Loose sources follow text/snapshot lifetime. The engine receives only the inspected text.
+  const scriptListeners = new Map<JavaEditorFile, () => void>();
   const stopDocuments = watch(
     () => host.documents.filter(java),
     (documents) => {
@@ -132,7 +145,28 @@ export function useJavaEditor(
           verified.delete(file);
         }
       }
+      for (const [document, stop] of scriptListeners) {
+        if (open.has(document) && script(document)) continue;
+        stop();
+        scriptListeners.delete(document);
+      }
       for (const document of documents) {
+        if (script(document)) {
+          if (!scriptListeners.has(document))
+            scriptListeners.set(
+              document,
+              watch(
+                document.document.content,
+                () => {
+                  verified.delete(document);
+                  if (locations.value.length || detail.value) referencesStale.value = true;
+                  schedule();
+                },
+                { flush: 'sync' },
+              ),
+            );
+          continue;
+        }
         if (document.readOnly) continue;
         const previous = tracked.get(document);
         if (previous) {
@@ -161,7 +195,7 @@ export function useJavaEditor(
         tracked.set(document, entry);
       }
       for (const [document, entry] of tracked)
-        if (!open.has(document)) {
+        if (!open.has(document) || script(document)) {
           const baseline = document.session.pendingSnapshot.value ?? document.session.baselineSnapshot.value;
           entry.stop();
           tracked.delete(document);
@@ -252,7 +286,12 @@ export function useJavaEditor(
       documents.delete(document);
       const entry = tracked.get(document);
       if (entry && (entry.full || !entry.changes.empty || entry.path !== document.path.value)) continue;
-      if (!changed && revision !== undefined && results.get(document)?.revision === revision) {
+      if (
+        !changed &&
+        (!script(document) || verified.has(document)) &&
+        revision !== undefined &&
+        results.get(document)?.revision === revision
+      ) {
         verified.add(document);
         continue;
       }
@@ -260,7 +299,7 @@ export function useJavaEditor(
         source = document.document.content.value;
       let result: JavaInspection;
       try {
-        result = await inspectJavaEditor(path, 0, 'document');
+        result = await inspectFile(document, 0, 'document');
       } catch (error) {
         if (!document.readOnly || errorCodeOf(error) !== 'engine.source_unavailable') throw error;
         if (current() && host.documents.includes(document)) await host.closeSnapshot(path);
@@ -320,8 +359,20 @@ export function useJavaEditor(
   async function openType(name: string) {
     const match = await browse({ purpose: 'type', name });
     if (!match) throw new AppError('工程已变化，请重新定位类型');
-    if (!match.declaration) throw new AppError('当前源码与类路径中找不到声明：' + name);
-    await locate(match.declaration);
+    if (match.declaration) return locate(match.declaration);
+    const found = await scripts?.lookup(name, (path) => {
+      const file = host.documents.find((item) => normalizeFsPath(path) === normalizeFsPath(item.path.value));
+      return file ? writeTextContent(file.document.content.value) : undefined;
+    });
+    if (!found || javaPath(found.file)) throw new AppError('当前源码与类路径中找不到声明：' + name);
+    const { file, source } = found;
+    const result = await serialize(() => inspectJavaEditor(file, 0, 'document', source), 2);
+    const target = result.outline.find(
+      (row) => row.kind.endsWith('Declaration') && row.kind !== 'MethodDeclaration' && row.detail === name,
+    );
+    if (!target) throw new AppError('脚本中找不到类型 ' + name + '，' + file);
+    if (disposed || !scripts!.accepts(file)) throw new AppError('脚本来源已变化，请重新定位');
+    await visit({ file, range: target.range, source });
   }
   function inspect(purpose: JavaQueryPurpose, position?: number) {
     const document = host.active.value;
@@ -345,7 +396,7 @@ export function useJavaEditor(
         const source = document.document.content.value;
         if (captured !== source || !host.documents.includes(document)) return null;
         const offset = sourceOffset(source, selected);
-        const result = await inspectJavaEditor(file, offset, purpose);
+        const result = await inspectFile(document, offset, purpose);
         return !disposed &&
           host.active.value === document &&
           document.path.value === file &&
@@ -367,7 +418,7 @@ export function useJavaEditor(
     }
     return result;
   }
-  async function openLocation(location: { file: string; range?: JavaLocation['range'] }, temporary = false) {
+  async function openLocation(location: { file: string; range?: JavaLocation['range']; source?: string }, temporary = false) {
     if (disposed) return;
     let document = host.documents.find((file) => normalizeFsPath(file.path.value) === normalizeFsPath(location.file));
     if (!document) {
@@ -393,6 +444,8 @@ export function useJavaEditor(
       }
     }
     if (document && host.documents.includes(document)) {
+      if (location.source !== undefined && writeTextContent(document.document.content.value) !== location.source)
+        throw new AppError('脚本内容已变化，请重新定位，' + location.file);
       host.activate(document.path.value, temporary);
       if (!location.range) return document;
       const offset = displayOffset(document.document.content.value, location.range.start),
@@ -423,7 +476,10 @@ export function useJavaEditor(
     );
     return pending;
   }
-  function visit(location: { file: string; range?: JavaLocation['range']; line?: number; column?: number }, position?: number) {
+  function visit(
+    location: { file: string; range?: JavaLocation['range']; line?: number; column?: number; source?: string },
+    position?: number,
+  ) {
     const from = capture(position);
     return queueNavigation(async () => {
       const target = await openLocation(location);
@@ -490,7 +546,7 @@ export function useJavaEditor(
     current: () => boolean = () => true,
   ) {
     const document = host.active.value;
-    if (!document || !java(document)) return Promise.resolve(null);
+    if (!document || !registered(document)) return Promise.resolve(null);
     const file = document.path.value,
       captured = document.document.content.value,
       selected = position ?? document.document.state.value.selection.main.from;
@@ -549,6 +605,8 @@ export function useJavaEditor(
   onScopeDispose(() => {
     disposed = true;
     clearTimeout(timer);
+    for (const stop of scriptListeners.values()) stop();
+    scriptListeners.clear();
     stopDocuments();
     for (const entry of tracked.values()) entry.stop();
     tracked.clear();
@@ -593,6 +651,9 @@ export function useJavaEditor(
       }),
     assist,
     supports: java,
+    script,
+    registered,
+    canEdit: computed(() => !!host.active.value && !host.active.value.readOnly && registered(host.active.value)),
     // A path change drops the old outline. Explicit queries flush the new identity themselves.
     canQuery: computed(() => available.value && !problem.value && !!host.active.value && java(host.active.value)),
     isStarted: () => available.value || !!preparing,
@@ -618,7 +679,7 @@ export function useJavaEditor(
         }
         for (const file of host.documents.filter((file) => file.readOnly)) {
           if (disposed) return;
-          if (!java(file)) continue;
+          if (!registered(file)) continue;
           if (mode === 'files' && !paths.some((path) => pathBelongsToRoot(file.path.value, path))) continue;
           try {
             const value = await inspectJavaEditor(file.path.value, 0, 'source');

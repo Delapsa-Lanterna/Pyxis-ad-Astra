@@ -4,6 +4,7 @@ use crate::models::WindowIdentity;
 use crate::models::code_editor::CodeDocument;
 use crate::parsers::game::text;
 use crate::services::{project, system_open};
+use std::io::ErrorKind;
 use std::path::Path;
 
 use super::sources::{core_boundary, owner_session};
@@ -43,7 +44,13 @@ fn read_document(
     let path = root.resolve_relative(path, "Code source")?;
     let Some(bytes) = reader
         .read_limited(&path, DOCUMENT_BYTES)
-        .map_err(|error| error.at_path(&path))?
+        .map_err(|error| match error {
+            AppError::Io(cause) if cause.kind() == ErrorKind::NotFound => {
+                AppError::message("text.missing", format!("文件已删除或移动，{cause}"))
+                    .at_path(&path)
+            }
+            other => other.at_path(&path),
+        })?
     else {
         return Ok(CodeDocument::Large);
     };

@@ -74,7 +74,7 @@ export function useEditorCommands(
     if (host.analysis.canQuery.value) {
       for (const { purpose, label, key } of host.analysis.navigationActions)
         add(label, 'Java', key.replace('Mod', 'Ctrl').replaceAll('-', '+'), () => host.analysis.navigate(purpose));
-      if (!file.readOnly) {
+      if (host.analysis.canEdit.value) {
         add('快速修复与生成', 'Java', 'Ctrl+.', ui.suggest);
         add('重命名符号', 'Java', 'F2', ui.rename);
         add('参数提示', 'Java', 'Ctrl+Shift+Space', () => host.actions.parameters());

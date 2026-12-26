@@ -845,6 +845,7 @@ it('checks a project on demand, cycles matching locations and keeps stale scans 
   document.document.locate(2, 7);
   await problems.step(false);
   expect(host.active.value?.path.value).toBe(other);
+  expect(analysis.projectStale.value).toBe(false);
   expect(host.active.value?.document.state.value.selection.main.head).toBe(13);
   await problems.step(false);
   expect(problems.selected.value?.message).toBe('Second at same offset');
@@ -1095,4 +1096,71 @@ it('resolves a type before the first tab and drops stale lookups when its source
   expect(await lookup).toBeNull();
   expect(await analysis.browse({ purpose: 'apiTypes' }, () => false)).toBeNull();
   expect(mocks.browse).toHaveBeenCalledTimes(2);
+});
+
+it('navigates loose game scripts by the exact binary type without registering them as project input', async () => {
+  const file = 'M:/Core/data/scripts/Stats.java';
+  const source = 'package data.scripts;\r\nclass Stats {class Child{}}';
+  const lookup = vi.fn(async () => ({ file, source }));
+  const read = vi.fn(async () => source);
+  const {
+    value: { host, analysis },
+  } = mountSetup(() => {
+    const host = useTextFiles({ sessionId: 'sample', modRoot: 'M:/sample' });
+    return {
+      host,
+      analysis: useJavaEditor(host, 'M:/sample', ref(['M:/sample/src']), undefined, read, { accepts: (path) => path === file, lookup }),
+    };
+  });
+  await host.ready;
+  const name = 'data.scripts.Stats$Child';
+  mocks.browse.mockResolvedValue({
+    purpose: 'type',
+    project: 'sample',
+    revision: 2,
+    total: 0,
+    entries: [],
+    declaration: null,
+    parents: [],
+    locations: [],
+  });
+  const empty = mocks.inspect.getMockImplementation()!;
+  mocks.inspect.mockImplementation(async (path, offset, purpose, text) => {
+    const result = await empty(path, offset, purpose);
+    if (text === source)
+      result.outline = [
+        {
+          kind: 'TypeDeclaration',
+          detail: name,
+          name: 'Child',
+          depth: 1,
+          range: { start: source.indexOf('Child'), end: source.indexOf('Child') + 5 },
+        },
+      ];
+    return result;
+  });
+  await expect(analysis.openType('data.scripts.Stats$Missing')).rejects.toThrow('找不到类型');
+  expect(host.documents).toHaveLength(0);
+  await analysis.openType(name);
+  const document = host.active.value!;
+  expect(document.path.value).toBe(file);
+  expect(document.document.state.value.selection.main.head).toBe(source.indexOf('Child') - 1);
+  expect(analysis.canEdit.value).toBe(false);
+  expect(analysis.canQuery.value).toBe(true);
+  expect(analysis.registered(document)).toBe(false);
+  expect(await analysis.assist('complete')).toBeNull();
+  await analysis.navigate('references');
+  expect(mocks.inspect).toHaveBeenLastCalledWith(file, source.indexOf('Child'), 'references', source);
+  await analysis.refresh();
+  await analysis.scanProject();
+  expect(analysis.projectReport.value).toBeDefined();
+  expect(analysis.current.value).toBeDefined();
+  document.acceptSnapshot('class New {}');
+  expect(analysis.current.value).toBeUndefined();
+  expect(analysis.projectStale.value).toBe(false);
+  await analysis.refresh();
+  expect(mocks.inspect).toHaveBeenLastCalledWith(file, 0, 'document', 'class New {}');
+  expect(mocks.sync).not.toHaveBeenCalled();
+  await expect(analysis.openType(name)).rejects.toThrow('脚本内容已变化');
+  expect(host.documents).toHaveLength(1);
 });

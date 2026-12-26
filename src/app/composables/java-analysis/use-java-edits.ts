@@ -111,7 +111,7 @@ export function useJavaEdits(
   ];
   const commands = computed(() => {
     const file = host.active.value;
-    if (!file || file.readOnly || !analysis.supports(file)) return [];
+    if (!file || !analysis.canEdit.value) return [];
     const items: { purpose: JavaEditPurpose; key: string; label: string }[] = [];
     function add(purpose: JavaEditPurpose) {
       items.push({ purpose, key: keys.find((item) => item.purpose === purpose)?.key ?? '', label: labels[purpose] });
@@ -136,7 +136,7 @@ export function useJavaEdits(
   });
   async function suggestions() {
     const file = host.active.value;
-    if (!file || file.readOnly || !analysis.supports(file)) return [];
+    if (!file || !analysis.canEdit.value) return [];
     const selection = file.document.state.value.selection;
     const epoch = analysis.sourceEpoch.value;
     const current = () =>

@@ -565,3 +565,33 @@ it('revokes a stale preview after edits and surfaces write and acceptance failur
   expect(actions.apply()).toBeUndefined();
   expect(mocks.write).toHaveBeenCalledTimes(2);
 });
+
+it('reads loose script candidates in root order and stops at the first real read failure', async () => {
+  const core = { sessionId: null, modRoot: 'M:/Core', label: 'Core', readOnly: true };
+  mocks.sources.mockResolvedValueOnce({ fileRoots: [source, core], sources: [source], revision: 1, analysisRoots: [] });
+  const { project } = await setup();
+  const scripts = project.catalog.scripts;
+  const current = 'M:/sample/data/skills/Entry.java';
+  expect(scripts.accepts(current)).toBe(true);
+  expect(scripts.accepts('M:/sample/Outside.java')).toBe(false);
+  expect(await scripts.lookup('data...bad', () => undefined)).toBeNull();
+  expect(await scripts.lookup('data.skills.Entry$Effect', (p) => (p === current ? 'unsaved' : undefined))).toEqual({
+    file: current,
+    source: 'unsaved',
+  });
+  expect(mocks.documents).not.toHaveBeenCalled();
+  mocks.documents
+    .mockResolvedValueOnce([{ kind: 'problem', diagnostic: { code: 'text.missing', message: 'not found', location: null } }])
+    .mockResolvedValueOnce([{ kind: 'text', text: 'actual' }]);
+  expect(await scripts.lookup('data.skills.Entry$Effect', () => undefined)).toEqual({
+    file: 'M:/Core/data/skills/Entry.java',
+    source: 'actual',
+  });
+  expect(mocks.documents.mock.calls).toEqual([
+    ['sample', ['data/skills/Entry.java']],
+    [null, ['data/skills/Entry.java']],
+  ]);
+  mocks.documents.mockResolvedValueOnce([{ kind: 'problem', diagnostic: { code: 'source.writer_busy', message: 'busy', location: null } }]);
+  await expect(scripts.lookup('data.skills.Entry', () => undefined)).rejects.toThrow('busy');
+  expect(mocks.documents).toHaveBeenCalledTimes(3);
+});

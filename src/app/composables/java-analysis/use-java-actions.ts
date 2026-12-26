@@ -62,8 +62,7 @@ export function useJavaActions(
       override: [
         async (context) => {
           const document = host.active.value;
-          if (!document || document.readOnly || !analysis.supports(document) || !analysis.isReady() || document.document.lightweight.value)
-            return null;
+          if (!document || !analysis.canEdit.value || !analysis.isReady() || document.document.lightweight.value) return null;
           if (!javaCodeAt(context)) return null;
           const result = await analysis.assist('complete', context.pos, null, {}, 0, () => !context.aborted);
           if (!result || context.aborted) return null;

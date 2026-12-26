@@ -41,8 +41,8 @@ export function browseJavaEditor({ purpose, name = '', query = '', offset = 0 }:
     ({ result }) => result,
   );
 }
-export function inspectJavaEditor(file: string, offset: number, purpose: JavaQueryPurpose) {
-  return invokeCommand<{ result: JavaInspection }>('java_editor', { action: { kind: 'inspect', file, offset, purpose } }).then(
+export function inspectJavaEditor(file: string, offset: number, purpose: JavaQueryPurpose, source?: string) {
+  return invokeCommand<{ result: JavaInspection }>('java_editor', { action: { kind: 'inspect', file, offset, purpose, source } }).then(
     ({ result }) => result,
   );
 }

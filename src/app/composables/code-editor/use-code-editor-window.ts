@@ -38,8 +38,15 @@ export function useCodeEditorWindow(view?: () => EditorView | undefined) {
     },
     () => settleSavedContent(context.identity.modRoot),
   );
-  const analysis = useJavaEditor(host, context.identity.modRoot, project.analysisRoots, view, project.catalog.readReference);
-  useCodeSnapshots(host, project.catalog, analysis);
+  const analysis = useJavaEditor(
+    host,
+    context.identity.modRoot,
+    project.analysisRoots,
+    view,
+    project.catalog.readReference,
+    project.catalog.scripts,
+  );
+  useCodeSnapshots(host, project.catalog, { supports: analysis.registered });
   const engineering = useJavaProject({
     changed: async () => {
       await project.refreshSources();
@@ -96,7 +103,7 @@ export function useCodeEditorWindow(view?: () => EditorView | undefined) {
   useManagedWindowRequests(() => ready);
   let requested = false;
   watch(
-    () => host.documents.some((file) => !file.readOnly && analysis.supports(file)),
+    () => host.documents.some((file) => analysis.supports(file) && (!file.readOnly || analysis.script(file))),
     (needed) => {
       if (needed && !requested) {
         requested = true;

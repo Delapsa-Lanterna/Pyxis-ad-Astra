@@ -60,7 +60,7 @@ export interface JavaInspection {
   version: number;
   source: string | null;
   origin: string | null;
-  archiveKind?: 'attached' | 'decompiled' | null;
+  archiveKind?: 'attached' | 'decompiled' | 'script' | null;
   referenceCount?: number | null;
   inspectedFiles?: number | null;
   documentation?: string | null;

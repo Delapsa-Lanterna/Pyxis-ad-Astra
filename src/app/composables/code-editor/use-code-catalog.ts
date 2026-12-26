@@ -101,14 +101,37 @@ export function useCodeCatalog(sources: ShallowRef<CodeEditorSources | null>) {
   function reference(path: string) {
     return roots.value.find((source) => source.readOnly && pathBelongsToRoot(path, source.modRoot));
   }
+  async function readSource(source: CodeFileRoot, path: string, optional: boolean) {
+    const result = (await queryCodeDocuments(source.sessionId, [relativePathFromRoot(source.modRoot, path)]))[0]!;
+    if (!roots.value.includes(source)) throw new AppError('引用已变化，请重新打开文件，' + path);
+    if (result.kind === 'text') return result.text;
+    if (result.kind === 'problem') {
+      if (optional && result.diagnostic.code === 'text.missing') return null;
+      throw new AppError(result.diagnostic.message, { cause: result.diagnostic });
+    }
+    throw new AppError((result.kind === 'binary' ? '该文件为二进制内容' : '引用正文超过 4 MiB') + '，' + path);
+  }
   async function readReference(path: string) {
     const source = reference(path);
     if (!source) throw new AppError('文件已不在当前引用范围内，' + path);
-    const result = (await queryCodeDocuments(source.sessionId, [relativePathFromRoot(source.modRoot, path)]))[0]!;
-    if (source !== reference(path)) throw new AppError('引用已变化，请重新打开文件，' + path);
-    if (result.kind === 'text') return result.text;
-    if (result.kind === 'problem') throw new AppError(result.diagnostic.message, { cause: result.diagnostic });
-    throw new AppError((result.kind === 'binary' ? '该文件为二进制内容' : '引用正文超过 4 MiB') + '，' + path);
+    return (await readSource(source, path, false))!;
   }
-  return { files, problem, loading, generation, invalidate, load, roots, reference, readReference };
+  const scripts = {
+    accepts(path: string) {
+      return path.endsWith('.java') && roots.value.some((root) => pathBelongsToRoot(path, joinRootRelativePath(root.modRoot, 'data')));
+    },
+    async lookup(name: string, live: (path: string) => string | undefined) {
+      if (!/^data(?:\.[$_\p{ID_Start}][$\p{ID_Continue}]*)+$/u.test(name)) return null;
+      const relative = name.split('$', 1)[0]!.replaceAll('.', '/') + '.java';
+      const epoch = generation.value;
+      for (const root of roots.value) {
+        const file = joinRootRelativePath(root.modRoot, relative).replaceAll('\\', '/');
+        const source = live(file) ?? (await readSource(root, file, true));
+        if (epoch !== generation.value) throw new AppError('来源已变化，请重新查找脚本，' + name);
+        if (source !== null) return { file, source };
+      }
+      return null;
+    },
+  };
+  return { files, problem, loading, generation, invalidate, load, roots, reference, readReference, scripts };
 }

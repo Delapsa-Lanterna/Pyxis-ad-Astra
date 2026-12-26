@@ -106,7 +106,10 @@ fn project_sources_describe_ready_references_without_starting_java() {
         matches!(&data[4], CodeDocument::Problem { diagnostic } if diagnostic.code.starts_with("path."))
     );
     assert!(
-        matches!(&data[5], CodeDocument::Problem { diagnostic } if diagnostic.location.is_some())
+        matches!(&data[5], CodeDocument::Problem { diagnostic } if diagnostic.location.is_some() && diagnostic.code == "text.missing")
+    );
+    assert!(
+        matches!(&docs(None, &["data/absent/Type.java"]).unwrap()[0], CodeDocument::Problem { diagnostic } if diagnostic.code == "text.missing")
     );
     let batch = docs(library, &["limit", "fake.png"]).unwrap();
     assert_eq!(batch.len(), 1);

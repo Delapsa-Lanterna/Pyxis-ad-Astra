@@ -139,8 +139,12 @@
               @click="run(() => analysis.navigate(item.purpose))"
               >{{ item.label }}</n-button
             >
-            <n-button size="small" :disabled="!javaReady || active.readOnly" title="Ctrl+." @click="suggest">快速修复与生成</n-button>
-            <n-button size="small" :disabled="!javaReady || active.readOnly" @click="run(() => actions.parameters())">参数提示</n-button>
+            <n-button size="small" :disabled="!javaReady || !analysis.canEdit.value" title="Ctrl+." @click="suggest"
+              >快速修复与生成</n-button
+            >
+            <n-button size="small" :disabled="!javaReady || !analysis.canEdit.value" @click="run(() => actions.parameters())"
+              >参数提示</n-button
+            >
             <n-button
               v-for="item of actions.commands.value"
               :key="item.purpose"
@@ -160,12 +164,12 @@
               "
               size="small"
               placeholder="新名称"
-              :disabled="!javaReady || active.readOnly"
+              :disabled="!javaReady || !analysis.canEdit.value"
               :input-props="{ 'aria-label': '重命名的新名称' }"
             />
             <n-button
               size="small"
-              :disabled="!javaReady || active.readOnly || !actions.name.value"
+              :disabled="!javaReady || !analysis.canEdit.value || !actions.name.value"
               @click="run(() => actions.prepare('rename'))"
               >预览重命名</n-button
             >
@@ -391,7 +395,7 @@ const palette = useTemplateRef<InstanceType<typeof CodePalette>>('palette');
 const renameInput = useTemplateRef<InputInst>('renameInput');
 let focusingRename = false;
 function rename() {
-  if (!javaReady.value || showOverview.value || active.value?.readOnly) return;
+  if (!javaReady.value || showOverview.value || !analysis.canEdit.value) return;
   const view = surface.value?.editorView();
   const range = view?.state.wordAt(view.state.selection.main.head);
   actions.name.value = range ? view!.state.sliceDoc(range.from, range.to) : '';
@@ -469,7 +473,8 @@ const extensions = computed(() => [
   jumpKey,
   textView.extensions.value,
   ...(marks.value?.extensions ?? []),
-  ...(semantic.value ? [analysis.extensions.value, actions.extensions.value] : []),
+  ...(semantic.value ? [analysis.extensions.value] : []),
+  ...(analysis.canEdit.value ? [actions.extensions.value] : []),
 ]);
 const fileStatus = computed(() => {
   const file = active.value;
@@ -478,7 +483,11 @@ const fileStatus = computed(() => {
   const encoding = content.text.sliceString(0, 1) === '\uFEFF' ? 'UTF-8 BOM' : 'UTF-8';
   const unit = file.document.state.value.facet(indentUnit);
   return [
-    semantic.value ? analysis.status.value : syntaxLabels[syntax.value],
+    semantic.value
+      ? analysis.script(file)
+        ? '独立脚本，仅导航 · ' + analysis.status.value
+        : analysis.status.value
+      : syntaxLabels[syntax.value],
     encoding,
     newlineLabel(content),
     unit === '\t' ? 'Tab' : unit.length + ' 空格',
@@ -579,7 +588,7 @@ function shortcut(event: KeyboardEvent) {
     !showOverview.value &&
     !palette.value?.shown &&
     javaReady.value &&
-    !active.value?.readOnly &&
+    analysis.canEdit.value &&
     !document.activeElement?.closest('input, textarea, select')
   ) {
     if (!event.repeat) suggest();
