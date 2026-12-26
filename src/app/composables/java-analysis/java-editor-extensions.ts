@@ -122,13 +122,13 @@ export function javaEditorExtensions({
       const anchor = string ? position : word!.from;
       const file = active();
       const content = file?.document.content.value;
-      if (!file || !content || content.text !== view.state.doc) return null;
+      if (!file || !content || !view.state.doc.eq(content.text)) return null;
       const result = await inspect('hover', anchor);
       if (!result) return null;
       const argument = result.gameArguments?.[0];
       if (!argument && (!result.binding || !word)) return null;
       const preview = argument ? await game?.preview(argument) : null;
-      if ((argument && !preview) || active() !== file || file.document.content.value !== content || view.state.doc !== content.text)
+      if ((argument && !preview) || active() !== file || file.document.content.value !== content || !view.state.doc.eq(content.text))
         return null;
       return {
         pos: argument ? displayOffset(content, argument.range.start) : word!.from,

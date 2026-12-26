@@ -212,7 +212,7 @@ export function useJavaEditor(
           document.document.content,
           (_content, before) => {
             const transaction = document.document.transaction;
-            if (!entry.full && transaction?.startState.doc === before.text && !transaction.changes.empty)
+            if (!entry.full && transaction?.startState.doc.eq(before.text) && !transaction.changes.empty)
               entry.changes = entry.changes.compose(transaction.changes);
             else entry.full = true;
             invalidate(true);

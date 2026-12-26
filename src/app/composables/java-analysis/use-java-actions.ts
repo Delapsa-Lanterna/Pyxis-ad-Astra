@@ -63,7 +63,7 @@ export function useJavaActions(
         !context.aborted &&
         host.active.value === document &&
         document.document.content.value === content &&
-        context.state.doc === content.text;
+        context.state.doc.eq(content.text);
       const location = javaContextAt(context.state.doc, context.pos);
       if (location.mode === '"' && analysis.game && live()) {
         const offset = sourceOffset(content, context.pos);

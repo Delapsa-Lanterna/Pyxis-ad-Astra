@@ -191,6 +191,8 @@ export function createTextDocument(
     if (next.docChanged && scroll?.applied !== undefined) scroll = undefined;
     state.value = next.state;
     const content = next.state.field(contentField);
+    // 原样替换也能生成新的 CodeMirror Text。草稿只在正文或行尾变化时更新，
+    // 比较视图正文与草稿快照时使用 Text.eq，避免丢失后续增量和辅助操作。
     if (!sameTextContent(value.value, content)) {
       value.value = content;
       changed?.();
@@ -351,7 +353,7 @@ export function createTextReader(source: TextDocument, path: Readonly<Ref<string
     source.content,
     (next, previous) => {
       const transaction = source.transaction;
-      if (transaction?.docChanged && transaction.startState.doc === previous.text && transaction.newDoc === next.text) {
+      if (transaction?.docChanged && transaction.startState.doc.eq(previous.text) && transaction.newDoc === next.text) {
         document.dispatch(
           document.state.value.update({
             changes: transaction.changes,

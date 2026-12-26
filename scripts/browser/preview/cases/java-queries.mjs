@@ -381,6 +381,8 @@ async function verifyGameQueries(page, editor) {
     .filter({ hasText: '行 3，列 ' + (original.indexOf('"') - original.indexOf('  void') + 2) })
     .waitFor();
   for (let i = 0; i < 'lightm'.length; i++) await surface.press('ArrowRight');
+  await surface.press('Shift+ArrowLeft');
+  await page.keyboard.insertText('m');
   await surface.press('Control+Space');
   const list = root.locator('.cm-tooltip-autocomplete');
   const option = list.locator('li').filter({ hasText: 'lightmg' }).first();

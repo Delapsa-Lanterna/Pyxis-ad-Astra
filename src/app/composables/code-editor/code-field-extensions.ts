@@ -33,7 +33,7 @@ export function codeFieldExtensions(
     if (!explicit && (!pos || !/[\p{L}\p{N}_./'"$=:,[{-]/u.test(state.sliceDoc(pos - 1, pos)))) return null;
     try {
       const doc = await language.read();
-      if (!doc || doc.readOnly || doc.content.text !== state.doc || context.aborted) return null;
+      if (!doc || doc.readOnly || !state.doc.eq(doc.content.text) || context.aborted) return null;
       const current = () => live(doc);
       const next = await fieldTarget(doc, pos);
       if (!next || !current() || context.aborted) return null;
@@ -55,10 +55,10 @@ export function codeFieldExtensions(
   }
   async function open(view: EditorView, position: number) {
     const doc = await language.read();
-    if (!doc || view.state.doc !== doc.content.text || !live(doc)) return;
+    if (!doc || !view.state.doc.eq(doc.content.text) || !live(doc)) return;
     const link = fieldLink(get(doc, position));
     if (!link) return;
-    const current = () => live(doc) && view.state.doc === doc.content.text;
+    const current = () => live(doc) && view.state.doc.eq(doc.content.text);
     if (link.target === 'java') return analysis.openType(link.value, current);
     return game.open({ target: link.target, value: link.value }, current);
   }
@@ -87,7 +87,7 @@ export function codeFieldExtensions(
     }),
     textHover(async (view, pos) => {
       const doc = language.snapshot.value;
-      if (!doc || doc.content.text !== view.state.doc || view.composing) return null;
+      if (!doc || !view.state.doc.eq(doc.content.text) || view.composing) return null;
       const point = get(doc, pos);
       if (!point || point.role === 'array' || point.role === 'object' || !point.path) return null;
       const link = fieldLink(point);

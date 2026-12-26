@@ -42,6 +42,11 @@ describe('immutable text documents', () => {
       expect(copy.state.value.doc).toBe(doc.state.value.doc);
       copy.locate(2, 2);
       doc.locate(3, 1);
+      const snapshot = doc.content.value;
+      doc.dispatch(doc.state.value.update({ changes: { from: 1, to: 2, insert: 'n' } }));
+      expect(doc.state.value.doc).not.toBe(snapshot.text);
+      expect(doc.content.value).toBe(snapshot);
+      expect(copy.state.value.selection.main.head).toBe(5);
       doc.dispatch(doc.state.value.update({ changes: { from: 0, insert: 'new\n' } }));
       expect(copy.state.value.selection.main.head).toBe(9);
       expect(doc.state.value.selection.main.head).toBe(12);

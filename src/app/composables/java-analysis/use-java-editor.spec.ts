@@ -373,6 +373,10 @@ it('hands off the latest startup draft, then combines edits into raw UTF-16 rang
   expect(mocks.sync.mock.calls[0]![0][0]).toMatchObject({ version: 0, source: '// 星🪐\r\nclass Orbit { int n=1; }' });
   vi.useFakeTimers();
   const offset = document.document.state.value.doc.toString().indexOf('1');
+  const snapshot = document.document.content.value;
+  document.document.dispatch(document.document.state.value.update({ changes: { from: offset, to: offset + 1, insert: '1' } }));
+  expect(document.document.content.value).toBe(snapshot);
+  expect(document.document.state.value.doc).not.toBe(snapshot.text);
   document.document.dispatch(
     document.document.state.value.update({
       changes: { from: offset, to: offset + 1, insert: '2' },
