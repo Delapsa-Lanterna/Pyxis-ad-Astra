@@ -281,6 +281,8 @@ export type * from './java-project.types';
 export type {
   CodeEditorOpen,
   CodeEditorDelivery,
+  CodeEditorResult,
+  CodeScriptRequest,
   CodeEditorSource,
   CodeEditorSources,
   CodeFileRoot,

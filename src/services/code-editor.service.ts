@@ -10,7 +10,7 @@ import type {
   CodeDocument,
   FileEntry,
   CodeEditorDelivery,
-  TextFileOpenResult,
+  CodeEditorResult,
   CodeEditorOpen,
   CodeEditorSources,
 } from '@/shared/types';
@@ -31,12 +31,12 @@ export function queryCodeDocuments(source: string | null, paths: string[]) {
 }
 
 export function openCodeEditor(input: CodeEditorOpen) {
-  return invokeCommand<TextFileOpenResult[]>('open_code_editor', { key: crypto.randomUUID(), input });
+  return invokeCommand<CodeEditorResult[]>('open_code_editor', { key: crypto.randomUUID(), input });
 }
 export function subscribeCodeEditor(receive: (delivery: CodeEditorDelivery) => void) {
   return invokeCommand<void>('subscribe_code_editor', { channel: commandChannel(receive) });
 }
-export function finishCodeEditorOpen(key: string, results: TextFileOpenResult[], diagnostic?: ErrorDiagnostic) {
+export function finishCodeEditorOpen(key: string, results: CodeEditorResult[], diagnostic?: ErrorDiagnostic) {
   return invokeCommand<void>('finish_code_editor_open', { key, results, diagnostic });
 }
 

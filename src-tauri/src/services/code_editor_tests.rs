@@ -2,9 +2,11 @@ use super::{
     core_root, documents, enqueue_in, finish, lanes, location, publish, release_window, sources,
 };
 use crate::errors::AppError;
+use crate::models::TextFileOpen;
 use crate::models::WindowIdentity;
-use crate::models::code_editor::{CodeDestination, CodeDocument, CodeEditorDelivery};
-use crate::models::{TextFileOpen, TextFileOpenResult};
+use crate::models::code_editor::{
+    CodeDestination, CodeDocument, CodeEditorDelivery, CodeEditorResult, CodeScriptRequest,
+};
 use crate::services::project::PerformanceTrace;
 use crate::services::{java_project, project, project_sync, query_root_files};
 use crate::test_support::{self, TestWorkspace};
@@ -197,6 +199,7 @@ fn code_editor_queue_keeps_fifo_receipts_and_releases_pending_files() {
         CodeEditorDelivery {
             key: "first".into(),
             files: vec![file("A.java")],
+            script: None,
             java_type: None,
         },
     )
@@ -206,6 +209,7 @@ fn code_editor_queue_keeps_fifo_receipts_and_releases_pending_files() {
         CodeEditorDelivery {
             key: "second".into(),
             files: vec![file("B.java")],
+            script: None,
             java_type: None,
         },
     )
@@ -216,7 +220,8 @@ fn code_editor_queue_keeps_fifo_receipts_and_releases_pending_files() {
     finish(
         label,
         "first",
-        Ok(vec![TextFileOpenResult {
+        Ok(vec![CodeEditorResult {
+            java_type: None,
             path: "A.java".into(),
             diagnostic: None,
         }]),
@@ -245,6 +250,7 @@ fn code_editor_delivery_failure_completes_waiters_and_allows_resubscription() {
         CodeEditorDelivery {
             key: "pending".into(),
             files: vec![file("Sample.java")],
+            script: None,
             java_type: None,
         },
     )
@@ -275,6 +281,7 @@ fn code_editor_type_failures_settle_the_current_request_and_release_later_lookup
             CodeEditorDelivery {
                 key: key.into(),
                 files: vec![],
+                script: None,
                 java_type: Some("game.星$Nested".into()),
             },
         )
@@ -293,4 +300,44 @@ fn code_editor_type_failures_settle_the_current_request_and_release_later_lookup
     assert_eq!(received.location.unwrap().line, Some(3));
     release_window(label).unwrap();
     assert_eq!(second.wait().unwrap_err().code, "code_editor.released");
+}
+
+#[test]
+fn code_editor_script_requests_return_only_their_own_created_type() {
+    let label = "code-editor-script";
+    let send = |key: &str| {
+        enqueue_in(
+            lanes().unwrap().entry(label.into()).or_default(),
+            CodeEditorDelivery {
+                key: key.into(),
+                files: vec![],
+                java_type: None,
+                script: Some(CodeScriptRequest {
+                    template: "system".into(),
+                    field: "statsScript".into(),
+                    previous: "demo.Before".into(),
+                }),
+            },
+        )
+        .unwrap()
+    };
+    let first = send("cancel");
+    let second = send("create");
+    let last = send("release");
+    let json = serde_json::to_value(&second.delivery).unwrap();
+    assert_eq!(json["script"]["previous"], "demo.Before");
+    assert!(json.get("javaType").is_none());
+    finish(label, "cancel", Ok(vec![])).unwrap();
+    assert!(first.wait().unwrap().is_empty());
+    let receipt = serde_json::from_str::<CodeEditorResult>(
+        r#"{"path":"src/demo/After.java","diagnostic":null,"javaType":"demo.After"}"#,
+    )
+    .unwrap();
+    finish(label, "create", Ok(vec![receipt])).unwrap();
+    let result = serde_json::to_value(second.wait().unwrap()).unwrap();
+    assert!(result[0].get("script").is_none());
+    assert_eq!(result[0]["javaType"], "demo.After");
+    assert_eq!(result[0]["path"], "src/demo/After.java");
+    release_window(label).unwrap();
+    assert_eq!(last.wait().unwrap_err().code, "code_editor.released");
 }

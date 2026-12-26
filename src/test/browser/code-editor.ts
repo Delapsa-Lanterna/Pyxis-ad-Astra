@@ -1,7 +1,7 @@
-import type { CodeEditorDelivery, TextFileOpenResult, CodeEditorOpen, NativeWindowRequest, WindowRequestReceipt } from '@/shared/types';
+import type { CodeEditorDelivery, CodeEditorResult, CodeEditorOpen, NativeWindowRequest, WindowRequestReceipt } from '@/shared/types';
 
 export function createCodeEditorPreview(openWindow: (owner: string, request: NativeWindowRequest) => Promise<WindowRequestReceipt>) {
-  type Task = { delivery: CodeEditorDelivery; reject: (error: unknown) => void; resolve: (results: TextFileOpenResult[]) => void };
+  type Task = { delivery: CodeEditorDelivery; reject: (error: unknown) => void; resolve: (results: CodeEditorResult[]) => void };
   const queues = new Map<string, Task[]>();
   const channels = new Map<string, { onmessage: (delivery: CodeEditorDelivery) => void }>();
   function publish(label: string) {
@@ -13,6 +13,8 @@ export function createCodeEditorPreview(openWindow: (owner: string, request: Nat
     async invoke(label: string, command: string, args: Record<string, unknown>) {
       if (command === 'open_code_editor') {
         const input = args.input as CodeEditorOpen;
+        if (input.script && (input.files.length || input.javaType !== undefined))
+          throw new Error('Script creation requires a separate request');
         const opened = await openWindow(label, {
           identity: { type: 'code-editor', sessionId: input.sessionId, modRoot: input.modRoot },
           title: '代码编辑器',
@@ -22,9 +24,13 @@ export function createCodeEditorPreview(openWindow: (owner: string, request: Nat
           minWidth: 800,
           minHeight: 520,
         });
-        return new Promise<TextFileOpenResult[]>((resolve, reject) => {
+        return new Promise<CodeEditorResult[]>((resolve, reject) => {
           const queue = queues.get(opened.label) ?? [];
-          queue.push({ delivery: { key: String(args.key), files: input.files, javaType: input.javaType }, reject, resolve });
+          queue.push({
+            delivery: { key: String(args.key), files: input.files, javaType: input.javaType, script: input.script },
+            reject,
+            resolve,
+          });
           queues.set(opened.label, queue);
           if (queue.length === 1) publish(opened.label);
         });
@@ -39,7 +45,7 @@ export function createCodeEditorPreview(openWindow: (owner: string, request: Nat
       if (task.delivery.key !== args.key) throw new Error('Code editor queue owner mismatch');
       queue.shift();
       if (args.diagnostic) task.reject(args.diagnostic);
-      else task.resolve(args.results as TextFileOpenResult[]);
+      else task.resolve(args.results as CodeEditorResult[]);
       publish(label);
       return undefined;
     },

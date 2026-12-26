@@ -685,3 +685,52 @@ it('ends delayed templates on a new input and preserves native failures for expl
   expect(actions.confirm.value).toBe(false);
   expect(mocks.preview).not.toHaveBeenCalled();
 });
+
+it('returns a generated type only after its reviewed file has been accepted', async () => {
+  const { actions, host } = await setup();
+  const request = { template: 'beam', field: 'beamEffect', previous: 'before.Beam' } as const;
+  const cancel = actions.createScript(request);
+  expect(actions.link.value).toEqual(request);
+  expect(actions.input.value).toBe('src/');
+  expect(actions.template.value).toBe('beam');
+  expect(() => actions.createScript(request)).toThrow('文件操作');
+  actions.begin('delete', 'src/Entry.java');
+  expect(actions.editing.value?.kind).toBe('java');
+  actions.dismiss();
+  expect(await cancel).toEqual([]);
+  expect(mocks.write).not.toHaveBeenCalled();
+  mocks.browse.mockResolvedValue({
+    template: 'package light; public class Ray {}',
+    entries: [{ typeName: 'BeamEffectPlugin', origin: 'game.jar' }],
+  });
+  const result = actions.createScript(request);
+  actions.input.value = 'src/light/Ray';
+  await vi.waitFor(() => expect(actions.confirm.value).toBe(true));
+  const receive = vi.fn();
+  void result.then(receive);
+  mocks.write.mockRejectedValueOnce(new Error('write failed'));
+  await actions.apply();
+  expect(actions.message.value).toContain('write failed');
+  expect(receive).not.toHaveBeenCalled();
+  actions.refresh();
+  await vi.waitFor(() => expect(actions.confirm.value).toBe(true));
+  await actions.apply();
+  expect(await result).toEqual([{ path: 'M:/sample/src/light/Ray.java', javaType: 'light.Ray', diagnostic: null }]);
+  expect(host.active.value?.path.value).toBe('M:/sample/src/light/Ray.java');
+  expect(actions.link.value).toBeUndefined();
+  expect(mocks.settle).toHaveBeenCalledOnce();
+});
+it('finishes without a link when post-write acceptance fails', async () => {
+  const { actions } = await setup();
+  mocks.browse.mockResolvedValue({ template: 'public class Ray {}', entries: [{ typeName: 'BeamEffectPlugin', origin: 'game.jar' }] });
+  const result = actions.createScript({ template: 'beam', field: 'beamEffect', previous: '' });
+  actions.input.value = 'src/Ray';
+  await vi.waitFor(() => expect(actions.confirm.value).toBe(true));
+  mocks.settle.mockRejectedValueOnce(new Error('delayed'));
+  await actions.apply();
+  expect(await result).toEqual([]);
+  expect(actions.editing.value).toBeNull();
+  expect(mocks.feedback).toHaveBeenCalledWith(expect.any(Error), expect.stringContaining('src/Ray.java'));
+  await actions.apply();
+  expect(mocks.write).toHaveBeenCalledOnce();
+});

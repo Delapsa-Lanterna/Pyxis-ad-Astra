@@ -100,10 +100,18 @@ export function useCodeEditorWindow(view?: () => EditorView | undefined) {
   const actions = useJavaActions(host, analysis, batch.apply);
   const feedback = useAppFeedback();
   const closing = useWindowCloseState();
-  const ready = useCodeFileRequests(host, host.ready, async (name) => {
-    await project.ready;
-    await analysis.openType(name);
-  });
+  const ready = useCodeFileRequests(
+    host,
+    host.ready,
+    async (name) => {
+      await project.ready;
+      await analysis.openType(name);
+    },
+    async (request) => {
+      await project.ready;
+      return fileActions.createScript(request);
+    },
+  );
   useManagedWindowRequests(() => ready);
   let requested = false;
   watch(

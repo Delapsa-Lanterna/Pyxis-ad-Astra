@@ -1,9 +1,9 @@
 use crate::errors::{AppError, AppResult, ErrorDiagnostic};
+use crate::models::FileEntry;
 use crate::models::code_editor::{
-    CodeDestination, CodeDocument, CodeEditorDelivery, CodeEditorOpen, CodeEditorSources,
-    CodeFileOperation, CodeFilePreview, CodeFormat, CodeInspection,
+    CodeDestination, CodeDocument, CodeEditorDelivery, CodeEditorOpen, CodeEditorResult,
+    CodeEditorSources, CodeFileOperation, CodeFilePreview, CodeFormat, CodeInspection,
 };
-use crate::models::{FileEntry, TextFileOpenResult};
 use crate::services::{code_editor, query_root_files, windows};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, WebviewWindow, async_runtime};
@@ -43,7 +43,7 @@ pub async fn open_code_editor(
     window: WebviewWindow,
     key: String,
     input: CodeEditorOpen,
-) -> Result<Vec<TextFileOpenResult>, ErrorDiagnostic> {
+) -> Result<Vec<CodeEditorResult>, ErrorDiagnostic> {
     let (opened, task) = code_editor::open_window(&app, window.label(), key, input)
         .map_err(|error| error.diagnostic())?;
     let owner = window.label().to_string();
@@ -68,7 +68,7 @@ pub fn subscribe_code_editor(
 pub fn finish_code_editor_open(
     window: WebviewWindow,
     key: String,
-    results: Vec<TextFileOpenResult>,
+    results: Vec<CodeEditorResult>,
     diagnostic: Option<ErrorDiagnostic>,
 ) -> AppResult<()> {
     code_editor::finish(window.label(), &key, diagnostic.map_or(Ok(results), Err))

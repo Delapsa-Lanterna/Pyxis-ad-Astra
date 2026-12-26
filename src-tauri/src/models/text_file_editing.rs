@@ -1,6 +1,5 @@
 use super::ProjectSessionId;
 use super::serde_fields::deserialize_nullable;
-use crate::errors::ErrorDiagnostic;
 use crate::models::{EntityTargetSnapshot, FileVersion, project_identity};
 use serde::{Deserialize, Serialize};
 
@@ -10,11 +9,6 @@ pub struct TextFileOpen {
     pub path: String,
     pub line: Option<u64>,
     pub column: Option<u64>,
-}
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct TextFileOpenResult {
-    pub path: String,
-    pub diagnostic: Option<ErrorDiagnostic>,
 }
 
 #[derive(Debug, Serialize)]

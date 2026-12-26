@@ -1,6 +1,7 @@
 use crate::errors::{AppError, AppResult, ErrorDiagnostic};
-use crate::models::TextFileOpenResult;
-use crate::models::code_editor::{CodeEditorDelivery, CodeEditorOpen, CodeFileChange};
+use crate::models::code_editor::{
+    CodeEditorDelivery, CodeEditorOpen, CodeEditorResult, CodeFileChange,
+};
 use crate::models::{ManagedWindowInput, ManagedWindowRequest, WindowIdentity};
 use crate::services::windows;
 use crate::services::windows::OpenedWindow;
@@ -14,7 +15,7 @@ struct Lane {
     tasks: VecDeque<Arc<OpenTask>>,
     channel: Option<Channel<CodeEditorDelivery>>,
 }
-type Receipt = Result<Vec<TextFileOpenResult>, ErrorDiagnostic>;
+type Receipt = Result<Vec<CodeEditorResult>, ErrorDiagnostic>;
 pub struct OpenTask {
     delivery: CodeEditorDelivery,
     result: Mutex<Option<Receipt>>,
@@ -42,8 +43,9 @@ impl OpenTask {
             .delivery
             .files
             .iter()
-            .map(|file| TextFileOpenResult {
+            .map(|file| CodeEditorResult {
                 path: file.path.clone(),
+                java_type: None,
                 diagnostic: Some(diagnostic.clone()),
             })
             .collect()))
@@ -63,6 +65,12 @@ pub(crate) fn open_window(
     key: String,
     input: CodeEditorOpen,
 ) -> AppResult<(OpenedWindow, Arc<OpenTask>)> {
+    if input.script.is_some() && (!input.files.is_empty() || input.java_type.is_some()) {
+        return Err(AppError::message(
+            "code_editor.script_request",
+            "Script creation requires a separate request",
+        ));
+    }
     // Window construction and queue admission share one receive order, including initial creation.
     let _opening = OPENING.lock().map_err(|_| lock_error())?;
     let opened = windows::register_window_request(
@@ -87,6 +95,7 @@ pub(crate) fn open_window(
             key,
             files: input.files,
             java_type: input.java_type,
+            script: input.script,
         },
     )?;
     Ok((opened, task))

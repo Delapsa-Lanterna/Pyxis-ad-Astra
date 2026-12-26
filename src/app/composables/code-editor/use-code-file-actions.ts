@@ -1,8 +1,8 @@
-import { computed, ref, shallowRef, watch } from 'vue';
+import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue';
 import type { useJavaEditor } from '@/app/composables/java-analysis/use-java-editor';
 import type { useCodeProject } from './use-code-project';
 import type { useTextFiles } from '@/app/composables/text-file-editing/use-text-files';
-import type { CodeFileOperation, CodeFilePreview, CodeEditorSource } from '@/shared/types';
+import type { CodeFileOperation, CodeFilePreview, CodeEditorSource, CodeEditorResult, CodeScriptRequest } from '@/shared/types';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import { useQueryReadOwner } from '@/app/composables/use-query-read-owner';
 import { beginSavedWrite } from '@/orchestrators/project-sync.orchestrator';
@@ -41,6 +41,8 @@ export function useCodeFileActions(
   browse: ReturnType<typeof useJavaEditor>['browse'],
 ) {
   const editing = shallowRef<{ kind: Action; source: string; title: string } | null>(null);
+  const link = shallowRef<CodeScriptRequest>();
+  let reply: ((results: CodeEditorResult[]) => void) | undefined;
   const input = ref(''),
     template = ref<JavaTemplate>('class'),
     message = ref(''),
@@ -54,7 +56,7 @@ export function useCodeFileActions(
   const roots = computed(() => project.analysisRoots.value.filter((root) => pathBelongsToRoot(root, host.root)));
   const retry = ref(0);
   function begin(kind: Action, path = '', directory = false, proposal?: string) {
-    if (!owner.value || applying.value) return;
+    if (!owner.value || applying.value || link.value) return;
     let parent = directory ? path : codeFileParent(path);
     if (kind === 'java' && !closestRootForPath(roots.value, absolute(parent)) && roots.value.length) {
       parent = relativePathFromRoot(host.root, roots.value[0]!);
@@ -64,8 +66,27 @@ export function useCodeFileActions(
     input.value = proposal ?? (kind === 'move' || kind === 'copy' ? path : prefix);
     editing.value = { kind, source: path, title: labels[kind] };
   }
+  function createScript(request: CodeScriptRequest) {
+    if (editing.value || applying.value) throw new AppError('请先完成代码窗口中正在进行的文件操作');
+    if (host.isDisposed() || !owner.value) throw new AppError('当前项目不可编辑');
+    if (!roots.value.length) throw new AppError('请先在代码总览中设置项目的 Java 源码根');
+    begin('java');
+    template.value = request.template;
+    link.value = request;
+    return new Promise<CodeEditorResult[]>((resolve) => {
+      reply = resolve;
+    });
+  }
+  function complete(results: CodeEditorResult[]) {
+    link.value = undefined;
+    reply?.(results);
+    reply = undefined;
+  }
+  onScopeDispose(() => complete([]));
   function dismiss() {
-    if (!applying.value) editing.value = null;
+    if (applying.value) return;
+    editing.value = null;
+    complete([]);
   }
   function operation(): CodeFileOperation | ScriptPlan | undefined {
     if (!editing.value) return;
@@ -220,11 +241,14 @@ export function useCodeFileActions(
       } else if (operation.kind === 'createFile') {
         const [opened] = await host.openFiles([{ path: absolute(operation.target) }]);
         if (opened?.diagnostic) feedback.error(opened.diagnostic, '已新建文件，打开失败');
+        if (script && link.value) complete([{ path: absolute(script.target), javaType: script.name, diagnostic: null }]);
       } else await project.reveal(absolute(operation.target), true);
       feedback.success('已完成' + (operation.kind === 'copy' ? '复制' : labels[operation.kind]) + '，可从文件历史撤销');
     } catch (error) {
-      if (committed) feedback.error(error, '文件已写入，接纳变化失败');
-      else {
+      if (committed) {
+        if (script && link.value) complete([]);
+        feedback.error(error, '文件已写入，接纳变化失败' + (script ? ' · ' + script.target : ''));
+      } else {
         message.value = formatError(error);
         preview.value = undefined;
       }
@@ -273,6 +297,8 @@ export function useCodeFileActions(
   }
   return {
     editing,
+    link,
+    createScript,
     input,
     template,
     generated,

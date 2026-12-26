@@ -2,7 +2,7 @@ import type { CsvTableKey } from './project-identity.types';
 import type { JsonFileContent } from './file-content.types';
 import type { EntityRecord } from './entity-query.types';
 import type { ErrorDiagnostic } from './error.types';
-import type { TextFileOpen } from './text-file-editing.types';
+import type { TextFileOpen, TextFileOpenResult } from './text-file-editing.types';
 
 export type CodeDestination =
   | Omit<Extract<EntityRecord, { kind: 'table' }>, 'data' | 'name' | 'cell'>
@@ -47,16 +47,23 @@ export interface CodeEditorSources {
   analysisRoots: string[];
 }
 
+export interface CodeScriptRequest {
+  template: 'modPlugin' | 'hullmod' | 'system' | 'weapon' | 'beam' | 'onHit' | 'onFire' | 'systemAI';
+  field: string;
+  previous: string;
+}
+export interface CodeEditorResult extends TextFileOpenResult {
+  javaType?: string;
+}
 export interface CodeEditorOpen {
   sessionId: string;
   modRoot: string;
   files: TextFileOpen[];
   javaType?: string;
+  script?: CodeScriptRequest;
 }
-export interface CodeEditorDelivery {
+export interface CodeEditorDelivery extends Pick<CodeEditorOpen, 'files' | 'javaType' | 'script'> {
   key: string;
-  files: TextFileOpen[];
-  javaType?: string;
 }
 
 export type CodeFileOperation =

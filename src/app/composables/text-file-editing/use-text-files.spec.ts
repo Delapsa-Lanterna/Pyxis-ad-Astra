@@ -17,7 +17,7 @@ import {
   dispatchProjectChangeFixture,
 } from '@/test/unit/project-changes';
 import type { loadTextFile, saveTextFile } from '@/services/text-file-editing.service';
-import type { AppFeedback, CodeEditorDelivery, TextFileOpenResult, TextFileData } from '@/shared/types';
+import type { AppFeedback, CodeEditorDelivery, CodeScriptRequest, CodeEditorResult, TextFileData } from '@/shared/types';
 import TextEditorSurface from '@/shared/ui/TextEditorSurface.vue';
 import { textEditorSurface } from '@/test/unit/text-editor-surface';
 import { writeTextContent } from '@/shared/runtime/text-document';
@@ -28,12 +28,13 @@ import { useJavaActions } from '@/app/composables/java-analysis/use-java-actions
 import { Transaction } from '@codemirror/state';
 
 const mocks = vi.hoisted(() => ({
+  create: vi.fn<(request: CodeScriptRequest) => Promise<CodeEditorResult[]>>(),
   lookup: vi.fn<(name: string) => Promise<void>>(async () => {}),
   wait: vi.fn<() => Promise<void>>(async () => {}),
   load: vi.fn<typeof loadTextFile>(),
   write: vi.fn<typeof saveTextFile>(),
   receive: null as ((delivery: CodeEditorDelivery) => void) | null,
-  receipts: vi.fn<(key: string, results: TextFileOpenResult[]) => Promise<void>>(async () => {}),
+  receipts: vi.fn<(key: string, results: CodeEditorResult[]) => Promise<void>>(async () => {}),
   feedback: {
     success: vi.fn(),
     error: vi.fn(),
@@ -545,7 +546,29 @@ it('acknowledges type requests once with their original failure before receiving
   expect(mocks.receipts).toHaveBeenLastCalledWith('another', []);
 });
 
+it('delivers a single script preview per key and waits for the generated type', async () => {
+  const { value: host } = mountSetup(() => createHost());
+  await host.ready;
+  const request: CodeEditorDelivery = { key: 'link', files: [], script: { template: 'beam', field: 'beamEffect', previous: 'a.Old' } };
+  let release!: (results: CodeEditorResult[]) => void;
+  mocks.create.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        release = done;
+      }),
+  );
+  mocks.receive!(request);
+  mocks.receive!(request);
+  await flushPromises();
+  expect(mocks.create).toHaveBeenCalledExactlyOnceWith(request.script);
+  expect(mocks.receipts).not.toHaveBeenCalledWith('link', expect.anything());
+  const receipt = [{ path: 'M:/sample/src/b/New.java', javaType: 'b.New', diagnostic: null }];
+  release(receipt);
+  await flushPromises();
+  expect(mocks.receipts).toHaveBeenLastCalledWith('link', receipt);
+});
+
 function createHost() {
   const host = useTextFiles(owner);
-  return { ...host, ready: useCodeFileRequests(host, host.ready, mocks.lookup) };
+  return { ...host, ready: useCodeFileRequests(host, host.ready, mocks.lookup, mocks.create) };
 }

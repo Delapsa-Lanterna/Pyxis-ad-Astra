@@ -34,6 +34,21 @@ pub struct CodeLocation {
     pub field: Option<String>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CodeScriptRequest {
+    pub template: String,
+    pub field: String,
+    pub previous: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeEditorResult {
+    pub path: String,
+    pub diagnostic: Option<ErrorDiagnostic>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub java_type: Option<String>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CodeEditorOpen {
@@ -41,6 +56,7 @@ pub struct CodeEditorOpen {
     pub mod_root: String,
     pub files: Vec<TextFileOpen>,
     pub java_type: Option<String>,
+    pub script: Option<CodeScriptRequest>,
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -48,6 +64,8 @@ pub struct CodeEditorDelivery {
     pub key: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub java_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub script: Option<CodeScriptRequest>,
     pub files: Vec<TextFileOpen>,
 }
 #[derive(Clone, Debug, Serialize)]

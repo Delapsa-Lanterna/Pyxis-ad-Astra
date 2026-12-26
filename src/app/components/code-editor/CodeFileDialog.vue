@@ -22,7 +22,7 @@
             v-if="editing.kind === 'java'"
             v-model:value="template"
             :options="templates"
-            :disabled="applying"
+            :disabled="applying || !!link"
             class="code-template-kind"
             aria-label="Java 类型"
           />
@@ -36,6 +36,10 @@
           />
         </div>
       </template>
+      <div v-if="link" class="ui-text-wrap">
+        <div>{{ link.field }} · {{ link.previous || '空' }} → {{ generated?.name ?? '待填写' }}</div>
+        <span class="ui-text-muted">创建文件后将类名填回原字段草稿，保存配置时生效。</span>
+      </div>
       <div v-if="message || issue" role="alert" class="ui-notice ui-text-wrap">{{ message || issue }}</div>
       <span v-else-if="reading" role="status">{{ editing.kind === 'java' ? '正在核对类型与源码…' : '正在检查文件…' }}</span>
       <template v-if="preview">
@@ -71,7 +75,7 @@
           :loading="applying"
           :type="editing.kind === 'delete' ? 'error' : 'primary'"
           @click="actions.apply"
-          >{{ labels[editing.kind] }}</n-button
+          >{{ link ? '创建并关联' : labels[editing.kind] }}</n-button
         >
       </div>
     </div>
@@ -84,7 +88,7 @@ import { keepInputComposition } from '@/shared/runtime/field-inputs';
 import { javaTemplates } from '@/app/composables/code-editor/java-templates';
 import type { useCodeFileActions } from '@/app/composables/code-editor/use-code-file-actions';
 const props = defineProps<{ actions: ReturnType<typeof useCodeFileActions> }>();
-const { editing, input, template, generated, preview, applying, confirm, reading, message, issue } = props.actions;
+const { editing, link, input, template, generated, preview, applying, confirm, reading, message, issue } = props.actions;
 const labels = {
   createFile: '新建文件',
   createDirectory: '新建目录',

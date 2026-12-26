@@ -19,7 +19,7 @@
 
 - `src-tauri/src/errors.rs`：文件错误与实际位置。
 - `src-tauri/src/io/mod.rs`：授权路径、同次字节与版本、文件变更集及写入租约。
-- `src-tauri/src/models/text_file_editing.rs`：文本内容、来源版本、保存请求和文件打开结果。
+- `src-tauri/src/models/text_file_editing.rs`：文本内容、来源版本、保存请求和文件打开参数。
 - `src-tauri/src/parsers/game/text.rs`：严格文本解码。
 - `src-tauri/src/services/project/mod.rs`：正式会话范围授权。
 - `src-tauri/src/services/project/query/entity_targets.rs`：已识别文本的实体目标与关联版本。
