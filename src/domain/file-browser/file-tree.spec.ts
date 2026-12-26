@@ -35,6 +35,13 @@ describe('mod directory projections', () => {
     ]);
     const tree = fileTree(directories);
     expect(visibleFiles(tree, ['data', 'data/empty']).map((node) => node.key)).toEqual(['data', 'data/empty', 'README']);
+    expect(visibleFiles(tree, ['data', 'data/empty'], true).map((node) => node.key)).toEqual([
+      'data',
+      'data/empty',
+      'status:data/empty',
+      'README',
+    ]);
+    expect(visibleFiles(tree, ['data'], true).map((node) => node.key)).toEqual(['data', 'data/empty', 'README']);
     expect(tree[0]!.children![0]!.children![0]).toMatchObject({ label: '空文件夹', disabled: true });
     expect(affectedFileDirectories(directories, ['data/empty'])).toEqual(['data', 'data/empty']);
   });

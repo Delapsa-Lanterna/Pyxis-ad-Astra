@@ -40,7 +40,7 @@
         <CodeToolButton label="刷新项目" path="M13 7a5 5 0 1 0 0 3m0-8v5H8" @click="run(project.refresh)" />
       </div>
     </div>
-    <div ref="tree" class="ui-content-scroll ui-content-fill" @scroll="recordScroll">
+    <div ref="tree" class="code-rows ui-content-scroll ui-content-fill" @scroll="recordScroll">
       <p v-if="project.problem.value" role="status">{{ project.problem.value }}</p>
       <section
         v-for="(entry, index) in project.branches"
@@ -82,52 +82,15 @@
               >{{ directory ?? '项目' }}：读取失败，重试</n-button
             >
           </template>
-          <n-tree
-            :data="entry.browser.view.nodes"
-            :animated="false"
-            block-line
-            :expanded-keys="entry.browser.view.expanded"
-            :selected-keys="entry.browser.view.selected"
-            :expand-on-click="true"
-            :render-prefix="fileTreePrefix"
-            :render-label="
-              ({ option }) =>
-                cloneVNode(
-                  fileTreeLabel(
-                    option,
-                    entry.browser.view.searching ? undefined : entry.browser.view.directories.get(String(option.key)),
-                    () => run(() => entry.browser.actions.load(String(option.key))),
-                  ),
-                  { draggable: !!files && !entry.source.readOnly && (option.kind === 'file' || option.kind === 'directory') },
-                )
-            "
-            :node-props="
-              ({ option }) => ({
-                title: String(option.key),
-                'data-code-path': String(option.key),
-                'data-code-kind': option.kind,
-                class: !entry.source.readOnly && drop === String(option.key) ? 'code-drop' : undefined,
-                'data-code-file': option.kind === 'file' ? String(option.key) : undefined,
-                onClick: (event: MouseEvent) => {
-                  if (option.kind !== 'file' || event.detail > 1) return;
-                  (event.currentTarget as HTMLElement).closest<HTMLElement>('.file-browser-tree')?.focus({ preventScroll: true });
-                  run(() => project.preview(entry, String(option.key)));
-                },
-                onDblclick: () => option.kind === 'file' && run(() => entry.browser.actions.activate(String(option.key))),
-              })
-            "
-            @update:expanded-keys="
-              (keys) => {
-                project.cancelReveal();
-                entry.browser.actions.setExpanded(keys);
-              }
-            "
-            @update:selected-keys="
-              (keys) => {
-                project.cancelReveal();
-                entry.browser.actions.select(keys);
-              }
-            "
+          <CodeProjectNodes
+            v-if="entry.opened && entry.browser.view.rows.length"
+            ref="nodes"
+            :entry="entry"
+            :project="project"
+            :run="run"
+            :draggable="!!files && !entry.source.readOnly"
+            :dragging="dragging"
+            :drop="drop"
           />
           <p
             v-if="
@@ -149,8 +112,8 @@ import { keepInputComposition } from '@/shared/runtime/field-inputs';
 import type { useCodeProject, CodeProjectBranch } from '@/app/composables/code-editor/use-code-project';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import CodeToolButton from './CodeToolButton.vue';
-import { cloneVNode, nextTick, onScopeDispose, ref, useTemplateRef, watch } from 'vue';
-import { fileTreePrefix, fileTreeLabel } from '@/app/components/file-browser/file-tree-renderers';
+import { nextTick, onMounted, onScopeDispose, ref, useTemplateRef, watch } from 'vue';
+import CodeProjectNodes from './CodeProjectNodes.vue';
 import { useContextMenuScope } from '@/app/composables/use-context-menu';
 import { codeFileParent, type useCodeFileActions } from '@/app/composables/code-editor/use-code-file-actions';
 import { pathBasename } from '@/shared/lib/paths';
@@ -169,19 +132,33 @@ useContextMenuScope({
   canRefresh: () => Boolean(props.project.sources.value),
 });
 const tree = useTemplateRef<HTMLElement>('tree');
+const nodes = useTemplateRef<InstanceType<typeof CodeProjectNodes>[]>('nodes');
+function measure() {
+  const bounds = tree.value?.getBoundingClientRect();
+  if (!bounds?.height) return;
+  for (const branch of nodes.value ?? []) branch.measure(bounds.top, bounds.bottom);
+}
+const observer = new ResizeObserver(measure);
+onMounted(() => {
+  observer.observe(tree.value!);
+  measure();
+});
+onScopeDispose(() => observer.disconnect());
 watch(
   () => [
     props.project.scrollTop.value,
     Boolean(props.project.searchText.value.trim()),
-    props.project.branches.map((entry) => entry.browser.view.nodes),
+    props.project.branches.map((entry) => entry.opened && entry.browser.view.rows),
   ],
   async () => {
     await nextTick();
     if (tree.value) tree.value.scrollTop = props.project.scrollTop.value;
+    measure();
   },
 );
 function recordScroll(event: Event) {
   props.project.setScroll((event.currentTarget as HTMLElement).scrollTop);
+  measure();
 }
 const feedback = useAppFeedback();
 function run(action: () => Promise<unknown>) {
@@ -191,6 +168,7 @@ const follow = defineModel<boolean>('follow', { default: true });
 function scrollToSelection(entry: CodeProjectBranch) {
   const group = tree.value?.querySelectorAll('.file-browser-tree')[props.project.branches.indexOf(entry)];
   group?.querySelector('.n-tree-node--selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  measure();
 }
 async function reveal(explicit = false) {
   if (!props.activePath || (!follow.value && !explicit)) return;
@@ -214,7 +192,7 @@ function fromElement(target: HTMLElement) {
   const entry = props.project.branches[Number(index)];
   if (!entry) return;
   const node = target.closest<HTMLElement>('[data-code-path]');
-  if (node?.dataset.codeKind === 'restricted') return;
+  if (node?.dataset.codeKind === 'restricted' || node?.dataset.codeKind === 'status') return;
   return { entry, path: node?.dataset.codePath ?? entry.source.directory ?? '', directory: node?.dataset.codeKind !== 'file' };
 }
 function selection(entry: CodeProjectBranch) {

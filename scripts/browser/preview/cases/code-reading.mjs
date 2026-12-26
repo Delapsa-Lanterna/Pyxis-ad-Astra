@@ -199,7 +199,8 @@ export async function verifyCodeReading(page, output) {
   assert.ok((await choices.getByRole('option').count()) < 80);
   await end.click();
   await visible.status.filter({ hasText: '行 2000，列 1' }).waitFor();
-  await verifyMethodRows(page, again, () => open(0));
+  const restoredFrame = await verifyMethodRows(page, again, () => open(0));
+  await verifyProjectRows(page, restoredFrame);
   assert.equal(await saves(), count);
   return [
     { name: 'isolated search, undo, save and close with a live comparison' },
@@ -208,6 +209,7 @@ export async function verifyCodeReading(page, output) {
     { name: 'requested line overrides restoration and tab close releases the comparison' },
     { name: 'constrained split restores its requested direction when space permits' },
     { name: '5,000 method hints retain the requested line, split offsets, bottom clipping and saved viewport' },
+    { name: '5,000 files retain keyboard selection, delete target, scroll and reveal across search and collapse' },
     { name: 'bounded outline and symbol choices preserve manual scroll, input composition and clean navigation' },
   ];
 }
@@ -288,8 +290,91 @@ async function verifyMethodRows(page, frame, reopen) {
   await main.swap();
   assert.deepEqual(await main.positions(), nearEnd);
   await main.close();
-  const restored = panes(await reopen());
+  const restoredFrame = await reopen();
+  const restored = panes(restoredFrame);
   await restored.body.locator('.code-method-links').first().waitFor();
   await restored.read.waitFor();
   assert.deepEqual(await restored.positions(), nearEnd);
+  return restoredFrame;
+}
+
+/** @param {import('playwright').Page} page @param {Frame} frame */
+async function verifyProjectRows(page, frame) {
+  const tree = frame.getByRole('complementary', { name: '项目文件', exact: true });
+  const show = frame.getByRole('button', { name: '展开项目树', exact: true });
+  if (await show.isVisible()) await show.click();
+  const { body, settle } = panes(frame);
+  const scope = tree.locator('.code-rows');
+  const entry = /** @param {string} path */ (path) => tree.locator('[data-code-path="' + path + '"]');
+  const name = /** @param {number} index */ (index) => 'raw/File' + String(index).padStart(5, '0') + '.txt';
+  const { sessionId, modRoot } = await page.evaluate(() => {
+    const w = Reflect.get(globalThis, 'browserWorkspace');
+    const project = w.projects.find(
+      /** @param {{manifest:{modRoot:string}}} item */ (item) => item.manifest.modRoot.endsWith('/code_sample'),
+    );
+    const { sessionId, modRoot } = project.manifest;
+    for (let i = 0; i < 5000; i++) project.textFiles.set(modRoot + '/raw/File' + String(i).padStart(5, '0') + '.txt', 'Row ' + i);
+    return { sessionId, modRoot };
+  });
+  await tree.getByRole('button', { name: '刷新项目' }).click();
+  await entry('raw').waitFor();
+  await page.evaluate(
+    ({ sessionId, modRoot, path }) =>
+      Reflect.get(globalThis, 'browserWorkspace').invoke('main', 'open_code_editor', {
+        key: crypto.randomUUID(),
+        input: { sessionId, modRoot, files: [{ path }] },
+      }),
+    { sessionId, modRoot, path: modRoot + '/' + name(4999) },
+  );
+  await body.filter({ hasText: 'Row 4999' }).waitFor();
+  const selected = tree.locator('.n-tree-node--selected');
+  await selected.filter({ hasText: 'File04999.txt' }).waitFor();
+  await settle();
+  const visible = () =>
+    selected.evaluate((el) => {
+      const area = el.closest('.code-rows')?.getBoundingClientRect();
+      const bounds = el.getBoundingClientRect();
+      return !!area && bounds.top >= area.top - 1 && bounds.bottom <= area.bottom + 1;
+    });
+  assert.equal(await visible(), true);
+  assert.ok((await tree.locator('[data-code-file]').count()) < 100);
+  const group = tree.locator('.file-browser-tree').filter({ has: frame.locator('.n-tree-node--selected') });
+  await group.press('ArrowUp');
+  await selected.filter({ hasText: 'File04998.txt' }).waitFor();
+  await group.press('Enter');
+  await body.filter({ hasText: 'Row 4998' }).waitFor();
+  await settle();
+  await scope.evaluate((el) => (el.scrollTop = 74613));
+  const middle = entry(name(2488));
+  await middle.waitFor();
+  await settle();
+  assert.equal(await visible(), false);
+  await middle.click({ button: 'right' });
+  await frame.locator('.window-context-menu').getByText('删除', { exact: true }).click();
+  const dialog = frame.locator('.app-dialog');
+  await dialog.getByText(name(2488), { exact: true }).waitFor();
+  await dialog.getByRole('button', { name: '取消', exact: true }).click();
+  await dialog.waitFor({ state: 'detached' });
+  const top = await scope.evaluate((el) => el.scrollTop);
+  const search = tree.getByRole('textbox', { name: '搜索项目文件' });
+  await search.fill('File01234');
+  await search.press('Enter');
+  await entry(name(1234)).waitFor();
+  await search.press('Escape');
+  await middle.waitFor();
+  await settle();
+  assert.equal(await scope.evaluate((el) => el.scrollTop), top);
+  assert.equal(await visible(), false);
+  await tree.getByRole('button', { name: '定位当前文件', exact: true }).click();
+  await settle();
+  assert.equal(await visible(), true);
+  assert.equal(await selected.getAttribute('data-code-path'), name(4998));
+  await scope.evaluate((el) => (el.scrollTop = 0));
+  await entry(name(0)).waitFor();
+  await entry('raw').click();
+  await entry(name(0)).waitFor({ state: 'detached' });
+  await entry('raw').click();
+  await entry(name(0)).waitFor();
+  await entry(name(0)).dblclick();
+  await body.filter({ hasText: 'Row 0' }).waitFor();
 }

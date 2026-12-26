@@ -80,6 +80,7 @@ vi.mock('@/app/composables/use-app-feedback', () => ({
   useAppFeedback: () => ({ error: mocks.feedback, success: mocks.feedback, choose: mocks.choice }),
 }));
 enableAutoUnmount(afterEach);
+afterEach(() => vi.unstubAllGlobals());
 const owner = { sessionId: 'sample', modRoot: 'M:/sample' };
 const source = { ...owner, label: 'Sample', directory: null, readOnly: false };
 beforeEach(() => {
@@ -227,6 +228,14 @@ it('reports failed layout writes and requires a decision before closing without 
 });
 it('leaves a composing Enter in the project query and searches once on confirmation', async () => {
   const { project } = await setup();
+  const disconnect = vi.fn();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect = disconnect;
+    },
+  );
   const search = vi.spyOn(project, 'search');
   const wrapper = mount(CodeProjectTree, { props: { project }, global: { components: { NInput }, stubs: { NButton: true, NTree: true } } });
   const input = wrapper.get('input[aria-label="搜索项目文件"]');
@@ -237,6 +246,35 @@ it('leaves a composing Enter in the project query and searches once on confirmat
   await flushPromises();
   expect(search).toHaveBeenCalledOnce();
   expect(project.branches[0]!.browser.view.showingSearch).toBe(true);
+  wrapper.unmount();
+  expect(disconnect).toHaveBeenCalledOnce();
+});
+it('keeps the full keyboard order and stable expanded rows while following distant files', async () => {
+  const { project } = await setup();
+  const branch = project.branches[0]!;
+  const names = Array.from({ length: 5000 }, (_, i) => 'File' + i + '.txt');
+  mocks.directory.mockResolvedValue({
+    directory: 'src',
+    entries: names.map((name) => ({ name, relPath: 'src/' + name, kind: 'file', sizeBytes: 1, modifiedAt: null })),
+  });
+  await project.reveal('M:/sample/src/File4999.txt');
+  const { view, actions } = branch.browser;
+  const rows = view.rows;
+  expect(rows).toHaveLength(5001);
+  expect(view.selected).toEqual(['src/File4999.txt']);
+  actions.navigate('ArrowUp');
+  expect(view.selected).toEqual(['src/File4998.txt']);
+  await project.reveal('M:/sample/src/File0.txt');
+  expect(view.rows).toBe(rows);
+  expect(view.selected).toEqual(['src/File0.txt']);
+  actions.navigate('ArrowLeft');
+  expect(view.selected).toEqual(['src']);
+  actions.navigate('ArrowLeft');
+  expect(view.rows.map((row) => row.key)).toEqual(['src']);
+  expect(mocks.directory.mock.calls).toEqual([
+    ['sample', null],
+    ['sample', 'src'],
+  ]);
 });
 it('loads only the current root and merges repeated expansions while preserving loaded nodes', async () => {
   const { project } = await setup();

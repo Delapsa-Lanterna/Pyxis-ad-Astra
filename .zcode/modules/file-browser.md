@@ -33,14 +33,15 @@
 
 - `src-tauri/src/services/mod.rs`：直接从所属实现交付正式业务函数入口。
 - `src/app/AppContent.vue`：交付工作区当前正式浏览目标。
-- `src/app/components/code-editor/CodeProjectTree.vue`：来源分组消费共同树节点展示。
+- `src/app/components/code-editor/CodeProjectNodes.vue`：来源分组消费已展开行及共同树节点展示。
+- `src/app/components/code-editor/CodeProjectTree.vue`：按来源交接定位、目录和键盘操作。
 - `src/app/composables/code-editor/use-code-project.ts`：为当前项目和引用来源创建所属浏览实例。
 
 ## 边界
 
 - ProjectSession 提供授权根，目录查询拥有实际条目及文本内容判定。
 - ViewModel 拥有读取接纳与用户动作，组件绑定展示、滚动及焦点。
-- 共同树节点交付文件种类及读取状态，文件概览页独立装配元数据列。
+- 共同树节点交付文件种类及读取状态，文件概览页独立装配元数据列。展开后的行序包含空目录与无匹配子项等状态，方向键跳过受限条目和状态行。
 - store 拥有本次运行的浏览状态，工作区拥有页面及项目身份。
 - 文本窗口拥有文本、dirty、历史、保存和身份交接，浏览器交付正式打开目标。
 - 普通浏览与搜索结果分别拥有展开、选择和滚动，搜索文本及排序归所属 session 运行态。

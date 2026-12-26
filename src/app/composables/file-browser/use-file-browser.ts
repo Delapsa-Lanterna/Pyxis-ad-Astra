@@ -52,8 +52,9 @@ export function useFileBrowser(
           current.sort,
         );
   });
+  const rows = computed(() => visibleFiles(nodes.value, branch.value?.expanded ?? [], true));
   const navigation = computed(() => {
-    const items = visibleFiles(nodes.value, branch.value?.expanded ?? []).filter((node) => !node.disabled);
+    const items = rows.value.filter((node) => !node.disabled);
     return { items, positions: new Map(items.map((node, index) => [node.key, index])) };
   });
   const opening = shallowRef<{ path: string } | null>(null);
@@ -393,6 +394,7 @@ export function useFileBrowser(
     },
     view: reactive({
       nodes,
+      rows,
       searching,
       showingSearch: computed(() => Boolean(searchResult.value)),
       opening: computed(() => opening.value?.path),

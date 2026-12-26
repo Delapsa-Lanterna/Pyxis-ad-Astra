@@ -197,7 +197,8 @@ export function useCodeProject(openFile: (path: string, readOnly: boolean, tempo
       if (!child) return;
       if (index === parts.length - 1) {
         if (child.kind === 'restricted') return;
-        if (expand.length) browser.actions.setExpanded([...new Set([...browser.view.expanded, ...expand])]);
+        if (expand.some((path) => !browser.view.expanded.includes(path)))
+          browser.actions.setExpanded([...new Set([...browser.view.expanded, ...expand])]);
         for (const branch of branches) if (branch.opened) branch.browser.actions.select(branch === entry ? [child.relPath] : []);
         return { entry, path: child.relPath };
       }

@@ -120,6 +120,13 @@ button.code-editor-path:hover {
 .code-template-kind {
   max-width: 136px;
 }
+.code-project-nodes {
+  box-sizing: content-box;
+  padding: 4px;
+}
+.file-browser-tree .code-project-nodes .n-tree {
+  padding: 0;
+}
 .code-project-tree .code-drop {
   outline: 1px solid var(--color-primary);
   outline-offset: -1px;

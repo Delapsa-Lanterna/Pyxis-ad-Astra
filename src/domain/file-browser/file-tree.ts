@@ -148,12 +148,12 @@ export function createFileTreeCache() {
   }
   return { project, forget, clear };
 }
-export function visibleFiles(nodes: readonly FileNode[], expanded: readonly string[]): FileNode[] {
+export function visibleFiles(nodes: readonly FileNode[], expanded: readonly string[], includeStatus = false): FileNode[] {
   const open = new Set(expanded),
     items: FileNode[] = [];
   function visit(children: readonly FileNode[]) {
     for (const node of children) {
-      if (node.kind !== 'status') items.push(node);
+      if (includeStatus || node.kind !== 'status') items.push(node);
       if (node.children && open.has(node.key)) visit(node.children);
     }
   }
