@@ -50,7 +50,7 @@ vi.mock('@/services/window.service', () => ({
       new Promise<WindowSaveReply>((resolve, reject) => {
         const requestId = ++wire.sequence;
         wire.replies.set(requestId, { resolve, reject });
-        wire.receivers.get(receiver)!({ requestId, receiverGeneration: 1, request });
+        wire.receivers.get(receiver)!({ owner: wire.label, requestId, receiverGeneration: 1, request });
       }),
   ),
   replyWindowSave: vi.fn(async (message: WindowSaveMessage, result: WindowSaveReply, diagnostic: unknown) => {
@@ -220,7 +220,9 @@ describe('Mod save coordination', () => {
     wire.label = 'text-window';
     const config = editor('build.gradle'),
       notes = editor('other.txt');
-    coordinatorFixture(feedback(), () => false);
+    const initiator = feedback();
+    vi.mocked(initiator.choose).mockResolvedValue('save');
+    coordinatorFixture(initiator, () => false);
     wire.owners = ['main', 'text-window'];
     const result = await requestWindowSave('main', {
       target: { sessionId: 'a', modRoot: 'M:/a' },
@@ -230,10 +232,47 @@ describe('Mod save coordination', () => {
     expect(config.save).toHaveBeenCalledOnce();
     expect(notes.save).not.toHaveBeenCalled();
     expect(unrelated.save).not.toHaveBeenCalled();
-    expect(output.choose).toHaveBeenCalledWith(
+    expect(output.choose).not.toHaveBeenCalled();
+    expect(initiator.choose).toHaveBeenCalledWith(
       expect.objectContaining({ title: '保存构建配置后同步？', choices: [expect.objectContaining({ label: '保存并同步' })] }),
     );
   });
+  it.each(['save', 'cancel', 'released'])(
+    'confirms a view change in the originating editor and isolates the affected paths on %s',
+    async (choice) => {
+      const main = feedback(),
+        caller = feedback();
+      const other = editor('other.txt');
+      coordinatorFixture(main, () => false);
+      setActivePinia(createPinia());
+      wire.label = 'code';
+      const config = editor('example.wpn');
+      coordinatorFixture(caller, () => false);
+      wire.owners = ['main', 'code'];
+      if (choice === 'released') vi.mocked(caller.choose).mockRejectedValueOnce(new Error('window released'));
+      else vi.mocked(caller.choose).mockResolvedValue(choice === 'save' ? 'save' : null);
+      const result = await requestWindowSave('main', {
+        target: { sessionId: 'a', modRoot: 'M:/a' },
+        action: { kind: 'prepare', preparation: { purpose: 'navigate', paths: ['M:/a/example.wpn'] } },
+      });
+      expect(main.choose).not.toHaveBeenCalled();
+      expect(caller.choose).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: '保存修改并打开编辑器？',
+          content: 'M:/a/example.wpn',
+          choices: [expect.objectContaining({ label: '保存并打开' })],
+        }),
+      );
+      expect(result).toMatchObject({
+        kind: 'results',
+        items: [{ status: choice === 'released' ? 'failed' : choice === 'save' ? 'saved' : 'cancelled' }],
+      });
+      expect(config.save).toHaveBeenCalledTimes(choice === 'save' ? 1 : 0);
+      expect(other.save).not.toHaveBeenCalled();
+      expect(wire.replies.size).toBe(0);
+      expect(vi.mocked(requestWindowSave).mock.calls.filter(([, request]) => request.action.kind === 'finish')).toHaveLength(1);
+    },
+  );
   it.each(['save', 'cancel', 'changed', 'mutated', 'new-input', 'failed'])(
     'build confirmation handles %s without losing drafts',
     async (outcome) => {

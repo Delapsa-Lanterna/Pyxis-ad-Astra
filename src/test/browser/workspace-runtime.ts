@@ -90,7 +90,14 @@ export function createBrowserWorkspace(
   const editTargets = new Map<string, T.EditWriteTarget[]>();
   const saveReplies = new Map<
     number,
-    { owner: string; receiver: string; generation: number; resolve: (reply: T.WindowSaveReply) => void; reject: (error: unknown) => void }
+    {
+      owner: string;
+      receiver: string;
+      generation: number;
+      request: T.WindowSaveRequest;
+      resolve: (reply: T.WindowSaveReply) => void;
+      reject: (error: unknown) => void;
+    }
   >();
   let nextId = 0,
     generation = 0,
@@ -626,6 +633,19 @@ export function createBrowserWorkspace(
               ? recipient === 'main' && current.context?.identity.type === 'code-editor'
               : label === 'main';
         if (!allowed) throw new Error('保存请求不属于主窗口');
+        if (request.action.kind === 'confirm') {
+          const active = saveReplies.get(request.action.preparation);
+          if (
+            !active ||
+            active.owner !== recipient ||
+            active.receiver !== label ||
+            active.request.target.sessionId !== request.target.sessionId ||
+            active.request.target.modRoot !== request.target.modRoot ||
+            active.request.action.kind !== 'prepare' ||
+            active.request.action.preparation.purpose !== request.action.purpose
+          )
+            throw new Error('保存请求不属于主窗口');
+        }
         for (const key of [label, recipient]) {
           if (key === 'main') continue;
           const identity = windows.get(key)?.context?.identity;
@@ -646,8 +666,9 @@ export function createBrowserWorkspace(
         }
         return new Promise<T.WindowSaveReply>((resolve, reject) => {
           const requestId = ++nextId;
-          saveReplies.set(requestId, { owner: label, receiver: recipient, generation, resolve, reject });
-          channel.onmessage({ requestId, receiverGeneration: generation, request });
+          saveReplies.set(requestId, { owner: label, receiver: recipient, generation, request, resolve, reject });
+          if (kind === 'confirm' || kind === 'save') focus(recipient);
+          channel.onmessage({ owner: label, requestId, receiverGeneration: generation, request });
         });
       }
       case 'reply_window_save': {

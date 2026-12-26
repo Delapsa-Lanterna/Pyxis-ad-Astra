@@ -6,6 +6,7 @@ import type {
   ModSaveTarget,
   WindowSaveItem,
   WindowSaveMessage,
+  WindowSavePreparation,
   WindowSaveParticipant,
   WindowSaveReply,
   WindowSaveRequest,
@@ -144,9 +145,27 @@ export function createModSaveCoordinator(feedback: WindowFeedback, closing: () =
     status: 'failed',
     diagnostic: errorDiagnosticOf(error),
   });
-  async function handleLocalSaveRequest(request: WindowSaveRequest): Promise<WindowSaveReply> {
-    const { target, action } = request;
-    if (action.kind === 'batch' || action.kind === 'prepare' || action.kind === 'retry') return enqueueBatch(target, action);
+  async function confirmSave(purpose: WindowSavePreparation['purpose'], paths: string[]) {
+    const [title, label] = (
+      {
+        build: ['保存并构建？', '保存并构建'],
+        sync: ['保存构建配置后同步？', '保存并同步'],
+        navigate: ['保存修改并打开编辑器？', '保存并打开'],
+      } as const
+    )[purpose];
+    const choice = await feedback.choose({
+      title,
+      content: paths.join('\n'),
+      choices: [{ label, value: 'save', type: 'primary' }],
+      cancelText: '继续编辑',
+    });
+    return choice === 'save';
+  }
+  async function handleLocalSaveRequest(
+    target: ModSaveTarget,
+    action: Exclude<WindowSaveRequest['action'], BatchAction>,
+  ): Promise<WindowSaveReply> {
+    if (action.kind === 'confirm') return { kind: 'decision', accepted: await confirmSave(action.purpose, action.paths) };
     const generation = await ready;
     if (action.kind !== 'save') {
       if (action.kind === 'finish') captures.clear();
@@ -230,15 +249,17 @@ export function createModSaveCoordinator(feedback: WindowFeedback, closing: () =
         if (disposed || closing() || project.getManifest(target.modRoot)?.sessionId !== target.sessionId)
           throw new AppError('保存项目已关闭或重新打开', { action: 'save-mod' });
         const receiver = participant.handle.receiver;
-        const request: WindowSaveRequest = { target, action: { kind: 'save', participant } };
-        const reply = receiver === label ? await handleLocalSaveRequest(request) : await requestWindowSave(receiver, request);
+        const request = { target, action: { kind: 'save', participant } } satisfies WindowSaveRequest;
+        const reply =
+          receiver === label ? await handleLocalSaveRequest(target, request.action) : await requestWindowSave(receiver, request);
         if (reply.kind === 'results') for (const item of reply.items) items.push(item);
       } catch (error) {
         items.push(failed(participant, error));
       }
     }
   }
-  async function saveParticipants(target: ModSaveTarget, action: BatchAction): Promise<WindowSaveReply> {
+  async function saveParticipants(message: WindowSaveMessage, action: BatchAction): Promise<WindowSaveReply> {
+    const { target } = message.request;
     const items: WindowSaveItem[] = [];
     if (action.kind === 'retry') {
       await saveCaptured(target, action.participants, items);
@@ -254,12 +275,13 @@ export function createModSaveCoordinator(feedback: WindowFeedback, closing: () =
       try {
         for (const receiver of await queryEditTargetOwners([{ ...target, path: target.modRoot }])) current.add(receiver);
       } catch (error) {
-        items.push(failed({ label: '构建保存确认', paths: [target.modRoot] }, error));
+        items.push(failed({ label: '保存确认', paths: [target.modRoot] }, error));
       }
       for (const receiver of current) {
         try {
-          const request: WindowSaveRequest = { target, action: { kind: 'finish', paths: preparation!.paths } };
-          const reply = receiver === label ? await handleLocalSaveRequest(request) : await requestWindowSave(receiver, request);
+          const request = { target, action: { kind: 'finish', paths: preparation!.paths } } satisfies WindowSaveRequest;
+          const reply =
+            receiver === label ? await handleLocalSaveRequest(target, request.action) : await requestWindowSave(receiver, request);
           if (check && reply.kind === 'participants')
             for (const entry of reply.participants)
               items.push(failed(entry, new AppError('保存期间出现未保存修改，请重新确认操作', { action: 'save-mod' })));
@@ -271,11 +293,12 @@ export function createModSaveCoordinator(feedback: WindowFeedback, closing: () =
     receivers.sort((a, b) => Number(a === 'main') - Number(b === 'main') || a.localeCompare(b));
     for (const receiver of receivers) {
       try {
-        const request: WindowSaveRequest = {
+        const request = {
           target,
           action: preparation ? { kind: 'capture', paths: preparation.paths } : { kind: 'list' },
-        };
-        const reply = receiver === label ? await handleLocalSaveRequest(request) : await requestWindowSave(receiver, request);
+        } satisfies WindowSaveRequest;
+        const reply =
+          receiver === label ? await handleLocalSaveRequest(target, request.action) : await requestWindowSave(receiver, request);
         if (reply.kind === 'participants') for (const participant of reply.participants) captured.push(participant);
       } catch (error) {
         items.push(failed({ label: receiver, paths: [target.modRoot] }, error));
@@ -285,14 +308,25 @@ export function createModSaveCoordinator(feedback: WindowFeedback, closing: () =
       await finishPreparation(false);
       return { kind: 'results', items };
     }
-    if (confirm && captured.length) {
-      const choice = await feedback.choose({
-        title: preparation?.purpose === 'sync' ? '保存构建配置后同步？' : '保存并构建？',
-        content: [...new Set(captured.flatMap((item) => item.paths))].join('\n'),
-        choices: [{ label: preparation?.purpose === 'sync' ? '保存并同步' : '保存并构建', value: 'save', type: 'primary' }],
-        cancelText: '继续编辑',
-      });
-      if (!choice) {
+    if (preparation && captured.length) {
+      const paths = [...new Set(captured.flatMap((item) => item.paths))];
+      let accepted: boolean;
+      try {
+        if (message.owner === label) accepted = await confirmSave(preparation.purpose, paths);
+        else {
+          const reply = await requestWindowSave(message.owner, {
+            target,
+            action: { kind: 'confirm', preparation: message.requestId, purpose: preparation.purpose, paths },
+          });
+          if (reply.kind !== 'decision') throw new AppError('保存确认回执类型错误', { action: 'save-mod' });
+          accepted = reply.accepted;
+        }
+      } catch (error) {
+        items.push(failed({ label: '保存确认', paths }, error));
+        await finishPreparation(false);
+        return { kind: 'results', items };
+      }
+      if (!accepted) {
         await finishPreparation(false);
         return { kind: 'results', items: captured.map(({ label, paths }) => ({ label, paths, status: 'cancelled', diagnostic: null })) };
       }
@@ -301,11 +335,11 @@ export function createModSaveCoordinator(feedback: WindowFeedback, closing: () =
     await finishPreparation(items.every((item) => item.status === 'saved' || item.status === 'noop'));
     return { kind: 'results', items };
   }
-  function enqueueBatch(target: ModSaveTarget, action: BatchAction): Promise<WindowSaveReply> {
-    const key = JSON.stringify([target, action]);
+  function enqueueBatch(message: WindowSaveMessage, action: BatchAction): Promise<WindowSaveReply> {
+    const key = JSON.stringify([message.request.target, action, action.kind === 'prepare' ? message.owner : null]);
     const pending = pendingBatches.get(key);
     if (pending) return pending;
-    const result = batchTail.then(() => saveParticipants(target, action)).finally(() => pendingBatches.delete(key));
+    const result = batchTail.then(() => saveParticipants(message, action)).finally(() => pendingBatches.delete(key));
     pendingBatches.set(key, result);
     batchTail = result.catch(() => undefined);
     return result;
@@ -315,7 +349,11 @@ export function createModSaveCoordinator(feedback: WindowFeedback, closing: () =
       diagnostic = null;
     try {
       if (disposed || closing()) throw new AppError('窗口正在关闭', { action: 'save-mod' });
-      result = await handleLocalSaveRequest(message.request);
+      const { target, action } = message.request;
+      result =
+        action.kind === 'batch' || action.kind === 'prepare' || action.kind === 'retry'
+          ? await enqueueBatch(message, action)
+          : await handleLocalSaveRequest(target, action);
     } catch (error) {
       diagnostic = errorDiagnosticOf(error);
     }

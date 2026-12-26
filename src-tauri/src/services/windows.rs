@@ -217,7 +217,6 @@ struct WindowRegistry {
     close_savers: BTreeMap<u64, String>,
 }
 struct PendingSaveRequest {
-    owner: String,
     receiver: String,
     message: WindowSaveMessage,
     result: Option<Result<WindowSaveReply, ErrorDiagnostic>>,
@@ -361,7 +360,7 @@ impl WindowRegistry {
         for pending in self
             .save_requests
             .values_mut()
-            .filter(|pending| pending.owner == label || pending.receiver == label)
+            .filter(|pending| pending.message.owner == label || pending.receiver == label)
         {
             pending.result.get_or_insert_with(|| {
                 Err(AppError::message("window.released", "保存窗口已释放").diagnostic())
@@ -387,6 +386,14 @@ impl WindowRegistry {
             WindowSaveAction::Batch
             | WindowSaveAction::Prepare { .. }
             | WindowSaveAction::Retry { .. } => receiver == "main",
+            WindowSaveAction::Confirm { preparation, purpose, .. } => owner == "main" && self.save_requests.get(preparation).is_some_and(|pending| {
+                let previous = &pending.message.request;
+                pending.receiver == owner && pending.message.owner == receiver
+                    && pending.result.is_none()
+                    && previous.target.session_id == request.target.session_id
+                    && previous.target.mod_root == request.target.mod_root
+                    && matches!(&previous.action, WindowSaveAction::Prepare { preparation } if &preparation.purpose == purpose)
+            }),
             WindowSaveAction::PendingPaths => {
                 receiver == "main"
                     && self.instances.get(owner).is_some_and(|instance| {
@@ -435,6 +442,7 @@ impl WindowRegistry {
         }
         self.request_sequence += 1;
         let message = WindowSaveMessage {
+            owner: owner.into(),
             request_id: self.request_sequence,
             receiver_generation: generation,
             request,
@@ -442,7 +450,6 @@ impl WindowRegistry {
         self.save_requests.insert(
             message.request_id,
             PendingSaveRequest {
-                owner: owner.into(),
                 receiver: receiver.into(),
                 message: message.clone(),
                 result: None,
@@ -1054,7 +1061,10 @@ pub fn request_window_save(
     request: WindowSaveRequest,
 ) -> AppResult<u64> {
     project::ensure_project_session_mod_root(&request.target.session_id, &request.target.mod_root)?;
-    let focus = matches!(request.action, WindowSaveAction::Save { .. });
+    let focus = matches!(
+        request.action,
+        WindowSaveAction::Save { .. } | WindowSaveAction::Confirm { .. }
+    );
     let (message, channel) = {
         let mut state = registry()?;
         let message = state.receive_save(owner, receiver, request)?;
@@ -1083,7 +1093,7 @@ pub fn await_window_save(owner: &str, id: u64) -> Result<WindowSaveReply, ErrorD
             .save_requests
             .get_mut(&id)
             .expect("save request is registered until its owner receives the result");
-        if pending.owner != owner {
+        if pending.message.owner != owner {
             return Err(
                 AppError::message("window.save_owner", "保存请求不属于当前窗口").diagnostic(),
             );
@@ -1753,6 +1763,52 @@ mod tests {
         request.target.mod_root = "M:/mod".into();
         request.action = WindowSaveAction::List;
         assert!(state.receive_save(&code, "main", request).is_err());
+    }
+
+    #[test]
+    fn save_confirmation_belongs_to_a_live_preparation_and_its_initiator() {
+        let mut state = WindowRegistry::default();
+        let child = register(&mut state, identity("weapon", "M:/mod", "session"));
+        let other = register(&mut state, identity("ship", "M:/mod", "session"));
+        let channel = || Channel::new(|_| Ok(()));
+        let generation = state.register_save_receiver("main", channel());
+        state.register_save_receiver(&child, channel());
+        state.register_save_receiver(&other, channel());
+        let mut request: WindowSaveRequest = serde_json::from_value(serde_json::json!({
+            "target":{"sessionId":"session","modRoot":"M:/mod"},
+            "action":{"kind":"prepare","preparation":{"purpose":"navigate","paths":["M:/mod/a"]}}
+        }))
+        .unwrap();
+        let pending = state.receive_save(&child, "main", request.clone()).unwrap();
+        assert_eq!(pending.owner, child);
+        let confirm = |purpose| WindowSaveAction::Confirm {
+            preparation: pending.request_id,
+            purpose,
+            paths: vec!["M:/mod/a".into()],
+        };
+        request.action = confirm(WindowSavePurpose::Build);
+        assert!(state.receive_save("main", &child, request.clone()).is_err());
+        request.action = confirm(WindowSavePurpose::Navigate);
+        assert!(state.receive_save(&other, &child, request.clone()).is_err());
+        assert!(state.receive_save("main", &other, request.clone()).is_err());
+        let msg = state.receive_save("main", &child, request.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(&msg).unwrap()["request"]["action"]["purpose"],
+            "navigate"
+        );
+        state.finish_save(
+            &child,
+            msg.request_id,
+            msg.receiver_generation,
+            Ok(WindowSaveReply::Decision { accepted: false }),
+        );
+        state.finish_save(
+            "main",
+            pending.request_id,
+            generation,
+            Ok(WindowSaveReply::Results { items: vec![] }),
+        );
+        assert!(state.receive_save("main", &child, request).is_err());
     }
 
     #[test]

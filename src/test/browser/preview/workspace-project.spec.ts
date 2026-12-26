@@ -76,6 +76,46 @@ describe('complete browser workspace fixtures', () => {
     }
   });
 
+  it('relays a confirmation only to the original caller while the matching preparation is active', async () => {
+    const { workspace, project, label } = await createSessionRequest(workspaceRoots[0]!, 'owner');
+    const { sessionId, modRoot } = project.manifest;
+    const target = { sessionId, modRoot };
+    const paths = [modRoot + '/mod_info.json'];
+    const main = { onmessage: vi.fn<(message: T.WindowSaveMessage) => void>() };
+    const code = { onmessage: vi.fn<(message: T.WindowSaveMessage) => void>() };
+    const primary = await workspace.invoke('main', 'register_window_save_receiver', { channel: main });
+    const caller = await workspace.invoke(label, 'register_window_save_receiver', { channel: code });
+    try {
+      const pending = workspace.invoke(label, 'request_window_save', {
+        receiver: 'main',
+        request: { target, action: { kind: 'prepare', preparation: { purpose: 'navigate', paths } } },
+      });
+      const [{ requestId, owner }] = main.onmessage.mock.lastCall!;
+      expect(owner).toBe(label);
+      const confirm = (purpose: string, receiver = label) =>
+        workspace.invoke('main', 'request_window_save', {
+          receiver,
+          request: { target, action: { kind: 'confirm', preparation: requestId, purpose, paths } },
+        });
+      await expect(confirm('build')).rejects.toThrow('保存请求不属于主窗口');
+      await expect(confirm('navigate', 'main')).rejects.toThrow('保存请求不属于主窗口');
+      const result = confirm('navigate');
+      expect(code.onmessage).toHaveBeenCalledOnce();
+      const [message] = code.onmessage.mock.lastCall!;
+      await workspace.invoke(label, 'reply_window_save', {
+        requestId: message.requestId,
+        generation: caller,
+        result: { kind: 'decision', accepted: false },
+      });
+      await expect(result).resolves.toEqual({ kind: 'decision', accepted: false });
+      await workspace.invoke('main', 'reply_window_save', { requestId, generation: primary, result: { kind: 'results', items: [] } });
+      await pending;
+      await expect(confirm('navigate')).rejects.toThrow('保存请求不属于主窗口');
+    } finally {
+      await workspace.invoke(label, 'unregister_window_save_receiver', { generation: caller });
+      await workspace.invoke('main', 'unregister_window_save_receiver', { generation: primary });
+    }
+  });
   it('releases pending saves on replacement and ignores replies and releases from stale generations', async () => {
     const { workspace, project, label } = await createSessionRequest(workspaceRoots[0]!, 'owner');
     const { sessionId, modRoot } = project.manifest;

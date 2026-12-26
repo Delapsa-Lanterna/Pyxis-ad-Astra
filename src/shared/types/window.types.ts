@@ -108,19 +108,22 @@ export interface WindowSaveRequest {
     | { kind: 'pendingPaths' }
     | { kind: 'list' }
     | { kind: 'prepare'; preparation: WindowSavePreparation }
+    | { kind: 'confirm'; preparation: number; purpose: WindowSavePreparation['purpose']; paths: string[] }
     | { kind: 'capture' | 'finish'; paths: string[] | null }
     | { kind: 'save'; participant: WindowSaveParticipant };
 }
 export interface WindowSavePreparation {
-  purpose: 'build' | 'sync';
+  purpose: 'build' | 'sync' | 'navigate';
   paths: string[] | null;
 }
 export interface WindowSaveMessage {
+  owner: string;
   requestId: number;
   receiverGeneration: number;
   request: WindowSaveRequest;
 }
 export type WindowSaveReply =
+  | { kind: 'decision'; accepted: boolean }
   | { kind: 'paths'; paths: string[] }
   | { kind: 'participants'; participants: WindowSaveParticipant[] }
   | { kind: 'results'; items: WindowSaveItem[] };

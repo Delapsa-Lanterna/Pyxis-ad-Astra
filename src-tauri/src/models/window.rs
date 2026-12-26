@@ -62,6 +62,11 @@ pub enum WindowSaveAction {
     Prepare {
         preparation: WindowSavePreparation,
     },
+    Confirm {
+        preparation: u64,
+        purpose: WindowSavePurpose,
+        paths: Vec<String>,
+    },
     Capture {
         paths: Option<Vec<String>>,
     },
@@ -78,11 +83,12 @@ pub struct WindowSavePreparation {
     pub purpose: WindowSavePurpose,
     pub paths: Option<Vec<String>>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WindowSavePurpose {
     Build,
     Sync,
+    Navigate,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -93,6 +99,7 @@ pub struct WindowSaveRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowSaveMessage {
+    pub owner: String,
     pub request_id: u64,
     pub receiver_generation: u64,
     pub request: WindowSaveRequest,
@@ -100,6 +107,9 @@ pub struct WindowSaveMessage {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum WindowSaveReply {
+    Decision {
+        accepted: bool,
+    },
     Paths {
         paths: Vec<String>,
     },

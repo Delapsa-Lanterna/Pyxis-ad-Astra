@@ -240,7 +240,7 @@ export async function verifyJavaBuild(context, app, page, manifest) {
       await page.getByRole('heading', { name: '构建与部署', exact: true }).click();
       const build = page.getByRole('button', { name: '运行 Gradle', exact: true });
       await build.click();
-      const dialog = app.main.getByRole('dialog').filter({ hasText: '保存并构建？' });
+      const dialog = page.getByRole('dialog').filter({ hasText: '保存并构建？' });
       await dialog.waitFor();
       assert.match(await dialog.innerText(), /build.gradle/);
       assert.match(await dialog.innerText(), /notes.txt/);
@@ -285,7 +285,7 @@ export async function verifyJavaBuild(context, app, page, manifest) {
         saved = await readFile(config, 'utf8');
       await text.getByRole('textbox', { name: '文件内容' }).fill(saved + '\n// synchronized draft');
       const sync = page.getByRole('button', { name: '同步项目配置', exact: true }),
-        dialog = app.main.getByRole('dialog').filter({ hasText: '保存构建配置后同步？' });
+        dialog = page.getByRole('dialog').filter({ hasText: '保存构建配置后同步？' });
       await sync.click();
       await dialog.waitFor();
       assert.match(await dialog.innerText(), /build.gradle/);
