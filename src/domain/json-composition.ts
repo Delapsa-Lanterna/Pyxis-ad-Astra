@@ -156,6 +156,16 @@ export function projectJsonLayers<T extends ValueLayer>(layers: readonly T[], ex
   };
 }
 
+/** Resolve one displayed field into a file path without materializing the merged document. */
+export function compositionPosition(local: RowData, composition: JsonComposition | undefined, path: string[]) {
+  if (!composition || composition.replace || !composition.layers.length)
+    return compositionValue(local, path) === undefined ? null : { source: null, path };
+  const layers = [...composition.layers, { data: local, replace: false, source: null }];
+  const match = compositionField({}, { ...composition, layers }, path);
+  if (!match.source || compositionValue(match.source.data, match.path) === undefined) return null;
+  return { source: match.source.source, path: match.path };
+}
+
 export function compositionOrigin(local: RowData, composition: JsonComposition, path: string[]): string | null {
   const { source: layer } = compositionField(local, composition, path);
   return layer ? (layer.source.source === 'core' ? '原版' : layer.source.root.split(/[/\\]/).at(-1)!) : null;

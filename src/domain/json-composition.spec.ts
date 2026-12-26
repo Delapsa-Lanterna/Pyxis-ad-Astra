@@ -4,6 +4,7 @@ import {
   composeJson,
   projectJsonLayers,
   compositionOrigin,
+  compositionPosition,
   compositionPath,
   editComposedJson,
   hasRestorableCompositionValue,
@@ -278,5 +279,39 @@ describe('read-only field projections', () => {
     layers.push(make('d', true));
     expect(projectJsonLayers(layers).origin(['entries', '0', 'id'])?.layer).toBe(layers[3]);
     expect(projectJsonLayers([]).origin(['entries'])).toBeNull();
+  });
+});
+
+describe('physical coordinates of displayed JSON fields', () => {
+  const at = (i: number) => ['list', String(i), 'v'];
+  it('maps both sides of an append and preserves the offset of a local clear directive', () => {
+    const lower = sources({ list: [{ v: 1 }, { v: 2 }] });
+    const local = { list: [{ v: 3 }] };
+    expect(compositionPosition(local, lower, at(0))).toEqual({ source: lower.layers[0]!.source, path: at(0) });
+    expect(compositionPosition(local, lower, at(2))).toEqual({ source: null, path: at(0) });
+    const clearing = { list: ['core_clearArray', { v: 4 }] };
+    expect(compositionPosition(clearing, lower, at(0))).toEqual({ source: null, path: at(1) });
+    expect(compositionPosition(clearing, lower, at(1))).toBeNull();
+    expect(compositionPosition(clearing, { ...lower, replace: true }, at(1))).toEqual({ source: null, path: at(1) });
+    expect(compositionPosition(clearing, undefined, at(0))).toBeNull();
+  });
+  it('resolves exclusions and upstream replacements without inspecting unrelated data', () => {
+    const lower = sources({ a: null }),
+      local = { a: false, b: 0 };
+    Object.defineProperty(local, 'unused', {
+      enumerable: true,
+      get() {
+        throw new Error('unrelated');
+      },
+    });
+    lower.excluded = ['a', 'b'];
+    expect(compositionPosition(local, lower, ['a'])?.source).toBe(lower.layers[0]!.source);
+    expect(compositionPosition(local, lower, ['b'])).toBeNull();
+    lower.excluded = [];
+    expect(compositionPosition(local, lower, ['a'])).toEqual({ source: null, path: ['a'] });
+    expect(compositionPosition(local, lower, ['b'])).toEqual({ source: null, path: ['b'] });
+    lower.layers[0]!.replace = true;
+    expect(compositionPosition(local, lower, ['a'])?.source).toBe(lower.layers[0]!.source);
+    expect(compositionPosition(local, lower, ['b'])).toBeNull();
   });
 });
