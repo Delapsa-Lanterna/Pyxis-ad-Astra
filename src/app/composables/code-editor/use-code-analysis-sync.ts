@@ -20,10 +20,17 @@ export function useCodeAnalysisSync(
     const change = event.result.javaProjectChange;
     if (
       change?.sourcePaths.length ||
-      event.result.sessionUpdates.some(
-        ({ sessionId, content }) =>
-          (sessionId === owner.sessionId || included?.(sessionId)) && (content.invalidation.session || content.invalidation.paths.length),
-      )
+      event.result.sessionUpdates.some(({ sessionId, content: { invalidation } }) => {
+        if (sessionId !== owner.sessionId && !included?.(sessionId)) return false;
+        return (
+          invalidation.session ||
+          invalidation.paths.length ||
+          invalidation.tables.length ||
+          invalidation.entities.length ||
+          invalidation.resources.length ||
+          invalidation.queryScopes.some((scope) => scope.kind === 'csv-source-options')
+        );
+      })
     )
       invalidateFiles();
     if (!change) return;

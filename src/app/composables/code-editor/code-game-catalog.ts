@@ -32,6 +32,7 @@ export interface GameCatalog {
   complete: boolean;
   problems: string[];
   choices: Map<string, GameChoice>;
+  unlisted?: Set<string>;
 }
 
 const fileFields: Partial<Record<EntityRecordKind, string[]>> = {
@@ -137,7 +138,8 @@ export function projectGameCatalog(
       const preferred = rows.find((item) => item.source === root && item.target.kind === 'table');
       const record = spec ?? preferred;
       const details = summary(spec) || option.description || '';
-      const label = option.label.endsWith(' (' + id + ')') ? option.label.slice(0, -id.length - 3) : option.label;
+      const savedName = option.label.endsWith(' (' + id + ')') ? option.label.slice(0, -id.length - 3) : option.label;
+      const label = preferred?.draft && preferred.name ? preferred.name : savedName;
       const covered = [
         ...new Set(rows.filter((item) => item.source !== root && item.source !== record?.source).map((item) => item.source.label)),
       ];
@@ -145,7 +147,27 @@ export function projectGameCatalog(
       if (!choices.has(key)) choices.set(key, { id, label, record, owner: root, resource: option.resourceRef, summary: details, covered });
     }
   }
-  return { sessionId: local.sessionId!, complete: !!core && !problems.length, choices, problems };
+  // Preserve authored IDs even if the field picker omits them or the table has not been saved yet.
+  const unlisted = new Set<string>();
+  for (const [id, rows] of byId) {
+    if (!id || choices.has(id)) continue;
+    const draft = rows.find((item) => item.draft);
+    if (!draft) {
+      unlisted.add(id);
+      continue;
+    }
+    if (target === 'skin' && (draft.target.kind !== 'file' || draft.target.entityKind !== 'skin')) continue;
+    choices.set(id, {
+      id,
+      label: draft.name || id,
+      record: draft,
+      owner: draft.source,
+      resource: null,
+      summary: summary(draft),
+      covered: [],
+    });
+  }
+  return { sessionId: local.sessionId!, complete: !!core && !problems.length, choices, problems, unlisted };
 }
 export async function loadGameCatalog(host: ScanHost, sources: CodeEditorSources, target: GameTarget, value: string, signal: AbortSignal) {
   const session = sources.fileRoots.find((r) => !r.readOnly)!.sessionId!;

@@ -112,3 +112,13 @@ it('shares each directory while keeping path spelling, source and texture identi
   expect(index.choices.get(gameKey('texture', 'graphics\\fx\\icon.png'))?.resource).toBe(resource);
   expect(index.choices.has('icon.png')).toBe(false);
 });
+
+it('distinguishes a physical-only record from a new unsaved ID', () => {
+  const physical = spec(base);
+  const draft = spec(local);
+  if (draft.target.kind === 'file') draft.target.id = 'added';
+  draft.draft = { file: 'M:/mod/added.wpn', range: () => ({ start: 0, end: 7 }) };
+  const index = projectGameCatalog(sources, 'weapon', [], [draft, physical], []);
+  expect(index.unlisted).toEqual(new Set(['shared']));
+  expect(index.choices.get('added')?.record).toBe(draft);
+});

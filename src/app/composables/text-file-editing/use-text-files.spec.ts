@@ -62,6 +62,7 @@ vi.mock('@/app/composables/code-editor/use-code-editor-window', () => ({
       analysis,
       actions: useJavaActions(host, analysis, useTextFileBatch(host, owner).apply),
       closing: ref(false),
+      game: { catalog: { inputs: ref([]), read: vi.fn() } },
       project: undefined,
     };
   },

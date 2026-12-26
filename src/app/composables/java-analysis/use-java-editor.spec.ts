@@ -40,6 +40,7 @@ const mocks = vi.hoisted(() => ({
   inspect: vi.fn<typeof inspectJavaEditor>(),
   assist: vi.fn<typeof assistJavaEditor>(),
   close: vi.fn(async () => {}),
+  invalidate: vi.fn(),
   log: vi.fn(),
 }));
 vi.mock('@/shared/runtime/app-log-queue', async (importOriginal) => ({
@@ -103,7 +104,7 @@ async function open(game?: Parameters<typeof useJavaEditor>[6]) {
       mocks.readProject,
       mocks.sources,
       analysis.refreshSources,
-      vi.fn(),
+      mocks.invalidate,
     );
     return {
       host,
@@ -1204,4 +1205,14 @@ it('uses only verified game arguments for completion, declaration and reference 
   const pending = analysis.inspect('game', start, () => false);
   expect(await pending).toBeNull();
   expect(mocks.inspect).toHaveBeenCalledTimes(calls);
+});
+
+it('refreshes game catalogs on a table-only update without invalidating the JVM', async () => {
+  const { analysis } = await open();
+  await analysis.start();
+  const receipt = savedWriteFixture();
+  receipt.invalidation.tables = ['weapons'];
+  await dispatchProjectChangeFixture(committedChangeFixture(receipt, 'sample', 'M:/sample'));
+  expect(mocks.invalidate).toHaveBeenCalledOnce();
+  expect(mocks.refreshSources).not.toHaveBeenCalled();
 });

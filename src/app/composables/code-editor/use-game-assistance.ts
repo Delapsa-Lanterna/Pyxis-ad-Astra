@@ -69,9 +69,11 @@ export function useGameAssistance(host: ScanHost, visit: ReturnType<typeof useJa
   }
 
   function missing(data: GameCatalog, { target, value }: GameValue) {
-    return [gameLabel(target) + ' · ' + value, data.complete ? '当前来源中找不到该项' : '当前来源不完整，无法确认', ...data.problems].join(
-      '\n',
-    );
+    return [
+      gameLabel(target) + ' · ' + value,
+      data.unlisted?.has(value) ? '配置存在，但未列入可用候选' : data.complete ? '当前来源中找不到该项' : '当前来源不完整，无法确认',
+      ...data.problems,
+    ].join('\n');
   }
   async function preview(item: GameValue) {
     if (!item.value) return null;

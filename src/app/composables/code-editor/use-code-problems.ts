@@ -25,12 +25,18 @@ export const problemLabel = (issue: CodeProblem) =>
 function compare(a: Pick<CodeProblem, 'file' | 'start'>, b: Pick<CodeProblem, 'file' | 'start'>) {
   return a.file < b.file ? -1 : a.file > b.file ? 1 : a.start - b.start;
 }
-export function useCodeProblems(active: Readonly<Ref<TextFile | null>>, analysis: ReturnType<typeof useJavaEditor>) {
+export function useCodeProblems(
+  active: Readonly<Ref<TextFile | null>>,
+  analysis: ReturnType<typeof useJavaEditor>,
+  supplemental?: { issues: Readonly<Ref<CodeProblem[]>>; pending: Readonly<Ref<boolean>> },
+) {
   const scope = shallowRef<(typeof problemScopes)[number]['value']>('open');
   const severity = shallowRef(''),
     query = shallowRef(''),
     selected = shallowRef<CodeProblem>();
-  const all = computed(() => analysis.diagnostics.value);
+  const all = computed(() =>
+    supplemental?.issues.value.length ? [...analysis.diagnostics.value, ...supplemental.issues.value] : analysis.diagnostics.value,
+  );
   const project = computed(() => scope.value === 'project');
   const stale = (issue: CodeProblem) => (project.value ? analysis.projectStale.value : analysis.staleFiles.value.has(issue.file));
   const scopeIssues = computed(() => {
@@ -65,6 +71,7 @@ export function useCodeProblems(active: Readonly<Ref<TextFile | null>>, analysis
       if (!analysis.projectReport.value) return '打开分析范围内的 Java 文件后检查项目';
       return '已检查 ' + analysis.projectReport.value.inspectedFiles + ' 份源码';
     }
+    if (supplemental?.pending.value) return '检查当前文件的游戏引用';
     if (analysis.staleFiles.value.size) return '上次诊断 · 待更新';
     return '';
   });
@@ -98,5 +105,5 @@ export function useCodeProblems(active: Readonly<Ref<TextFile | null>>, analysis
           : (entries.find((issue) => compare(issue, position) > 0) ?? entries[0]);
     if (next) await locate(next);
   }
-  return { scope, severity, query, selected, matches, scopeIssues, counts, project, status, stale, setScope, refresh, locate, step };
+  return { all, scope, severity, query, selected, matches, scopeIssues, counts, project, status, stale, setScope, refresh, locate, step };
 }
