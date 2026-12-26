@@ -105,6 +105,13 @@ export async function verifyJavaProject(page, output) {
     .click();
   await editor.getByRole('heading', { name: '构建与部署', exact: true }).click();
   await editor.getByRole('textbox', { name: 'Gradle 任务参数' }).fill('-Psample=value');
+  const overview = editor.locator('.code-overview');
+  const scroll = await overview.evaluate((element) => element.scrollTop);
+  await editor.getByRole('tab').last().click();
+  await editor.getByRole('button', { name: '打开代码总览', exact: true }).click();
+  assert.equal(await overview.evaluate((element) => element.scrollTop), scroll);
+  assert.equal(await editor.getByRole('textbox', { name: 'Gradle 任务参数' }).inputValue(), '-Psample=value');
+  assert.match(await task.innerText(), /:inspectAssets/);
   await editor.getByRole('button', { name: '运行 Gradle', exact: true }).click();
   await editor.getByText(':inspectAssets -Psample=value', { exact: true }).first().waitFor();
   for (const theme of appThemes)

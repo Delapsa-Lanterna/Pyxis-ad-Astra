@@ -184,8 +184,7 @@ describe('useWindowShortcuts commands', () => {
     document.body.append(content, search);
     mountDispatch({
       commands: { save, saveMod: other, undo: other, redo: other, close: other, find: other, locate: other },
-      undoRedoInEditable: true,
-      saveCompositionTarget: () => content,
+      textTarget: () => content,
       priority,
       keys: { a: other },
     });
@@ -204,6 +203,31 @@ describe('useWindowShortcuts commands', () => {
     expect(save).toHaveBeenCalledTimes(2);
     expect(priority).not.toHaveBeenCalled();
     expect(other).not.toHaveBeenCalled();
+  });
+  it('leaves native history with the focused control and tracks the active text surface', () => {
+    const undo = vi.fn(),
+      redo = vi.fn();
+    const editor = document.createElement('div'),
+      other = document.createElement('div'),
+      input = document.createElement('input');
+    editor.setAttribute('contenteditable', 'true');
+    other.setAttribute('contenteditable', 'true');
+    document.body.append(editor, other, input);
+    let current: HTMLElement | undefined = editor;
+    mountDispatch({ commands: { undo, redo }, textTarget: () => current });
+    for (const target of [input, other, document.body]) {
+      for (const key of ['z', 'y']) expect(press(key, { ctrlKey: true }, target).defaultPrevented).toBe(false);
+      expect(press('z', { metaKey: true, shiftKey: true }, target).defaultPrevented).toBe(false);
+    }
+    expect(press('z', { ctrlKey: true }, editor).defaultPrevented).toBe(true);
+    current = other;
+    expect(press('y', { ctrlKey: true }, editor).defaultPrevented).toBe(false);
+    expect(press('y', { ctrlKey: true }, other).defaultPrevented).toBe(true);
+    expect(press('z', { ctrlKey: true, shiftKey: true }, other).defaultPrevented).toBe(true);
+    current = undefined;
+    expect(press('z', { ctrlKey: true }, other).defaultPrevented).toBe(false);
+    expect(undo).toHaveBeenCalledOnce();
+    expect(redo).toHaveBeenCalledTimes(2);
   });
   it('routes escape to the close command', () => {
     const close = vi.fn();

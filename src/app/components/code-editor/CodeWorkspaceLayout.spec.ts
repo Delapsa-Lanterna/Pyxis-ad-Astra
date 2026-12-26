@@ -72,15 +72,22 @@ it('retains the mounted editor while overview changes and releases it once', asy
   const wrapper = mount(CodeWorkspaceLayout, {
     attachTo: document.body,
     props: { active: true, results: false, tree: false, outline: false, overview: false },
-    slots: { text: content, overview: 'Code overview' },
+    slots: { text: content, overview: () => h('textarea', { 'aria-label': 'Gradle' }) },
     global: { stubs: { NSplit: { template: '<div><slot name="1"/><slot name="2"/></div>' } } },
   });
   try {
     const input = wrapper.get('input').element;
     expect(wrapper.get('input').isVisible()).toBe(true);
     await wrapper.setProps({ overview: true });
-    expect(wrapper.text()).toContain('Code overview');
+    const settings = wrapper.get('textarea');
+    expect(settings.isVisible()).toBe(true);
+    await settings.setValue('-Psample=value');
     expect(wrapper.get('input').isVisible()).toBe(false);
+    await wrapper.setProps({ overview: false });
+    expect(settings.isVisible()).toBe(false);
+    await wrapper.setProps({ overview: true });
+    expect(wrapper.get('textarea').element).toBe(settings.element);
+    expect(settings.element.value).toBe('-Psample=value');
     await wrapper.setProps({ overview: false });
     expect(wrapper.get('input').element).toBe(input);
     expect(wrapper.get('input').isVisible()).toBe(true);

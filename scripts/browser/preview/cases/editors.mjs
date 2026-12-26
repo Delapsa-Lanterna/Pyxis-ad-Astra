@@ -92,10 +92,42 @@ export async function verifyEditors(page, output) {
   assert.equal(await editor.getByRole('tab').count(), 3);
   const surface = editor.getByRole('textbox', { name: '文件内容' });
   await surface.fill('modified third\n');
+  const projectSearch = editor.getByRole('textbox', { name: '搜索项目文件' });
+  const rename = editor.getByRole('textbox', { name: '重命名的新名称' });
+  for (const input of [projectSearch, rename]) {
+    if (input === rename) await editor.getByRole('button', { name: 'Java 操作', exact: true }).click();
+    await input.click();
+    // One native edit gives Ctrl+Z an unambiguous boundary across browser typing groups.
+    await page.keyboard.insertText('Third');
+    assert.equal(await input.inputValue(), 'Third');
+    await input.press('Control+z');
+    assert.equal(await input.inputValue(), '');
+    assert.equal(await input.evaluate((field) => field.ownerDocument.activeElement === field), true);
+    await input.press('Control+y');
+    assert.equal(await input.inputValue(), 'Third');
+    await input.press('Escape');
+    assert.equal(await surface.evaluate((field) => field.ownerDocument.activeElement === field), true);
+    assert.equal((await surface.locator('.cm-line').allTextContents()).join('\n'), 'modified third\n');
+  }
+  assert.equal(await projectSearch.inputValue(), '');
+  await rename.waitFor({ state: 'hidden' });
   assert.equal(await editor.getByRole('tab').last().getAttribute('aria-description'), '有未保存修改');
   await editor.getByRole('button', { name: '打开代码总览', exact: true }).click();
   const overview = editor.getByRole('region', { name: '代码总览', exact: true });
   await overview.waitFor();
+  const saves = () =>
+    page.evaluate(
+      () =>
+        Reflect.get(globalThis, 'browserWorkspace').calls.filter(
+          /** @param {{command: string}} entry */ (entry) => entry.command === 'save_project',
+        ).length,
+    );
+  const previousSaves = await saves();
+  await overview.press('Control+s');
+  await page.evaluate(
+    () => new Promise((resolve) => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(() => resolve(true)))),
+  );
+  assert.equal(await saves(), previousSaves);
   assert.equal(await editor.getByRole('tab', { selected: true }).count(), 0);
   assert.equal(await overview.locator('dl > div').filter({ hasText: '未保存文件' }).locator('dd').innerText(), '1');
   assert.equal(await overview.locator('dl > div').filter({ hasText: '已打开文件' }).locator('dd').innerText(), '3');

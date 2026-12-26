@@ -152,6 +152,11 @@ export function useJavaActions(
     prepare,
     apply,
     parameters,
+    dismissSignature() {
+      if (!signature.value?.candidates.length) return false;
+      signature.value = null;
+      return true;
+    },
     chooseImport: (name: string, value: string) => {
       choices.value[name] = value;
     },

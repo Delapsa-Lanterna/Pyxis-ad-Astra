@@ -1,5 +1,5 @@
 <template>
-  <div class="text-editor-surface ui-content-contained" @keydown="searchInputKey">
+  <div class="text-editor-surface ui-content-contained">
     <div v-if="document.lightweight.value" class="ui-notice" role="status">
       轻量显示：文件含超过 20,000 个字符的单行，Java 高亮、语法缩进和折叠已暂停。
     </div>
@@ -30,14 +30,6 @@ const errorGutter = new (class extends GutterMarker {
 })();
 let view: EditorView | undefined, bound: TextDocument | undefined, stop: (() => void) | undefined;
 let stopMenu: (() => void) | undefined;
-function searchInputKey(event: KeyboardEvent) {
-  if (
-    (event.ctrlKey || event.metaKey) &&
-    ['z', 'y'].includes(event.key.toLowerCase()) &&
-    (event.target as HTMLElement).closest('.cm-search input')
-  )
-    event.stopPropagation();
-}
 function position() {
   const state = bound!.state.value,
     offset = state.selection.main.head,

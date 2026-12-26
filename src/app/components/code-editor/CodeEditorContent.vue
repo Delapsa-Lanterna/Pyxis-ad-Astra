@@ -84,7 +84,13 @@
           @click="run(() => save())"
         />
         <CodeToolButton label="保存全部" path="M5 2h7l2 2v8H4V2zm2 0v3h3V2M7 12V8h4v4M2 5v9h9" :disabled="!dirty" @click="run(saveAll)" />
-        <n-popover v-if="!showOverview && active && analysis.supports(active)" trigger="click" placement="bottom-end" :show-arrow="false">
+        <n-popover
+          v-model:show="javaTools"
+          v-if="!showOverview && active && analysis.supports(active)"
+          trigger="click"
+          placement="bottom-end"
+          :show-arrow="false"
+        >
           <template #trigger><CodeToolButton label="Java 操作" path="m5 4-4 4 4 4m6-8 4 4-4 4M9 2 7 14" :disabled="!javaReady" /></template>
           <div class="code-java-tools action-group">
             <n-button size="small" :disabled="!javaReady" @click="run(() => analysis.navigate('declaration'))">跳转声明</n-button>
@@ -211,6 +217,7 @@ const { documents, active, location, dirty, label, close, save, saveAll, loadExt
 const archive = computed(() => active.value && analysis.archives.get(active.value));
 const panel = ref(false);
 const overview = ref(false);
+const javaTools = ref(false);
 const showOverview = computed(() => overview.value || !active.value);
 const treeShown = ref(true),
   outlineShown = ref(false);
@@ -235,9 +242,10 @@ function activate(document: TextFile) {
 }
 async function openOverview() {
   await active.value?.document.waitForInput();
+  javaTools.value = false;
   overview.value = true;
   await nextTick();
-  editor.value!.querySelector<HTMLElement>('.code-overview')!.focus({ preventScroll: true });
+  focusWorkspace();
 }
 function run(action: () => Promise<unknown>) {
   void action().catch((error) => feedback.error(error, '代码编辑器操作失败'));
@@ -245,17 +253,36 @@ function run(action: () => Promise<unknown>) {
 watch(
   [active, location],
   ([, request], [, previousRequest]) => {
+    javaTools.value = false;
     if (request !== previousRequest) overview.value = false;
     if (!showOverview.value) void nextTick(() => surface.value?.focus());
   },
   { flush: 'post' },
 );
+function focusWorkspace() {
+  if (showOverview.value) editor.value?.querySelector<HTMLElement>('.code-overview')?.focus({ preventScroll: true });
+  else surface.value?.focus();
+}
+function escape() {
+  const focused = document.activeElement;
+  if (javaTools.value) javaTools.value = false;
+  else if (focused?.closest('.code-project-tools')) project?.setSearch('');
+  else if (focused?.closest('input, textarea, select')) focused.closest<HTMLElement>('input, textarea, select')!.blur();
+  else if (!showOverview.value && actions.dismissSignature()) return;
+  else if (!showOverview.value && panel.value) panel.value = false;
+  else {
+    run(closeCurrentWindow);
+    return;
+  }
+  focusWorkspace();
+}
 useWindowShortcuts({
-  undoRedoInEditable: true,
-  saveCompositionTarget: () => surface.value?.editorView()?.contentDOM,
+  textTarget: () => (showOverview.value ? undefined : surface.value?.editorView()?.contentDOM),
   commands: {
-    save: () => run(() => save()),
-    close: () => run(closeCurrentWindow),
+    save: () => {
+      if (!showOverview.value && !document.activeElement?.closest('input, textarea, select')) run(() => save());
+    },
+    close: escape,
     undo: () => {
       if (showOverview.value) return;
       run(async () => active.value?.undo());

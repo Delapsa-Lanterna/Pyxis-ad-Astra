@@ -25,7 +25,7 @@
         />
       </template>
       <template #2>
-        <slot v-if="overview" name="overview" />
+        <div v-show="overview" class="code-analysis-body"><slot name="overview" /></div>
         <section v-if="active" v-show="!overview" class="code-analysis-body">
           <n-split
             direction="vertical"
