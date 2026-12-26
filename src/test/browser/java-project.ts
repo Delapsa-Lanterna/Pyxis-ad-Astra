@@ -1,4 +1,6 @@
 import type {
+  GameLogChunk,
+  GameLogCursor,
   JavaProjectAction,
   JavaProjectSnapshot,
   JavaDeployPreview,
@@ -204,8 +206,24 @@ export function createJavaProjectPreview() {
     });
   }
 
+  function gameLog(project: WorkspaceProject, previous: GameLogCursor | null): GameLogChunk {
+    const root = project.manifest.starsectorRoot;
+    if (!root) throw new Error('请先为当前项目指定游戏目录');
+    const path = root + '/starsector-core/starsector.log';
+    if (!project.manifest.modRoot.endsWith('/code_sample'))
+      return { path, start: 0, append: false, clippedLine: false, cursor: null, bytesBase64: '' };
+    const bytes = new TextEncoder().encode(
+      '0    [main] INFO  beta.Entry  - 演示日志\r\n' +
+        '1    [main] ERROR alpha.Entry  - 演示故障\r\njava.lang.IllegalStateException: 验证发射器\r\n\tat alpha.Entry.run(Entry.java:4)\r\n' +
+        '2    [main] WARN  alpha.Helper  - 演示警告\r\n',
+    );
+    const cursor = { offset: bytes.length, fingerprint: 'sample-log' };
+    const append = stableDeepEqual(previous, cursor);
+    return { path, cursor, start: 0, append, clippedLine: false, bytesBase64: append ? '' : btoa(String.fromCharCode(...bytes)) };
+  }
   return {
     run,
+    gameLog,
     inspect,
     preview: (project: WorkspaceProject, artifact: JavaDeploy['artifact'], target: string) => resolve(project, artifact, target).preview,
     deploy,

@@ -87,6 +87,7 @@
       <p v-else-if="!actions.plan.value" class="ui-text-muted">选择 Java 修改操作后在此查看原文与改动</p>
       <JavaEditPreview v-else :analysis="analysis" :plan="actions.plan.value" :actions="actions" />
     </section>
+    <slot v-else-if="selected === 'log'" name="log" />
     <section v-else :key="selected" class="code-results-content ui-content-fill ui-content-scroll">
       <slot name="project" :view="selected" />
     </section>
@@ -120,7 +121,7 @@ const { analysis, actions, issueCount, refreshIssues, projectTools } = definePro
   actions: ReturnType<typeof useJavaActions>;
 }>();
 const emit = defineEmits<{ close: []; open: [] }>();
-type Tab = 'diagnostics' | 'references' | 'changes' | 'tasks' | 'output' | 'deploy';
+type Tab = 'diagnostics' | 'references' | 'changes' | 'tasks' | 'output' | 'deploy' | 'log';
 const selected = ref<Tab>('diagnostics');
 const strip = useTemplateRef<HTMLElement>('strip');
 watch(
@@ -151,6 +152,7 @@ const tabs = computed<{ key: Tab; label: string }[]>(() => [
         { key: 'deploy', label: '部署' },
       ] as const)
     : []),
+  { key: 'log' as const, label: '游戏日志' },
 ]);
 defineExpose({ diagnostics: () => reveal('diagnostics'), reveal });
 function reveal(tab: Tab) {

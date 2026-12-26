@@ -307,6 +307,7 @@
               :catalog="configuration"
             />
           </template>
+          <template #log><CodeGameLog :host="host" :visible="!showOverview" :links="liveLogLinks" /></template>
           <template #project="{ view }">
             <JavaProjectTasks v-if="view === 'output'" :project="host.engineering" compact />
             <JavaBuildPanel v-else :visible="!showOverview" :project="host.engineering" :section="view" /> </template></JavaEditorPanels
@@ -351,6 +352,8 @@ import { useCodeView } from '@/app/composables/code-editor/use-code-view';
 import CodeViewTools from './CodeViewTools.vue';
 import CodePalette from './CodePalette.vue';
 import CodeProblems from './CodeProblems.vue';
+import CodeGameLog from './CodeGameLog.vue';
+import { gameLogLinks } from '@/app/composables/code-editor/game-log-links';
 import CodeConfigurationUses from './CodeConfigurationUses.vue';
 import { useCodeConfiguration } from '@/app/composables/code-editor/use-code-configuration';
 import { codeFieldExtensions } from '@/app/composables/code-editor/code-field-extensions';
@@ -561,9 +564,20 @@ const jumpKey = Prec.highest(
   ]),
 );
 const fieldExtensions = codeFieldExtensions(language, host.game, analysis, (error) => feedback.error(error, '配置字段操作失败'));
+function logLinks(live: boolean) {
+  return gameLogLinks(live, (frame, current) => {
+    const origin = active.value;
+    run(() =>
+      analysis.openType(frame.name, () => current() && !host.isDisposed() && !showOverview.value && origin === active.value, frame),
+    );
+  });
+}
+const liveLogLinks = logLinks(true),
+  fileLogLinks = logLinks(false);
 const extensions = computed(() => [
   jumpKey,
   textView.extensions.value,
+  ...(syntax.value === 'log' ? [fileLogLinks] : []),
   ...(syntax.value === 'json' || syntax.value === 'csv' ? [fieldExtensions] : []),
   ...(marks.value?.extensions ?? []),
   ...(semantic.value ? [analysis.extensions.value] : []),
@@ -669,10 +683,20 @@ async function reopen() {
   const [result] = await host.openFiles([{ path: file.path, line: file.line, column: file.column }]);
   if (result?.diagnostic) feedback.error(result.diagnostic, '重新打开文件失败');
 }
+function secondaryFocus() {
+  return document.activeElement?.closest('.code-reading-pane');
+}
 let cycle: TextFile[] = [];
 function shortcut(event: KeyboardEvent) {
   if (event.key === 'Control' || event.key === 'Meta') cycle = [];
   const key = event.key.toLowerCase();
+  if (secondaryFocus()) {
+    if (key === 'f2' || ((event.ctrlKey || event.metaKey) && !event.shiftKey && ['s', 'z', 'y', '.'].includes(key))) return true;
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && key === 'w') {
+      if (!event.repeat) escape();
+      return true;
+    }
+  }
   if (
     (key === '.' || event.code === 'Period') &&
     (event.ctrlKey || event.metaKey) &&
@@ -707,6 +731,7 @@ function shortcut(event: KeyboardEvent) {
     !showOverview.value &&
     !palette.value?.shown &&
     !document.activeElement?.closest('input, textarea, select') &&
+    !secondaryFocus() &&
     textView.shortcut(event)
   )
     return true;

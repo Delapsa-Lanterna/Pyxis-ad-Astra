@@ -2,7 +2,7 @@ import { computed, watch, type Ref } from 'vue';
 import type { useCodeEditorWindow } from './use-code-editor-window';
 import { normalizeFsPath, pathBelongsToRoot } from '@/shared/lib/paths';
 
-export type BuildView = 'output' | 'tasks' | 'deploy';
+export type BuildView = 'output' | 'tasks' | 'deploy' | 'log';
 export function useCodeBuild(
   host: ReturnType<typeof useCodeEditorWindow>,
   overview: Readonly<Ref<boolean>>,
@@ -26,6 +26,7 @@ export function useCodeBuild(
         { name: '选择构建任务', run: () => reveal('tasks') },
         { name: '查看构建输出', run: () => reveal('output') },
         { name: '产物与部署', run: () => reveal('deploy') },
+        { name: '查看游戏日志', run: () => reveal('log') },
       );
     return items;
   });

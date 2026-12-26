@@ -319,3 +319,17 @@
   margin-right: 8px;
   object-fit: contain;
 }
+
+.code-log-link {
+  color: var(--color-primary);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.code-log-tools {
+  gap: 4px;
+  padding: 0 8px 4px;
+}
+.code-game-log > [role='status'] {
+  padding: 0 8px;
+}

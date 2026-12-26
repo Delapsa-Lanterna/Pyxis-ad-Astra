@@ -414,6 +414,7 @@ export function createBrowserWorkspace(
     let result: unknown;
     switch (command) {
       case 'preview_code_files':
+      case 'read_game_log':
       case 'inspect_java_deployment':
       case 'preview_java_deployment':
       case 'deploy_java_artifact':
@@ -421,6 +422,7 @@ export function createBrowserWorkspace(
         const identity = current.context?.identity;
         if (identity?.type !== 'code-editor' || identity.sessionId !== sessionId) throw new Error('文件操作仅适用于当前项目');
         if (command === 'preview_code_files') return previewBrowserFiles(receiver, args.operation as T.CodeFileOperation);
+        if (command === 'read_game_log') return javaProject.gameLog(receiver, args.cursor as T.GameLogCursor | null);
         if (command === 'inspect_java_deployment') return javaProject.inspect(receiver, String(args.target));
         if (command === 'preview_java_deployment')
           return javaProject.preview(receiver, args.artifact as T.JavaDeploy['artifact'], String(args.target));
