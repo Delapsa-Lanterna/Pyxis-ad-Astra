@@ -279,6 +279,17 @@ describe('mod file browser actions and read lifetime', () => {
     expect(vm.view.directories.has('data')).toBe(false);
     expect(vm.view.expanded).toEqual([]);
   });
+  it('shows a new folder when only the deployed file is invalidated', async () => {
+    const { vm } = await open();
+    mocks.directory.mockClear();
+    mocks.directory.mockResolvedValueOnce({ directory: null, entries: [entry('data', 'directory'), entry('jars', 'directory')] });
+    const paths = ['M:/A/jars/sample.jar', 'M:/A/JARS/sub/other.jar'];
+    await projectChangeFixture('s1', { paths, tables: [], entities: [], resources: [], queryScopes: [], session: false });
+    expect(mocks.directory).toHaveBeenCalledExactlyOnceWith('s1', null);
+    expect(vm.view.nodes.map((node) => node.key)).toEqual(['data', 'jars']);
+    await projectChangeFixture('s1', { paths, tables: [], entities: [], resources: [], queryScopes: [], session: false });
+    expect(mocks.directory).toHaveBeenCalledOnce();
+  });
   it('refreshes related loaded directories from saved, renamed and replayed paths', async () => {
     const { vm } = await open();
     await vm.actions.activate('data');

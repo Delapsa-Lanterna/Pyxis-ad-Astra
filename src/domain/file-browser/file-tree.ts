@@ -174,16 +174,40 @@ export function affectedFileDirectories(
   paths: readonly string[],
 ): Array<string | null> {
   const changed = new Set(paths.map(normalizeFsPath));
-  const parents = new Set<string | null>();
+  const loaded = new Map([...directories.keys()].map((path) => [path === null ? null : normalizeFsPath(path), path]));
+  const affected = new Set<string | null>();
+  const folders = new Map<string | null, Set<string>>();
+  for (const [key, directory] of loaded) if (key !== null && inFileBranch(changed, key)) affected.add(directory);
   for (const path of changed) {
-    const slash = path.lastIndexOf('/');
-    parents.add(slash < 0 ? null : path.slice(0, slash));
+    // 写入可能一次创建多层目录，回执只带最终文件路径。最近已读层仅在缺少该分支时刷新。
+    let child = path;
+    while (true) {
+      const slash = child.lastIndexOf('/');
+      const key = slash < 0 ? null : child.slice(0, slash);
+      const directory = loaded.get(key);
+      if (directory !== undefined) {
+        if (child === path) affected.add(directory);
+        else if (!affected.has(directory)) {
+          let known = folders.get(directory);
+          if (!known) {
+            known = new Set(
+              directories
+                .get(directory)!
+                .entries?.filter((entry) => entry.kind === 'directory')
+                .map((entry) => normalizeFsPath(entry.relPath)),
+            );
+            folders.set(directory, known);
+          }
+          if (!known.has(child)) affected.add(directory);
+        }
+        break;
+      }
+      if (key === null) break;
+      child = key;
+    }
   }
   return [...directories.keys()]
-    .filter((directory) => {
-      const key = directory === null ? null : normalizeFsPath(directory);
-      return parents.has(key) || (key !== null && inFileBranch(changed, key));
-    })
+    .filter((directory) => affected.has(directory))
     .sort((a, b) => (a?.split('/').length ?? 0) - (b?.split('/').length ?? 0));
 }
 

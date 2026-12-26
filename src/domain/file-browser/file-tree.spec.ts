@@ -53,6 +53,18 @@ it('finds loaded parents and changed subtrees with Windows case and separator ru
   expect(affectedFileDirectories(directories, ['data/ships/file.wpn'])).toEqual(['data/ships']);
 });
 
+it('reloads the nearest known ancestor of a new folder without revisiting a known collapsed branch', () => {
+  const directories = new Map<string | null, FileDirectoryState>([
+    [null, { entries: [entry('data', 'directory'), entry('graphics', 'directory')], loading: false, error: '' }],
+    ['data', { entries: [entry('data/ships', 'directory')], loading: false, error: '' }],
+  ]);
+  expect(affectedFileDirectories(directories, ['jars/generated/a.jar', 'JARS/b.jar', 'data\\brand\\new\\a.json'])).toEqual([null, 'data']);
+  expect(affectedFileDirectories(directories, ['GRAPHICS/nested/texture.png', 'Data/ships/new.ship'])).toEqual([]);
+  directories.delete(null);
+  expect(affectedFileDirectories(directories, ['jars/file.jar', 'database/file.json'])).toEqual([]);
+  expect(affectedFileDirectories(directories, ['DATA/new/inner/file.txt'])).toEqual(['data']);
+});
+
 describe('file metadata and sorting', () => {
   it('formats byte units, extensions, zero size and local timestamps', () => {
     expect(fileType(entry('README'))).toBe('文件');

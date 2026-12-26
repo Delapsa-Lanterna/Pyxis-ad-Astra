@@ -1124,7 +1124,8 @@ export function createBrowserWorkspace(
       case 'load_text_file': {
         const path = [...receiver.textFiles.keys()].find((path) => normalizeFsPath(path) === normalizeFsPath(String(payload.path)));
         if (!path) {
-          const binary = gameImages.has(String(payload.path)) || gameAudio.has(String(payload.path));
+          const binary =
+            receiver.jars.has(String(payload.path)) || gameImages.has(String(payload.path)) || gameAudio.has(String(payload.path));
           throw Object.assign(new Error(binary ? '该文件为二进制内容' : '文件已删除或移动，' + payload.path), {
             code: binary ? 'text.binary' : 'text.missing',
             location: null,

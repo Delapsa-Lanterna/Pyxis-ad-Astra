@@ -78,6 +78,7 @@ describe('project file operations', () => {
     const installed = await deploy(capture);
     expect(installed.changes).toMatchObject([{ beforeExists: false, afterExists: true, afterBinary: true }]);
     expect(project.version(path).fingerprint).toBe(first.fingerprint);
+    await expect(workspace.invoke(label, 'load_text_file', { path })).rejects.toMatchObject({ code: 'text.binary' });
     expect((await run({ kind: 'read' })).build?.inputsChanged).toBe(false);
     await expect(deploy(capture)).rejects.toThrow('已变化');
     const repeat = await deploy(await review(first.id));
