@@ -1,22 +1,32 @@
-use super::JavaProject;
+use super::tasks::Task;
 use crate::errors::{AppError, AppResult};
 use crate::io;
 use crate::models::java_project::JavaBuildLocation;
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Error, Read, Seek, SeekFrom};
 #[cfg(windows)]
-use std::os::windows::{io::AsRawHandle, process::CommandExt};
+use std::os::windows::{
+    io::AsRawHandle,
+    process::{ChildExt, CommandExt},
+};
 use std::path::Path;
+#[cfg(windows)]
+use std::process::Child;
 use std::process::{Command, ExitStatus, Stdio};
 use std::ptr;
-use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::Duration;
 use tauri::Url;
 #[cfg(windows)]
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HANDLE},
-    System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject},
+    System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
+        QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
+    },
+    System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED, ResumeThread},
 };
 pub(super) const JAVA_ENCODING: [&str; 5] = [
     "-Dfile.encoding=UTF-8",
@@ -26,27 +36,28 @@ pub(super) const JAVA_ENCODING: [&str; 5] = [
     "-Dsun.stderr.encoding=UTF-8",
 ];
 
-pub(super) fn run(entry: &JavaProject, command: &mut Command, log: &Path) -> AppResult<ExitStatus> {
+pub(super) fn run(task: Task<'_>, command: &mut Command, log: &Path) -> AppResult<ExitStatus> {
     let output = OpenOptions::new().create(true).append(true).open(log)?;
     command
+        .stdin(Stdio::null())
         .stdout(Stdio::from(output.try_clone()?))
         .stderr(Stdio::from(output));
     #[cfg(windows)]
-    command.creation_flags(0x08000000);
+    let job = Job::new()?;
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
+    task.check()?;
     let mut child = command
         .spawn()
         .map_err(|error| AppError::context("Start project operation", error.into()).at_path(log))?;
     #[cfg(windows)]
-    let job = match Job::attach(child.as_raw_handle()) {
-        Ok(job) => job,
-        Err(error) => {
-            child.kill()?;
-            child.wait()?;
-            return Err(error);
-        }
-    };
+    if let Err(error) = task.check().and_then(|()| job.start(&child)) {
+        child.kill()?;
+        child.wait()?;
+        return Err(error);
+    }
     let result = loop {
-        if entry.cancelled.load(Ordering::Acquire) {
+        if task.cancelled() {
             #[cfg(windows)]
             job.terminate()?;
             #[cfg(not(windows))]
@@ -58,6 +69,8 @@ pub(super) fn run(entry: &JavaProject, command: &mut Command, log: &Path) -> App
         }
         thread::sleep(Duration::from_millis(30));
     };
+    #[cfg(windows)]
+    job.finish()?;
     result.map_err(Into::into)
 }
 
@@ -208,17 +221,63 @@ fn parse_location(text: &str) -> Option<JavaBuildLocation> {
 struct Job(HANDLE);
 #[cfg(windows)]
 impl Job {
-    fn attach(process: HANDLE) -> AppResult<Self> {
+    fn new() -> AppResult<Self> {
         // The job owns only this invocation's descendants, including disposable Gradle JVMs.
         let job = unsafe { CreateJobObjectW(ptr::null(), ptr::null()) };
         if job.is_null() {
             return Err(Error::last_os_error().into());
         }
         let owned = Self(job);
-        if unsafe { AssignProcessToJobObject(job, process) } == 0 {
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if unsafe {
+            SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                (&raw const limits).cast(),
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+        } == 0
+        {
             return Err(Error::last_os_error().into());
         }
         Ok(owned)
+    }
+    fn start(&self, child: &Child) -> AppResult<()> {
+        // Assign the suspended launcher before its first instruction. Even a short-lived
+        // wrapper cannot start a helper outside the job between spawn and assignment.
+        if unsafe { AssignProcessToJobObject(self.0, child.as_raw_handle()) } == 0
+            || unsafe { ResumeThread(child.main_thread_handle().as_raw_handle()) } == u32::MAX
+        {
+            return Err(Error::last_os_error().into());
+        }
+        Ok(())
+    }
+    fn active(&self) -> AppResult<bool> {
+        let mut status = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        if unsafe {
+            QueryInformationJobObject(
+                self.0,
+                JobObjectBasicAccountingInformation,
+                (&raw mut status).cast(),
+                size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                ptr::null_mut(),
+            )
+        } == 0
+        {
+            return Err(Error::last_os_error().into());
+        }
+        Ok(status.ActiveProcesses > 0)
+    }
+    fn finish(&self) -> AppResult<()> {
+        // The launcher has exited. No owned helper may retain the task log or workspace.
+        if self.active()? {
+            self.terminate()?;
+            while self.active()? {
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+        Ok(())
     }
     fn terminate(&self) -> AppResult<()> {
         if unsafe { TerminateJobObject(self.0, 1) } == 0 {

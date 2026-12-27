@@ -508,7 +508,7 @@ fn cancellation_waits_for_owned_process_and_bounded_log() {
     let owned = Arc::clone(&entry);
     let action = thread::spawn(move || {
         tasks::run_process(
-            &owned,
+            owned.task(),
             Command::new("powershell.exe").args([
                 "-NoProfile",
                 "-Command",
@@ -525,6 +525,42 @@ fn cancellation_waits_for_owned_process_and_bounded_log() {
     );
     fs::write(work.join("large.log"), "x".repeat(20000)).unwrap();
     assert_eq!(process::tail(&work.join("large.log")).unwrap().len(), 8192);
+    work.close().unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn request_cancellation_waits_for_the_build_descendant_to_release_its_file() {
+    let work = TestWorkspace::new("java_request_cancel");
+    let entry = fixture(&work);
+    let log = work.join("operation.log");
+    let lock = work.join("child.lock");
+    let request = AtomicBool::new(false);
+    let command = concat!(
+        "& powershell.exe -NoProfile -NonInteractive -Command '",
+        "$file = [System.IO.File]::Open($env:PYXIS_LOCK, [System.IO.FileMode]::CreateNew); ",
+        "Write-Output ready; Start-Sleep -Seconds 15; $file.Dispose()'",
+    );
+    let (ready, result) = thread::scope(|scope| {
+        let child = scope.spawn(|| {
+            tasks::run_process(
+                tasks::Task::external(&entry, &request),
+                Command::new("powershell.exe")
+                    .args(["-NoProfile", "-NonInteractive", "-Command", command])
+                    .env("PYXIS_LOCK", &lock),
+                &log,
+            )
+        });
+        let ready = (0..500).any(|_| {
+            thread::sleep(Duration::from_millis(20));
+            fs::read_to_string(&log).is_ok_and(|output| output.contains("ready"))
+        });
+        request.store(true, Ordering::Release);
+        (ready, child.join().unwrap())
+    });
+    assert!(ready, "{:?}", fs::read_to_string(&log));
+    assert_eq!(result.unwrap_err().code(), "java_project.cancelled");
+    assert!(fs::File::open(lock).is_ok());
     work.close().unwrap();
 }
 
@@ -634,7 +670,7 @@ fn utf8_log_tail_and_configuration_rejection_preserve_owned_state() {
     let mut entry = fixture(work.as_path());
     Arc::get_mut(&mut entry).unwrap().session = manifest.session_id;
     let error = tasks::operate(
-        &entry,
+        entry.task(),
         "window",
         &JavaProjectOperation::Build {
             tasks: Vec::new(),
@@ -646,7 +682,8 @@ fn utf8_log_tail_and_configuration_rejection_preserve_owned_state() {
     .unwrap_err();
     assert_eq!(error.code(), "java_project.stale");
     assert!(!entry.state.lock().unwrap().snapshot.active);
-    let result = tasks::operate(&entry, "window", &JavaProjectOperation::Detect, None).unwrap();
+    let result =
+        tasks::operate(entry.task(), "window", &JavaProjectOperation::Detect, None).unwrap();
     assert_eq!(result.task_result.phase, JavaTaskPhase::Failed);
     assert!(result.task_result.error.is_some());
     assert_eq!(
@@ -715,7 +752,7 @@ fn live_build_reads_each_dependency_twice_and_reuses_its_description() {
     };
     let key = register_fixture(&root, &entry);
     let before = work_counts::count("read", &library);
-    let (built, versions) = build::run(&entry, &snapshot, &[], &[], false).unwrap();
+    let (built, versions) = build::run(entry.task(), &snapshot, &[], &[], false).unwrap();
     assert_eq!(work_counts::count("read", &library) - before, 2);
     assert!(!built.inputs_changed);
     let canonical_library = io::canonical_path(&library, "Dependency").unwrap();
@@ -781,7 +818,7 @@ fn live_gradle_model_uses_selected_java_and_preserves_sources() {
         fs::read_to_string(root.join("build.gradle")).unwrap(),
         build
     );
-    let built = gradle::run_task(&entry, &snapshot, false, &[":jar".into()], &[]).unwrap();
+    let built = gradle::run_task(entry.task(), &snapshot, false, &[":jar".into()], &[]).unwrap();
     assert_eq!(built.projects[0].artifacts.len(), 1, "{built:?}");
     assert!(!built.inputs_changed);
     assert!(root.join("jars/sample.jar").is_file());
@@ -789,7 +826,7 @@ fn live_gradle_model_uses_selected_java_and_preserves_sources() {
     fs::write(root.join("assets/value.txt"), "before").unwrap();
     fs::write(root.join("build.gradle"),format!("{build}\nsourceSets.main.resources.srcDirs=['assets']\ntasks.named('jar') {{ doLast {{ file('assets/value.txt').text='after' }} }}")).unwrap();
     assert!(
-        gradle::run_task(&entry, &snapshot, false, &[":jar".into()], &[])
+        gradle::run_task(entry.task(), &snapshot, false, &[":jar".into()], &[])
             .unwrap()
             .inputs_changed
     );
@@ -815,7 +852,7 @@ fn live_gradle_model_uses_selected_java_and_preserves_sources() {
     )
     .unwrap();
     assert_eq!(
-        gradle::run_task(&entry, &snapshot, false, &[":jar".into()], &[])
+        gradle::run_task(entry.task(), &snapshot, false, &[":jar".into()], &[])
             .unwrap_err()
             .code(),
         "java_project.execution"
@@ -934,7 +971,7 @@ fn live_gradle_runs_non_java_projects_tasks_and_arguments() {
         |task| task.path == ":child:checkNote" && task.group.as_deref() == Some("verification")
     ));
     let result = gradle::run_task(
-        &entry,
+        entry.task(),
         &snapshot,
         false,
         &[":writeNote".into(), ":child:checkNote".into()],
@@ -946,7 +983,7 @@ fn live_gradle_runs_non_java_projects_tasks_and_arguments() {
         "sample value"
     );
     assert!(result.outputs.iter().any(|path| path.ends_with("note.txt")));
-    assert!(gradle::run_task(&entry, &snapshot, false, &[":absent".into()], &[]).is_err());
+    assert!(gradle::run_task(entry.task(), &snapshot, false, &[":absent".into()], &[]).is_err());
     assert!(
         process::tail(&tasks::log(&entry).unwrap())
             .unwrap()
@@ -986,7 +1023,7 @@ fn live_manual_jar_contains_only_classes_at_target_17_and_preserves_errors() {
     };
     let files = inputs::source_files(&snapshot.sources).unwrap();
     let jar = build::manual(
-        &entry,
+        entry.task(),
         &snapshot,
         &root.join("output"),
         &root.join("build.log"),
@@ -1022,7 +1059,7 @@ fn live_manual_jar_contains_only_classes_at_target_17_and_preserves_errors() {
     .unwrap();
     assert_eq!(
         build::manual(
-            &entry,
+            entry.task(),
             &snapshot,
             &root.join("failure"),
             &root.join("failure.log"),

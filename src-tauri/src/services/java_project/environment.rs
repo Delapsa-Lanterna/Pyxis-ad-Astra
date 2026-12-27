@@ -1,3 +1,4 @@
+use super::headless::{self, Selection};
 use crate::errors::AppResult;
 use crate::services::{app_settings, project};
 use std::path::Path;
@@ -18,5 +19,8 @@ pub fn automatic_java_path(session: Option<&str>, game: Option<&str>) -> AppResu
 }
 
 pub fn selected_java_path(session: &str) -> AppResult<Option<String>> {
+    if let Selection::Launch(selected) = headless::selection()? {
+        return Ok(selected);
+    }
     Ok(app_settings::java_executable()?.or(automatic_java_path(Some(session), None)?))
 }

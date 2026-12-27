@@ -11,6 +11,7 @@ use std::sync::{Arc, LazyLock, Mutex, Weak};
 use tauri::{AppHandle, Manager, Runtime};
 pub mod editor;
 mod environment;
+pub(crate) mod headless;
 pub mod management;
 mod requests;
 mod sessions;

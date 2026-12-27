@@ -1,6 +1,5 @@
-use super::close;
 use super::management::ComponentManagement;
-use super::requests::{checked_response, request, send};
+use super::requests::{checked_response, send};
 use crate::diagnostics;
 use crate::errors::{AppError, AppResult};
 use crate::io::canonical_path;
@@ -84,27 +83,67 @@ pub fn start_for_session<R: Runtime>(
     extras: JavaInputExtras,
 ) -> AppResult<String> {
     let manager = app.state::<Arc<ComponentManagement>>();
+    let runtime = app.state::<Arc<AnalysisRuntime>>();
+    start_project(
+        &runtime,
+        &manager,
+        session_id,
+        java,
+        Launch::Desktop(extras),
+    )
+    .map(|(instance, _)| instance)
+}
+
+pub(super) enum Launch {
+    Desktop(JavaInputExtras),
+    External(JavaInputs),
+}
+
+/// Returns the JVM identity and whether this session already had an open project.
+/// Desktop sessions own their working copies. External queries use the latest disk inputs.
+pub(super) fn start_project(
+    runtime: &AnalysisRuntime,
+    manager: &ComponentManagement,
+    session_id: &str,
+    java: &Path,
+    launch: Launch,
+) -> AppResult<(String, bool)> {
     let _guard = manager.analysis_guard()?;
     let _lifecycle = lifecycle()?;
-    let inputs = inputs_for_session(session_id, &extras)?;
+    let (inputs, extras, desktop) = match launch {
+        Launch::Desktop(extras) => (inputs_for_session(session_id, &extras)?, extras, true),
+        Launch::External(inputs) => (inputs, JavaInputExtras::default(), false),
+    };
     let state = SESSIONS.lock().map_err(|_| {
         AppError::message(
             "java_analysis.session_lock",
             "Java analysis session state unavailable",
         )
     })?;
-    if state.projects.contains_key(session_id) {
-        return Ok(state
+    if let Some(owner) = state.projects.get(session_id).cloned() {
+        let instance = state
             .instance
             .clone()
-            .expect("registered project owns a shared JVM"));
+            .expect("registered project owns a shared JVM");
+        drop(state);
+        if !desktop {
+            let mut owner = owner.lock().map_err(|_| {
+                AppError::message("java_analysis.session_lock", "Java project unavailable")
+            })?;
+            configure_project(runtime, &instance, session_id, &mut owner, inputs)?;
+        }
+        return Ok((instance, true));
     }
     let instance = state.instance.clone();
     drop(state);
     let instance = match instance {
         Some(instance) => instance,
         None => {
-            let selected = app_settings::java_executable()?;
+            let selected = if desktop {
+                app_settings::java_executable()?
+            } else {
+                None
+            };
             let java = canonical_path(
                 selected.as_deref().map(Path::new).unwrap_or(java),
                 "Java executable",
@@ -120,8 +159,8 @@ pub fn start_for_session<R: Runtime>(
         }
     };
     let project_id = format!("session:{session_id}");
-    let response = request(
-        app,
+    let response = send(
+        runtime,
         &instance,
         AnalysisRequest::Open {
             id: json!(session_id),
@@ -142,7 +181,7 @@ pub fn start_for_session<R: Runtime>(
             if state.projects.is_empty() {
                 state.instance = None;
                 drop(state);
-                close(app, &instance)?;
+                runtime.close(&instance)?;
             }
             return Err(error);
         }
@@ -173,12 +212,21 @@ pub fn start_for_session<R: Runtime>(
                 closed: false,
             })),
         );
-    Ok(instance)
+    Ok((instance, false))
 }
 
 /// Executes a versioned request for an already-started Mod, rejecting cross-session projects.
 pub fn request_for_session<R: Runtime>(
     app: &AppHandle<R>,
+    session_id: &str,
+    request: AnalysisRequest,
+) -> AppResult<AnalysisResponse> {
+    request_project(&app.state::<Arc<AnalysisRuntime>>(), session_id, request)
+}
+
+/// Applies the accepted project revision under the same lock as desktop document updates.
+pub(super) fn request_project(
+    runtime: &AnalysisRuntime,
     session_id: &str,
     mut request: AnalysisRequest,
 ) -> AppResult<AnalysisResponse> {
@@ -248,7 +296,7 @@ pub fn request_for_session<R: Runtime>(
         _ => {}
     }
     let operation = request.operation();
-    let mut response = send(&app.state::<Arc<AnalysisRuntime>>(), &instance, request)?;
+    let mut response = send(runtime, &instance, request)?;
     response.queue_wait_milliseconds += queue_wait;
     if let Some(revision) = revision_of(&response) {
         owner.revision = revision;
@@ -358,24 +406,35 @@ fn refresh_owned_references(runtime: &AnalysisRuntime) -> AppResult<()> {
             continue;
         }
         let inputs = inputs_for_session(&session_id, &previous.extras)?;
-        if inputs == previous.inputs {
-            continue;
-        }
-        let configuration = AnalysisRequest::Configure {
-            id: json!(session_id),
-            project: format!("session:{session_id}"),
-            expected_revision: previous.revision,
-            classpath: inputs.classpath.clone(),
-            java_home: inputs.java_home.clone(),
-            language: DEFAULT_LANGUAGE.into(),
-            sources: Some(inputs.sources.clone()),
-        };
-        let response = checked_response(send(runtime, &instance, configuration)?)?;
-        if let Some(next) = revision_of(&response) {
-            diagnostics::info("java_analysis.references_refreshed", &json!({"sessionId":session_id,"modRoot":inputs.mod_root,"revision":next,"sourceRoots":inputs.sources.len(),"jars":inputs.classpath.len(),"references":inputs.referenced_sessions.len()}).to_string());
-            previous.revision = next;
-            previous.inputs = inputs;
-        }
+        configure_project(runtime, &instance, &session_id, &mut previous, inputs)?;
+    }
+    Ok(())
+}
+
+fn configure_project(
+    runtime: &AnalysisRuntime,
+    instance: &str,
+    session_id: &str,
+    previous: &mut SessionProject,
+    inputs: JavaInputs,
+) -> AppResult<()> {
+    if inputs == previous.inputs {
+        return Ok(());
+    }
+    let configuration = AnalysisRequest::Configure {
+        id: json!(session_id),
+        project: format!("session:{session_id}"),
+        expected_revision: previous.revision,
+        classpath: inputs.classpath.clone(),
+        java_home: inputs.java_home.clone(),
+        language: DEFAULT_LANGUAGE.into(),
+        sources: Some(inputs.sources.clone()),
+    };
+    let response = checked_response(send(runtime, instance, configuration)?)?;
+    if let Some(next) = revision_of(&response) {
+        diagnostics::info("java_analysis.references_refreshed", &json!({"sessionId":session_id,"modRoot":inputs.mod_root,"revision":next,"sourceRoots":inputs.sources.len(),"jars":inputs.classpath.len(),"references":inputs.referenced_sessions.len()}).to_string());
+        previous.revision = next;
+        previous.inputs = inputs;
     }
     Ok(())
 }

@@ -23,10 +23,10 @@ struct Target {
     version: FileVersion,
     bytes: u64,
 }
-fn resolve(identity: WindowIdentity, target: &str) -> AppResult<Target> {
-    let (session_id, mod_root) = window_project(identity)?;
-    let project = entry(&session_id)?;
-    let manifest = project::current_project_manifest(&session_id)?;
+fn resolve(session: &str, target: &str) -> AppResult<Target> {
+    let project = entry(session)?;
+    let manifest = project::current_project_manifest(session)?;
+    let mod_root = manifest.mod_root;
     let boundary = FsRootBoundary::new(Path::new(&mod_root), "Deploy root")?;
     let path = artifacts::resolve_jar(&boundary, target)?;
     let settings = project
@@ -76,7 +76,7 @@ fn resolve(identity: WindowIdentity, target: &str) -> AppResult<Target> {
     };
     Ok(Target {
         project,
-        session_id,
+        session_id: session.to_owned(),
         mod_root,
         declared,
         version,
@@ -85,7 +85,8 @@ fn resolve(identity: WindowIdentity, target: &str) -> AppResult<Target> {
 }
 
 pub fn inspect(identity: WindowIdentity, target: &str) -> AppResult<JavaDeployState> {
-    let current = resolve(identity, target)?;
+    let (session, _) = window_project(identity)?;
+    let current = resolve(&session, target)?;
     let history = file_writes(&current.mod_root, &current.version.path, DEPLOY_LABEL)?;
     let build = current
         .project
@@ -176,7 +177,17 @@ pub fn preview(
     artifact: JavaDeploySource,
     target: &str,
 ) -> AppResult<JavaDeployPreview> {
-    let current = resolve(identity, target)?;
+    let (session, _) = window_project(identity)?;
+    preview_for_session(&session, artifact, target)
+}
+
+/// Resolves a registered artifact and authorized target for the ready session.
+pub(super) fn preview_for_session(
+    session: &str,
+    artifact: JavaDeploySource,
+    target: &str,
+) -> AppResult<JavaDeployPreview> {
+    let current = resolve(session, target)?;
     let (source, _) = source(&current, &artifact)?;
     Ok(JavaDeployPreview {
         source,
@@ -193,13 +204,8 @@ pub fn preview(
     })
 }
 pub fn write(input: &JavaDeploy) -> AppResult<WriteResult> {
-    let current = resolve(
-        WindowIdentity::CodeEditor {
-            session_id: input.session_id.clone(),
-            mod_root: input.mod_root.clone(),
-        },
-        &input.target,
-    )?;
+    project::ensure_project_session_mod_root(&input.session_id, &input.mod_root)?;
+    let current = resolve(&input.session_id, &input.target)?;
     // Explicit approval belongs to this exact target, even when another queued write completed first.
     if input.base_versions.as_slice() != slice::from_ref(&current.version) {
         return Err(changed(&current));

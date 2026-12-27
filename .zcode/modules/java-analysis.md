@@ -28,6 +28,7 @@ Java 分析模块管理 Java 17 语法与语义分析、固定第三方依赖、
 - `src-tauri/src/services/app_settings.rs`：自动 Java 路径消费已保存的游戏根。
 - `src-tauri/src/services/java_project.rs`：有效工程源码根与补充依赖。
 - `src-tauri/src/services/java_project/environment.rs`：主程序 Java 路径的统一解析。
+- `src-tauri/src/services/java_project/headless.rs`：无窗口进程的显式 Java 选择与项目相对路径投影。
 - `src-tauri/src/services/java_project/inputs.rs`：当前工程、游戏和引用来源的源码、类路径及指纹。
 - `src-tauri/src/services/project/mod.rs`：当前就绪 Mod 清单及已发布可引用来源。
 - `src-tauri/src/services/project/session.rs`：正式就绪会话清单。
@@ -45,6 +46,7 @@ Java 分析模块管理 Java 17 语法与语义分析、固定第三方依赖、
 ### 装配
 
 - `src-tauri/Cargo.toml`：独立 workspace 成员及应用依赖装配。
+- `src-tauri/src/external/java.rs`：外部查询的启动配置、组件状态与会话释放。
 - `src-tauri/src/lib.rs`：运行态初始化及退出资源交接。
 - `src-tauri/src/services/app_lifecycle.rs`：应用确认关闭后的实例等待与释放。
 - `src-tauri/src/services/code_editor/sources.rs`：正式来源浏览消费共同源码根描述。
@@ -70,6 +72,7 @@ Java 分析模块管理 Java 17 语法与语义分析、固定第三方依赖、
 - 环境自检使用所属短时 JVM，完成进程和读取线程等待后释放工作区。
 - 手动 Java 路径通过完整设置快照保存、镜像及重置，并对下次会话启动和自检生效。
 - 代码窗口身份由命令边界交付，草稿更新限定所属 Mod，引用源码读取限定分析项目的实际来源。
+- 无窗口查询消费正式项目的磁盘源码、引用来源与游戏标准库。依赖状态读取只核对本地清单与文件，安装、修复和移除归组件管理。
 
 ## 链路
 
@@ -86,6 +89,14 @@ Java 分析模块管理 Java 17 语法与语义分析、固定第三方依赖、
 3. 语法或项目请求进入 JDT，结果保留请求身份、文档版本和源码范围。
 4. 实例关闭等待 JVM 与读取线程结束后清理工作区并保留日志。
 5. 应用确认关闭后停止新工作并等待全部所属实例释放。
+
+### 无窗口查询
+
+1. 进程登记配置根，首次查询核对启动时选定的 Java、会话和有效源码根，按正式依赖集启动 JDT。
+2. 同一会话复用分析实例，各次查询按磁盘现状复核源码根、目录联接和引用来源。来源变化按项目修订重配，刷新后同一内容沿用文件版本。
+3. 诊断接纳项目或单份源码，符号接纳文件大纲，定义与引用接纳文件及从零起算的 UTF-16 偏移。
+4. 查询交付修订、文档版本及实际绑定的结果。项目位置按本地、引用 Mod 和相对路径标识，归档位置交付归档内路径、版本及附带源码或反编译来源。
+5. 会话注销释放所属分析项目，进程退出等待管理任务、全部实例及读取线程结束。
 
 ### 组件管理
 

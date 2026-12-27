@@ -1,3 +1,4 @@
+use super::headless::{self, Selection};
 use super::{JavaProject, unavailable};
 use crate::diagnostics;
 use crate::errors::{AppError, AppResult};
@@ -5,6 +6,7 @@ use crate::io::{self, FsRootBoundary};
 use crate::models::java_project::JavaArtifact;
 use crate::models::java_project::JavaProjectSettings;
 use crate::models::windows_path_key;
+use crate::services::project;
 use crate::services::system_open;
 use serde_json::json;
 use std::fs;
@@ -62,16 +64,27 @@ pub(super) fn deploy_targets(settings: &JavaProjectSettings, game_jars: &[String
     targets
 }
 pub(super) fn read_artifact(entry: &JavaProject, id: &str) -> AppResult<(JavaArtifact, Vec<u8>)> {
-    let artifact = entry
-        .state
-        .lock()
-        .map_err(unavailable)?
-        .stored
-        .build
-        .as_ref()
-        .and_then(|build| build.artifacts.iter().find(|item| item.id == id))
-        .cloned()
-        .ok_or_else(|| AppError::message("java_project.artifact", "构建产物已变化，请重新选择"))?;
+    let scope = match headless::selection()? {
+        Selection::Desktop => None,
+        Selection::Launch(_) => Some(project::current_project_manifest(&entry.session)?.mod_root),
+    };
+    let missing = || AppError::message("java_project.artifact", "构建产物已变化，请重新选择");
+    let state = entry.state.lock().map_err(unavailable)?;
+    let build = state.stored.build.as_ref().ok_or_else(missing)?;
+    let artifact = build
+        .artifacts
+        .iter()
+        .find(|item| item.id == id)
+        .ok_or_else(missing)?;
+    if let Some(root) = scope {
+        let configuration = entry
+            .file
+            .parent()
+            .expect("project configuration directory");
+        headless::check_artifact(configuration, &root, build, artifact)?;
+    }
+    let artifact = artifact.clone();
+    drop(state);
     let (version, bytes) = io::read_versioned_bytes(Path::new(&artifact.path))?;
     if version.fingerprint.as_ref() != Some(&artifact.fingerprint) {
         return Err(AppError::message(
@@ -84,7 +97,19 @@ pub(super) fn read_artifact(entry: &JavaProject, id: &str) -> AppResult<(JavaArt
 pub(super) fn locate(entry: &JavaProject, id: &str) -> AppResult<()> {
     system_open::open_path(Path::new(&read_artifact(entry, id)?.0.path))
 }
+
+pub(super) fn task_id(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 pub(super) fn release(entry: &JavaProject, id: &str) -> AppResult<()> {
+    // The previous identity is restored from disk and must designate one owned directory.
+    if !task_id(id) {
+        return Err(AppError::message(
+            "java_project.artifact",
+            "Invalid build directory identity",
+        ));
+    }
     let directory = entry
         .file
         .parent()

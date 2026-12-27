@@ -9,7 +9,7 @@ use hex::encode;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::path::{MAIN_SEPARATOR_STR, Path};
+use std::path::{MAIN_SEPARATOR_STR, Path, PathBuf};
 use walkdir::WalkDir;
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -38,8 +38,12 @@ pub(super) fn paths(root: &str, values: &[String]) -> AppResult<Vec<String>> {
         .collect()
 }
 // Windows verbatim paths require native separators after the wire path round trip.
+pub(super) fn native_path(value: &str) -> PathBuf {
+    PathBuf::from(value.replace('/', MAIN_SEPARATOR_STR))
+}
+
 pub(super) fn walk_project(root: &str) -> WalkDir {
-    WalkDir::new(root.replace('/', MAIN_SEPARATOR_STR)).follow_links(false)
+    WalkDir::new(native_path(root)).follow_links(false)
 }
 
 pub(super) fn build_files(root: &str) -> AppResult<Vec<String>> {

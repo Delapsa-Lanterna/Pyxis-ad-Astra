@@ -1,4 +1,5 @@
 use super::process::JAVA_ENCODING;
+use super::tasks::Task;
 use super::{JavaProject, process, tasks};
 use crate::errors::{AppError, AppResult};
 use crate::io;
@@ -132,25 +133,26 @@ pub(super) fn synchronize(
     online: bool,
     detect: bool,
 ) -> AppResult<Option<GradleModel>> {
-    execute(entry, snapshot, online, detect, None)
+    execute(entry.task(), snapshot, online, detect, None)
 }
 pub(super) fn run_task(
-    entry: &JavaProject,
+    task: Task<'_>,
     snapshot: &JavaProjectSnapshot,
     online: bool,
     tasks: &[String],
     arguments: &[String],
 ) -> AppResult<GradleModel> {
-    execute(entry, snapshot, online, false, Some((tasks, arguments)))?
+    execute(task, snapshot, online, false, Some((tasks, arguments)))?
         .ok_or_else(|| AppError::message("java_project.model", "Gradle 未交付构建结果"))
 }
 fn execute(
-    entry: &JavaProject,
+    task: Task<'_>,
     snapshot: &JavaProjectSnapshot,
     online: bool,
     detect: bool,
     invocation: Option<(&[String], &[String])>,
 ) -> AppResult<Option<GradleModel>> {
+    let entry = task.entry;
     let java = snapshot.java_path.as_ref().ok_or_else(|| {
         AppError::message(
             "java_project.java_missing",
@@ -186,7 +188,7 @@ fn execute(
     let result = (|| {
         if detect && snapshot.mode != "gradle" {
             tasks::run_process(
-                entry,
+                task,
                 Command::new(&java).args(["-XshowSettings:properties", "-version"]),
                 &log,
             )?;
@@ -231,7 +233,7 @@ fn execute(
             .arg("--init-script")
             .arg(script);
         if detect {
-            tasks::run_process(entry, command.arg("--version"), &log)?;
+            tasks::run_process(task, command.arg("--version"), &log)?;
             if !process::tail(&log)?
                 .lines()
                 .any(|line| line.starts_with("Gradle "))
@@ -252,7 +254,7 @@ fn execute(
         if !online {
             command.arg("--offline");
         }
-        tasks::run_process(entry, &mut command, &log)?;
+        tasks::run_process(task, &mut command, &log)?;
         if invocation.is_some_and(|(_, arguments)| {
             arguments.iter().any(|argument| {
                 ["--version", "-v", "--help", "-h", "--status", "--stop"]

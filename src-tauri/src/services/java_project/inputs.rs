@@ -1,4 +1,4 @@
-use super::configuration::walk_project;
+use super::configuration::{native_path, walk_project};
 use super::configured_inputs;
 use crate::errors::{AppError, AppResult};
 use crate::io;
@@ -66,10 +66,10 @@ fn add_manifest(input: &mut JavaInputs, manifest: &ProjectManifest) -> AppResult
     let boundary = FsRootBoundary::new(Path::new(&manifest.mod_root), "Java Mod root")?;
     let (sources, libraries) = configured_inputs(manifest)?;
     for source in sources {
-        append(&mut input.sources, Path::new(&source));
+        append(&mut input.sources, &native_path(&source));
     }
     for library in libraries {
-        append(&mut input.classpath, Path::new(&library));
+        append(&mut input.classpath, &native_path(&library));
     }
     if let Some(jars) = manifest.mod_info.as_ref().and_then(|info| info.get("jars")) {
         for value in jars.as_array().ok_or_else(|| {
@@ -189,6 +189,9 @@ pub(super) fn source_files(roots: &[String]) -> AppResult<Vec<PathBuf>> {
         for entry in walk_project(root) {
             let entry = entry
                 .map_err(|error| AppError::message("java_project.source", error.to_string()))?;
+            // JDT opens all regular Java files under the registered roots. A link the
+            // Rust walker skips must not become an extra source when Java walks again.
+            io::validate_walk_entry(entry.path(), "Java project source")?;
             if entry.file_type().is_file()
                 && entry
                     .path()

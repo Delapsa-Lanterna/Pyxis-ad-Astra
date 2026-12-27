@@ -1,0 +1,452 @@
+use super::{build, initialize, prepare_deploy, preview_deploy, relative, status, task_output};
+use crate::io;
+use crate::models::SaveAction;
+use crate::models::java_project::{
+    GradleModel, GradleTask, JavaArtifact, JavaBuildMode, JavaBuildResult, JavaTaskResult,
+};
+#[cfg(windows)]
+use crate::services::java_project::inputs;
+use crate::services::java_project::{artifacts, entry, persist};
+use crate::services::project::test_support::project_workspace;
+use crate::services::project_sync::release_project_session;
+use crate::services::{project, project_save};
+use crate::test_support;
+#[cfg(windows)]
+use crate::test_support::TestWorkspace;
+use serde_json::{Value, json};
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+
+fn fixture(work: &Path) -> PathBuf {
+    let root = work.join("Mod 空格");
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir(root.join("jars")).unwrap();
+    fs::create_dir_all(work.join("game/starsector-core")).unwrap();
+    fs::create_dir_all(work.join("game/jre/bin")).unwrap();
+    fs::write(work.join("game/jre/bin/java.exe"), "untrusted").unwrap();
+    fs::write(
+        root.join("mod_info.json"),
+        r#"{"id":"sample","jars":["jars/result.jar"]}"#,
+    )
+    .unwrap();
+    fs::write(root.join("src/Entry.java"), "public class Entry {}").unwrap();
+    root
+}
+
+fn open(root: &Path) -> String {
+    project::open_reader_session(root, Some(&root.parent().unwrap().join("game")))
+        .unwrap()
+        .session_id
+}
+
+#[cfg(windows)]
+#[test]
+fn compiler_and_snapshot_paths_share_the_project_identity_and_preserve_file_case() {
+    let root = "//?/D:/Mod 中文";
+    for file in [
+        "d:/mod 中文/src/Entry.java",
+        "D:/Mod 中文/src/Entry.java",
+        r"\\?\D:\Mod 中文\src\Entry.java",
+    ] {
+        assert_eq!(relative(root, file).as_deref(), Some("src/Entry.java"));
+    }
+    for file in [
+        "D:/Mod 中文2/src/Entry.java",
+        "../outside.jar",
+        "D:/Mod 中文/../outside.jar",
+        "C:/Mod 中文/src/Entry.java",
+    ] {
+        assert_eq!(relative(root, file), None);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn project_source_discovery_rejects_links_before_jdt_can_open_them() {
+    let (work, outside, link) = TestWorkspace::junction("java_link", "src/linked");
+    fs::write(outside.join("Entry.java"), "class Outside {}").unwrap();
+    let source = io::forward_slash_path(&work.join("src"));
+    assert_eq!(
+        inputs::source_files(&[source]).unwrap_err().code(),
+        "path.link_rejected"
+    );
+    fs::remove_dir(link).unwrap();
+    work.close().unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn persistent_queries_recheck_source_roots_after_a_passive_status_read() {
+    if test_support::isolated_test() {
+        return;
+    }
+    let (work, outside, link) = TestWorkspace::junction("java_saved_link", "pending");
+    fs::write(outside.join("Other.java"), "class Outside {}").unwrap();
+    let root = fixture(&work);
+    initialize(&work.join("config"), None).unwrap();
+    let session = open(&root);
+    assert_eq!(status(&session, &json!({})).unwrap()["sourceCount"], 1);
+    let linked = root.join("src/linked");
+    fs::rename(link, &linked).unwrap();
+    let request = inputs::inputs_for_session(&session, &Default::default());
+    fs::remove_dir(linked).unwrap();
+    assert_eq!(request.unwrap_err().code(), "path.link_rejected");
+    let inputs = inputs::inputs_for_session(&session, &Default::default()).unwrap();
+    assert_eq!(inputs.sources.len(), 1);
+    assert!(!inputs.sources[0].starts_with("//?/"));
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn build_diagnostics_keep_the_compiler_error_without_private_paths() {
+    let output = concat!(
+        "Exception in thread \"main\" java.nio.file.InvalidPathException: Illegal character [?] in path at index 2: ",
+        r"\\?\C:\private\Java 验收\sources.args",
+        "\r\nD:/private/Source.java:1: error: cannot find symbol\n",
+        r"Task input '\\server\private\classes' is missing",
+        "\n  symbol: class Missing\n",
+    );
+    let diagnostic = task_output(output);
+    assert!(diagnostic.contains("InvalidPathException: Illegal character [?]"));
+    assert!(diagnostic.contains("symbol: class Missing"));
+    assert!(!diagnostic.contains("private"));
+}
+
+#[test]
+fn canonical_configuration_uses_jdk_compatible_build_and_log_paths() {
+    if test_support::isolated_test() {
+        return;
+    }
+    let work = project_workspace("java_headless_config");
+    let root = fixture(&work);
+    let config = work.join("Java 配置");
+    fs::create_dir(&config).unwrap();
+    initialize(&fs::canonicalize(&config).unwrap(), None).unwrap();
+    let session = open(&root);
+    let current = entry(&session).unwrap();
+    let directory = current.file.parent().unwrap();
+    assert!(!directory.to_string_lossy().starts_with(r"\\?\"));
+    fs::create_dir_all(directory).unwrap();
+    assert_eq!(
+        fs::canonicalize(directory).unwrap(),
+        fs::canonicalize(config.join("java-project")).unwrap()
+    );
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn registered_gradle_tasks_require_the_saved_task_path_and_explicit_executable() {
+    if test_support::isolated_test() {
+        return;
+    }
+    let work = project_workspace("java_headless_tasks");
+    let root = fixture(&work);
+    initialize(&work.join("config"), None).unwrap();
+    let session = open(&root);
+    {
+        let current = entry(&session).unwrap();
+        let mut state = current.state.lock().unwrap();
+        state.stored.settings.build_mode = JavaBuildMode::Gradle;
+        state.stored.model = Some(GradleModel {
+            tasks: vec![GradleTask {
+                path: ":project:jar".into(),
+                group: None,
+                description: None,
+            }],
+            ..Default::default()
+        });
+    }
+    let info = status(&session, &json!({})).unwrap();
+    assert_eq!(info["mode"], "gradle");
+    assert_eq!(info["tasks"][0]["path"], ":project:jar");
+    let submit = |tasks: Value| {
+        build(
+            &session,
+            &json!({"configuration":info["configuration"],"confirm":true,"tasks":tasks}),
+            &AtomicBool::new(false),
+        )
+        .unwrap_err()
+    };
+    for tasks in [
+        json!([]),
+        json!(["jar"]),
+        json!([":unknown"]),
+        json!([":project:jar", ":project:jar"]),
+        json!([":project:jar", "--online"]),
+    ] {
+        assert_eq!(submit(tasks).code(), "java_project.invalid_request");
+    }
+    assert_eq!(
+        submit(json!([":project:jar"])).code(),
+        "java_project.java_required"
+    );
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn persisted_task_paths_cannot_select_an_unrelated_log_or_cleanup_directory() {
+    if test_support::isolated_test() {
+        return;
+    }
+    let work = project_workspace("java_headless_task_paths");
+    let config = work.join("config");
+    let root = fixture(&work);
+    initialize(&config, None).unwrap();
+    let session = open(&root);
+    let foreign = config.join("other");
+    fs::create_dir_all(&foreign).unwrap();
+    let log = foreign.join("operation-123.log");
+    fs::write(&log, "outside").unwrap();
+    {
+        let project = entry(&session).unwrap();
+        let mut state = project.state.lock().unwrap();
+        state.stored.last_task = Some(JavaTaskResult {
+            task_id: Some("123".into()),
+            log_path: Some(io::forward_slash_path(&log)),
+            ..Default::default()
+        });
+        persist(&project, &state.stored).unwrap();
+        assert!(artifacts::release(&project, "123/../../other").is_err());
+        assert!(log.exists());
+    }
+    release_project_session(&session).unwrap();
+    let reopened = open(&root);
+    assert_eq!(
+        status(&reopened, &json!({})).unwrap_err().code(),
+        "java_project.task_log"
+    );
+    release_project_session(&reopened).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn reading_the_project_is_passive_and_a_game_directory_is_not_execution_authority() {
+    if test_support::isolated_test() {
+        return;
+    }
+    let work = project_workspace("java_headless_read");
+    let config = work.join("config");
+    let root = fixture(&work);
+    initialize(&config, None).unwrap();
+    let session = open(&root);
+    let result = status(&session, &json!({})).unwrap();
+    assert_eq!(result["mode"], "manual");
+    assert_eq!(result["target"], "17");
+    assert_eq!(result["sourceCount"], 1);
+    assert_eq!(result["sources"], json!(["src"]));
+    assert_eq!(result["primaryJar"], "jars/result.jar");
+    assert_eq!(result["javaConfigured"], false);
+    assert!(!result.to_string().contains("java_headless_read"));
+    let configuration = result["configuration"].as_str().unwrap();
+    for input in [
+        json!({}),
+        json!({"configuration":configuration}),
+        json!({"configuration":configuration,"confirm":false}),
+        json!({"configuration":configuration,"confirm":true,"online":true}),
+        json!({"configuration":configuration,"confirm":true,"arguments":["--help"]}),
+        json!({"configuration":configuration,"confirm":true,"tasks":[":jar"]}),
+        json!({"configuration":configuration,"confirm":true,"java":"java.exe"}),
+    ] {
+        assert!(
+            build(&session, &input, &AtomicBool::new(false)).is_err(),
+            "{input}"
+        );
+    }
+    assert_eq!(
+        build(
+            &session,
+            &json!({"configuration":configuration,"confirm":true}),
+            &AtomicBool::new(false),
+        )
+        .unwrap_err()
+        .code(),
+        "java_project.java_required"
+    );
+    assert_eq!(
+        build(
+            &session,
+            &json!({"configuration":configuration,"confirm":true}),
+            &AtomicBool::new(true),
+        )
+        .unwrap_err()
+        .code(),
+        "java_project.cancelled"
+    );
+    assert!(status(&session, &json!({"path":"outside"})).is_err());
+    assert!(!config.exists());
+    assert!(!root.join("jars/result.jar").exists());
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+fn stored_artifact(session: &str, path: &Path) {
+    let entry = entry(session).unwrap();
+    let mut state = entry.state.lock().unwrap();
+    let bytes = fs::read(path).unwrap();
+    state.stored.build = Some(JavaBuildResult {
+        mode: Default::default(),
+        id: "123".into(),
+        task: "javac + jar".into(),
+        artifacts: vec![JavaArtifact {
+            id: "123:0".into(),
+            path: io::forward_slash_path(path),
+            bytes: bytes.len() as u64,
+            fingerprint: io::fingerprint(&bytes),
+        }],
+        inputs_changed: false,
+        milliseconds: 1.,
+    });
+    persist(&entry, &state.stored).unwrap();
+}
+
+fn approve(preview: &Value) -> Value {
+    json!({"artifactId":preview["artifactId"],"target":preview["target"],
+        "sourceFingerprint":preview["sourceFingerprint"],
+        "targetFingerprint":preview["targetFingerprint"],"confirm":true})
+}
+
+#[test]
+fn deploy_checks_exact_source_and_target_after_reopening_and_at_transaction_time() {
+    if test_support::isolated_test() {
+        return;
+    }
+    let work = project_workspace("java_headless_deploy");
+    let config = work.join("config");
+    let root = fixture(&work);
+    initialize(&config, None).unwrap();
+    let artifact = config.join("java-project/build-123/result.jar");
+    fs::create_dir_all(artifact.parent().unwrap()).unwrap();
+    let bytes = [0x50, 0x4b, 0xff, 0, 42];
+    fs::write(&artifact, bytes).unwrap();
+    let target = root.join("jars/result.jar");
+    let before = fs::read(root.join("mod_info.json")).unwrap();
+    let first = open(&root);
+    stored_artifact(&first, &artifact);
+    release_project_session(&first).unwrap();
+    let session = open(&root);
+    let query = json!({"artifactId":"123:0","target":"jars/result.jar"});
+    let preview = preview_deploy(&session, &query).unwrap();
+    assert_eq!(preview["exists"], false);
+    assert_eq!(preview["sourceFingerprint"], io::fingerprint(&bytes));
+    assert!(preview["targetFingerprint"].is_null());
+    assert!(!preview.to_string().contains("java_headless_deploy"));
+    assert!(!target.exists());
+    for path in [
+        "../outside.jar",
+        "mod_info.json",
+        "jars/private.jar",
+        "jars/a:b.jar",
+    ] {
+        assert!(preview_deploy(&session, &json!({"artifactId":"123:0","target":path})).is_err());
+    }
+    let confirmed = approve(&preview);
+    for field in [
+        "confirm",
+        "targetFingerprint",
+        "sourceFingerprint",
+        "target",
+        "artifactId",
+    ] {
+        let mut missing = confirmed.clone();
+        missing.as_object_mut().unwrap().remove(field);
+        assert!(prepare_deploy(&session, &missing).is_err(), "{field}");
+    }
+    for (field, value) in [
+        ("confirm", json!(false)),
+        ("sourceFingerprint", json!("invalid")),
+        ("targetFingerprint", json!("invalid")),
+        ("artifactId", json!("other")),
+        ("path", json!("outside.jar")),
+    ] {
+        let mut invalid = confirmed.clone();
+        invalid[field] = value;
+        assert!(prepare_deploy(&session, &invalid).is_err(), "{field}");
+    }
+    let queued = prepare_deploy(&session, &confirmed).unwrap();
+    fs::write(&target, "changed").unwrap();
+    assert!(prepare_deploy(&session, &confirmed).is_err());
+    assert!(project_save::execute_save_action(SaveAction::DeployJavaArtifact(queued)).is_err());
+    assert_eq!(fs::read(&target).unwrap(), b"changed");
+    let second = approve(&preview_deploy(&session, &query).unwrap());
+    let queued = prepare_deploy(&session, &second).unwrap();
+    fs::write(&artifact, "changed artifact").unwrap();
+    assert!(project_save::execute_save_action(SaveAction::DeployJavaArtifact(queued)).is_err());
+    assert_eq!(fs::read(&target).unwrap(), b"changed");
+    fs::write(&artifact, bytes).unwrap();
+    let queued = prepare_deploy(&session, &second).unwrap();
+    let saved = project_save::execute_save_action(SaveAction::DeployJavaArtifact(queued)).unwrap();
+    assert_eq!(saved.history.undo_stack.len(), 1);
+    assert_eq!(fs::read(&target).unwrap(), bytes);
+    assert_eq!(fs::read(root.join("mod_info.json")).unwrap(), before);
+    {
+        let project = entry(&session).unwrap();
+        let mut state = project.state.lock().unwrap();
+        state.stored.build.as_mut().unwrap().artifacts[0].id = "124:0".into();
+    }
+    assert!(
+        preview_deploy(
+            &session,
+            &json!({"artifactId":"124:0","target":"jars/result.jar"})
+        )
+        .is_err()
+    );
+    let outside = work.join("outside.jar");
+    fs::write(&outside, bytes).unwrap();
+    stored_artifact(&session, &outside);
+    assert!(preview_deploy(&session, &query).is_err());
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+#[ignore = "run in a separate process with JAVA_PROJECT_TEST_JAVA pointing to a complete JDK"]
+fn live_headless_build_uses_the_selected_jdk_and_preserves_the_last_successful_jar() {
+    let work = project_workspace("java_headless_build");
+    let root = fixture(&work);
+    let java = PathBuf::from(env::var_os("JAVA_PROJECT_TEST_JAVA").unwrap());
+    let config = work.join("Java 配置");
+    fs::create_dir(&config).unwrap();
+    initialize(&fs::canonicalize(&config).unwrap(), Some(&java)).unwrap();
+    let first = open(&root);
+    let info = status(&first, &json!({})).unwrap();
+    let request = json!({"configuration":info["configuration"],"confirm":true});
+    let active = AtomicBool::new(false);
+    let result = build(&first, &request, &active).unwrap();
+    assert_eq!(result["phase"], "succeeded", "{result}");
+    let artifact = &result["build"]["artifacts"][0];
+    assert!(artifact["bytes"].as_u64().unwrap() > 0);
+    let query = json!({"artifactId":artifact["id"],"target":"jars/result.jar"});
+    release_project_session(&first).unwrap();
+    let second = open(&root);
+    let preview = preview_deploy(&second, &query).unwrap();
+    assert_eq!(preview["sourceFingerprint"], artifact["fingerprint"]);
+    fs::write(
+        root.join("src/Entry.java"),
+        "public class Entry { Unknown field; }",
+    )
+    .unwrap();
+    let failed = build(&second, &request, &active).unwrap();
+    assert_eq!(failed["phase"], "failed", "{failed}");
+    assert!(!failed["locations"].as_array().unwrap().is_empty());
+    let output = failed["output"].as_str().unwrap();
+    assert!(output.contains("Unknown"), "{failed}");
+    assert!(!output.contains("java_headless_build"));
+    assert!(status(&second, &json!({})).unwrap().get("output").is_none());
+    assert_eq!(
+        preview_deploy(&second, &query).unwrap()["sourceFingerprint"],
+        artifact["fingerprint"]
+    );
+    fs::write(root.join("build.gradle"), "// changed").unwrap();
+    assert_eq!(
+        build(&second, &request, &active).unwrap_err().code(),
+        "java_project.stale"
+    );
+    assert!(!root.join("jars/result.jar").exists());
+    release_project_session(&second).unwrap();
+    work.close().unwrap();
+}

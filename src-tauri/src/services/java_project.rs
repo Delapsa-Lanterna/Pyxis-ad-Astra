@@ -5,6 +5,7 @@ pub mod deployment;
 pub mod environment;
 pub mod game_log;
 mod gradle;
+pub(crate) mod headless;
 pub mod inputs;
 mod process;
 mod snapshot;
@@ -18,7 +19,9 @@ use crate::models::{ProjectManifest, WindowIdentity, windows_path_case, windows_
 use crate::parsers;
 use crate::services::project;
 use configuration::{StoredProject, build_path, paths, persist};
+use headless::Selection;
 use hex::encode;
+use pyxis_java_analysis::java_path;
 use sha2::{Digest, Sha256};
 use snapshot::describe;
 use std::collections::{BTreeMap, BTreeSet};
@@ -52,7 +55,9 @@ struct JavaProject {
     input_generation: AtomicU64,
 }
 pub fn initialize(directory: &Path) -> AppResult<()> {
-    *ROOT.lock().map_err(unavailable)? = Some(directory.join("java-project"));
+    // The directory supplies javac's @file, class output, jar path and Gradle init script.
+    // A Windows canonical path has a device prefix that java.nio.file rejects.
+    *ROOT.lock().map_err(unavailable)? = Some(java_path(directory).join("java-project"));
     Ok(())
 }
 /// Returns the session and root only for a code window whose project is still open.
@@ -101,7 +106,19 @@ fn entry(session: &str) -> AppResult<Arc<JavaProject>> {
     if let Some(task) = &stored.last_task {
         snapshot.task_result.clone_from(task);
         if let Some(log) = &task.log_path {
-            (snapshot.output, snapshot.locations) = process::completed(Path::new(log))?;
+            let valid = task.task_id.as_deref().is_some_and(|id| {
+                artifacts::task_id(id)
+                    && windows_path_key(&root.join(format!("operation-{id}.log")).to_string_lossy())
+                        == windows_path_key(log)
+            });
+            if !valid {
+                return Err(AppError::message(
+                    "java_project.task_log",
+                    "Task log does not match the recorded build",
+                ));
+            }
+            let log = io::canonical_path(Path::new(log), "Java task log")?;
+            (snapshot.output, snapshot.locations) = process::completed(&log)?;
         }
     }
     let entry = Arc::new(JavaProject {
@@ -124,7 +141,10 @@ fn entry(session: &str) -> AppResult<Arc<JavaProject>> {
 }
 pub fn configured_inputs(manifest: &ProjectManifest) -> AppResult<(Vec<String>, Vec<String>)> {
     let entry = entry(&manifest.session_id)?;
-    let snapshot = describe(&entry, false)?;
+    // Headless sessions have no desktop watcher to invalidate cached input roots.
+    // Recheck the source tree before JDT can open files added after a status query.
+    let refresh = matches!(headless::selection()?, Selection::Launch(_));
+    let snapshot = describe(&entry, refresh)?;
     Ok((
         snapshot
             .sources
@@ -168,10 +188,15 @@ pub fn execute(
             entry.input_generation.fetch_add(1, Ordering::AcqRel);
         }
         JavaProjectAction::Sync { online } => {
-            return operate(&entry, owner, &JavaProjectOperation::Sync { online }, None);
+            return operate(
+                entry.task(),
+                owner,
+                &JavaProjectOperation::Sync { online },
+                None,
+            );
         }
         JavaProjectAction::Detect => {
-            return operate(&entry, owner, &JavaProjectOperation::Detect, None);
+            return operate(entry.task(), owner, &JavaProjectOperation::Detect, None);
         }
         JavaProjectAction::Build {
             tasks,
@@ -180,7 +205,7 @@ pub fn execute(
             configuration,
         } => {
             return operate(
-                &entry,
+                entry.task(),
                 owner,
                 &JavaProjectOperation::Build {
                     tasks,

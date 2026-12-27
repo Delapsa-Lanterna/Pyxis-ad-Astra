@@ -122,6 +122,24 @@ fn live_sessions_share_jvm_and_refresh_only_affected_sources() {
     let changed = analyze(&first);
     assert_eq!(changed["result"]["reparsedFiles"], 1);
     assert_eq!(changed["result"]["errors"], 0);
+    // Reopening a desktop session must retain its working copies and accepted inputs.
+    let extra = work.join("supplemental");
+    fs::create_dir(&extra).unwrap();
+    fs::write(extra.join("Extra.java"), "class Extra { Missing value; }").unwrap();
+    let extras = JavaInputExtras {
+        sources: vec![extra.to_string_lossy().into_owned()],
+        jars: Vec::new(),
+    };
+    assert_eq!(
+        start_for_session(handle, &first, &java, extras).unwrap(),
+        instance
+    );
+    let reopened = analyze(&first);
+    assert_eq!(
+        reopened["result"]["revision"],
+        changed["result"]["revision"]
+    );
+    assert_eq!(reopened["result"]["errors"], 0);
     project_sync::publish_references(
         project::set_reference_sources(&Vec::new()).unwrap(),
         Vec::new(),

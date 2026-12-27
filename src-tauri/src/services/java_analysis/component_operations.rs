@@ -49,7 +49,7 @@ fn directory_size(path: &Path) -> AppResult<u64> {
 }
 
 impl ComponentManagement {
-    pub(super) fn inspect(&self) -> AppResult<(String, u64, u64)> {
+    pub(in crate::services::java_analysis) fn inspect(&self) -> AppResult<(String, u64, u64)> {
         let installation = match self.runtime.verify_dependencies() {
             Ok(()) => "installed",
             Err(error) => dependency_status(&error).ok_or(error)?,

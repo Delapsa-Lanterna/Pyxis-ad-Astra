@@ -1,6 +1,7 @@
 use super::inputs::{JavaInputExtras, inputs_for_session, source_files};
 use super::process::JAVA_ENCODING;
-use super::{JavaProject, gradle, tasks, unavailable};
+use super::tasks::Task;
+use super::{gradle, tasks, unavailable};
 use crate::diagnostics;
 use crate::errors::{AppError, AppResult};
 use crate::io;
@@ -12,7 +13,6 @@ use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 pub(super) fn stamp(
@@ -29,12 +29,14 @@ pub(super) fn stamp(
         .collect()
 }
 pub(super) fn run(
-    entry: &JavaProject,
+    control: Task<'_>,
     snapshot: &JavaProjectSnapshot,
     requested: &[String],
     arguments: &[String],
     online: bool,
 ) -> AppResult<(JavaBuildResult, Vec<FileVersion>)> {
+    control.check()?;
+    let entry = control.entry;
     let started = Instant::now();
     let mut before = stamp(snapshot, &[])?;
     let classpath = if snapshot.mode == "gradle" {
@@ -100,7 +102,7 @@ pub(super) fn run(
                 .collect::<Vec<_>>()
                 .join(" ");
             tasks::stage(entry, &task)?;
-            let model = gradle::run_task(entry, snapshot, online, requested, arguments)?;
+            let model = gradle::run_task(control, snapshot, online, requested, arguments)?;
             (
                 task,
                 model.outputs,
@@ -121,15 +123,13 @@ pub(super) fn run(
             (
                 "javac + jar".into(),
                 vec![manual(
-                    entry, snapshot, &directory, &log, &classpath, &files,
+                    control, snapshot, &directory, &log, &classpath, &files,
                 )?],
                 false,
                 Vec::new(),
             )
         };
-        if entry.cancelled.load(Ordering::Acquire) {
-            return Err(AppError::message("java_project.cancelled", "构建已取消"));
-        }
+        control.check()?;
         let artifacts = paths
             .into_iter()
             .enumerate()
@@ -177,7 +177,7 @@ pub(super) fn run(
     result
 }
 pub(super) fn manual(
-    entry: &JavaProject,
+    control: Task<'_>,
     snapshot: &JavaProjectSnapshot,
     directory: &Path,
     log: &Path,
@@ -222,7 +222,7 @@ pub(super) fn manual(
             .join("\n"),
     )?;
     tasks::run_process(
-        entry,
+        control,
         Command::new(&javac)
             .args(JAVA_ENCODING.map(|option| format!("-J{option}")))
             .args([
@@ -242,7 +242,7 @@ pub(super) fn manual(
     )?;
     let output = directory.join(primary.file_name().expect("JAR filename"));
     tasks::run_process(
-        entry,
+        control,
         Command::new(&jar)
             .args(JAVA_ENCODING.map(|option| format!("-J{option}")))
             .args(["--create", "--file"])

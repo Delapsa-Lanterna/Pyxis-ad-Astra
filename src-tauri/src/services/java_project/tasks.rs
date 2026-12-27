@@ -10,9 +10,52 @@ use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+/// A cancellation request belongs to one invocation. Closing a project also stops
+/// its active task, without transferring a cancelled client's flag to later work.
+#[derive(Clone, Copy)]
+pub(super) struct Task<'a> {
+    pub(super) entry: &'a JavaProject,
+    request: Option<&'a AtomicBool>,
+}
+
+impl JavaProject {
+    pub(super) fn task(&self) -> Task<'_> {
+        Task {
+            entry: self,
+            request: None,
+        }
+    }
+}
+
+impl<'a> Task<'a> {
+    pub(super) fn external(entry: &'a JavaProject, request: &'a AtomicBool) -> Self {
+        Self {
+            entry,
+            request: Some(request),
+        }
+    }
+
+    pub(super) fn cancelled(self) -> bool {
+        self.entry.cancelled.load(Ordering::Acquire)
+            || self
+                .request
+                .is_some_and(|flag| flag.load(Ordering::Acquire))
+    }
+
+    pub(super) fn check(self) -> AppResult<()> {
+        if self.cancelled() {
+            return Err(AppError::message(
+                "java_project.cancelled",
+                "Project operation cancelled",
+            ));
+        }
+        Ok(())
+    }
+}
 
 #[derive(Default)]
 pub(super) struct TaskReceipt {
@@ -60,21 +103,17 @@ pub(super) fn stage(entry: &JavaProject, task: &str) -> AppResult<()> {
     });
     Ok(())
 }
-pub(super) fn run_process(entry: &JavaProject, command: &mut Command, log: &Path) -> AppResult<()> {
-    let status = process::run(entry, command, log)?;
-    entry
+pub(super) fn run_process(task: Task<'_>, command: &mut Command, log: &Path) -> AppResult<()> {
+    task.check()?;
+    let status = process::run(task, command, log)?;
+    task.entry
         .state
         .lock()
         .map_err(unavailable)?
         .snapshot
         .task_result
         .exit_code = status.code();
-    if entry.cancelled.load(Ordering::Acquire) {
-        return Err(AppError::message(
-            "java_project.cancelled",
-            "Project operation cancelled",
-        ));
-    }
+    task.check()?;
     if status.success() {
         return Ok(());
     }
@@ -98,11 +137,12 @@ pub(super) fn run_process(entry: &JavaProject, command: &mut Command, log: &Path
     })
 }
 pub(super) fn operate(
-    entry: &Arc<JavaProject>,
+    task: Task<'_>,
     owner: &str,
     operation: &JavaProjectOperation,
     expected: Option<&str>,
 ) -> AppResult<JavaProjectSnapshot> {
+    let entry = task.entry;
     let snapshot = describe(entry, true)?;
     let captured = snapshot.configuration.clone();
     let online = match operation {
@@ -188,8 +228,11 @@ pub(super) fn operate(
             JavaProjectOperation::Build {
                 tasks, arguments, ..
             } => {
-                let (result, versions) = build::run(entry, &snapshot, tasks, arguments, online)?;
+                let (result, versions) = build::run(task, &snapshot, tasks, arguments, online)?;
                 let mut state = entry.state.lock().map_err(unavailable)?;
+                // Publication starts here. A later request must leave the accepted
+                // artifact and its persisted build record together.
+                task.check()?;
                 let mut stored = state.stored.clone();
                 let previous = stored.build.replace(result);
                 stored.build_versions = versions;
@@ -250,7 +293,11 @@ pub(super) fn operate(
         state.snapshot.output = output;
         state.snapshot.locations = locations;
     }));
-    state.snapshot.task_result.phase = if entry.cancelled.load(Ordering::Acquire) {
+    state.snapshot.task_result.phase = if entry.cancelled.load(Ordering::Acquire)
+        || result
+            .as_ref()
+            .is_err_and(|error| error.code() == "java_project.cancelled")
+    {
         JavaTaskPhase::Cancelled
     } else if result.is_ok() {
         JavaTaskPhase::Succeeded
