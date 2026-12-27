@@ -109,7 +109,7 @@ fn handle(
         check_write_grant(&runtime.options, &request.input)?;
     }
     if tool.access != Access::Apply {
-        return execute_local(&mut runtime, &tool, &request.input, confirm);
+        return execute_local(&mut runtime, &tool, &request.input, |_| confirm());
     }
     app_lifecycle::with_external_write_guard(app, &ids, |verify_windows| {
         let _pause = project::hold_session_openings()?;
@@ -122,7 +122,7 @@ fn handle(
         }
         desktop.options.delete = request.delete;
         desktop.options.replace = request.replace;
-        execute_local(&mut desktop, &tool, &request.input, || {
+        execute_local(&mut desktop, &tool, &request.input, |_| {
             confirm()?;
             verify_windows()
         })

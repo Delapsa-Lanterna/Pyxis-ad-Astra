@@ -5,6 +5,7 @@ use crate::services::project::test_support::project_workspace;
 use crate::services::{project, project_sync};
 use serde_json::{Value, json};
 use std::fs;
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -27,7 +28,9 @@ fn desktop_confirmation_is_after_validation_and_before_the_first_disk_change() {
         plan["planId"].as_str().unwrap(),
         &AtomicBool::new(false),
         false,
-        || {
+        |changes| {
+            assert_eq!(changes.len(), 1);
+            assert!(Path::new(&changes[0].after_path).ends_with(CSV));
             assert_eq!(fs::read_to_string(root.join(CSV)).unwrap(), TABLE);
             Err(AppError::message(
                 "plan.cancelled",
@@ -43,7 +46,7 @@ fn desktop_confirmation_is_after_validation_and_before_the_first_disk_change() {
         "stale",
         &AtomicBool::new(false),
         false,
-        || panic!("stale plans must not request publication"),
+        |_| panic!("stale plans must not request publication"),
     );
     assert_eq!(result.unwrap_err().code(), "plan.stale");
     project_sync::release_project_session(&session).unwrap();
@@ -79,7 +82,15 @@ fn selecting_an_existing_spec_needs_delete_permission_when_it_removes_the_origin
             .unwrap()
             .contains("old,Original")
     );
-    let allowed = apply(&session, &ops, id, &AtomicBool::new(false), true, || Ok(())).unwrap();
+    let allowed = apply(
+        &session,
+        &ops,
+        id,
+        &AtomicBool::new(false),
+        true,
+        |_| Ok(()),
+    )
+    .unwrap();
     assert_eq!(allowed["verified"], true);
     assert!(!old.exists());
     assert_eq!(
@@ -136,7 +147,7 @@ fn apply_without_delete(
     id: &str,
     cancelled: &AtomicBool,
 ) -> AppResult<Value> {
-    apply(session, operations, id, cancelled, false, || Ok(()))
+    apply(session, operations, id, cancelled, false, |_| Ok(()))
 }
 
 const CSV: &str = "data/weapons/weapon_data.csv";

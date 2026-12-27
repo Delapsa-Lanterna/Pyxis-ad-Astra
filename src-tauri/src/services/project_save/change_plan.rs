@@ -202,7 +202,7 @@ pub(crate) fn apply(
     id: &str,
     cancelled: &AtomicBool,
     allow_delete: bool,
-    confirm: impl FnOnce() -> AppResult<()>,
+    confirm: impl FnOnce(&[FileChangeRecord]) -> AppResult<()>,
 ) -> AppResult<Value> {
     let manifest = project::current_project_manifest(session)?;
     let owner = io::try_claim_project(Path::new(&manifest.mod_root))?.ok_or_else(|| {
@@ -250,7 +250,15 @@ pub(crate) fn apply(
                 "Cancelled before publication",
             ));
         }
-        confirm()?;
+        confirm(builder.staged_changes())?;
+        // A desktop round trip may outlive a root replacement or a client cancellation.
+        project::current_project_manifest(session)?;
+        if cancelled.load(Ordering::Acquire) {
+            return Err(AppError::message(
+                "plan.cancelled",
+                "Cancelled before publication",
+            ));
+        }
         let mut written = WriteResult::from_changes(builder.apply()?);
         written.identity_changes = identities;
         let committed = transaction.commit(written, "应用外部修改")?;
