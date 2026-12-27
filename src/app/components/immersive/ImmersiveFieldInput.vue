@@ -18,7 +18,7 @@
     <n-input
       class="ui-field-autosize immersive-field-autosize"
       :disabled="disabled"
-      :placeholder="inheritedValue !== undefined ? schemaStringValue(inheritedValue) : field.inheritOnEmpty ? '空白继承' : undefined"
+      :placeholder="inheritedValue !== undefined ? inputText(inheritedValue) : field.inheritOnEmpty ? '空白继承' : undefined"
       v-else
       ref="input"
       :value="raw"
@@ -59,6 +59,10 @@ const props = defineProps<{
   disabled?: boolean;
 }>();
 const emit = defineEmits<{ update: [update: SchemaFieldUpdate] }>();
+function inputText(value: unknown) {
+  const exact = props.field.sourceInteger;
+  return exact !== undefined && Number(exact) === value ? exact : schemaStringValue(value);
+}
 const input = ref<{ focus: () => void } | null>(null);
 const mode = useFieldEditMode();
 const jsonShape = computed(() => (props.field.schema.type === 'array' ? 'array' : props.field.schema.type === 'object' ? 'object' : null));
@@ -69,7 +73,7 @@ const { raw, invalid, update } = useRawFieldInput<unknown>({
   key: props.inputKey,
   path: JSON.stringify([props.field.recordKey, props.field.schema.key]),
   label: props.field.schema.label,
-  text: () => (jsonShape.value ? formatJsonInput(props.value, jsonShape.value) : schemaStringValue(props.value)),
+  text: () => (jsonShape.value ? formatJsonInput(props.value, jsonShape.value) : inputText(props.value)),
   convert: (text) => {
     if ((props.field.inheritOnEmpty || props.inheritedValue !== undefined) && !text.trim()) return { kind: 'remove' };
     if (props.field.column) {

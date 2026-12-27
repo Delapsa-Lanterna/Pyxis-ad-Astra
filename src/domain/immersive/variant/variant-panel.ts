@@ -147,16 +147,22 @@ function adjustedFlux(base: number, count: number, increment: number) {
 }
 
 // JSONObject.getInt narrows stored Long values by their low bits, but saturates doubles and numeric strings.
-function fluxAllocation(record: JointEditRecord, hull: JointHull, variant: Readonly<RowData>, key: 'fluxVents' | 'fluxCapacitors') {
+function fluxAllocation(
+  record: JointEditRecord,
+  hull: JointHull,
+  variant: Readonly<RowData>,
+  key: 'fluxVents' | 'fluxCapacitors',
+): { count: number; sourceInteger?: string } {
   const value = variant[key] ?? 0;
-  if (typeof value !== 'number') return readGameInt32(schemaStringValue(value)) ?? NaN;
-  if (value >= -2147483648 && value <= 2147483647) return gameInt32(value);
+  if (typeof value !== 'number') return { count: readGameInt32(schemaStringValue(value)) ?? NaN };
+  if (value >= -2147483648 && value <= 2147483647) return { count: gameInt32(value) };
   const content = record.document?.content;
   const local = content?.kind === 'object' ? content.value.find(([name]) => name === key)?.[1] : undefined;
   const field = hull.fluxNumbers?.[key] ?? local;
-  if (field?.kind === 'integer' && Number(field.value) === value) return Number(BigInt.asIntN(32, BigInt(field.value)));
-  if (field?.kind === 'float' && floatValue(field.value) === value) return gameInt32(value);
-  return Number.isSafeInteger(value) ? signedOp(value) : gameInt32(value);
+  if (field?.kind === 'integer' && Number(field.value) === value)
+    return { count: Number(BigInt.asIntN(32, BigInt(field.value))), sourceInteger: field.value };
+  if (field?.kind === 'float' && floatValue(field.value) === value) return { count: gameInt32(value) };
+  return { count: Number.isSafeInteger(value) ? signedOp(value) : gameInt32(value) };
 }
 
 export function projectVariantPanel(
@@ -204,16 +210,17 @@ export function projectVariantPanel(
       };
       const hullSize = schemaStringValue(spec.hullSize);
       const declared = getSchema('variant')!.sections!.flatMap((section) => section.fields);
-      const field = (name: string, label: string): ImmersiveField => ({
+      const field = (name: string, label: string, sourceInteger?: string): ImmersiveField => ({
         id: role + '/' + name,
         recordKey: key,
+        sourceInteger,
         schema: { ...declared.find((field) => field.key === name)!, label },
       });
-      const vf = (name: string, label: string): ImmersiveStat => ({
+      const vf = (name: string, label: string, sourceInteger?: string): ImmersiveStat => ({
         id: role + '/' + name,
         label,
-        display: schemaStringValue(variant[name]),
-        fields: [field(name, label)],
+        display: sourceInteger ?? schemaStringValue(variant[name]),
+        fields: [field(name, label, sourceInteger)],
       });
       const name = vf('displayName', '装配名称');
       name.font = 'ship-title';
@@ -222,7 +229,9 @@ export function projectVariantPanel(
       hullField.fields[0]!.schema.source = 'hull:ids';
       hullField.fields[0]!.schema.required = true;
       hullField.fields[0]!.handoff = true;
-      const fields = [name, hullField, vf('fluxCapacitors', '幅能寄存器'), vf('fluxVents', '耗散通道')];
+      const { count: vents, sourceInteger: ventSource } = fluxAllocation(record, hull, variant, 'fluxVents');
+      const { count: capacitors, sourceInteger: capacitorSource } = fluxAllocation(record, hull, variant, 'fluxCapacitors');
+      const fields = [name, hullField, vf('fluxCapacitors', '幅能寄存器', capacitorSource), vf('fluxVents', '耗散通道', ventSource)];
       fields[2]!.font = 'ship-title';
       fields[3]!.font = 'ship-title';
       const problem = (code: string, path: string, message: string): FieldProblem => ({
@@ -375,8 +384,6 @@ export function projectVariantPanel(
           icon: row?.resourceRefs.icon ?? null,
         };
       });
-      const vents = fluxAllocation(record, hull, variant, 'fluxVents'),
-        capacitors = fluxAllocation(record, hull, variant, 'fluxCapacitors');
       const settings = graph.referenceSettings.values;
       const capacityBase = base('max flux'),
         dissipationBase = base('flux dissipation');

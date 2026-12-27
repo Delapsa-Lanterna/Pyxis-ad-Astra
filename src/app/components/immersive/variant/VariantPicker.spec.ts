@@ -459,6 +459,20 @@ describe('variant candidate picker', () => {
     if (problem) expect(appFeedback.info).toHaveBeenCalledWith(expect.stringContaining(problem));
     else expect(appFeedback.info).not.toHaveBeenCalled();
   });
+  it.each([Number.MAX_SAFE_INTEGER, Number('9223372036854775807')])('stops an unsafe allocation step from %s', async (fluxVents) => {
+    const own = harness('weapons', 2, false, [], '', true);
+    onTestFinished(() => own.wrapper.unmount());
+    own.displayValues.value = {
+      ...own.displayValues.value,
+      variant: { state: 'present', value: { ...jointObject(own.displayValues.value.variant), fluxVents } },
+    };
+    appFeedback.choose.mockResolvedValueOnce('allow');
+    await own.wrapper.get('.test-vent-step').trigger('click');
+    await flushPromises();
+    expect(own.vm.updateVariant).not.toHaveBeenCalled();
+    expect(appFeedback.choose).not.toHaveBeenCalled();
+    expect(appFeedback.info).toHaveBeenCalledWith(expect.stringContaining('整数'));
+  });
   it('confirms the first allocation above the hull limit once per editor window', async () => {
     const own = harness('weapons', 2, false, [], '', true);
     const variant = own.wrapper.findComponent(VariantImmersivePanel).props('panel').variants[0]!;

@@ -15,6 +15,9 @@ import { jointFixtureValues } from '@/test/fixtures/joint-edit/joint-record';
 import { projectShipPanel } from '@/domain/immersive/ship/ship-panel';
 import { projectWeaponPanel } from '@/domain/immersive/weapon/weapon-panel';
 import { weaponJointFixture } from '@/test/fixtures/joint-edit/weapon-joint-edit';
+import { variantJointFixture } from '@/test/fixtures/joint-edit/variant-joint-edit';
+import { projectVariantPanel } from '@/domain/immersive/variant/variant-panel';
+import { immersiveDisplayValues } from '@/domain/immersive/source-records';
 import { updateImmersiveField, type ImmersiveFieldChange } from '@/domain/immersive/fields';
 import ImmersiveFieldPopover from './ImmersiveFieldPopover.vue';
 const feedback = vi.hoisted(() => ({ error: vi.fn() }));
@@ -72,6 +75,63 @@ function harness(id = 'hitpoints', missing = false, skin = false, baseReadonly =
   return { wrapper, inputs, values, active };
 }
 describe('immersive raw field popover', () => {
+  it.each([false, true])('shows a retained long in the allocation input (inherited=%s)', async (inherited) => {
+    const snapshot = variantJointFixture(),
+      record = snapshot.records.find((item) => item.key === 'variant')!;
+    const exact = { kind: 'integer' as const, value: '9223372036854775807' };
+    const value = Number(exact.value);
+    const local = { ...jointObject(record.value) };
+    if (inherited) {
+      delete local.fluxVents;
+      record.composition = {
+        replace: false,
+        excluded: [],
+        layers: [
+          { data: { fluxVents: value }, source: { ...record.source!, source: 'core' }, version: record.sourceVersion!, replace: false },
+        ],
+      };
+      snapshot.variants.variant!.fluxNumbers = { fluxVents: exact };
+    } else {
+      local.fluxVents = value;
+      record.document!.content = { kind: 'object', value: [['fluxVents', exact]] };
+    }
+    record.value = { state: 'present', value: local };
+    const values = jointFixtureValues(snapshot);
+    const stat = projectVariantPanel(snapshot, immersiveDisplayValues(snapshot, values)).variants[0]!.fields[3]!;
+    const inputs = createFieldInputs(ref('variant'));
+    const onUpdate = vi.fn();
+    const wrapper = mount(
+      {
+        setup() {
+          provideFieldInputs(inputs);
+          return () =>
+            h(ImmersiveFieldPopover, {
+              stat,
+              snapshot,
+              values,
+              active: true,
+              runtimeContext: { sessionId: 's', modRoot: 'M:/mod' },
+              onUpdate,
+            });
+        },
+      },
+      { global: { components: { NInput, NSelect, NButton } } },
+    );
+    try {
+      const input = wrapper.get<HTMLInputElement>('input');
+      expect(inherited ? input.element.placeholder : input.element.value).toBe(exact.value);
+      await inputs.commit();
+      expect(onUpdate).not.toHaveBeenCalled();
+      await input.setValue('9223372036854775806');
+      await expect(inputs.commit()).rejects.toMatchObject({ action: 'commit-field-inputs' });
+      await input.setValue('8');
+      await inputs.commit();
+      expect(onUpdate).toHaveBeenCalledWith([expect.objectContaining({ update: { kind: 'set', value: 8 } })]);
+    } finally {
+      wrapper.unmount();
+      inputs.release();
+    }
+  });
   it('uses the declared integer rule and preserves the OP original through one input batch', async () => {
     const snapshot = weaponJointFixture(),
       values = shallowRef(jointFixtureValues(snapshot));

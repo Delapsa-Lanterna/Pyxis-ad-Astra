@@ -593,6 +593,10 @@ async function step(field: string, delta: number): Promise<boolean> {
   const key = variant.key,
     currentValue = Number(jointObject(props.vm.displayValues.value[key])[field] ?? 0);
   if (delta < 0 && currentValue <= 0) return false;
+  if (!Number.isSafeInteger(currentValue) || !Number.isSafeInteger(currentValue + delta)) {
+    feedback.info('无法逐点调整当前幅能分配。请点击数值，输入有效整数。');
+    return false;
+  }
   if (delta > 0 && currentValue + delta > variant.fluxLimit && !fluxLimitAuthorized) {
     if (fluxLimitPromptPending) return false;
     fluxLimitPromptPending = true;

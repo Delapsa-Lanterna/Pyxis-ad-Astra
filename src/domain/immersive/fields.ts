@@ -49,6 +49,7 @@ export interface ImmersiveField {
   handoff?: boolean;
   moduleSlot?: string;
   moduleOrder?: string[][];
+  sourceInteger?: string;
 }
 export interface ImmersiveFieldChange {
   field: ImmersiveField;

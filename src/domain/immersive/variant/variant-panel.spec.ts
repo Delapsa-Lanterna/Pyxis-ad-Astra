@@ -321,8 +321,10 @@ describe('variant base configuration projection', () => {
     variant.value = { state: 'present', value: data };
     variant.document!.content = { kind: 'object', value: [['fluxVents', { kind: 'integer', value: '9223372036854775807' }]] };
     expect(projectVariantPanel(snapshot, {}).variants[0]!.vents).toBe(-1);
+    expect(projectVariantPanel(snapshot, {}).variants[0]!.fields[3]!.display).toBe('9223372036854775807');
     const draft = { state: 'present' as const, value: { ...data, fluxVents: 5 } };
     expect(projectVariantPanel(snapshot, { variant: draft }).variants[0]!.vents).toBe(5);
+    expect(projectVariantPanel(snapshot, { variant: draft }).variants[0]!.fields[3]!.display).toBe('5');
     expect(data.fluxVents).toBe(Number('9223372036854775807'));
   });
   it('reads each installed cost through the original loader and keeps the editable source unchanged', () => {
