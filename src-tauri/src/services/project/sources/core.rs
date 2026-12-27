@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, Weak};
 
 const WEAPON_SOURCE_DIRS: &[&str] = &["data/weapons", "data/shipsystems/wpn"];
 const PROJECTILE_SOURCE_DIRS: &[&str] = &["data/weapons/proj", "data/shipsystems/proj"];
@@ -72,6 +72,20 @@ struct CoreCacheEntry {
     dirty: bool,
     sources: SourceReader,
     failed_products: BTreeSet<&'static str>,
+}
+
+// Products are immutable once loaded. Invalidating a root installs a new
+// cache entry, including when a previously missing file becomes available.
+pub(in crate::services::project) struct CatalogGeneration(Weak<Mutex<CoreCacheEntry>>);
+
+impl PartialEq for CatalogGeneration {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
+}
+
+pub(in crate::services::project) fn catalog_generation(game: &str) -> AppResult<CatalogGeneration> {
+    Ok(CatalogGeneration(Arc::downgrade(&core_cache_handle(game)?)))
 }
 
 static CORE_CACHES: LazyLock<Mutex<BTreeMap<String, Arc<Mutex<CoreCacheEntry>>>>> =

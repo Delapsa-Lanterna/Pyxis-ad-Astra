@@ -1,7 +1,12 @@
-use super::{Access, Options, capabilities, entry, output, scope_error};
+use super::{Access, Options, Runtime, capabilities, entry, execute, output, scope_error};
 use crate::errors::AppError;
+use crate::models::{InvalidatedResourceScope, ResourceSource};
+use crate::services::project;
+use crate::services::project::test_support::project_workspace;
+use crate::test_support::{isolated_test, work_counts};
 use serde_json::{Value, json};
 use std::collections::HashSet;
+use std::{fs, slice};
 
 #[test]
 fn a_failed_output_preserves_the_publication_state_without_replaying_it() {
@@ -66,6 +71,118 @@ fn cleanup_failure_cannot_replace_committed_delivery_details() {
         entry::finish(Ok(()), cleanup()).unwrap_err().0["code"],
         "test.cleanup"
     );
+}
+
+#[test]
+fn reference_pages_and_impact_share_only_the_current_project_index() {
+    if isolated_test() {
+        return;
+    }
+    let work = project_workspace("reference_grant");
+    let owner = work.join("owner");
+    let peer = work.join("peer");
+    let core = work.join("starsector-core");
+    let table = "data/hulls/wing_data.csv";
+    for path in [&owner, &peer, &core] {
+        fs::create_dir_all(path.join("data/hulls")).unwrap();
+    }
+    fs::create_dir_all(owner.join("data/variants")).unwrap();
+    fs::write(
+        owner.join("data/variants/v.variant"),
+        r#"{"variantId":"v","hullId":"h"}"#,
+    )
+    .unwrap();
+    fs::write(owner.join(table), "id,variant\none,v\ntwo,v\n").unwrap();
+    fs::write(peer.join("mod_info.json"), r#"{"id":"peer"}"#).unwrap();
+    fs::create_dir_all(peer.join("data/variants")).unwrap();
+    fs::write(
+        peer.join("data/variants/follower.variant"),
+        r#"{"variantId":"follower","hullId":"h"}"#,
+    )
+    .unwrap();
+    fs::write(peer.join(table), "id,variant\nthree,v\n").unwrap();
+    fs::write(core.join(table), "id,variant\nfour,v\n").unwrap();
+
+    let mut runtime = Runtime::new(Options::default(), false);
+    let session = project::open_reader_session(&owner, Some(&work)).unwrap();
+    let id = session.session_id.clone();
+    runtime.sessions.push(session);
+    let tools = capabilities(&runtime.options, true);
+    let call = |runtime: &mut Runtime, name: &str, input: &Value| {
+        let tool = tools.iter().find(|tool| tool.name == name).unwrap();
+        execute(runtime, tool, input).unwrap_or_else(|error| error.0)
+    };
+    let find = "references_find";
+    let impact = "references_impact";
+    let mut page = json!({"kind":"variant","id":"v","limit":1,"direction":"incoming"});
+    let first = call(&mut runtime, find, &page);
+    assert_eq!(first["total"], 2, "{first}");
+    assert_eq!(first["incoming"][0]["author"]["id"], "one");
+    page["cursor"] = first["nextCursor"].clone();
+    let second = call(&mut runtime, find, &page);
+    assert_eq!(second["incoming"][0]["author"]["id"], "two");
+    let target = json!({"kind":"variant","id":"v"});
+    assert_eq!(call(&mut runtime, impact, &target)["total"], 2);
+    let wing = json!({"kind":"wing","id":"four","source":"core"});
+    assert_eq!(
+        call(&mut runtime, find, &wing)["outgoing"][0]["missing"],
+        true
+    );
+    let initial = work_counts::count("reference-index", &owner);
+
+    fs::write(owner.join(table), "id,variant\none,other\ntwo,v\n").unwrap();
+    project::refresh_project_sources(
+        &id,
+        vec![InvalidatedResourceScope {
+            source: ResourceSource::Mod,
+            rel_path: table.into(),
+        }],
+    )
+    .unwrap();
+    assert_eq!(
+        call(&mut runtime, find, &page)["code"],
+        "entity.stale_cursor"
+    );
+    let changed = call(&mut runtime, impact, &target);
+    assert_eq!(changed["total"], 1);
+    assert_eq!(changed["affected"][0]["record"]["id"], "two");
+    let local = work_counts::count("reference-index", &owner);
+
+    let reference = project::open_reader_session(&peer, None).unwrap();
+    let peer_id = reference.session_id.clone();
+    runtime.sessions.push(reference);
+    project::set_reference_sources(slice::from_ref(&peer_id)).unwrap();
+    let from_peer = json!({"kind":"wing","id":"three","source":"reference:peer"});
+    assert_eq!(
+        call(&mut runtime, find, &from_peer)["records"][0]["source"]["modId"],
+        "peer"
+    );
+    let follower = json!({"kind":"variant","id":"follower"});
+    assert_eq!(
+        call(&mut runtime, find, &follower)["records"][0]["source"]["compositionScope"],
+        "preceding"
+    );
+    project::set_reference_order(vec![id, peer_id]).unwrap();
+    assert_eq!(
+        call(&mut runtime, find, &follower)["records"][0]["source"]["compositionScope"],
+        "following"
+    );
+    project::set_reference_sources(&[]).unwrap();
+    assert_eq!(
+        call(&mut runtime, find, &from_peer)["code"],
+        "entity.source_unavailable"
+    );
+    assert_eq!(call(&mut runtime, impact, &target), changed);
+
+    fs::write(core.join(table), "id,variant\nfive,v\n").unwrap();
+    project::invalidate_core_cache(&work.to_string_lossy()).unwrap();
+    assert_eq!(call(&mut runtime, find, &wing)["code"], "entity.not_found");
+    let added = json!({"kind":"wing","id":"five","source":"core"});
+    assert_eq!(call(&mut runtime, find, &added)["records"][0]["id"], "five");
+    let complete = work_counts::count("reference-index", &owner);
+    runtime.close().unwrap();
+    work.close().unwrap();
+    assert_eq!((initial, local, complete), (1, 2, 6));
 }
 
 #[test]

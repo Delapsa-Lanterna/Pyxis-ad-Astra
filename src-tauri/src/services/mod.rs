@@ -62,7 +62,7 @@ pub(crate) use project::query::json_layers::query_json_composition;
 pub(crate) use project::query::json_layers::read_json_document;
 pub(crate) use project::query::json_recovery::prepare_json_source_recovery;
 pub(crate) use project::query::relations::{
-    asset_references, explain_source, find_references, inspect_asset, reference_impact,
+    ReferenceIndex, asset_references, explain_source, inspect_asset,
 };
 pub(crate) use project::query::resources::{
     query_draft_resources, query_engine_render_assets, query_resource_data_urls,

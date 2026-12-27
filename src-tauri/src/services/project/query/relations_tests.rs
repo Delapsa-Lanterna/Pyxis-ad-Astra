@@ -1,4 +1,4 @@
-use super::{asset_references, explain_source, find_references, inspect_asset, reference_impact};
+use super::{ReferenceIndex, asset_references, explain_source, inspect_asset};
 use crate::services::project::resources::sprites;
 use crate::services::project::session::{lock_ready_session, session_handle};
 use crate::services::project::test_support::project_workspace;
@@ -58,6 +58,7 @@ fn explains_the_winning_row_even_when_its_field_is_missing() {
 
 #[test]
 fn a_weapon_has_a_paired_spec_a_projectile_and_two_physical_users() {
+    let mut index = ReferenceIndex::default();
     let work = project_workspace("reference_lookup");
     write(&work, WEAPONS, "id,name\ngun,Sample\n");
     write(
@@ -73,7 +74,9 @@ fn a_weapon_has_a_paired_spec_a_projectile_and_two_physical_users() {
         weaponGroups:[{weapons:{left:"gun","B.C":"gun"}}],tags:["gun"]}"#,
     );
     let session = open(&work, None);
-    let result = find_references(&session, &json!({"kind":"weapon","id":"gun"})).unwrap();
+    let result = index
+        .find(&session, &json!({"kind":"weapon","id":"gun"}))
+        .unwrap();
     assert_eq!(result["pairs"][0]["kind"], "weaponSpec");
     assert_eq!(result["outgoing"][0]["target"]["kind"], "projectile");
     assert_eq!(result["incoming"].as_array().unwrap().len(), 2);
@@ -85,30 +88,33 @@ fn a_weapon_has_a_paired_spec_a_projectile_and_two_physical_users() {
         .collect::<Vec<_>>();
     assert!(fields.contains(&r#"weaponGroups[0]["weapons"]["left"]"#));
     assert!(fields.contains(&r#"weaponGroups[0]["weapons"]["B.C"]"#));
-    let outbound = find_references(
-        &session,
-        &json!({"kind":"variant","id":"wing","direction":"outgoing"}),
-    )
-    .unwrap();
+    let outbound = index
+        .find(
+            &session,
+            &json!({"kind":"variant","id":"wing","direction":"outgoing"}),
+        )
+        .unwrap();
     assert_eq!(outbound["outgoing"][0]["missing"], true);
     assert_eq!(outbound["outgoing"][0]["target"]["id"], "missing");
     assert_eq!(outbound["incoming"], json!([]));
-    let impact = reference_impact(
-        &session,
-        &json!({"kind":"projectile","id":"shot","depth":2}),
-    )
-    .unwrap();
+    let impact = index
+        .impact(
+            &session,
+            &json!({"kind":"projectile","id":"shot","depth":2}),
+        )
+        .unwrap();
     assert_eq!(impact["affected"][0]["record"]["id"], "gun");
     assert_eq!(impact["affected"][0]["depth"], 1);
     assert_eq!(impact["affected"][1]["record"]["id"], "wing");
     assert_eq!(impact["affected"][1]["depth"], 2);
     assert_eq!(impact["total"], 2);
     assert_eq!(impact["coverage"]["java"], false);
-    let page = find_references(
-        &session,
-        &json!({"kind":"weapon","id":"gun","direction":"incoming","limit":1}),
-    )
-    .unwrap();
+    let page = index
+        .find(
+            &session,
+            &json!({"kind":"weapon","id":"gun","direction":"incoming","limit":1}),
+        )
+        .unwrap();
     assert_eq!(page["total"], 2);
     assert_eq!(page["truncated"], true);
     assert_eq!(page["incoming"].as_array().unwrap().len(), 1);
@@ -194,6 +200,7 @@ fn composition_maps_each_effective_slot_to_its_physical_index_and_owner() {
 
 #[test]
 fn reference_priority_is_per_author_and_impact_terminates_cycles() {
+    let mut index = ReferenceIndex::default();
     if test_support::isolated_test() {
         return;
     }
@@ -223,27 +230,29 @@ fn reference_priority_is_per_author_and_impact_terminates_cycles() {
     let upstream = open(&reference, None);
     project::set_reference_sources(slice::from_ref(&upstream)).unwrap();
     let query = json!({"kind":"weapon","id":"gun","source":"reference:upstream"});
-    let result = find_references(&session, &query).unwrap();
+    let result = index.find(&session, &query).unwrap();
     assert_eq!(result["records"].as_array().unwrap().len(), 2);
     assert_eq!(result["incoming"][0]["author"]["id"], "one");
     assert_eq!(result["incoming"][0]["duplicates"], 2);
     assert_eq!(result["outgoing"][0]["target"]["source"]["kind"], "core");
-    let core = find_references(
-        &session,
-        &json!({"kind":"weapon","id":"gun","source":"core"}),
-    )
-    .unwrap();
+    let core = index
+        .find(
+            &session,
+            &json!({"kind":"weapon","id":"gun","source":"core"}),
+        )
+        .unwrap();
     assert_eq!(core["incoming"], json!([]));
-    let impact = reference_impact(
-        &session,
-        &json!({"kind":"projectile","id":"shot","depth":8}),
-    )
-    .unwrap();
+    let impact = index
+        .impact(
+            &session,
+            &json!({"kind":"projectile","id":"shot","depth":8}),
+        )
+        .unwrap();
     assert_eq!(impact["total"], 2);
     assert_eq!(impact["affected"][1]["record"]["id"], "one");
     project::set_reference_sources(&[]).unwrap();
     assert_eq!(
-        find_references(&session, &query).unwrap_err().code(),
+        index.find(&session, &query).unwrap_err().code(),
         "entity.source_unavailable"
     );
     for id in [upstream, session] {
@@ -254,6 +263,7 @@ fn reference_priority_is_per_author_and_impact_terminates_cycles() {
 
 #[test]
 fn source_values_keep_empty_and_json_null_distinct_from_absence() {
+    let mut index = ReferenceIndex::default();
     let work = project_workspace("reference_values");
     write(&work, WEAPONS, "id,range\ngun,\nrepeat,1\nrepeat,2\n");
     write(
@@ -282,7 +292,8 @@ fn source_values_keep_empty_and_json_null_distinct_from_absence() {
     assert!(repeated["source"].is_null());
     assert_eq!(repeated["layers"].as_array().unwrap().len(), 2);
     assert_eq!(
-        find_references(&session, &json!({"kind":"weapon","id":"absent"}))
+        index
+            .find(&session, &json!({"kind":"weapon","id":"absent"}))
             .unwrap_err()
             .code(),
         "entity.not_found"
@@ -293,6 +304,7 @@ fn source_values_keep_empty_and_json_null_distinct_from_absence() {
 
 #[test]
 fn schema_uses_keep_dictionary_keys_entry_arrays_and_special_table_rules() {
+    let mut index = ReferenceIndex::default();
     let work = project_workspace("relation_schema");
     write(
         &work,
@@ -330,11 +342,12 @@ fn schema_uses_keep_dictionary_keys_entry_arrays_and_special_table_rules() {
         ("specialItem", "part", vec!["a", "b"]),
         ("specialItem", "ignored", vec![]),
     ] {
-        let result = find_references(
-            &session,
-            &json!({"kind":kind,"id":id,"direction":"outgoing"}),
-        )
-        .unwrap();
+        let result = index
+            .find(
+                &session,
+                &json!({"kind":kind,"id":id,"direction":"outgoing"}),
+            )
+            .unwrap();
         let links = result["outgoing"].as_array().unwrap();
         assert_eq!(
             links
@@ -583,6 +596,7 @@ fn inspection_and_reference_queries_reject_junctions_before_reading_media() {
 
 #[test]
 fn requests_reject_malformed_paths_limits_and_directions_before_opening_a_session() {
+    let mut index = ReferenceIndex::default();
     for request in [
         json!({"kind":"variant","id":"v","field":"weapons["}),
         json!({"kind":"weapon","id":"","field":"range"}),
@@ -599,18 +613,19 @@ fn requests_reject_malformed_paths_limits_and_directions_before_opening_a_sessio
         json!({"kind":"weapon","id":"gun","direction":null}),
     ] {
         assert_eq!(
-            find_references("invalid", &request).unwrap_err().code(),
+            index.find("invalid", &request).unwrap_err().code(),
             "entity.invalid_request"
         );
     }
     for depth in [0, 9] {
         assert_eq!(
-            reference_impact(
-                "invalid",
-                &json!({"kind":"weapon","id":"gun","depth":depth})
-            )
-            .unwrap_err()
-            .code(),
+            index
+                .impact(
+                    "invalid",
+                    &json!({"kind":"weapon","id":"gun","depth":depth})
+                )
+                .unwrap_err()
+                .code(),
             "entity.invalid_request"
         );
     }
@@ -637,6 +652,7 @@ fn requests_reject_malformed_paths_limits_and_directions_before_opening_a_sessio
 
 #[test]
 fn reference_ids_match_the_exact_physical_csv_cells() {
+    let mut index = ReferenceIndex::default();
     let work = project_workspace("relation_raw_identity");
     write(&work, WEAPONS, "name,id\nA,gun\nB, gun \nC,   \n");
     write(
@@ -645,11 +661,12 @@ fn reference_ids_match_the_exact_physical_csv_cells() {
         r#"{variantId:"v",hullId:"s",weaponGroups:[{weapons:{A:"gun",B:" gun ",C:"   "}}]}"#,
     );
     let session = open(&work, None);
-    let out = find_references(
-        &session,
-        &json!({"kind":"variant","id":"v","direction":"outgoing"}),
-    )
-    .unwrap();
+    let out = index
+        .find(
+            &session,
+            &json!({"kind":"variant","id":"v","direction":"outgoing"}),
+        )
+        .unwrap();
     for (slot, id) in [("A", "gun"), ("B", " gun "), ("C", "   ")] {
         let field = format!(r#"weaponGroups[0]["weapons"]["{slot}"]"#);
         let edge = out["outgoing"]
@@ -661,10 +678,10 @@ fn reference_ids_match_the_exact_physical_csv_cells() {
         assert_eq!(edge["target"]["id"], id);
         assert_eq!(edge["missing"], false);
         let query = json!({"kind":"weapon","id":id});
-        let incoming = find_references(&session, &query).unwrap();
+        let incoming = index.find(&session, &query).unwrap();
         assert_eq!(incoming["incoming"].as_array().unwrap().len(), 1);
         assert_eq!(incoming["incoming"][0]["field"], field);
-        let impact = reference_impact(&session, &query).unwrap();
+        let impact = index.impact(&session, &query).unwrap();
         assert_eq!(impact["affected"][0]["field"], field);
         let source =
             explain_source(&session, &json!({"kind":"weapon","id":id,"field":"name"})).unwrap();
@@ -676,6 +693,7 @@ fn reference_ids_match_the_exact_physical_csv_cells() {
 
 #[test]
 fn reference_edges_cover_ship_description_and_strengthened_builtins_both_ways() {
+    let mut index = ReferenceIndex::default();
     let work = project_workspace("relation_known_ids");
     write(
         &work,
@@ -704,11 +722,12 @@ fn reference_edges_cover_ship_description_and_strengthened_builtins_both_ways() 
         ("skin", "k", "descriptionId", "description", "shared"),
         ("variant", "v", "sModdedBuiltIns[0]", "hullmod", "base"),
     ] {
-        let out = find_references(
-            &session,
-            &json!({"kind":kind,"id":id,"direction":"outgoing"}),
-        )
-        .unwrap();
+        let out = index
+            .find(
+                &session,
+                &json!({"kind":kind,"id":id,"direction":"outgoing"}),
+            )
+            .unwrap();
         let edges = out["outgoing"]
             .as_array()
             .unwrap()
@@ -719,11 +738,12 @@ fn reference_edges_cover_ship_description_and_strengthened_builtins_both_ways() 
         assert_eq!(edges[0]["target"]["id"], goal);
         assert_eq!(edges[0]["target"]["kind"], target);
         assert_eq!(edges[0]["duplicates"], 1);
-        let incoming = find_references(
-            &session,
-            &json!({"kind":target,"id":goal,"direction":"incoming"}),
-        )
-        .unwrap();
+        let incoming = index
+            .find(
+                &session,
+                &json!({"kind":target,"id":goal,"direction":"incoming"}),
+            )
+            .unwrap();
         assert!(
             incoming["incoming"]
                 .as_array()
@@ -733,8 +753,9 @@ fn reference_edges_cover_ship_description_and_strengthened_builtins_both_ways() 
                     && e["author"]["id"] == id
                     && e["field"] == field)
         );
-        let impact =
-            reference_impact(&session, &json!({"kind":target,"id":goal,"depth":1})).unwrap();
+        let impact = index
+            .impact(&session, &json!({"kind":target,"id":goal,"depth":1}))
+            .unwrap();
         assert!(
             impact["affected"]
                 .as_array()
@@ -751,6 +772,7 @@ fn reference_edges_cover_ship_description_and_strengthened_builtins_both_ways() 
 
 #[test]
 fn reference_markers_are_control_words_only_in_a_supplemental_array() {
+    let mut index = ReferenceIndex::default();
     let work = project_workspace("relation_clear");
     let local = work.join("mods/local");
     let core = work.join("starsector-core");
@@ -781,11 +803,12 @@ fn reference_markers_are_control_words_only_in_a_supplemental_array() {
         ("literal", vec!["hullMods[0]", "hullMods[2]"]),
         ("replace", vec!["hullMods[0]", "hullMods[2]"]),
     ] {
-        let out = find_references(
-            &session,
-            &json!({"kind":"variant","id":id,"direction":"outgoing"}),
-        )
-        .unwrap();
+        let out = index
+            .find(
+                &session,
+                &json!({"kind":"variant","id":id,"direction":"outgoing"}),
+            )
+            .unwrap();
         let links = out["outgoing"].as_array().unwrap();
         assert_eq!(
             links
@@ -805,11 +828,12 @@ fn reference_markers_are_control_words_only_in_a_supplemental_array() {
             assert_eq!(actual["active"], true);
         }
     }
-    let overwritten = find_references(
-        &session,
-        &json!({"kind":"variant","id":"v","direction":"outgoing","source":"core"}),
-    )
-    .unwrap();
+    let overwritten = index
+        .find(
+            &session,
+            &json!({"kind":"variant","id":"v","direction":"outgoing","source":"core"}),
+        )
+        .unwrap();
     assert!(
         overwritten["outgoing"]
             .as_array()
@@ -817,11 +841,12 @@ fn reference_markers_are_control_words_only_in_a_supplemental_array() {
             .iter()
             .any(|e| e["target"]["id"] == "old" && e["active"] == false)
     );
-    let incoming = find_references(
-        &session,
-        &json!({"kind":"hullmod","id":"core_clearArray","direction":"incoming"}),
-    )
-    .unwrap();
+    let incoming = index
+        .find(
+            &session,
+            &json!({"kind":"hullmod","id":"core_clearArray","direction":"incoming"}),
+        )
+        .unwrap();
     assert_eq!(incoming["total"], 5);
     release_project_session(&session).unwrap();
     work.close().unwrap();
@@ -872,7 +897,12 @@ fn reference_images_follow_inline_ship_and_projectile_engine_schemas() {
     work.close().unwrap();
 }
 
-fn verify_reference_pages(input: Value, list: &str, role: &str, read: impl Fn(&Value) -> Value) {
+fn verify_reference_pages(
+    input: Value,
+    list: &str,
+    role: &str,
+    mut read: impl FnMut(&Value) -> Value,
+) {
     let first = read(&input);
     assert_eq!(first["total"], 501);
     assert_eq!(first["truncated"], true);
@@ -910,12 +940,13 @@ fn write_wing_users(root: &Path) {
 
 #[test]
 fn byte_pages_reference_find_reaches_all_501_physical_users() {
+    let mut index = ReferenceIndex::default();
     let work = project_workspace("query_pages_find");
     write_wing_users(&work);
     let session = open(&work, None);
     let input = json!({"kind":"variant","id":"dense","direction":"incoming","limit":500});
     verify_reference_pages(input, "incoming", "author", |args| {
-        find_references(&session, args).unwrap()
+        index.find(&session, args).unwrap()
     });
     release_project_session(&session).unwrap();
     work.close().unwrap();
@@ -923,12 +954,13 @@ fn byte_pages_reference_find_reaches_all_501_physical_users() {
 
 #[test]
 fn byte_pages_reference_impact_reaches_all_501_shortest_paths() {
+    let mut index = ReferenceIndex::default();
     let work = project_workspace("query_pages_impact");
     write_wing_users(&work);
     let session = open(&work, None);
     let input = json!({"kind":"variant","id":"dense","limit":500});
     verify_reference_pages(input, "affected", "record", |args| {
-        reference_impact(&session, args).unwrap()
+        index.impact(&session, args).unwrap()
     });
     release_project_session(&session).unwrap();
     work.close().unwrap();
@@ -953,36 +985,37 @@ fn byte_pages_asset_references_reaches_all_501_missing_uses() {
 
 #[test]
 fn byte_pages_bind_both_directions_operation_content_and_depth() {
+    let mut index = ReferenceIndex::default();
     let work = project_workspace("query_pages_bind");
     write_wing_users(&work);
     let session = open(&work, None);
     let mut query = json!({"kind":"variant","id":"dense","limit":1});
-    let first = find_references(&session, &query).unwrap();
+    let first = index.find(&session, &query).unwrap();
     assert!(first["nextCursor"].is_string());
     assert_eq!(first["outgoing"].as_array().unwrap().len(), 1);
     assert_eq!(first["incoming"], json!([]));
     query["cursor"] = first["nextCursor"].clone();
-    let next = find_references(&session, &query).unwrap();
+    let next = index.find(&session, &query).unwrap();
     assert_eq!(next["incoming"][0]["author"]["id"], "group000");
     assert_eq!(next["outgoing"], json!([]));
     assert_eq!(
-        reference_impact(&session, &query).unwrap_err().code(),
+        index.impact(&session, &query).unwrap_err().code(),
         "entity.stale_cursor"
     );
     let mut changed = query.clone();
     changed["direction"] = json!("incoming");
     assert_eq!(
-        find_references(&session, &changed).unwrap_err().code(),
+        index.find(&session, &changed).unwrap_err().code(),
         "entity.stale_cursor"
     );
     release_project_session(&session).unwrap();
     let session = open(&work, None);
-    assert_eq!(find_references(&session, &query).unwrap(), next);
+    assert_eq!(index.find(&session, &query).unwrap(), next);
     release_project_session(&session).unwrap();
     write(&work, "data/hulls/wing_data.csv", "id,variant\nnew,dense\n");
     let session = open(&work, None);
     assert_eq!(
-        find_references(&session, &query).unwrap_err().code(),
+        index.find(&session, &query).unwrap_err().code(),
         "entity.stale_cursor"
     );
     release_project_session(&session).unwrap();
@@ -991,6 +1024,7 @@ fn byte_pages_bind_both_directions_operation_content_and_depth() {
 
 #[test]
 fn byte_pages_impact_keeps_depth_truncation_after_last_cursor() {
+    let mut index = ReferenceIndex::default();
     let work = project_workspace("query_pages_depth");
     write(&work, WEAPONS, "id,name\ngun,Sample\n");
     for n in 0..2 {
@@ -1009,11 +1043,11 @@ fn byte_pages_impact_keeps_depth_truncation_after_last_cursor() {
     );
     let session = open(&work, None);
     let mut args = json!({"kind":"weapon","id":"gun","depth":1,"limit":1});
-    let first = reference_impact(&session, &args).unwrap();
+    let first = index.impact(&session, &args).unwrap();
     assert_eq!(first["total"], 2);
     assert!(first["nextCursor"].is_string());
     args["cursor"] = first["nextCursor"].clone();
-    let last = reference_impact(&session, &args).unwrap();
+    let last = index.impact(&session, &args).unwrap();
     assert_eq!(last["depthLimited"], true);
     assert_eq!(last["truncated"], true);
     assert!(last["nextCursor"].is_null());
@@ -1023,6 +1057,7 @@ fn byte_pages_impact_keeps_depth_truncation_after_last_cursor() {
 
 #[test]
 fn byte_pages_reject_malformed_cursors_before_reading_the_session() {
+    let mut index = ReferenceIndex::default();
     for cursor in [
         json!(null),
         json!(123),
@@ -1030,11 +1065,11 @@ fn byte_pages_reject_malformed_cursors_before_reading_the_session() {
         json!(format!("0.{}", "a".repeat(64))),
     ] {
         for result in [
-            find_references(
+            index.find(
                 "invalid",
                 &json!({"kind":"weapon","id":"gun","cursor":cursor}),
             ),
-            reference_impact(
+            index.impact(
                 "invalid",
                 &json!({"kind":"weapon","id":"gun","cursor":cursor}),
             ),
@@ -1054,6 +1089,7 @@ fn byte_pages_reject_malformed_cursors_before_reading_the_session() {
 
 #[test]
 fn byte_pages_count_501_slots_but_only_one_affected_variant() {
+    let mut index = ReferenceIndex::default();
     let work = project_workspace("query_pages_slots");
     write(&work, WEAPONS, "id,name\ngun,Sample\n");
     let slots = (0..501)
@@ -1067,9 +1103,9 @@ fn byte_pages_count_501_slots_but_only_one_affected_variant() {
     );
     let session = open(&work, None);
     let mut args = json!({"kind":"weapon","id":"gun","limit":500,"direction":"incoming"});
-    let first = find_references(&session, &args).unwrap();
+    let first = index.find(&session, &args).unwrap();
     args["cursor"] = first["nextCursor"].clone();
-    let last = find_references(&session, &args).unwrap();
+    let last = index.find(&session, &args).unwrap();
     assert_eq!(first["total"], 501);
     assert_eq!(first["incoming"].as_array().unwrap().len(), 500);
     assert_eq!(last["incoming"].as_array().unwrap().len(), 1);
@@ -1086,8 +1122,9 @@ fn byte_pages_count_501_slots_but_only_one_affected_variant() {
         .collect::<Vec<_>>();
     expected.sort();
     assert_eq!(fields, expected);
-    let impact =
-        reference_impact(&session, &json!({"kind":"weapon","id":"gun","limit":500})).unwrap();
+    let impact = index
+        .impact(&session, &json!({"kind":"weapon","id":"gun","limit":500}))
+        .unwrap();
     assert_eq!(impact["total"], 1);
     assert!(impact["nextCursor"].is_null());
     release_project_session(&session).unwrap();

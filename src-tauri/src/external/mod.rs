@@ -6,7 +6,9 @@ use crate::services::change_plan::Confirmation;
 use crate::services::code_editor::headless;
 #[cfg(windows)]
 use crate::services::project_session::DesktopProject;
-use crate::services::{change_plan, misc_config, project, project_session, project_sync};
+use crate::services::{
+    ReferenceIndex, change_plan, misc_config, project, project_session, project_sync,
+};
 use java::JavaTool;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -207,6 +209,7 @@ struct Runtime {
     persistent: bool,
     java_ready: bool,
     sessions: Vec<ProjectManifest>,
+    reference_index: ReferenceIndex,
     reviews: VecDeque<(String, Vec<Value>)>,
     cancelled: Arc<AtomicBool>,
 }
@@ -220,6 +223,7 @@ impl Runtime {
             persistent,
             java_ready: false,
             sessions: Vec::new(),
+            reference_index: ReferenceIndex::default(),
             reviews: VecDeque::new(),
             cancelled: Arc::default(),
         }
@@ -341,6 +345,7 @@ impl Runtime {
     }
 
     fn close(&mut self) -> AppResult<()> {
+        self.reference_index = ReferenceIndex::default();
         let mut errors = Vec::new();
         if self.java_ready
             && let Err(error) = java::shutdown()
@@ -702,8 +707,14 @@ fn execute_local(
         Operation::CompareVariants => services::compare_variants(&session()?, input)?,
         Operation::Validate => services::validate_records(&session()?, input)?,
         Operation::Source => services::explain_source(&session()?, input)?,
-        Operation::References => services::find_references(&session()?, input)?,
-        Operation::Impact => services::reference_impact(&session()?, input)?,
+        Operation::References => {
+            let id = session()?;
+            runtime.reference_index.find(&id, input)?
+        }
+        Operation::Impact => {
+            let id = session()?;
+            runtime.reference_index.impact(&id, input)?
+        }
         Operation::Config => misc_config::inspect_configuration(&session()?, input)?,
         Operation::Asset => services::inspect_asset(&session()?, input)?,
         Operation::AssetReferences => services::asset_references(&session()?, input)?,

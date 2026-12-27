@@ -3,7 +3,7 @@ use super::external_records::page::Page;
 use super::external_records::{self, KINDS, Kind};
 use crate::errors::{AppError, AppResult};
 use crate::services::project::model::ProjectSession;
-use graph::Graph;
+use graph::Indexed;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -133,41 +133,47 @@ pub(crate) fn explain_source(session_id: &str, input: &Value) -> AppResult<Value
     ))
 }
 
-/// Resolves incoming physical uses and outgoing dependencies for a record and its paired definition.
-pub(crate) fn find_references(session_id: &str, input: &Value) -> AppResult<Value> {
-    let query: References = external_records::decode(input)?;
-    let limit = page_limit(query.limit)?;
-    let page = Page::new(query.cursor.as_deref())?;
-    let (graph, version) = page.resolve(Graph::read(
-        session_id,
-        query.kind.0,
-        entity_id(&query.id)?,
-        query.source.as_deref(),
-        input,
-        "references_find",
-    ))?;
-    graph.find(&query.direction, limit, &page, &version)
-}
+/// One caller owns one replaceable index of the current saved project.
+#[derive(Default)]
+pub(crate) struct ReferenceIndex(Option<Indexed>);
 
-/// Follows reverse dependencies by shortest distance, bounding results and reporting omissions.
-pub(crate) fn reference_impact(session_id: &str, input: &Value) -> AppResult<Value> {
-    let query: Impact = external_records::decode(input)?;
-    let limit = page_limit(query.limit)?;
-    if !(1..=8).contains(&query.depth) {
-        return Err(external_records::invalid(
-            "Expected a depth between 1 and 8",
-        ));
+impl ReferenceIndex {
+    /// Resolves incoming physical uses and outgoing dependencies for a record and its paired definition.
+    pub(crate) fn find(&mut self, session_id: &str, input: &Value) -> AppResult<Value> {
+        let query: References = external_records::decode(input)?;
+        let limit = page_limit(query.limit)?;
+        let page = Page::new(query.cursor.as_deref())?;
+        let (graph, version) = page.resolve(self.read(
+            session_id,
+            query.kind.0,
+            entity_id(&query.id)?,
+            query.source.as_deref(),
+            input,
+            "references_find",
+        ))?;
+        graph.find(&query.direction, limit, &page, &version)
     }
-    let page = Page::new(query.cursor.as_deref())?;
-    let (graph, version) = page.resolve(Graph::read(
-        session_id,
-        query.kind.0,
-        entity_id(&query.id)?,
-        query.source.as_deref(),
-        input,
-        "references_impact",
-    ))?;
-    graph.impact(query.depth, limit, &page, &version)
+
+    /// Follows reverse dependencies by shortest distance, bounding results and reporting omissions.
+    pub(crate) fn impact(&mut self, session_id: &str, input: &Value) -> AppResult<Value> {
+        let query: Impact = external_records::decode(input)?;
+        let limit = page_limit(query.limit)?;
+        if !(1..=8).contains(&query.depth) {
+            return Err(external_records::invalid(
+                "Expected a depth between 1 and 8",
+            ));
+        }
+        let page = Page::new(query.cursor.as_deref())?;
+        let (graph, version) = page.resolve(self.read(
+            session_id,
+            query.kind.0,
+            entity_id(&query.id)?,
+            query.source.as_deref(),
+            input,
+            "references_impact",
+        ))?;
+        graph.impact(query.depth, limit, &page, &version)
+    }
 }
 
 /// Reads image metadata and optional bounded content through the authorized session.

@@ -5,6 +5,7 @@ use crate::errors::AppResult;
 use crate::models::{InvalidatedResourceScope, ResourceSource};
 use crate::services::project::model::{self, MISSION_LIST_REL_PATH};
 use crate::services::project::query::csv_validation::records;
+use crate::services::project::query::relations::ReferenceIndex;
 use crate::services::project::query::{relations, variant_evaluation};
 use crate::services::project::session::{lock_ready_session, session_handle};
 use crate::services::project::sources::core;
@@ -1169,7 +1170,12 @@ fn byte_pages_lookup_preserves_direct_errors_and_rejects_lost_continuation_targe
         results.push(query(&session, &changed).unwrap_err().code());
     };
     let target = json!({"kind":"weapon","id":"gun","limit":1});
-    for call in [relations::find_references, relations::reference_impact] {
+    type Query = fn(&str, &Value) -> AppResult<Value>;
+    let queries: [Query; 2] = [
+        |id, input| ReferenceIndex::default().find(id, input),
+        |id, input| ReferenceIndex::default().impact(id, input),
+    ];
+    for call in queries {
         check(
             call,
             target.clone(),

@@ -3,18 +3,24 @@ use super::super::external_records::page::{self, Page, Version};
 use super::super::external_records::{self, KINDS};
 use super::super::json_layers::JsonLayerBatch;
 use super::fields::{self, Selection, Usage};
-use super::{Direction, missing, name, source_index};
+use super::{Direction, ReferenceIndex, missing, name, source_index};
 use crate::domain::schema::field_path;
 use crate::domain::{entity_definitions, json_composition};
 use crate::errors::{AppError, AppResult};
-use crate::models::{CsvTableKey, EntityKind, windows_path_key};
+use crate::models::{CsvTableKey, EntityKind, FileVersion, windows_path_key};
 use crate::services::project;
-use crate::services::project::model::ProjectSession;
+use crate::services::project::model::{ProjectSession, ReferenceSnapshot, SessionCsvTable};
 use crate::services::project::session::references::reference_revision;
 use crate::services::project::session::{lock_ready_session, session_handle};
+use crate::services::project::sources::core::{self, CatalogGeneration};
+#[cfg(test)]
+use crate::test_support::work_counts;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::iter;
+#[cfg(test)]
+use std::path::Path;
+use std::sync::{Arc, Weak};
+use std::{iter, mem};
 
 struct Record {
     kind: Collection,
@@ -73,7 +79,55 @@ fn lookup_order(session: &ProjectSession) -> AppResult<BTreeMap<usize, Vec<usize
     Ok(order)
 }
 
+// Weak identities detect copy-on-write replacements without keeping old contents alive.
+pub(super) struct Indexed {
+    session: String,
+    versions: Weak<BTreeMap<String, FileVersion>>,
+    tables: Vec<Weak<SessionCsvTable>>,
+    revision: u64,
+    references: Vec<Weak<ReferenceSnapshot>>,
+    generation: Option<CatalogGeneration>,
+    core_paths: BTreeSet<String>,
+    graph: Graph,
+}
+
+fn generation(session: &ProjectSession) -> AppResult<Option<CatalogGeneration>> {
+    session
+        .manifest
+        .starsector_root
+        .as_deref()
+        .filter(|_| session.manifest.core_available)
+        .map(core::catalog_generation)
+        .transpose()
+}
+
+impl Indexed {
+    fn matches(&self, session: &ProjectSession, core: &Option<CatalogGeneration>) -> bool {
+        self.session == session.manifest.session_id
+            && self.revision == session.reference_revision
+            && self.generation == *core
+            && self
+                .versions
+                .ptr_eq(&Arc::downgrade(&session.source_versions))
+            && self.references.len() == session.references.len()
+            && self
+                .references
+                .iter()
+                .zip(&session.references)
+                .all(|(old, new)| old.ptr_eq(&Arc::downgrade(new)))
+            && self.tables.len() == session.csv_tables.len()
+            && self
+                .tables
+                .iter()
+                .zip(session.csv_tables.values())
+                .all(|(old, new)| old.ptr_eq(&Arc::downgrade(new)))
+    }
+}
+
+type SharedPath = BTreeMap<usize, (usize, Vec<Usage>)>;
+
 pub(super) struct Graph {
+    shared: Vec<SharedPath>,
     rows: Vec<Record>,
     groups: BTreeMap<(usize, Collection), BTreeMap<String, Vec<usize>>>,
     order: BTreeMap<usize, Vec<usize>>,
@@ -81,28 +135,80 @@ pub(super) struct Graph {
     pairs: Vec<usize>,
 }
 
-impl Graph {
+impl ReferenceIndex {
     pub(super) fn read(
+        &mut self,
         session_id: &str,
         kind: Collection,
         id: &str,
         source: Option<&str>,
         input: &Value,
         operation: &str,
-    ) -> AppResult<(Self, Version)> {
+    ) -> AppResult<(&Graph, Version)> {
         let handle = session_handle(session_id)?;
         let mut session = lock_ready_session(&handle)?;
         let selected = source_index(&session, source)?;
+        let current = generation(&session)?;
+        if self
+            .0
+            .as_ref()
+            .is_none_or(|index| !index.matches(&session, &current))
+        {
+            self.0 = None;
+            let (graph, core_paths) = Graph::build(&mut session)?;
+            // Capture after lazy tables have installed their official row IDs.
+            self.0 = Some(Indexed {
+                session: session_id.to_owned(),
+                versions: Arc::downgrade(&session.source_versions),
+                tables: session.csv_tables.values().map(Arc::downgrade).collect(),
+                revision: session.reference_revision,
+                references: session.references.iter().map(Arc::downgrade).collect(),
+                generation: current,
+                core_paths,
+                graph,
+            });
+        }
+        let index = self.0.as_mut().expect("loaded physical index");
+        let graph = &mut index.graph;
+        graph.mark_composed_uses(&session)?;
+        if reference_revision(Some(session_id))? != session.reference_revision
+            || generation(&session)? != index.generation
+        {
+            return Err(AppError::message(
+                "reference.changed",
+                "Reference sources changed during lookup",
+            ));
+        }
+        let version = page::version(&session, None, input, operation, index.core_paths.clone())?;
+        drop(session);
+        graph.selected = if let Some(index) = selected {
+            graph.group(index, kind, id).to_vec()
+        } else {
+            graph.lookup(0, kind, id).to_vec()
+        };
+        let Some(&first) = graph.selected.first() else {
+            return Err(missing(kind, id));
+        };
+        graph.pairs = graph.paired(first).to_vec();
+        Ok((graph, version))
+    }
+}
+
+impl Graph {
+    fn build(session: &mut ProjectSession) -> AppResult<(Self, BTreeSet<String>)> {
+        #[cfg(test)]
+        work_counts::record("reference-index", Path::new(&session.manifest.mod_root));
         let mut graph = Self {
+            shared: Vec::new(),
             rows: Vec::new(),
             groups: BTreeMap::new(),
-            order: lookup_order(&session)?,
+            order: lookup_order(session)?,
             selected: Vec::new(),
             pairs: Vec::new(),
         };
         let mut core = BTreeSet::new();
         for &(_, category) in KINDS {
-            external_records::visit(&mut session, category, "all", None, |origin, row| {
+            external_records::visit(session, category, "all", None, |origin, row| {
                 page::record_core_path(&mut core, origin, &row);
                 graph
                     .groups
@@ -121,32 +227,8 @@ impl Graph {
                 });
             })?;
         }
-        graph.mark_composed_uses(&session)?;
-        if reference_revision(Some(session_id))? != session.reference_revision {
-            return Err(AppError::message(
-                "reference.changed",
-                "Reference sources changed during lookup",
-            ));
-        }
-        let version = page::version(&session, None, input, operation, core)?;
-        drop(session);
-        graph.selected = if let Some(index) = selected {
-            graph.group(index, kind, id).to_vec()
-        } else {
-            graph.lookup(0, kind, id).to_vec()
-        };
-        let Some(&first) = graph.selected.first() else {
-            return Err(missing(kind, id));
-        };
-        graph.pairs = graph.paired(first).to_vec();
-        Ok((graph, version))
-    }
-
-    // Only same-path documents can contribute to one composition. Keep physical
-    // references visible even when an override has hidden the corresponding value.
-    fn mark_composed_uses(&mut self, session: &ProjectSession) -> AppResult<()> {
         let mut paths = BTreeMap::<_, BTreeMap<usize, usize>>::new();
-        for (index, row) in self.rows.iter().enumerate() {
+        for (index, row) in graph.rows.iter().enumerate() {
             if matches!(row.kind, Collection::File(_))
                 && row.source["compositionScope"] != "following"
             {
@@ -157,12 +239,32 @@ impl Graph {
                     .insert(row.layer, index);
             }
         }
+        for records in paths.into_values().filter(|records| records.len() > 1) {
+            graph.shared.push(
+                records
+                    .into_iter()
+                    .map(|(layer, row)| {
+                        let physical = mem::take(&mut graph.rows[row].uses);
+                        (layer, (row, physical))
+                    })
+                    .collect(),
+            );
+        }
+        Ok((graph, core))
+    }
+
+    // Only paths shared across layers need fresh composition. Restore physical
+    // references first, including clear directives filtered from the last result.
+    fn mark_composed_uses(&mut self, session: &ProjectSession) -> AppResult<()> {
         let mut batch = None;
-        for ((kind, _), records) in paths.into_iter().filter(|(_, records)| records.len() > 1) {
+        for records in &self.shared {
+            for (row, physical) in records.values() {
+                self.rows[*row].uses.clone_from(physical);
+            }
             if batch.is_none() {
                 batch = Some(JsonLayerBatch::new(session)?);
             }
-            let first = &self.rows[*records.values().next().expect("layers")];
+            let first = &self.rows[records.values().next().expect("layers").0];
             let path = first.source["path"].as_str().expect("record path");
             let mut composition = batch.as_mut().expect("initialized batch").read(path)?;
             let local = if records.contains_key(&0) {
@@ -192,7 +294,7 @@ impl Graph {
             let effective = json_composition::compose_game_json(&composition, &local)?;
             let mut selected = BTreeMap::new();
             for usage in fields::uses(
-                kind,
+                first.kind,
                 &first.id,
                 effective.as_object().expect("composed file"),
             ) {
@@ -219,7 +321,7 @@ impl Graph {
                 })
                 .chain(iter::once(0));
             for (index, owner) in owners.enumerate() {
-                let Some(&record) = records.get(&owner) else {
+                let Some(&(record, _)) = records.get(&owner) else {
                     continue;
                 };
                 self.rows[record].uses.retain_mut(|usage| {

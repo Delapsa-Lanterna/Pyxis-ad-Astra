@@ -8,12 +8,14 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
+#[derive(Clone)]
 pub(super) enum Selection {
     Physical,
     Active(Vec<String>),
     Overridden,
 }
 
+#[derive(Clone)]
 pub(super) struct Usage {
     pub kind: Collection,
     pub id: String,
