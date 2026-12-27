@@ -31,7 +31,7 @@ impl CreatedParent {
 
     fn remove_empty(&self, lease: &RootWriteLease) -> AppResult<()> {
         lease.paths.clear();
-        validate_change_root(&lease.root)?.resolve_absolute(&self.path, "directory rollback")?;
+        validate_change_root(lease)?.resolve_absolute(&self.path, "directory rollback")?;
         if !self.retained()? {
             return Ok(());
         }
@@ -76,7 +76,7 @@ impl CreatedParents {
         }
         for path in missing.into_iter().rev() {
             lease.paths.clear();
-            validate_change_root(&lease.root)?.resolve_absolute(path, "new directory")?;
+            validate_change_root(lease)?.resolve_absolute(path, "new directory")?;
             self.verify(&path.to_string_lossy())?;
             match fs::create_dir(path) {
                 Ok(()) => {

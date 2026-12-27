@@ -56,6 +56,7 @@ thread_local! {
 
 struct RootWriteLease {
     root: String,
+    identity: [u8; 24],
     boundary: FsRootBoundary,
     paths: PathReadBatch,
     files: Mutex<BTreeMap<PathBuf, CapturedFile>>,
@@ -350,6 +351,9 @@ fn acquire_root_write_lock_with_retry(
     }) {
         return Ok(RootWriteLock { _lease: lease });
     }
+    // Bind before queueing. A replacement at this path must not inherit
+    // the queued writes or receive an earlier project's rollback.
+    let identity = io::project_directory_identity(boundary.root())?;
     let coordinator = {
         let mut coordinators = ROOT_WRITE_COORDINATORS.lock().map_err(|_| {
             AppError::message("write.lock_poisoned", "write coordinator lock poisoned")
@@ -380,6 +384,7 @@ fn acquire_root_write_lock_with_retry(
     drop(turns);
     let lease = Arc::new(RootWriteLease {
         root: canonical_root.clone(),
+        identity,
         paths: PathReadBatch::new(boundary.root()),
         boundary,
         files: Mutex::new(BTreeMap::new()),
@@ -707,7 +712,7 @@ fn apply_transaction_changes(
         for (index, change) in changes.iter().enumerate() {
             if matches!(change.kind, FileChangeKind::Directory) {
                 lease.paths.clear();
-                validate_change_boundary(&lease.root, change)?;
+                validate_change_boundary(lease, change)?;
                 parents.prepare(lease, &change.after_path)?;
                 directories
                     .entry(index)
@@ -722,7 +727,7 @@ fn apply_transaction_changes(
         let release = || {
             lease.files.lock().expect("owned source capture").clear();
             lease.paths.clear();
-            let boundary = validate_change_root(&lease.root)?;
+            let boundary = validate_change_root(lease)?;
             parents.verify(&changes[index].after_path)?;
             directory.release(&boundary, &changes[index], committed)
         };
@@ -815,7 +820,7 @@ fn apply_steps(
             })?;
             // A conflict observed before applying a step belongs to the external writer.
             lease.paths.clear();
-            validate_change_boundary(&lease.root, change)?;
+            validate_change_boundary(lease, change)?;
             if matches!(change.kind, FileChangeKind::File) && change.after_exists {
                 parents.prepare(lease, &change.after_path)?;
             }
@@ -843,11 +848,11 @@ fn apply_steps(
                         lease.paths.clear();
                         if let Some(directory) = directories.get_mut(&applied_index) {
                             let change = &changes[applied_index];
-                            validate_change_boundary(&lease.root, change)?;
+                            validate_change_boundary(lease, change)?;
                             parents.verify(&change.after_path)?;
                             return directory.restore(change);
                         }
-                        validate_change_boundary(&lease.root, original)?;
+                        validate_change_boundary(lease, original)?;
                         parents.verify(&original.after_path)?;
                         let current = build_current_state(Path::new(&original.after_path))?;
                         if matches_output(&current, original)
@@ -925,7 +930,7 @@ fn verify_step(
 ) -> AppResult<bool> {
     lease.paths.clear();
     lease.files.lock().expect("owned source capture").clear();
-    validate_change_boundary(&lease.root, change)?;
+    validate_change_boundary(lease, change)?;
     require_change_source(expected)?;
     Ok(expected.before_exists)
 }
@@ -965,19 +970,26 @@ pub fn require_change_source(change: &FileChangeRecord) -> AppResult<()> {
     Ok(())
 }
 
-fn validate_change_root(root: &str) -> AppResult<FsRootBoundary> {
-    let root_path = Path::new(root);
+fn validate_change_root(lease: &RootWriteLease) -> AppResult<FsRootBoundary> {
+    let root_path = lease.boundary.root();
     let metadata = fs::symlink_metadata(root_path)
         .map_err(|error| AppError::from(error).at_path(root_path))?;
     io::validate_walk_metadata(root_path, &metadata, "save root")?;
     if !metadata.is_dir() {
         return Err(AppError::message("path.not_directory", "保存根目录已变化").at_path(root_path));
     }
+    if io::project_directory_identity(root_path)? != lease.identity {
+        return Err(AppError::message(
+            "write.version_conflict",
+            "保存位置已被其他目录替换，请先恢复原项目目录",
+        )
+        .at_path(root_path));
+    }
     FsRootBoundary::new(root_path, "save root")
 }
 
-fn validate_change_boundary(root: &str, change: &FileChangeRecord) -> AppResult<()> {
-    let boundary = validate_change_root(root)?;
+fn validate_change_boundary(lease: &RootWriteLease, change: &FileChangeRecord) -> AppResult<()> {
+    let boundary = validate_change_root(lease)?;
     boundary.resolve_absolute(Path::new(&change.before_path), "save source")?;
     if change.before_path != change.after_path {
         boundary.resolve_absolute_target(Path::new(&change.after_path), "save destination")?;
@@ -2426,6 +2438,79 @@ mod tests {
             }
             root.close().unwrap();
         }
+    }
+
+    #[test]
+    fn replacing_the_root_mid_save_neither_publishes_nor_rolls_back_into_the_new_project() {
+        let mut outcomes = Vec::new();
+        for second in ["second", "changed"] {
+            let work = project_workspace("restore_replaced_root");
+            let original = work.join("original");
+            let other = work.join("other");
+            let held = work.join("held");
+            for (folder, first, second) in
+                [(&original, "first", "second"), (&other, "saved", second)]
+            {
+                fs::create_dir(folder).unwrap();
+                fs::write(folder.join("first.txt"), first).unwrap();
+                fs::write(folder.join("second.txt"), second).unwrap();
+            }
+            let (root, replacement, displaced) = (original.clone(), other.clone(), held.clone());
+            FILE_STEP.with(|step| {
+                *step.borrow_mut() = Some(Box::new(move |index, _| {
+                    if index == 1 {
+                        fs::rename(&root, &displaced)?;
+                        fs::rename(&replacement, &root)?;
+                    }
+                    Ok(())
+                }))
+            });
+            let (root, replacement, displaced) = (original.clone(), other.clone(), held.clone());
+            let count = Arc::new(AtomicUsize::new(0));
+            let calls = Arc::clone(&count);
+            let result = with_write_retry(
+                &original,
+                move |_error| {
+                    assert_eq!(calls.fetch_add(1, Ordering::SeqCst), 0);
+                    fs::rename(&root, &replacement)?;
+                    fs::rename(&displaced, &root)?;
+                    Ok(())
+                },
+                || {
+                    let mut builder = FileChangeSetBuilder::new(&original)?;
+                    builder.text_file("first.txt", Some("saved".into()))?;
+                    builder.text_file("second.txt", Some("updated".into()))?;
+                    builder.apply()
+                },
+            );
+            FILE_STEP.with(|step| *step.borrow_mut() = None);
+            let (first_root, second_root) = if held.exists() {
+                (&held, &original)
+            } else {
+                (&original, &other)
+            };
+            let read = |path: &Path, name: &str| fs::read_to_string(path.join(name)).unwrap();
+            outcomes.push((
+                result.is_err(),
+                count.load(Ordering::SeqCst),
+                read(first_root, "first.txt"),
+                read(first_root, "second.txt"),
+                read(second_root, "first.txt"),
+                read(second_root, "second.txt"),
+            ));
+            work.close().unwrap();
+        }
+        assert_eq!(
+            outcomes,
+            ["second", "changed"].map(|second| (
+                true,
+                1,
+                "first".to_owned(),
+                "second".to_owned(),
+                "saved".to_owned(),
+                second.to_owned()
+            ))
+        );
     }
 
     #[test]
