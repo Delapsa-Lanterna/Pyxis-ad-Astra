@@ -9,16 +9,15 @@
 ### 拥有
 
 - `src-tauri/src/external/catalog.rs`：公开业务名称、参数约束和权限登记。
-- `src-tauri/src/external/desktop.rs`：桌面协作的项目请求、授权复核和窗口交接。
+- `src-tauri/src/external/desktop.rs`：向已打开项目的桌面端转交协作请求并接收回执。
 - `src-tauri/src/external/java.rs`：Java 工程与分析能力登记、启动授权和生命周期。
-- `src-tauri/src/external/mod.rs`：进程分派、项目范围、外部调用和会话释放。
+- `src-tauri/src/external/mod.rs`：启动授权、项目范围、外部调用和会话释放。
 
 ### 消费
 
 - `src-tauri/src/errors.rs`：正式诊断。
 - `src-tauri/src/models/project_identity.rs`：来源角色与项目身份。
 - `src-tauri/src/models/project_session.rs`：已接纳项目清单。
-- `src-tauri/src/services/app_lifecycle/external_write.rs`：写入前确认所有对应窗口可接纳变动。
 - `src-tauri/src/services/code_editor/headless.rs`：本地文件列表、文本读取和检索。
 - `src-tauri/src/services/java_analysis/headless.rs`：实际分析组件状态和源码绑定查询。
 - `src-tauri/src/services/java_project/headless.rs`：独立工程配置、构建和部署准备。
@@ -39,7 +38,8 @@
 
 ### 装配
 
-- `src-tauri/src/lib.rs`：桌面装配之前选择运行模式。
+- `src-tauri/src/external/entry.rs`：应用入口接入 CLI 与 MCP 适配器。
+- `src-tauri/src/external/entry/desktop.rs`：桌面端复核项目与窗口保护并交付请求结果。
 
 ## 边界
 

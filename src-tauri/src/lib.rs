@@ -1,3 +1,4 @@
+use crate::external::entry;
 use crate::models::CloseScope;
 #[cfg(windows)]
 use crate::services::project_sync::DesktopRequest;
@@ -29,7 +30,7 @@ mod services;
 pub(crate) mod test_support;
 
 pub fn run() -> ExitCode {
-    if let Some(status) = external::dispatch() {
+    if let Some(status) = entry::dispatch() {
         return status;
     }
     Builder::default()
@@ -142,7 +143,7 @@ pub fn run() -> ExitCode {
         })
         .setup(|app| {
             #[cfg(windows)]
-            app.manage(DesktopRequest(external::desktop_request));
+            app.manage(DesktopRequest(entry::desktop_request));
             #[cfg(windows)]
             auxiliary::install(&app.config().identifier)?;
             app_log::start_native_writer(app.handle().clone());

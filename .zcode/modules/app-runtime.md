@@ -29,6 +29,8 @@
 - `src-tauri/src/commands/app_lifecycle.rs`：关闭与设置 IPC、目标占用后的关闭编排、启动交接及运行参数装配。
 - `src-tauri/src/commands/mcp_prompt.rs`：主窗口复制 MCP 提示词所需的可执行文件路径查询命令。
 - `src-tauri/src/domain/mod.rs`：原生领域规则的模块登记。
+- `src-tauri/src/external/entry.rs`：单实例插件初始化之前选择 CLI、MCP 或桌面入口，接纳适配器退出及运行环境释放结果。
+- `src-tauri/src/external/entry/desktop.rs`：桌面协作请求的会话、来源、授权和写入保护装配。
 - `src-tauri/src/lib.rs`：原生应用启动、插件、command、窗口事件与资源配置装配。
 - `src-tauri/src/main.rs`：原生进程入口。
 - `src-tauri/src/services/app_lifecycle.rs`：窗口范围、内容准备阶段、原生销毁确认及会话释放协调。
@@ -77,7 +79,10 @@
 
 ### 消费
 
-- `src-tauri/src/external/mod.rs`：桌面单实例注册前的 CLI 与 MCP 运行方式分派。
+- `src-tauri/src/commands/`：各业务的桌面命令登记入口。
+- `src-tauri/src/external/cli.rs`：Windows 控制台连接和命令行执行。
+- `src-tauri/src/external/mcp.rs`：标准输入输出上的 MCP 会话。
+- `src-tauri/src/external/mod.rs`：启动授权、能力清单、共同业务执行与会话释放。
 - `src-tauri/src/services/app_log.rs`：日志运行参数及目录准备与已有目录解析能力。
 - `src-tauri/src/services/app_log/directory.rs`：日志目录创建、已有目录解析、规范路径与传入工作区根的保护规则。
 - `src-tauri/src/services/app_settings.rs`：正式快照、revision、串行写盘、目录回调结果接纳及装配传入的运行参数提交动作。
@@ -87,8 +92,10 @@
 - `src-tauri/src/services/java_analysis/editor.rs`：代码窗口销毁后的分析项目释放。
 - `src-tauri/src/services/java_project.rs`：工程运行态初始化及退出前任务等待。
 - `src-tauri/src/services/performance_monitor.rs`：命令计时、环形缓冲与报告导出。
+- `src-tauri/src/services/project/mod.rs`：协作请求所需的正式项目范围和就绪清单。
 - `src-tauri/src/services/project/resources/media_cache.rs`：正式设置接纳时配置后端媒体预算，向性能监视交付导出时的用量读取能力。
 - `src-tauri/src/services/project/session.rs`：会话打开、关闭、内容更新与内部登记及就绪访问能力交付。
+- `src-tauri/src/services/project/session/references.rs`：桌面已接纳的引用来源顺序。
 - `src-tauri/src/services/project_sync.rs`：项目保存队列、完整会话释放、结果发布和未完成工作寿命。
 - `src-tauri/src/services/project_sync/source_changes.rs`：根订阅角色与寿命、来源状态、合并批次、后台排队及 Core 分发。
 - `src-tauri/src/services/windows.rs`：原生窗口能力，拥有身份登记、创建复用、目标占用、实例交接与关闭等待。
@@ -114,9 +121,7 @@
 - `src/app/components/spec-editor/ship/SpecShipEditor.vue`：舰船画布、检查器与行为测试。
 - `src/app/components/spec-editor/system/SpecSystemEditor.vue`：系统表单展示与事件绑定入口。
 - `src/app/components/spec-editor/weapon/SpecWeaponEditor.vue`：武器画布、检查器与行为测试。
-- `src/app/components/workspace/WorkspaceEntityRelations.vue`：当前实体与使用位置的按需定位面板。
-- `src/app/components/workspace/WorkspaceEntitySearch.vue`：主窗口的跨项目实体定位面板。
-- `src/app/components/workspace/WorkspaceFieldSources.vue`：表格字段的数值解释与生效来源面板。
+- `src/app/components/workspace/`：主窗口的跨项目实体搜索、使用位置与字段生效来源面板。
 - `src/app/composables/code-editor/use-form-source.ts`：字段来源、保存协调和代码窗口定位。
 - `src/app/composables/csv-editor/csv-associated-spec-selection.ts`：CSV 查询、输入、动作装配与保存参与者。
 - `src/app/composables/field-editor/use-field-edit-mode.ts`：来源读取、路径选择、输入模式、行身份及选项媒体寿命。
@@ -125,13 +130,7 @@
 - `src/app/composables/immersive-editor/weapon/use-immersive-weapon-editor.ts`：分支覆盖、弹体及开火预览动作。
 - `src/app/composables/immersive-editor/wing/use-immersive-wing-editor.ts`：按 rowKey 读取、来源补全、身份跟随及关联编辑器打开。
 - `src/app/composables/settings/use-theme-dom-effect.ts`：主题与字体 DOM 副作用，写 root dataset、颜色变量与字体变量。
-- `src/app/composables/spec-editor/spec-editor.types.ts`：目标、响应式输入及规格定义契约。
-- `src/app/composables/spec-editor/spec-schema-context.ts`：所属规格目标的字段来源上下文交付。
-- `src/app/composables/spec-editor/use-spec-editor-draft-images.ts`：草稿图像读取及接纳。
-- `src/app/composables/spec-editor/use-spec-editor-window-view-model.ts`：四类规格目标会话、保存、身份与外部基线接纳。
-- `src/app/composables/spec-editor/use-spec-problem-navigation.ts`：接收窗口请求中的字段定位并等待对应检查器就绪。
-- `src/app/composables/spec-editor/use-spec-problems.ts`：会话问题聚合、原文优先级、失败保留及共享展示。
-- `src/app/composables/spec-editor/weapon/use-spec-weapon-editor-dependencies.ts`：武器字段、发射点动作、光效与资源依赖生命周期。
+- `src/app/composables/spec-editor/`：四类规格窗口的目标与会话、保存和外部基线接纳、字段来源、问题定位与草稿资源交接。
 - `src/app/composables/use-app-feedback.ts`：窗口反馈的提供与消费入口。
 - `src/app/composables/use-context-menu.ts`：菜单所需的 ContextMenuHost 输入契约。
 - `src/app/composables/use-core-assets.ts`：图形门面与显式根输入的窗口生命周期。
@@ -215,6 +214,7 @@
 
 - Naive UI 注册表同步装配 Provider 与 NButton，其余控件在首次渲染时异步解析。
 - main 拥有依赖初始化、根组件加载、Vue 挂载与窗口显示。
+- 进程入口选择适配器。桌面请求处理由应用装配登记，复用外部能力清单和执行入口。
 - 主题算法归设置领域，settings store 提供派生结果，窗口壳挂载唯一 DOM effect。
 - 主窗口消费所属工作区动作中的来源切换能力，经设置页向设置持久化交付同一动作。
 - 全部窗口从 Rust 设置服务读取正式 snapshot，主窗口装配唯一编辑提交队列。

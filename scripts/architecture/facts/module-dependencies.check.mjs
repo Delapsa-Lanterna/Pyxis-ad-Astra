@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { moduleDependencyFixtures } from '../testing/fixtures.mjs';
-import { moduleDependencies } from './module-dependencies.mjs';
+import { moduleDependencies, moduleDependencyEdges } from './module-dependencies.mjs';
 import assert from 'node:assert/strict';
 import { moduleImportCycleRule } from '../rules/dependencies/module-import-cycle.mjs';
 
@@ -71,3 +71,74 @@ test('Rust production imports retain their structure beside conditional fields',
   );
   assert.equal(moduleDependencies(context).length, 1);
 });
+
+test('Rust process selection and desktop callbacks expose both directions of the application cycle', () => {
+  const app = 'src-tauri/src/lib.rs';
+  const runtime = 'src-tauri/src/external/mod.rs';
+  const desktop = 'src-tauri/src/external/desktop.rs';
+  const lifecycle = 'src-tauri/src/services/app_lifecycle.rs';
+  const context = moduleDependencyFixtures(
+    {
+      [app]: 'mod external;\nfn run() {\n  external::dispatch();\n  register(external::desktop_request);\n}',
+      [runtime]: 'mod desktop; pub(crate) use desktop::desktop_request; pub fn dispatch(){}',
+      [desktop]: 'use crate::services::app_lifecycle; pub fn desktop_request(){ app_lifecycle::guard(); }',
+      [lifecycle]: 'pub fn guard(){}',
+    },
+    { app: [app, lifecycle], runtime: [runtime, desktop] },
+  );
+  assert.deepEqual(
+    moduleDependencyEdges(context).map(({ file, resolved, line }) => [file, resolved, line]),
+    [
+      [app, runtime, 3],
+      [app, desktop, 4],
+      [desktop, lifecycle, 1],
+    ],
+  );
+  assert.equal(moduleImportCycleRule.check(context).length, 1);
+});
+
+test('qualified command callbacks follow one technical glob to the command declaration', () => {
+  const app = 'src-tauri/src/lib.rs';
+  const commands = 'src-tauri/src/commands/mod.rs';
+  const reader = 'src-tauri/src/commands/reader.rs';
+  const context = moduleDependencyFixtures(
+    {
+      [app]: 'mod commands; fn setup(){register![commands::query_sample];}',
+      [commands]: 'mod reader; pub use reader::*;',
+      [reader]: 'pub fn query_sample(){}',
+    },
+    { app: [app], commands: [commands], reader: [reader] },
+  );
+  assert.deepEqual(
+    moduleDependencies(context).map(({ resolved }) => resolved),
+    [reader],
+  );
+});
+
+for (const expression of [
+  'cli::run();',
+  'let handler = self::cli::run; handler();',
+  'register(crate::external::cli::run);',
+  'use self::cli::{self}; register(cli::run);',
+  'use self::cli::run as invoke; register(invoke);',
+  'use self::cli::{self as protocol}; register(protocol::run);',
+]) {
+  test('Rust adapters resolve qualified names and callbacks in scope: ' + expression, () => {
+    const runtime = 'src-tauri/src/external/mod.rs';
+    const cli = 'src-tauri/src/external/cli.rs';
+    const mcp = 'src-tauri/src/external/mcp.rs';
+    const context = moduleDependencyFixtures(
+      {
+        [runtime]: 'mod cli; mod mcp; fn execute(){} fn start(){' + expression + '} #[cfg(test)] fn test(){mcp::run();}',
+        [cli]: 'use super::execute; pub fn run(){execute();}',
+        [mcp]: 'pub fn run(){}',
+      },
+      { runtime: [runtime], cli: [cli], mcp: [mcp] },
+    );
+    assert.deepEqual(
+      moduleDependencies(context).map(({ resolved }) => resolved),
+      [cli, runtime],
+    );
+    assert.equal(moduleImportCycleRule.check(context).length, 1);
+  });
+}

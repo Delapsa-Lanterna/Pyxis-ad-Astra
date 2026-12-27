@@ -31,6 +31,7 @@ function rustUseItems(body, prefix = []) {
     }
     const [source, alias] = /** @type {[string, ...string[]]} */ (item.split(/\s+as\s+/));
     const parts = [...prefix, ...source.split('::').filter(Boolean)];
+    if (parts.length > 1 && parts.at(-1) === 'self') parts.pop();
     const wildcard = parts.at(-1) === '*';
     return [{ path: parts, alias: alias ?? /** @type {string} */ (parts.at(-1)), wildcard }];
   });
@@ -140,8 +141,9 @@ export function rustImportDependencies(context) {
   const dependencies = [];
   for (const source of context.sources.values()) {
     const at = sourcePositions(source.text);
+    const imported = new Set();
     for (const entry of source.facts.uses) {
-      if (entry.exported || !entry.scope.module || isTestModule(entry.scope)) continue;
+      if (entry.exported || isTestModule(entry.scope)) continue;
       for (const item of rustUseItems(entry.body)) {
         const target = resolveUseTarget(source.rel, entry.scope, item.path, context);
         if (!target) continue;
@@ -150,6 +152,7 @@ export function rustImportDependencies(context) {
           : [];
         const targets = references.length
           ? references.flatMap((reference) => {
+              imported.add(reference.start);
               const parts = [...item.path, ...reference.parts.slice(1)];
               for (let length = parts.length; length > item.path.length; length--) {
                 const used = resolveUseTarget(source.rel, entry.scope, parts.slice(0, length), context);
@@ -168,8 +171,42 @@ export function rustImportDependencies(context) {
           });
       }
     }
+    // A child module can be named directly, including when its function is passed as a callback.
+    for (const reference of source.facts.paths) {
+      if (imported.has(reference.start) || isTestModule(reference.scope)) continue;
+      const target = resolveQualifiedTarget(source.rel, reference.scope, reference.parts, context);
+      if (!target || target.file === source.rel) continue;
+      dependencies.push({
+        file: source.rel,
+        target: target.file,
+        offset: reference.start,
+        ...at(reference.start),
+        symbol: reference.parts.join('::'),
+      });
+    }
   }
   return dependencies;
+}
+
+/** @param {string} rel @param {RustScope} scope @param {string[]} parts @param {RustModuleBoundaryContext} context */
+function resolveQualifiedTarget(rel, scope, parts, context) {
+  const direct = resolveUseTarget(rel, scope, parts, context);
+  const name = parts.at(-1);
+  if (direct || !name) return direct;
+  // Technical roots can forward callbacks through one glob, e.g. the native command registry.
+  const parent = resolveUseTarget(rel, scope, parts.slice(0, -1), context);
+  if (!parent?.module || !technicalExports.has(parent.file)) return null;
+  const facts = context.sources.get(parent.file)?.facts;
+  if (!facts) return null;
+  for (const entry of facts.uses) {
+    if (!entry.exported || entry.scope !== facts.root) continue;
+    for (const item of rustUseItems(entry.body)) {
+      if (!item.wildcard) continue;
+      const origin = resolveUseTarget(parent.file, entry.scope, [...item.path.slice(0, -1), name], context);
+      if (origin?.itemKind === 'fn') return origin;
+    }
+  }
+  return null;
 }
 
 /** @param {import('./shared/files.mjs').SourceFile} file @param {RustModuleBoundaryContext} context */
