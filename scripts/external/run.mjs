@@ -7,6 +7,7 @@ import { parseArgs } from 'node:util';
 import { TestWorkspace } from '../shared/test-workspace.mjs';
 import { catalog } from './catalog.mjs';
 import { changes } from './changes.mjs';
+import { clients, fixture, hosts } from './clients.mjs';
 import { entities } from './entities.mjs';
 import { files } from './files.mjs';
 import { java } from './java.mjs';
@@ -26,8 +27,16 @@ const { values } = parseArgs({
 });
 const { suite } = values;
 const exe = resolve(values.exe);
-if (!['startup', 'catalog', 'queries', 'changes', 'protocol', 'java', 'files', 'entities', 'scope', 'all'].includes(suite))
+if (
+  !['startup', 'catalog', 'queries', 'changes', 'protocol', 'java', 'files', 'entities', 'scope', 'clients', 'hosts', 'all'].includes(suite)
+)
   throw Error('Unknown external suite: ' + suite);
+
+/** @param {string} name @param {string | undefined} result */
+function acceptance(name, result) {
+  if (suite !== 'all' && suite !== name) return 'skipped';
+  return result === 'passed' ? 'executed' : 'restricted';
+}
 
 /** @param {TestWorkspace} work */
 async function run(work) {
@@ -82,7 +91,13 @@ async function run(work) {
   if (suite === 'entities' || suite === 'all') await entities(edit, cwd);
   if (suite === 'files' || suite === 'all') await files(edit, cwd);
   const javaChecks = suite === 'java' || suite === 'all' ? await java(edit, cwd) : undefined;
-  return { checks, java: javaChecks };
+  let hostChecks, clientChecks;
+  if (['hosts', 'clients', 'all'].includes(suite)) {
+    const project = await fixture(cwd);
+    if (suite !== 'clients') hostChecks = await hosts({ exe, cwd, env }, project);
+    if (suite !== 'hosts') clientChecks = await clients({ exe, cwd, env }, project);
+  }
+  return { checks, java: javaChecks, hosts: hostChecks, clients: clientChecks };
 }
 
 if (values['dry-run']) console.log(JSON.stringify({ suite, exe, workspaceParent: tmpdir() }));
@@ -103,5 +118,13 @@ else {
     errors.push(error);
   }
   if (errors.length) throw new AggregateError(errors, 'External suite failed: ' + work.root);
-  console.log(JSON.stringify({ suite, exe, ...results, resourcesReleased: true, pass: true }));
+  const status = {
+    javaAnalysis: acceptance('java', results?.java?.analysis),
+    javaBuildAndDeploy: acceptance('java', results?.java?.buildAndDeploy),
+    clients: acceptance('clients', results?.clients?.result),
+    hosts: acceptance('hosts', results?.hosts?.result),
+  };
+  const pass = !Object.values(status).includes('restricted');
+  console.log(JSON.stringify({ suite, exe, ...results, acceptance: status, resourcesReleased: true, pass }));
+  if (!pass) process.exitCode = 1;
 }
