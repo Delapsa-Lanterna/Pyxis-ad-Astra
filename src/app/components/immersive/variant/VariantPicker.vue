@@ -29,7 +29,7 @@
       :entry="currentEntry"
       :media-url="mediaUrl"
       :cost="cost(currentEntry)"
-      diagnostic=""
+      :diagnostic="diagnostic(currentEntry)"
       current
       @select="choose('')"
       @hover="showCandidate(currentId, $event)"
@@ -137,7 +137,7 @@ import { useVariantCatalog } from '@/app/composables/immersive-editor/variant/us
 import { isRowData } from '@/shared/lib/row-data';
 import { schemaStringValue } from '@/domain/schema/schema-values';
 import { equipmentOpCost } from '@/domain/immersive/fields';
-import { weaponSlotCompatibility, isSystemWeapon, type HullmodCategory } from '@/domain/immersive/variant/variant-actions';
+import { weaponEquipIncompatibility, isSystemWeapon, type HullmodCategory } from '@/domain/immersive/variant/variant-actions';
 import {
   variantSourceAllowed,
   weaponFilterDefaults,
@@ -270,7 +270,7 @@ function diagnostic(entry: ReadonlyVariantEntry) {
   return props.kind === 'weapons' && props.weaponSlot
     ? !isRowData(entry.spec)
       ? '武器规格来源缺失'
-      : weaponSlotCompatibility(props.weaponSlot, entry.spec)
+      : weaponEquipIncompatibility(props.weaponSlot, data(entry), entry.spec)
     : '';
 }
 const currentEntry = computed(

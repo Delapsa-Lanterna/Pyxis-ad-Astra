@@ -1026,6 +1026,40 @@ describe('variant candidate picker', () => {
     expect(document.body.querySelector('[role="dialog"] aside')?.textContent).toBe(weapon.id);
     expect(own.wrapper.findComponent(VariantPicker).exists()).toBe(false);
   });
+  it('checks the installed card even when marked candidates are hidden', async () => {
+    const own = harness('weapons', 2, true, [], 'system');
+    onTestFinished(() => own.wrapper.unmount());
+    await flushPromises();
+    expect(own.wrapper.get('.variant-current-title + .variant-candidate-card').attributes('diagnostic')).toContain(
+      '这件武器带有 SYSTEM 标记。',
+    );
+  });
+  it.each([
+    ['ENERGY', true, false, true],
+    ['ENERGY', false, true, true],
+    ['ENERGY', true, true, true],
+    ['ENERGY', false, false, false],
+    ['SYSTEM', true, false, false],
+  ] as const)('shows the %s slot warning for CSV=%s and spec=%s', async (type, csv, spec, expected) => {
+    const own = harness('weapons', 2, true, [], '', true);
+    onTestFinished(() => own.wrapper.unmount());
+    const weapon = own.wrapper.findComponent(VariantImmersivePanel).props('panel').variants[0]!.weapons[1]!;
+    weapon.slot.type = type;
+    const index = mocks.entries.findIndex((entry) => entry.id === 'system');
+    mocks.entries[index] = {
+      ...mocks.entries[index]!,
+      data: { id: 'system', OPs: '3', hints: csv ? 'SYSTEM' : '' },
+      spec: { size: 'SMALL', type: 'ENERGY', aiHints: spec ? ['SYSTEM'] : [] },
+    };
+    await own.wrapper.get('.variant-refit-tools button:last-child').trigger('click');
+    const [editSlots, showWeapons] = own.wrapper.get('[aria-label="装配杂项"]').findAll('[role="checkbox"]');
+    if (type === 'SYSTEM') await editSlots!.trigger('click');
+    await showWeapons!.trigger('click');
+    await own.wrapper.get('.test-slot').trigger('click');
+    await flushPromises();
+    const diagnostic = own.wrapper.get('.variant-picker-list [data-entry-id="system"]').attributes('diagnostic');
+    expect(diagnostic?.includes('这件武器带有 SYSTEM 标记。')).toBe(expected);
+  });
   it.each(['ENERGY', 'SYSTEM'])('toggles marked candidates for a %s slot while preserving the current search', async (type) => {
     const own = harness('weapons', 2, true, [], '', true);
     onTestFinished(() => own.wrapper.unmount());
