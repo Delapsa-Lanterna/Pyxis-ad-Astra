@@ -3,6 +3,16 @@ use crate::models::JsonComposition;
 use serde_json::{Map, Value};
 use std::iter;
 
+fn has_clear_marker(items: &[Value]) -> bool {
+    items.first().and_then(Value::as_str) == Some("core_clearArray")
+}
+
+fn resets_array(key: &str, length: usize) -> bool {
+    let name = key.to_ascii_lowercase();
+    (length == 4 && (name.contains("color") || name.contains("button")))
+        || name.starts_with("music_")
+}
+
 /// Merges a supplemental JSON source using LoadingUtils collection rules.
 /// Never stringify supplemental scalars to mimic LoadingUtils. The editor must preserve the written
 /// JSON types for validation, value controls and lossless saves, including false, zero and null.
@@ -20,12 +30,8 @@ pub fn merge_game_json(target: &mut Value, incoming: &Value, excluded: &[String]
                 let current = current
                     .as_array_mut()
                     .ok_or_else(|| merge_type_error(key, "array"))?;
-                let name = key.to_ascii_lowercase();
-                let clear = items.first().and_then(Value::as_str) == Some("core_clearArray");
-                if clear
-                    || (current.len() == 4 && (name.contains("color") || name.contains("button")))
-                    || name.starts_with("music_")
-                {
+                let clear = has_clear_marker(items);
+                if clear || resets_array(key, current.len()) {
                     current.clear();
                 }
                 current.extend(items[usize::from(clear)..].iter().cloned());
@@ -71,6 +77,78 @@ pub fn compose_game_json(composition: &JsonComposition, local: &Value) -> AppRes
         merge_game_json(&mut result, value, &composition.excluded)?;
     }
     Ok(result)
+}
+
+/// Converts a change of the effective document to edits of the owning file.
+/// None means that merging a sparse local override cannot express the requested value.
+pub(crate) fn sparse_game_json(
+    composition: &JsonComposition,
+    local: &Value,
+    before: &Value,
+    after: &Value,
+) -> AppResult<Option<Value>> {
+    if composition.replace || composition.layers.is_empty() {
+        return Ok(Some(after.clone()));
+    }
+    let inherited = compose_game_json(composition, &Value::Object(Map::new()))?;
+    let mut candidate = local.clone();
+    if !apply_object(&mut candidate, &inherited, before, after) {
+        return Ok(None);
+    }
+    Ok((compose_game_json(composition, &candidate)? == *after).then_some(candidate))
+}
+
+fn apply_object(local: &mut Value, inherited: &Value, before: &Value, after: &Value) -> bool {
+    let target = local.as_object_mut().expect("local object");
+    let fields = after.as_object().expect("edited object");
+    // Hidden keys and untouched overrides remain owned by the local file.
+    target.retain(|key, _| before.get(key).is_none() || fields.contains_key(key));
+    for (key, next) in fields {
+        if before.get(key) == Some(next) {
+            continue;
+        }
+        let base = &inherited[key];
+        match next {
+            Value::Object(_) => {
+                let current = target
+                    .entry(key)
+                    .or_insert_with(|| Value::Object(Map::new()));
+                if !current.is_object() {
+                    *current = Value::Object(Map::new());
+                }
+                if !apply_object(current, base, &before[key], next) {
+                    return false;
+                }
+            }
+            Value::Array(items) => {
+                let previous = target.get(key).and_then(Value::as_array);
+                let mut values = Vec::new();
+                if let Some(previous) = previous.filter(|values| has_clear_marker(values)) {
+                    // The marker is a source instruction, never a displayed item or a generated edit.
+                    values.push(previous[0].clone());
+                } else if let Some(prefix) = base.as_array()
+                    && !prefix.is_empty()
+                    && !resets_array(key, prefix.len())
+                {
+                    let Some(suffix) = items.strip_prefix(prefix.as_slice()) else {
+                        return false;
+                    };
+                    if suffix.is_empty() {
+                        target.remove(key);
+                    } else {
+                        target.insert(key.clone(), Value::Array(suffix.to_vec()));
+                    }
+                    continue;
+                }
+                values.extend_from_slice(items);
+                target.insert(key.clone(), Value::Array(values));
+            }
+            _ => {
+                target.insert(key.clone(), next.clone());
+            }
+        }
+    }
+    true
 }
 
 #[cfg(test)]

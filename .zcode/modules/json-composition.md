@@ -8,7 +8,7 @@ JSON 来源组合与覆盖模块维护 Starsector 有序 JSON 来源的有效内
 
 ### 拥有
 
-- `src-tauri/src/domain/json_composition.rs`：游戏 JSON 合并、排除字段及整体覆盖组合。
+- `src-tauri/src/domain/json_composition.rs`：游戏 JSON 合并、排除字段、稀疏编辑及整体覆盖判定。
 - `src/domain/json-composition.ts`：前端内容组合、来源定位、稀疏编辑及覆盖撤销。
 
 ### 消费
@@ -22,6 +22,7 @@ JSON 来源组合与覆盖模块维护 Starsector 有序 JSON 来源的有效内
 ### 关联
 
 - `src-tauri/src/services/project/query/json_layers.rs`：正式有序来源及版本读取。
+- `src-tauri/src/services/project/write/planned_json.rs`：按实际生效值生成稀疏覆盖并交付整体取代影响。
 - `src/test/fixtures/json-composition.json`：前后端共同的游戏合并样本。
 
 ## 边界
@@ -46,6 +47,7 @@ JSON 来源组合与覆盖模块维护 Starsector 有序 JSON 来源的有效内
 - JSON 组合通过公共模型和纯运算交付结果，运行态与文件操作由调用方持有。
 - 前后端游戏合并必须共同消费同一组共享样本，数组追加、首项清空标记、颜色与音乐数组、对象类型及排除规则保持对应。
 - 来源顺序、实际来源版本与 replace 必须由调用方捕获后交付，内容组合保持输入归属。
+- Rust 字段计划以既有本地文档为基础保留未修改覆盖。稀疏候选与原有来源重新组合后必须等于请求的生效内容。
 - 补充来源数组的首项为 `core_clearArray` 时，生效内容从第二项开始，后续来源按生效长度定位。编辑本地数组保留已有清空标记，显示下标映射到本地文件中的实际条目。
 - 组合编辑必须只提交实际本地修改；继承数组只允许在继承项之后追加，修改或删除继承项将所属文件对象转为整体取代并提示，取代意图随草稿历史撤销，`settings.json` 拒绝该修改；工具严禁生成 `core_clearArray`。
 - 显式空字符串、数值零与 false 必须保留本地覆盖；组合字符串输入清空交付显式空字符串，身份字段移除遵循字段身份规则，移除普通本地覆盖经独立恢复来源动作执行。

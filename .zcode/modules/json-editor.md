@@ -16,6 +16,8 @@ JSON 文档编辑模块提供 Mod 信息、势力、战役、装配、舰船皮�
 - `src-tauri/src/services/project/write/faction_identity.rs`：势力索引、实际规格目标及保存删除。
 - `src-tauri/src/services/project/write/json_recovery.rs`：缺失基线渲染、必要索引修复和实际 changeset。
 - `src-tauri/src/services/project/write/nexerelin.rs`：势力争霸的逐势力 JSON、势力登记及改名联动。
+- `src-tauri/src/services/project/write/planned_json.rs`：本地 JSON 字段计划、候选校验与逐文件预览。
+- `src-tauri/src/services/project/write/planned_json/`：字段定位、正式目标与局部文档渲染。
 - `src/app/components/json-editor/`：六类 JSON 编辑页面、列表、表单与主窗口生命周期验证。
 - `src/app/composables/json-editor/`：页面身份、目标会话、列表选择、输入、资源和保存装配。
 - `src/domain/json-editor/`：独立文件与索引配置的内容规则、默认值、记录投影和装配模块转换。
@@ -28,19 +30,24 @@ JSON 文档编辑模块提供 Mod 信息、势力、战役、装配、舰船皮�
 
 ### 消费
 
+- `src-tauri/src/domain/document_edit.rs`：完整精确内容、源对应关系及局部结构编辑的纯规则。
 - `src-tauri/src/domain/entity_definitions.rs`：八种实体的目录、后缀、ID 字段及规格、表格关联登记。
 - `src-tauri/src/domain/entity_identity.rs`：实体 ID、路径及来源边界纯规则。
-- `src-tauri/src/domain/json_composition.rs`：来源重建检查消费的实际有序合并结果。
+- `src-tauri/src/domain/json_composition.rs`：有序来源的合并结果与稀疏覆盖内容。
 - `src-tauri/src/domain/misc_config.rs`：文件种类、固定路径与所属内容校验。
 - `src-tauri/src/domain/save_edits.rs`：当前正式内容的字段修改应用。
 - `src-tauri/src/domain/schema.rs`：保存时消费的字段内容与结构校验。
 - `src-tauri/src/io/faction_index.rs`：势力索引引用的所属根授权。
 - `src-tauri/src/io/mod.rs`：授权路径、同次字节与版本读取以及变更集能力。
 - `src-tauri/src/models/config_entity.rs`：Mod 信息与索引实体请求、刷新内容及势力索引结构。
+- `src-tauri/src/models/document_identity.rs`：配置文件种类与文档身份。
 - `src-tauri/src/models/file_content.rs`：精确文档、原始格式、物理 CSV 行格及完整写入请求。
 - `src-tauri/src/models/file_value.rs`：64 位整数、浮点与 UTF-16 文字的精确值。
+- `src-tauri/src/models/json_composition.rs`：文件名缺省身份及来源合并层。
 - `src-tauri/src/models/json_file.rs`：JSON 文件写入与删除请求协议。
 - `src-tauri/src/models/json_recovery.rs`：来源重建请求、计划和版本协议。
+- `src-tauri/src/models/project_identity.rs`：本地实体目标及来源版本。
+- `src-tauri/src/models/window.rs`：同一计划内的 Windows 路径比较键。
 - `src-tauri/src/parsers/field_schema.rs`：逐势力争霸配置保存使用的内嵌字段定义。
 - `src-tauri/src/parsers/game/`：游戏 JSON/CSV 的正式读取入口、文档方法、数值及文本格式能力。
 - `src-tauri/src/services/project/model.rs`：会话持有的完整内容、来源和版本。
@@ -48,6 +55,7 @@ JSON 文档编辑模块提供 Mod 信息、势力、战役、装配、舰船皮�
 - `src-tauri/src/services/project/query/entities.rs`：按实际来源装配详情与列表。
 - `src-tauri/src/services/project/query/entity_presentation.rs`：实体是否参与组合的判定及对外内容、目标和资源呈现装配。
 - `src-tauri/src/services/project/query/entity_targets.rs`：实际编辑目标、身份意图及正式版本范围。
+- `src-tauri/src/services/project/query/external_records.rs`：外部文件记录种类与实体种类对应关系。
 - `src-tauri/src/services/project/query/json_layers.rs`：会话所属的正式有序 JSON 来源组合与版本。
 - `src-tauri/src/services/project/session.rs`：会话打开、关闭、内容更新与内部登记及就绪访问能力交付。
 - `src-tauri/src/services/project/session/`：会话授权、就绪访问、CSV 正式内容、引用及来源版本管理。
@@ -142,6 +150,14 @@ JSON 文档编辑模块提供 Mod 信息、势力、战役、装配、舰船皮�
 3. Rust command 在统一事务中复核目标、版本及索引，并提交实际变更集。
 4. 文档会话接纳实际基线，保存期间的新输入与草稿保留。
 5. receipt 交给项目同步更新文件历史、清单、缓存与窗口。
+
+### 字段变更计划
+
+1. 在私有会话快照上按本地实体 ID、Mod ID 或登记的配置种类取得唯一目标，核对来源版本及授权路径。
+2. `set_field` 以 JSON Pointer 指定非根字段，按组合生效值核对 `expected`，字段缺失单独使用 `expectedMissing: true`。战役分别使用 `/descriptor/...` 与 `/text/content`。
+3. 同一文档的独立修改合并校验，原文草稿只更新所属节点。实体身份与 Mod 的 `replace` 列表由所属专用动作管理。
+4. 稀疏覆盖无法表达变更时，同文件各项均声明 `allowReplace: true` 才能转为整体替代，预览按请求顺序标出整体替代与附加的 `mod_info.json`。同批 Mod 信息编辑与替代列表共用一份文档。
+5. 全部候选通过后按物理路径各交付一次变更，提交协调方持有写入授权、最终版本复核与接纳。
 
 ### 撤销与重做
 
