@@ -5,7 +5,7 @@ import { dirname, join, relative } from 'node:path';
 
 /** @typedef {import('./process.mjs').Run} Run */
 /** @typedef {{path:string,oldPath?:string,beforeHash:string|null,afterHash:string|null,directory?:boolean}} FileVersion */
-/** @typedef {{operation:string,kind:string,id:string,path:string,affectedPaths:string[],associated?:string,overwrites?:string[]}} Change */
+/** @typedef {{operation:string,kind:string,id:string,path:string,affectedPaths:string[],associated?:string,overwrites?:string[],javaEdits?:unknown[]}} Change */
 /** @typedef {{planId:string,changes:Change[],files:FileVersion[]}} Review */
 /** @typedef {Awaited<ReturnType<typeof fixture>>} Fixture */
 
@@ -23,6 +23,10 @@ const projectile = 'data/weapons/proj/obsolete.proj';
 const missions = 'data/missions/mission_list.csv';
 const mission = 'data/missions/intro';
 const moved = 'data/missions/opening';
+const javaBody =
+  'class MissionDefinition { static class Missions { int intro; } static class Data { Missions missions; } int get(Data data) { return data.missions.intro; } } // data.missions.intro\n';
+const javaSource = 'package data.missions.intro;\n' + javaBody;
+const javaMoved = 'package data.missions.opening;\n' + javaBody;
 const strings = 'data/strings/strings.json';
 const access = ['--access', 'apply'];
 const grants = [...access, '--allow-delete', '--allow-replace'];
@@ -91,7 +95,7 @@ async function fixture(cwd, label) {
     [missions]: 'mission,name\nintro,开始\n#disabled,Disabled\n',
     [mission + '/descriptor.json']: '{"title":"Start","extra":true}',
     [mission + '/mission_text.txt']: '章节 🌠\r\n',
-    [mission + '/MissionDefinition.java']: 'package data.missions.intro;\n// data.missions.intro\n',
+    [mission + '/MissionDefinition.java']: javaSource,
     [mission + '/image.png']: Buffer.from([0, 255, 7, 2]),
   };
   for (const [name, bytes] of Object.entries(files)) {
@@ -130,6 +134,17 @@ async function checkPreview({ before, project, game, sources }, review) {
   );
   assert.equal(review.changes[1]?.associated, 'overwrite');
   assert.deepEqual(review.changes[1]?.overwrites, [weapon]);
+  const offset = Buffer.byteLength('package data.missions.');
+  assert.deepEqual(review.changes[4]?.javaEdits, [
+    {
+      member: 'MissionDefinition.java',
+      encoding: 'utf-8',
+      startByte: offset,
+      endByte: offset + Buffer.byteLength('intro'),
+      before: 'intro',
+      after: 'opening',
+    },
+  ]);
   assert.deepEqual(review.files.map((file) => file.path).sort(), destinations.toSorted());
   for (const file of review.files) {
     const oldPath = file.path === renamed ? ship : file.path === moved ? mission : undefined;
@@ -178,7 +193,7 @@ async function checkPublished({ before, project, game, sources }, review, receip
   for (const file of ['descriptor.json', 'mission_text.txt', 'image.png']) {
     assert.deepEqual(after.get(moved + '/' + file), before.get(mission + '/' + file));
   }
-  assert.equal(after.get(moved + '/MissionDefinition.java')?.toString(), 'package data.missions.opening;\n// data.missions.intro\n');
+  assert.equal(after.get(moved + '/MissionDefinition.java')?.toString(), javaMoved);
 }
 
 /** @param {(input:object)=>Promise<any>} inspect @param {Fixture} sample */
@@ -201,7 +216,7 @@ async function inspectMission(inspect, sample) {
   const prior = await inspect({ ...target, side: 'before', member });
   assert.equal(prior.text, sample.before.get(mission + '/' + member)?.toString());
   const candidate = await inspect({ ...target, member });
-  assert.equal(candidate.text, 'package data.missions.opening;\n// data.missions.intro\n');
+  assert.equal(candidate.text, javaMoved);
   const image = await inspect({ ...target, member: 'image.png' });
   assert.deepEqual(Buffer.from(image.contentBase64, 'base64'), sample.before.get(mission + '/image.png'));
   assert.equal(image.sha256, digest(sample.before.get(mission + '/image.png')));
@@ -340,6 +355,103 @@ async function shipSlots(run, cwd) {
 }
 
 /** @param {Run} run @param {string} cwd */
+async function nestedEdits(run, cwd) {
+  const root = join(cwd, '保留旧记录');
+  const model = {
+    hullId: 'unit',
+    hullName: 'Unit',
+    bounds: [1, 2, 3],
+    weaponSlots: [
+      { id: 'A', type: 'BUILT_IN', locations: [0, 2] },
+      { id: 'bay', type: 'LAUNCH_BAY', locations: [0, 0, 1, 1] },
+    ],
+    builtInWeapons: { A: 'laser', B: 'missile' },
+  };
+  const files = {
+    'mod_info.json': { id: 'nested', name: 'Edits', version: '1', gameVersion: '0.98a' },
+    [ship]: model,
+    [weapon]: { id: 'laser', specClass: 'beam', hardpointOffsets: [0, 0], turretOffsets: [1, 2, 3, 4] },
+    [variant]: { variantId: 'child', hullId: 'unit', weaponGroups: [], modules: [{ L: 'left' }, { L: 'right' }] },
+  };
+  for (const [path, value] of Object.entries(files)) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), JSON.stringify(value), { flag: 'wx' });
+  }
+  const before = await snapshot(root);
+  /** @param {string} field @param {unknown} expected @param {unknown} value @param {string} [kind] @param {string} [id] */
+  const edit = (field, expected, value, kind = 'shipSpec', id = 'unit') => ({ operation: 'set_field', kind, id, field, expected, value });
+  const rename = edit('/weaponSlots/0/id', 'A', 'B');
+  const mapping = edit('/builtInWeapons', model.builtInWeapons, { B: 'laser' });
+  /** @type {[object[],string,string][]} */
+  const checks = [
+    [[rename], 'spec.builtin_slot_missing', 'builtInWeapons["A"]'],
+    [[rename, mapping], 'spec.builtin_slot_conflict', 'builtInWeapons["B"]'],
+    [[mapping, rename], 'spec.builtin_slot_conflict', 'builtInWeapons["B"]'],
+    [[edit('/bounds/2', 3, 7)], 'spec.coordinate_invalid', 'bounds'],
+    [[edit('/weaponSlots/0/locations', [0, 2], [1])], 'spec.coordinate_invalid', 'weaponSlots[0].locations'],
+    [[edit('/weaponSlots/1/locations', [0, 0, 1, 1], [1, 2, 3])], 'spec.coordinate_invalid', 'weaponSlots[1].locations'],
+    [[edit('/hardpointOffsets', [0, 0], [1], 'weaponSpec', 'laser')], 'spec.coordinate_invalid', 'hardpointOffsets'],
+    [[edit('/turretOffsets', [1, 2, 3, 4], [0, 1, 2], 'weaponSpec', 'laser')], 'spec.coordinate_invalid', 'turretOffsets'],
+  ];
+  const args = ['--project', root];
+  await run(['mcp', ...args, '--access', 'apply'], {
+    async mcp({ call, request }) {
+      for (const [index, [operations, code, path]] of checks.entries()) {
+        const { result } = await request('invalid-' + index, 'tools/call', { name: 'change_plan', arguments: { operations } });
+        assert.equal(result.isError, true, JSON.stringify(result));
+        assert.ok(
+          result.structuredContent.issues.some(
+            (/** @type {{path:string,code:string}} */ issue) => issue.path === path && issue.code === code,
+          ),
+          JSON.stringify(result),
+        );
+      }
+      for (const [index, from] of ['left', 'right'].entries()) {
+        const operation = edit('/modules/' + index + '/L', from, 7, 'variant', 'child');
+        const { result } = await request('module-' + index, 'tools/call', { name: 'change_plan', arguments: { operations: [operation] } });
+        assert.equal(result.isError, true);
+        assert.deepEqual(
+          result.structuredContent.issues.map((/** @type {{path:string}} */ issue) => issue.path),
+          ['modules[' + index + ']["L"]'],
+        );
+      }
+      assert.deepEqual(await snapshot(root), before);
+      const plan = await call('change_plan', { operations: [edit('/hullName', 'Unit', 'Updated')] });
+      const receipt = await call('change_apply', { planId: plan.planId });
+      assert.equal(receipt.verified, true);
+      assert.deepEqual(JSON.parse(await readFile(join(root, ship), 'utf8')), { ...model, hullName: 'Updated' });
+    },
+  });
+  const preserved = await snapshot(root);
+  const input = { operations: [rename, mapping] };
+  const error = JSON.parse(
+    await run(['cli', 'change', 'plan', ...args, '--json', '--stdin'], { input, expectedError: 'config.shape_invalid' }),
+  );
+  assert.equal(error.issues[0].code, 'spec.builtin_slot_conflict');
+  assert.deepEqual(await snapshot(root), preserved);
+  const operations = [
+    edit('/weaponSlots', model.weaponSlots, model.weaponSlots.slice(1)),
+    edit('/builtInWeapons', model.builtInWeapons, { B: 'missile' }),
+  ];
+  const plan = JSON.parse(await run(['cli', 'change', 'plan', ...args, '--json', '--stdin'], { input: { operations } }));
+  const receipt = JSON.parse(
+    await run(['cli', 'change', 'apply', ...args, '--access', 'apply', '--json', '--stdin'], {
+      input: { operations, planId: plan.planId },
+    }),
+  );
+  assert.equal(receipt.verified, true);
+  assert.deepEqual(JSON.parse(await readFile(join(root, ship), 'utf8')), {
+    ...model,
+    hullName: 'Updated',
+    weaponSlots: model.weaponSlots.slice(1),
+    builtInWeapons: { B: 'missile' },
+  });
+  const expected = new Map(before);
+  expected.set(ship, await readFile(join(root, ship)));
+  assert.deepEqual(await snapshot(root), expected);
+}
+
+/** @param {Run} run @param {string} cwd */
 async function soundConfig(run, cwd) {
   const root = join(cwd, '声音覆盖');
   const path = 'data/config/sounds.json';
@@ -372,6 +484,7 @@ async function soundConfig(run, cwd) {
 /** @param {Run} run @param {string} cwd */
 export async function entities(run, cwd) {
   await shipSlots(run, cwd);
+  await nestedEdits(run, cwd);
   await soundConfig(run, cwd);
   await cli(run, await fixture(cwd, 'CLI'));
   await mcp(run, await fixture(cwd, 'MCP'));
