@@ -10,32 +10,53 @@ Write-Host "  Pyxis ad Astra Build Script" -ForegroundColor Cyan
 Write-Host "============================================" -ForegroundColor Cyan
 Write-Host ""
 
-if (-not (Test-Path (Join-Path $ProjectDir "package.json"))) {
+if (-not (Test-Path -LiteralPath (Join-Path $ProjectDir "package.json") -PathType Leaf)) {
     Write-Host "[ERROR] package.json not found." -ForegroundColor Red
     exit 1
 }
 
-if (-not (Test-Path (Join-Path $ProjectDir "src-tauri\Cargo.toml"))) {
+if (-not (Test-Path -LiteralPath (Join-Path $ProjectDir "src-tauri\Cargo.toml") -PathType Leaf)) {
     Write-Host "[ERROR] src-tauri\Cargo.toml not found." -ForegroundColor Red
     exit 1
 }
 
-Write-Host "[1/4] Stopping running Pyxis ad Astra processes..." -ForegroundColor Yellow
-Get-Process -Name "pyxis-ad-astra" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-Write-Host "  [OK] Cleared." -ForegroundColor Green
+# An empty list is normal. An enumeration failure must abort the build.
+function Get-PyxisBuildProcess {
+    Get-Process | Where-Object ProcessName -eq ([System.IO.Path]::GetFileNameWithoutExtension($ExeName))
+}
+
+Write-Host "[1/4] Forcing desktop, CLI and MCP processes to exit..." -ForegroundColor Yellow
+$Running = @(Get-PyxisBuildProcess)
+if ($Running.Count) {
+    # Attempt every instance before reporting individual failures.
+    Stop-Process -InputObject $Running -Force -ErrorAction Continue -ErrorVariable StopErrors
+    if ($StopErrors) {
+        throw "Failed to stop all $ExeName processes."
+    }
+    Wait-Process -InputObject $Running -Timeout 10
+}
+$Remaining = @(Get-PyxisBuildProcess)
+if ($Remaining.Count) {
+    throw "$ExeName is still running (PID $($Remaining.Id -join ', '))."
+}
+Write-Host "  [OK] No running $ExeName processes." -ForegroundColor Green
 
 Write-Host ""
 $DistDir = Join-Path $ProjectDir "dist"
-if (Test-Path $DistDir) {
+if (Test-Path -LiteralPath $DistDir) {
     Write-Host "[2/4] Cleaning frontend output..." -ForegroundColor Yellow
     Remove-Item -LiteralPath $DistDir -Recurse -Force
 }
 
 Write-Host "[3/4] Building Tauri executable without installer bundle..." -ForegroundColor Yellow
-npm --prefix $ProjectDir run tauri -- build --no-bundle
+npm.cmd --prefix $ProjectDir run tauri -- build --no-bundle
 if ($LASTEXITCODE -ne 0) {
     Write-Host "[ERROR] Tauri build failed." -ForegroundColor Red
     exit 1
+}
+
+if (-not (Test-Path -LiteralPath $SourceExe -PathType Leaf)) {
+    throw "Missing release executable $SourceExe."
 }
 
 Write-Host ""
