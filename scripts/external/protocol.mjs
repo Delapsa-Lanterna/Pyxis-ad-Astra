@@ -65,7 +65,8 @@ async function discovery(run, modRoot) {
     replies.map((reply) => reply.id),
     ['inline', 1, '1', 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
   );
-  const [read, discover, list, , invalid, unsupported] = replies;
+  const [read, discover, list, unsupportedPing, invalid, unsupported] = replies;
+  assert.equal(unsupportedPing.error?.code, -32601, 'The modern protocol removed ping');
   assert.equal(read.result.structuredContent.records[0].fields.OPs, '6');
   assert.deepEqual(discover.result.capabilities, { tools: {} });
   assert.ok(discover.result.supportedVersions.includes(version));
@@ -135,7 +136,8 @@ async function legacy(run, modRoot) {
     async mcp({ request }) {
       assert.deepEqual((await request('1', 'ping', {})).result, {});
       assert.equal((await request('1', 'ping', {})).error.code, -32600);
-      for (let i = 0; i < 2; i++) assert.equal((await request('modern', 'ping', { _meta: metadata })).result.resultType, 'complete');
+      for (let i = 0; i < 2; i++)
+        assert.equal((await request('modern', 'server/discover', { _meta: metadata })).result.resultType, 'complete');
     },
   });
 }
@@ -143,7 +145,7 @@ async function legacy(run, modRoot) {
 /** @param {Run} run @param {string} modRoot */
 async function frames(run, modRoot) {
   const limit = 8 * 1024 * 1024;
-  const padded = JSON.stringify(modern(3, 'ping')).padEnd(limit, ' ');
+  const padded = JSON.stringify(modern(3, 'server/discover')).padEnd(limit, ' ');
   const replies = await pipe(run, modRoot, [
     Buffer.from('{\n'),
     Buffer.from([0xff, 10]),
@@ -153,7 +155,7 @@ async function frames(run, modRoot) {
     request(1.1, 'ping'),
     Buffer.from(padded + '\r\n'),
     Buffer.from(padded + ' extra\n'),
-    modern(4, 'ping'),
+    modern(4, 'server/discover'),
   ]);
   assert.deepEqual(
     replies.map((reply) => reply.error?.code),

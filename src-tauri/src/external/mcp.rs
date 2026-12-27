@@ -169,7 +169,7 @@ impl Protocol {
                     .unwrap_or(LEGACY[0]);
                 Ok(Method::Initialize(version))
             }
-            "ping" => Ok(Method::Ping),
+            "ping" if !modern => Ok(Method::Ping),
             _ if !modern && self.phase != Phase::Ready => {
                 Err(error(id, -32600, "Initialize the server first"))
             }
