@@ -1776,6 +1776,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -2884,6 +2886,7 @@ dependencies = [
  "csv",
  "encoding_rs",
  "hex",
+ "image",
  "itoa",
  "jiff",
  "notify",
