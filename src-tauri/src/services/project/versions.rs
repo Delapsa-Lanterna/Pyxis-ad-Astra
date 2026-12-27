@@ -1,11 +1,13 @@
 use super::model::{self, MISSION_LIST_REL_PATH, ProjectSession};
 use super::session::csv_tables;
+use super::sources::SourceReader;
 use crate::domain::entity_definitions::{ENTITY_SPEC_DEFINITIONS, FACTION_SPEC_DEFINITION};
-use crate::errors::AppResult;
+use crate::errors::{AppError, AppResult};
 use crate::io::{self, FsRootBoundary};
 use crate::models::FileVersion;
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::fs::{self, DirEntry};
+use std::path::{Path, PathBuf};
 
 const FACTION_INDEX: &str = "data/world/factions/factions.csv";
 pub(super) const MISSIONS: &str = "data/missions";
@@ -41,6 +43,33 @@ fn indexed_factions(
         .collect())
 }
 
+/// Capture immediate members, including empty mission directories.
+pub(super) fn mission_entries(reader: &SourceReader) -> AppResult<Vec<DirEntry>> {
+    let missions = reader.path(MISSIONS)?;
+    if !missions.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(&missions)? {
+        let entry = entry?;
+        io::validate_walk_entry(&entry.path(), "mission directory")?;
+        entries.push(entry);
+    }
+    Ok(entries)
+}
+
+fn new_source(session: &ProjectSession, boundary: &FsRootBoundary) -> AppResult<Option<PathBuf>> {
+    let mut reader = SourceReader::for_session(boundary.root())?;
+    if let Some(path) = reader.new_document(&session.source_scopes, &session.source_versions)? {
+        return Ok(Some(path));
+    }
+    // Existing mission directory versions already bind every nested member.
+    Ok(mission_entries(&reader)?
+        .into_iter()
+        .map(|entry| entry.path())
+        .find(|path| !session.source_versions.contains_key(&reader.key(path))))
+}
+
 /// Check every accepted version, including saved text and deleted files. For
 /// cross-process identity, retain only the sources loaded on project open.
 pub(super) fn verified_project_versions(
@@ -53,6 +82,13 @@ pub(super) fn verified_project_versions(
         .cloned()
         .collect::<Vec<_>>();
     io::verify_versions(&session.manifest.mod_root, &versions)?;
+    if let Some(path) = new_source(session, boundary)? {
+        return Err(AppError::message(
+            "write.version_conflict",
+            format!("发现新的来源，请刷新后重试：{}", path.display()),
+        )
+        .at_path(&path));
+    }
     let indexed = indexed_factions(session, boundary)?;
     let loaded = |path: &str| {
         // Each immediate mission directory version includes its complete tree.

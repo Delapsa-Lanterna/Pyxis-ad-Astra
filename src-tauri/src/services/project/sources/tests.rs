@@ -35,10 +35,78 @@ use std::fs::File;
 #[cfg(windows)]
 use std::io::Write;
 use std::slice;
-#[cfg(windows)]
 use std::thread;
 #[cfg(windows)]
 use std::time::Duration;
+
+#[test]
+fn cold_core_specs_share_discovery_and_reopen_only_changed_files() {
+    let work = project_workspace("core_batch_products");
+    let game = work.to_string_lossy();
+    let directory = work.join("starsector-core/data/weapons");
+    fs::create_dir_all(&directory).unwrap();
+    let mut paths = Vec::new();
+    for index in 0..48 {
+        let path = directory.join(format!("weapon-{index}.wpn"));
+        fs::write(&path, format!("{{id:'weapon-{index}',power:1}}")).unwrap();
+        paths.push(path);
+    }
+    let read = || core::load_core_weapon_specs(&game).unwrap();
+    thread::scope(|scope| {
+        let first = scope.spawn(read);
+        let second = scope.spawn(read);
+        assert!(Arc::ptr_eq(&first.join().unwrap(), &second.join().unwrap()));
+    });
+    let original = read();
+    assert_eq!(original.len(), paths.len());
+    fs::write(&paths[5], "{id:'weapon-5',power:2}").unwrap();
+    core::prepare_core_source_refresh(&game, &["data/weapons/weapon-5.wpn".into()], false).unwrap();
+    let updated = read();
+    assert_eq!(original["weapon-5"].data["power"], 1);
+    assert_eq!(updated["weapon-5"].data["power"], 2);
+    assert!(Arc::ptr_eq(&updated, &read()));
+    for (index, path) in paths.iter().enumerate() {
+        let expected = 1 + usize::from(index == 5);
+        assert_eq!(work_counts::count("read", path), expected);
+        assert_eq!(work_counts::count("parse", path), expected);
+        assert_eq!(work_counts::count("source-path", path), 0);
+    }
+    core::invalidate_core_cache(&game).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+#[cfg(windows)]
+fn core_batch_rechecks_a_cached_parent_before_reading_any_replacement() {
+    let (work, outside, link) = TestWorkspace::junction("core_batch_parent", "staged");
+    let directory = work.join("data/weapons");
+    fs::create_dir_all(&directory).unwrap();
+    for index in 0..48 {
+        let name = format!("item-{index}.wpn");
+        fs::write(directory.join(&name), format!("{{id:'local-{index}'}}")).unwrap();
+        fs::write(outside.join(name), format!("{{id:'outside-{index}'}}")).unwrap();
+    }
+    let mut reader = SourceReader::new(&work).unwrap();
+    reader.discover("data/weapons", &["wpn"], true).unwrap();
+    fs::rename(&directory, work.join("held")).unwrap();
+    fs::rename(&link, &directory).unwrap();
+    let failed = documents::load_spec_records_from(
+        &mut reader,
+        &["data/weapons"],
+        "wpn",
+        "id",
+        ResourceSource::Core,
+    );
+    fs::remove_dir(&directory).unwrap();
+    assert_eq!(failed.unwrap_err().code(), "path.link_rejected");
+    for index in 0..48 {
+        assert_eq!(
+            work_counts::count("read", &outside.join(format!("item-{index}.wpn"))),
+            0
+        );
+    }
+    work.close().unwrap();
+}
 
 #[test]
 fn concurrent_source_forks_preserve_each_others_updated_cached_documents() {

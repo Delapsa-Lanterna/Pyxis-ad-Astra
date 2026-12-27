@@ -266,12 +266,7 @@ impl SourceReader {
                 continue;
             }
             let version = if path.is_file() {
-                // Authorize shared ancestors once within this directory byte snapshot.
-                for ancestor in path.ancestors() {
-                    if authorized.insert(ancestor.to_path_buf()) {
-                        io::validate_walk_entry(ancestor, "source file")?;
-                    }
-                }
+                io::validate_discovered_file(&path, &mut authorized)?;
                 let file = self.disk_file(&path)?;
                 let version = file.version.clone();
                 self.stamps.insert(key.clone(), stamp(&path)?);
@@ -287,6 +282,40 @@ impl SourceReader {
             result.insert(path, version);
         }
         Ok(result)
+    }
+    /// Read only missing Core products. Staged snapshots, normal writes and
+    /// completed documents keep the reader that already owns their version.
+    fn load_discovered_documents(&mut self, paths: &[PathBuf]) -> AppResult<()> {
+        if self.batch.is_some() || io::active_root_boundary(self.root()).is_some() {
+            return Ok(());
+        }
+        let pending = paths
+            .iter()
+            .filter(|path| {
+                let key = self.key(path);
+                !self.loaded.contains(&key) && !self.bytes.contains_key(&key)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        let groups = io::read_file_groups(&pending, |paths| {
+            let mut group = Self::for_session(self.root())?;
+            let mut parents = BTreeSet::new();
+            for path in paths {
+                io::validate_discovered_file(path, &mut parents)?;
+                let key = self.key(path);
+                if let Some(record) = self.records.get(&key) {
+                    group.records.insert(key.clone(), record.clone());
+                }
+                let file = group.disk_file(path)?;
+                group.bytes.insert(key, file);
+                group.json_source(path)?;
+            }
+            Ok(group)
+        })?;
+        for group in groups {
+            self.absorb(group);
+        }
+        Ok(())
     }
     pub fn json_source(&mut self, path: &Path) -> AppResult<Arc<JsonSource>> {
         // Loaded products already belong to this reader's captured source version.
@@ -523,7 +552,7 @@ impl SourceReader {
         if directory_path.exists() {
             #[cfg(test)]
             work_counts::record("walk", &directory_path);
-            for entry in WalkDir::new(&directory_path) {
+            for entry in WalkDir::new(&directory_path).follow_root_links(false) {
                 let entry = entry.map_err(|error| {
                     AppError::message("io.walk_failed", error.to_string()).at_path(&directory_path)
                 })?;
@@ -599,6 +628,29 @@ impl SourceReader {
                 .keys()
                 .any(|known| io::relative_path_contains(relative, known))
     }
+    /// A new document has no previous file version. Reuse the same discovery
+    /// rules that determine which physical documents are loaded at open time.
+    pub(super) fn new_document(
+        &mut self,
+        scopes: &BTreeMap<String, SourceScope>,
+        versions: &BTreeMap<String, FileVersion>,
+    ) -> AppResult<Option<PathBuf>> {
+        for (directory, scope) in scopes {
+            if !scope.content {
+                continue;
+            }
+            for path in self.files(directory)? {
+                let key = self.key(&path);
+                if extension(&key).is_some_and(|value| scope.extensions.contains(value))
+                    && !versions.contains_key(&key)
+                {
+                    return Ok(Some(path));
+                }
+            }
+        }
+        Ok(None)
+    }
+
     pub fn notice_changed(&mut self, relative: &str) -> AppResult<bool> {
         let path = self.path(relative)?;
         let current = stamp(&path)?;

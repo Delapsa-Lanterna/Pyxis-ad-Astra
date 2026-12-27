@@ -8,17 +8,17 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use hex::encode;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::fs::File;
 use std::io::Read;
 #[cfg(windows)]
 use std::os::windows::fs::OpenOptionsExt;
+use std::panic;
 use std::path::{Path, PathBuf};
 #[cfg(windows)]
 use std::sync::OnceLock;
-#[cfg(windows)]
-use std::thread;
+use std::thread::{self, Builder};
 #[cfg(windows)]
 use std::time::{Duration, Instant};
 use walkdir::WalkDir;
@@ -28,6 +28,17 @@ use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
 use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ};
 
 pub fn file_version(path: &Path) -> AppResult<FileVersion> {
+    Ok(file_version_snapshot(path)?.version)
+}
+
+pub(crate) struct FileVersionSnapshot {
+    pub version: FileVersion,
+    pub members: Vec<(String, String)>,
+}
+
+/// Expose the sorted member versions that produced the directory fingerprint.
+/// Callers can check their cached sources against this exact read.
+pub(crate) fn file_version_snapshot(path: &Path) -> AppResult<FileVersionSnapshot> {
     let canonical = canonical_path(path, "versioned file")?;
     version_from_path(&canonical, &[], &BTreeMap::new())
 }
@@ -41,63 +52,130 @@ pub(crate) fn directory_version_from_files<'a>(
         .into_iter()
         .filter_map(|version| Some((Path::new(&version.path), version.fingerprint.as_deref()?)))
         .collect();
-    version_from_path(&canonical, &[], &known)
+    Ok(version_from_path(&canonical, &[], &known)?.version)
 }
 
 fn version_from_path(
     path: &Path,
     recreated: &[(PathBuf, String)],
     known: &BTreeMap<&Path, &str>,
-) -> AppResult<FileVersion> {
+) -> AppResult<FileVersionSnapshot> {
+    let mut files = Vec::new();
     let fingerprint = if path.is_file() {
         read_authorized_bytes(path)?.0.fingerprint
     } else if path.is_dir() {
-        let mut files = Vec::new();
-        for entry in WalkDir::new(path) {
+        let mut pending = Vec::new();
+        for entry in WalkDir::new(path).follow_root_links(false) {
             let entry =
                 entry.map_err(|error| AppError::message("io.walk_failed", error.to_string()))?;
-            io::validate_walk_entry(entry.path(), "versioned directory")?;
-            if entry.file_type().is_dir() && entry.depth() > 0 {
-                let relative = entry
-                    .path()
-                    .strip_prefix(path)
-                    .expect("walk entry belongs to root");
-                files.push((io::forward_slash_path(relative), String::new()));
-            } else if entry.file_type().is_file() {
-                files.push((
-                    io::forward_slash_path(
-                        entry
-                            .path()
-                            .strip_prefix(path)
-                            .expect("walk entry belongs to root"),
-                    ),
-                    {
-                        if let Some(fingerprint) = known.get(entry.path()) {
-                            (*fingerprint).to_owned()
-                        } else {
-                            let bytes = fs::read(entry.path())
-                                .map_err(|error| AppError::from(error).at_path(entry.path()))?;
-                            #[cfg(test)]
-                            csv_files::record_csv_disk_read(entry.path());
-                            fingerprint(&bytes)
-                        }
-                    },
-                ));
+            if entry.file_type().is_file() && !known.contains_key(entry.path()) {
+                pending.push(entry.into_path());
+                continue;
             }
+            io::validate_walk_entry(entry.path(), "versioned directory")?;
+            if entry.depth() > 0 && (entry.file_type().is_file() || entry.file_type().is_dir()) {
+                let name = io::forward_slash_relative_path(path, entry.path());
+                let hash = if entry.file_type().is_file() {
+                    known[entry.path()].to_owned()
+                } else {
+                    String::new()
+                };
+                files.push((name, hash));
+            }
+        }
+        for group in read_file_groups(&pending, |batch| directory_hashes(path, batch))? {
+            files.extend(group);
         }
         for (missing, fingerprint) in recreated {
             if let Ok(relative) = missing.strip_prefix(path) {
                 files.push((io::forward_slash_path(relative), fingerprint.clone()));
             }
         }
-        Some(directory_fingerprint(files)?)
+        Some(directory_fingerprint(&mut files)?)
     } else {
         None
     };
-    Ok(FileVersion {
-        path: path.to_string_lossy().to_string(),
-        fingerprint,
+    Ok(FileVersionSnapshot {
+        version: FileVersion {
+            path: path.to_string_lossy().to_string(),
+            fingerprint,
+        },
+        members: files,
     })
+}
+
+/// Keep small source sets on the caller. Large sets share one bounded read
+/// phase and return results in discovery order regardless of completion order.
+pub(crate) fn read_file_groups<T: Send>(
+    paths: &[PathBuf],
+    read: impl Fn(&[PathBuf]) -> AppResult<T> + Sync,
+) -> AppResult<Vec<T>> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let groups = (paths.len() / 16).min(12);
+    if groups < 2 {
+        return Ok(vec![read(paths)?]);
+    }
+    let workers = groups.min(thread::available_parallelism()?.get());
+    thread::scope(|scope| {
+        let mut tasks = Vec::with_capacity(workers);
+        let read = &read;
+        for group in paths.chunks(paths.len().div_ceil(workers)) {
+            tasks.push(Builder::new().spawn_scoped(scope, move || read(group))?);
+        }
+        tasks
+            .into_iter()
+            .map(|task| {
+                task.join()
+                    .unwrap_or_else(|error| panic::resume_unwind(error))
+            })
+            .collect()
+    })
+}
+
+/// Discovery and reads run separately. Check each leaf and its current
+/// ancestors before reading files from the same physical batch.
+pub(crate) fn validate_discovered_file(
+    path: &Path,
+    parents: &mut BTreeSet<PathBuf>,
+) -> AppResult<()> {
+    for parent in path.ancestors().skip(1) {
+        if !parents.insert(parent.to_path_buf()) {
+            break;
+        }
+        io::validate_walk_entry(parent, "source directory")?;
+    }
+    io::validate_walk_entry(path, "source file")
+}
+
+fn directory_hashes(root: &Path, paths: &[PathBuf]) -> AppResult<Vec<(String, String)>> {
+    let mut results = Vec::with_capacity(paths.len());
+    let mut parents = BTreeSet::new();
+    let mut buffer = [0u8; 32768];
+    for path in paths {
+        validate_discovered_file(path, &mut parents)?;
+        let mut file = File::open(path).map_err(|error| AppError::from(error).at_path(path))?;
+        let mut hash = FINGERPRINT_OFFSET;
+        let mut size = 0u64;
+        loop {
+            let len = file
+                .read(&mut buffer)
+                .map_err(|error| AppError::from(error).at_path(path))?;
+            if len == 0 {
+                break;
+            }
+            size += len as u64;
+            hash = hash_bytes(hash, &buffer[..len]);
+        }
+        #[cfg(test)]
+        csv_files::record_csv_disk_read(path);
+        results.push((
+            io::forward_slash_relative_path(root, path),
+            format!("{size}:{hash:016x}"),
+        ));
+    }
+    Ok(results)
 }
 
 pub fn version_after_change(change: &FileChangeRecord) -> AppResult<FileVersion> {
@@ -110,7 +188,7 @@ pub fn version_after_change(change: &FileChangeRecord) -> AppResult<FileVersion>
                 change.after_data_base64.as_deref(),
             )?),
             FileChangeKind::Directory => {
-                let files = change
+                let mut files = change
                     .after_files
                     .iter()
                     .map(|file| {
@@ -127,7 +205,7 @@ pub fn version_after_change(change: &FileChangeRecord) -> AppResult<FileVersion>
                         ))
                     })
                     .collect::<AppResult<Vec<_>>>()?;
-                directory_fingerprint(files)?
+                directory_fingerprint(&mut files)?
             }
         })
     };
@@ -151,17 +229,23 @@ pub(crate) fn sha256_digest(bytes: &[u8]) -> String {
     encode(Sha256::digest(bytes))
 }
 
-pub(crate) fn fingerprint(bytes: &[u8]) -> String {
-    let mut hash = 0xcbf29ce484222325u64;
+const FINGERPRINT_OFFSET: u64 = 0xcbf29ce484222325;
+
+fn hash_bytes(mut hash: u64, bytes: &[u8]) -> u64 {
     for byte in bytes {
         hash = (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
     }
+    hash
+}
+
+pub(crate) fn fingerprint(bytes: &[u8]) -> String {
+    let hash = hash_bytes(FINGERPRINT_OFFSET, bytes);
     format!("{}:{hash:016x}", bytes.len())
 }
 
-pub(crate) fn directory_fingerprint(mut files: Vec<(String, String)>) -> AppResult<String> {
+fn directory_fingerprint(files: &mut [(String, String)]) -> AppResult<String> {
     files.sort_by(|left, right| left.0.cmp(&right.0));
-    Ok(fingerprint(&serde_json::to_vec(&files)?))
+    Ok(fingerprint(&serde_json::to_vec(files)?))
 }
 
 pub fn read_versioned_bytes(path: &Path) -> AppResult<(FileVersion, Vec<u8>)> {
@@ -320,7 +404,7 @@ pub fn verify_versions(root: &str, versions: &[FileVersion]) -> AppResult<()> {
     }
     for expected in versions {
         let path = boundary.resolve_absolute(Path::new(&expected.path), "versioned file")?;
-        let current = version_from_path(&path, &recreated, &BTreeMap::new())?;
+        let current = version_from_path(&path, &recreated, &BTreeMap::new())?.version;
         if current.fingerprint.is_none() && io::source_recreation_allowed(root, &expected.path) {
             continue;
         }
@@ -337,9 +421,10 @@ pub fn verify_versions(root: &str, versions: &[FileVersion]) -> AppResult<()> {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(windows)]
-    #[cfg(test)]
-    use crate::io::file_versions::{file_version, verify_versions};
+    use super::{
+        directory_fingerprint, directory_version_from_files, file_version, fingerprint,
+        verify_versions,
+    };
     use crate::io::{
         acquire_root_write_lock, read_json_file, read_versioned_bytes, reset_write_reads,
     };
@@ -348,9 +433,43 @@ mod tests {
     use crate::test_support;
     use crate::test_support::TestWorkspace;
     use crate::test_support::work_counts;
+    use std::fs;
+    use std::path::Path;
     #[cfg(windows)]
-    #[cfg(test)]
-    use std::{fs, slice};
+    use std::slice;
+
+    #[test]
+    fn directory_batches_match_saved_content_for_empty_and_multibuffer_files() {
+        let work = TestWorkspace::new("complete_directory_digest");
+        let directory = work.join("data");
+        fs::create_dir_all(directory.join("nested/empty")).unwrap();
+        let mut entries = vec![
+            (String::from("nested"), String::new()),
+            (String::from("nested/empty"), String::new()),
+        ];
+        let mut versions = Vec::new();
+        for index in 0..50 {
+            let bytes = vec![index; usize::from(index) * 1701];
+            let relative = format!("nested/item-{index}.bin");
+            let path = directory.join(&relative);
+            fs::write(&path, &bytes).unwrap();
+            entries.push((relative, fingerprint(&bytes)));
+            versions.push(file_version(&path).unwrap());
+        }
+        let expected = directory_fingerprint(&mut entries).unwrap();
+        let complete = file_version(&directory).unwrap();
+        assert_eq!(complete.fingerprint.as_deref(), Some(expected.as_str()));
+        let partial = directory_version_from_files(&directory, versions.iter().take(8)).unwrap();
+        assert_eq!(complete, partial);
+        for (index, version) in versions.iter().enumerate() {
+            let path = Path::new(&version.path);
+            assert_eq!(
+                work_counts::count("read", path),
+                if index < 8 { 2 } else { 3 }
+            );
+        }
+        work.close().unwrap();
+    }
 
     #[test]
     fn write_capture_reads_once_and_final_verification_observes_external_bytes() {

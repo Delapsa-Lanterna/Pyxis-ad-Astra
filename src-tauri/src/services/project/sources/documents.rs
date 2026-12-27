@@ -86,6 +86,9 @@ pub(in crate::services::project) fn refresh_spec_records_from(
     }
     paths.sort();
     paths.dedup();
+    if source == ResourceSource::Core {
+        reader.load_discovered_documents(&paths)?;
+    }
     let mut records = BTreeMap::new();
     let previous = previous
         .values()

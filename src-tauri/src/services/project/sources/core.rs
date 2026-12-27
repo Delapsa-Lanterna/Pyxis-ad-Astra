@@ -262,6 +262,53 @@ pub(in crate::services::project) fn accepted_core_versions(
         .collect()
 }
 
+/// Compare accepted products with the exact bytes bound to the plan. A delayed
+/// watcher must not combine an earlier parsed catalog with a newer digest.
+pub(in crate::services::project) fn verified_data_version(
+    game: &str,
+    directory: [u8; 24],
+    data: &Path,
+) -> AppResult<FileVersion> {
+    let snapshot = io::file_version_snapshot(data)?;
+    let key = core_cache_key(game)?;
+    let Some(handle) = current_core_cache(&key, directory)? else {
+        return Ok(snapshot.version);
+    };
+    let entry = lock_core_cache(&handle)?;
+    let sources = &entry.sources;
+    let prefix =
+        forward_slash_relative_path(sources.root(), Path::new(&snapshot.version.path)) + "/";
+    let current = snapshot
+        .members
+        .iter()
+        .filter(|(_, hash)| !hash.is_empty())
+        .map(|(relative, hash)| (format!("{prefix}{relative}"), hash.as_str()))
+        .collect::<BTreeMap<_, _>>();
+    let changed = sources.versions.iter().find_map(|(path, previous)| {
+        (path.starts_with(&prefix)
+            && (previous.fingerprint.is_none()
+                || sources.loaded.contains(path)
+                || sources.tables.contains_key(path)
+                || sources.csv_sources.contains_key(path))
+            && previous.fingerprint.as_deref() != current.get(path).copied())
+        .then_some(path)
+    });
+    let added = || {
+        current
+            .keys()
+            .find(|path| !sources.versions.contains_key(*path) && sources.tracks(path))
+    };
+    if let Some(relative) = changed.or_else(added) {
+        let path = sources.root().join(relative);
+        return Err(AppError::message(
+            "write.version_conflict",
+            format!("原版来源已变化，请刷新后重试：{}", path.display()),
+        )
+        .at_path(&path));
+    }
+    Ok(snapshot.version)
+}
+
 fn lock_core_cache(handle: &Mutex<CoreCacheEntry>) -> AppResult<MutexGuard<'_, CoreCacheEntry>> {
     handle
         .lock()

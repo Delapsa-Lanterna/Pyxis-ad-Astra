@@ -2,7 +2,7 @@
 use super::{planned_csv, planned_entities};
 use crate::domain::misc_config::{self, MISC_CONFIG_FILES};
 use crate::errors::{AppError, AppResult};
-use crate::io::{self, FileChangeSetBuilder, FsRootBoundary};
+use crate::io::{self, FileChangeSetBuilder, FsRootBoundary, PathReadBatch};
 use crate::models::{EntityIdentityChange, FileVersion};
 use crate::services::project;
 use crate::services::project::model::ProjectSession;
@@ -19,6 +19,7 @@ fn check(source: &ProjectSession) -> AppResult<([u8; 24], Vec<FileVersion>)> {
     let root = &source.manifest.mod_root;
     io::reset_write_reads(root);
     let boundary = FsRootBoundary::new(Path::new(root), "plan root")?;
+    let _paths = PathReadBatch::new(boundary.root());
     let mut versions = versions::verified_project_versions(source, &boundary)?;
     for &kind in MISC_CONFIG_FILES {
         let relative = misc_config::misc_config_path(kind);
@@ -29,7 +30,7 @@ fn check(source: &ProjectSession) -> AppResult<([u8; 24], Vec<FileVersion>)> {
 }
 
 /// Charge a review to the selected roots, their order, and the records accepted by the project.
-fn revision(session_id: &str) -> AppResult<String> {
+pub(in crate::services) fn revision(session_id: &str) -> AppResult<String> {
     let handle = session_handle(session_id)?;
     let current = lock_ready_session(&handle)?.clone();
     let order = project::reference_sources()?;
@@ -47,11 +48,12 @@ fn revision(session_id: &str) -> AppResult<String> {
     if let Some(root) = current.manifest.starsector_root.as_deref() {
         let directory = core::core_dir(root)?;
         let data = directory.join("data");
+        let identity = io::project_directory_identity(&directory)?;
         roots.push(json!([
             root,
             io::project_directory_identity(Path::new(root))?,
-            io::project_directory_identity(&directory)?,
-            io::file_version(&data)?
+            identity,
+            core::verified_data_version(root, identity, &data)?
         ]));
     }
     if current.reference_revision != project::reference_revision(Some(session_id))? {
@@ -108,18 +110,160 @@ pub(in crate::services) fn stage(
 
 #[cfg(test)]
 mod tests {
-    use super::revision;
+    use super::{core, revision};
+    use crate::domain::entity_definitions::ENTITY_SPEC_DEFINITIONS;
     use crate::io::FileChangeSetBuilder;
     use crate::services::project::test_support::project_workspace;
     use crate::services::{project, project_sync};
-    use std::fs;
+    use crate::test_support::{self, work_counts};
+    use std::fs::{self, File};
     use std::path::Path;
+    use std::slice;
 
     fn fresh_revision(root: &Path) -> String {
         let session = project::open_reader_session(root, None).unwrap().session_id;
         let result = revision(&session).unwrap();
         project_sync::release_project_session(&session).unwrap();
         result
+    }
+
+    #[test]
+    fn review_refuses_a_stale_core_product_until_the_changed_source_is_accepted() {
+        let work = project_workspace("review_core_product");
+        let local = work.join("local");
+        let game = work.to_string_lossy();
+        let directory = work.join("starsector-core/data/weapons");
+        fs::create_dir_all(&directory).unwrap();
+        fs::create_dir(&local).unwrap();
+        fs::write(directory.join("sample.wpn"), "{id:'sample',power:1}").unwrap();
+        let id = project::open_reader_session(&local, Some(&work))
+            .unwrap()
+            .session_id;
+        let mut results = Vec::new();
+        for (name, text) in [
+            ("sample.wpn", Some("{id:'sample',power:2}")),
+            ("new.wpn", Some("{id:'new'}")),
+            ("sample.wpn", None),
+            ("sample.wpn", Some("{id:'sample',power:3}")),
+        ] {
+            core::load_core_weapon_specs(&game).unwrap();
+            let before = revision(&id).unwrap();
+            let path = directory.join(name);
+            if let Some(text) = text {
+                fs::write(&path, text).unwrap();
+            } else {
+                fs::remove_file(&path).unwrap();
+            }
+            results.push(revision(&id));
+            core::prepare_core_source_refresh(&game, &[format!("data/weapons/{name}")], false)
+                .unwrap();
+            core::load_core_weapon_specs(&game).unwrap();
+            assert_ne!(revision(&id).unwrap(), before);
+        }
+        project_sync::release_project_session(&id).unwrap();
+        work.close().unwrap();
+        for result in results {
+            assert_eq!(result.unwrap_err().code(), "write.version_conflict");
+        }
+    }
+
+    #[test]
+    fn review_rechecks_new_spec_and_mission_sources_before_the_watcher_runs() {
+        if test_support::isolated_test() {
+            return;
+        }
+        let work = project_workspace("review_new_sources");
+        let local = work.join("local");
+        let upstream = work.join("upstream");
+        let open = |root: &Path| {
+            fs::create_dir_all(root.join("data/weapons")).unwrap();
+            fs::write(root.join("data/weapons/base.wpn"), "{id:'base',power:1}").unwrap();
+            project::open_reader_session(root, None).unwrap().session_id
+        };
+        let id = open(&local);
+        let reference = open(&upstream);
+        project::set_reference_sources(slice::from_ref(&reference)).unwrap();
+        let before = revision(&id).unwrap();
+        let mut results = Vec::new();
+        for root in [&local, &upstream] {
+            let existing = root.join("data/weapons/base.wpn");
+            fs::write(&existing, "{id:'base',power:2}").unwrap();
+            results.push(revision(&id));
+            fs::remove_file(&existing).unwrap();
+            results.push(revision(&id));
+            fs::write(&existing, "{id:'base',power:1}").unwrap();
+            let specs = ENTITY_SPEC_DEFINITIONS.iter().flat_map(|spec| {
+                spec.source_dirs()
+                    .iter()
+                    .map(move |directory| format!("{directory}/new{}", spec.extension))
+            });
+            for path in specs.chain(["data/missions/new".into(), "data/missions/extra.txt".into()])
+            {
+                let target = root.join(path);
+                fs::create_dir_all(target.parent().unwrap()).unwrap();
+                if target.extension().is_some() {
+                    fs::write(&target, "{id:'new'}").unwrap();
+                    results.push(revision(&id));
+                    fs::remove_file(target).unwrap();
+                } else {
+                    fs::create_dir(&target).unwrap();
+                    results.push(revision(&id));
+                    fs::remove_dir(target).unwrap();
+                }
+                assert_eq!(revision(&id).unwrap(), before);
+            }
+        }
+        project::set_reference_sources(&[]).unwrap();
+        project_sync::release_project_session(&id).unwrap();
+        project_sync::release_project_session(&reference).unwrap();
+        work.close().unwrap();
+        for result in results {
+            assert_eq!(result.unwrap_err().code(), "write.version_conflict");
+        }
+    }
+
+    #[test]
+    fn review_checks_core_bytes_after_timestamp_restoration_and_directory_changes() {
+        let work = project_workspace("review_core_tree");
+        let local = work.join("local");
+        let data = work.join("starsector-core/data");
+        fs::create_dir_all(&data).unwrap();
+        fs::create_dir(&local).unwrap();
+        let target = data.join("payload");
+        for index in 0..96 {
+            fs::write(data.join(format!("item-{index}")), [index]).unwrap();
+        }
+        fs::write(&target, "alpha").unwrap();
+        let initial_time = fs::metadata(&target).unwrap().modified().unwrap();
+        let id = project::open_reader_session(&local, Some(&work))
+            .unwrap()
+            .session_id;
+        let initial = revision(&id).unwrap();
+        assert_eq!(revision(&id).unwrap(), initial);
+        fs::write(&target, "omega").unwrap();
+        File::options()
+            .write(true)
+            .open(&target)
+            .unwrap()
+            .set_modified(initial_time)
+            .unwrap();
+        assert_ne!(revision(&id).unwrap(), initial);
+        fs::remove_file(&target).unwrap();
+        assert_ne!(revision(&id).unwrap(), initial);
+        fs::write(&target, "alpha").unwrap();
+        fs::create_dir(data.join("empty")).unwrap();
+        assert_ne!(revision(&id).unwrap(), initial);
+        fs::remove_dir(data.join("empty")).unwrap();
+        assert_eq!(revision(&id).unwrap(), initial);
+        assert_eq!(work_counts::count("read", &target), 5);
+        for index in 0..96 {
+            assert_eq!(
+                work_counts::count("read", &data.join(format!("item-{index}"))),
+                6
+            );
+        }
+        project_sync::release_project_session(&id).unwrap();
+        work.close().unwrap();
     }
 
     #[test]

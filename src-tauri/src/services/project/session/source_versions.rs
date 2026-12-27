@@ -1,11 +1,10 @@
 use super::super::model::ProjectSession;
 use super::super::sources::SourceReader;
-use super::super::versions::{MISSIONS, project_paths};
+use super::super::versions::{MISSIONS, mission_entries, project_paths};
 use crate::errors::AppResult;
 use crate::io;
 use crate::models::CsvTableKey;
 use crate::models::file_content::JsonSource;
-use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -98,17 +97,12 @@ pub(in crate::services::project) fn capture_project_versions(
             reader.stage_version(&path)?;
         }
     }
-    let missions = reader.path(MISSIONS)?;
-    if missions.is_dir() {
-        for entry in fs::read_dir(&missions)? {
-            let entry = entry?;
-            io::validate_walk_entry(&entry.path(), "mission directory")?;
-            if entry.file_type()?.is_dir() {
-                reader.versions.insert(
-                    reader.key(&entry.path()),
-                    reader.directory_version(&entry.path())?,
-                );
-            }
+    for entry in mission_entries(reader)? {
+        if entry.file_type()?.is_dir() {
+            reader.versions.insert(
+                reader.key(&entry.path()),
+                reader.directory_version(&entry.path())?,
+            );
         }
     }
     reader.discard_outdated_records();
