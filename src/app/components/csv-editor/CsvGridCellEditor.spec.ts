@@ -221,6 +221,42 @@ describe('CsvGridCellEditor', () => {
     expect(fixture.updates[0]?.value).toBe('committed');
   });
 
+  it.each([
+    ['text', '.csv-cell-text-input'],
+    ['enum', '.csv-cell-picker-search'],
+  ] as const)('keeps the %s overlay active across the second press on an already selected cell', async (control, selector) => {
+    const editor = mountEditor({
+      column: columnFixture(control),
+      anchorElement: document.createElement('div'),
+      initialAnchor: { height: 24, left: 0, top: 0, width: 200 },
+    });
+    await flushPromises();
+    const field = editor.get(selector);
+    expect(document.activeElement).toBe(field.element);
+    const anchor = editor.get('.csv-cell-editor').element;
+    // The floating editor's document listener distinguishes grid presses from outside clicks.
+    anchor.parentElement!.classList.add('csv-grid-cell');
+    for (const node of [anchor, editor.get('.csv-cell-value').element]) {
+      const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, detail: 2 });
+      node.dispatchEvent(press);
+      expect(press.defaultPrevented).toBe(true);
+    }
+    const select = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 });
+    field.element.dispatchEvent(select);
+    expect(select.defaultPrevented).toBe(false);
+    expect(editor.emitted('close')).toBeUndefined();
+    await field.trigger('keydown', { key: 'Escape' });
+    expect(editor.emitted('close')).toHaveLength(1);
+    expect(fixture.updates).toEqual([]);
+  });
+
+  it('allows normal mouse selection inside the inline editor', () => {
+    const editor = mountEditor({ column: columnFixture('number') });
+    const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, detail: 2 });
+    editor.get('input').element.dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(false);
+  });
+
   it('closes on the escape key', async () => {
     const editor = mountEditor({ column: columnFixture('number') });
     await editor.get('.csv-cell-editor').trigger('keydown', { key: 'Escape' });

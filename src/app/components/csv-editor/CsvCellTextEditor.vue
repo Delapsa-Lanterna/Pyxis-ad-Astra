@@ -76,6 +76,7 @@ function handleEnter(event: KeyboardEvent) {
 function handleEscape(event: KeyboardEvent) {
   if (event.isComposing) return;
   event.preventDefault();
+  event.stopPropagation();
   cancel();
 }
 

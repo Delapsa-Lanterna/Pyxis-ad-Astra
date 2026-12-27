@@ -2,7 +2,7 @@
   <div
     class="csv-cell-editor"
     :class="{ 'csv-cell-editor-picker': !usesNativeInput && !isTextControl }"
-    @mousedown.stop
+    @mousedown.stop="preserveFloatingFocus"
     @click.stop
     @dblclick.stop
     @keydown.esc="handleEscape"
@@ -182,6 +182,11 @@ watch(
   },
   { flush: 'post' },
 );
+
+function preserveFloatingFocus(event: MouseEvent) {
+  // The first click on a selected cell opens the overlay. The next press lands on its anchor.
+  if (!usesNativeInput.value && event.button === 0) event.preventDefault();
+}
 
 function focusActive() {
   if (usesNativeInput.value) {
