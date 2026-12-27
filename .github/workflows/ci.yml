@@ -54,6 +54,7 @@ jobs:
           $env:JAVA_ANALYSIS_TEST_JAVA = Join-Path $env:JAVA_HOME 'bin/java.exe'
           $env:JAVA_PROJECT_TEST_JAVA = $env:JAVA_ANALYSIS_TEST_JAVA
           foreach ($case in @(
+            'services::project::write::config_entity::mission_java_tests::live_mission_java_rename_compiles_in_the_new_package_with_the_original_encoding',
             'services::java_analysis::headless::tests::live_headless_queries_use_jdt_bindings_utf16_and_fresh_source_versions',
             'services::java_project::headless::tests::live_headless_build_uses_the_selected_jdk_and_preserves_the_last_successful_jar',
             'services::java_project::headless::tests::a_failure_after_publication_keeps_the_recorded_build_and_its_jar_together'

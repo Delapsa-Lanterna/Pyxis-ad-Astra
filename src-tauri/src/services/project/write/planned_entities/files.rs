@@ -184,7 +184,10 @@ impl Batch {
         }
         if kind == EntityKind::Mission {
             op.review_sources(&mut self.session, &mut review, "mission", None)?;
-            let identity = self.save_mission(op, before)?;
+            let (identity, edits) = self.save_mission(op, before)?;
+            if !edits.is_empty() {
+                review["javaEdits"] = Value::Array(edits);
+            }
             self.identities.push(identity);
             return Ok(review);
         }

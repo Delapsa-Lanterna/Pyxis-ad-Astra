@@ -8,6 +8,7 @@ use crate::services::project::test_support::project_workspace;
 use crate::services::project::write::plan_sources;
 use crate::services::project::{self, open_reader_session};
 use crate::test_support::{TestWorkspace, isolated_test};
+use encoding_rs::GBK;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -762,6 +763,65 @@ fn validates_sound_creation_against_available_samples_or_whole_file_replacement(
         drop(builder);
         work.close().unwrap();
     }
+}
+
+#[test]
+fn mission_java_review_lists_only_the_original_byte_ranges_in_each_member() {
+    let work = project_workspace("mission_java_review");
+    write(
+        &work,
+        "mod_info.json",
+        "{id:'local',name:'Local',version:'1',gameVersion:'1'}",
+    );
+    write(&work, MISSIONS, "mission,name\nunit,First\n");
+    let dir = work.join("data/missions/unit");
+    write(&dir, "descriptor.json", "{title:'First'}");
+    write(&dir, "mission_text.txt", "Original text");
+    let first = "// 中文 🌠\r\npackage data.missions.unit;\r\nclass MissionDefinition { data.missions.unit.Helper ref; }";
+    let second = "// 中文\r\npackage data.missions.unit;\r\nclass Helper { String hint = \"data.missions.unit\"; }";
+    write(&dir, "MissionDefinition.java", first);
+    let (bytes, _, failed) = GBK.encode(second);
+    assert!(!failed);
+    fs::write(dir.join("Helper.java"), &bytes).unwrap();
+    let session = open_reader_session(&work, None).unwrap().session_id;
+    let mut builder = FileChangeSetBuilder::new(&work).unwrap();
+    let (reviews, _) = stage(
+        &session,
+        &[rename("mission", "unit", "longer")],
+        &mut builder,
+    )
+    .unwrap();
+    let edit = |member: &str, encoding: &str, start: usize| {
+        json!({
+            "member":member,"encoding":encoding,"startByte":start,"endByte":start+4,
+            "before":"unit","after":"longer"
+        })
+    };
+    let legacy = bytes.windows(4).position(|part| part == b"unit").unwrap();
+    assert_eq!(
+        reviews[0]["javaEdits"],
+        json!([
+            edit("Helper.java", "gbk", legacy),
+            edit(
+                "MissionDefinition.java",
+                "utf-8",
+                first.find("unit").unwrap()
+            ),
+            edit(
+                "MissionDefinition.java",
+                "utf-8",
+                first.rfind("unit").unwrap()
+            ),
+        ])
+    );
+    assert_eq!(fs::read(dir.join("Helper.java")).unwrap(), bytes.as_ref());
+    assert_eq!(
+        fs::read_to_string(dir.join("MissionDefinition.java")).unwrap(),
+        first
+    );
+    assert!(!work.join("data/missions/longer").exists());
+    drop(builder);
+    work.close().unwrap();
 }
 
 #[test]

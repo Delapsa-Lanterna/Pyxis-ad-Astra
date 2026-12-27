@@ -24,6 +24,8 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
 
+mod mission_java;
+
 pub fn prepare_mod_save(input: &mut ModInfoSave, edits: &[SaveEdit]) -> AppResult<()> {
     if edits.is_empty() {
         return Ok(());
@@ -146,7 +148,7 @@ fn save_mission(input: IndexedConfigSave) -> AppResult<WriteResult<Value>> {
     let index = CsvTableDraft::read_named(&session, "missions")?;
     drop(session);
     let mut builder = FileChangeSetBuilder::new(Path::new(&input.mod_root))?;
-    let prepared = stage_mission(&mut builder, input, before, index)?;
+    let (prepared, _) = stage_mission(&mut builder, input, before, index)?;
     let mut session = lock_session(&handle)?;
     prepared.apply(builder, &mut session)
 }
@@ -156,7 +158,7 @@ pub(super) fn stage_mission(
     input: IndexedConfigSave,
     before: EntityEditTarget,
     mut index: CsvTableDraft,
-) -> AppResult<PreparedIndexed> {
+) -> AppResult<(PreparedIndexed, Vec<Value>)> {
     let IndexedConfigContent::Mission { document, text } = input.content else {
         unreachable!("mission save content")
     };
@@ -221,17 +223,9 @@ pub(super) fn stage_mission(
         "data/missions/mission_list.csv",
         Some(csv.document.source.to_string()),
     )?;
-    if before_relative != after_relative {
+    let java_edits = if before_relative != after_relative {
         let mut files = builder.directory_files(&before_relative)?;
-        for file in &mut files {
-            if Path::new(&file.rel_path)
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("java"))
-                && let Some(source) = &mut file.text
-            {
-                rename_mission_package(source, previous, next)?;
-            }
-        }
+        let edits = mission_java::rename(&mut files, &before_relative, previous, next)?;
         for (relative, content) in [
             ("descriptor.json", actual.text.to_string()),
             ("mission_text.txt", text.clone()),
@@ -245,6 +239,7 @@ pub(super) fn stage_mission(
         }
         files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
         builder.rename_directory(&before_relative, &after_relative, files)?;
+        edits
     } else {
         builder.text_file(
             format!("{after_relative}/descriptor.json"),
@@ -254,7 +249,8 @@ pub(super) fn stage_mission(
             format!("{after_relative}/mission_text.txt"),
             Some(text.clone()),
         )?;
-    }
+        Vec::new()
+    };
     replace_paths::stage_replace_paths(builder, &input.json_write)?;
     let mut after = before.clone();
     after.id = next.into();
@@ -273,85 +269,14 @@ pub(super) fn stage_mission(
         entity_data: json!({"descriptor":actual.content.to_json()?,"text":text}),
         document: Some(JsonFileContent::from(&actual)),
     })?;
-    Ok(PreparedIndexed {
-        identity: EntityIdentityChange { before, after },
-        table: Some(index.prepare(csv)),
-        content: value,
-    })
-}
-
-fn rename_mission_package(source: &mut String, previous: &str, next: &str) -> AppResult<()> {
-    let tokens = ["data", ".", "missions", ".", previous];
-    let mut matched = 0;
-    let mut offset = 0;
-    let mut previous_dot = false;
-    let mut replacements = Vec::new();
-    while offset < source.len() {
-        let rest = &source[offset..];
-        let first = rest.chars().next().expect("remaining Java source");
-        let length = if first.is_whitespace() {
-            offset += first.len_utf8();
-            continue;
-        } else if rest.starts_with("//") {
-            offset += rest.find(['\r', '\n']).unwrap_or(rest.len());
-            continue;
-        } else if let Some(comment) = rest.strip_prefix("/*") {
-            offset += comment.find("*/").map_or(rest.len(), |end| end + 4);
-            continue;
-        } else if matches!(first, '"' | '\'') {
-            let delimiter = if rest.starts_with("\"\"\"") {
-                "\"\"\""
-            } else {
-                &rest[..1]
-            };
-            let mut chars = rest[delimiter.len()..].char_indices();
-            let mut end = rest.len();
-            while let Some((index, ch)) = chars.next() {
-                let index = delimiter.len() + index;
-                if ch == '\\' {
-                    chars.next();
-                } else if rest[index..].starts_with(delimiter) {
-                    end = index + delimiter.len();
-                    break;
-                }
-            }
-            end
-        } else if first.is_alphanumeric() || matches!(first, '_' | '$') {
-            rest.find(|ch: char| !(ch.is_alphanumeric() || matches!(ch, '_' | '$')))
-                .unwrap_or(rest.len())
-        } else {
-            first.len_utf8()
-        };
-        let token = &rest[..length];
-        if token == tokens[matched] && (matched > 0 || !previous_dot) {
-            matched += 1;
-            if matched == tokens.len() {
-                replacements.push(offset..offset + length);
-                matched = 0;
-            }
-        } else {
-            matched = usize::from(token == tokens[0] && !previous_dot);
-        }
-        previous_dot = token == ".";
-        offset += length;
-    }
-    if !replacements.is_empty() {
-        // A mission owns one directory and therefore one Java package segment.
-        let java_keywords = " abstract assert boolean break byte case catch char class const continue default do double else enum extends final finally float for goto if implements import instanceof int interface long native new package private protected public return short static strictfp super switch synchronized this throw throws transient try void volatile while true false null _ ";
-        if next.starts_with(|c: char| c.is_ascii_digit())
-            || next.contains(['.', '-'])
-            || java_keywords.split_whitespace().any(|word| word == next)
-        {
-            return Err(AppError::message(
-                "config.id_invalid",
-                format!("含 Java 脚本的战役 ID 必须是有效包名：{next}"),
-            ));
-        }
-        for range in replacements.into_iter().rev() {
-            source.replace_range(range, next);
-        }
-    }
-    Ok(())
+    Ok((
+        PreparedIndexed {
+            identity: EntityIdentityChange { before, after },
+            table: Some(index.prepare(csv)),
+            content: value,
+        },
+        java_edits,
+    ))
 }
 
 pub fn delete_indexed_request(input: IndexedConfigDelete) -> AppResult<WriteResult<Value>> {
@@ -414,6 +339,8 @@ pub(super) fn stage_mission_delete(
     Ok(index.prepare(actual))
 }
 
+#[cfg(test)]
+mod mission_java_tests;
 #[cfg(test)]
 mod tests {
     #[cfg(test)]
@@ -557,7 +484,7 @@ mod tests {
         })
     }
 
-    fn save_indexed_config_entity(
+    pub(super) fn save_indexed_config_entity(
         root: &str,
         kind: IndexedConfigKind,
         previous: Option<&str>,

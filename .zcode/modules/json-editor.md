@@ -13,6 +13,7 @@ JSON 文档编辑模块提供 Mod 信息、势力、战役、装配、舰船皮�
 - `src-tauri/src/services/json_file.rs`：装配与皮肤文件查询、保存、创建、删除和重命名。
 - `src-tauri/src/services/project/query/json_recovery.rs`：按已读取原目标重新授权来源、索引及版本。
 - `src-tauri/src/services/project/write/config_entity.rs`：Mod 信息、势力和战役的完整保存准备及实际内容交付。
+- `src-tauri/src/services/project/write/config_entity/`：战役目录内 Java 包声明、类型引用、原始编码及改名范围。
 - `src-tauri/src/services/project/write/faction_identity.rs`：势力索引、实际规格目标及保存删除。
 - `src-tauri/src/services/project/write/json_recovery.rs`：缺失基线渲染、必要索引修复和实际 changeset。
 - `src-tauri/src/services/project/write/nexerelin.rs`：势力争霸的逐势力 JSON、势力登记及改名联动。
@@ -186,7 +187,8 @@ JSON 文档编辑模块提供 Mod 信息、势力、战役、装配、舰船皮�
 - 本地 ID 有无变化必须消费实体写入的统一确认；确认与保存消费同次捕获内容。
 - JSON 文件改名成功必须按实际目标重新接纳组合来源；保留文件名继续消费原路径的组合关系。
 - 改名后的组合来源查询属于保存回执接纳。查询失败仅从接纳步骤恢复，必须保留写入后的继续编辑和撤销边界。
-- 战役改名在同一事务中更新索引、目录与所含 Java 源码的战役包引用，脚本注释、字面量和其他包保留原文。
+- 战役改名在同一事务中更新索引、目录及所含 Java 源码的包声明和可确认的本地类型引用。UTF-8 和可无损往返的 GBK 保留原编码、布局、字段访问、注释、字面量与其他包。识别存在歧义时在写入前交付文件位置和原因。
+- 战役提案的 `javaEdits` 按目录成员和位置列出实际改动，`startByte` 和 `endByte` 对应原始文件从零开始的左闭右开字节区间。
 - Faction 与 Mission 索引消费 `CsvRow` 的 data 和 `isComment`；保存回执的 `indexRows` 保留两者，实体选择只允许消费非注释的正式 ID 行。
 - Faction 的本地改名必须由编辑会话先接纳目标与实际基线，再共同更新列表及选择，保存期间的新输入保持原控件与所属会话。
 - JSON 保存成功反馈必须在写盘及同步完成后发出一次；待同步回执由文档生命周期持有并仅重试同步。

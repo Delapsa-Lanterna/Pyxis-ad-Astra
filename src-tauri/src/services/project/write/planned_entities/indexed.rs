@@ -38,7 +38,7 @@ impl Batch {
         &mut self,
         op: &Operation<'_>,
         before: EntityEditTarget,
-    ) -> AppResult<EntityIdentityChange> {
+    ) -> AppResult<(EntityIdentityChange, Vec<Value>)> {
         let (document, text, row) = if let Some(fields) = op.fields {
             if fields
                 .keys()
@@ -98,7 +98,9 @@ impl Batch {
             },
         );
         let index = CsvTableDraft::read_named(&self.session, MISSION_LIST_TABLE_KEY)?;
-        Ok(config_entity::stage_mission(&mut self.builder, input, before, index)?.identity)
+        let (prepared, edits) =
+            config_entity::stage_mission(&mut self.builder, input, before, index)?;
+        Ok((prepared.identity, edits))
     }
 
     fn check_faction_index(&self, target: &EntityEditTarget, destination: &str) -> AppResult<()> {
