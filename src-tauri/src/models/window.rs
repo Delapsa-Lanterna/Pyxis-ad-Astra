@@ -542,6 +542,8 @@ impl CloseScope {
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum ClosePhase {
+    GuardWrite,
+    ReleaseWrite,
     Hold,
     Settle,
     Prepare,
@@ -561,6 +563,7 @@ pub struct CloseDocument {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum CloseDecision {
+    Guarded,
     Changes { documents: Vec<CloseDocument> },
     Save,
     Discard,

@@ -1,6 +1,6 @@
 use crate::diagnostics;
 use crate::errors::{AppError, AppResult, ErrorDiagnostic};
-use crate::io::FsRootBoundary;
+use crate::io::{self, FsRootBoundary};
 use crate::models;
 use crate::models::{
     CloseScope, EditWriteTarget, ManagedWindowContext, ManagedWindowInput, ManagedWindowRequest,
@@ -213,9 +213,41 @@ struct WindowRegistry {
     identities: BTreeMap<WindowIdentity, String>,
     instances: BTreeMap<String, WindowInstance>,
     reservations: BTreeMap<(String, String), BTreeSet<WindowIdentity>>,
-    closing: BTreeMap<u64, (String, CloseScope, Vec<String>)>,
+    closing: BTreeMap<u64, HeldScope>,
     close_savers: BTreeMap<u64, String>,
 }
+struct HeldScope {
+    scope: CloseScope,
+    labels: Vec<String>,
+    external_root: Option<String>,
+}
+
+impl HeldScope {
+    fn contains(&self, identity: &WindowIdentity) -> bool {
+        if let Some(root) = &self.external_root
+            && let WindowIdentity::Recovery { mod_root, path } = identity
+            && (mod_root
+                .as_deref()
+                .is_some_and(|value| models::windows_path_key(value) == *root)
+                || io::relative_path_contains(root, &models::windows_path_key(path)))
+        {
+            return true;
+        }
+        match &self.scope {
+            CloseScope::Application => true,
+            CloseScope::Sessions { session_ids } => identity
+                .session_id()
+                .is_some_and(|id| session_ids.iter().any(|session| session == id)),
+            CloseScope::Window => false,
+        }
+    }
+
+    fn guards_session(&self, id: &str) -> bool {
+        self.external_root.is_some()
+            && matches!(&self.scope, CloseScope::Sessions { session_ids } if session_ids.iter().any(|item| item == id))
+    }
+}
+
 struct PendingSaveRequest {
     receiver: String,
     message: WindowSaveMessage,
@@ -266,22 +298,29 @@ impl WindowRegistry {
             {
                 return false;
             }
-            return self.closing.get(&id).is_some_and(|(_, scope, labels)| {
-                labels.iter().any(|closed| closed == label)
-                    && match scope {
+            return self.closing.get(&id).is_some_and(|held| {
+                held.external_root.is_none()
+                    && held.labels.iter().any(|closed| closed == label)
+                    && match &held.scope {
                         CloseScope::Sessions { session_ids } => source_session
                             .is_some_and(|session| session_ids.iter().any(|item| item == session)),
                         CloseScope::Application | CloseScope::Window => true,
                     }
             });
         }
-        !self.closing.values().any(|(_, scope, labels)| match scope {
-            CloseScope::Application => true,
-            CloseScope::Sessions { session_ids } => [owner_session, source_session]
-                .into_iter()
-                .flatten()
-                .any(|session| session_ids.iter().any(|id| id == session)),
-            CloseScope::Window => labels.iter().any(|closed| closed == label),
+        !self.closing.values().any(|held| {
+            let included = held.labels.iter().any(|closed| closed == label);
+            if held.external_root.is_some() && label != "main" && included {
+                return true;
+            }
+            match &held.scope {
+                CloseScope::Application => true,
+                CloseScope::Sessions { session_ids } => [owner_session, source_session]
+                    .into_iter()
+                    .flatten()
+                    .any(|session| session_ids.iter().any(|id| id == session)),
+                CloseScope::Window => included,
+            }
         })
     }
     fn edit_target_owners(&self, targets: &[EditWriteTarget]) -> Vec<String> {
@@ -382,6 +421,13 @@ impl WindowRegistry {
         receiver: &str,
         request: WindowSaveRequest,
     ) -> AppResult<WindowSaveMessage> {
+        if self
+            .closing
+            .values()
+            .any(|held| held.guards_session(&request.target.session_id))
+        {
+            return Err(AppError::message("bridge.busy", "项目正在接收外部写入"));
+        }
         let permitted = match &request.action {
             WindowSaveAction::Batch
             | WindowSaveAction::Prepare { .. }
@@ -755,21 +801,14 @@ pub(crate) fn register_window_request(
     let key = request.identity.comparison_key();
     let (opened, create, notify) = {
         let mut state = registry()?;
-        if state
-            .closing
-            .values()
-            .any(|(_, scope, labels)| match scope {
-                CloseScope::Application => true,
-                CloseScope::Sessions { session_ids } => request
-                    .identity
-                    .session_id()
-                    .is_some_and(|id| session_ids.iter().any(|session| session == id)),
-                CloseScope::Window => state
-                    .identities
-                    .get(&key)
-                    .is_some_and(|label| labels.contains(label)),
-            })
-        {
+        if state.closing.values().any(|held| {
+            held.contains(&request.identity)
+                || held.scope == CloseScope::Window
+                    && state
+                        .identities
+                        .get(&key)
+                        .is_some_and(|label| held.labels.contains(label))
+        }) {
             return Err(AppError::message(
                 "window.scope_closing",
                 "窗口范围正在关闭",
@@ -1269,33 +1308,60 @@ pub(crate) fn hold_close(
     owner: &str,
     scope: &CloseScope,
     parent: Option<u64>,
+    external_root: Option<&str>,
 ) -> AppResult<Result<Vec<String>, u64>> {
     let mut state = registry()?;
-    let mut labels: Vec<_> = state
-        .instances
-        .iter()
-        .filter(|(label, instance)| match scope {
-            CloseScope::Window => label.as_str() == owner,
-            CloseScope::Sessions { session_ids } => instance
-                .identity
-                .session_id()
-                .is_some_and(|id| session_ids.iter().any(|session| session == id)),
-            CloseScope::Application => true,
-        })
-        .map(|(label, _)| label.clone())
-        .collect();
+    let mut held = HeldScope {
+        scope: scope.clone(),
+        labels: Vec::new(),
+        external_root: external_root.map(models::windows_path_key),
+    };
     if *scope != CloseScope::Window {
-        labels.insert(0, "main".into());
+        held.labels.push("main".into());
     }
-    if let Some((blocking, _)) = state.closing.iter().find(|(id, (_, other, occupied))| {
+    for (label, instance) in &state.instances {
+        if !(held.contains(&instance.identity) || *scope == CloseScope::Window && label == owner) {
+            continue;
+        }
+        if external_root.is_some()
+            && (instance.creating
+                || instance.active.is_some()
+                || state
+                    .requests
+                    .get(&instance.request_id)
+                    .is_some_and(|pending| pending.result.is_none()))
+        {
+            return Err(AppError::message(
+                "bridge.window_unavailable",
+                "编辑器正在接收项目内容，请稍后再试",
+            ));
+        }
+        held.labels.push(label.clone());
+    }
+    if let Some((blocking, _)) = state.closing.iter().find(|(id, other)| {
         Some(**id) != parent
-            && (scope.overlaps(other) || labels.iter().any(|label| occupied.contains(label)))
+            && (scope.overlaps(&other.scope)
+                || held.labels.iter().any(|label| other.labels.contains(label)))
     }) {
         return Ok(Err(*blocking));
     }
-    state
-        .closing
-        .insert(id, (owner.into(), scope.clone(), labels.clone()));
+    if external_root.is_some()
+        && (state.save_requests.values().any(|pending| {
+            pending.result.is_none()
+                && held.guards_session(&pending.message.request.target.session_id)
+        }) || state
+            .reservations
+            .values()
+            .flatten()
+            .any(|identity| held.contains(identity)))
+    {
+        return Err(AppError::message(
+            "bridge.busy",
+            "项目正在保存或交接编辑目标",
+        ));
+    }
+    let labels = held.labels.clone();
+    state.closing.insert(id, held);
     Ok(Ok(labels))
 }
 pub(crate) fn release_close(id: u64) -> AppResult<()> {
@@ -1422,6 +1488,9 @@ pub(crate) fn session_has_windows(session: &str) -> AppResult<bool> {
 }
 
 #[cfg(test)]
+mod external_write_tests;
+
+#[cfg(test)]
 mod tests {
     use crate::services::project_sync::release_project_session;
 
@@ -1464,7 +1533,11 @@ mod tests {
         };
         state.closing.insert(
             7,
-            ("main".into(), scope, vec!["main".into(), child.clone()]),
+            HeldScope {
+                scope,
+                labels: vec!["main".into(), child.clone()],
+                external_root: None,
+            },
         );
         assert!(!state.accepts_save(&child, session, Some(7)));
         assert!(!state.accepts_save("source-watch", session, None));
@@ -1482,9 +1555,14 @@ mod tests {
         assert!(!state.accepts_save("main", session, Some(7)));
         assert!(state.accepts_save("main", session, None));
         for scope in [CloseScope::Application, CloseScope::Window] {
-            state
-                .closing
-                .insert(7, (child.clone(), scope, vec![child.clone()]));
+            state.closing.insert(
+                7,
+                HeldScope {
+                    scope,
+                    labels: vec![child.clone()],
+                    external_root: None,
+                },
+            );
             state.close_savers.insert(7, child.clone());
             assert!(!state.accepts_save(&child, session, None));
             assert!(!state.accepts_save(&child, Some("other"), Some(7)));

@@ -7,12 +7,16 @@ import { currentWindowLabel, listenCurrentWindowCloseRequest } from '@/windows/c
 import { listenAppEvent, type UnlistenFn } from '@/shared/runtime/event.runtime';
 import { WINDOW_EVENTS } from '@/windows/window.events';
 import { updateNativeWindowStatus } from '@/services/window.service';
-import { settleWindowRequests } from '@/windows/window-context.window';
+import { useProjectStore } from '@/stores/project.store';
+import { useProjectSyncStore } from '@/stores/project-sync.store';
+import { normalizeFsPath } from '@/shared/lib/paths';
+import { managedWindowContext, settleWindowRequests } from '@/windows/window-context.window';
 import { recordWindowEventHandlerError } from '@/orchestrators/window-event-errors.orchestrator';
 import { AppError, errorDiagnosticOf } from '@/shared/lib/errors';
 import { useWindowCloseState, useWindowCloseRequest, type WindowCloseParticipantOptions } from './use-window-close-state';
 import type { CloseDecision, CloseDocument, ClosePhase, ChooseOptions, ErrorDiagnostic, WindowCloseIntent } from '@/shared/types';
 import { runCloseSave, settleProjectSaves } from '@/orchestrators/project-sync.orchestrator';
+import { useWindowShortcuts } from './use-window-shortcuts';
 import { prepareCloseSave } from '@/orchestrators/mod-save.orchestrator';
 interface AppCloseActions {
   replyClose: (
@@ -31,6 +35,162 @@ const appCloseActionsKey: InjectionKey<AppCloseActions> = Symbol('app-close-acti
 
 export function provideAppCloseActions(actions: AppCloseActions) {
   provide(appCloseActionsKey, actions);
+}
+
+function useExternalWriteGuard(options: WindowCloseParticipantOptions, unavailable: () => boolean, reply: AppCloseActions['replyClose']) {
+  const commands = useSaveCommandStore(),
+    project = useProjectStore(),
+    sync = useProjectSyncStore();
+  const lifetime = new AbortController();
+  const pointerIds = new Set<number>();
+  const observe = { capture: true, signal: lifetime.signal };
+  let composing = false;
+  let blocking = false;
+  let latest = 0;
+  let active: { id: number; controller: AbortController } | null = null;
+  useWindowShortcuts({
+    priority: (event) => {
+      if (!blocking) return false;
+      event.stopImmediatePropagation();
+      return true;
+    },
+  });
+  window.addEventListener(
+    'compositionstart',
+    () => {
+      composing = true;
+    },
+    observe,
+  );
+  window.addEventListener(
+    'compositionend',
+    () => {
+      composing = false;
+    },
+    observe,
+  );
+  window.addEventListener(
+    'pointerdown',
+    (event) => {
+      pointerIds.add(event.pointerId);
+    },
+    observe,
+  );
+  for (const name of ['pointerup', 'pointercancel'] as const) {
+    window.addEventListener(name, (event) => pointerIds.delete(event.pointerId), observe);
+  }
+  window.addEventListener('blur', () => pointerIds.clear(), { signal: lifetime.signal });
+
+  function busy() {
+    return new AppError('项目仍在处理编辑或保存，请稍后再试。', { code: 'bridge.busy' });
+  }
+  function check(scope: WindowCloseIntent['scope']) {
+    if (scope.kind !== 'sessions' || !scope.sessionIds.length || unavailable()) throw busy();
+    const participants = commands.participantsForClose(scope);
+    const dirty = options.dirtyForScope?.(scope) ?? options.dirty.value;
+    if (dirty || participants.some(({ participant: { editing } }) => editing!.dirty.value || editing!.draftSession.inputs.dirty.value)) {
+      throw new AppError('桌面编辑器中有未保存的修改，请先处理后再写入。', { code: 'bridge.unsaved' });
+    }
+    if (
+      composing ||
+      pointerIds.size ||
+      participants.some(({ participant }) => participant.saving.value || commands.isSaveQueued(participant))
+    )
+      throw busy();
+
+    const sessions = new Set(scope.sessionIds);
+    const roots = new Set<string>();
+    const childRoot = managedWindowContext.value?.identity.modRoot;
+    if (childRoot) roots.add(childRoot);
+    for (const manifest of project.manifests.values()) {
+      if (sessions.has(manifest.sessionId)) roots.add(manifest.modRoot);
+    }
+    for (const { participant } of participants) {
+      if (participant.modRoot.value) roots.add(participant.modRoot.value);
+    }
+    for (const root of roots) {
+      if (commands.hasPendingSave(root) || sync.isWaiting(root)) throw busy();
+    }
+    if (!options.dirtyForScope && commands.hasPendingSave()) throw busy();
+    const rootKeys = new Set([...roots].map(normalizeFsPath));
+    if (
+      sync.pending.some(
+        ({ event }) =>
+          event &&
+          ((event.sessionId && sessions.has(event.sessionId)) ||
+            event.result.sessionUpdates.some((update) => sessions.has(update.sessionId)) ||
+            rootKeys.has(normalizeFsPath(event.modRoot))),
+      )
+    )
+      throw busy();
+  }
+  function block(event: Event) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+  function release(id: number) {
+    latest = Math.max(latest, id);
+    if (!active || active.id > id) return;
+    blocking = false;
+    active.controller.abort();
+    active = null;
+  }
+  async function handle({ phase, scope, operationId: id }: WindowCloseIntent) {
+    if (phase === 'releaseWrite') {
+      release(id);
+      return;
+    }
+    if (id <= latest || lifetime.signal.aborted) return;
+    latest = id;
+    // Native reservations are exclusive. A newer operation supersedes an undelivered release.
+    if (active) release(active.id);
+    const controller = new AbortController();
+    active = { id, controller };
+    try {
+      check(scope);
+      await settleWindowRequests();
+      await options.settle?.();
+      await commands.settleCloseActions();
+      await nextTick();
+      if (controller.signal.aborted) return;
+      check(scope);
+      // Keep focus, selection and the save delivery channel intact. Making the editor
+      // inert would blur the active control and could commit its pending input.
+      blocking = true;
+      for (const event of [
+        'beforeinput',
+        'pointerdown',
+        'mousedown',
+        'click',
+        'dblclick',
+        'auxclick',
+        'contextmenu',
+        'cut',
+        'paste',
+        'drop',
+        'submit',
+        'wheel',
+      ]) {
+        window.addEventListener(event, block, { capture: true, passive: false, signal: controller.signal });
+      }
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      release(id);
+      await reply(id, phase, false, errorDiagnosticOf(error));
+      return;
+    }
+    try {
+      await reply(id, phase, true, null, { kind: 'guarded' });
+    } catch (error) {
+      release(id);
+      throw error;
+    }
+  }
+  function dispose() {
+    lifetime.abort();
+    if (active) release(active.id);
+  }
+  return { handle, dispose };
 }
 
 export function useAppCloseParticipant(options: WindowCloseParticipantOptions) {
@@ -64,7 +224,8 @@ export function useAppCloseParticipant(options: WindowCloseParticipantOptions) {
   }
   let pendingStages = Promise.resolve();
   let pending: Promise<boolean> | null = null;
-  async function handle(intent: WindowCloseIntent) {
+  const external = useExternalWriteGuard(options, () => disposed || closing.value || !!pending, actions.replyClose);
+  async function handle(intent: WindowCloseIntent & { phase: Exclude<ClosePhase, 'guardWrite' | 'releaseWrite'> }) {
     if (intent.phase === 'hold') {
       operations.push({
         id: intent.operationId,
@@ -230,8 +391,10 @@ export function useAppCloseParticipant(options: WindowCloseParticipantOptions) {
     const unlisten = await listenAppEvent<WindowCloseIntent>(
       WINDOW_EVENTS.windowCloseIntent,
       (intent) => {
+        const { phase } = intent;
+        if (phase === 'guardWrite' || phase === 'releaseWrite') return external.handle(intent);
         pendingStages = pendingStages
-          .then(() => handle(intent))
+          .then(() => handle({ ...intent, phase }))
           .catch((error) => recordWindowEventHandlerError(error, WINDOW_EVENTS.windowCloseIntent));
         return pendingStages;
       },
@@ -272,6 +435,7 @@ export function useAppCloseParticipant(options: WindowCloseParticipantOptions) {
   }
   function dispose() {
     disposed = true;
+    external.dispose();
     operations.length = 0;
     unlisteners.splice(0).forEach((stop) => stop());
   }

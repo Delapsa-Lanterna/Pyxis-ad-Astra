@@ -17,6 +17,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard};
 use tauri::{AppHandle, Emitter, Manager};
 
+#[cfg(any(test, windows))]
+mod external_write;
+#[cfg(any(test, windows))]
+pub(crate) use external_write::with_external_write_guard;
+
 #[derive(Default)]
 struct Progress {
     phase: Option<ClosePhase>,
@@ -36,7 +41,12 @@ impl CloseTask {
         if self.labels.iter().any(|held| held == label)
             && matches!(
                 self.state()?.phase,
-                Some(ClosePhase::BeginSave | ClosePhase::Save | ClosePhase::Verify)
+                Some(
+                    ClosePhase::GuardWrite
+                        | ClosePhase::BeginSave
+                        | ClosePhase::Save
+                        | ClosePhase::Verify
+                )
             )
         {
             return Err(AppError::message(
@@ -96,6 +106,7 @@ pub fn apply_settings_runtime(value: &AppSettings) -> Result<bool, AppError> {
     Ok(enabled)
 }
 struct CloseTask {
+    external_write: bool,
     only_if_clean: bool,
     owner: String,
     scope: CloseScope,
@@ -120,6 +131,12 @@ pub fn ready(label: &str) -> AppResult<()> {
 }
 pub fn loading(label: &str) -> AppResult<()> {
     READY.0.lock().map_err(|_| poisoned())?.remove(label);
+    for operation in OPERATIONS.lock().map_err(|_| poisoned())?.values() {
+        if operation.external_write && operation.labels.iter().any(|held| held == label) {
+            operation.state()?.cancelled = true;
+            operation.changed.notify_all();
+        }
+    }
     Ok(())
 }
 pub fn startup_failed(label: &str) -> AppResult<()> {
@@ -145,6 +162,8 @@ pub fn reply(
             state.cancelled |= !accepted || diagnostic.is_some();
             if !state.cancelled {
                 match (phase, decision) {
+                    (ClosePhase::GuardWrite, Some(CloseDecision::Guarded)) => (),
+                    (ClosePhase::GuardWrite, _) => state.cancelled = true,
                     (ClosePhase::Prepare, Some(CloseDecision::Changes { documents }))
                         if !documents.is_empty() =>
                     {
@@ -189,7 +208,11 @@ pub fn destroyed(label: &str) -> AppResult<()> {
         if state.waiting.remove(label) && !state.destroying.contains(label) {
             state.cancelled = true;
         }
-        if operation.owner == label && !state.destroying.contains(label) && state.result.is_none() {
+        if (operation.owner == label
+            || operation.external_write && operation.labels.iter().any(|held| held == label))
+            && !state.destroying.contains(label)
+            && state.result.is_none()
+        {
             state.cancelled = true;
         }
         operation.changed.notify_all();
@@ -335,7 +358,7 @@ fn execute_close(
         }
         if let Some((id, operation)) = operations
             .iter()
-            .find(|(_, op)| op.owner == owner && op.scope == scope)
+            .find(|(_, op)| !op.external_write && op.owner == owner && op.scope == scope)
         {
             break (*id, operation.clone(), false, None);
         } else {
@@ -354,23 +377,29 @@ fn execute_close(
             } else {
                 None
             };
-            let labels =
-                match windows::hold_close(id, owner, &scope, parent.as_ref().map(|(id, _)| *id))? {
-                    Ok(labels) => labels,
-                    Err(blocking) => {
-                        let blocking = operations[&blocking].clone();
-                        drop(operations);
-                        let mut state = blocking.state()?;
-                        while state.result.is_none() {
-                            state = blocking.changed.wait(state).map_err(|_| poisoned())?;
-                        }
-                        continue;
+            let labels = match windows::hold_close(
+                id,
+                owner,
+                &scope,
+                parent.as_ref().map(|(id, _)| *id),
+                None,
+            )? {
+                Ok(labels) => labels,
+                Err(blocking) => {
+                    let blocking = operations[&blocking].clone();
+                    drop(operations);
+                    let mut state = blocking.state()?;
+                    while state.result.is_none() {
+                        state = blocking.changed.wait(state).map_err(|_| poisoned())?;
                     }
-                };
+                    continue;
+                }
+            };
             if let Some((_, parent)) = &parent {
                 parent.state()?.destroying.insert(owner.into());
             }
             let operation = Arc::new(CloseTask {
+                external_write: false,
                 only_if_clean,
                 owner: owner.into(),
                 scope,
@@ -561,6 +590,7 @@ mod tests {
     #[test]
     fn child_window_stages_include_every_managed_window() {
         let operation = CloseTask {
+            external_write: false,
             only_if_clean: false,
             owner: "main".into(),
             scope: CloseScope::Application,
@@ -578,6 +608,7 @@ mod tests {
     #[test]
     fn confirmed_save_refuses_to_wait_on_its_own_window_handoff() {
         let operation = CloseTask {
+            external_write: false,
             owner: "main".into(),
             labels: vec!["main".into(), "associated-spec".into()],
             scope: CloseScope::Application,
@@ -613,6 +644,7 @@ mod tests {
             let id = SEQUENCE.fetch_add(1, Ordering::Relaxed) + 1;
             let labels = vec!["scope-owner".to_string(), "scope-child".to_string()];
             let operation = Arc::new(CloseTask {
+                external_write: false,
                 owner: labels[0].clone(),
                 scope: CloseScope::Application,
                 labels: labels.clone(),
@@ -688,6 +720,7 @@ mod tests {
     fn close_replies_bind_participant_and_phase_and_expected_destroy_preserves_scope() {
         let id = SEQUENCE.fetch_add(1, Ordering::Relaxed) + 1;
         let operation = Arc::new(CloseTask {
+            external_write: false,
             owner: "close-fixture-owner".into(),
             scope: CloseScope::Application,
             labels: vec!["close-fixture-child".into()],

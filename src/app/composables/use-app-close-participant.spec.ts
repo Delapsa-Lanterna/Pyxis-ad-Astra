@@ -6,6 +6,7 @@ import { savedWriteFixture } from '@/test/fixtures/write-result';
 import { computed, h, ref } from 'vue';
 import type { WindowCloseIntent, CloseResult } from '@/shared/types';
 import { useSaveCommandStore } from '@/stores/save-command.store';
+import { useProjectSyncStore } from '@/stores/project-sync.store';
 const api = vi.hoisted(() => ({
   listener: vi.fn(),
   native: vi.fn(),
@@ -50,7 +51,7 @@ vi.mock('@/services/project-sync.service', () => ({ registerSaveWindow: vi.fn(as
 vi.mock('@/services/window.service', () => ({
   updateNativeWindowStatus: vi.fn(async () => {}),
 }));
-vi.mock('@/windows/window-context.window', () => ({ settleWindowRequests: async () => {} }));
+vi.mock('@/windows/window-context.window', () => ({ settleWindowRequests: async () => {}, managedWindowContext: { value: null } }));
 vi.mock('@/app/composables/use-app-feedback', () => ({ useAppFeedback: () => ({ choose: api.choose, error: api.error }) }));
 vi.mock('./use-window-close-state', () => ({ useWindowCloseState: () => ref(false), useWindowCloseRequest: () => api.native }));
 import { useAppCloseParticipant, provideAppCloseActions } from './use-app-close-participant';
@@ -64,11 +65,17 @@ const intent = (phase: WindowCloseIntent['phase']): WindowCloseIntent => ({
   onlyIfClean: false,
   releasedSessions: [],
 });
-async function setup(dirty = ref(false), flushSettings = async () => {}) {
+async function setup(dirty = ref(false), flushSettings = async () => {}, dirtyForScope?: () => boolean) {
   let guard!: ReturnType<typeof useAppCloseParticipant>;
   const Content = {
     setup() {
-      guard = useAppCloseParticipant({ dirty, title: 'fixture', content: 'fixture', acceptReleasedSessions: api.acceptReleased });
+      guard = useAppCloseParticipant({
+        dirty,
+        dirtyForScope,
+        title: 'fixture',
+        content: 'fixture',
+        acceptReleasedSessions: api.acceptReleased,
+      });
       return () => null;
     },
   };
@@ -348,5 +355,201 @@ describe('window close preparation', () => {
     expect(api.reply).toHaveBeenLastCalledWith(7, 'flush', true, null);
     guard.dispose();
     wrapper.unmount();
+  });
+});
+
+const bridge = (phase: 'guardWrite' | 'releaseWrite', operationId = 41) =>
+  api.listener({ ...intent(phase), onlyIfClean: true, operationId, scope: { kind: 'sessions', sessionIds: ['mine'] } });
+function editable(sessionId: string) {
+  const inputs = createFieldInputs(),
+    dirty = ref(false),
+    saving = ref(false),
+    modRoot = 'M:/' + sessionId;
+  const participant = {
+    targetKey: ref(sessionId),
+    modRoot: ref(modRoot),
+    saving,
+    waitForSave: vi.fn(async () => true),
+    editing: {
+      label: 'Document',
+      dirty,
+      targets: ref([{ sessionId, modRoot, path: modRoot + '/data.json' }]),
+      draftSession: { inputs, draftValue: ref('unchanged') },
+      save: vi.fn(async () => ({ status: 'saved' as const, receipt: savedWriteFixture() })),
+    },
+  };
+  useSaveCommandStore().registerSaveParticipant(participant);
+  return { participant, inputs, dirty, saving, modRoot };
+}
+describe('desktop external writes', () => {
+  it('refuses raw text before blur or validation, preserving the caret, draft and focus', async () => {
+    const { inputs, participant } = editable('mine');
+    const { guard, wrapper } = await setup();
+    const field = document.createElement('input');
+    document.body.append(field);
+    const commit = vi.fn(() => 'invalid'),
+      cancel = vi.fn(),
+      raw = ref('');
+    field.addEventListener('input', () => {
+      raw.value = field.value;
+    });
+    field.addEventListener('blur', commit);
+    inputs.register({ key: 'mass', dirty: computed(() => raw.value !== ''), label: 'Mass', commit, cancel, focus: () => field.focus() });
+    try {
+      field.focus();
+      field.value = '-1e';
+      field.dispatchEvent(new Event('input'));
+      field.setSelectionRange(1, 3, 'backward');
+      await bridge('guardWrite');
+      expect(api.reply).toHaveBeenCalledExactlyOnceWith(41, 'guardWrite', false, expect.objectContaining({ code: 'bridge.unsaved' }));
+      await bridge('releaseWrite');
+      expect(document.activeElement).toBe(field);
+      expect([field.value, field.selectionStart, field.selectionEnd, field.selectionDirection]).toEqual(['-1e', 1, 3, 'backward']);
+      expect(inputs.dirty.value).toBe(true);
+      expect(participant.editing.draftSession.draftValue.value).toBe('unchanged');
+      for (const callback of [commit, cancel, participant.editing.save, api.choose, api.flush, api.prepare, api.acceptReleased])
+        expect(callback).not.toHaveBeenCalled();
+    } finally {
+      guard.dispose();
+      wrapper.unmount();
+      field.remove();
+    }
+  });
+  it('protects dirty editors and main-window drafts scoped to the requested project', async () => {
+    api.label = 'main';
+    const scoped = ref(true);
+    const { dirty } = editable('mine');
+    editable('other').dirty.value = true;
+    const { guard, wrapper } = await setup(ref(true), undefined, () => scoped.value);
+    try {
+      await bridge('guardWrite');
+      expect(api.reply).toHaveBeenLastCalledWith(41, 'guardWrite', false, expect.objectContaining({ code: 'bridge.unsaved' }));
+      await bridge('releaseWrite');
+      scoped.value = false;
+      dirty.value = true;
+      await bridge('guardWrite', 42);
+      expect(api.reply).toHaveBeenLastCalledWith(42, 'guardWrite', false, expect.objectContaining({ code: 'bridge.unsaved' }));
+      await bridge('releaseWrite', 42);
+      dirty.value = false;
+      await bridge('guardWrite', 43);
+      expect(api.reply).toHaveBeenLastCalledWith(43, 'guardWrite', true, null, { kind: 'guarded' });
+    } finally {
+      await bridge('releaseWrite', 43);
+      guard.dispose();
+      wrapper.unmount();
+    }
+  });
+  it('refuses pending saves, source deliveries and IME composition without prompting or waiting for recovery', async () => {
+    const { saving, modRoot, participant } = editable('mine');
+    const { guard, wrapper } = await setup();
+    const sync = useProjectSyncStore();
+    let complete!: () => void;
+    try {
+      saving.value = true;
+      await bridge('guardWrite');
+      expect(api.reply).toHaveBeenLastCalledWith(41, 'guardWrite', false, expect.objectContaining({ code: 'bridge.busy' }));
+      await bridge('releaseWrite');
+      saving.value = false;
+      const queued = useSaveCommandStore().requestSave(
+        participant,
+        () =>
+          new Promise((resolve) => {
+            complete = () => resolve({ status: 'cancelled' });
+          }),
+      );
+      await bridge('guardWrite', 42);
+      expect(api.reply).toHaveBeenLastCalledWith(42, 'guardWrite', false, expect.objectContaining({ code: 'bridge.busy' }));
+      await bridge('releaseWrite', 42);
+      complete();
+      await queued;
+      sync.setWaiting(modRoot, true);
+      await bridge('guardWrite', 43);
+      expect(api.reply).toHaveBeenLastCalledWith(43, 'guardWrite', false, expect.objectContaining({ code: 'bridge.busy' }));
+      await bridge('releaseWrite', 43);
+      sync.setWaiting(modRoot, false);
+      document.body.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+      await bridge('guardWrite', 44);
+      expect(api.reply).toHaveBeenLastCalledWith(44, 'guardWrite', false, expect.objectContaining({ code: 'bridge.busy' }));
+      document.body.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+      expect(api.choose).not.toHaveBeenCalled();
+      expect(participant.waitForSave).not.toHaveBeenCalled();
+    } finally {
+      await bridge('releaseWrite', 44);
+      guard.dispose();
+      wrapper.unmount();
+    }
+  });
+  it('temporarily blocks input and accelerators without moving focus, pausing saved receipts or leaving a stale lock', async () => {
+    const { guard, wrapper } = await setup();
+    const field = document.createElement('input');
+    document.body.append(field);
+    const click = vi.fn();
+    field.addEventListener('click', click);
+    const keys = () => field.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
+    const edit = () => field.dispatchEvent(new InputEvent('beforeinput', { data: 'x', bubbles: true, cancelable: true }));
+    try {
+      field.focus();
+      await bridge('guardWrite');
+      expect(api.reply).toHaveBeenLastCalledWith(41, 'guardWrite', true, null, { kind: 'guarded' });
+      expect(api.prepare).not.toHaveBeenCalled();
+      expect(useSaveCommandStore().closePrepared).toBe(false);
+      expect(keys()).toBe(false);
+      expect(edit()).toBe(false);
+      field.click();
+      expect(click).not.toHaveBeenCalled();
+      await bridge('releaseWrite', 40);
+      expect(edit()).toBe(false);
+      await bridge('releaseWrite');
+      expect(document.activeElement).toBe(field);
+      expect(keys()).toBe(true);
+      expect(edit()).toBe(true);
+      field.click();
+      expect(click).toHaveBeenCalledOnce();
+      await bridge('releaseWrite', 42);
+      await bridge('guardWrite', 42);
+      expect(edit()).toBe(true);
+      await bridge('guardWrite', 43);
+      expect(edit()).toBe(false);
+    } finally {
+      guard.dispose();
+      wrapper.unmount();
+      expect(edit()).toBe(true);
+      field.remove();
+    }
+  });
+  it('checks for new work after concurrent actions and releases timed-out requests independently', async () => {
+    const dirty = ref(false);
+    const { guard, wrapper } = await setup(dirty);
+    let complete!: () => void;
+    const pending = () =>
+      useSaveCommandStore().trackCloseAction(
+        new Promise<void>((resolve) => {
+          complete = resolve;
+        }),
+      );
+    try {
+      void pending();
+      const checking = bridge('guardWrite');
+      await flushPromises();
+      dirty.value = true;
+      complete();
+      await checking;
+      expect(api.reply).toHaveBeenLastCalledWith(41, 'guardWrite', false, expect.objectContaining({ code: 'bridge.unsaved' }));
+      await bridge('releaseWrite');
+      dirty.value = false;
+      void pending();
+      const stale = bridge('guardWrite', 42);
+      await flushPromises();
+      await bridge('releaseWrite', 42);
+      complete();
+      await stale;
+      expect(api.reply).not.toHaveBeenCalledWith(42, 'guardWrite', true, null, { kind: 'guarded' });
+      for (const step of ['hold', 'prepare', 'resume'] as const) await api.listener({ ...intent(step), operationId: 43 });
+      expect(api.reply).toHaveBeenLastCalledWith(43, 'resume', true, null);
+    } finally {
+      complete();
+      guard.dispose();
+      wrapper.unmount();
+    }
   });
 });
