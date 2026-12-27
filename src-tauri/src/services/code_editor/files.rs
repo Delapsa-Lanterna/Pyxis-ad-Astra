@@ -21,31 +21,8 @@ struct Plan {
     bytes: usize,
 }
 
-fn invalid_name(part: &str) -> bool {
-    let stem = part
-        .split('.')
-        .next()
-        .expect("one segment")
-        .trim_end_matches(' ')
-        .to_ascii_uppercase();
-    part.ends_with([' ', '.'])
-        || part.chars().any(|c| c < ' ' || r#"<>:"|?*"#.contains(c))
-        || matches!(
-            stem.as_str(),
-            "CON" | "PRN" | "AUX" | "NUL" | "CONOUT$" | "CONIN$"
-        )
-        || ["COM", "LPT"].iter().any(|prefix| {
-            stem.strip_prefix(prefix).is_some_and(|suffix| {
-                matches!(
-                    suffix,
-                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-                )
-            })
-        })
-}
-
 fn resolve(root: &FsRootBoundary, path: &str, target: bool) -> AppResult<PathBuf> {
-    if path.split(['/', '\\']).any(invalid_name) {
+    if path.split(['/', '\\']).any(io::invalid_windows_name) {
         return Err(
             AppError::message("code_editor.path", "请使用有效的 Windows 文件或目录名称")
                 .at_path(path),

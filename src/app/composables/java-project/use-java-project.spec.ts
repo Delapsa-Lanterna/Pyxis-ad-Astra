@@ -73,6 +73,35 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.run.mockResolvedValue(result);
 });
+it('shows the invalid saved primary file, keeps edits local until corrected, and accepts mixed case JARs', async () => {
+  const manual: JavaProjectSnapshot = {
+    ...result,
+    mode: 'manual',
+    primaryJar: null,
+    settings: { ...result.settings, buildMode: 'manual', primaryJar: 'mod_info.json' },
+  };
+  mocks.run.mockResolvedValue(manual);
+  const { value: project } = mountSetup(() =>
+    useJavaProject({ changed: async () => {}, open: async () => {}, prepare: async () => true, deploy: async () => {} }),
+  );
+  await project.ready;
+  const wrapper = mount(JavaProjectSettings, { props: { project }, global: { components: { NInput }, stubs: { NSelect: true } } });
+  const input = wrapper.get<HTMLInputElement>('input[aria-label="工程主 JAR"]');
+  expect(input.element.value).toBe('mod_info.json');
+  expect(wrapper.text()).toContain('.jar');
+  await input.setValue('src/Entry.java');
+  await input.trigger('keydown', { key: 'Enter' });
+  await project.settle();
+  expect(mocks.run.mock.calls.map(([action]) => action.kind)).toEqual(['read']);
+  const primaryJar = 'lib/main.JaR';
+  mocks.run.mockResolvedValue({ ...manual, settings: { ...manual.settings, primaryJar }, primaryJar });
+  await input.setValue(primaryJar);
+  await input.trigger('keydown', { key: 'Enter' });
+  await project.settle();
+  expect(mocks.run.mock.calls.map(([action]) => action.kind)).toEqual(['read', 'save']);
+  expect(project.snapshot.value!.settings.primaryJar).toBe(primaryJar);
+  expect(wrapper.text()).not.toContain('.jar');
+});
 it('waits for the confirmed primary jar path before saving with Enter', async () => {
   const manual: JavaProjectSnapshot = { ...result, mode: 'manual', settings: { ...result.settings, buildMode: 'manual' } };
   mocks.run.mockResolvedValue(manual);

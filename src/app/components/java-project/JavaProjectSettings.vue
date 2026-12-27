@@ -41,13 +41,14 @@
           size="small"
           placeholder="相对于项目根目录的 JAR 路径"
           :input-props="{ 'aria-label': '工程主 JAR' }" /><n-select
-          v-if="snapshot.gameJars.length > 1"
+          v-if="options.length > 1"
           size="small"
           v-model:value="primary"
           @update:value="save"
-          :options="snapshot.gameJars.map((value) => ({ label: value, value }))"
-          :render-label="renderCodeLabel"
-      /></FieldRow>
+          :options="options"
+          :render-label="renderCodeLabel" /><template v-if="invalidPrimary" #hint
+          ><FieldHints warning="请选择项目内以 .jar 结尾的相对路径。" /></template
+      ></FieldRow>
     </template>
     <FieldRow v-if="snapshot.gameJars.length" readonly label="游戏加载 JAR"
       ><div class="ui-layout-grid">
@@ -63,6 +64,7 @@
 </template>
 <script setup lang="ts">
 import { computed, h, ref, watch } from 'vue';
+import { isJarTarget } from '@/domain/java-project';
 import FieldRow from '@/shared/ui/FieldRow.vue';
 import FieldHints from '@/shared/ui/FieldHints.vue';
 import { pathBelongsToRoot, relativePathFromRoot } from '@/shared/lib/paths';
@@ -75,8 +77,10 @@ const renderCodeLabel = (option: { label?: string | number }) => h('span', { cla
 const sources = ref(''),
   libraries = ref(''),
   primary = ref('');
+const options = computed(() => snapshot.value?.gameJars.filter(isJarTarget).map((value) => ({ label: value, value })) ?? []);
+const invalidPrimary = computed(() => !!primary.value && !isJarTarget(primary.value));
 watch(
-  () => ({ settings: snapshot.value?.settings, primary: snapshot.value?.primaryJar }),
+  () => ({ settings: snapshot.value?.settings, primary: snapshot.value?.settings.primaryJar ?? snapshot.value?.primaryJar }),
   ({ settings, primary: effectivePrimary }, previous) => {
     if (!previous?.settings || sources.value === (previous.settings.sources?.join('\n') ?? ''))
       sources.value = settings?.sources?.join('\n') ?? '';
@@ -92,6 +96,7 @@ const lines = (text: string) =>
     .map((value) => value.trim())
     .filter(Boolean);
 function save() {
+  if (invalidPrimary.value) return;
   return props.project.save({
     ...snapshot.value!.settings,
     sources: sources.value.trim() ? lines(sources.value) : null,

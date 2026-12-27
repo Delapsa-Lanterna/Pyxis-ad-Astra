@@ -23,17 +23,12 @@ struct Target {
     version: FileVersion,
     bytes: u64,
 }
-fn is_jar(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("jar"))
-}
-
 fn resolve(identity: WindowIdentity, target: &str) -> AppResult<Target> {
     let (session_id, mod_root) = window_project(identity)?;
     let project = entry(&session_id)?;
     let manifest = project::current_project_manifest(&session_id)?;
     let boundary = FsRootBoundary::new(Path::new(&mod_root), "Deploy root")?;
-    let path = boundary.resolve_relative(target, "Deploy target")?;
+    let path = artifacts::resolve_jar(&boundary, target)?;
     let settings = project
         .state
         .lock()
@@ -49,12 +44,10 @@ fn resolve(identity: WindowIdentity, target: &str) -> AppResult<Target> {
         .transpose()?
         .unwrap_or_default();
     let matches = |candidate: &String| {
-        boundary
-            .resolve_relative(candidate, "Deploy target")
-            .is_ok_and(|candidate| {
-                windows_path_key(&candidate.to_string_lossy())
-                    == windows_path_key(&path.to_string_lossy())
-            })
+        artifacts::resolve_jar(&boundary, candidate).is_ok_and(|candidate| {
+            windows_path_key(&candidate.to_string_lossy())
+                == windows_path_key(&path.to_string_lossy())
+        })
     };
     let declared = declared.iter().any(matches);
     if !declared && !settings.primary_jar.as_ref().is_some_and(matches) {
@@ -106,7 +99,7 @@ pub fn inspect(identity: WindowIdentity, target: &str) -> AppResult<JavaDeploySt
     if let Some(build) = build {
         for artifact in build.artifacts {
             let path = Path::new(&artifact.path);
-            if !is_jar(path) {
+            if !artifacts::is_jar(path) {
                 continue;
             }
             let version =
@@ -137,7 +130,7 @@ fn source(target: &Target, artifact: &JavaDeploySource) -> AppResult<(JavaArtifa
     match artifact {
         JavaDeploySource::Build(id) => {
             let (source, bytes) = artifacts::read_artifact(&target.project, id)?;
-            if !is_jar(Path::new(&source.path)) {
+            if !artifacts::is_jar(Path::new(&source.path)) {
                 return Err(AppError::message(
                     "java_project.jar",
                     "请选择 JAR 产物进行部署",

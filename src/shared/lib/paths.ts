@@ -38,6 +38,10 @@ export function normalizeRelPath(path: string): string {
   return path.replace(/\\/g, '/');
 }
 
+export function invalidWindowsName(part: string) {
+  return !part || /[. ]$|[<>:"|?*\p{Cc}]|^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]) *(?:\.|$)/iu.test(part);
+}
+
 export function pathHasParentDirComponent(path: string): boolean {
   return normalizeRelPath(path)
     .split('/')

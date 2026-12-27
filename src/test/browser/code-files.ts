@@ -1,4 +1,4 @@
-import { normalizeFsPath, normalizeRelPath } from '@/shared/lib/paths';
+import { invalidWindowsName, normalizeFsPath, normalizeRelPath } from '@/shared/lib/paths';
 import type { CodeFileChange, CodeFileOperation, CodeFilePreview, JavaArtifact } from '@/shared/types';
 import { gameAudio, gameImages } from './sample-data';
 import type { WorkspaceProject } from './project';
@@ -61,8 +61,7 @@ function browserPaths(disk: BrowserDisk, modRoot: string) {
   const path = (relative: string, creating = false) => {
     const parts = normalizeRelPath(relative).split('/');
     for (const part of parts) {
-      if (!part || /[. ]$|[<>:"|?*\p{Cc}]|^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]) *(?:\.|$)/iu.test(part))
-        throw new Error('请使用有效的 Windows 文件或目录名称');
+      if (invalidWindowsName(part)) throw new Error('请使用有效的 Windows 文件或目录名称');
     }
     let result = modRoot;
     for (const [index, name] of parts.entries()) {

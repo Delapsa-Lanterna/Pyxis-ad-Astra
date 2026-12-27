@@ -181,6 +181,159 @@ fn game_log_requires_a_matching_code_window_and_game_root() {
     work.close().unwrap();
 }
 
+fn register_build(
+    root: &Path,
+    manifest: &ProjectManifest,
+    artifact_path: &Path,
+) -> Arc<JavaProject> {
+    let mut entry = fixture(root);
+    Arc::get_mut(&mut entry).unwrap().session = manifest.session_id.clone();
+    entry.state.lock().unwrap().stored.build = Some(JavaBuildResult {
+        mode: Default::default(),
+        id: "sample-build".into(),
+        task: "jar".into(),
+        artifacts: vec![JavaArtifact {
+            id: "artifact".into(),
+            path: io::forward_slash_path(artifact_path),
+            bytes: fs::metadata(artifact_path).unwrap().len(),
+            fingerprint: io::file_version(artifact_path)
+                .unwrap()
+                .fingerprint
+                .unwrap(),
+        }],
+        inputs_changed: false,
+        milliseconds: 1.,
+    });
+    register_fixture(root, &entry);
+    entry
+}
+
+#[test]
+fn deployment_protects_existing_files_even_with_a_matching_version_and_manifest() {
+    use crate::models::java_project::JavaDeploy;
+    use crate::services::file_history::file_writes;
+    let work = project_workspace("deployment_protection");
+    let info = r#"{"id":"safe","jars":["mod_info.json","main.jar.bak","good.JaR"]}"#;
+    fs::write(work.join("mod_info.json"), info).unwrap();
+    fs::write(work.join("Entry.java"), "class Entry {}").unwrap();
+    let artifact = work.join("built.jar");
+    let jar = [0x50, 0x4b, 0xff, 0, 42];
+    fs::write(&artifact, jar).unwrap();
+    let manifest = project::open_project_session_traced(
+        &work,
+        None,
+        &mut PerformanceTrace::new("java.deployment.protection"),
+    )
+    .unwrap();
+    let entry = register_build(&work, &manifest, &artifact);
+    entry.state.lock().unwrap().stored.settings.primary_jar = Some("Entry.java".into());
+    let identity = WindowIdentity::CodeEditor {
+        session_id: manifest.session_id.clone(),
+        mod_root: manifest.mod_root.clone(),
+    };
+    let source = || JavaDeploySource::Build("artifact".into());
+    for target in ["Entry.java", "mod_info.json"] {
+        let path = work.join(target);
+        let before = fs::read(&path).unwrap();
+        let version = io::file_version(&path).unwrap();
+        let writes =
+            || file_writes(&manifest.mod_root, &version.path, deployment::DEPLOY_LABEL).unwrap();
+        let revision = writes().revision;
+        let result =
+            project_save::execute_save_action(SaveAction::DeployJavaArtifact(JavaDeploy {
+                session_id: manifest.session_id.clone(),
+                mod_root: manifest.mod_root.clone(),
+                artifact: source(),
+                target: target.into(),
+                base_versions: vec![version.clone()],
+            }));
+        assert_eq!(fs::read(&path).unwrap(), before, "overwrote {target}");
+        assert_eq!(writes().revision, revision);
+        assert_eq!(result.unwrap_err().code(), "java_project.deploy_target");
+        assert_eq!(
+            deployment::inspect(identity.clone(), target)
+                .unwrap_err()
+                .code(),
+            "java_project.deploy_target"
+        );
+        assert_eq!(
+            deployment::preview(identity.clone(), source(), target)
+                .unwrap_err()
+                .code(),
+            "java_project.deploy_target"
+        );
+    }
+    let snapshot = describe(&entry, true).unwrap();
+    assert_eq!(
+        snapshot.game_jars,
+        ["mod_info.json", "main.jar.bak", "good.JaR"]
+    );
+    assert_eq!(snapshot.settings.primary_jar.as_deref(), Some("Entry.java"));
+    assert!(snapshot.primary_jar.is_none());
+    assert_eq!(snapshot.deploy_targets, ["good.JaR"]);
+    let approved = deployment::preview(identity, source(), "good.JaR").unwrap();
+    let saved = project_save::execute_save_action(SaveAction::DeployJavaArtifact(approved.request))
+        .unwrap();
+    assert_eq!(fs::read(work.join("good.JaR")).unwrap(), jar);
+    assert_eq!(saved.history.undo_stack.len(), 1);
+    release_session(&manifest.session_id).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn deployment_rejects_an_invalid_primary_jar_without_replacing_project_settings() {
+    let work = project_workspace("deployment_settings");
+    fs::write(
+        work.join("mod_info.json"),
+        r#"{"id":"sample","jars":["mod_info.json"]}"#,
+    )
+    .unwrap();
+    let manifest = project::open_project_session_traced(
+        &work,
+        None,
+        &mut PerformanceTrace::new("java.deployment.settings"),
+    )
+    .unwrap();
+    let mut entry = fixture(work.as_path());
+    Arc::get_mut(&mut entry).unwrap().session = manifest.session_id.clone();
+    register_fixture(&work, &entry);
+    let save = |path: &str| {
+        execute(
+            &manifest.session_id,
+            "code",
+            JavaProjectAction::Save {
+                settings: JavaProjectSettings {
+                    primary_jar: Some(path.into()),
+                    ..Default::default()
+                },
+            },
+        )
+    };
+    let valid = save("my.JAR").unwrap();
+    let before = fs::read(&entry.file).unwrap();
+    for target in [
+        "mod_info.json",
+        "entry.java",
+        "output.jar.bak",
+        ".jar",
+        "game.jar ",
+        "a:stream.jar",
+        "NUL.jar",
+        "bad./lib.jar",
+        "../invalid.jar",
+        "lib//a.jar",
+    ] {
+        let result = save(target);
+        assert_eq!(fs::read(&entry.file).unwrap(), before, "wrote {target}");
+        assert_eq!(result.unwrap_err().code(), "java_project.deploy_target");
+    }
+    let current = execute(&manifest.session_id, "code", JavaProjectAction::Read).unwrap();
+    assert_eq!(current.settings.primary_jar, valid.settings.primary_jar);
+    assert_eq!(current.deploy_targets, ["my.JAR"]);
+    release_session(&manifest.session_id).unwrap();
+    work.close().unwrap();
+}
+
 #[test]
 fn deployment_versions_binary_history_noop_and_artifact_changes() {
     let work = project_workspace("java_deployment");
@@ -199,25 +352,7 @@ fn deployment_versions_binary_history_noop_and_artifact_changes() {
         &mut PerformanceTrace::new("java.deployment"),
     )
     .unwrap();
-    let mut entry = fixture(work.as_path());
-    Arc::get_mut(&mut entry).unwrap().session = manifest.session_id.clone();
-    entry.state.lock().unwrap().stored.build = Some(JavaBuildResult {
-        mode: Default::default(),
-        id: "sample-build".into(),
-        task: "jar".into(),
-        artifacts: vec![JavaArtifact {
-            id: "artifact".into(),
-            path: io::forward_slash_path(&artifact_path),
-            bytes: bytes.len() as u64,
-            fingerprint: io::file_version(&artifact_path)
-                .unwrap()
-                .fingerprint
-                .unwrap(),
-        }],
-        inputs_changed: false,
-        milliseconds: 1.,
-    });
-    register_fixture(&work, &entry);
+    register_build(&work, &manifest, &artifact_path);
     let identity = WindowIdentity::CodeEditor {
         session_id: manifest.session_id.clone(),
         mod_root: manifest.mod_root.clone(),

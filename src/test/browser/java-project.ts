@@ -9,6 +9,7 @@ import type {
   JavaDeployState,
   JavaProjectChange,
 } from '@/shared/types/java-project.types';
+import { isJarTarget } from '@/domain/java-project';
 import type { WorkspaceProject } from './project';
 import { browserDisk, browserDeployPath } from './code-files';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
@@ -64,6 +65,8 @@ export function createJavaProjectPreview() {
       entries.set(root, entry);
     }
     if (action.kind === 'save') {
+      if (action.settings.primaryJar !== null && !isJarTarget(action.settings.primaryJar))
+        throw new Error('主 JAR 请选择项目内以 .jar 结尾的相对路径');
       entry.settings = action.settings;
     }
     entry.mode = root.endsWith('starsector-core') ? 'core' : entry.settings.buildMode;
@@ -83,12 +86,13 @@ export function createJavaProjectPreview() {
     }
     const jars = project.manifest.modInfo?.jars;
     entry.gameJars = Array.isArray(jars) ? jars.filter((jar): jar is string => typeof jar === 'string') : [];
-    entry.primaryJar = entry.settings.primaryJar ?? (entry.gameJars.length === 1 ? entry.gameJars[0]! : null);
+    const primary = entry.settings.primaryJar ?? (entry.gameJars.length === 1 ? entry.gameJars[0]! : null);
+    entry.primaryJar = primary && isJarTarget(primary) ? primary : null;
     const targets = entry.settings.primaryJar ? [...entry.gameJars, entry.settings.primaryJar] : entry.gameJars;
     const seen = new Set<string>();
     entry.deployTargets = targets.filter((path) => {
       const key = normalizeFsPath(path);
-      if (seen.has(key)) return false;
+      if (!isJarTarget(path) || seen.has(key)) return false;
       seen.add(key);
       return true;
     });
@@ -132,8 +136,8 @@ export function createJavaProjectPreview() {
   }
   function inspect(project: WorkspaceProject, target: string): JavaDeployState {
     const entry = run(project, { kind: 'read' });
-    const path = browserDeployPath(project, target);
     if (!entry.deployTargets.includes(target)) throw new Error('请选择本项目的加载目标');
+    const path = browserDeployPath(project, target);
     const writes = project.history.undoStack;
     let last = writes.length - 1;
     while (last >= 0 && !writes[last]!.paths.some((affected) => pathBelongsToRoot(path, affected))) last--;

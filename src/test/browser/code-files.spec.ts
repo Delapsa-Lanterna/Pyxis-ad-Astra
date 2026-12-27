@@ -41,6 +41,56 @@ async function fixture() {
 }
 
 describe('project file operations', () => {
+  it('rejects writes to declared non-JAR files, even with an exact current version', async () => {
+    const { workspace, label, project, root, save } = await fixture();
+    const target = 'src/Entry.java',
+      path = root + '/' + target,
+      text = 'class Entry {}';
+    project.textFiles.set(path, text);
+    project.manifest.modInfo!.jars = [target, 'lib/main.jar.bak', 'lib/main.JAR', '../outside.jar', 'mod_info.json:stream.jar'];
+    const run = (action: JavaProjectAction) => workspace.invoke(label, 'java_project', { action }) as Promise<JavaProjectSnapshot>;
+    const initial = await run({ kind: 'read' });
+    const build = await run({ kind: 'build', tasks: [], arguments: [], online: false, configuration: initial.configuration! });
+    const artifact = build.build!.artifacts[0]!.id;
+    const { sessionId, modRoot } = project.manifest;
+    const revision = project.history.revision;
+    const write = save('deploy_java_artifact', { sessionId, modRoot, artifact, target, baseVersions: [project.version(path)] });
+    await expect(write).rejects.toThrow('加载目标');
+    expect(project.textFiles.get(path)).toBe(text);
+    expect(project.jars.has(path)).toBe(false);
+    expect(project.history.revision).toBe(revision);
+    await expect(workspace.invoke(label, 'preview_java_deployment', { target, artifact })).rejects.toThrow('加载目标');
+    expect((await run({ kind: 'read' })).deployTargets).toEqual(['lib/main.JAR']);
+    await expect(workspace.invoke(label, 'preview_java_deployment', { target: 'lib/main.JAR', artifact })).resolves.toMatchObject({
+      declared: true,
+    });
+  });
+
+  it('retains the last valid settings when a non-JAR primary path is submitted', async () => {
+    const { workspace, label, project } = await fixture();
+    project.manifest.modInfo!.jars = ['mod_info.json'];
+    const run = (action: JavaProjectAction) => workspace.invoke(label, 'java_project', { action }) as Promise<JavaProjectSnapshot>;
+    const { settings } = await run({ kind: 'read' });
+    await run({ kind: 'save', settings: { ...settings, primaryJar: 'lib/main.jar' } });
+    for (const primaryJar of [
+      'mod_info.json',
+      'lib/foo.jar.bak',
+      '.jar',
+      'foo:out.jar',
+      '../other.jar',
+      'C:/main.jar',
+      'NUL.jar',
+      'bad./lib.jar',
+      'lib//a.jar',
+    ]) {
+      await expect(run({ kind: 'save', settings: { ...settings, primaryJar } })).rejects.toThrow('JAR');
+    }
+    expect(await run({ kind: 'read' })).toMatchObject({
+      primaryJar: 'lib/main.jar',
+      deployTargets: ['lib/main.jar'],
+      settings: { primaryJar: 'lib/main.jar' },
+    });
+  });
   it('preserves declared order and merges aliases of the primary JAR', async () => {
     const { workspace, label, project } = await fixture();
     project.manifest.modInfo!.jars = ['lib/b.jar', 'lib/a.jar', 'LIB/A.JAR'];

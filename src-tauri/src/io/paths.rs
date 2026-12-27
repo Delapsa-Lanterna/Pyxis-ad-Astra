@@ -241,6 +241,29 @@ pub fn validate_safe_absolute_path<'a>(path: &'a Path, label: &str) -> AppResult
     Ok(path)
 }
 
+pub(crate) fn invalid_windows_name(part: &str) -> bool {
+    let stem = part
+        .split('.')
+        .next()
+        .expect("one segment")
+        .trim_end_matches(' ')
+        .to_ascii_uppercase();
+    part.ends_with([' ', '.'])
+        || part.chars().any(|c| c < ' ' || r#"<>:"|?*"#.contains(c))
+        || matches!(
+            stem.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CONOUT$" | "CONIN$"
+        )
+        || ["COM", "LPT"].iter().any(|prefix| {
+            stem.strip_prefix(prefix).is_some_and(|suffix| {
+                matches!(
+                    suffix,
+                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                )
+            })
+        })
+}
+
 pub fn validate_safe_relative_path<'a>(path: &'a Path, label: &str) -> AppResult<&'a Path> {
     let mut components = path.components().peekable();
     if components.peek().is_none()

@@ -10,18 +10,51 @@ use serde_json::json;
 use std::fs;
 use std::path::Path;
 
+pub(super) fn is_jar(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("jar"))
+}
+
+fn jar_target(value: &str) -> bool {
+    is_jar(Path::new(value))
+        && value
+            .split(['/', '\\'])
+            .all(|part| !part.is_empty() && !io::invalid_windows_name(part))
+}
+
+pub(super) fn resolve_jar(root: &io::FsRootBoundary, value: &str) -> AppResult<std::path::PathBuf> {
+    let invalid = || {
+        AppError::message(
+            "java_project.deploy_target",
+            "请选择项目内以 .jar 结尾的相对路径",
+        )
+        .at_path(value)
+    };
+    if !jar_target(value) {
+        return Err(invalid());
+    }
+    let path = root.resolve_relative(value, "Deploy target")?;
+    // 短名称的扩展名可能只包含长名称扩展名的前三个字符。
+    if !is_jar(&path) {
+        return Err(invalid());
+    }
+    Ok(path)
+}
+
 pub(super) fn primary_jar(settings: &JavaProjectSettings, game_jars: &[String]) -> Option<String> {
     settings
         .primary_jar
         .clone()
         .or_else(|| (game_jars.len() == 1).then(|| game_jars[0].clone()))
+        .filter(|value| jar_target(value))
 }
 pub(super) fn deploy_targets(settings: &JavaProjectSettings, game_jars: &[String]) -> Vec<String> {
     let mut targets = Vec::new();
     for path in game_jars.iter().chain(settings.primary_jar.iter()) {
-        if !targets
-            .iter()
-            .any(|target: &String| windows_path_key(target) == windows_path_key(path))
+        if jar_target(path)
+            && !targets
+                .iter()
+                .any(|target: &String| windows_path_key(target) == windows_path_key(path))
         {
             targets.push(path.clone());
         }

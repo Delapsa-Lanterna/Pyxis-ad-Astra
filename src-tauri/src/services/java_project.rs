@@ -23,7 +23,6 @@ use sha2::{Digest, Sha256};
 use snapshot::describe;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::slice;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, PoisonError};
 use tasks::{TaskReceipt, cancel, operate};
@@ -158,7 +157,8 @@ pub fn execute(
             paths(&root, settings.sources.as_deref().unwrap_or_default())?;
             paths(&root, &settings.libraries)?;
             if let Some(path) = &settings.primary_jar {
-                paths(&root, slice::from_ref(path))?;
+                let boundary = io::FsRootBoundary::new(Path::new(&root), "Java project")?;
+                artifacts::resolve_jar(&boundary, path)?;
             }
             let mut stored = state.stored.clone();
             stored.settings = settings;

@@ -15,7 +15,7 @@
 - `src-tauri/src/io/file_versions.rs`：规范路径版本采集与指纹核对。
 - `src-tauri/src/io/json_files.rs`：JSON 文件读取及匹配版本交付。
 - `src-tauri/src/io/mod.rs`：底层文件、路径及 changeset 能力导出。
-- `src-tauri/src/io/paths.rs`：磁盘路径展开、父链授权与改名目标解析。
+- `src-tauri/src/io/paths.rs`：磁盘路径展开、Windows 文件名检查、父链授权与改名目标解析。
 - `src-tauri/src/io/text.rs`：同次字节读取、严格纯文本解码与 UTF-8 写出。
 
 ### 消费
