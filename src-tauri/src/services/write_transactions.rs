@@ -198,15 +198,16 @@ mod tests {
     #[cfg(test)]
     use crate::models::{
         CloseProjectSessionPayload, CsvRowPatch, CsvRowPatchAction, CsvSave, CsvSearchField,
-        CsvTableKey, JsonFileSave,
+        CsvTableKey, FileReplay, JsonFileSave, SaveRequest,
     };
     use crate::models::{EntityKind, IndexedConfigKind, IndexedConfigSave, SaveAction, TextSave};
     #[cfg(test)]
     use crate::services::app_settings;
     use crate::services::project::PerformanceTrace;
     use crate::services::project::test_support::project_workspace;
-    use crate::services::{project, project_save};
+    use crate::services::{change_plan, project, project_save, project_sync};
     use crate::{io, services};
+    use serde_json::{Value, json};
     use std::fs;
     #[cfg(windows)]
     use std::fs::File;
@@ -215,7 +216,111 @@ mod tests {
     use std::sync::Arc;
     #[cfg(windows)]
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::mpsc;
+    use tauri::async_runtime;
+    use tauri::ipc::{Channel, InvokeResponseBody};
+
+    #[test]
+    fn mixed_plan_keeps_plain_moves_separate_from_entity_handoffs_in_both_directions() {
+        let root = project_workspace("mixed_moves");
+        fs::create_dir_all(root.join("data/variants")).unwrap();
+        fs::write(
+            root.join("data/variants/demo.variant"),
+            r#"{"variantId":"demo","hullId":"hull","weaponGroups":[]}"#,
+        )
+        .unwrap();
+        fs::write(root.join("notes.txt"), "keep").unwrap();
+        let manifest = project::open_project_session_traced(
+            &root,
+            None,
+            &mut PerformanceTrace::new("project.openSession"),
+        )
+        .unwrap();
+        let session = &manifest.session_id;
+        let ops = [
+            json!({"operation":"rename","kind":"variant","id":"demo","nextId":"next"}),
+            json!({"operation":"file_move","path":"notes.txt","target":"moved.txt",
+                "version":io::sha256_digest(b"keep"),"confirm":true}),
+        ];
+        let plan = change_plan::review(session, &ops).unwrap();
+        let label = "mixed-moves";
+        let (send, receive) = mpsc::channel();
+        project_sync::register(
+            label,
+            Some(manifest.mod_root.clone()),
+            true,
+            Channel::new(move |body| {
+                if let InvokeResponseBody::Raw(bytes) = body {
+                    send.send(serde_json::from_slice::<Value>(&bytes).unwrap())
+                        .unwrap();
+                }
+                Ok(())
+            }),
+        )
+        .unwrap();
+        let applied = change_plan::apply(
+            session,
+            &ops,
+            plan["planId"].as_str().unwrap(),
+            &AtomicBool::new(false),
+            false,
+            || Ok(()),
+        )
+        .unwrap();
+        assert_eq!(applied["verified"], true);
+        let history = query_file_history(session, &manifest.mod_root).unwrap();
+        assert_eq!(history.undo_stack.len(), 1);
+        let mut revision = history.revision;
+        for (direction, note) in [
+            (FileChangeReplayDirection::Undo, "notes.txt"),
+            (FileChangeReplayDirection::Redo, "moved.txt"),
+        ] {
+            let request = SaveRequest {
+                id: format!("mixed-{direction:?}"),
+                close_operation_id: None,
+                edits: Vec::new(),
+                action: SaveAction::ApplyFileChangeSet(FileReplay {
+                    session_id: session.clone(),
+                    mod_root: manifest.mod_root.clone(),
+                    direction,
+                    entry_id: history.undo_stack[0].id,
+                    revision,
+                }),
+            };
+            let replayed =
+                async_runtime::block_on(project_save::submit_project_save(label.into(), request))
+                    .unwrap();
+            revision = replayed.history.revision;
+            assert_eq!(fs::read(root.join(note)).unwrap(), b"keep");
+        }
+        project_sync::release_window(label).unwrap();
+        let saved: Vec<_> = receive
+            .try_iter()
+            .filter(|item| item["kind"] == "saved")
+            .collect();
+        assert_eq!(saved.len(), 3);
+        let path = |name: &str| Path::new(&manifest.mod_root).join(name);
+        for (index, delivery) in saved.iter().enumerate() {
+            let result = &delivery["event"]["result"];
+            let (before, after, old_id, new_id) = if index == 1 {
+                ("moved.txt", "notes.txt", "next", "demo")
+            } else {
+                ("notes.txt", "moved.txt", "demo", "next")
+            };
+            let identity = &result["identityChanges"][0];
+            assert_eq!(identity["before"]["id"], old_id);
+            assert_eq!(identity["after"]["id"], new_id);
+            let update = &result["sessionUpdates"][0];
+            assert_eq!(update["sessionId"], *session);
+            assert_eq!(
+                update["content"]["invalidation"]["renames"],
+                json!([[path(before), path(after)]])
+            );
+        }
+        release_project_session(session).unwrap();
+        root.close().unwrap();
+    }
 
     #[test]
     fn committed_projection_is_built_once_per_affected_session_and_reused() {
@@ -480,6 +585,7 @@ mod tests {
                 .unwrap();
         assert_eq!(saved.base_versions, snapshot.base_versions);
         assert_eq!(saved.identity_changes[0].after.id, next_id);
+        assert_eq!(saved.session_updates[0].content.invalidation.renames, None);
         assert_eq!(
             file_formats::read_csv_table(&root.join("data/missions/mission_list.csv"))
                 .unwrap()
@@ -500,6 +606,7 @@ mod tests {
             "old text"
         );
         assert_eq!(directory_name(), "old");
+        assert_eq!(undone.session_updates[0].content.invalidation.renames, None);
         assert_eq!(
             fs::read(root.join("data/missions/old/extra.bin")).unwrap(),
             [0, 255, 128]

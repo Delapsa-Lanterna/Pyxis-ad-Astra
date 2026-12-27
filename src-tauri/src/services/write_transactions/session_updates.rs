@@ -5,6 +5,7 @@ use crate::models::{
     windows_path_key,
 };
 use crate::services::project;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 pub(super) fn refresh_committed_sessions<T>(
@@ -13,20 +14,26 @@ pub(super) fn refresh_committed_sessions<T>(
     result: &WriteResult<T>,
 ) -> AppResult<Vec<CommittedSessionUpdate>> {
     let changes = &result.changes;
-    // Structured entity handoffs already own their paths. Plain moves follow the committed direction, including replay.
-    let renames = if result.identity_changes.is_empty() {
-        changes
-            .iter()
-            .filter(|change| {
-                change.before_exists
-                    && change.after_exists
-                    && change.before_path != change.after_path
-            })
-            .map(|change| (change.before_path.clone(), change.after_path.clone()))
-            .collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
+    // Only the matching move is already delivered by an entity handoff. Keep the actual
+    // spelling and direction for all other paths, including case-only moves and undo.
+    let pair = |from: &str, to: &str| (windows_path_key(from), windows_path_key(to));
+    let entity_moves = result
+        .identity_changes
+        .iter()
+        .filter(|identity| identity.before.write.path != identity.after.write.path)
+        .map(|identity| pair(&identity.before.write.path, &identity.after.write.path))
+        .collect::<BTreeSet<_>>();
+    let renames = changes
+        .iter()
+        .filter(|change| {
+            change.before_exists
+                && change.after_exists
+                && change.before_path != change.after_path
+                && (entity_moves.is_empty()
+                    || !entity_moves.contains(&pair(&change.before_path, &change.after_path)))
+        })
+        .map(|change| (change.before_path.clone(), change.after_path.clone()))
+        .collect::<Vec<_>>();
     let affected = io::retry_committed(root, CommittedStage::Projection, || {
         if changes.is_empty() {
             Ok(session_id
