@@ -344,6 +344,7 @@ struct ErrorIdentity<'a> {
     code: &'a str,
     field: &'static str,
     value: Option<&'a str>,
+    related_id: Option<&'a str>,
 }
 
 fn identity<'a>(table: &'a Table<'_>, problem: &'a Problem) -> ErrorIdentity<'a> {
@@ -357,6 +358,7 @@ fn identity<'a>(table: &'a Table<'_>, problem: &'a Problem) -> ErrorIdentity<'a>
         code: &problem.code,
         field: problem.field,
         value: row.map(|row| row.text(problem.field)),
+        related_id: problem.related_id.as_deref(),
     }
 }
 

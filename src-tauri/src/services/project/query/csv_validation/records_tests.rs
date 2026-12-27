@@ -381,6 +381,45 @@ fn record_validation_filters_local_ids_and_preserves_actual_cells() {
 }
 
 #[test]
+fn a_changed_missing_projectile_is_a_new_error_on_the_same_weapon() {
+    let work = project_workspace("changed_projectile");
+    let local = work.join("mods/local");
+    fs::create_dir_all(local.join("data/weapons")).unwrap();
+    fs::create_dir_all(work.join("starsector-core")).unwrap();
+    fs::write(
+        local.join("data/weapons/gun.wpn"),
+        r#"{id:"gun",projectileSpecId:"gone"}"#,
+    )
+    .unwrap();
+    let manifest = open_project_session_traced(
+        &local,
+        Some(&work),
+        &mut PerformanceTrace::new("validation.projectile"),
+    )
+    .unwrap();
+    let check = |projectile: &str| {
+        let specs = BTreeMap::from([(
+            (EntityKind::Weapon, "gun".to_owned()),
+            Some(json!({"id":"gun","projectileSpecId":projectile})),
+        )]);
+        records::validate_csv_with_specs(
+            &manifest.session_id,
+            CsvTableKey::Weapons,
+            &document("id,name,OPs\ngun,First,1\n"),
+            &document("id,name,OPs\ngun,First,2\n"),
+            &specs,
+            None,
+        )
+    };
+    check("gone").unwrap();
+    let error = check("new_missing").unwrap_err();
+    assert_eq!(error.field_problems()[0].code, "csv.projectile_missing");
+    assert!(error.field_problems()[0].message.contains("new_missing"));
+    release_project_session(&manifest.session_id).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
 fn submitted_changes_reject_new_issues_and_replacement_of_invalid_text() {
     let work = project_workspace("csv_external_change");
     let local = work.join("mods/local");

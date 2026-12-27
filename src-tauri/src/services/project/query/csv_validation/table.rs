@@ -187,6 +187,7 @@ impl<'a> Table<'a> {
                         "{label} {id} 重复，共 {} 行，行号：{positions}。",
                         group.len()
                     ),
+                    related_id: None,
                     count: group.len(),
                 });
             }
@@ -201,6 +202,7 @@ impl<'a> Table<'a> {
                     severity: "error",
                     code: "csv.column_missing".into(),
                     message: format!("缺少必读列 {}。", column.key),
+                    related_id: None,
                     count: 1,
                 });
             }
@@ -276,6 +278,7 @@ pub(super) struct Problem {
     pub code: String,
     pub message: String,
     pub count: usize,
+    pub related_id: Option<Box<str>>,
 }
 
 pub(super) struct Checks<'a, 'b> {
@@ -285,9 +288,15 @@ pub(super) struct Checks<'a, 'b> {
 }
 
 impl Checks<'_, '_> {
-    pub fn problem(&mut self, field: &'static str, code: &str, error: bool, message: &str) {
+    pub fn problem(
+        &mut self,
+        field: &'static str,
+        code: &str,
+        error: bool,
+        message: &str,
+    ) -> &mut Problem {
         let value = json!(self.row.text(field));
-        self.issues.push(Problem {
+        self.issues.push_mut(Problem {
             index: Some(self.row.index),
             field,
             code: format!("csv.{code}"),
@@ -297,7 +306,8 @@ impl Checks<'_, '_> {
                 self.row.index + 1
             ),
             count: 1,
-        });
+            related_id: None,
+        })
     }
 
     pub fn warning(&mut self, field: &'static str, code: &str, message: &str) {

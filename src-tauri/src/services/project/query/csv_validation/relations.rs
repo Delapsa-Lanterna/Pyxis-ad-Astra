@@ -433,12 +433,14 @@ fn weapons(checks: &mut Checks<'_, '_>, spec: Option<&Value>) {
             .entity(EntityKind::Projectile, projectile)
             .is_none()
     {
-        checks.problem(
-            "id",
-            "projectile_missing",
-            checks.references.data.complete,
-            "武器引用的弹体规格未找到。",
-        );
+        checks
+            .problem(
+                "id",
+                "projectile_missing",
+                checks.references.data.complete,
+                &format!("武器引用的弹体规格 {} 未找到。", json!(projectile)),
+            )
+            .related_id = Some(projectile.into());
     }
 }
 
