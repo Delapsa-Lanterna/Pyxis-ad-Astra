@@ -54,10 +54,12 @@ struct Impact {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Image {
     path: String,
     source: Option<String>,
+    #[serde(default)]
+    include_content: bool,
 }
 
 #[derive(Deserialize)]
@@ -155,10 +157,15 @@ pub(crate) fn reference_impact(session_id: &str, input: &Value) -> AppResult<Val
     Ok(graph.impact(query.depth, limit))
 }
 
-/// Reads image metadata through the authorized session, returning an explicit missing diagnostic.
+/// Reads image metadata and optional bounded content through the authorized session.
 pub(crate) fn inspect_asset(session_id: &str, input: &Value) -> AppResult<Value> {
     let request: Image = external_records::decode(input)?;
-    assets::inspect(session_id, &request.path, request.source.as_deref())
+    assets::inspect(
+        session_id,
+        &request.path,
+        request.source.as_deref(),
+        request.include_content,
+    )
 }
 
 /// Lists saved image fields resolving to the requested source or still missing at that relative path.

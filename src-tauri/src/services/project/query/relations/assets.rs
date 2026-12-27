@@ -15,6 +15,8 @@ use std::fs;
 use std::io::{Cursor, ErrorKind};
 use std::path::{Path, PathBuf};
 
+const CONTENT_LIMIT: usize = 1024 * 1024;
+
 fn image_path(input: &str) -> AppResult<(String, &'static str)> {
     let path = input.replace('\\', "/");
     io::validate_safe_relative_path(Path::new(&path), "image")?;
@@ -124,7 +126,12 @@ fn dimensions(bytes: &[u8], mime: &str) -> Result<(u32, u32), String> {
         .map_err(|error| error.to_string())
 }
 
-pub(super) fn inspect(session_id: &str, input: &str, source: Option<&str>) -> AppResult<Value> {
+pub(super) fn inspect(
+    session_id: &str,
+    input: &str,
+    source: Option<&str>,
+    include_content: bool,
+) -> AppResult<Value> {
     let (path, mime) = image_path(input)?;
     let handle = session_handle(session_id)?;
     let session = lock_ready_session(&handle)?;
@@ -172,6 +179,17 @@ pub(super) fn inspect(session_id: &str, input: &str, source: Option<&str>) -> Ap
         Ok((width, height)) => {
             result["width"] = json!(width);
             result["height"] = json!(height);
+            if include_content {
+                if bytes.len() <= CONTENT_LIMIT {
+                    result["contentBase64"] = json!(encoded);
+                } else {
+                    result["diagnostic"] = json!({
+                        "code":"resource.content_too_large","path":image.resource.rel_path,
+                        "message":format!("图片为 {} 字节，内容读取上限为 {CONTENT_LIMIT} 字节。",bytes.len()),
+                        "bytes":bytes.len(),"maxBytes":CONTENT_LIMIT
+                    });
+                }
+            }
         }
         Err(message) => {
             result["diagnostic"] = json!({"code":"resource.invalid_image","message":message,"path":image.resource.rel_path});

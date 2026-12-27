@@ -9,6 +9,8 @@ use crate::services::project_sync::release_project_session;
 #[cfg(windows)]
 use crate::test_support::TestWorkspace;
 use crate::test_support::{self, work_counts};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use image::ExtendedColorType;
 use image::codecs::jpeg::JpegEncoder;
 use serde_json::{Value, json};
@@ -371,7 +373,7 @@ fn assets_resolve_authorized_physical_sources_and_preserve_missing_uses() {
     let gif = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0\x3b";
     let image = work.join("starsector-core").join(path);
     fs::create_dir_all(image.parent().unwrap()).unwrap();
-    fs::write(image, gif).unwrap();
+    fs::write(&image, gif).unwrap();
     let session = open(&local, Some(&work));
     let query = json!({"path":path});
     let result = inspect_asset(&session, &query).unwrap();
@@ -381,14 +383,21 @@ fn assets_resolve_authorized_physical_sources_and_preserve_missing_uses() {
     assert_eq!(result["width"], 1);
     assert_eq!(result["height"], 1);
     assert!(!result.to_string().contains("relation_media"));
-    assert!(!result.to_string().contains("base64"));
+    assert!(result.get("contentBase64").is_none());
+    let content = inspect_asset(&session, &json!({"path":path,"includeContent":true})).unwrap();
+    assert_eq!(content["contentBase64"], STANDARD.encode(gif));
+    assert_eq!(content["fingerprint"], result["fingerprint"]);
+    assert_eq!(sprites::sprite_read_count(&image), 1);
     let uses = asset_references(&session, &query).unwrap();
     assert_eq!(uses["total"], 2);
     let absent = json!({"path":"graphics/weapons/missing.png"});
-    assert_eq!(
-        inspect_asset(&session, &absent).unwrap()["diagnostic"]["code"],
-        "resource.missing"
-    );
+    let missing = inspect_asset(
+        &session,
+        &json!({"path":absent["path"],"includeContent":true}),
+    )
+    .unwrap();
+    assert_eq!(missing["diagnostic"]["code"], "resource.missing");
+    assert!(missing.get("contentBase64").is_none());
     assert_eq!(asset_references(&session, &absent).unwrap()["total"], 1);
     assert_eq!(
         inspect_asset(&session, &json!({"path":path,"source":"local"})).unwrap()["found"],
@@ -430,8 +439,14 @@ fn png_dimensions_follow_the_authorized_reference_and_bad_headers_are_explicit()
     let upstream = open(&reference, None);
     project::set_reference_sources(slice::from_ref(&upstream)).unwrap();
     let query = json!({"path":path,"source":"reference:upstream"});
-    for _ in 0..2 {
-        let image = inspect_asset(&session, &query).unwrap();
+    let mut request = query.clone();
+    for content in [false, true] {
+        request["includeContent"] = json!(content);
+        let image = inspect_asset(&session, &request).unwrap();
+        assert_eq!(
+            image.get("contentBase64").and_then(Value::as_str),
+            content.then(|| STANDARD.encode(png)).as_deref()
+        );
         assert_eq!(image["width"], 3);
         assert_eq!(image["height"], 2);
         assert_eq!(image["bytes"], png.len());
@@ -446,7 +461,7 @@ fn png_dimensions_follow_the_authorized_reference_and_bad_headers_are_explicit()
     );
     project::set_reference_sources(&[]).unwrap();
     assert_eq!(
-        inspect_asset(&session, &query).unwrap_err().code(),
+        inspect_asset(&session, &request).unwrap_err().code(),
         "entity.source_unavailable"
     );
     for id in [session, upstream] {
@@ -469,18 +484,75 @@ fn inspection_reads_jpeg_headers_and_diagnoses_broken_or_mislabeled_images() {
     fs::write(work.join("empty.gif"), b"GIF87a\0\0\x02\0\0\0\0").unwrap();
     let session = open(&work, None);
     for name in ["a.jpg", "b.JPEG"] {
-        let result = inspect_asset(&session, &json!({"path":name})).unwrap();
+        let result = inspect_asset(&session, &json!({"path":name,"includeContent":true})).unwrap();
+        assert_eq!(
+            STANDARD
+                .decode(result["contentBase64"].as_str().unwrap())
+                .unwrap(),
+            jpeg
+        );
         assert_eq!(result["width"], 2);
         assert_eq!(result["height"], 3);
         assert_eq!(result["mimeType"], "image/jpeg");
     }
     for name in ["short.gif", "empty.gif", "mislabeled.png"] {
-        let result = inspect_asset(&session, &json!({"path":name})).unwrap();
+        let result = inspect_asset(&session, &json!({"path":name,"includeContent":true})).unwrap();
+        assert!(result.get("contentBase64").is_none());
         assert_eq!(result["found"], true);
         assert_eq!(result["diagnostic"]["code"], "resource.invalid_image");
         assert!(result.get("width").is_none());
         assert!(result.get("height").is_none());
     }
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn inspection_caps_requested_content_at_one_mebibyte_and_keeps_metadata() {
+    let work = project_workspace("bounded_image");
+    let mut gif = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0\x3b".to_vec();
+    let limit = 1024 * 1024;
+    gif.resize(limit, 0);
+    fs::write(work.join("limit.gif"), &gif).unwrap();
+    gif.push(0);
+    fs::write(work.join("large.gif"), &gif).unwrap();
+    let session = open(&work, None);
+    let read =
+        |name: &str| inspect_asset(&session, &json!({"path":name,"includeContent":true})).unwrap();
+    let allowed = read("limit.gif");
+    assert_eq!(
+        STANDARD
+            .decode(allowed["contentBase64"].as_str().unwrap())
+            .unwrap(),
+        gif[..limit]
+    );
+    let large = read("large.gif");
+    assert!(large.get("contentBase64").is_none());
+    assert_eq!(large["diagnostic"]["code"], "resource.content_too_large");
+    assert_eq!(large["diagnostic"]["maxBytes"], limit);
+    assert_eq!(large["diagnostic"]["bytes"], gif.len());
+    assert_eq!(large["width"], 1);
+    assert_eq!(large["height"], 1);
+    assert_eq!(large["bytes"], gif.len());
+    assert!(large["fingerprint"].is_string());
+    let metadata = inspect_asset(&session, &json!({"path":"large.gif"})).unwrap();
+    assert!(metadata.get("diagnostic").is_none());
+    assert_eq!(metadata["fingerprint"], large["fingerprint"]);
+    assert_eq!(sprites::sprite_read_count(&work.join("large.gif")), 1);
+    for invalid in [json!(null), json!("true"), json!(1)] {
+        let request = json!({"path":"large.gif","includeContent":invalid});
+        assert_eq!(
+            inspect_asset(&session, &request).unwrap_err().code(),
+            "entity.invalid_request"
+        );
+    }
+    assert!(
+        inspect_asset(
+            &session,
+            &json!({"path":"../outside.gif","includeContent":true})
+        )
+        .is_err()
+    );
     release_project_session(&session).unwrap();
     work.close().unwrap();
 }
@@ -496,6 +568,10 @@ fn inspection_and_reference_queries_reject_junctions_before_reading_media() {
     let request = json!({"path":"linked/outside.png"});
     for result in [
         inspect_asset(&session, &request),
+        inspect_asset(
+            &session,
+            &json!({"path":request["path"],"includeContent":true}),
+        ),
         asset_references(&session, &request),
     ] {
         assert_eq!(result.unwrap_err().code(), "path.link_rejected");
