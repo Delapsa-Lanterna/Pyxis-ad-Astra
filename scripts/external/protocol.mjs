@@ -136,8 +136,11 @@ async function legacy(run, modRoot) {
     async mcp({ request }) {
       assert.deepEqual((await request('1', 'ping', {})).result, {});
       assert.equal((await request('1', 'ping', {})).error.code, -32600);
-      for (let i = 0; i < 2; i++)
-        assert.equal((await request('modern', 'server/discover', { _meta: metadata })).result.resultType, 'complete');
+      for (let i = 0; i < 2000; i++) {
+        const reply = await request(787, 'server/discover', { _meta: metadata });
+        assert.equal(reply.error, undefined, 'Sequential request ' + i + ' failed: ' + JSON.stringify(reply.error));
+        assert.equal(reply.result.resultType, 'complete');
+      }
     },
   });
 }

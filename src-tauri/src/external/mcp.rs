@@ -6,7 +6,7 @@ use super::{
 use crate::errors::AppResult;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
-use std::io::{self, BufRead, Read};
+use std::io::{self, BufRead, Read, Write};
 use std::mem::size_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
@@ -386,6 +386,31 @@ fn receive(
     Ok(())
 }
 
+fn deliver(
+    out: &mut impl Write,
+    pending: &Pending,
+    request: &Request,
+    reply: Option<&Value>,
+) -> Result<(), Failure> {
+    let release = || {
+        pending
+            .lock()
+            .expect("pending requests")
+            .remove(&request.id);
+    };
+    if let Some(reply) = reply
+        && !request.suppress_reply.load(Ordering::Acquire)
+    {
+        // A client may issue its next request as soon as it sees LF, before
+        // write or flush returns. Keep the ID through the entire JSON body,
+        // and never remove a successor or hold the registry lock over I/O.
+        output::send_frame(out, reply, false, release)
+    } else {
+        release();
+        Ok(())
+    }
+}
+
 /// Serve a single launch grant over newline-delimited JSON-RPC until EOF or a stream failure.
 pub(super) fn run(runtime: &mut Runtime) -> Result<(), Failure> {
     let mut output = io::stdout().lock();
@@ -422,17 +447,16 @@ pub(super) fn run(runtime: &mut Runtime) -> Result<(), Failure> {
         protocol.interrupt_writes(&registry, Interruption::Disconnect);
         result
     })?;
-    let mut deliver = |value: &Value| output::send(&mut output, value, false);
     for frame in receiver {
         let request = match frame {
             Frame::Failure(value) => {
-                deliver(&value)?;
+                output::send(&mut output, &value, false)?;
                 continue;
             }
             Frame::Message(request) => request,
         };
-        if !request.suppress_reply.load(Ordering::Acquire) {
-            let reply = if request.cancelled.load(Ordering::Acquire) {
+        let reply = (!request.suppress_reply.load(Ordering::Acquire)).then(|| {
+            if request.cancelled.load(Ordering::Acquire) {
                 error(
                     &request.id,
                     -32603,
@@ -440,15 +464,9 @@ pub(super) fn run(runtime: &mut Runtime) -> Result<(), Failure> {
                 )
             } else {
                 response(runtime, &tools, &request)
-            };
-            if !request.suppress_reply.load(Ordering::Acquire) {
-                deliver(&reply)?;
             }
-        }
-        pending
-            .lock()
-            .expect("pending requests")
-            .remove(&request.id);
+        });
+        deliver(&mut output, &pending, &request, reply.as_ref())?;
     }
     reader
         .join()

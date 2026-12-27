@@ -32,6 +32,16 @@ fn failed(error: Error, value: &Value) -> Failure {
 /// Emit one UTF-8 JSON response. Serde's I/O errors and a failing terminator or
 /// flush all refer to delivery, even if the client already consumed a prefix.
 pub(super) fn send(out: &mut impl Write, value: &Value, pretty: bool) -> Result<(), Failure> {
+    send_frame(out, value, pretty, || {})
+}
+
+/// Invoke the frame owner after the JSON body and before publishing the terminator.
+pub(super) fn send_frame(
+    out: &mut impl Write,
+    value: &Value,
+    pretty: bool,
+    before_terminator: impl FnOnce(),
+) -> Result<(), Failure> {
     let result = if pretty {
         serde_json::to_writer_pretty(&mut *out, value)
     } else {
@@ -39,7 +49,10 @@ pub(super) fn send(out: &mut impl Write, value: &Value, pretty: bool) -> Result<
     };
     result
         .map_err(Error::from)
-        .and_then(|()| out.write_all(b"\n"))
+        .and_then(|()| {
+            before_terminator();
+            out.write_all(b"\n")
+        })
         .and_then(|()| out.flush())
         .map_err(|error| failed(error, value))
 }
