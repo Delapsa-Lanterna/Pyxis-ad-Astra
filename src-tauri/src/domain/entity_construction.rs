@@ -3,7 +3,7 @@ use crate::errors::{AppError, AppResult};
 use crate::models::{AssociatedSpecCreateParams, WeaponSpecClass};
 #[cfg(test)]
 use crate::test_support::work_counts;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -18,6 +18,26 @@ static SPEC_DEFAULTS: LazyLock<Value> = LazyLock::new(|| {
     );
     defaults
 });
+
+pub(crate) fn infer_weapon_spec_class(row: &Map<String, Value>) -> WeaponSpecClass {
+    let score = |kind: &str| {
+        SPEC_DEFAULTS["weaponScoreFields"][kind]
+            .as_array()
+            .expect("weapon branch field names")
+            .iter()
+            .filter(|field| {
+                row.get(field.as_str().expect("weapon CSV column"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|cell| !cell.trim().is_empty())
+            })
+            .count()
+    };
+    if score("beam") > score("projectile") {
+        WeaponSpecClass::Beam
+    } else {
+        WeaponSpecClass::Projectile
+    }
+}
 
 pub fn create_associated_spec(params: &AssociatedSpecCreateParams) -> Value {
     let (template, id_field) = match params {
@@ -94,6 +114,30 @@ mod tests {
     static WEAPON_SCHEMA: LazyLock<Value> = LazyLock::new(|| {
         serde_json::from_str(include_str!("../../../schemas/spec-weapon.schema.json")).unwrap()
     });
+
+    #[test]
+    fn infers_weapon_branch_from_the_same_filled_csv_fields_as_the_editor() {
+        for (row, expected) in [
+            (json!({}), "projectile"),
+            (
+                json!({"damage/second":"1","energy/second":"2","damage/shot":"3"}),
+                "beam",
+            ),
+            (
+                json!({"damage/shot":"1","energy/shot":"2","beam speed":"3"}),
+                "projectile",
+            ),
+            (json!({"damage/shot":"1","beam speed":"2"}), "projectile"),
+            (json!({"damage/shot":"   ","beam speed":"0"}), "beam"),
+            (
+                json!({"damage/shot":"0","energy/shot":"0","beam speed":"5"}),
+                "projectile",
+            ),
+        ] {
+            let class = infer_weapon_spec_class(row.as_object().unwrap());
+            assert_eq!(serde_json::to_value(class).unwrap(), expected, "{row}");
+        }
+    }
 
     #[test]
     fn associated_creation_uses_shared_typed_templates_and_explicit_parameters() {

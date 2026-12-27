@@ -18,6 +18,7 @@
 
 ### 消费
 
+- `schemas/spec-defaults.json`：关联武器分支推断的共享字段清单。
 - `src/app/components/spec-editor/SpecFieldList.vue`：同构字段、默认值展示和辅助动作事件。
 - `src/app/components/spec-editor/SpecFieldSearch.vue`：规格检查器的字段检索、范围选择及定位。
 - `src/app/components/spec-editor/SpecProblems.vue`：固定顶部红黄框及全部问题计数。

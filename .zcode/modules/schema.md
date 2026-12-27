@@ -26,7 +26,7 @@
 - `schemas/skin-hull-fields.json`：舰船标量属性与皮肤覆盖字段的映射资产。
 - `schemas/skin.schema.json`：皮肤字段模式资产。
 - `schemas/sounds.schema.json`：音效数组、声音组对象及音乐目录字段。
-- `schemas/spec-defaults.json`：规格及嵌套对象的初始内容模板。
+- `schemas/spec-defaults.json`：规格及嵌套对象的初始内容模板和武器分支评分字段。
 - `schemas/spec-projectile.schema.json`：弹体、导弹及内部对象的字段与分支声明。
 - `schemas/spec-ship.schema.json`：舰船、槽位及引擎的字段与内部对象声明。
 - `schemas/spec-system.schema.json`：战术系统字段、默认值及条件分组声明。
@@ -35,7 +35,7 @@
 - `schemas/value-catalogs/`：按取值作用域维护固定值、已知标签的名称、说明与数字模板。
 - `schemas/variant.schema.json`：装配字段模式资产。
 - `src-tauri/src/domain/csv_column_order.rs`：CSV 资产注册、逐列约束投影、标准列与补列顺序。
-- `src-tauri/src/domain/schema.rs`：实体种类对应的字段定义、完整性、分支、类型和条件校验。
+- `src-tauri/src/domain/schema.rs`：实体种类对应的字段定义、路径解析、完整性、分支、类型和条件校验。
 - `src-tauri/src/domain/schema/`：CSV 逐列类型、选项、引用来源及原文值检查。
 - `src-tauri/src/domain/schema_sources.rs`：配置字段来源声明的原生读取。
 - `src-tauri/src/domain/value_catalogs.rs`：按 CSV 字段声明装配取值目录、名称、说明与数字模板。
@@ -91,7 +91,9 @@
 ## 规范
 
 - JSON 与 Spec 文档必须共同消费字段类型、结构与必填问题投影，文档遍历沿正式字段路径交付问题，原始业务内容保持所属形态。
+- 字段变更对照按问题路径、代码、消息和该位置实际值识别未修改的既有问题。路径解析区分字典键与数组下标，含点号或方括号的字典键使用 JSON 引号。
 - 同一字段必须使用唯一的解析方式和类型规则，输入、校验与保存共同消费所属正式声明和解析入口。
+- 字段校验与装配计算共用十进制和十六进制数字字面值读取。字段校验要求有限值，装配计算按原版规则处理特殊值和溢出。
 - 已提供的 null 必须按字段实际类型检查，局部内容只允许省略所属必填字段。
 - CSV 数值解释使用原版各表装载器的整数转换、单精度存储、缺省值和显式下限。武器区分光束与弹体，舰船的修复速率缺省值依赖舰体等级。未确认的列保留原文。装配费用与装配编辑共用单精度取整规则。设置倍率、脚本和装配加成属于装载后的计算。
 - 完整文档必须按正式字段路径检查适用声明中的缺失必填值，局部覆盖只检查已提供值，数值项与数组下标沿同一字段规则定位。

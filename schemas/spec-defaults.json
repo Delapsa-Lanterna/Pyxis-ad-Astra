@@ -22,6 +22,21 @@
     "builtInWeapons": {},
     "builtInWings": []
   },
+  "weaponScoreFields": {
+    "projectile": [
+      "damage/shot",
+      "energy/shot",
+      "min spread",
+      "max spread",
+      "spread/shot",
+      "spread decay/sec",
+      "proj speed",
+      "launch speed",
+      "flight time",
+      "proj hitpoints"
+    ],
+    "beam": ["damage/second", "energy/second", "beam speed"]
+  },
   "weapon": {
     "projectile": {
       "id": "",

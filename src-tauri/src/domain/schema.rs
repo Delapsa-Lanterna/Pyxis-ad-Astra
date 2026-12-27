@@ -4,7 +4,7 @@ use crate::models::file_content::PreparedValue;
 use crate::models::file_content::{ChildFormats, JsonTarget, OutputFormat};
 use crate::models::file_value::{Text, Value as FileValue};
 use crate::parsers::game::number;
-use serde_json::{Map, Value};
+use serde_json::{Deserializer, Map, Value};
 use std::iter;
 
 pub(crate) mod csv;
@@ -41,6 +41,26 @@ pub struct ScalarRule {
     pub maximum: Option<f64>,
 }
 
+fn hexadecimal(raw: &str) -> bool {
+    let unsigned = raw.trim_prefix(['+', '-']);
+    unsigned.starts_with("0x") || unsigned.starts_with("0X")
+}
+
+/// Parses an unsigned or signed decimal or hexadecimal literal after the caller's
+/// whitespace and suffix rules. Field validation and game loading decide on overflow.
+pub(crate) fn numeric_literal(raw: &str) -> Option<f64> {
+    if hexadecimal(raw) {
+        number::hex_float(raw)
+    } else if raw
+        .trim_prefix(['+', '-'])
+        .starts_with(|ch: char| ch.is_ascii_digit() || ch == '.')
+    {
+        raw.parse().ok()
+    } else {
+        None
+    }
+}
+
 impl ScalarRule {
     pub fn prepare(&self, input: &str) -> AppResult<PreparedValue> {
         let (value, output) = match self.kind {
@@ -53,15 +73,9 @@ impl ScalarRule {
             ScalarKind::Integer | ScalarKind::Float => {
                 let raw = input.trim();
                 let raw = raw.trim_suffix(['f', 'F', 'd', 'D']);
-                let unsigned = raw.trim_prefix(['+', '-']);
-                let hex = unsigned.starts_with("0x") || unsigned.starts_with("0X");
-                let parsed = if hex {
-                    number::hex_float(raw)
-                } else {
-                    raw.parse::<f64>().ok()
-                }
-                .filter(|value| value.is_finite())
-                .ok_or_else(|| input_error("请输入完整有效数字"))?;
+                let parsed = numeric_literal(raw)
+                    .filter(|value| value.is_finite())
+                    .ok_or_else(|| input_error("请输入完整有效数字"))?;
                 if self.minimum.is_some_and(|min| parsed < min)
                     || self.maximum.is_some_and(|max| parsed > max)
                 {
@@ -69,7 +83,7 @@ impl ScalarRule {
                 }
                 match self.kind {
                     ScalarKind::Integer => {
-                        let integer = if hex {
+                        let integer = if hexadecimal(raw) {
                             (parsed.fract() == 0.0
                                 && parsed >= i64::MIN as f64
                                 && parsed < 9223372036854775808.0)
@@ -348,6 +362,72 @@ fn problem(field: &Value, path: &str, message: &str) -> FieldProblem {
         })),
     }
 }
+/// Parses schema paths with array indices and JSON-quoted dictionary names.
+pub(crate) fn field_path(mut field: &str) -> Option<Vec<String>> {
+    let mut keys = Vec::new();
+    while !field.is_empty() {
+        if let Some(tail) = field.strip_prefix('[') {
+            let (key, rest) = if tail.starts_with('"') {
+                let mut values = Deserializer::from_str(tail).into_iter::<String>();
+                let key = values.next()?.ok()?;
+                (key, &tail[values.byte_offset()..])
+            } else {
+                let end = tail.find(']')?;
+                let index = &tail[..end];
+                if !index.bytes().all(|byte| byte.is_ascii_digit())
+                    || index.parse::<usize>().is_err()
+                {
+                    return None;
+                }
+                (index.to_owned(), &tail[end..])
+            };
+            field = rest.strip_prefix(']')?;
+            keys.push(key);
+        } else {
+            if !keys.is_empty() {
+                field = field.strip_prefix('.')?;
+            }
+            let end = field.find(['.', '[', ']']).unwrap_or(field.len());
+            if end == 0 {
+                return None;
+            }
+            keys.push(field[..end].to_owned());
+            field = &field[end..];
+        }
+    }
+    Some(keys)
+}
+
+pub(crate) fn value_at<'a>(root: &'a Value, keys: &[String]) -> Option<&'a Value> {
+    keys.iter().try_fold(root, |item, key| {
+        if let Some(array) = item.as_array() {
+            array.get(key.parse::<usize>().ok()?)
+        } else {
+            item.get(key)
+        }
+    })
+}
+
+/// A field already invalid before the edit may stay invalid only with the exact old value.
+pub(crate) fn validate_document_change(
+    schema: &Value,
+    before: &Value,
+    after: &Value,
+    complete: bool,
+) -> AppResult<()> {
+    let mut issues = document_issues(schema, after, complete);
+    if !issues.is_empty() {
+        let previous = document_issues(schema, before, complete);
+        issues.retain(|issue| {
+            !previous.iter().any(|old| {
+                old.path == issue.path && old.code == issue.code && old.message == issue.message
+            }) || field_path(&issue.path)
+                .is_none_or(|keys| value_at(before, &keys) != value_at(after, &keys))
+        });
+    }
+    checked(issues)
+}
+
 fn read_path<'a>(root: &'a Value, path: &str) -> Option<&'a Value> {
     root.get(path).or_else(|| {
         root.pointer(&format!(
