@@ -1,7 +1,7 @@
 use crate::errors::{AppError, AppResult};
-#[cfg(windows)]
-use crate::io;
 use crate::io::FsRootBoundary;
+#[cfg(windows)]
+use crate::io::{self, DirectoryId};
 use crate::models::SessionModScope;
 use crate::services::project::configure_persistent_index_cache;
 use crate::services::{app_settings, project};
@@ -69,7 +69,7 @@ fn require_descriptor(root: &Path) -> AppResult<()> {
 pub(crate) enum DesktopProject {
     #[default]
     Unbound,
-    Bound(io::DirectoryId),
+    Bound(DirectoryId),
     Expired,
 }
 
@@ -95,7 +95,7 @@ impl DesktopProject {
         let path = Path::new(path);
         let resolve = || {
             let boundary = FsRootBoundary::new(path, "mod root")?;
-            let id = io::DirectoryId::resolve(boundary.root())?;
+            let id = DirectoryId::resolve(boundary.root())?;
             Ok::<_, AppError>((boundary, id))
         };
         let (boundary, id) = match resolve() {

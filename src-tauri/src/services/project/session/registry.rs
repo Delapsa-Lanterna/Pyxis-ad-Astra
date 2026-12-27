@@ -1,4 +1,6 @@
 use super::super::model::ProjectSession;
+#[cfg(windows)]
+use super::ensure_project_session_mod_root;
 use super::source_versions;
 use crate::errors::{AppError, AppResult};
 use crate::io::{self, ProjectOwnership};
@@ -180,7 +182,7 @@ pub(crate) fn ensure_desktop_project(id: &str, root: &str, expected: [u8; 24]) -
             "桌面项目与已授权目录不一致，请重新启动桌面协作会话",
         ));
     }
-    super::ensure_project_session_mod_root(id, root)
+    ensure_project_session_mod_root(id, root)
 }
 
 pub(crate) fn registered_mod_session(root: &str) -> AppResult<Option<String>> {
