@@ -1,5 +1,5 @@
 use super::associated_spec_preparation::verify_associated_spec_file;
-use super::content::{self, SpecOrigin};
+use super::content::{self, SpecBaseline, SpecOrigin};
 use super::descriptions::{self, DescriptionRename};
 use crate::domain::document_edit::JsonDraft;
 use crate::domain::schema::ScalarKind;
@@ -11,69 +11,30 @@ use crate::models::file_content::DraftEdit;
 use crate::models::file_content::{JsonSource, JsonWrite, SaveLayout};
 use crate::models::file_value::Value as FileValue;
 use crate::models::{
-    AssociatedSpecChange, AssociatedSpecMode, AssociatedSpecResolution, CsvTableKey,
-    EntityEditTarget, EntityIdentityChange, EntityKind, EntityTargetState, JsonComposition,
-    JsonWriteOptions, ResourceSource,
+    AssociatedSpecChange, AssociatedSpecMode, AssociatedSpecWrite, CsvTableKey,
+    EntityIdentityChange, EntityKind, EntityTargetState, JsonWriteOptions, ResourceSource,
 };
 use crate::parsers;
 use crate::services::project::model::ProjectSession;
+use crate::services::project::query::json_layers::JsonLayerBatch;
 use crate::services::project::sources::core;
 use crate::services::project::sources::documents::LoadedSpecRecord;
 use serde_json::Value;
 use std::path::Path;
 use std::sync::Arc;
 
-pub(in crate::services::project) struct AssociatedDocument {
-    previous: Option<Arc<JsonSource>>,
-    current: Arc<JsonSource>,
-    replacing: bool,
-}
-
-impl AssociatedDocument {
-    pub(in crate::services::project::write) fn checked_value(
-        &self,
-        target: &EntityEditTarget,
-        resolution: &AssociatedSpecResolution,
-        mut layers: impl FnMut(&str) -> AppResult<JsonComposition>,
-        validate_template: bool,
-        invalid: impl FnOnce(String) -> AppError,
-    ) -> AppResult<Value> {
-        let relative = &target.write.rel_path;
-        let mut composition = layers(relative)?;
-        composition.replace |= self.replacing;
-        let previous;
-        let origin = if resolution.mode == AssociatedSpecMode::Read {
-            SpecOrigin::Read(Path::new(relative))
-        } else if let Some(source) = self.previous.as_deref() {
-            let location = &resolution
-                .original
-                .as_ref()
-                .expect("rename origin")
-                .location;
-            previous = layers(&location.rel_path)?;
-            SpecOrigin::Rename(source, &previous, location)
-        } else if validate_template {
-            SpecOrigin::Create
-        } else {
-            SpecOrigin::Draft
-        };
-        content::checked_spec(
-            target.kind,
-            &target.id,
-            &composition,
-            &self.current.content.to_json()?,
-            origin,
-            invalid,
-        )
-        .map_err(|error| error.at_path(&target.write.path))
-    }
+pub(in crate::services::project::write) struct AssociationBatch<'a> {
+    pub options: &'a JsonWriteOptions,
+    pub layers: &'a mut Option<JsonLayerBatch>,
+    pub validate_template: bool,
+    pub invalid: fn(String) -> AppError,
 }
 
 pub(in crate::services::project) struct StagedAssociatedSpec {
     pub identity: EntityIdentityChange,
     pub description_rename: Option<DescriptionRename>,
     pub read_record: Option<LoadedSpecRecord>,
-    pub document: Option<AssociatedDocument>,
+    pub effective: Option<Value>,
 }
 fn id(source: &JsonSource, field: &str, path: &str) -> String {
     source
@@ -101,15 +62,20 @@ fn template_schema(kind: EntityKind) -> &'static Value {
         _ => unreachable!("associated specification kind"),
     })
 }
-pub(in crate::services::project) fn stage_associated_spec(
+pub(in crate::services::project::write) fn stage_associated_spec(
     session: &ProjectSession,
     builder: &mut FileChangeSetBuilder,
     table: CsvTableKey,
-    change: &AssociatedSpecChange,
-    target: &EntityEditTarget,
-    resolution: Option<&AssociatedSpecResolution>,
-    options: &JsonWriteOptions,
+    spec: &AssociatedSpecWrite,
+    batch: &mut AssociationBatch<'_>,
 ) -> AppResult<StagedAssociatedSpec> {
+    let AssociatedSpecWrite {
+        change,
+        target,
+        resolution,
+    } = spec;
+    let resolution = resolution.as_ref();
+    let options = batch.options;
     let definition = entity_definitions::associated_spec_definition(table)
         .ok_or_else(|| AppError::message("table.no_associated_spec", "该表没有关联规格"))?;
     let next = entity_identity::validate_entity_id(change.id(), definition.invalid_id_message)?;
@@ -124,7 +90,7 @@ pub(in crate::services::project) fn stage_associated_spec(
         .unwrap_or_else(|| target.write.rel_path.clone());
     let mut description_rename = None;
     let mut read_record = None;
-    let mut document = None;
+    let mut effective = None;
     match change {
         AssociatedSpecChange::Delete { .. } => {
             builder.text_file(&target.write.rel_path, None)?;
@@ -187,6 +153,9 @@ pub(in crate::services::project) fn stage_associated_spec(
                 .as_ref()
                 .filter(|file| file.version.fingerprint.is_some() && file.problem.is_none());
             let mut moved = false;
+            let local;
+            let baseline;
+            let origin;
             if resolution.mode == AssociatedSpecMode::Read {
                 if let Some(original) = original {
                     let source = io::read_json_file(Path::new(&original.location.path))?;
@@ -204,19 +173,15 @@ pub(in crate::services::project) fn stage_associated_spec(
                         "关联目标 ID 不匹配",
                     ));
                 }
-                document = Some(AssociatedDocument {
-                    previous: None,
-                    current: source.clone(),
-                    replacing: options.replaces(&relative),
-                });
+                local = source.content.to_json()?;
+                origin = SpecOrigin::Read(Path::new(&relative));
                 read_record = Some(LoadedSpecRecord {
                     id: next.into(),
                     location: resolution.destination.location.clone(),
-                    data: source.content.to_json()?,
+                    data: local.clone(),
                     document: source,
                 });
             } else {
-                let mut previous = None;
                 let source = if let Some(original) = original {
                     let source = Arc::new(io::read_json_file(Path::new(&original.location.path))?);
                     if id(&source, definition.id_field, &original.location.path) != target.id {
@@ -225,14 +190,21 @@ pub(in crate::services::project) fn stage_associated_spec(
                             "关联规格源 ID 已变化",
                         ));
                     }
+                    let prior = content::checked_composition(
+                        batch.layers,
+                        session,
+                        &original.location.rel_path,
+                    )?;
+                    baseline =
+                        SpecBaseline::read(target.kind, &source, Some(&prior), &original.location)?;
+                    origin = SpecOrigin::Rename(&baseline);
                     description_rename = descriptions::description_rename(
                         target.kind,
                         &target.id,
                         next,
-                        &source.content.to_json()?,
+                        baseline.effective.get("descriptionId").is_some(),
                     );
                     let draft = rename_document(&source, definition.id_field, next)?;
-                    previous = Some(source);
                     draft.save(if options.preserve_structure {
                         SaveLayout::PreserveStructure
                     } else {
@@ -240,8 +212,17 @@ pub(in crate::services::project) fn stage_associated_spec(
                     })?
                 } else {
                     let value = entity_construction::create_associated_spec(create);
-                    description_rename =
-                        descriptions::description_rename(target.kind, &target.id, next, &value);
+                    origin = if batch.validate_template {
+                        SpecOrigin::Create
+                    } else {
+                        SpecOrigin::Draft
+                    };
+                    description_rename = descriptions::description_rename(
+                        target.kind,
+                        &target.id,
+                        next,
+                        value.get("descriptionId").is_some(),
+                    );
                     let prepared = if target.kind == EntityKind::Skill {
                         schema::prepare_value(&value)?
                     } else {
@@ -253,9 +234,10 @@ pub(in crate::services::project) fn stage_associated_spec(
                         layout: SaveLayout::Expanded,
                     })?)
                 };
+                local = source.content.to_json()?;
                 if target.kind == EntityKind::Weapon {
                     entity_construction::validate_weapon_spec_class(
-                        &source.content.to_json()?,
+                        &local,
                         &builder.root().join(&relative),
                         parsers::bundled_schema("spec-weapon"),
                     )?;
@@ -278,12 +260,20 @@ pub(in crate::services::project) fn stage_associated_spec(
                 } else {
                     builder.text_file(&relative, Some(source.text.to_string()))?;
                 }
-                document = Some(AssociatedDocument {
-                    previous,
-                    current: source,
-                    replacing: options.replaces(&relative),
-                });
             }
+            let mut composition = content::checked_composition(batch.layers, session, &relative)?;
+            composition.replace |= options.replaces(&relative);
+            effective = Some(
+                content::checked_spec(
+                    target.kind,
+                    next,
+                    &composition,
+                    &local,
+                    origin,
+                    batch.invalid,
+                )
+                .map_err(|error| error.at_path(builder.root().join(&relative)))?,
+            );
             if !moved
                 && let Some(original) = resolution.original.as_ref().filter(|file| {
                     file.location.source == ResourceSource::Mod
@@ -319,7 +309,7 @@ pub(in crate::services::project) fn stage_associated_spec(
         },
         description_rename,
         read_record,
-        document,
+        effective,
     })
 }
 pub(in crate::services::project) fn accept_read_record(

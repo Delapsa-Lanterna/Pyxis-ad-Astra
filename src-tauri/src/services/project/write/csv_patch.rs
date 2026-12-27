@@ -1,6 +1,5 @@
 use super::entity_write::{
-    associated_specs::{self, AssociatedDocument},
-    content,
+    associated_specs::{self, AssociationBatch},
     descriptions::{self, DescriptionRename},
     replace_paths,
 };
@@ -187,7 +186,6 @@ pub fn save_csv_patch_snapshot(
         read,
         description,
         prepared,
-        documents,
         ..
     } = stage_csv_patch(
         &mut session,
@@ -195,22 +193,14 @@ pub fn save_csv_patch_snapshot(
         draft,
         patches,
         associated,
-        options,
+        AssociationBatch {
+            options,
+            layers: &mut None,
+            validate_template: false,
+            invalid: |_| AppError::message("spec.path_id_mismatch", "关联目标生效的 ID 不匹配"),
+        },
         order,
     )?;
-    let mut layers = None;
-    for ((identity, document), spec) in identities.iter().zip(documents).zip(associated) {
-        let Some(document) = document else {
-            continue;
-        };
-        document.checked_value(
-            &identity.after,
-            spec.resolution.as_ref().expect("associated document"),
-            |path| content::checked_composition(&mut layers, &session, path),
-            false,
-            |_| AppError::message("spec.path_id_mismatch", "关联目标生效的 ID 不匹配"),
-        )?;
-    }
     let changes = builder.apply()?;
     for (kind, record, version) in read {
         Arc::make_mut(&mut session.source_versions)
@@ -229,7 +219,7 @@ pub fn save_csv_patch_snapshot(
 pub(super) struct PreparedPatch {
     mapping: Vec<CsvRowKeyMapping>,
     pub identities: Vec<EntityIdentityChange>,
-    pub documents: Vec<Option<AssociatedDocument>>,
+    pub effective: Vec<Option<Value>>,
     read: Vec<(EntityKind, LoadedSpecRecord, FileVersion)>,
     pub description: Option<PreparedCsvTable>,
     pub moved_descriptions: Vec<DescriptionRename>,
@@ -242,7 +232,7 @@ pub(super) fn stage_csv_patch(
     mut draft: CsvTableDraft,
     patches: Vec<CsvRowPatch>,
     associated: &[AssociatedSpecWrite],
-    options: &JsonWriteOptions,
+    mut batch: AssociationBatch<'_>,
     order: Option<Vec<CsvRowOrderEntry>>,
 ) -> AppResult<PreparedPatch> {
     let table = CsvTableKey::from_key(&draft.key).expect("registered CSV table");
@@ -267,7 +257,7 @@ pub(super) fn stage_csv_patch(
         Some(actual.document.source.to_string()),
     )?;
     let mut identities = Vec::new();
-    let mut documents = Vec::new();
+    let mut effective = Vec::new();
     let mut renames = Vec::new();
     let mut read = Vec::new();
     let mut targets = BTreeMap::new();
@@ -280,15 +270,8 @@ pub(super) fn stage_csv_patch(
                 "关联规格目标已变化",
             ));
         }
-        let staged = associated_specs::stage_associated_spec(
-            session,
-            builder,
-            table,
-            &spec.change,
-            &spec.target,
-            spec.resolution.as_ref(),
-            options,
-        )?;
+        let staged =
+            associated_specs::stage_associated_spec(session, builder, table, spec, &mut batch)?;
         if let Some(rename) = staged.description_rename {
             renames.push(rename);
         }
@@ -304,7 +287,7 @@ pub(super) fn stage_csv_patch(
                     .clone(),
             ));
         }
-        documents.push(staged.document);
+        effective.push(staged.effective);
         identities.push(staged.identity);
     }
     let description = if renames.is_empty() {
@@ -326,7 +309,7 @@ pub(super) fn stage_csv_patch(
             Ok::<_, AppError>(draft.prepare(actual))
         })
         .transpose()?;
-    replace_paths::stage_replace_paths(builder, options)?;
+    replace_paths::stage_replace_paths(builder, batch.options)?;
     let prepared = draft.prepare(actual);
     if !identities.is_empty() {
         let mut linked = HashMap::new();
@@ -354,7 +337,7 @@ pub(super) fn stage_csv_patch(
         read,
         description,
         prepared,
-        documents,
+        effective,
     })
 }
 

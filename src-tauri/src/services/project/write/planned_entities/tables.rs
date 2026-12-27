@@ -13,6 +13,7 @@ use crate::services::project::sources::core;
 use crate::services::project::versions::version_for_path;
 use crate::services::project::write::{
     csv_patch,
+    entity_write::associated_specs::AssociationBatch,
     planned_csv::{self, Edits, Scalar},
 };
 use serde::Deserialize;
@@ -242,9 +243,14 @@ impl Batch {
             draft,
             patches,
             &specs,
-            &JsonWriteOptions {
-                preserve_structure: true,
-                ..Default::default()
+            AssociationBatch {
+                options: &JsonWriteOptions {
+                    preserve_structure: true,
+                    ..Default::default()
+                },
+                layers: &mut self.targets.layers,
+                validate_template: true,
+                invalid,
             },
             None,
         )?;
@@ -276,20 +282,11 @@ impl Batch {
             self.queue_table(output)?;
         }
         self.queue_table(staged.prepared)?;
-        for ((identity, document), spec) in
-            staged.identities.iter().zip(staged.documents).zip(specs)
-        {
-            let Some(document) = document else {
+        for (identity, effective) in staged.identities.iter().zip(staged.effective) {
+            let Some(value) = effective else {
                 continue;
             };
             let target = &identity.after;
-            let value = document.checked_value(
-                target,
-                spec.resolution.as_ref().expect("associated document"),
-                |path| self.targets.composition(&self.session, path),
-                true,
-                invalid,
-            )?;
             self.specs
                 .insert((target.kind, target.id.clone()), Some(value));
         }

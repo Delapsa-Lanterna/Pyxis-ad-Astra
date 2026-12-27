@@ -65,11 +65,49 @@ pub(in crate::services::project::write) fn checked_composition(
     Ok(composition)
 }
 
+pub(in crate::services::project::write) struct SpecBaseline {
+    pub effective: Value,
+    complete: bool,
+}
+
+impl SpecBaseline {
+    pub(in crate::services::project::write) fn read(
+        kind: EntityKind,
+        source: &JsonSource,
+        previous: Option<&JsonComposition>,
+        location: &EntityFileLocation,
+    ) -> AppResult<Self> {
+        let data = source.content.to_json()?;
+        let complete = has_local_id(kind, &data);
+        let effective = if let Some(previous) = previous {
+            // A selected Core or reference file can already be part of the old path.
+            // Appending its arrays again would change the baseline for unchanged issues.
+            let included = location.source != ResourceSource::Mod
+                && !previous.replace
+                && previous.layers.iter().any(|layer| {
+                    io::same_physical_path(Path::new(&layer.source.path), Path::new(&location.path))
+                });
+            let supplement = if included {
+                Value::Object(Default::default())
+            } else {
+                data
+            };
+            json_composition::compose_game_json(previous, &supplement)?
+        } else {
+            data
+        };
+        Ok(Self {
+            effective,
+            complete,
+        })
+    }
+}
+
 pub(in crate::services::project::write) enum SpecOrigin<'a> {
     Read(&'a Path),
     Draft,
     Create,
-    Rename(&'a JsonSource, &'a JsonComposition, &'a EntityFileLocation),
+    Rename(&'a SpecBaseline),
 }
 
 /// The destination's effective identity and required fields must match whether a file
@@ -104,26 +142,9 @@ pub(in crate::services::project::write) fn checked_spec(
         EntityKind::Variant | EntityKind::Skin | EntityKind::Faction
     ) {
         let definition = parsers::bundled_schema(schema::entity_schema_id(kind));
-        let baseline;
-        let prior = if let SpecOrigin::Rename(source, previous, location) = origin {
-            let data = source.content.to_json()?;
-            let complete = has_local_id(kind, &data);
-            // A selected Core or reference file can already be part of the old path.
-            // Appending its arrays again would change the baseline for unchanged issues.
-            let included = location.source != ResourceSource::Mod
-                && !previous.replace
-                && previous.layers.iter().any(|layer| {
-                    io::same_physical_path(Path::new(&layer.source.path), Path::new(&location.path))
-                });
-            let supplement = if included {
-                Value::Object(Default::default())
-            } else {
-                data
-            };
-            baseline = json_composition::compose_game_json(previous, &supplement)?;
-            Some((&baseline, complete))
-        } else {
-            None
+        let prior = match origin {
+            SpecOrigin::Rename(previous) => Some((&previous.effective, previous.complete)),
+            _ => None,
         };
         schema::validate_document_change(definition, prior, &effective, true)?;
     }
@@ -314,14 +335,17 @@ pub(in crate::services::project) struct StagedEntityWrite {
     pub linked_csv: Option<(CsvTableKey, CsvTableDraft)>,
     pub description_rename: Option<DescriptionRename>,
 }
-pub(in crate::services::project) struct ValidatedEntityContent(Value);
-pub(in crate::services::project) fn prepare_candidate(
+pub(in crate::services::project) struct ValidatedEntityContent<'a> {
+    explicit_description: bool,
+    previous: Option<&'a JsonComposition>,
+}
+pub(in crate::services::project) fn prepare_candidate<'a>(
     session: &ProjectSession,
     target: &EntityEditTarget,
     data: Value,
     effective: &Value,
-    previous: Option<&JsonComposition>,
-) -> AppResult<ValidatedEntityContent> {
+    previous: Option<&'a JsonComposition>,
+) -> AppResult<ValidatedEntityContent<'a>> {
     validate_fields(
         session,
         target.kind,
@@ -331,16 +355,19 @@ pub(in crate::services::project) fn prepare_candidate(
         previous,
     )
     .map_err(|error| error.at_path(&target.write.path))?;
-    Ok(ValidatedEntityContent(data))
+    Ok(ValidatedEntityContent {
+        explicit_description: data.get("descriptionId").is_some(),
+        previous,
+    })
 }
 
-fn prepare_entity_content(
+fn prepare_entity_content<'a>(
     session: &ProjectSession,
     target: &EntityEditTarget,
     request: &JsonWrite,
     options: &JsonWriteOptions,
-    composition: Option<&JsonComposition>,
-) -> AppResult<ValidatedEntityContent> {
+    composition: Option<&'a JsonComposition>,
+) -> AppResult<ValidatedEntityContent<'a>> {
     let data = request.content.to_json()?;
     validate_entity_content_in(
         session,
@@ -351,7 +378,10 @@ fn prepare_entity_content(
         composition,
     )
     .map_err(|error| error.at_path(&target.write.path))?;
-    Ok(ValidatedEntityContent(data))
+    Ok(ValidatedEntityContent {
+        explicit_description: data.get("descriptionId").is_some(),
+        previous: composition,
+    })
 }
 pub(in crate::services::project) fn stage_entity_content(
     session: &mut ProjectSession,
@@ -372,7 +402,7 @@ pub(in crate::services::project) fn stage_validated_entity(
     next: &str,
     request: &JsonWrite,
     options: &JsonWriteOptions,
-    validated: ValidatedEntityContent,
+    validated: ValidatedEntityContent<'_>,
 ) -> AppResult<StagedEntityWrite> {
     let definition =
         entity_definitions::entity_spec_definition(target.kind).expect("file entity definition");
@@ -388,7 +418,6 @@ pub(in crate::services::project) fn stage_validated_entity(
             format!("{}目标已变化，请载入外部版本", definition.display_name),
         ));
     }
-    let data = validated.0;
     let relative = if options.keep_filename || next == target.id {
         target.write.rel_path.clone()
     } else if target.state == EntityTargetState::Create {
@@ -415,6 +444,20 @@ pub(in crate::services::project) fn stage_validated_entity(
     } else {
         None
     };
+    let mut declared = validated.explicit_description;
+    if target.kind == EntityKind::Ship
+        && next != target.id
+        && !declared
+        && let Some(original) = source.as_deref()
+    {
+        let prior = SpecBaseline::read(
+            target.kind,
+            original,
+            validated.previous,
+            target.source.as_ref().unwrap_or(&target.write),
+        )?;
+        declared = prior.effective.get("descriptionId").is_some();
+    }
     let document = match source {
         Some(source) => source.write(request)?,
         None => JsonSource::create(request)?,
@@ -442,7 +485,8 @@ pub(in crate::services::project) fn stage_validated_entity(
     } else {
         None
     };
-    let description_rename = descriptions::description_rename(target.kind, &target.id, next, &data);
+    let description_rename =
+        descriptions::description_rename(target.kind, &target.id, next, declared);
     Ok(StagedEntityWrite {
         document,
         identity: EntityIdentityChange {

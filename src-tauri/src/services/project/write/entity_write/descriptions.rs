@@ -19,10 +19,10 @@ pub(in crate::services::project) fn description_rename(
     kind: EntityKind,
     previous: &str,
     next: &str,
-    source: &Value,
+    explicit: bool,
 ) -> Option<DescriptionRename> {
     let typ = match kind {
-        EntityKind::Ship if source.get("descriptionId").is_none() => "SHIP",
+        EntityKind::Ship if !explicit => "SHIP",
         EntityKind::Weapon => "WEAPON",
         _ => return None,
     };

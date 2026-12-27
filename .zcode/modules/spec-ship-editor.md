@@ -110,7 +110,7 @@
 ## 规范
 
 - builtInWeapons 必须按当前 weaponSlots 中 type 为 BUILT_IN 的槽位顺序生成固定 schema 字段，槽位 ID 作为固定标签，武器 ID 输入登记到所属目标会话并参与保存、关闭与外部版本保护；清空删除对应武器记录并保留槽位编辑行。
-- 原规格未声明 `descriptionId` 时，`hullId` 改名必须在同一 changeset 中将旧 ID 的 `SHIP` 描述记录改为新 ID；显式 `descriptionId` 保持所属引用语义。
+- `hullId` 改名按实体写入模块的默认描述规则在同一 changeset 中交接 `SHIP` 描述记录。原规格按原路径的生效内容判定，显式 `descriptionId` 保持所属引用语义。
 - 同 ID 保存必须使用实际已加载路径；修改 `hullId` 保留原目录并同步所属 CSV 的 ID 字段与文件历史。
 - 引擎消费共享普通满推力静态成品及正式样式资源；正式、镜像与操作预览共同生成展示列表，层序消费有效 RENDER_ENGINES_BELOW_HULL hint，控制点在编辑覆盖层。
 - 用户主动加载成功必须同步实际贴图宽高；真实无图首次加载通过中心字段赋值居中，附属几何保留相对坐标。

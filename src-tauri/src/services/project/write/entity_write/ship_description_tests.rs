@@ -6,7 +6,7 @@ use crate::test_support::file_formats::read_csv_table as read_csv_data;
 use crate::test_support::file_formats::read_json_value as read_json_file;
 
 use crate::errors::AppResult;
-use crate::io::write_utf8_no_bom;
+use crate::io::{FileChangeSetBuilder, write_utf8_no_bom};
 use crate::models::{
     CsvSave, JointEditSnapshot, JsonDocumentOrigin, SaveAction, SpecSave, WriteContentTarget, *,
 };
@@ -15,9 +15,10 @@ use crate::services::project::PerformanceTrace;
 #[cfg(test)]
 use crate::services::project::session::csv_writes;
 use crate::services::project::test_support::project_workspace;
+use crate::services::project::write::planned_entities;
 use crate::services::{project, project_save, write_transactions};
-use crate::test_support::TestWorkspace;
 use crate::test_support::file_formats as csv_patch;
+use crate::test_support::{self, TestWorkspace};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
@@ -49,9 +50,19 @@ fn fixture(explicit: bool) -> (TestWorkspace, ProjectManifest) {
 }
 
 fn rename(root: &Path, manifest: &ProjectManifest, mode: &str) -> AppResult<WriteResult<Value>> {
+    rename_with(root, manifest, mode, |_| {})
+}
+
+fn rename_with(
+    root: &Path,
+    manifest: &ProjectManifest,
+    mode: &str,
+    edit: impl FnOnce(&mut Value),
+) -> AppResult<WriteResult<Value>> {
     let info = services::query_entity_edit_target(&manifest.session_id, EntityKind::Ship, "old")?;
     let mut data = read_json_file(&root.join("data/hulls/old.ship"))?;
     data["hullId"] = json!("new");
+    edit(&mut data);
     match mode {
         "spec" => project_save::execute_save_action(SaveAction::SaveEditorSpec(SpecSave {
             session_id: manifest.session_id.clone(),
@@ -243,6 +254,146 @@ fn explicit_description_commands() {
         assert_eq!(receipt.changes.len(), 2);
         release_project_session(&manifest.session_id).unwrap();
         root.close().unwrap();
+    }
+}
+
+#[test]
+fn rename_uses_the_effective_description_at_the_previous_ship_path() {
+    if test_support::isolated_test() {
+        return;
+    }
+    let mut failures = Vec::new();
+    for replace in [false, true] {
+        for mode in ["csv", "spec", "joint", "ship", "shipSpec"] {
+            let work = project_workspace("effective_ship_description");
+            let root = work.join("local");
+            let parent = work.join("parent");
+            for directory in [&root, &parent] {
+                fs::create_dir_all(directory.join("data/hulls")).unwrap();
+            }
+            fs::create_dir_all(root.join("data/strings")).unwrap();
+            let original = "data/hulls/old.ship";
+            let destination = "data/hulls/new.ship";
+            let descriptions = "data/strings/descriptions.csv";
+            let previous =
+                "id,type,text1\nold,SHIP,Another ship\nmine,SHIP,Actual\nold,WEAPON,Other type\n";
+            write_utf8_no_bom(&root.join(descriptions), previous).unwrap();
+            write_utf8_no_bom(
+                &root.join("data/hulls/ship_data.csv"),
+                "id,name,mass,shield type,hitpoints\nold,Old,3,NONE,100\n",
+            )
+            .unwrap();
+            write_utf8_no_bom(&root.join(original), "{hullId:'old',hullName:'Patch'}").unwrap();
+            let replacements = if replace {
+                vec![original, destination]
+            } else {
+                vec![]
+            };
+            write_utf8_no_bom(
+                &root.join("mod_info.json"),
+                &json!({"id":"local","name":"Local","version":"1","replace":replacements})
+                    .to_string(),
+            )
+            .unwrap();
+            for (id, path) in [("old", original), ("new", destination)] {
+                write_utf8_no_bom(
+                    &parent.join(path),
+                    &json!({"hullId":id,"descriptionId":"mine"}).to_string(),
+                )
+                .unwrap();
+            }
+            let mut trace = PerformanceTrace::new("description.reference");
+            let reference =
+                project::open_project_session_traced(&parent, None, &mut trace).unwrap();
+            let manifest = project::open_project_session_traced(&root, None, &mut trace).unwrap();
+            let session = &manifest.session_id;
+            project::set_reference_order(vec![reference.session_id.clone(), session.clone()])
+                .unwrap();
+            project::set_reference_sources(&[reference.session_id]).unwrap();
+            let composition = services::query_json_composition(session, original).unwrap();
+            assert_eq!(composition.replace, replace);
+            assert_eq!(composition.layers[0].data["descriptionId"], "mine");
+            let moved = if mode == "ship" || mode == "shipSpec" {
+                let mut op = json!({"operation":"rename","kind":mode,"id":"old","nextId":"new","allowOverwrite":true});
+                if mode == "ship" {
+                    op["associated"] = json!("overwrite");
+                }
+                let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+                let (review, _) = planned_entities::stage(session, &[op], &mut builder).unwrap();
+                let moved = builder
+                    .staged_changes()
+                    .iter()
+                    .any(|change| Path::new(&change.after_path).ends_with(descriptions));
+                assert_eq!(review[0]["descriptionRename"].is_object(), moved);
+                assert_eq!(
+                    fs::read_to_string(root.join(descriptions)).unwrap(),
+                    previous
+                );
+                moved
+            } else {
+                let saved = rename(&root, &manifest, mode).unwrap();
+                let after = fs::read_to_string(root.join(descriptions)).unwrap();
+                let moved = after != previous;
+                if moved {
+                    assert_eq!(after, previous.replacen("old,SHIP", "new,SHIP", 1));
+                }
+                assert_eq!(saved.changes.len(), if moved { 3 } else { 2 });
+                assert_eq!(
+                    read_json_file(&root.join(destination)).unwrap(),
+                    json!({"hullId":"new","hullName":"Patch"})
+                );
+                write_transactions::replay(
+                    session,
+                    &manifest.mod_root,
+                    FileChangeReplayDirection::Undo,
+                    saved.history.undo_stack[0].id,
+                    saved.history.revision,
+                )
+                .unwrap();
+                assert_eq!(
+                    fs::read_to_string(root.join(descriptions)).unwrap(),
+                    previous
+                );
+                moved
+            };
+            if moved != replace {
+                failures.push((mode, replace, moved));
+            }
+            project::set_reference_sources(&[]).unwrap();
+            work.close().unwrap();
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "(mode, local replacement, moved): {failures:?}"
+    );
+}
+
+#[test]
+fn explicit_description_edits_do_not_move_an_unrelated_row_on_rename() {
+    for mode in ["spec", "joint"] {
+        for remove in [true, false] {
+            let (root, manifest) = fixture(remove);
+            let path = root.join("data/strings/descriptions.csv");
+            let before = fs::read(&path).unwrap();
+            let saved = rename_with(&root, &manifest, mode, |data| {
+                if remove {
+                    data.as_object_mut().unwrap().remove("descriptionId");
+                } else {
+                    data["descriptionId"] = json!("custom");
+                }
+            })
+            .unwrap();
+            assert_eq!(fs::read(&path).unwrap(), before, "{mode} remove={remove}");
+            let spec = read_json_file(&root.join("data/hulls/new.ship")).unwrap();
+            assert_eq!(
+                spec.get("descriptionId").and_then(Value::as_str),
+                (!remove).then_some("custom")
+            );
+            assert_eq!(saved.changes.len(), 2);
+            release_project_session(&manifest.session_id).unwrap();
+            root.close().unwrap();
+        }
     }
 }
 

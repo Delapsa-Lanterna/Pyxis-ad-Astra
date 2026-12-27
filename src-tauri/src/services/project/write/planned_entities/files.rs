@@ -10,7 +10,7 @@ use crate::parsers;
 use crate::services::project::query::entity_targets;
 use crate::services::project::write::entity_write::{
     associated_specs,
-    content::{self, SpecOrigin},
+    content::{self, SpecBaseline, SpecOrigin},
     single_files,
 };
 use crate::services::project::write::planned_json::{self, targets::Kind};
@@ -81,8 +81,12 @@ impl Batch {
             let draft = associated_specs::rename_document(&source, field, op.next)?;
             (draft.request(SaveLayout::PreserveStructure), Some(source))
         };
+        let baseline;
         let origin = match original.as_deref().zip(previous) {
-            Some((source, layers)) => SpecOrigin::Rename(source, layers, &before.write),
+            Some((source, layers)) => {
+                baseline = SpecBaseline::read(kind, source, Some(layers), &before.write)?;
+                SpecOrigin::Rename(&baseline)
+            }
             None => SpecOrigin::Create,
         };
         let effective = content::checked_spec(

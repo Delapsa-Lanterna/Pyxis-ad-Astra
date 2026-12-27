@@ -36,7 +36,7 @@ pub(in crate::services::project::write) struct Target {
 pub(in crate::services::project::write) struct Targets {
     pub indexes: BTreeMap<EntityKind, EntityTargetIndex>,
     duplicates: BTreeMap<EntityKind, BTreeSet<String>>,
-    layers: Option<JsonLayerBatch>,
+    pub layers: Option<JsonLayerBatch>,
 }
 
 impl Targets {
