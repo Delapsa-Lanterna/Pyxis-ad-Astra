@@ -10,7 +10,7 @@ mod process;
 mod snapshot;
 mod tasks;
 use crate::errors::{AppError, AppResult};
-use crate::io;
+use crate::io::{self, FsRootBoundary};
 use crate::models::java_project::{
     JavaProjectAction, JavaProjectChange, JavaProjectOperation, JavaProjectSnapshot,
 };
@@ -157,7 +157,7 @@ pub fn execute(
             paths(&root, settings.sources.as_deref().unwrap_or_default())?;
             paths(&root, &settings.libraries)?;
             if let Some(path) = &settings.primary_jar {
-                let boundary = io::FsRootBoundary::new(Path::new(&root), "Java project")?;
+                let boundary = FsRootBoundary::new(Path::new(&root), "Java project")?;
                 artifacts::resolve_jar(&boundary, path)?;
             }
             let mut stored = state.stored.clone();

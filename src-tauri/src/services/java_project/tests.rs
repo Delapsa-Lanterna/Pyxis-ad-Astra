@@ -1,11 +1,13 @@
 #![cfg(test)]
+use super::deployment::DEPLOY_LABEL;
 use super::process::JAVA_ENCODING;
 use super::*;
 use crate::models::java_project::GradleProject;
 use crate::models::java_project::{GradleModel, JavaBuildResult, JavaProjectSettings};
-use crate::models::java_project::{JavaArtifact, JavaDeploySource};
+use crate::models::java_project::{JavaArtifact, JavaDeploy, JavaDeploySource};
 use crate::models::java_project::{JavaBuildMode, JavaTaskPhase, JavaTaskResult};
 use crate::models::{FileChangeReplayDirection, SaveAction, TextSave, WindowIdentity};
+use crate::services::file_history::file_writes;
 use crate::services::project::PerformanceTrace;
 use crate::services::project::test_support::project_workspace;
 use crate::services::{project_save, write_transactions};
@@ -210,8 +212,6 @@ fn register_build(
 
 #[test]
 fn deployment_protects_existing_files_even_with_a_matching_version_and_manifest() {
-    use crate::models::java_project::JavaDeploy;
-    use crate::services::file_history::file_writes;
     let work = project_workspace("deployment_protection");
     let info = r#"{"id":"safe","jars":["mod_info.json","main.jar.bak","good.JaR"]}"#;
     fs::write(work.join("mod_info.json"), info).unwrap();
@@ -236,8 +236,7 @@ fn deployment_protects_existing_files_even_with_a_matching_version_and_manifest(
         let path = work.join(target);
         let before = fs::read(&path).unwrap();
         let version = io::file_version(&path).unwrap();
-        let writes =
-            || file_writes(&manifest.mod_root, &version.path, deployment::DEPLOY_LABEL).unwrap();
+        let writes = || file_writes(&manifest.mod_root, &version.path, DEPLOY_LABEL).unwrap();
         let revision = writes().revision;
         let result =
             project_save::execute_save_action(SaveAction::DeployJavaArtifact(JavaDeploy {

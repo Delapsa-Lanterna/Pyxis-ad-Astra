@@ -1,14 +1,14 @@
 use super::{JavaProject, unavailable};
 use crate::diagnostics;
 use crate::errors::{AppError, AppResult};
-use crate::io;
+use crate::io::{self, FsRootBoundary};
 use crate::models::java_project::JavaArtifact;
 use crate::models::java_project::JavaProjectSettings;
 use crate::models::windows_path_key;
 use crate::services::system_open;
 use serde_json::json;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub(super) fn is_jar(path: &Path) -> bool {
     path.extension()
@@ -22,7 +22,7 @@ fn jar_target(value: &str) -> bool {
             .all(|part| !part.is_empty() && !io::invalid_windows_name(part))
 }
 
-pub(super) fn resolve_jar(root: &io::FsRootBoundary, value: &str) -> AppResult<std::path::PathBuf> {
+pub(super) fn resolve_jar(root: &FsRootBoundary, value: &str) -> AppResult<PathBuf> {
     let invalid = || {
         AppError::message(
             "java_project.deploy_target",
