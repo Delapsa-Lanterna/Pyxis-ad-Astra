@@ -1723,6 +1723,59 @@ mod tests {
     }
 
     #[test]
+    fn an_absent_core_table_allows_local_choices_but_a_present_table_requires_its_column() {
+        for core_table in [
+            None,
+            Some(""),
+            Some(",,\n"),
+            Some("name\nMissing id\n"),
+            Some("id,name\ncore,Core\n"),
+        ] {
+            let work = project_workspace("core_choices");
+            let root = work.join("local");
+            let relative = "data/campaign/commodities.csv";
+            fs::create_dir_all(root.join("data/campaign")).unwrap();
+            fs::create_dir_all(work.join("starsector-core/data/campaign")).unwrap();
+            fs::write(root.join(relative), "id,name\nlocal,Local\n").unwrap();
+            if let Some(text) = core_table {
+                fs::write(work.join("starsector-core").join(relative), text).unwrap();
+            }
+            let session = open_project_session_traced(
+                &root,
+                Some(&work),
+                &mut PerformanceTrace::new("catalog.core_table"),
+            )
+            .unwrap()
+            .session_id;
+            let choices = query_source_option_catalog(&session, "csv:commodities.id");
+            if core_table.is_some_and(|text| !text.starts_with("id,")) {
+                assert_eq!(
+                    choices.unwrap_err().code(),
+                    "source.column_unknown",
+                    "{core_table:?}"
+                );
+            } else {
+                let ids = choices
+                    .unwrap()
+                    .into_iter()
+                    .flat_map(|group| group.options)
+                    .map(|option| option.value)
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    ids,
+                    if core_table.is_some() {
+                        vec!["local", "core"]
+                    } else {
+                        vec!["local"]
+                    }
+                );
+            }
+            release_project_session(&session).unwrap();
+            work.close().unwrap();
+        }
+    }
+
+    #[test]
     fn csv_source_options_reject_missing_source_column() {
         let root = project_workspace("source_missing_column");
         fs::create_dir_all(root.join("data/hulls")).unwrap();

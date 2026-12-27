@@ -30,7 +30,7 @@ pub(in crate::services::project) struct CoreSourceRequirements {
 
 #[derive(Clone, Serialize, Deserialize)]
 struct CoreCache {
-    pub csv_tables: BTreeMap<String, Arc<CsvTable>>,
+    pub csv_tables: BTreeMap<String, Option<Arc<CsvTable>>>,
     pub fields: Option<Arc<BTreeMap<String, Vec<DiscoveredField>>>>,
     pub graphics: Option<Arc<Vec<String>>>,
     pub ship_files: Option<Arc<BTreeMap<String, LoadedSpecRecord>>>,
@@ -396,19 +396,19 @@ fn wait_core_flight(flight: &Arc<CoreFlight>) -> AppResult<()> {
     }
 }
 
-/// Hit path clones the `Arc` (no deep copy); a miss loads the asset from disk,
-/// stores an `Arc` into the in-memory cache and marks it dirty for the next
-/// flush. Persistence never happens inside a query.
-fn get_or_load_core<T, G, S, L>(
+/// Products are shared as Arc or Option<Arc>. A hit clones the handle, including
+/// an accepted absence. Only the next flush persists a newly loaded product.
+fn get_or_load_core<T, P, G, S, L>(
     starsector_root: &str,
     product: &'static str,
     get: G,
     store: S,
     load: L,
-) -> AppResult<Arc<T>>
+) -> AppResult<P>
 where
-    G: Fn(&CoreCache) -> Option<&Arc<T>>,
-    S: Fn(&mut CoreCache, Arc<T>),
+    P: Clone + From<T>,
+    G: Fn(&CoreCache) -> Option<&P>,
+    S: Fn(&mut CoreCache, P),
     L: FnOnce(&mut SourceReader) -> AppResult<T>,
 {
     let cache = core_cache_handle(starsector_root)?;
@@ -441,7 +441,7 @@ where
             let result = load.take().expect("core loader")(&mut sources);
             let mut entry = lock_core_cache(&cache)?;
             entry.sources.scopes.extend(sources.scopes.clone());
-            let value = Arc::new(result?);
+            let value = P::from(result?);
             store(&mut entry.data, value.clone());
             entry.sources.absorb(sources);
             entry.dirty = true;
@@ -623,9 +623,17 @@ pub(crate) fn load_core_csv_table(
         |cache, csv| {
             cache.csv_tables.insert(relative_path.to_string(), csv);
         },
-        |sources| sources.csv(&sources.path(relative_path)?),
+        |sources| {
+            let path = sources.path(relative_path)?;
+            let table = sources.csv(&path)?;
+            // Keep the negative version in the reader. A present empty file is
+            // still a real source whose columns must be checked.
+            Ok(sources.versions[&sources.key(&path)]
+                .fingerprint
+                .as_ref()
+                .map(|_| Arc::new(table)))
+        },
     )
-    .map(Some)
 }
 
 pub(crate) fn load_core_ship_files(
@@ -1004,6 +1012,46 @@ mod tests {
             "csv" => load_core_csv_table(root, "data/hulls/ship_data.csv").map(|_| ()),
             _ => unreachable!(),
         }
+    }
+
+    #[test]
+    fn missing_core_tables_remain_absent_until_the_added_files_are_accepted() {
+        use crate::services::project::model::csv_table_specs;
+        let work = project_workspace("missing_core_tables");
+        let game = work.to_string_lossy();
+        let root = work.join("starsector-core");
+        let data = root.join("data");
+        fs::create_dir_all(&data).unwrap();
+        let key = io::project_directory_identity(&root).unwrap();
+        let specs = csv_table_specs();
+        for spec in specs {
+            assert!(
+                load_core_csv_table(&game, spec.rel_path).unwrap().is_none(),
+                "{}",
+                spec.rel_path
+            );
+            assert!(load_core_csv_table(&game, spec.rel_path).unwrap().is_none());
+        }
+        let before = verified_data_version(&game, key, &data).unwrap();
+        for spec in specs {
+            let path = root.join(spec.rel_path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, "id,name\nadded,Added\n").unwrap();
+            let conflict = verified_data_version(&game, key, &data).unwrap_err();
+            assert_eq!(conflict.code(), "write.version_conflict");
+            assert!(load_core_csv_table(&game, spec.rel_path).unwrap().is_none());
+            prepare_core_source_refresh(&game, &[spec.rel_path.to_string()], false).unwrap();
+            let table = load_core_csv_table(&game, spec.rel_path).unwrap().unwrap();
+            assert_eq!(table.rows[0].data["id"], "added");
+            assert_ne!(
+                verified_data_version(&game, key, &data)
+                    .unwrap()
+                    .fingerprint,
+                before.fingerprint
+            );
+        }
+        invalidate_core_cache(&game).unwrap();
+        work.close().unwrap();
     }
 
     #[test]
