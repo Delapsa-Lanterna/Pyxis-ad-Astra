@@ -1,5 +1,6 @@
 use super::entities;
 use super::source_catalog::values;
+use crate::domain::entity_definitions;
 use crate::errors::{AppError, AppResult};
 use crate::io::{self, FsRootBoundary};
 use crate::models::{CsvTableKey, CsvValidationContext, CsvValidationEntity, EntityKind};
@@ -7,9 +8,66 @@ use crate::services::project::model;
 use crate::services::project::session::{lock_ready_session, session_handle};
 use crate::services::project::sources::core;
 use crate::services::project::sources::project_csv;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+
+mod context;
+pub(crate) mod records;
+#[cfg(test)]
+mod records_tests;
+mod relations;
+mod table;
+
+/// Uses the literal game identity for both checking and selecting a record to edit.
+pub(in crate::services::project) fn business_id(
+    table: CsvTableKey,
+    comment: bool,
+    cells: &Map<String, Value>,
+) -> Option<&str> {
+    if comment {
+        return None;
+    }
+    let id = cells
+        .get(model::csv_table_spec(table).entity_id_field)?
+        .as_str()?;
+    let active = match table {
+        CsvTableKey::Skills => entity_definitions::csv_id_active(EntityKind::Skill, id),
+        _ => !id.is_empty(),
+    };
+    active.then_some(id)
+}
+
+fn entity_key(kind: EntityKind, id: &str) -> String {
+    let name = serde_json::to_value(kind).expect("serializable entity kind");
+    format!("{}:{id}", name.as_str().expect("entity kind is a string"))
+}
+
+fn dependent_specs<'a>(
+    kind: EntityKind,
+    data: &'a Value,
+    mut include: impl FnMut(EntityKind, &'a str),
+) {
+    match kind {
+        EntityKind::Weapon => {
+            if let Some(projectile) = data.get("projectileSpecId").and_then(Value::as_str) {
+                include(EntityKind::Projectile, projectile);
+            }
+        }
+        EntityKind::Variant => {
+            if let Some(hull) = data.get("hullId").and_then(Value::as_str) {
+                include(EntityKind::Ship, hull);
+                include(EntityKind::Skin, hull);
+            }
+        }
+        EntityKind::Skin => {
+            if let Some(base) = data.get("baseHullId").and_then(Value::as_str) {
+                include(EntityKind::Ship, base);
+            }
+        }
+        _ => {}
+    }
+}
 
 pub fn query_csv_validation(
     session_id: &str,
@@ -64,31 +122,11 @@ pub fn query_csv_validation(
         for (kind, ids) in batches {
             let records = entities::query_entity_specs(session_id, kind, &ids)?;
             for (id, entity) in ids.into_iter().zip(records) {
-                let key = format!(
-                    "{}:{id}",
-                    serde_json::to_value(kind)?
-                        .as_str()
-                        .expect("entity kind is a string")
-                );
                 if let Some(data) = entity {
-                    if kind == EntityKind::Weapon
-                        && let Some(projectile) =
-                            data.get("projectileSpecId").and_then(Value::as_str)
-                    {
-                        pending.push((EntityKind::Projectile, projectile.into()));
-                    }
-                    if kind == EntityKind::Variant
-                        && let Some(hull) = data.get("hullId").and_then(Value::as_str)
-                    {
-                        pending.push((EntityKind::Ship, hull.into()));
-                        pending.push((EntityKind::Skin, hull.into()));
-                    }
-                    if kind == EntityKind::Skin
-                        && let Some(base) = data.get("baseHullId").and_then(Value::as_str)
-                    {
-                        pending.push((EntityKind::Ship, base.into()));
-                    }
-                    result.entities.insert(key, data);
+                    dependent_specs(kind, &data, |dependency, id| {
+                        pending.push((dependency, id.into()));
+                    });
+                    result.entities.insert(entity_key(kind, &id), data);
                 }
             }
         }

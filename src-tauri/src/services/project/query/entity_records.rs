@@ -1,4 +1,4 @@
-use super::super::model::{self, CsvTableSpec, ProjectSession};
+use super::super::model::{self, MISSION_LIST_REL_PATH, MISSION_LIST_TABLE_KEY, ProjectSession};
 use super::super::session::{csv_tables, lock_ready_session, session_handle};
 use super::super::sources::core;
 use super::entities::{visit_core_specs, visit_local_specs};
@@ -11,6 +11,8 @@ use crate::models::{
     EntityRecordTarget,
 };
 use serde_json::{Map, Value};
+use std::borrow::Cow;
+use std::ops::Range;
 
 /// Project the requested physical fields, without preparing write targets or loading images.
 pub fn query_entity_records(
@@ -25,10 +27,6 @@ pub fn query_entity_records(
         ));
     }
     let mut session = lock_ready_session(&handle)?;
-    let mut records = Records {
-        selection,
-        entries: Vec::new(),
-    };
     if selection.core {
         let root = session
             .manifest
@@ -37,172 +35,228 @@ pub fn query_entity_records(
             .filter(|_| session.manifest.core_available)
             .ok_or_else(|| AppError::message("entity.core_missing", "原版来源未设置"))?;
         drop(session);
-        records.core(&root)?;
+        RecordSource::Core(&root).project(selection)
     } else {
-        records.local(&mut session)?;
+        RecordSource::Local(&mut session).project(selection)
     }
-    Ok(records.entries)
 }
 
-struct Records<'a> {
-    selection: &'a EntityRecordSelection,
-    entries: Vec<EntityRecord>,
+pub(super) enum RecordSource<'a> {
+    Local(&'a mut ProjectSession),
+    Core(&'a str),
 }
 
-fn locate_cell(source: &CsvDocument, index: usize, field: &str) -> Option<EntityCellPosition> {
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Collection {
+    Table(CsvTableKey),
+    File(EntityKind),
+    Missions,
+}
+
+// All fields are borrowed until the visitor selects a projection. This keeps
+// read-only searches independent of resource resolution and editor targets.
+pub(super) struct PhysicalRecord<'a> {
+    pub id: &'a str,
+    pub data: &'a Map<String, Value>,
+    pub path: &'a str,
+    pub row_key: Option<Cow<'a, str>>,
+    position: Option<(&'a CsvDocument, usize)>,
+}
+
+/// Locates the projected cell's byte span, returning None for an absent row or field.
+pub(super) fn cell_span(source: &CsvDocument, index: usize, field: &str) -> Option<Range<usize>> {
     let cells = &source.records.get(index)?.cells;
     // Projection zips the physical cells with the header. The last present duplicate wins.
-    let (_, span) = source
+    source
         .content
         .header
         .iter()
         .zip(cells)
-        .rfind(|(name, _)| *name == field)?;
+        .rfind(|(name, _)| *name == field)
+        .map(|(_, span)| span.clone())
+}
+
+fn locate_cell(source: &CsvDocument, index: usize, field: &str) -> Option<EntityCellPosition> {
+    let span = cell_span(source, index, field)?;
     let (line, column) = text_position(&source.source[..span.start]);
     Some(EntityCellPosition {
         line,
         column,
-        raw: source.source[span.clone()].to_string(),
+        raw: source.source[span].to_string(),
     })
 }
 
-impl Records<'_> {
-    fn local(&mut self, session: &mut ProjectSession) -> AppResult<()> {
-        for (&table, fields) in &self.selection.tables {
-            if !session.manifest.table_summaries[&table].available {
-                continue;
+impl RecordSource<'_> {
+    /// Visits active physical records in source order and propagates source read failures.
+    pub(super) fn visit(
+        &mut self,
+        collection: Collection,
+        mut consume: impl FnMut(PhysicalRecord<'_>),
+    ) -> AppResult<()> {
+        let (key, path, identity, skip) = match collection {
+            Collection::File(kind) => {
+                let empty = Map::new();
+                let file = |id: &str, path: &str, data: &Value| {
+                    consume(PhysicalRecord {
+                        id,
+                        path,
+                        data: data.as_object().unwrap_or(&empty),
+                        row_key: None,
+                        position: None,
+                    })
+                };
+                match self {
+                    Self::Local(session) => visit_local_specs(session, kind, file),
+                    Self::Core(root) => visit_core_specs(root, kind, file)?,
+                }
+                return Ok(());
             }
-            csv_tables::ensure_registered_table_rows(session, table)?;
-            let spec = model::csv_table_spec(table);
-            let source = csv_tables::registered_session_table(session, table)?
-                .source
-                .as_deref();
-            for row in csv_tables::loaded_registered_csv_rows(session, table)? {
-                if !row.is_comment {
-                    self.row(
-                        spec,
-                        fields,
-                        &row.data,
-                        || row.row_key.clone(),
-                        source
-                            .zip(row.source_row)
-                            .map(|(file, index)| (&file.document, index)),
-                    );
+            Collection::Table(table) => {
+                if let Self::Local(session) = self
+                    && !session.manifest.table_summaries[&table].available
+                {
+                    return Ok(());
+                }
+                let spec = model::csv_table_spec(table);
+                (
+                    table.as_str(),
+                    spec.rel_path,
+                    spec.entity_id_field,
+                    (table == CsvTableKey::Skills).then_some(EntityKind::Skill),
+                )
+            }
+            Collection::Missions => (
+                MISSION_LIST_TABLE_KEY,
+                MISSION_LIST_REL_PATH,
+                "mission",
+                Some(EntityKind::Mission),
+            ),
+        };
+        let mut row = |data: &Map<String, Value>,
+                       row_key: Cow<'_, str>,
+                       position: Option<(&CsvDocument, usize)>| {
+            let Some(raw) = data.get(identity).and_then(Value::as_str) else {
+                return;
+            };
+            if !raw.is_empty()
+                && skip.is_none_or(|kind| entity_definitions::csv_id_active(kind, raw))
+            {
+                consume(PhysicalRecord {
+                    id: raw,
+                    data,
+                    path,
+                    row_key: Some(row_key),
+                    position,
+                });
+            }
+        };
+        match self {
+            Self::Local(session) => {
+                csv_tables::ensure_session_table_rows(session, key)?;
+                let table = csv_tables::session_table(session, key)?;
+                for item in csv_tables::loaded_csv_rows(table, key)? {
+                    if !item.is_comment {
+                        let position = table
+                            .source
+                            .as_deref()
+                            .zip(item.source_row)
+                            .map(|(source, index)| (&source.document, index));
+                        row(&item.data, Cow::Borrowed(&item.row_key), position);
+                    }
                 }
             }
-        }
-        for (&kind, fields) in &self.selection.files {
-            visit_local_specs(session, kind, |id, path, data| {
-                self.file(kind, fields, id, path, data)
-            });
-        }
-        Ok(())
-    }
-
-    fn core(&mut self, root: &str) -> AppResult<()> {
-        for (&table, fields) in &self.selection.tables {
-            let spec = model::csv_table_spec(table);
-            if let Some(csv) = core::load_core_csv_table(root, spec.rel_path)? {
-                for (index, row) in csv.rows.iter().enumerate() {
-                    if !row.is_comment {
-                        self.row(
-                            spec,
-                            fields,
-                            &row.data,
-                            || format!("{}:source:{index}", table.as_str()),
-                            None,
-                        );
+            Self::Core(root) => {
+                if let Some(csv) = core::load_core_csv_table(root, path)? {
+                    for (index, item) in csv.rows.iter().enumerate() {
+                        if !item.is_comment {
+                            row(
+                                &item.data,
+                                Cow::Owned(format!("{key}:source:{index}")),
+                                None,
+                            );
+                        }
                     }
                 }
             }
         }
-        for (&kind, fields) in &self.selection.files {
-            visit_core_specs(root, kind, |id, path, data| {
-                self.file(kind, fields, id, path, data)
-            })?;
-        }
         Ok(())
     }
 
-    fn file(
-        &mut self,
-        kind: EntityKind,
-        fields: &[String],
-        id: &str,
-        rel_path: &str,
-        data: &Value,
-    ) {
-        if self
-            .selection
-            .id
-            .as_deref()
-            .is_some_and(|target| target != id)
-        {
-            return;
+    fn project(&mut self, selection: &EntityRecordSelection) -> AppResult<Vec<EntityRecord>> {
+        let mut entries = Vec::new();
+        let tables = selection
+            .tables
+            .iter()
+            .map(|(&key, fields)| (Collection::Table(key), fields));
+        let files = selection
+            .files
+            .iter()
+            .map(|(&kind, fields)| (Collection::File(kind), fields));
+        for (collection, fields) in tables.chain(files) {
+            self.visit(collection, |record| {
+                // Desktop lookups historically normalize table IDs. External visitors
+                // use the physical ID so that edits can distinguish surrounding spaces.
+                let id = if let Collection::Table(_) = collection {
+                    let id = record.id.trim();
+                    if id.is_empty() {
+                        return;
+                    }
+                    id
+                } else {
+                    record.id
+                };
+                if selection.id.as_deref().is_some_and(|target| target != id) {
+                    return;
+                }
+                let (name, target) = match collection {
+                    Collection::File(entity_kind) => {
+                        let name = match entity_kind {
+                            EntityKind::Skin | EntityKind::Ship => "hullName",
+                            EntityKind::Faction | EntityKind::Variant => "displayName",
+                            _ => "name",
+                        };
+                        (
+                            name,
+                            EntityRecordTarget::File {
+                                entity_kind,
+                                rel_path: record.path.to_owned(),
+                            },
+                        )
+                    }
+                    Collection::Table(table) => {
+                        let row_key = record.row_key.expect("table row identity").into_owned();
+                        let cell = selection.locate.as_ref().and_then(|request| {
+                            if request.row_key != row_key || !fields.contains(&request.column) {
+                                return None;
+                            }
+                            let (document, index) = record.position?;
+                            locate_cell(document, index, &request.column)
+                        });
+                        (
+                            "name",
+                            EntityRecordTarget::Table {
+                                table,
+                                row_key,
+                                cell,
+                            },
+                        )
+                    }
+                    Collection::Missions => {
+                        unreachable!("the editor projects only registered tables and files")
+                    }
+                };
+                entries.push(EntityRecord {
+                    id: id.to_owned(),
+                    name: model::string_from_row(record.data, name).unwrap_or_default(),
+                    data: fields
+                        .iter()
+                        .filter_map(|key| record.data.get(key).map(|v| (key.clone(), v.clone())))
+                        .collect(),
+                    target,
+                });
+            })?;
         }
-        let name = match kind {
-            EntityKind::Skin | EntityKind::Ship => "hullName",
-            EntityKind::Faction | EntityKind::Variant => "displayName",
-            _ => "name",
-        };
-        self.entries.push(EntityRecord {
-            id: id.to_owned(),
-            name: model::string_field(data, name).unwrap_or_default(),
-            data: fields
-                .iter()
-                .filter_map(|key| data.get(key).map(|v| (key.clone(), v.clone())))
-                .collect(),
-            target: EntityRecordTarget::File {
-                entity_kind: kind,
-                rel_path: rel_path.to_owned(),
-            },
-        });
-    }
-
-    fn row(
-        &mut self,
-        spec: &CsvTableSpec,
-        fields: &[String],
-        data: &Map<String, Value>,
-        row_key: impl FnOnce() -> String,
-        source: Option<(&CsvDocument, usize)>,
-    ) {
-        let Some(raw) = data.get(spec.entity_id_field).and_then(Value::as_str) else {
-            return;
-        };
-        let id = raw.trim();
-        if id.is_empty()
-            || self
-                .selection
-                .id
-                .as_deref()
-                .is_some_and(|target| target != id)
-            || (spec.key == CsvTableKey::Skills
-                && !entity_definitions::csv_id_active(EntityKind::Skill, raw))
-        {
-            return;
-        }
-        let row_key = row_key();
-        let cell = self.selection.locate.as_ref().and_then(|request| {
-            if request.row_key != row_key || !fields.contains(&request.column) {
-                return None;
-            }
-            let (document, index) = source?;
-            locate_cell(document, index, &request.column)
-        });
-        self.entries.push(EntityRecord {
-            id: id.to_owned(),
-            name: model::string_from_row(data, "name").unwrap_or_default(),
-            data: fields
-                .iter()
-                .filter_map(|key| data.get(key).map(|v| (key.clone(), v.clone())))
-                .collect(),
-            target: EntityRecordTarget::Table {
-                table: spec.key,
-                row_key,
-                cell,
-            },
-        });
+        Ok(entries)
     }
 }
 
@@ -272,7 +326,7 @@ mod tests {
             fs::create_dir_all(dir.join("data/weapons")).unwrap();
             fs::create_dir_all(dir.join("data/variants")).unwrap();
             fs::write(dir.join("data/weapons/weapon_data.csv"), format!(
-                "id,name,OPs,custom\n#gun,Comment,0,keep\n,Empty,0,keep\ngun,First,{cost},keep\ngun,Second,2,keep\n"
+                "id,name,OPs,custom\n#gun,Comment,0,keep\n,Empty,0,keep\ngun,First,{cost},keep\n gun ,Second,2,keep\n   ,Blank,9,keep\n"
             )).unwrap();
             fs::write(
                 dir.join("data/weapons/gun.wpn"),
@@ -307,6 +361,7 @@ mod tests {
             assert_eq!(records.len(), 4);
             assert_eq!(records[0]["data"], json!({"OPs":cost}));
             assert_eq!(records[0]["kind"], "table");
+            assert_eq!(records[1]["id"], "gun");
             assert_ne!(records[0]["rowKey"], records[1]["rowKey"]);
             assert_eq!(records[2]["entityKind"], "weapon");
             assert_eq!(records[2]["relPath"], "data/weapons/gun.wpn");
