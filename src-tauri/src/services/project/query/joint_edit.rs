@@ -33,6 +33,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 #[cfg(test)]
+#[path = "joint_edit/source_id_tests.rs"]
+mod tests;
+
+#[cfg(test)]
 thread_local! {
     static JOINT_GRAPH_BUILDS: Cell<usize> = const { Cell::new(0) };
 }
@@ -45,6 +49,18 @@ pub(in crate::services::project) fn take_joint_graph_builds() -> usize {
 #[cfg(test)]
 pub fn query_joint_edit(root: &JointEditRoot) -> AppResult<JointEditSnapshot> {
     query_joint_edit_values(root, None, &[], &[], &BTreeSet::new())
+}
+
+/// Rejects path fragments and reserved file names before deriving a fallback target.
+/// Missing weapon assignments remain visible to the refit diagnostics.
+pub(super) fn validate_source_identifier(id: &str) -> AppResult<()> {
+    if id.contains(['/', '\\']) || io::invalid_windows_name(id) {
+        return Err(AppError::message(
+            "joint.invalid_source_id",
+            "联合来源 ID 不能包含路径或保留文件名",
+        ));
+    }
+    Ok(())
 }
 
 pub fn query_joint_edit_request(query: &JointEditQuery) -> AppResult<JointEditSnapshot> {
@@ -1352,6 +1368,7 @@ impl JointGraph<'_> {
     }
 
     fn spec(&mut self, kind: EntityKind, id: &str, parent: &str) -> AppResult<()> {
+        validate_source_identifier(id)?;
         let key = serde_json::to_string(&("spec", kind, id))?;
         if parent == "root" {
             self.bindings.insert("spec".into(), key.clone());
