@@ -63,8 +63,12 @@ pub fn validate_misc_config(
     schema: &Value,
     complete: bool,
 ) -> AppResult<()> {
-    schema::validate_field(schema, data, misc_config_path(kind), complete)
-        .map_err(|error| AppError::message("misc_config.shape_invalid", error.to_string()))?;
+    schema::validate_field(schema, data, misc_config_path(kind), complete).map_err(|error| {
+        AppError::Validation {
+            code: "misc_config.shape_invalid",
+            issues: error.field_problems(),
+        }
+    })?;
     if kind == MiscConfigKind::Sounds && complete {
         validate_sound_indices(data)?;
     }

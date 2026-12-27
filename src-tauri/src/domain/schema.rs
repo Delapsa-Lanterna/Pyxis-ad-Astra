@@ -380,6 +380,32 @@ fn labelled_problem(field: &Value, path: &str, code: &str, message: &str) -> Fie
         })),
     }
 }
+/// Decodes a non-root JSON Pointer shared by configuration reads and reviewed edits.
+pub(crate) fn json_pointer(field: &str) -> Result<Vec<String>, &'static str> {
+    let parts = field
+        .strip_prefix('/')
+        .ok_or("Expected a non-root JSON Pointer")?;
+    parts
+        .split('/')
+        .map(|part| {
+            let mut key = String::new();
+            let mut chars = part.chars();
+            while let Some(ch) = chars.next() {
+                key.push(if ch == '~' {
+                    match chars.next() {
+                        Some('0') => '~',
+                        Some('1') => '/',
+                        _ => return Err("Invalid JSON Pointer escape"),
+                    }
+                } else {
+                    ch
+                });
+            }
+            Ok(key)
+        })
+        .collect()
+}
+
 /// Parses schema paths with array indices and JSON-quoted dictionary names.
 pub(crate) fn field_path(mut field: &str) -> Option<Vec<String>> {
     let mut keys = Vec::new();

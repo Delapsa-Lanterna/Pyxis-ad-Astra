@@ -1,4 +1,5 @@
 use super::invalid;
+use crate::domain::schema;
 use crate::errors::{AppError, AppResult};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -88,31 +89,6 @@ fn array_index(key: &str) -> AppResult<usize> {
     key.parse().map_err(|_| invalid_index())
 }
 
-fn pointer(field: &str) -> AppResult<Vec<String>> {
-    let parts = field
-        .strip_prefix('/')
-        .ok_or_else(|| invalid("Expected a non-root JSON Pointer"))?;
-    parts
-        .split('/')
-        .map(|part| {
-            let mut key = String::new();
-            let mut chars = part.chars();
-            while let Some(ch) = chars.next() {
-                key.push(if ch == '~' {
-                    match chars.next() {
-                        Some('0') => '~',
-                        Some('1') => '/',
-                        _ => return Err(invalid("Invalid JSON Pointer escape")),
-                    }
-                } else {
-                    ch
-                });
-            }
-            Ok(key)
-        })
-        .collect()
-}
-
 pub(super) type Groups<'a> = BTreeMap<(&'a str, &'a str), Vec<Edit<'a>>>;
 
 pub(super) fn groups<'a>(
@@ -133,7 +109,7 @@ pub(super) fn groups<'a>(
         if input.get("expected").is_some() == request.expected_missing {
             return Err(invalid("Provide either expected or expectedMissing=true"));
         }
-        let keys = pointer(request.field)?;
+        let keys = schema::json_pointer(request.field).map_err(invalid)?;
         groups
             .entry((request.kind, request.id))
             .or_default()

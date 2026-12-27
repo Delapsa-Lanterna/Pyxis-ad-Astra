@@ -10,7 +10,7 @@
 
 - `src-tauri/src/commands/misc_config.rs`：会话范围校验、根事务及正式提交。
 - `src-tauri/src/domain/misc_config.rs`：文件种类、固定路径、内容校验与完整音效的索引检查。
-- `src-tauri/src/services/misc_config.rs`：完整目录、逐文件读取、JSON 渲染与文件变更集。
+- `src-tauri/src/services/misc_config.rs`：完整目录、逐文件读取、外部配置检查、JSON 渲染与文件变更集。
 - `src/domain/misc-config.ts`：文件种类、顺序、用途、路径、schema 与初始内容。
 - `src/services/misc-config.service.ts`：读取票据、路径失效和写入协议包装。
 
@@ -21,8 +21,10 @@
 - `schemas/engine-styles.schema.json`：引擎样式字段、初值及前后端共同校验依据。
 - `schemas/game-settings.schema.json`：设计类型颜色及游戏设置各分组的字段定义。
 - `schemas/hull-styles.schema.json`：船体样式字段、初值及前后端共同校验依据。
+- `schemas/mod-info.schema.json`：外部配置检查中的 Mod 描述文件定义和校验规则。
 - `schemas/planets.schema.json`：星球规格字段和动态属性的共同校验依据。
 - `schemas/sounds.schema.json`：音效、声音组与音乐格式及字段定义。
+- `schemas/strings.schema.json`：文本分组及文本内容的校验依据。
 - `src-tauri/src/domain/json_composition.rs`：游戏同路径 JSON 合并规则。
 - `src-tauri/src/domain/save_edits.rs`：当前正式内容的字段修改应用。
 - `src-tauri/src/domain/schema.rs`：字段结构、条件必填及分支约束校验。
@@ -30,7 +32,10 @@
 - `src-tauri/src/models/document_identity.rs`：配置文件类别与文档来源身份。
 - `src-tauri/src/models/file_content.rs`：精确文档、原始格式、物理 CSV 行格及完整写入请求。
 - `src-tauri/src/models/file_value.rs`：64 位整数、浮点与 UTF-16 文字的精确值。
+- `src-tauri/src/models/json_composition.rs`：有序 JSON 来源层和整体替代声明。
 - `src-tauri/src/models/misc_config.rs`：配置查询记录、保存与删除协议。
+- `src-tauri/src/models/project_identity.rs`：来源引用的会话身份及所属相对路径。
+- `src-tauri/src/models/project_session.rs`：已授权根和本地 Mod 描述文件。
 - `src-tauri/src/parsers/field_schema.rs`：内嵌字段资产读取。
 - `src-tauri/src/parsers/game/`：游戏 JSON/CSV 的正式读取入口、文档方法、数值及文本格式能力。
 - `src-tauri/src/services/project/query/json_layers.rs`：会话所属的正式有序 JSON 来源组合与版本。
@@ -64,6 +69,12 @@
 2. `query_misc_config_files` 交付全部登记项、存在状态与所属检查错误，中栏按登记顺序显示并恢复选择。
 3. 所选已有文件通过 `query_misc_config_file` 独立读取路径、JSON 值与版本；缺文件在右侧提供创建，错误在右侧提供重试与文件修复。
 4. JSON 文档会话直接接纳本次内容与版本，消费所属文件投影与 schema，字段动作更新草稿，保存提交所属输入并捕获文档快照。
+
+### 外部配置检查
+
+1. `config_inspect` 无参数时列出 Mod 描述文件和全部登记的 JSON 配置，提供本地存在状态、相对路径、写入目标及字段读取示例。
+2. 指定 `kind` 后返回字段定义、本地值、生效值、来源层与整份生效内容的校验结果。Mod 描述文件仅取本地内容，配置按游戏规则合并原版、前置引用和本地文件。本地缺失时仍可检查继承内容，全部缺失时校验状态为空。
+3. 可选 `pointer` 使用与字段计划共用的非根 JSON Pointer。查询区分字段缺失与显式空值，生效字段标出获选来源与物理路径，组合数组的下标跟随所属文件。读取保留可定位的字段问题，来源仅交付相对路径和 Mod ID。
 
 ### 写入与回放
 
