@@ -1,6 +1,6 @@
 //! One process has one immutable project grant. Both protocols discover and execute the same operations.
 use crate::errors::{AppError, AppResult};
-use crate::models::{FileChangeRecord, ProjectManifest};
+use crate::models::ProjectManifest;
 use crate::services;
 use crate::services::code_editor::headless;
 use crate::services::{change_plan, misc_config, project, project_session, project_sync};
@@ -530,7 +530,7 @@ fn dispatch_request(
             return Err(argument("The desktop context requires Windows").into());
         }
     } else {
-        execute_local(runtime, tool, input, |_| Ok(()))?
+        execute_local(runtime, tool, input, None)?
     };
     if matches!(tool.operation, Operation::Java(JavaTool::Build))
         && matches!(
@@ -626,7 +626,7 @@ fn execute_local(
     runtime: &mut Runtime,
     tool: &Capability,
     input: &Value,
-    confirm: impl FnOnce(&[FileChangeRecord]) -> AppResult<()>,
+    confirm: change_plan::Confirmation<'_>,
 ) -> AppResult<Value> {
     let mut session = || {
         runtime

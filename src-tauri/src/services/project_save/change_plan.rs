@@ -222,13 +222,17 @@ pub(crate) fn inspect(session: &str, operations: &[Value], input: &Value) -> App
     inspection::page(&staged, input)
 }
 
+/// Only desktop publication can pause between restaging and the first write.
+pub(crate) type Confirmation<'a> =
+    Option<Box<dyn FnOnce(&[FileChangeRecord]) -> AppResult<()> + 'a>>;
+
 pub(crate) fn apply(
     session: &str,
     operations: &[Value],
     id: &str,
     cancelled: &AtomicBool,
     allow_delete: bool,
-    confirm: impl FnOnce(&[FileChangeRecord]) -> AppResult<()>,
+    confirm: Confirmation<'_>,
 ) -> AppResult<Value> {
     let manifest = project::current_project_manifest(session)?;
     let owner = io::try_claim_project(Path::new(&manifest.mod_root))?.ok_or_else(|| {
@@ -271,11 +275,13 @@ pub(crate) fn apply(
                 "Cancelled before publication",
             ));
         }
-        confirm(builder.staged_changes())?;
-        // Recheck non-target inputs as well. They can change while the desktop
-        // is obtaining approval, without changing the bytes guarded by the builder.
+        if let Some(confirm) = confirm {
+            confirm(builder.staged_changes())?;
+            // Restaging verified the sources. Only desktop approval introduced
+            // a wait in which even a non-target input could have changed.
+            project_save::verify_plan_sources(session, &sources)?;
+        }
         project::current_project_manifest(session)?;
-        project_save::verify_plan_sources(session, &sources)?;
         if cancelled.load(Ordering::Acquire) {
             return Err(AppError::message(
                 "plan.cancelled",

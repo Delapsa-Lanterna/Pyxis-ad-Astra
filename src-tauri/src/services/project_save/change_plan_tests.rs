@@ -3,12 +3,53 @@ use crate::errors::{AppError, AppResult, CommittedStage};
 use crate::io::{BLOCK_COMMIT, FileChangeSetBuilder};
 use crate::services::project::test_support::project_workspace;
 use crate::services::{project, project_sync};
+use crate::test_support::work_counts;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 use tauri::ipc::{Channel, InvokeResponseBody};
+
+#[test]
+fn independent_apply_checks_the_full_core_once_and_rejects_stale_reviews() {
+    let work = project_workspace("plan_single_snapshot");
+    let root = work.join("local");
+    let source = work.join("starsector-core/data/strings/unrelated.txt");
+    fs::create_dir_all(root.join("data/weapons")).unwrap();
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    fs::write(root.join(CSV), TABLE).unwrap();
+    fs::write(&source, "first").unwrap();
+    let session = project::open_reader_session(&root, Some(&work))
+        .unwrap()
+        .session_id;
+    let ops = [
+        json!({"operation":"set_field","kind":"weapon","id":"alpha","field":"OPs","expected":"6","value":9}),
+    ];
+    let reviewed = review(&session, &ops).unwrap();
+    let id = reviewed["planId"].as_str().unwrap();
+    let publish = || apply_without_delete(&session, &ops, id, &AtomicBool::new(false));
+    fs::write(&source, "other").unwrap();
+    assert_eq!(publish().unwrap_err().code(), "plan.stale");
+    assert_eq!(fs::read_to_string(root.join(CSV)).unwrap(), TABLE);
+    fs::write(&source, "first").unwrap();
+    let reads = || work_counts::count("read", &source);
+    let start = reads();
+    let receipt = publish().unwrap();
+    let checked = reads() - start;
+    assert_eq!(receipt["verified"], true);
+    assert_eq!(
+        fs::read_to_string(root.join(CSV)).unwrap(),
+        TABLE.replace('6', "9")
+    );
+    assert_eq!(fs::read_to_string(&source).unwrap(), "first");
+    project_sync::release_project_session(&session).unwrap();
+    work.close().unwrap();
+    assert_eq!(
+        checked, 1,
+        "every Core file is still checked at publication"
+    );
+}
 
 #[test]
 fn desktop_confirmation_is_after_validation_and_before_the_first_disk_change() {
@@ -28,7 +69,7 @@ fn desktop_confirmation_is_after_validation_and_before_the_first_disk_change() {
         plan["planId"].as_str().unwrap(),
         &AtomicBool::new(false),
         false,
-        |changes| {
+        Some(Box::new(|changes| {
             assert_eq!(changes.len(), 1);
             assert!(Path::new(&changes[0].after_path).ends_with(CSV));
             assert_eq!(fs::read_to_string(root.join(CSV)).unwrap(), TABLE);
@@ -36,7 +77,7 @@ fn desktop_confirmation_is_after_validation_and_before_the_first_disk_change() {
                 "plan.cancelled",
                 "Client has disconnected",
             ))
-        },
+        })),
     );
     assert_eq!(result.unwrap_err().code(), "plan.cancelled");
     assert_eq!(fs::read_to_string(root.join(CSV)).unwrap(), TABLE);
@@ -46,7 +87,9 @@ fn desktop_confirmation_is_after_validation_and_before_the_first_disk_change() {
         "stale",
         &AtomicBool::new(false),
         false,
-        |_| panic!("stale plans must not request publication"),
+        Some(Box::new(|_| {
+            panic!("stale plans must not request publication")
+        })),
     );
     assert_eq!(result.unwrap_err().code(), "plan.stale");
     project_sync::release_project_session(&session).unwrap();
@@ -75,11 +118,11 @@ fn a_core_edit_during_confirmation_invalidates_the_review_before_publication() {
         plan["planId"].as_str().unwrap(),
         &AtomicBool::new(false),
         false,
-        |changes| {
+        Some(Box::new(|changes| {
             assert_eq!(changes.len(), 1);
             fs::write(&source, r#"{"ui":{"title":"after"}}"#).unwrap();
             Ok(())
-        },
+        })),
     );
     assert_eq!(
         fs::read_to_string(&source).unwrap(),
@@ -120,15 +163,7 @@ fn selecting_an_existing_spec_needs_delete_permission_when_it_removes_the_origin
             .unwrap()
             .contains("old,Original")
     );
-    let allowed = apply(
-        &session,
-        &ops,
-        id,
-        &AtomicBool::new(false),
-        true,
-        |_| Ok(()),
-    )
-    .unwrap();
+    let allowed = apply(&session, &ops, id, &AtomicBool::new(false), true, None).unwrap();
     assert_eq!(allowed["verified"], true);
     assert!(!old.exists());
     assert_eq!(
@@ -185,7 +220,7 @@ fn apply_without_delete(
     id: &str,
     cancelled: &AtomicBool,
 ) -> AppResult<Value> {
-    apply(session, operations, id, cancelled, false, |_| Ok(()))
+    apply(session, operations, id, cancelled, false, None)
 }
 
 const CSV: &str = "data/weapons/weapon_data.csv";

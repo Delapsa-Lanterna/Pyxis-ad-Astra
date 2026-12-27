@@ -265,7 +265,7 @@ mod tests {
             plan["planId"].as_str().unwrap(),
             &AtomicBool::new(false),
             false,
-            |_| Ok(()),
+            None,
         )
         .unwrap();
         assert_eq!(applied["verified"], true);

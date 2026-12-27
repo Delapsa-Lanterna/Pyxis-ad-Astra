@@ -80,7 +80,7 @@ fn handle(
         check_write_grant(&runtime.options, &request.input)?;
     }
     if tool.access != Access::Apply {
-        return execute_local(&mut runtime, &tool, &request.input, |_| confirm());
+        return execute_local(&mut runtime, &tool, &request.input, None);
     }
     app_lifecycle::with_external_write_guard(app, &ids, |guard| {
         let (mut desktop, registered) = context(root, request.access)?;
@@ -92,9 +92,12 @@ fn handle(
         }
         desktop.options.delete = request.delete;
         desktop.options.replace = request.replace;
-        execute_local(&mut desktop, &tool, &request.input, |changes| {
-            guard.confirm(changes, confirm)
-        })
+        execute_local(
+            &mut desktop,
+            &tool,
+            &request.input,
+            Some(Box::new(|changes| guard.confirm(changes, confirm))),
+        )
     })
 }
 
