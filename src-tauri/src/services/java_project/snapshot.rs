@@ -1,14 +1,100 @@
-use super::configuration::{build_files, fingerprint, paths};
-use super::{JavaProject, artifacts, environment, gradle, inputs, process, unavailable};
+use super::configuration::{StoredProject, build_files, fingerprints, paths};
+use super::{
+    JavaProject, artifacts, build, entry, environment, gradle, inputs, process, unavailable,
+};
 use crate::errors::{AppError, AppResult};
 use crate::io;
-use crate::models::java_project::{JavaBuildMode, JavaProjectSnapshot};
-use crate::models::windows_path_key;
+use crate::models::java_project::{
+    GradleModel, GradleProject, JavaBuildMode, JavaProjectSettings, JavaProjectSnapshot,
+};
+use crate::models::{ProjectManifest, windows_path_key};
 use crate::services::project;
 use pyxis_java_analysis::versions::DEFAULT_LANGUAGE;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
+
+fn mode(root: &str, settings: &JavaProjectSettings) -> &'static str {
+    if Path::new(root)
+        .file_name()
+        .is_some_and(|name| name == "starsector-core")
+    {
+        "core"
+    } else if settings.build_mode == JavaBuildMode::Gradle {
+        "gradle"
+    } else {
+        "manual"
+    }
+}
+
+fn selected_project<'a>(
+    settings: &JavaProjectSettings,
+    model: Option<&'a GradleModel>,
+) -> Option<&'a GradleProject> {
+    model.and_then(|model| {
+        model
+            .projects
+            .iter()
+            .find(|project| settings.project.as_ref() == Some(&project.path))
+            .or_else(|| model.projects.iter().find(|project| project.path == ":"))
+            .or_else(|| (model.projects.len() == 1).then(|| &model.projects[0]))
+    })
+}
+
+fn libraries(
+    root: &str,
+    settings: &JavaProjectSettings,
+    selected: Option<&GradleProject>,
+) -> AppResult<Vec<String>> {
+    if let Some(selected) = selected {
+        Ok(selected.libraries.clone())
+    } else {
+        paths(root, &settings.libraries)
+    }
+}
+
+// Resolve only the reference's own libraries. A full status refresh would visit its references again.
+pub(super) fn reference_libraries(manifest: &ProjectManifest) -> AppResult<Vec<String>> {
+    let project = entry(&manifest.session_id)?;
+    let state = project.state.lock().map_err(unavailable)?;
+    let root = &manifest.mod_root;
+    let settings = &state.stored.settings;
+    let model = state
+        .stored
+        .model
+        .as_ref()
+        .filter(|_| mode(root, settings) == "gradle");
+    let selected = selected_project(settings, model);
+    if state.snapshot.active
+        || (model.is_some_and(|model| model.projects.len() > 1)
+            && selected.is_none()
+            && state.snapshot.mode == "gradle")
+    {
+        return Ok(state.snapshot.libraries.clone());
+    }
+    libraries(root, settings, selected)
+}
+
+fn inputs_changed(
+    manifest: &ProjectManifest,
+    snapshot: &JavaProjectSnapshot,
+    stored: &StoredProject,
+) -> AppResult<bool> {
+    if snapshot.mode == "gradle" {
+        // Gradle reports additional task and resource inputs after execution.
+        for version in &stored.build_versions {
+            if io::file_version(Path::new(&version.path))? != *version {
+                return Ok(true);
+            }
+        }
+        return Ok(false);
+    }
+    if manifest.starsector_root.is_none() {
+        return Ok(true);
+    }
+    let classpath = inputs::manual_classpath(&manifest.session_id, snapshot)?;
+    Ok(build::stamp(snapshot, &classpath)? != stored.build_versions)
+}
 
 pub(super) fn describe(entry: &JavaProject, refresh: bool) -> AppResult<JavaProjectSnapshot> {
     read_description(entry, refresh, false)
@@ -45,27 +131,17 @@ fn read_description(
     drop(state);
     let root = &manifest.mod_root;
     let files = build_files(root)?;
-    let stamp = fingerprint(&manifest, &java, &stored.settings, &files)?;
+    let stamps = fingerprints(
+        &manifest,
+        &java,
+        &stored.settings,
+        &files,
+        stored.model.is_some() || stored.build.is_some(),
+    )?;
     let settings = stored.settings.clone();
-    let mode = if Path::new(root)
-        .file_name()
-        .is_some_and(|name| name == "starsector-core")
-    {
-        "core"
-    } else if settings.build_mode == JavaBuildMode::Gradle {
-        "gradle"
-    } else {
-        "manual"
-    };
+    let mode = mode(root, &settings);
     let model = stored.model.as_ref().filter(|_| mode == "gradle");
-    let selected = model.and_then(|model| {
-        model
-            .projects
-            .iter()
-            .find(|project| settings.project.as_ref() == Some(&project.path))
-            .or_else(|| model.projects.iter().find(|project| project.path == ":"))
-            .or_else(|| (model.projects.len() == 1).then(|| &model.projects[0]))
-    });
+    let selected = selected_project(&settings, model);
     let defaults = if Path::new(root).join("src").is_dir() {
         vec!["src".into()]
     } else {
@@ -78,11 +154,7 @@ fn read_description(
     } else {
         paths(root, settings.sources.as_ref().unwrap_or(&defaults))?
     };
-    let libraries = if let Some(selected) = selected {
-        selected.libraries.clone()
-    } else {
-        paths(root, &settings.libraries)?
-    };
+    let libraries = libraries(root, &settings, selected)?;
     let game_jars: Vec<String> = manifest
         .mod_info
         .as_ref()
@@ -158,7 +230,7 @@ fn read_description(
     }
     snapshot.target = DEFAULT_LANGUAGE.into();
     snapshot.build_files = files;
-    snapshot.stale = mode == "gradle" && (model.is_none() || stamp != stored.fingerprint);
+    snapshot.stale = mode == "gradle" && (model.is_none() || !stamps.contains(&stored.fingerprint));
     snapshot.configuration_error = None;
     if model.is_some_and(|model| model.projects.len() > 1) && selected.is_none() {
         snapshot.configuration_error = Some(
@@ -172,28 +244,17 @@ fn read_description(
         snapshot.source_count = previous.source_count;
     }
     snapshot.settings = settings;
-    snapshot.configuration.clone_from(&stamp);
+    snapshot.configuration.clone_from(&stamps[0]);
     snapshot.primary_jar = primary;
     snapshot.deploy_targets = artifacts::deploy_targets(&snapshot.settings, &snapshot.game_jars);
-    snapshot.build.clone_from(&stored.build);
-    let same_build = previous.build.as_ref().map(|build| &build.id)
-        == snapshot.build.as_ref().map(|build| &build.id);
-    if let Some(build) = &mut snapshot.build {
-        build.inputs_changed |= same_build
-            && previous
-                .build
-                .as_ref()
-                .is_some_and(|previous| previous.inputs_changed);
-        if invalidated || stamp != stored.build_configuration {
-            build.inputs_changed |= stamp != stored.build_configuration
-                || stored
-                    .build_versions
-                    .iter()
-                    .map(|version| io::file_version(Path::new(&version.path)))
-                    .collect::<AppResult<Vec<_>>>()?
-                    != stored.build_versions;
-        }
+    let mut build = stored.build.clone();
+    if let Some(result) = &mut build {
+        let just_checked =
+            completing && !invalidated && snapshot.task_result.task_id.as_ref() == Some(&result.id);
+        result.inputs_changed |= !stamps.contains(&stored.build_configuration)
+            || (!just_checked && inputs_changed(&manifest, &snapshot, &stored)?);
     }
+    snapshot.build = build;
     let mut state = entry.state.lock().map_err(unavailable)?;
     if state.snapshot.revision != previous.revision {
         drop(state);

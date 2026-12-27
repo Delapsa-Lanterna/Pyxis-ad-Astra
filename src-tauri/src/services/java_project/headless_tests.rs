@@ -1,12 +1,19 @@
-use super::{build, initialize, prepare_deploy, preview_deploy, relative, status, task_output};
+use super::{
+    JAVA, Selection, build, describe, initialize, initialize_project, prepare_deploy,
+    preview_deploy, relative, status, task_output,
+};
 use crate::io;
 use crate::models::SaveAction;
 use crate::models::java_project::{
-    GradleModel, GradleTask, JavaArtifact, JavaBuildMode, JavaBuildResult, JavaTaskResult,
+    GradleModel, GradleTask, JavaArtifact, JavaBuildMode, JavaBuildResult, JavaProjectAction,
+    JavaProjectSettings, JavaTaskPhase, JavaTaskResult,
 };
+use crate::services::java_project::build::stamp;
+use crate::services::java_project::configuration::fingerprint;
+use crate::services::java_project::environment::selected_java_path;
 #[cfg(windows)]
 use crate::services::java_project::inputs;
-use crate::services::java_project::{artifacts, deployment, entry, persist};
+use crate::services::java_project::{artifacts, deployment, entry, execute, persist};
 use crate::services::project::test_support::project_workspace;
 use crate::services::project_sync::release_project_session;
 use crate::services::{change_plan, file_history, project, project_save};
@@ -198,6 +205,182 @@ fn canonical_configuration_uses_jdk_compatible_build_and_log_paths() {
         fs::canonicalize(directory).unwrap(),
         fs::canonicalize(config.join("java-project")).unwrap()
     );
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn status_tracks_manual_classpath_members_order_and_content_across_sessions() {
+    if test_support::isolated_test() {
+        return;
+    }
+    let work = project_workspace("java_headless_classpath");
+    let root = fixture(&work);
+    let config = work.join("config");
+    initialize(&config, None).unwrap();
+    let session = open(&root);
+    let mut references = Vec::new();
+    let mut libraries = Vec::new();
+    for id in ["alpha", "beta"] {
+        let dependency = work.join(id);
+        fs::create_dir(&dependency).unwrap();
+        fs::write(
+            dependency.join("mod_info.json"),
+            json!({"id":id,"jars":["lib.jar"]}).to_string(),
+        )
+        .unwrap();
+        let jar = dependency.join("lib.jar");
+        fs::write(&jar, id).unwrap();
+        references.push(open(&dependency));
+        libraries.push(io::forward_slash_path(&jar));
+    }
+    project::set_reference_sources(&references).unwrap();
+    let build_file = config.join("java-project/build-123/result.jar");
+    fs::create_dir_all(build_file.parent().unwrap()).unwrap();
+    fs::write(&build_file, "success").unwrap();
+    let project = entry(&session).unwrap();
+    let snapshot = describe(&project, true).unwrap();
+    stored_artifact(&session, &build_file);
+    {
+        let mut state = project.state.lock().unwrap();
+        state.stored.build_versions = stamp(&snapshot, &libraries).unwrap();
+        state.stored.build_configuration = snapshot.configuration;
+        persist(&project, &state.stored).unwrap();
+    }
+    let record = fs::read(&project.file).unwrap();
+    let changed = |session: &str| {
+        status(session, &json!({})).unwrap()["build"]["inputsChanged"]
+            .as_bool()
+            .unwrap()
+    };
+    assert!(!changed(&session));
+    fs::copy(&build_file, root.join("jars/result.jar")).unwrap();
+    assert!(!changed(&session));
+    let added = work.join("game/starsector-core/api.jar");
+    fs::write(&added, "new").unwrap();
+    assert!(changed(&session));
+    release_project_session(&session).unwrap();
+    let session = open(&root);
+    assert!(changed(&session));
+    fs::remove_file(added).unwrap();
+    assert!(!changed(&session));
+    project::set_reference_sources(&[references[1].clone(), references[0].clone()]).unwrap();
+    assert!(changed(&session));
+    project::set_reference_sources(&references).unwrap();
+    assert!(!changed(&session));
+    fs::remove_file(&libraries[0]).unwrap();
+    assert!(changed(&session));
+    fs::write(&libraries[0], "other").unwrap();
+    assert!(changed(&session));
+    fs::write(&libraries[0], "alpha").unwrap();
+    assert!(!changed(&session));
+    let source = root.join("src/Entry.java");
+    fs::write(&source, "public class Entry { int i; }").unwrap();
+    assert!(changed(&session));
+    assert_eq!(fs::read(&project.file).unwrap(), record);
+    project::set_reference_sources(&[]).unwrap();
+    for reference in references {
+        release_project_session(&reference).unwrap();
+    }
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn status_accepts_saved_gradle_fingerprints_for_equivalent_windows_java_paths() {
+    if test_support::isolated_test() {
+        return;
+    }
+    let work = project_workspace("java_gradle_fingerprints");
+    let root = fixture(&work);
+    let config = work.join("config");
+    let java = work.join("game/jre/bin/java.exe");
+    initialize(&config, Some(&java)).unwrap();
+    let session = open(&root);
+    let manifest = project::current_project_manifest(&session).unwrap();
+    let active = selected_java_path(&session).unwrap().unwrap();
+    let current = entry(&session).unwrap();
+    let mut saved = current.state.lock().unwrap().stored.clone();
+    saved.settings.build_mode = JavaBuildMode::Gradle;
+    saved.model = Some(GradleModel::default());
+    let mut expected = None;
+    for path in [
+        active.clone(),
+        active.replace('/', r"\"),
+        active.to_uppercase(),
+    ] {
+        let stamp = fingerprint(&manifest, &Some(path), &saved.settings, &[]).unwrap();
+        assert_eq!(expected.get_or_insert_with(|| stamp.clone()), &stamp);
+    }
+    for path in [active.clone(), active.replace('/', r"\")] {
+        let bytes = serde_json::to_vec(&(Some(path), &saved.settings, &manifest.mod_info)).unwrap();
+        saved.fingerprint = io::sha256_digest(&bytes);
+        persist(&current, &saved).unwrap();
+        let result = status(&session, &json!({})).unwrap();
+        assert_eq!(result["stale"], false);
+        assert_eq!(result["configuration"], json!(expected));
+    }
+    let other = work.join("other/java.exe");
+    fs::create_dir(other.parent().unwrap()).unwrap();
+    fs::write(&other, "other").unwrap();
+    initialize(&config, Some(&other)).unwrap();
+    assert_eq!(status(&session, &json!({})).unwrap()["stale"], true);
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+#[ignore = "requires JAVA_PROJECT_TEST_JAVA, installed Gradle and a private GRADLE_USER_HOME"]
+fn live_synced_gradle_model_reopens_with_the_same_jdk_under_headless_path_spelling() {
+    let work = project_workspace("java_gradle_reopen");
+    let root = fixture(&work);
+    let config = work.join("config");
+    let java = PathBuf::from(env::var_os("JAVA_PROJECT_TEST_JAVA").unwrap());
+    fs::write(root.join("settings.gradle"), "rootProject.name='sample'").unwrap();
+    fs::write(root.join("build.gradle"), "plugins { id 'java' }\nsourceSets.main.java.srcDirs=['src']\njava { sourceCompatibility=JavaVersion.VERSION_17; targetCompatibility=JavaVersion.VERSION_17 }").unwrap();
+    initialize_project(&config).unwrap();
+    *JAVA.lock().unwrap() = Selection::Launch(Some(java.to_string_lossy().replace('/', r"\")));
+    let session = open(&root);
+    execute(
+        &session,
+        "editor",
+        JavaProjectAction::Save {
+            settings: JavaProjectSettings {
+                build_mode: JavaBuildMode::Gradle,
+                ..Default::default()
+            },
+        },
+    )
+    .unwrap();
+    let synced = execute(
+        &session,
+        "editor",
+        JavaProjectAction::Sync { online: false },
+    )
+    .unwrap();
+    assert_eq!(
+        synced.task_result.phase,
+        JavaTaskPhase::Succeeded,
+        "{}",
+        synced.output
+    );
+    assert!(!synced.stale);
+    release_project_session(&session).unwrap();
+    initialize(&config, Some(&java)).unwrap();
+    let session = open(&root);
+    let info = status(&session, &json!({})).unwrap();
+    assert_eq!(info["stale"], false);
+    assert_eq!(info["configuration"], synced.configuration);
+    assert_eq!(info["sourceCount"], 1);
+    assert!(
+        info["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|task| task["path"] == ":jar")
+    );
+    fs::write(root.join("settings.gradle"), "rootProject.name='changed'").unwrap();
+    assert_eq!(status(&session, &json!({})).unwrap()["stale"], true);
     release_project_session(&session).unwrap();
     work.close().unwrap();
 }
@@ -604,6 +787,25 @@ fn live_headless_build_uses_the_selected_jdk_and_preserves_the_last_successful_j
     assert_eq!(result["phase"], "succeeded", "{result}");
     let artifact = &result["build"]["artifacts"][0];
     assert!(artifact["bytes"].as_u64().unwrap() > 0);
+    assert_eq!(
+        status(&first, &json!({})).unwrap()["build"]["inputsChanged"],
+        false
+    );
+    let library = work.join("game/starsector-core/api.jar");
+    let published = config
+        .join("java-project")
+        .join(format!("build-{}", result["build"]["id"].as_str().unwrap()))
+        .join(artifact["name"].as_str().unwrap());
+    fs::copy(&published, &library).unwrap();
+    assert_eq!(
+        status(&first, &json!({})).unwrap()["build"]["inputsChanged"],
+        true
+    );
+    fs::remove_file(library).unwrap();
+    assert_eq!(
+        status(&first, &json!({})).unwrap()["build"]["inputsChanged"],
+        false
+    );
     let query = json!({"artifactId":artifact["id"],"target":"jars/result.jar"});
     release_project_session(&first).unwrap();
     let second = open(&root);

@@ -4,7 +4,7 @@ use crate::io::{self, FsRootBoundary};
 use crate::models::java_project::{
     GradleModel, JavaBuildResult, JavaProjectSettings, JavaTaskResult,
 };
-use crate::models::{FileVersion, ProjectManifest};
+use crate::models::{FileVersion, ProjectManifest, windows_path_key};
 use hex::encode;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -102,13 +102,42 @@ pub(super) fn fingerprint(
     settings: &JavaProjectSettings,
     files: &[String],
 ) -> AppResult<String> {
-    let mut hash = Sha256::new();
-    hash.update(serde_json::to_vec(&(java, settings, &manifest.mod_info))?);
-    for file in files {
-        hash.update(file.as_bytes());
-        hash.update(fs::read(file)?);
+    Ok(fingerprints(manifest, java, settings, files, false)?.remove(0))
+}
+
+// Compare old desktop and wire spellings with the same bytes as the current identity.
+pub(super) fn fingerprints(
+    manifest: &ProjectManifest,
+    java: &Option<String>,
+    settings: &JavaProjectSettings,
+    files: &[String],
+    saved: bool,
+) -> AppResult<Vec<String>> {
+    let mut paths = vec![java.as_deref().map(windows_path_key)];
+    if saved && let Some(path) = java {
+        for variant in [path.replace('/', r"\"), path.replace('\\', "/")] {
+            if paths.iter().flatten().all(|current| current != &variant) {
+                paths.push(Some(variant));
+            }
+        }
     }
-    Ok(encode(hash.finalize()))
+    let mut hashes = Vec::with_capacity(paths.len());
+    for path in paths {
+        let mut hash = Sha256::new();
+        hash.update(serde_json::to_vec(&(path, settings, &manifest.mod_info))?);
+        hashes.push(hash);
+    }
+    for file in files {
+        let bytes = fs::read(file)?;
+        for hash in &mut hashes {
+            hash.update(file.as_bytes());
+            hash.update(&bytes);
+        }
+    }
+    Ok(hashes
+        .into_iter()
+        .map(|hash| encode(hash.finalize()))
+        .collect())
 }
 pub(super) fn persist(entry: &JavaProject, stored: &StoredProject) -> AppResult<String> {
     fs::create_dir_all(entry.file.parent().expect("configuration file parent"))?;

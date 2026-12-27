@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { copyFile, mkdir, readFile, readdir, stat, watch, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, readdir, stat, unlink, watch, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -345,6 +345,22 @@ async function builds(run, sample, executable) {
   assert.deepEqual(installed, original);
   const files = (await jar(sample, executable, ['--list', '--file', dest], sample.work)).stdout.split(/\r?\n/);
   assert.ok(files.includes('Entry.class') && files.includes('Library.class'));
+  await run(['mcp', ...selected], {
+    async mcp({ call }) {
+      const api = join(sample.game, 'starsector-core/api.jar');
+      assert.equal((await call('java_status', {})).build.inputsChanged, false);
+      await copyFile(dest, api, constants.COPYFILE_EXCL);
+      const stale = await call('java_status', {});
+      assert.equal(stale.build.inputsChanged, true);
+      assert.equal(stale.build.id, result.build.id);
+      assert.equal(JSON.parse(await run(command(selected, 'status'), { input: {} })).build.inputsChanged, true);
+      await unlink(api);
+      const restored = await call('java_status', {});
+      assert.equal(restored.build.inputsChanged, false);
+      assert.equal(restored.build.id, result.build.id);
+      assert.equal(restored.analysis.instances, 0);
+    },
+  });
   await writeFile(join(sample.project, 'src/Library.java'), library.replace('42', '73'));
   await run(['mcp', ...selected, ...build, '--allow-deploy'], {
     timeoutMs,

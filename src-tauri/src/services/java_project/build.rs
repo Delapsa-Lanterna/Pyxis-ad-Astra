@@ -1,11 +1,10 @@
-use super::inputs::{JavaInputExtras, inputs_for_session, source_files};
+use super::inputs::{manual_classpath, source_files};
 use super::process::JAVA_ENCODING;
 use super::tasks::Task;
 use super::{gradle, tasks, unavailable};
 use crate::diagnostics;
 use crate::errors::{AppError, AppResult};
 use crate::io;
-use crate::io::FsRootBoundary;
 use crate::models::java_project::{JavaArtifact, JavaBuildResult, JavaProjectSnapshot};
 use crate::models::{FileVersion, windows_path_key};
 use pyxis_java_analysis::java_path;
@@ -38,37 +37,15 @@ pub(super) fn run(
     control.check()?;
     let entry = control.entry;
     let started = Instant::now();
-    let mut before = stamp(snapshot, &[])?;
-    let classpath = if snapshot.mode == "gradle" {
-        before.extend(
-            snapshot
-                .libraries
-                .iter()
-                .map(|path| io::file_version(Path::new(path)))
-                .collect::<AppResult<Vec<_>>>()?,
-        );
-        snapshot.libraries.clone()
-    } else {
-        let mut inputs = inputs_for_session(&entry.session, &JavaInputExtras::default())?;
-        let boundary = FsRootBoundary::new(Path::new(&snapshot.mod_root), "Build root")?;
-        let output = snapshot
-            .primary_jar
-            .as_ref()
-            .map(|path| boundary.resolve_relative_target(path, "Build output"))
-            .transpose()?;
-        inputs.classpath.retain(|path| {
-            output.as_ref().is_none_or(|output| {
-                windows_path_key(path) != windows_path_key(&output.to_string_lossy())
-            })
-        });
-        before.extend(inputs.jar_versions.into_iter().filter(|version| {
-            inputs
-                .classpath
-                .iter()
-                .any(|path| windows_path_key(path) == windows_path_key(&version.path))
-        }));
-        inputs.classpath
+    let current_classpath = || {
+        if snapshot.mode == "gradle" {
+            Ok(snapshot.libraries.clone())
+        } else {
+            manual_classpath(&entry.session, snapshot)
+        }
     };
+    let classpath = current_classpath()?;
+    let before = stamp(snapshot, &classpath)?;
     let files = source_files(&snapshot.sources)?;
     let id = entry
         .state
@@ -144,7 +121,7 @@ pub(super) fn run(
                 })
             })
             .collect::<AppResult<Vec<_>>>()?;
-        let mut after = stamp(snapshot, &classpath)?;
+        let mut after = stamp(snapshot, &current_classpath()?)?;
         let changed = inputs_changed || before != after;
         for path in extra_inputs {
             let canonical = io::canonical_path(Path::new(&path), "Gradle input")?;

@@ -1,10 +1,10 @@
 use super::configuration::{native_path, walk_project};
-use super::configured_inputs;
+use super::{configured_inputs, snapshot};
 use crate::errors::{AppError, AppResult};
 use crate::io;
 use crate::io::{FsRootBoundary, canonical_path};
-use crate::models::FileVersion;
-use crate::models::ProjectManifest;
+use crate::models::java_project::JavaProjectSnapshot;
+use crate::models::{FileVersion, ProjectManifest, windows_path_key};
 use crate::services::project;
 #[cfg(test)]
 use crate::test_support::work_counts;
@@ -62,9 +62,19 @@ fn require_referenceable_mod(path: &Path, manifests: &[ProjectManifest]) -> AppR
     Ok(())
 }
 
-fn add_manifest(input: &mut JavaInputs, manifest: &ProjectManifest) -> AppResult<()> {
+fn add_manifest(
+    input: &mut JavaInputs,
+    manifest: &ProjectManifest,
+    build: Option<&JavaProjectSnapshot>,
+) -> AppResult<()> {
     let boundary = FsRootBoundary::new(Path::new(&manifest.mod_root), "Java Mod root")?;
-    let (sources, libraries) = configured_inputs(manifest)?;
+    let (sources, libraries) = match build {
+        Some(snapshot) if input.session_id == manifest.session_id => {
+            (Vec::new(), snapshot.libraries.clone())
+        }
+        Some(_) => (Vec::new(), snapshot::reference_libraries(manifest)?),
+        None => configured_inputs(manifest)?,
+    };
     for source in sources {
         append(&mut input.sources, &native_path(&source));
     }
@@ -93,6 +103,34 @@ fn add_manifest(input: &mut JavaInputs, manifest: &ProjectManifest) -> AppResult
 
 /// Captures the ready project's actual game and all currently referenceable Mod inputs.
 pub fn inputs_for_session(session_id: &str, extras: &JavaInputExtras) -> AppResult<JavaInputs> {
+    let mut input = collect(session_id, extras, None)?;
+    input.jar_versions = input
+        .classpath
+        .iter()
+        .map(|path| io::file_version(Path::new(path)))
+        .collect::<AppResult<Vec<_>>>()?;
+    Ok(input)
+}
+
+pub(super) fn manual_classpath(
+    session_id: &str,
+    snapshot: &JavaProjectSnapshot,
+) -> AppResult<Vec<String>> {
+    let mut classpath = collect(session_id, &JavaInputExtras::default(), Some(snapshot))?.classpath;
+    if let Some(output) = &snapshot.primary_jar {
+        let boundary = FsRootBoundary::new(Path::new(&snapshot.mod_root), "Build root")?;
+        let path = boundary.resolve_relative_target(output, "Build output")?;
+        let key = windows_path_key(&path.to_string_lossy());
+        classpath.retain(|path| windows_path_key(path) != key);
+    }
+    Ok(classpath)
+}
+
+fn collect(
+    session_id: &str,
+    extras: &JavaInputExtras,
+    build: Option<&JavaProjectSnapshot>,
+) -> AppResult<JavaInputs> {
     let manifest = project::current_project_manifest(session_id)?;
     let game = manifest.starsector_root.as_ref().ok_or_else(|| {
         AppError::message(
@@ -127,7 +165,7 @@ pub fn inputs_for_session(session_id: &str, extras: &JavaInputExtras) -> AppResu
         .filter_map(|manifest| manifest.mod_info.as_ref()?.get("id")?.as_str())
         .collect();
     for manifest in &manifests {
-        add_manifest(&mut input, manifest)?;
+        add_manifest(&mut input, manifest, build)?;
         if let Some(dependencies) = manifest
             .mod_info
             .as_ref()
@@ -158,7 +196,11 @@ pub fn inputs_for_session(session_id: &str, extras: &JavaInputExtras) -> AppResu
         .collect::<Result<Vec<_>, _>>()?;
     jars.sort();
     for path in jars {
-        if path.extension().is_some_and(|extension| extension == "jar") {
+        if path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("jar"))
+            && path.is_file()
+        {
             let path = canonical_path(&path, "Java game library")?;
             append(&mut input.classpath, &path);
         }
@@ -173,11 +215,6 @@ pub fn inputs_for_session(session_id: &str, extras: &JavaInputExtras) -> AppResu
         require_referenceable_mod(&path, &manifests)?;
         append(&mut input.classpath, &path);
     }
-    input.jar_versions = input
-        .classpath
-        .iter()
-        .map(|path| io::file_version(Path::new(path)))
-        .collect::<AppResult<Vec<_>>>()?;
     Ok(input)
 }
 
