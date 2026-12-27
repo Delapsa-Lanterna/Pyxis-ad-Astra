@@ -26,6 +26,16 @@ use tauri::async_runtime;
 
 pub(crate) mod change_plan;
 
+fn verify_plan_sources(session: &str, expected: &str) -> AppResult<()> {
+    if plan_sources::revision(session)? != expected {
+        return Err(AppError::message(
+            "plan.stale",
+            "Project sources changed during confirmation. Review a fresh plan.",
+        ));
+    }
+    Ok(())
+}
+
 fn stage_plan(
     session: &str,
     operations: &[Value],

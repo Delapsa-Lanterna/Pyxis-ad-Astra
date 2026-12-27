@@ -54,6 +54,44 @@ fn desktop_confirmation_is_after_validation_and_before_the_first_disk_change() {
 }
 
 #[test]
+fn a_core_edit_during_confirmation_invalidates_the_review_before_publication() {
+    let work = project_workspace("plan_confirm_sources");
+    let root = work.join("local");
+    let source = work.join("starsector-core/data/strings/strings.json");
+    fs::create_dir_all(root.join("data/weapons")).unwrap();
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    fs::write(root.join(CSV), TABLE).unwrap();
+    fs::write(&source, r#"{"ui":{"title":"start"}}"#).unwrap();
+    let session = project::open_reader_session(&root, Some(&work))
+        .unwrap()
+        .session_id;
+    let ops = [
+        json!({"operation":"set_field","kind":"weapon","id":"alpha","field":"OPs","expected":"6","value":9}),
+    ];
+    let plan = review(&session, &ops).unwrap();
+    let result = apply(
+        &session,
+        &ops,
+        plan["planId"].as_str().unwrap(),
+        &AtomicBool::new(false),
+        false,
+        |changes| {
+            assert_eq!(changes.len(), 1);
+            fs::write(&source, r#"{"ui":{"title":"after"}}"#).unwrap();
+            Ok(())
+        },
+    );
+    assert_eq!(
+        fs::read_to_string(&source).unwrap(),
+        r#"{"ui":{"title":"after"}}"#
+    );
+    assert_eq!(fs::read_to_string(root.join(CSV)).unwrap(), TABLE);
+    assert_eq!(result.unwrap_err().code(), "plan.stale");
+    project_sync::release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
 fn selecting_an_existing_spec_needs_delete_permission_when_it_removes_the_original() {
     let root = project_workspace("implicit_delete");
     fs::create_dir_all(root.join("data/weapons")).unwrap();

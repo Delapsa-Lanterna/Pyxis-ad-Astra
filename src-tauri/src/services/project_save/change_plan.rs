@@ -148,6 +148,7 @@ struct Staged {
     builder: FileChangeSetBuilder,
     files: Vec<File>,
     identities: Vec<EntityIdentityChange>,
+    sources: String,
     review: Value,
 }
 
@@ -188,6 +189,7 @@ fn stage(manifest: &ProjectManifest, operations: &[Value]) -> AppResult<Staged> 
     Ok(Staged {
         builder,
         files,
+        sources,
         review,
         identities,
     })
@@ -238,6 +240,7 @@ pub(crate) fn apply(
             builder,
             files,
             identities,
+            sources,
             ..
         } = reviewed(&manifest, operations, id)?;
         // An associated-spec rename can reuse a file and remove its predecessor.
@@ -269,8 +272,10 @@ pub(crate) fn apply(
             ));
         }
         confirm(builder.staged_changes())?;
-        // A desktop round trip may outlive a root replacement or a client cancellation.
+        // Recheck non-target inputs as well. They can change while the desktop
+        // is obtaining approval, without changing the bytes guarded by the builder.
         project::current_project_manifest(session)?;
+        project_save::verify_plan_sources(session, &sources)?;
         if cancelled.load(Ordering::Acquire) {
             return Err(AppError::message(
                 "plan.cancelled",
