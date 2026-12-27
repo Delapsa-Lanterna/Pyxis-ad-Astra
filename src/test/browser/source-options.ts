@@ -6,7 +6,12 @@ import { csvListValues } from '@/domain/schema/csv-value-validation';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { valueCatalog } from '@/domain/schema/value-catalogs';
 import { isRowData } from '@/shared/lib/row-data';
-import { CONFIG_FIELD_SOURCES, isConfigFieldSource, parseCsvFieldSource } from '@/domain/schema/schema-source-definitions';
+import {
+  CONFIG_FIELD_SOURCES,
+  configFieldSection,
+  isConfigFieldSource,
+  parseCsvFieldSource,
+} from '@/domain/schema/schema-source-definitions';
 import type { GameSource } from './project';
 
 interface Group {
@@ -216,8 +221,9 @@ export function gameSourceOptions(groups: Group[], query: string) {
     }
     if (isConfigFieldSource(query)) {
       const data = JSON.parse(source.textFiles.get(source.manifest.modRoot + '/' + CONFIG_FIELD_SOURCES[query]) ?? '{}') as T.RowData;
-      const entries = query === 'config:designTypes' ? ((data.designTypeColors as T.RowData) ?? {}) : data;
-      for (const value of Object.keys(entries)) if (query !== 'config:sounds' || value !== 'music') add(value);
+      const section = configFieldSection(query);
+      const entries = section === null ? data : data[section];
+      for (const value of Object.keys(entries ?? {})) if (query !== 'config:sounds' || value !== 'music') add(value);
     } else if (parsed) {
       const { table, column } = parsed;
       const specKind = associatedSpecKind(table);

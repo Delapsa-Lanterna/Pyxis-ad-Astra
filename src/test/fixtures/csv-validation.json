@@ -1,0 +1,109 @@
+{
+  "ships": {
+    "valid": { "id": "s", "mass": "2.5F", "shield type": "NONE", "hints": "CARRIER, COMBAT", "hitpoints": "1e2" },
+    "invalid": { "mass": "  ", "shield type": "VOID", "hints": "CARRIER, BAD", "hitpoints": "1.0000000000000001" },
+    "fields": ["hitpoints", "mass", "shield type", "hints"]
+  },
+  "weapons": {
+    "valid": { "name": "Gun", "id": "w", "OPs": "0x1p1", "ammo": "2147483647", "range": "2.5f", "burst size": "2.625", "type": "OTHER" },
+    "invalid": { "OPs": "1.5", "ammo": "2147483648", "range": "Infinity", "burst size": "bad", "type": "other" },
+    "fields": ["range", "OPs", "ammo", "type", "burst size"]
+  },
+  "wings": {
+    "valid": { "id": "test_wing", "variant": "v", "formation": "CLAW", "num": "2.0", "role": "FIGHTER", "role desc": "", "refit": "12.5" },
+    "invalid": { "variant": "", "formation": "claw", "num": "1.25", "role": "invalid", "refit": "" },
+    "fields": ["variant", "formation", "num", "role", "refit"]
+  },
+  "hullmods": {
+    "valid": {
+      "id": "h",
+      "name": "Mod",
+      "cost_frigate": "1",
+      "cost_dest": "2",
+      "cost_cruiser": "3",
+      "cost_capital": "4",
+      "script": "test.Mod",
+      "desc": "%2$s %<s %s %%"
+    },
+    "invalid": { "cost_frigate": "", "cost_dest": "-2147483649", "script": " ", "desc": "%11$s" },
+    "fields": ["cost_frigate", "cost_dest", "script", "desc"]
+  },
+  "shipSystems": {
+    "valid": { "name": "System", "id": "sys", "max uses": "-2147483648", "noFiring": "False" },
+    "invalid": { "max uses": "2e-1", "noFiring": "yes" },
+    "fields": ["max uses", "noFiring"]
+  },
+  "industries": {
+    "valid": { "id": "i", "name": "Industry", "plugin": "test.Industry", "order": "2D", "disruptDanger": "LOW" },
+    "invalid": { "plugin": "", "order": "2.5", "disruptDanger": "4" },
+    "fields": ["plugin", "order", "disruptDanger"]
+  },
+  "skills": {
+    "valid": { "id": "k", "name": "Skill", "description": "", "icon": "", "order": "1.5", "tier": "1" },
+    "invalid": { "order": "NaN", "tier": "0.01" },
+    "fields": ["order", "tier"]
+  },
+  "abilities": {
+    "valid": { "id": "a", "name": "Ability", "plugin": "test.Ability", "icon": "", "unlockedAtStart": "TRUE", "type": "custom" },
+    "invalid": { "plugin": "", "unlockedAtStart": "1" },
+    "fields": ["unlockedAtStart", "plugin"]
+  },
+  "commodities": {
+    "valid": {
+      "id": "c",
+      "name": "Cargo",
+      "demand class": "",
+      "price variability": "4",
+      "origin": "",
+      "icon": "",
+      "sound id": "",
+      "sound id drop": "",
+      "stack size": "1",
+      "order": ".25"
+    },
+    "invalid": { "price variability": "4.5", "stack size": "1.5", "order": "" },
+    "fields": ["price variability", "stack size", "order"]
+  },
+  "specialItems": {
+    "valid": {
+      "id": "item",
+      "name": "Item",
+      "icon": "",
+      "sound id": "",
+      "sound id drop": "",
+      "plugin": "test.Item",
+      "plugin params": "",
+      "desc": "",
+      "stack size": "1",
+      "order": "1",
+      "baseRaidDanger": "NONE"
+    },
+    "invalid": { "stack size": "", "baseRaidDanger": "4", "order": "1fD" },
+    "fields": ["stack size", "baseRaidDanger", "order"]
+  },
+  "submarkets": {
+    "valid": { "id": "market", "name": "Market", "faction": "", "script": "test.Market", "icon": "", "order": "0.75" },
+    "invalid": { "script": "", "order": "bad" },
+    "fields": ["script", "order"]
+  },
+  "marketConditions": {
+    "valid": { "id": "condition", "name": "Condition", "script": "test.Condition", "icon": "", "planetary": "true" },
+    "invalid": { "script": "", "planetary": "1" },
+    "fields": ["planetary", "script"]
+  },
+  "corvusSpawnpoints": {
+    "valid": { "faction": "f", "system": "Alpha", "entityID": "station" },
+    "invalid": { "system": "", "entityID": " " },
+    "fields": ["system", "entityID"]
+  },
+  "simOpponents": {
+    "valid": { "variant id": "opponent" },
+    "invalid": { "variant id": " " },
+    "fields": ["variant id"]
+  },
+  "descriptions": {
+    "valid": { "id": "d", "type": "SHIP", "text1": "Sample" },
+    "invalid": { "type": "bad" },
+    "fields": ["type"]
+  }
+}

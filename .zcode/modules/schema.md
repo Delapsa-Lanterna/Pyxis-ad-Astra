@@ -8,6 +8,7 @@
 
 ### 拥有
 
+- `schemas/config-field-sources.json`：配置候选来源名称、相对路径和对象分组。
 - `schemas/csv/`：CSV 列 schema 资产。
 - `schemas/custom-entities.schema.json`：自定义星图实体字段和动态属性的字段模式资产。
 - `schemas/default-ship-roles.schema.json`：默认舰船角色组及装配权重的字段模式资产。
@@ -33,9 +34,10 @@
 - `schemas/strings.schema.json`：分组字符串与根级文本的文件表单。
 - `schemas/value-catalogs/`：按取值作用域维护固定值、已知标签的名称、说明与数字模板。
 - `schemas/variant.schema.json`：装配字段模式资产。
-- `src-tauri/src/domain/csv_column_order.rs`：从唯一 CSV schema 提取标准列并维护补列顺序。
-- `src-tauri/src/domain/schema.rs`：字段完整性、分支、类型和条件校验。
-- `src-tauri/src/domain/schema_sources.rs`：配置字段来源、相对路径及对象分组声明。
+- `src-tauri/src/domain/csv_column_order.rs`：CSV 资产注册、逐列约束投影、标准列与补列顺序。
+- `src-tauri/src/domain/schema.rs`：实体种类对应的字段定义、完整性、分支、类型和条件校验。
+- `src-tauri/src/domain/schema/`：CSV 逐列类型、选项、引用来源及原文值检查。
+- `src-tauri/src/domain/schema_sources.rs`：配置字段来源声明的原生读取。
 - `src-tauri/src/domain/value_catalogs.rs`：按 CSV 字段声明装配取值目录、名称、说明与数字模板。
 - `src/domain/schema/`：字段与列资产加载、来源声明、值及结构纯规则。
 
@@ -83,7 +85,8 @@
 ### 标准列与校验
 
 1. 正式表头回退和表格排序读取所属 schema 的 columns 顺序。
-2. 字段值与来源声明交给所属纯规则，Rust 保存校验读取对应字段资产。
+2. 浏览器和原生注册表将分组约束投影到各列，字段说明、类型检查和标准列顺序消费同一份列定义。
+3. 实体的字段说明和内容校验按实体种类取得已展开引用的文件定义。
 
 ## 规范
 
@@ -105,7 +108,7 @@
 - 对象键、条目数量、互斥字段及条件必填必须分别消费 `keySchema`、`minEntries`、`minEntriesWhenComplete`、`maxEntries`、`exclusiveKeys` 与 `requiredWhen`；完整内容采用完整态最小条数，局部内容采用普通最小条数，结构动作共同消费有效约束。
 - 嵌套字段与键值输出必须保留自有业务键；字段路径读取只允许消费自有属性，构造可写字典采用无原型对象。
 - 字段定义及来源声明必须只消费本模块纯规则和公共契约，严禁依赖字段编辑运行态、业务查询或保存协调。
-- 配置字段来源消费前后端对应的 CONFIG_FIELD_SOURCES，来源名称、相对路径和对象分组保持一致。
+- 配置字段来源必须从同一份配置来源资产读取名称、项目内路径和可选对象分组，候选读取与失效判定共同消费该声明。
 - Spec 字段、分组、取值与保存约束必须声明在 schemas 资产；定义、嵌套与分支的来源共同校验，展示条件支持当前文档路径、正数判断与任一分支。
 - 静态字段定义合并必须消费当前 Core 根的发现结果，发现失败时保留静态 schema。
 - 取值目录必须按语义作用域拆分，字段通过 `optionCatalog` 引用；固定可用值及顺序由 `options` 声明，开放标签推荐值及模板顺序分别由 `suggestions` 与 `optionPatterns` 声明；目录只维护值的名称、说明及模板内容。

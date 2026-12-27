@@ -3,9 +3,16 @@ import { createPinia, setActivePinia } from 'pinia';
 import { TABLE_KEYS, type CsvTableKey } from '@/shared/types';
 import { csvIdentityColumn } from '@/shared/lib/starsector';
 import { csvDraftRow, csvTableIndex } from '@/test/fixtures/csv-row';
+import validationCases from '@/test/fixtures/csv-validation.json';
 import { sessionUpdateFixture } from '@/test/fixtures/write-result';
 import { useCsvEditorStore } from '@/stores/csv-editor.store';
-import { csvDocumentChecks, csvTableIssues as allTableIssues, csvValidationDefinitions, csvValidationSnapshot } from './csv-validation';
+import {
+  csvDocumentChecks,
+  csvTableIssues as allTableIssues,
+  csvTableProblems,
+  csvValidationDefinitions,
+  csvValidationSnapshot,
+} from './csv-validation';
 const csvTableIssues: typeof allTableIssues = (state) => allTableIssues(state).filter((issue) => issue.code === 'csv.identity_duplicate');
 import {
   applyCsvDraftEdit,
@@ -32,6 +39,15 @@ function document(table: CsvTableKey = 'ships') {
 }
 
 describe('CSV table-specific validation', () => {
+  it.each(TABLE_KEYS)('matches the shared save validation cases for %s', (table) => {
+    const { valid, invalid, fields } = validationCases[table];
+    const check = (data: Record<string, string>) =>
+      csvTableProblems(table, [csvDraftRow(data, 'row')], Object.keys(valid), null)
+        .filter((issue) => issue.severity === 'error')
+        .map((issue) => issue.path);
+    expect(check(valid)).toEqual([]);
+    expect(check({ ...valid, ...invalid })).toEqual(fields.map((field) => 'row/' + field));
+  });
   it('excludes disabled skill IDs from duplicate checks without changing other tables', () => {
     const rows = [row('#archived', 0), row('#archived', 1)];
     expect(csvValidationDefinitions.skills.validate(rows)).toEqual([]);

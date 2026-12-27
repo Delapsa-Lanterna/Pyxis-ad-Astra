@@ -24,16 +24,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 fn content_schema(kind: EntityKind) -> Option<&'static Value> {
-    Some(parsers::bundled_schema(match kind {
-        EntityKind::Ship => "spec-ship",
-        EntityKind::Weapon => "spec-weapon",
-        EntityKind::Projectile => "spec-projectile",
-        EntityKind::System => "spec-system",
-        EntityKind::Faction => "faction",
-        EntityKind::Variant => "variant",
-        EntityKind::Skin => "skin",
-        EntityKind::Skill | EntityKind::Mission => return None,
-    }))
+    match kind {
+        EntityKind::Skill | EntityKind::Mission => None,
+        _ => Some(parsers::bundled_schema(schema::entity_schema_id(kind))),
+    }
 }
 pub(in crate::services::project) fn validate_entity_content_in(
     session: &ProjectSession,

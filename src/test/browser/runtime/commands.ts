@@ -33,7 +33,7 @@ import { catalogResult } from '../queries';
 import { createBrowserModel, type BrowserModel } from '../model';
 import { emit } from './events';
 import { MISC_CONFIG_FILES, miscConfigDefinition } from '@/domain/misc-config';
-import { CONFIG_FIELD_SOURCES, isConfigFieldSource } from '@/domain/schema/schema-source-definitions';
+import { CONFIG_FIELD_SOURCES, configFieldSection, isConfigFieldSource } from '@/domain/schema/schema-source-definitions';
 import type { RowData } from '@/shared/types';
 
 let model: BrowserModel;
@@ -271,7 +271,8 @@ export async function dispatch(command: string, args: Record<string, unknown>, m
       const source = (args.payload as { source: string }).source;
       if (isConfigFieldSource(source)) {
         const data = model.miscFiles.find((file) => file.relPath === CONFIG_FIELD_SOURCES[source])?.data as RowData | undefined;
-        const values = Object.keys((source === 'config:designTypes' ? data?.designTypeColors : data) ?? {}).filter(
+        const section = configFieldSection(source);
+        const values = Object.keys((section === null ? data : data?.[section]) ?? {}).filter(
           (key) => source !== 'config:sounds' || key !== 'music',
         );
         const core = {

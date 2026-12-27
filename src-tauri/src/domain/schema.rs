@@ -1,10 +1,31 @@
 use crate::errors::{AppError, AppResult, ErrorLocation, FieldProblem};
+use crate::models::EntityKind;
 use crate::models::file_content::PreparedValue;
 use crate::models::file_content::{ChildFormats, JsonTarget, OutputFormat};
 use crate::models::file_value::{Text, Value as FileValue};
 use crate::parsers::game::number;
 use serde_json::{Map, Value};
 use std::iter;
+
+pub(crate) mod csv;
+#[cfg(test)]
+mod csv_tests;
+
+/// Maps a file entity to its bundled definition for inspection and validation.
+pub(crate) fn entity_schema_id(kind: EntityKind) -> &'static str {
+    match kind {
+        EntityKind::Ship => "spec-ship",
+        EntityKind::Weapon => "spec-weapon",
+        EntityKind::Projectile => "spec-projectile",
+        EntityKind::System => "spec-system",
+        EntityKind::Faction => "faction",
+        EntityKind::Variant => "variant",
+        EntityKind::Skin => "skin",
+        EntityKind::Skill => "skill",
+        EntityKind::Mission => "mission",
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum ScalarKind {
     Text,
@@ -32,7 +53,7 @@ impl ScalarRule {
             ScalarKind::Integer | ScalarKind::Float => {
                 let raw = input.trim();
                 let raw = raw.trim_suffix(['f', 'F', 'd', 'D']);
-                let unsigned = raw.trim_start_matches(['+', '-']);
+                let unsigned = raw.trim_prefix(['+', '-']);
                 let hex = unsigned.starts_with("0x") || unsigned.starts_with("0X");
                 let parsed = if hex {
                     number::hex_float(raw)

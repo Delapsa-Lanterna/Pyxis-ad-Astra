@@ -272,8 +272,7 @@ fn config_source_option_groups(
     session: &ProjectSession,
     source: &str,
 ) -> AppResult<Option<Vec<SourceOptionGroup>>> {
-    let Some((_, relative, section)) = CONFIG_FIELD_SOURCES.iter().find(|(id, _, _)| *id == source)
-    else {
+    let Some(declaration) = CONFIG_FIELD_SOURCES.get(source) else {
         return Ok(None);
     };
     let mut roots = vec![(
@@ -287,7 +286,7 @@ fn config_source_option_groups(
     let mut groups = Vec::new();
     for (root, origin) in roots {
         let mut sources = SourceReader::new(&root)?;
-        let path = sources.path(relative)?;
+        let path = sources.path(declaration.path)?;
         if !path.exists() {
             continue;
         }
@@ -301,7 +300,7 @@ fn config_source_option_groups(
         } else {
             sources.json(&path)?
         };
-        let entries = if let Some(section) = section {
+        let entries = if let Some(section) = declaration.section {
             let Some(value) = data.get(section) else {
                 continue;
             };
@@ -1020,7 +1019,8 @@ mod tests {
         }
         let mut trace = PerformanceTrace::new("catalog.open");
         let manifest = open_project_session_traced(&local, Some(&root), &mut trace).unwrap();
-        for &(source, relative, section) in CONFIG_FIELD_SOURCES {
+        for (&source, declaration) in CONFIG_FIELD_SOURCES.iter() {
+            let relative = declaration.path;
             assert!(
                 query_source_option_catalog(&manifest.session_id, source)
                     .unwrap()
@@ -1035,7 +1035,7 @@ mod tests {
                     values["plain"] = serde_json::json!([]);
                     values["music"] = serde_json::json!({"track":[]});
                 }
-                if let Some(key) = section {
+                if let Some(key) = declaration.section {
                     serde_json::json!({key:values})
                 } else {
                     values

@@ -1,0 +1,7 @@
+{
+  "config:sounds": { "path": "data/config/sounds.json", "section": null },
+  "config:designTypes": { "path": "data/config/settings.json", "section": "designTypeColors" },
+  "config:hullStyles": { "path": "data/config/hull_styles.json", "section": null },
+  "config:engineStyles": { "path": "data/config/engine_styles.json", "section": null },
+  "config:shipRoleGroups": { "path": "data/world/factions/default_ship_roles.json", "section": null }
+}

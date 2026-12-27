@@ -1,12 +1,13 @@
 import { TABLE_KEYS, type CsvTableKey, type ProjectInvalidation, type InvalidatedQueryScope } from '@/shared/types';
+import declarations from '../../../schemas/config-field-sources.json';
 
-export const CONFIG_FIELD_SOURCES = {
-  'config:sounds': 'data/config/sounds.json',
-  'config:designTypes': 'data/config/settings.json',
-  'config:hullStyles': 'data/config/hull_styles.json',
-  'config:engineStyles': 'data/config/engine_styles.json',
-  'config:shipRoleGroups': 'data/world/factions/default_ship_roles.json',
-} as const;
+export const CONFIG_FIELD_SOURCES = Object.fromEntries(
+  Object.entries(declarations).map(([source, declaration]) => [source, declaration.path]),
+) as Record<keyof typeof declarations, string>;
+
+export function configFieldSection(source: keyof typeof declarations): string | null {
+  return declarations[source].section;
+}
 
 export const ENTITY_FIELD_SOURCES = ['csv:projectiles.id', 'csv:variants.variantId', 'csv:factions.id'] as const;
 export function isEntityFieldSource(source: string | undefined | null): boolean {

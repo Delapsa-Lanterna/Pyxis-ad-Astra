@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import backendSources from '../../../src-tauri/src/domain/schema_sources.rs?raw';
 import entityDefinitions from '../../../src-tauri/src/services/project/definitions/entity_definitions.rs?raw';
 import { getCsvColumnSchemas } from './csv-schema-registry';
 import { TABLE_KEYS } from '@/shared/types';
 import {
   CONFIG_FIELD_SOURCES,
+  configFieldSection,
   ENTITY_FIELD_SOURCES,
   parseCsvFieldSource,
   isCsvFieldSource,
@@ -69,10 +69,11 @@ describe('field source definitions', () => {
     expect(isEntityFieldSource(source)).toBe(true);
     expect(isCsvFieldSource(source)).toBe(false);
   });
-  it('uses the same configuration source names and paths in both languages', () => {
-    const entries = [...backendSources.matchAll(/\(\s*"(config:[^"]+)"\s*,\s*"([^"]+)"/g)].map((match) => [match[1], match[2]]);
-    expect(entries).toHaveLength(5);
-    expect(CONFIG_FIELD_SOURCES).toEqual(Object.fromEntries(entries));
+  it('uses the declared paths and object sections for every configuration source', () => {
+    expect(Object.keys(CONFIG_FIELD_SOURCES)).toHaveLength(5);
+    expect(CONFIG_FIELD_SOURCES['config:designTypes']).toBe('data/config/settings.json');
+    expect(configFieldSection('config:designTypes')).toBe('designTypeColors');
+    expect(configFieldSection('config:sounds')).toBeNull();
     for (const source of Object.keys(CONFIG_FIELD_SOURCES)) expect(isConfigFieldSource(source)).toBe(true);
     expect(isConfigFieldSource('config:unknown')).toBe(false);
     expect(isEntityFieldSource('csv:ships.id')).toBe(false);
