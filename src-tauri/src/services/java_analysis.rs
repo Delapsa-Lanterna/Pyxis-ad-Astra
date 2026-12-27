@@ -97,9 +97,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, java: &Path) -> AppResult<String> {
     let manager = app.state::<Arc<ComponentManagement>>();
     let _guard = manager.analysis_guard()?;
     let java = canonical_path(java, "Java executable")?;
-    app.state::<Arc<AnalysisRuntime>>()
-        .start(&java)
-        .map_err(Into::into)
+    manager.start_instance(&java)
 }
 
 pub fn close<R: Runtime>(app: &AppHandle<R>, instance: &str) -> AppResult<()> {

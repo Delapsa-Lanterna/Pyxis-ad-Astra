@@ -1,3 +1,4 @@
+use super::management::ComponentManagement;
 use super::requests::checked_response;
 use super::{close, initialize_at, paths, register, request as request_typed, shutdown, start};
 use crate::diagnostics;
@@ -78,6 +79,24 @@ fn live_adapter_routes_configuration_diagnostics_and_shutdown() {
         .state::<Arc<AnalysisRuntime>>()
         .import(&archive)
         .unwrap();
+    let absent = work.join("missing-java.exe");
+    let missing = start(handle, &absent).unwrap_err();
+    assert_eq!(missing.code(), "java_analysis.java_start");
+    let reported = missing.location().unwrap().path.as_deref().unwrap();
+    assert_eq!(Path::new(reported).file_name(), absent.file_name());
+    assert_eq!(
+        Path::new(reported).parent().unwrap(),
+        work.canonicalize().unwrap()
+    );
+    let snapshot = handle
+        .state::<Arc<ComponentManagement>>()
+        .snapshot()
+        .unwrap();
+    assert_eq!(snapshot.installation, "installed");
+    assert_eq!(snapshot.instances, 0);
+    assert_eq!(fs::read_dir(paths(handle).workspaces).unwrap().count(), 0);
+    let logs = fs::read_dir(paths(handle).logs).unwrap().count();
+    assert_eq!(logs, 1);
     let first = start(handle, java).unwrap();
     let second = start(handle, java).unwrap();
     let result = request_typed(
@@ -136,7 +155,7 @@ fn live_adapter_routes_configuration_diagnostics_and_shutdown() {
     assert!(paths(handle).workspaces.join(&second).exists());
     shutdown(handle).unwrap();
     assert_eq!(fs::read_dir(paths(handle).workspaces).unwrap().count(), 0);
-    assert_eq!(fs::read_dir(paths(handle).logs).unwrap().count(), 2);
+    assert_eq!(fs::read_dir(paths(handle).logs).unwrap().count(), logs + 2);
     let events = events.lock().unwrap();
     assert!(events.iter().any(|event| {
         event.code.as_deref() == Some("java_analysis.request")

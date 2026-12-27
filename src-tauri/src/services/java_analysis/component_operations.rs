@@ -1,4 +1,5 @@
 use super::{ComponentManagement, ManagementAction, ManagementOperation};
+use crate::diagnostics;
 use crate::errors::{AppError, AppResult};
 use crate::io::canonical_path;
 use crate::services::java_analysis::environment::probe_java;
@@ -8,47 +9,84 @@ use pyxis_java_analysis::versions::DEFAULT_LANGUAGE;
 use pyxis_java_analysis::{AnalysisRequest, Error as AnalysisError, java_path};
 use serde_json::json;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 use std::time::Instant;
+
+fn dependency_status(error: &AnalysisError) -> Option<&'static str> {
+    match error {
+        AnalysisError::DependenciesMissing { .. } => Some("missing"),
+        AnalysisError::DependenciesMismatch { .. } => Some("incompatible"),
+        AnalysisError::DependenciesDamaged { .. } => Some("damaged"),
+        _ => None,
+    }
+}
+
+fn directory_size(path: &Path) -> AppResult<u64> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(AppError::from(error).at_path(path)),
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            return Err(AppError::message(
+                "java_analysis.staging_link",
+                "Dependency directory links are unsupported",
+            )
+            .at_path(path));
+        }
+        Ok(_) => {}
+    }
+    let mut bytes = 0;
+    for entry in fs::read_dir(path).map_err(|error| AppError::from(error).at_path(path))? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        bytes += if kind.is_dir() || kind.is_symlink() {
+            directory_size(&entry.path())?
+        } else {
+            entry.metadata()?.len()
+        };
+    }
+    Ok(bytes)
+}
 
 impl ComponentManagement {
     pub(super) fn inspect(&self) -> AppResult<(String, u64, u64)> {
         let installation = match self.runtime.verify_dependencies() {
             Ok(()) => "installed",
-            Err(AnalysisError::DependenciesMissing { .. }) => "missing",
-            Err(AnalysisError::DependenciesMismatch { .. }) => "incompatible",
-            Err(AnalysisError::DependenciesDamaged { .. }) => "damaged",
-            Err(error) => return Err(error.into()),
+            Err(error) => dependency_status(&error).ok_or(error)?,
         };
+        self.inventory(installation)
+    }
+    fn inventory(&self, installation: &str) -> AppResult<(String, u64, u64)> {
         let root = self.runtime.dependency_directory()?;
         let stage = root.join(format!("{}.staging", self.runtime.package().version));
-        fn size(path: &Path) -> AppResult<u64> {
-            if !path.exists() {
-                return Ok(0);
-            }
-            let mut bytes = 0;
-            for entry in fs::read_dir(path)? {
-                let entry = entry?;
-                let kind = entry.file_type()?;
-                if kind.is_symlink() {
-                    return Err(AppError::message(
-                        "java_analysis.staging_link",
-                        "Dependency directory links are unsupported",
-                    ));
-                }
-                bytes += if kind.is_dir() {
-                    size(&entry.path())?
-                } else {
-                    entry.metadata()?.len()
-                };
-            }
-            Ok(bytes)
-        }
         Ok((
             installation.into(),
-            size(&stage)?,
-            size(&root.join(&self.runtime.package().version))?,
+            directory_size(&stage)?,
+            directory_size(&root.join(&self.runtime.package().version))?,
         ))
+    }
+    // Startup has already verified the locked files. Publish that observation to
+    // current and future settings subscribers without starting a second operation.
+    pub(crate) fn start_instance(&self, java: &Path) -> AppResult<String> {
+        let result = self.runtime.start(java);
+        let status = match &result {
+            Ok(_) | Err(AnalysisError::JavaStart { .. }) => Some("installed"),
+            Err(error) => dependency_status(error),
+        };
+        if let Some(status) = status {
+            let inspection = self.inventory(status);
+            match self.state() {
+                Ok(mut state) => {
+                    if !state.closed && state.snapshot.apply_inspection(inspection) {
+                        Self::publish(&mut state);
+                    }
+                }
+                Err(error) => {
+                    diagnostics::fault("java_analysis.management_inspection", error, json!({}))
+                }
+            }
+        }
+        result.map_err(Into::into)
     }
     pub(super) fn perform(&self, operation: &ManagementOperation) -> AppResult<()> {
         let action = &operation.action;
@@ -75,7 +113,7 @@ impl ComponentManagement {
                 let started = Instant::now();
                 let mut environment = probe_java(Path::new(java_path), control)?;
                 if matches!(action, ManagementAction::Test { .. }) {
-                    let instance = self.runtime.start(Path::new(java_path))?;
+                    let instance = self.start_instance(Path::new(java_path))?;
                     let result = (|| -> AppResult<()> {
                         control.check()?;
                         let response = self.runtime.request(

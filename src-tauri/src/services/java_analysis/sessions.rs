@@ -101,7 +101,6 @@ pub fn start_for_session<R: Runtime>(
     }
     let instance = state.instance.clone();
     drop(state);
-    let runtime = app.state::<Arc<AnalysisRuntime>>();
     let instance = match instance {
         Some(instance) => instance,
         None => {
@@ -110,7 +109,7 @@ pub fn start_for_session<R: Runtime>(
                 selected.as_deref().map(Path::new).unwrap_or(java),
                 "Java executable",
             )?;
-            let instance = runtime.start(&java)?;
+            let instance = manager.start_instance(&java)?;
             SESSIONS
                 .lock()
                 .map_err(|_| {

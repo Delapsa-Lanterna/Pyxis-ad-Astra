@@ -56,6 +56,36 @@ pub struct ManagementSnapshot {
     pub error: Option<String>,
 }
 
+impl ManagementSnapshot {
+    fn apply_inspection(&mut self, inspection: AppResult<(String, u64, u64)>) -> bool {
+        match inspection {
+            Ok((installation, staged_bytes, installed_bytes)) => {
+                let changed = self.installation != installation
+                    || self.staged_bytes != staged_bytes
+                    || self.installed_bytes != installed_bytes;
+                self.installation = installation;
+                self.staged_bytes = staged_bytes;
+                self.installed_bytes = installed_bytes;
+                changed
+            }
+            Err(error) => {
+                let message = error.to_string();
+                diagnostics::fault(
+                    "java_analysis.management_inspection",
+                    error,
+                    json!({"operationKey":self.operation_key}),
+                );
+                self.installation = "unchecked".into();
+                self.staged_bytes = 0;
+                self.installed_bytes = 0;
+                self.phase = "failed".into();
+                self.error = Some(message);
+                true
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct ManagementSubmission {
     pub operation_key: String,
@@ -474,22 +504,8 @@ impl ComponentManagement {
             }
             .into();
             state.snapshot.error = if cancelled { None } else { error_message };
-            match inspection {
-                Some(Ok((installation, staged_bytes, installed_bytes))) => {
-                    state.snapshot.installation = installation;
-                    state.snapshot.staged_bytes = staged_bytes;
-                    state.snapshot.installed_bytes = installed_bytes;
-                }
-                Some(Err(error)) => {
-                    diagnostics::fault(
-                        "java_analysis.management_inspection",
-                        AppError::message("java_analysis.inspection_failed", error.to_string()),
-                        json!({"operationKey":operation.key}),
-                    );
-                    state.snapshot.phase = "failed".into();
-                    state.snapshot.error = Some(error.to_string());
-                }
-                None => {}
+            if let Some(inspection) = inspection {
+                state.snapshot.apply_inspection(inspection);
             }
             match counts {
                 Ok((instances, projects)) => {

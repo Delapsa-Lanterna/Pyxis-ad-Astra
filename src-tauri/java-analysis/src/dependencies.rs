@@ -140,16 +140,19 @@ fn other_inventory(root: &Path) -> Result<Option<String>> {
         let Some(version) = name.to_str() else {
             continue;
         };
-        if !version.starts_with("jdt-")
-            || !version.rsplit_once('-').is_some_and(|(_, hash)| {
-                hash.len() == 16 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-            })
+        let Some((prefix, hash)) = version.rsplit_once('-') else {
+            continue;
+        };
+        if !prefix.starts_with("jdt-")
+            || hash.len() != 16
+            || !hash.bytes().all(|byte| byte.is_ascii_hexdigit())
         {
             continue;
         }
         if let Ok(manifest) = read_manifest(&entry.path())
             && manifest.version == version
             && !manifest.files.is_empty()
+            && encode(Sha256::digest(serde_json::to_vec(&manifest.files)?)).starts_with(hash)
         {
             return Ok(Some(manifest.version));
         }
