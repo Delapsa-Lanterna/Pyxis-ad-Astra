@@ -52,28 +52,58 @@ export function variantOrder(
   if (!record) return [];
   const layers = localOnly ? undefined : record.composition?.layers;
   if (Array.isArray(data)) {
-    const entries = (item: FileValue | undefined) => keys(key === 'weaponGroups' ? field(item, 'weapons') : item);
-    const identities = (names: string[]) => JSON.stringify(names.toSorted());
-    let byKeys: Map<string, string[]> | undefined;
+    const fields = (item: FileValue | undefined) => (key === 'weaponGroups' ? field(item, 'weapons') : item);
+    const identity = (names: string[]) => JSON.stringify(names.toSorted());
+    let byKeys: Map<string, FileValue[]> | undefined;
+    let length = 0;
     return data.map((item, index) => {
       const slots = key === 'weaponGroups' && isRowData(item) ? item.weapons : item;
       if (!isRowData(slots) || !Object.keys(slots).some(isIndexKey)) return [];
-      const prior = entries(original(record, [key, String(index)], localOnly));
-      const identity = identities(Object.keys(slots));
-      if (identity === identities(prior)) return prior;
-      // An earlier deletion moves the whole item. A replacement can also pull it from a lower layer.
+      const names = Object.keys(slots);
+      // A replacement can pull entries from lower layers. Each source entry can supply its order only once.
       if (!byKeys) {
         byKeys = new Map();
-        for (const source of [...(layers?.map((_, i) => record.variantLayers?.[i]) ?? []), record.document?.content]) {
-          const group = field(source, key);
-          if (group?.kind === 'array')
-            for (const previous of group.value) {
-              const names = entries(previous);
-              byKeys.set(identities(names), names);
-            }
+        const local = field(record.document?.content, key);
+        const override = layers?.findLastIndex((layer) => layer.replace) ?? -1;
+        const sources = (layers ?? []).map((_, i) => field(record.variantLayers?.[i], key));
+        let active = [...sources, local];
+        if (record.composition?.replace && local?.kind === 'array') active = [local];
+        else if (override >= 0) active = [sources[override]];
+        for (const [i, group] of active.entries()) {
+          if (group?.kind !== 'array') continue;
+          const first = group.value[0];
+          const clears = i > 0 && first?.kind === 'text' && first.value === 'core_clearArray';
+          if (clears) byKeys.clear();
+          length = clears ? group.value.length - 1 : length + group.value.length;
+          for (const entry of group.value) {
+            const saved = fields(entry);
+            if (!saved) continue;
+            const id = identity(keys(saved));
+            const bucket = byKeys.get(id) ?? [];
+            bucket.push(saved);
+            byKeys.set(id, bucket);
+          }
+        }
+        for (const entries of byKeys.values()) entries.reverse();
+      }
+      const matches = byKeys.get(identity(names));
+      if (!matches?.length) return keys(fields(original(record, [key, String(index)], localOnly)));
+      let chosen = matches.length - 1;
+      // Unchanged assignments distinguish repeated slot sets after a removal, even across later edits.
+      if (length !== data.length && chosen > 0) {
+        let best = 0;
+        for (let i = chosen; i >= 0; i--) {
+          const saved = projectJsonValue(matches[i]!);
+          if (!isRowData(saved)) continue;
+          const count = names.filter((slot) => saved[slot] === slots[slot]).length;
+          if (count > best) {
+            best = count;
+            chosen = i;
+          }
+          if (count === names.length) break;
         }
       }
-      return byKeys.get(identity) ?? prior;
+      return keys(matches.splice(chosen, 1)[0]);
     });
   }
   if (!isRowData(data) || !Object.keys(data).some(isIndexKey)) return [];

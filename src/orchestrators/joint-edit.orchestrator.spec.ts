@@ -14,7 +14,7 @@ import { shipJointFixture } from '@/test/fixtures/joint-edit/ship-joint-edit';
 import { jointFixtureValues, fixtureSpecRecord } from '@/test/fixtures/joint-edit/joint-record';
 import { savedWriteFixture } from '@/test/fixtures/write-result';
 import { appLogQueue } from '@/shared/runtime/app-log-queue';
-import type { AppLogEntry, AppFeedback, FileValue, JointEditDraft } from '@/shared/types';
+import type { AppLogEntry, AppFeedback, FileValue, JointEditDraft, RowData } from '@/shared/types';
 const mocks = vi.hoisted(() => ({
   prepare: vi.fn<typeof JointEditServiceModule.prepareJointEdit>(),
   save: vi.fn<typeof JointEditServiceModule.saveJointEdit>(),
@@ -123,6 +123,35 @@ describe('joint declared editing scope confirmation', () => {
     expect(payload.documents.variant!.content).toEqual({ kind: 'object', value: [...ids, ...exact('edited')] });
     if (kind === 'inherited') expect(payload.jsonWrite.replacePaths).toEqual([record.source!.relPath]);
     else expect(edits).toMatchObject([{ kind: 'replace', path: ['variant', 'value', 'weaponGroups', '0', 'weapons', '12'] }]);
+  });
+  it.each([0, 1, 2])('keeps each colliding module order when removing entry %i', async (removed) => {
+    const snapshot = variantJointFixture();
+    const record = snapshot.records.find((item) => item.key === 'variant')!;
+    const entry = (...pairs: [string, string][]): FileValue => ({
+      kind: 'object',
+      value: pairs.map(([slot, id]) => [slot, { kind: 'text', value: id }]),
+    });
+    const source = [
+      entry(['A', 'remove-first']),
+      entry(['23', 'first'], ['1', 'hidden-first']),
+      entry(['1', 'second'], ['23', 'hidden-second']),
+    ];
+    const modules: RowData[] = [
+      { A: 'remove-first' },
+      { '23': 'first', '1': 'hidden-first' },
+      { '1': 'second', '23': 'hidden-second' },
+    ];
+    record.value = { state: 'present', value: { modules } };
+    record.document!.content = { kind: 'object', value: [['modules', { kind: 'array', value: source }]] };
+    const values = jointFixtureValues(snapshot);
+    values.variant = { state: 'present', value: { modules: modules.toSpliced(removed, 1) } };
+    mocks.prepare.mockResolvedValue({ snapshot, values, conflicts: [] });
+    mocks.save.mockResolvedValue({ ...savedWriteFixture(), content: { target: { kind: 'joint', root: snapshot.root }, value: snapshot } });
+    await submitJointEdit({ baseline: snapshot, values }, feedback, async () => []);
+    expect(mocks.save.mock.calls[0]![0].documents.variant!.content).toEqual({
+      kind: 'object',
+      value: [['modules', { kind: 'array', value: source.toSpliced(removed, 1) }]],
+    });
   });
   it.each(['save', null])('reviews and validates the actual whole-file module replacement: %s', async (choice) => {
     const snapshot = variantJointFixture();

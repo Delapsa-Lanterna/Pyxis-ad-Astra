@@ -49,6 +49,21 @@ pub(crate) fn variant_layers(
     Ok(result)
 }
 
+// Earlier removals can shift a module or weapon group before a later edit changes its ID.
+fn slot_map(item: &Value) -> &Value {
+    item.get("weapons")
+        .filter(|map| map.is_object())
+        .unwrap_or(item)
+}
+
+fn indexed_slots(item: &Value) -> Option<BTreeSet<String>> {
+    let slots = slot_map(item).as_object()?;
+    slots
+        .keys()
+        .any(|key| index_key(key))
+        .then(|| slots.keys().cloned().collect())
+}
+
 // Recover only information lost in a JS round trip. The draft owns additions, edits and removals.
 pub(crate) fn restore_projection(draft: &mut Value, original: &Value) {
     match (draft, original) {
@@ -73,16 +88,42 @@ pub(crate) fn restore_projection(draft: &mut Value, original: &Value) {
             }
         }
         (Value::Array(items), Value::Array(source)) => {
+            let mut by_slots = BTreeMap::<_, Vec<_>>::new();
+            for entry in source.iter().rev() {
+                if let Some(keys) = indexed_slots(entry) {
+                    by_slots.entry(keys).or_default().push(entry);
+                }
+            }
             let shifted = items.len() != source.len();
             for (index, value) in items.iter_mut().enumerate() {
-                let prior = if shifted && has_indices(value) {
-                    source
-                        .iter()
-                        .find(|item| *item == value)
-                        .or_else(|| source.get(index))
-                } else {
-                    source.get(index)
-                };
+                let mut prior = source.get(index);
+                if !by_slots.is_empty()
+                    && let Some(keys) = indexed_slots(value)
+                    && let Some(matches) = by_slots.get_mut(&keys)
+                    && !matches.is_empty()
+                {
+                    // Consume each physical entry once. Unchanged assignments distinguish repeated slot sets.
+                    let mut chosen = matches.len() - 1;
+                    if shifted && chosen > 0 {
+                        let current = slot_map(value);
+                        let mut best = 0;
+                        for (pos, old) in matches.iter().enumerate().rev() {
+                            let saved = slot_map(old);
+                            let count = keys
+                                .iter()
+                                .filter(|&key| saved.get(key) == current.get(key))
+                                .count();
+                            if count > best {
+                                best = count;
+                                chosen = pos;
+                            }
+                            if count == keys.len() {
+                                break;
+                            }
+                        }
+                    }
+                    prior = Some(matches.remove(chosen));
+                }
                 if let Some(previous) = prior {
                     restore_projection(value, previous);
                 }
@@ -173,6 +214,64 @@ pub fn merge_joint_value(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn restores_shifted_numeric_slots_after_an_additional_edit() {
+        let source = json!({
+            "modules": [{"A":"removed"},{"23":"old","1":"hidden"}],
+            "weaponGroups": [{"weapons":{"B":"removed"}},{"weapons":{"23":"old","1":"next"}}]
+        });
+        let mut draft = json!({
+            "modules": [{"1":"hidden","23":"edited"}],
+            "weaponGroups": [{"weapons":{"1":"next","23":"edited"}}]
+        });
+        restore_projection(&mut draft, &source);
+        for item in [&draft["modules"][0], &draft["weaponGroups"][0]["weapons"]] {
+            assert_eq!(
+                item.as_object().unwrap().keys().collect::<Vec<_>>(),
+                ["23", "1"]
+            );
+            assert_eq!(item["23"], "edited");
+        }
+    }
+
+    #[test]
+    fn restores_each_numeric_slot_order_after_deleting_first_or_middle_entry() {
+        let source = json!({
+            "modules": [
+                {"A":"remove-first"},
+                {"23":"first","1":"hidden-first"},
+                {"1":"second","23":"hidden-second"}
+            ]
+        });
+        for remove in [0, 1] {
+            for edit in [false, true] {
+                let mut draft = json!({
+                    "modules": [
+                        {"A":"remove-first"},
+                        {"1":"hidden-first","23":"first"},
+                        {"1":"second","23":"hidden-second"}
+                    ]
+                });
+                if edit {
+                    draft["modules"][1]["23"] = json!("edited-first");
+                    draft["modules"][2]["1"] = json!("edited-second");
+                }
+                draft["modules"].as_array_mut().unwrap().remove(remove);
+                restore_projection(&mut draft, &source);
+                let groups = draft["modules"].as_array().unwrap();
+                let keys = |i: usize| groups[i].as_object().unwrap().keys().collect::<Vec<_>>();
+                if remove == 0 {
+                    assert_eq!(keys(0), ["23", "1"]);
+                }
+                assert_eq!(keys(1), ["1", "23"]);
+                assert_eq!(
+                    groups[1]["1"],
+                    if edit { "edited-second" } else { "second" }
+                );
+            }
+        }
+    }
 
     fn present(value: Value) -> JointValue {
         JointValue::Present(value)

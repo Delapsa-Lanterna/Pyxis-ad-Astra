@@ -138,7 +138,7 @@ describe('variant base configuration projection', () => {
     expect(panel().opUsed).toBe(33554432);
   });
 
-  it.each(['inherited replacement', 'deleted predecessor'])('keeps numeric slot identity after %s', (scenario) => {
+  it.each(['inherited replacement', 'local replacement', 'deleted predecessor'])('keeps numeric slot identity after %s', (scenario) => {
     const snapshot = variantJointFixture();
     const record = snapshot.records.find((item) => item.key === 'variant')!;
     const modules = [{ '23': 'active', '1': 'shadow' }];
@@ -150,9 +150,13 @@ describe('variant base configuration projection', () => {
       ],
     } satisfies FileValue;
     record.value = { state: 'present', value: { ...jointObject(record.value), modules } };
-    if (scenario === 'inherited replacement') {
-      record.document!.content = { kind: 'object', value: [] };
-      record.variantLayers = { 0: { kind: 'object', value: [['modules', { kind: 'array', value: [file] }]] } };
+    if (scenario !== 'deleted predecessor') {
+      const local = scenario === 'local replacement';
+      const inherited = local ? { ...file, value: file.value.toReversed() } : file;
+      record.document!.content = local
+        ? { kind: 'object', value: [['modules', { kind: 'array', value: [file] }]] }
+        : { kind: 'object', value: [] };
+      record.variantLayers = { 0: { kind: 'object', value: [['modules', { kind: 'array', value: [inherited] }]] } };
       record.composition = {
         replace: true,
         excluded: [],
@@ -173,6 +177,31 @@ describe('variant base configuration projection', () => {
     }
     snapshot.records.push(fixtureSpecRecord('child', 'variant', { variantId: 'active', hullId: 'aurora' }));
     expect(variantEditableRecords(snapshot)).toEqual(['variant', 'child']);
+  });
+
+  it('keeps both module identities after deleting a predecessor of colliding slot sets', () => {
+    const snapshot = variantJointFixture();
+    const record = snapshot.records.find((item) => item.key === 'variant')!;
+    const module = (...pairs: [string, string][]): FileValue => ({
+      kind: 'object',
+      value: pairs.map(([slot, id]) => [slot, { kind: 'text', value: id }]),
+    });
+    const source = [
+      module(['A', 'removed']),
+      module(['23', 'first'], ['1', 'hidden-first']),
+      module(['1', 'second'], ['23', 'hidden-second']),
+    ];
+    record.document!.content = { kind: 'object', value: [['modules', { kind: 'array', value: source }]] };
+    const modules = [
+      { '23': 'edited', '1': 'hidden-first' },
+      { '1': 'second', '23': 'hidden-second' },
+    ];
+    record.value = { state: 'present', value: { ...jointObject(record.value), modules } };
+    snapshot.records.push(
+      fixtureSpecRecord('first', 'variant', { variantId: 'edited', hullId: 'aurora' }),
+      fixtureSpecRecord('second', 'variant', { variantId: 'second', hullId: 'aurora' }),
+    );
+    expect(variantEditableRecords(snapshot)).toEqual(['variant', 'first', 'second']);
   });
 
   it('projects the active numeric module and marks only its shadowed sibling', () => {
