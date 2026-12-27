@@ -1,11 +1,12 @@
 //! Only the stdio adapter owns the protocol streams and request lifetimes.
 use super::{
-    Access, Capability, ENVIRONMENT, MAX_REQUEST, Runtime, VERSION, argument, capabilities, execute,
+    Access, Capability, ENVIRONMENT, Failure, MAX_REQUEST, Runtime, VERSION, argument,
+    capabilities, execute, output,
 };
 use crate::errors::AppResult;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, BufRead, Read};
 use std::mem::size_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
@@ -386,15 +387,22 @@ fn receive(
 }
 
 /// Serve a single launch grant over newline-delimited JSON-RPC until EOF or a stream failure.
-pub(super) fn run(runtime: &mut Runtime) -> AppResult<()> {
+pub(super) fn run(runtime: &mut Runtime) -> Result<(), Failure> {
     let mut output = io::stdout().lock();
     let options = &runtime.options;
     if options.help {
-        writeln!(
-            output,
+        let help = format!(
             "pyxis-ad-astra.exe mcp [stdio] --project DIR\n{ENVIRONMENT}\nUse a local MCP client with UTF-8 stdin/stdout. Approval belongs to the client."
-        )?;
-        return Ok(());
+        );
+        return if options.json {
+            output::send(
+                &mut output,
+                &json!({"version":VERSION,"transport":"stdio","help":help}),
+                false,
+            )
+        } else {
+            output::text(&mut output, &help)
+        };
     }
     if options.project.is_none()
         || options.input.is_some()
@@ -402,9 +410,7 @@ pub(super) fn run(runtime: &mut Runtime) -> AppResult<()> {
         || options.json
         || (!options.words.is_empty() && options.words != ["stdio"])
     {
-        return Err(argument(
-            "Expected mcp [stdio] --project DIR. See mcp --help",
-        ));
+        return Err(argument("Expected mcp [stdio] --project DIR. See mcp --help").into());
     }
     let tools: Arc<[Capability]> = capabilities(options, runtime.persistent).into();
     let registry = Arc::clone(&tools);
@@ -416,12 +422,7 @@ pub(super) fn run(runtime: &mut Runtime) -> AppResult<()> {
         protocol.interrupt_writes(&registry, Interruption::Disconnect);
         result
     })?;
-    let mut deliver = |value: &Value| -> AppResult<()> {
-        serde_json::to_writer(&mut output, value)?;
-        writeln!(output)?;
-        output.flush()?;
-        Ok(())
-    };
+    let mut deliver = |value: &Value| output::send(&mut output, value, false);
     for frame in receiver {
         let request = match frame {
             Frame::Failure(value) => {
@@ -452,4 +453,5 @@ pub(super) fn run(runtime: &mut Runtime) -> AppResult<()> {
     reader
         .join()
         .map_err(|_| argument("MCP input thread failed"))?
+        .map_err(Failure::from)
 }

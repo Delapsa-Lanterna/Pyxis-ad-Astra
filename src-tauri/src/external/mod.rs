@@ -24,11 +24,15 @@ mod desktop;
 pub(crate) mod entry;
 mod java;
 mod mcp;
+mod output;
 #[cfg(test)]
 #[path = "runtime_tests.rs"]
 mod tests;
 
 const MAX_REQUEST: u64 = 8 * 1024 * 1024;
+// A reviewed operations array must leave room for the ID, RPC metadata, and the
+// desktop forwarder. The same compact UTF-8 budget applies to every launch mode.
+const PLAN_BYTES: usize = MAX_REQUEST as usize - 4096;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const ENVIRONMENT: &str = "  --project DIR       Authorized Mod directory (contains mod_info.json)
   --context MODE      standalone (default) | desktop (open editors' saved state and sources)
@@ -485,6 +489,11 @@ fn execute(runtime: &mut Runtime, tool: &Capability, input: &Value) -> Result<Va
                 .map(|path| (path.clone(), "<reference>")),
         );
         roots.sort_by_key(|(name, _)| Reverse(name.len()));
+        if matches!(tool.operation, Operation::Apply) && failure.0["committedStage"].is_string() {
+            failure.0["planId"] = input["planId"].clone();
+            failure.0["committed"] = json!(true);
+            failure.0["recovery"] = json!("change_verify");
+        }
         scope_error(&mut failure.0, &roots);
         failure
     })
@@ -495,7 +504,7 @@ fn dispatch_request(
     tool: &Capability,
     input: &Value,
 ) -> Result<Value, Failure> {
-    check(runtime, tool, input)?;
+    let bytes = check(runtime, tool, input)?;
     let request;
     let input = if matches!(tool.operation, Operation::PlanDetail | Operation::Apply) {
         request = runtime.submitted(input, matches!(tool.operation, Operation::Apply))?;
@@ -511,7 +520,7 @@ fn dispatch_request(
     if matches!(tool.operation, Operation::Apply) {
         check_write_grant(&runtime.options, input)?;
     }
-    let result = if runtime.options.desktop && !matches!(tool.operation, Operation::Schema) {
+    let mut result = if runtime.options.desktop && !matches!(tool.operation, Operation::Schema) {
         #[cfg(windows)]
         {
             desktop::forward(&runtime.options, tool, input, &runtime.cancelled)?
@@ -536,6 +545,7 @@ fn dispatch_request(
         })));
     }
     if matches!(tool.operation, Operation::Plan) {
+        result["budget"] = json!({"maxRequestBytes":MAX_REQUEST,"maxOperationsBytes":PLAN_BYTES,"operationsBytes":bytes,"remainingBytes":PLAN_BYTES-bytes});
         runtime.remember(input, &result);
     }
     Ok(result)
@@ -571,7 +581,7 @@ fn check_write_grant(options: &Options, input: &Value) -> AppResult<()> {
     Ok(())
 }
 
-fn check(runtime: &Runtime, tool: &Capability, input: &Value) -> AppResult<()> {
+fn check(runtime: &Runtime, tool: &Capability, input: &Value) -> AppResult<usize> {
     if runtime.options.access < tool.access {
         return Err(AppError::message(
             "external.denied",
@@ -595,7 +605,21 @@ fn check(runtime: &Runtime, tool: &Capability, input: &Value) -> AppResult<()> {
             return Err(argument(format!("Missing required parameter: {key}")));
         }
     }
-    Ok(())
+    let bytes = if let Some(operations) = object.get("operations") {
+        serde_json::to_vec(operations)?.len()
+    } else {
+        0
+    };
+    if bytes > PLAN_BYTES {
+        return Err(AppError::message(
+            "external.plan_too_large",
+            format!(
+                "The operations require {bytes} compact UTF-8 bytes, exceeding the {PLAN_BYTES}-byte limit. Reduce the plan by at least {} bytes to allow an independent handoff.",
+                bytes - PLAN_BYTES
+            ),
+        ));
+    }
+    Ok(bytes)
 }
 
 fn execute_local(

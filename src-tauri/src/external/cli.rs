@@ -1,10 +1,10 @@
 use super::{
     Capability, ENVIRONMENT, Failure, MAX_REQUEST, Runtime, VERSION, argument, capabilities,
-    execute,
+    execute, output,
 };
 use crate::errors::AppResult;
 use serde_json::{Value, json};
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 #[cfg(windows)]
 use windows_sys::Win32::System::Console::{
     ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE,
@@ -57,21 +57,16 @@ pub(super) fn run(runtime: &mut Runtime) -> Result<(), Failure> {
             let catalog = json!({"version":VERSION,"access":runtime.options.access.name(),
                 "context":if runtime.options.desktop{"desktop"}else{"standalone"},
                 "tools":tools.iter().map(describe).collect::<Vec<_>>()});
-            writeln!(out, "{catalog}")?;
-            return Ok(());
+            return output::send(&mut out, &catalog, false);
         }
-        writeln!(
-            out,
+        let mut help = format!(
             "pyxis-ad-astra.exe cli <command> --project DIR [--json] [--stdin | --input JSON]\n{ENVIRONMENT}\n  --json              Compact machine-readable result\n  --stdin             One UTF-8 JSON argument object (up to 8 MiB)\n  --input JSON        Inline argument object\n  --help              Show commands or the selected command's argument schema\n  --version           Show the program version\n\nCommands:"
-        )?;
+        );
         for tool in tools {
-            writeln!(out, "  {:22} {}", tool.command(), tool.description)?;
+            help.push_str(&format!("\n  {:22} {}", tool.command(), tool.description));
         }
-        writeln!(
-            out,
-            "\nCheck each tool's schema before use. Only listed commands can validate or change files."
-        )?;
-        return Ok(());
+        help.push_str("\n\nCheck each tool's schema before use. Only listed commands can validate or change files.");
+        return output::text(&mut out, &help);
     }
     let tool = tools
         .iter()
@@ -83,24 +78,18 @@ pub(super) fn run(runtime: &mut Runtime) -> Result<(), Failure> {
         })?;
     if runtime.options.help {
         if runtime.options.json {
-            writeln!(out, "{}", describe(tool))?;
-            return Ok(());
+            return output::send(&mut out, &describe(tool), false);
         }
-        writeln!(
-            out,
-            "{}\n{}",
-            tool.description,
-            serde_json::to_string_pretty(&tool.schema)?
-        )?;
-        return Ok(());
+        return output::text(
+            &mut out,
+            &format!(
+                "{}\n{}",
+                tool.description,
+                serde_json::to_string_pretty(&tool.schema)?
+            ),
+        );
     }
     let input = arguments(runtime)?;
     let result = execute(runtime, tool, &input)?;
-    if runtime.options.json {
-        serde_json::to_writer(&mut out, &result)?;
-    } else {
-        serde_json::to_writer_pretty(&mut out, &result)?;
-    }
-    writeln!(out)?;
-    Ok(())
+    output::send(&mut out, &result, !runtime.options.json)
 }

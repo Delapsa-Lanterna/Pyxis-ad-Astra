@@ -83,6 +83,7 @@
 - `src-tauri/src/external/cli.rs`：Windows 控制台连接和命令行执行。
 - `src-tauri/src/external/mcp.rs`：标准输入输出上的 MCP 会话。
 - `src-tauri/src/external/mod.rs`：启动授权、能力清单、共同业务执行与会话释放。
+- `src-tauri/src/external/output.rs`：启动帮助与版本结果的标准输出交付。
 - `src-tauri/src/services/app_log.rs`：日志运行参数及目录准备与已有目录解析能力。
 - `src-tauri/src/services/app_log/directory.rs`：日志目录创建、已有目录解析、规范路径与传入工作区根的保护规则。
 - `src-tauri/src/services/app_settings.rs`：正式快照、revision、串行写盘、目录回调结果接纳及装配传入的运行参数提交动作。
@@ -213,8 +214,7 @@
 ## 边界
 
 - Naive UI 注册表同步装配 Provider 与 NButton，其余控件在首次渲染时异步解析。
-- main 拥有依赖初始化、根组件加载、Vue 挂载与窗口显示。
-- 进程入口选择适配器。桌面请求处理由应用装配登记，复用外部能力清单和执行入口。
+- 进程入口选择适配器。main 负责依赖初始化、根组件加载、Vue 挂载与窗口显示。桌面请求由应用登记，复用外部能力清单和执行入口。
 - 主题算法归设置领域，settings store 提供派生结果，窗口壳挂载唯一 DOM effect。
 - 主窗口消费所属工作区动作中的来源切换能力，经设置页向设置持久化交付同一动作。
 - 全部窗口从 Rust 设置服务读取正式 snapshot，主窗口装配唯一编辑提交队列。

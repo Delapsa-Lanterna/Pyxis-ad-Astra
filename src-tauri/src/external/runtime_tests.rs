@@ -1,6 +1,51 @@
-use super::{Access, Options, capabilities, scope_error};
-use serde_json::json;
+use super::{Access, Options, capabilities, output, scope_error};
+use serde_json::{Value, json};
 use std::collections::HashSet;
+
+#[test]
+fn a_failed_output_preserves_the_publication_state_without_replaying_it() {
+    let plan = json!({"planId":"9".repeat(64),"committed":true,"verified":true,"files":[{"path":"舰🌠.txt"}]});
+    let frame = json!({"jsonrpc":"2.0","id":4,"result":{"isError":false,"structuredContent":plan}});
+    for (value, pretty) in [(&plan, false), (&plan, true), (&frame, false)] {
+        let mut full = Vec::new();
+        output::send(&mut full, value, pretty).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(full.last(), Some(&b'\n'));
+        assert_eq!(serde_json::from_slice::<Value>(&full).unwrap(), *value);
+        for count in [0, 2, 96, full.len() - 1] {
+            let mut sink = vec![0; count];
+            let failure = output::send(&mut sink.as_mut_slice(), value, pretty)
+                .unwrap_err()
+                .0;
+            assert_eq!(sink, full[..count]);
+            assert_eq!(failure["code"], "external.output_failed");
+            assert_eq!(failure["planId"], plan["planId"]);
+            assert_eq!(failure["committed"], true);
+            assert_eq!(failure["committedStage"], "delivery");
+            assert_eq!(failure["verified"], true);
+            assert_eq!(failure["recovery"], "change_verify");
+        }
+    }
+    for value in [
+        json!({"answer":"read only"}),
+        json!({"committed":false,"verified":true,"unchanged":true}),
+    ] {
+        let failure = output::send(&mut [].as_mut_slice(), &value, false)
+            .unwrap_err()
+            .0;
+        assert_eq!(failure["code"], "external.output_failed");
+        assert_ne!(failure["committed"], true);
+        assert!(failure.get("committedStage").is_none());
+        assert!(failure.get("recovery").is_none());
+    }
+    let post_commit =
+        json!({"committedStage":"history","planId":plan["planId"],"code":"history.failed"});
+    let result = output::send(&mut [].as_mut_slice(), &post_commit, false)
+        .unwrap_err()
+        .0;
+    assert_eq!(result["committedStage"], "history");
+    assert_eq!(result["committed"], true);
+    assert!(result.get("verified").is_none());
+}
 
 #[test]
 fn proposed_access_is_fixed_by_the_launcher() {

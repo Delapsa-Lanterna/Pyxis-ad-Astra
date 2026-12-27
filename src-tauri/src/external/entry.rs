@@ -1,5 +1,5 @@
 //! Select the process mode and bind adapters to the shared runtime.
-use super::{Failure, Options, Runtime, VERSION, argument, cli, mcp};
+use super::{Failure, Options, Runtime, VERSION, argument, cli, mcp, output};
 use crate::errors::{AppError, AppResult};
 use serde_json::json;
 use std::env;
@@ -22,12 +22,20 @@ fn start(protocol: &str) -> Result<(), Failure> {
     let options = Options::parse(args.into_iter())?;
     let persistent = protocol == "mcp";
     if options.version {
-        writeln!(io::stdout().lock(), "pyxis-ad-astra {VERSION}")?;
-        return Ok(());
+        let mut out = io::stdout().lock();
+        return if options.json {
+            output::send(
+                &mut out,
+                &json!({"name":"pyxis-ad-astra","version":VERSION}),
+                false,
+            )
+        } else {
+            output::text(&mut out, &format!("pyxis-ad-astra {VERSION}"))
+        };
     }
     let mut runtime = Runtime::new(options, persistent);
     let outcome = if persistent {
-        mcp::run(&mut runtime).map_err(Failure::from)
+        mcp::run(&mut runtime)
     } else {
         cli::run(&mut runtime)
     };
@@ -54,7 +62,7 @@ pub(crate) fn dispatch() -> Option<ExitCode> {
         Err(error) => {
             let _ = writeln!(io::stderr().lock(), "{}", json!(error));
             ExitCode::from(match error.0["code"].as_str().unwrap_or_default() {
-                "external.arguments" => 2,
+                "external.arguments" | "external.plan_too_large" => 2,
                 "external.denied" => 3,
                 "project.busy" => 4,
                 _ => 1,

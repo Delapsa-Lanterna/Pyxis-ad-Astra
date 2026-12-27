@@ -44,8 +44,24 @@ export async function startup(run, project, version) {
   assert.match(mcp, /--access\b/);
   const reported = await run(['cli', '--version']);
   assert.ok(reported.trim().split(/\s+/).includes(version), reported);
-  await run(['cli', 'invalid-command'], { invalid: true });
-  await run(['cli', 'project', 'inspect', '--project', '.'], { expectedError: 'project.descriptor_missing' });
+  for (const command of ['cli', 'mcp']) {
+    assert.deepEqual(JSON.parse(await run([command, '--version', '--json'])), { name: 'pyxis-ad-astra', version });
+  }
+  await run(['cli', 'invalid-command', '--json'], { expectedError: 'external.arguments', expectedExit: 2 });
+  await run(['cli', 'change', 'apply', '--json'], { expectedError: 'external.arguments', expectedExit: 2 });
+  const sampleArgs = ['--project', project.modRoot, '--stdin', '--json'];
+  const deletion = { operation: 'file_delete', path: 'absent.txt', version: 'a'.repeat(64), confirm: true };
+  await run(['cli', 'change', 'apply', '--access', 'apply', ...sampleArgs], {
+    input: { planId: 'b'.repeat(64), operations: [deletion] },
+    expectedError: 'external.denied',
+    expectedExit: 3,
+  });
+  await run(['cli', 'project', 'inspect', ...sampleArgs], {
+    rawInput: Buffer.from('{'),
+    expectedError: 'external.arguments',
+    expectedExit: 2,
+  });
+  await run(['cli', 'project', 'inspect', '--project', '.'], { expectedError: 'project.descriptor_missing', expectedExit: 1 });
   verifyProject(JSON.parse(await run(['cli', 'project', 'inspect', '--project', basename(project.modRoot)])), project);
   const inspection = await run(['cli', 'project', 'inspect', '--project', project.modRoot, '--json']);
   verifyProject(JSON.parse(inspection), project);

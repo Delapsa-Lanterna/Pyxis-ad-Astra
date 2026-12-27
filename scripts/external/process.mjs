@@ -7,7 +7,7 @@ import { buffer } from 'node:stream/consumers';
 /** @typedef {{exe:string,cwd:string,env:NodeJS.ProcessEnv}} Launch */
 /** @typedef {import('node:child_process').ChildProcessWithoutNullStreams} Child */
 
-/** @typedef {{input?:object,rawInput?:Buffer,invalid?:boolean,expectedError?:string,timeoutMs?:number,mcp?:(session:Awaited<ReturnType<typeof initializeMcp>>)=>Promise<void>}} Options */
+/** @typedef {{input?:object,rawInput?:Buffer,invalid?:boolean,expectedExit?:number,expectedError?:string,timeoutMs?:number,mcp?:(session:Awaited<ReturnType<typeof initializeMcp>>)=>Promise<void>}} Options */
 /** @typedef {(args:string[],options?:Options)=>Promise<string>} Run */
 
 /** @param {string} exe */
@@ -38,7 +38,11 @@ export async function privateEnvironment(cwd) {
 }
 
 /** @param {Launch} launch @param {string[]} args @param {Options} [options] */
-export async function invoke({ exe, cwd, env }, args, { input, rawInput, invalid, expectedError, timeoutMs = 15000, mcp } = {}) {
+export async function invoke(
+  { exe, cwd, env },
+  args,
+  { input, rawInput, invalid, expectedExit, expectedError, timeoutMs = 15000, mcp } = {},
+) {
   const child = spawn(exe, args, { cwd, env, windowsHide: true, stdio: 'pipe' });
   const closed = new Promise((done) => child.once('close', done));
   const command = [exe, ...args].join(' ');
@@ -78,6 +82,7 @@ export async function invoke({ exe, cwd, env }, args, { input, rawInput, invalid
   const stderr = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.concat(diagnostics));
   const message = command + ' exited with ' + code + '\n' + stderr;
   if (failures.length) throw new AggregateError(failures, [message, ...failures.map(String)].join('\n'));
+  if (expectedExit !== undefined) assert.equal(code, expectedExit, message);
   if (invalid || expectedError !== undefined) {
     assert.ok(typeof code === 'number' && code !== 0, message);
     assert.equal(stdout, '', message);
@@ -86,6 +91,7 @@ export async function invoke({ exe, cwd, env }, args, { input, rawInput, invalid
     return stderr;
   }
   assert.equal(code, 0, message);
+  assert.equal(stderr, '', message);
   return stdout;
 }
 
