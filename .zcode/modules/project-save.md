@@ -26,6 +26,7 @@
 - `src-tauri/src/domain/schema.rs`：候选内容与原内容的字段检查。
 - `src-tauri/src/domain/schema/`：表格列类型和身份检查。
 - `src-tauri/src/io/mod.rs`：同根候选变更、版本和授权文件读取。
+- `src-tauri/src/io/project_ownership.rs`：审阅时核对项目、引用、游戏与 Core 的物理目录身份。
 - `src-tauri/src/models/config_entity.rs`：战役与势力的已登记实体保存和删除参数。
 - `src-tauri/src/models/file_content.rs`：结构化文件原文和写入请求。
 - `src-tauri/src/models/json_composition.rs`：目标的有效组合来源。

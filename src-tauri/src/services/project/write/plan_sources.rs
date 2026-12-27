@@ -45,10 +45,12 @@ fn revision(session_id: &str) -> AppResult<String> {
         ]));
     }
     if let Some(root) = current.manifest.starsector_root.as_deref() {
-        let data = core::core_dir(root)?.join("data");
+        let directory = core::core_dir(root)?;
+        let data = directory.join("data");
         roots.push(json!([
             root,
             io::project_directory_identity(Path::new(root))?,
+            io::project_directory_identity(&directory)?,
             io::file_version(&data)?
         ]));
     }
@@ -118,6 +120,33 @@ mod tests {
         let result = revision(&session).unwrap();
         project_sync::release_project_session(&session).unwrap();
         result
+    }
+
+    #[test]
+    fn review_rejects_replaced_core_with_identical_bytes_after_reopen() {
+        let work = project_workspace("plan_core_identity");
+        let root = work.join("project");
+        let core = work.join("starsector-core");
+        fs::create_dir(&root).unwrap();
+        let install = || {
+            fs::create_dir_all(core.join("data/config")).unwrap();
+            fs::write(core.join("data/config/settings.json"), "{}").unwrap();
+        };
+        let read = || {
+            let id = project::open_reader_session(&root, Some(&work))
+                .unwrap()
+                .session_id;
+            let result = revision(&id).unwrap();
+            project_sync::release_project_session(&id).unwrap();
+            result
+        };
+        install();
+        let initial = read();
+        assert_eq!(read(), initial);
+        fs::rename(&core, work.join("previous")).unwrap();
+        install();
+        assert_ne!(read(), initial);
+        work.close().unwrap();
     }
 
     #[test]
