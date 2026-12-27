@@ -1,7 +1,7 @@
-import { mkdir, readFile, copyFile, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, mkdtempDisposable, readFile, copyFile, stat, writeFile } from 'node:fs/promises';
+import { dirname, join, relative } from 'node:path';
 import { parseArgs } from 'node:util';
-import { root, component, output, resources, writeJson, sha256, run, javaTool, mavenArguments, versions } from './runtime.mjs';
+import { root, component, output, resources, files, writeJson, sha256, run, javaTool, mavenArguments, versions } from './runtime.mjs';
 
 const { values } = parseArgs({ options: { 'dry-run': { type: 'boolean' }, cache: { type: 'string' } } });
 const cache = values.cache ?? join(output, 'cache/maven');
@@ -9,6 +9,19 @@ if (values['dry-run']) {
   console.log(JSON.stringify({ component, output, resources, java: javaTool('java'), cache }));
 } else {
   const env = { ...process.env, JAVA_HOME: process.env.AST_JDK ?? process.env.JAVA_HOME };
+  // Maven embeds the POM and resource bytes. Stage LF inputs even when Git considers an older CRLF checkout clean.
+  await mkdir(output, { recursive: true });
+  await using project = await mkdtempDisposable(join(output, 'maven-'));
+  const source = join(component, 'java');
+  for (const file of [join(source, 'pom.xml'), ...(await files(join(source, 'src')))]) {
+    const target = join(project.path, relative(source, file));
+    await mkdir(dirname(target), { recursive: true });
+    if (/\.(xml|properties|mf)$/i.test(file)) {
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(file));
+      await writeFile(target, text.replaceAll('\r\n', '\n'));
+    } else await copyFile(file, target);
+  }
+  const packaged = join(project.path, 'target');
   await run(
     'maven-package',
     javaTool('java'),
@@ -17,13 +30,14 @@ if (values['dry-run']) {
       '-B',
       '-ntp',
       '-Dmaven.repo.local=' + cache,
+      '-Dbuild.output=' + packaged,
       '-Drevision=' + versions.engine,
       '-Danalysis.protocol=' + versions.protocol,
       '-Danalysis.java=' + versions.java,
       '-Danalysis.language=' + versions.language,
       '-Danalysis.jdt=' + versions.jdt,
       '-f',
-      join(component, 'java/pom.xml'),
+      join(project.path, 'pom.xml'),
       'package',
     ],
     env,
@@ -34,10 +48,10 @@ if (values['dry-run']) {
   await mkdir(join(thirdParty, 'lib'), { recursive: true });
   const artifacts = [];
   for (const item of lock.artifacts) {
-    const data = await readFile(join(output, 'java/lib', item.path.slice(4)));
+    const data = await readFile(join(packaged, item.path));
     if (data.length !== item.bytes || sha256(data) !== item.sha256) throw new Error('Dependency differs from lock: ' + item.path);
     await writeJson(join(output, 'dependency-check.json'), { checked: artifacts.length + 1, last: item.path });
-    await copyFile(join(output, 'java/lib', item.path.slice(4)), join(thirdParty, item.path));
+    await copyFile(join(packaged, item.path), join(thirdParty, item.path));
     artifacts.push({ path: item.path, url: item.url, bytes: item.bytes, sha256: item.sha256 });
   }
   const bundles = lock.artifacts.filter((item) => item.bundle).map((item) => item.path);
@@ -83,7 +97,7 @@ if (values['dry-run']) {
     { from: 'java-analysis-' + versions.engine + '.jar', to: 'engine.jar' },
     { from: 'java-analysis-' + versions.engine + '-launcher.jar', to: 'launcher.jar' },
   ])
-    await copyFile(join(output, 'java', entry.from), join(resources, entry.to));
+    await copyFile(join(packaged, entry.from), join(resources, entry.to));
   const ownFiles = await Promise.all(
     ['engine.jar', 'launcher.jar'].map(async (path) => {
       const data = await readFile(join(resources, path));
