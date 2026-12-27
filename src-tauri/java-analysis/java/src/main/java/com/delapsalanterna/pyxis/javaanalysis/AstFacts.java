@@ -86,6 +86,38 @@ public final class AstFacts {
     return binding;
   }
 
+  static boolean isDeclaration(SimpleName name) {
+    // JDT excludes constructor names from SimpleName.isDeclaration().
+    return name.isDeclaration()
+        || name.getParent() instanceof MethodDeclaration method && method.getName() == name;
+  }
+
+  static SimpleName constructorName(ClassInstanceCreation creation) {
+    Type type = creation.getType();
+    if (type instanceof ParameterizedType generic) type = generic.getType();
+    if (type instanceof QualifiedType qualified) return qualified.getName();
+    if (type instanceof NameQualifiedType qualified) return qualified.getName();
+    if (!(type instanceof SimpleType simple)) return null;
+    return simple.getName() instanceof QualifiedName qualified
+        ? qualified.getName()
+        : (SimpleName) simple.getName();
+  }
+
+  static ASTNode selection(CompilationUnit unit, int offset) {
+    ASTNode selected = NodeFinder.perform(unit, offset, 0);
+    if (selected instanceof SimpleName name) {
+      var creation = ancestor(name, ClassInstanceCreation.class);
+      if (creation != null
+          && constructorName(creation) == name
+          && creation.getAnonymousClassDeclaration() == null) {
+        var method = creation.resolveConstructorBinding();
+        if (method != null && !method.isRecovered() && !method.isDefaultConstructor())
+          return creation;
+      }
+    }
+    return selected;
+  }
+
   static List<ITypeBinding> ancestors(ITypeBinding type) {
     List<ITypeBinding> result = new ArrayList<>();
     ArrayDeque<ITypeBinding> pending = new ArrayDeque<>();

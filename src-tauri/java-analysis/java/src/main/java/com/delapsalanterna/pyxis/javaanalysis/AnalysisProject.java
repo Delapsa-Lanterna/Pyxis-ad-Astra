@@ -3,6 +3,8 @@ package com.delapsalanterna.pyxis.javaanalysis;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import java.io.ByteArrayInputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -54,57 +56,89 @@ final class AnalysisProject implements AutoCloseable {
     language = input.language() == null ? Versions.LANGUAGE : input.language();
     resource = ResourcesPlugin.getWorkspace().getRoot().getProject(workspaceName);
     resource.create(null);
-    resource.open(null);
-    IProjectDescription description = resource.getDescription();
-    description.setNatureIds(new String[] {JavaCore.NATURE_ID});
-    resource.setDescription(description, null);
-    resource.setDefaultCharset("UTF-8", null);
-    javaProject = JavaCore.create(resource);
-    javaProject.setOptions(options(language));
-    List<IClasspathEntry> classpath = new ArrayList<>();
-    for (String raw : input.sources()) {
-      Path source = Path.of(raw).toRealPath();
-      IFolder sourceFolder = resource.getFolder("source" + roots.size());
-      sourceFolder.create(true, true, null);
-      roots.add(source);
-      activeRoots.add(roots.size() - 1);
-      classpath.add(JavaCore.newSourceEntry(sourceFolder.getFullPath()));
+    try {
+      resource.open(null);
+      IProjectDescription description = resource.getDescription();
+      description.setNatureIds(new String[] {JavaCore.NATURE_ID});
+      resource.setDescription(description, null);
+      resource.setDefaultCharset("UTF-8", null);
+      javaProject = JavaCore.create(resource);
+      javaProject.setOptions(options(language));
+      List<IClasspathEntry> classpath = new ArrayList<>();
+      for (String raw : input.sources()) {
+        Path source = Path.of(raw).toRealPath();
+        IFolder sourceFolder = resource.getFolder("source" + roots.size());
+        sourceFolder.create(true, true, null);
+        roots.add(source);
+        activeRoots.add(roots.size() - 1);
+        classpath.add(JavaCore.newSourceEntry(sourceFolder.getFullPath()));
+      }
+      for (String jar : input.classpath()) classpath.add(BinarySources.library(jar));
+      javaHome = Path.of(input.javaHome()).toRealPath();
+      classpath.add(
+          JavaCore.newLibraryEntry(
+              org.eclipse.core.runtime.Path.fromOSString(
+                  javaHome.resolve("lib/jrt-fs.jar").toString()),
+              null,
+              null));
+      javaProject.setRawClasspath(
+          classpath.toArray(IClasspathEntry[]::new), resource.getFullPath().append("bin"), null);
+      impact.classpath(input.classpath());
+      for (int index : activeRoots) loadSources(readRoot(index, roots.get(index)));
+    } catch (Exception error) {
+      try {
+        close();
+      } catch (Exception cleanup) {
+        error.addSuppressed(cleanup);
+      }
+      throw error;
     }
-    for (String jar : input.classpath()) classpath.add(BinarySources.library(jar));
-    javaHome = Path.of(input.javaHome()).toRealPath();
-    classpath.add(
-        JavaCore.newLibraryEntry(
-            org.eclipse.core.runtime.Path.fromOSString(
-                javaHome.resolve("lib/jrt-fs.jar").toString()),
-            null,
-            null));
-    javaProject.setRawClasspath(
-        classpath.toArray(IClasspathEntry[]::new), resource.getFullPath().append("bin"), null);
-    impact.classpath(input.classpath());
-    for (int index : activeRoots) loadRoot(index);
   }
 
-  private void loadRoot(int index) throws Exception {
-    Path source = roots.get(index);
+  static String decodeSource(byte[] bytes, String file) {
+    try {
+      return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+    } catch (CharacterCodingException error) {
+      var failure =
+          new Protocol.Failure(
+              "engine.invalid_encoding", "Java source must be valid UTF-8", file, null);
+      failure.initCause(error);
+      throw failure;
+    }
+  }
+
+  private record Source(int index, String key, String text) {}
+
+  private List<Source> readRoot(int index, Path source) throws Exception {
+    List<Source> sources = new ArrayList<>();
     List<Path> files;
     try (var entries = Files.walk(source)) {
       files =
           entries
-              .filter(p -> Files.isRegularFile(p) && p.toString().endsWith(".java"))
+              .filter(
+                  p ->
+                      Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)
+                          && p.toString().endsWith(".java"))
               .sorted()
               .toList();
     }
     for (Path file : files) {
-      Path relative = source.relativize(file);
       String key = file.toRealPath().toString();
-      if (copies.containsKey(key)) continue;
-      IFile privateFile = resourceFile(index, relative.toString().replace('\\', '/'));
+      if (!resources.containsKey(key))
+        sources.add(new Source(index, key, decodeSource(Files.readAllBytes(file), key)));
+    }
+    return sources;
+  }
+
+  private void loadSources(List<Source> sources) throws Exception {
+    for (Source source : sources) {
+      String key = source.key(), text = source.text();
+      if (resources.containsKey(key)) continue;
+      IFile privateFile = resourceFile(source.index(), relative(source.index(), key));
       createParents(privateFile);
-      byte[] bytes = Files.readAllBytes(file);
-      try (var contents = new ByteArrayInputStream(bytes)) {
+      try (var contents = new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8))) {
         privateFile.create(contents, IResource.FORCE, null);
       }
-      String text = new String(bytes, StandardCharsets.UTF_8);
       register(key, privateFile, text, 1L);
       impact.changed(key, text, language);
     }
@@ -166,7 +200,7 @@ final class AnalysisProject implements AutoCloseable {
         continue;
       }
       rootIndex(file.toRealPath().toString());
-      String source = Files.readString(file, StandardCharsets.UTF_8);
+      String source = decodeSource(Files.readAllBytes(file), name);
       String current =
           shadowedSources.containsKey(name)
               ? shadowedSources.get(name)
@@ -413,7 +447,6 @@ final class AnalysisProject implements AutoCloseable {
           public void acceptAST(ICompilationUnit source, CompilationUnit ast) {
             String file = names.get(source);
             result.put(file, ast);
-            impact.index(file, versions.get(file), ast);
             // Materialize JDT's lazy bindings before its compiler disposes class scopes.
             Map<ASTNode, Protocol.SemanticNode> nodes = new java.util.IdentityHashMap<>();
             String text;
@@ -422,6 +455,7 @@ final class AnalysisProject implements AutoCloseable {
             } catch (JavaModelException error) {
               throw new IllegalStateException(error);
             }
+            impact.index(file, versions.get(file), ast, text, language);
             ast.accept(
                 new ASTVisitor() {
                   @Override
@@ -463,27 +497,34 @@ final class AnalysisProject implements AutoCloseable {
     String nextLanguage = input.language();
     Path nextJavaHome = Path.of(input.javaHome()).toRealPath();
     List<IClasspathEntry> classpath = new ArrayList<>();
-    List<Integer> additions = new ArrayList<>();
-    List<Integer> previousRoots = new ArrayList<>(activeRoots);
+    List<Source> additions = new ArrayList<>();
     if (input.sources() != null) {
-      activeRoots.clear();
+      // Decode new roots before replacing the current revision's working copies and classpath.
+      List<Path> nextRoots = new ArrayList<>(roots);
+      List<Integer> nextActive = new ArrayList<>();
       for (String raw : input.sources()) {
         Path path = Path.of(raw).toRealPath();
-        int index = roots.indexOf(path);
+        int index = nextRoots.indexOf(path);
         if (index < 0) {
-          index = roots.size();
-          roots.add(path);
-          resource.getFolder("source" + index).create(true, true, null);
-          additions.add(index);
-        } else if (!copies.keySet().stream().anyMatch(file -> Path.of(file).startsWith(path)))
-          additions.add(index);
-        activeRoots.add(index);
+          index = nextRoots.size();
+          nextRoots.add(path);
+        }
+        if (!activeRoots.contains(index)
+            || resources.keySet().stream().noneMatch(file -> Path.of(file).startsWith(path)))
+          additions.addAll(readRoot(index, path));
+        nextActive.add(index);
       }
-      if (previousRoots.size() == activeRoots.size() && !previousRoots.equals(activeRoots))
+      for (int index = roots.size(); index < nextRoots.size(); index++) {
+        resource.getFolder("source" + index).create(true, true, null);
+        roots.add(nextRoots.get(index));
+      }
+      if (activeRoots.size() == nextActive.size() && !activeRoots.equals(nextActive))
         impact
             .files
             .values()
             .forEach(facts -> impact.changedSymbols.addAll(facts.shape().declarations()));
+      activeRoots.clear();
+      activeRoots.addAll(nextActive);
     }
     for (int index : activeRoots)
       classpath.add(JavaCore.newSourceEntry(resource.getFolder("source" + index).getFullPath()));
@@ -505,7 +546,7 @@ final class AnalysisProject implements AutoCloseable {
         impact.changed(file, null, language);
         remove(file);
       }
-    for (int index : additions) loadRoot(index);
+    loadSources(additions);
     if (!language.equals(nextLanguage) || !javaHome.equals(nextJavaHome))
       impact.fallback = "language_or_standard_library_changed";
     language = nextLanguage;
@@ -572,8 +613,8 @@ final class AnalysisProject implements AutoCloseable {
           input.offset());
     ICompilationUnit sourceUnit = copies.get(file);
     if (offset < 0 || offset >= sourceUnit.getBuffer().getLength())
-      throw new IllegalArgumentException("Offset is outside source");
-    ASTNode selected = NodeFinder.perform(unit, offset, 0);
+      throw new Protocol.Failure("engine.invalid_offset", "Offset is outside source", file, offset);
+    ASTNode selected = AstFacts.selection(unit, offset);
     ASTNode call = selected;
     while (call != null && AstFacts.callGroup(call) == null) call = call.getParent();
     Protocol.SemanticNode selectedFacts = semanticNodes.get(file).get(selected);

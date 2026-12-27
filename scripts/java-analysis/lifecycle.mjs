@@ -5,7 +5,62 @@ import { summarize } from '../shared/sample-statistics.mjs';
 import { run, javaTool, sha256, versions } from './runtime.mjs';
 
 /** @param {import('./session.mjs').Session} session @param {string} directory @param {string} javaHome */
+async function sourceEncoding(session, directory, javaHome) {
+  const project = 'encoding';
+  const file = join(directory, 'Bad.java');
+  const extra = directory + '-extra';
+  const added = join(extra, 'Added.java');
+  await mkdir(directory, { recursive: true });
+  await mkdir(extra);
+  const invalid = Buffer.concat([Buffer.from('class Bad {} // invalid:'), Buffer.of(255)]);
+  await writeFile(file, invalid);
+  await writeFile(added, invalid);
+  const params = { project, sources: [directory], classpath: [], javaHome };
+  const workspace = (await session.request('hello')).value.workspace;
+  const projects = async () => (await readdir(workspace)).filter((entry) => /^analysis\d+$/.test(entry));
+  const before = await projects();
+  /** @param {string} operation @param {Record<string,unknown>} options @param {string} path */
+  const reject = async (operation, options, path) => {
+    const error = (await session.request(operation, options, true)).value;
+    assert.equal(error.code, 'engine.invalid_encoding');
+    assert.equal(error.file, path);
+  };
+  for (let i = 0; i < 2; i++) {
+    await reject('open', params, file);
+    assert.deepEqual(await projects(), before);
+  }
+  await writeFile(file, '');
+  const { revision } = (await session.request('open', params)).value;
+  try {
+    const inspect = { project, file, revision, purpose: 'references', offset: 0 };
+    await session.request('inspect', inspect);
+    const outOfRange = await session.request('inspect', { ...inspect, offset: 1 }, true);
+    assert.equal(outOfRange.value.code, 'engine.invalid_offset');
+    assert.equal(outOfRange.value.file, file);
+    assert.equal(outOfRange.value.offset, 1);
+    const refresh = { project, expectedRevision: revision, paths: [file], retained: [] };
+    await writeFile(file, invalid);
+    await reject('refreshSources', refresh, file);
+    const configure = { ...params, sources: [extra], expectedRevision: revision, language: '17' };
+    await reject('configure', configure, added);
+    await session.request('inspect', inspect);
+    await writeFile(file, 'class Bad {} // valid: �');
+    const restored = (await session.request('refreshSources', refresh)).value;
+    assert.equal(restored.revision, revision + 1);
+    const document = await session.request('inspect', { ...inspect, revision: restored.revision, purpose: 'document' });
+    assert.equal(document.value.outline[0].name, 'Bad');
+    await writeFile(added, 'class Added {}');
+    const configured = await session.request('configure', { ...configure, expectedRevision: restored.revision });
+    assert.equal(configured.value.files, 1);
+  } finally {
+    await session.request('close', { project });
+  }
+  assert.deepEqual(await projects(), before);
+}
+
+/** @param {import('./session.mjs').Session} session @param {string} directory @param {string} javaHome */
 export async function lifecycle(session, directory, javaHome) {
+  await sourceEncoding(session, directory + '-encoding', javaHome);
   const roots = /** @type {[string, string]} */ ([join(directory, 'sources 中文 spaces'), join(directory, 'second')]);
   await Promise.all(roots.map((root) => mkdir(root, { recursive: true })));
   const pathA = join(roots[0], 'probe/A.java');
@@ -221,6 +276,23 @@ export async function dependencies(session, directory, javaHome) {
     assert.equal(stale.value.code, 'engine.source_unavailable');
   }
   await declaration(integer, 'int');
+  const badSources = join(directory, 'integer-sources.jar');
+  await writeFile(join(directory, 'integer/sample/Library.java'), Buffer.of(255));
+  await run('fixture-invalid-attachment', javaTool('jar'), [
+    '--create',
+    '--file',
+    badSources,
+    '-C',
+    join(directory, 'integer'),
+    'sample/Library.java',
+  ]);
+  const malformed = await session.request(
+    'inspect',
+    { project: 'dependencies', revision, file: client, offset: source.indexOf('value'), purpose: 'declaration' },
+    true,
+  );
+  assert.equal(malformed.value.code, 'engine.invalid_encoding');
+  assert.ok(malformed.value.file.endsWith('/sample/Library.java'));
   /** @param {string[]} classpath */
   const configure = async (classpath) => {
     await session.request('configure', { project: 'dependencies', expectedRevision: revision, classpath, javaHome, language: '17' });

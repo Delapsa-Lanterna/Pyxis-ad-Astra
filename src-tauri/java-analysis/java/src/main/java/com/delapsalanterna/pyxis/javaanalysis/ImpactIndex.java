@@ -7,6 +7,9 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.*;
 import java.util.jar.JarFile;
+import org.eclipse.jdt.core.ToolFactory;
+import org.eclipse.jdt.core.compiler.ITerminalSymbols;
+import org.eclipse.jdt.core.compiler.InvalidInputException;
 import org.eclipse.jdt.core.dom.*;
 
 /**
@@ -19,7 +22,11 @@ final class ImpactIndex {
 
   record Archive(String digest, Map<String, String> classes) {}
 
-  record Location(String file, long version, int start, int end, boolean declaration) {
+  record Location(String file, long version, int start, int end, String role) {
+    boolean declaration() {
+      return "declaration".equals(role);
+    }
+
     JsonObject json() {
       return AstFacts.object(
           "file",
@@ -29,8 +36,62 @@ final class ImpactIndex {
           "range",
           AstFacts.object("start", start, "end", end),
           "declaration",
-          declaration);
+          declaration());
     }
+  }
+
+  static Location location(
+      String file, long version, ASTNode node, IBinding binding, String source, String language) {
+    SimpleName name;
+    String role;
+    if (node instanceof SimpleName identifier) {
+      name = identifier;
+      role = AstFacts.isDeclaration(name) ? "declaration" : null;
+    } else if (binding instanceof IMethodBinding method
+        && method.isConstructor()
+        && !method.isRecovered()) {
+      // A creation has both a type reference and a distinct, overload-specific constructor use.
+      role = "call";
+      if (node instanceof ClassInstanceCreation creation) name = AstFacts.constructorName(creation);
+      else if (node instanceof EnumConstantDeclaration constant) name = constant.getName();
+      else {
+        int start = node.getStartPosition();
+        int token;
+        if (node instanceof ConstructorInvocation) token = ITerminalSymbols.TokenNamethis;
+        else if (node instanceof SuperConstructorInvocation inherited) {
+          token = ITerminalSymbols.TokenNamesuper;
+          if (inherited.getExpression() != null) {
+            Expression qualifier = inherited.getExpression();
+            start = qualifier.getStartPosition() + qualifier.getLength();
+          }
+        } else if (node instanceof CreationReference reference) {
+          token = ITerminalSymbols.TokenNamenew;
+          start = reference.getType().getStartPosition() + reference.getType().getLength();
+        } else return null;
+        // These keywords have no SimpleName. Use JDT tokens to skip comments and type arguments.
+        int end = node.getStartPosition() + node.getLength();
+        if (start < 0 || start >= end || end > source.length()) return null;
+        var scanner = ToolFactory.createScanner(false, false, false, language, language);
+        scanner.setSource(source.substring(start, end).toCharArray());
+        try {
+          for (int next; (next = scanner.getNextToken()) != ITerminalSymbols.TokenNameEOF; )
+            if (next == token)
+              return new Location(
+                  file,
+                  version,
+                  start + scanner.getCurrentTokenStartPosition(),
+                  start + scanner.getCurrentTokenEndPosition() + 1,
+                  role);
+        } catch (InvalidInputException incomplete) {
+          // An unfinished keyword cannot provide a reliable reference range.
+          return null;
+        }
+        return null;
+      }
+    } else return null;
+    if (name == null || name.getStartPosition() < 0 || name.getLength() == 0) return null;
+    return new Location(
+        file, version, name.getStartPosition(), name.getStartPosition() + name.getLength(), role);
   }
 
   final Map<String, Facts> files = new LinkedHashMap<>();
@@ -77,7 +138,7 @@ final class ImpactIndex {
         new ASTVisitor() {
           @Override
           public boolean visit(SimpleName name) {
-            if (name.isDeclaration()) names.add(name.getIdentifier());
+            if (AstFacts.isDeclaration(name)) names.add(name.getIdentifier());
             return true;
           }
         });
@@ -122,7 +183,7 @@ final class ImpactIndex {
     }
   }
 
-  void index(String file, long version, CompilationUnit unit) {
+  void index(String file, long version, CompilationUnit unit, String source, String language) {
     remove(file);
     Set<String> uses = new HashSet<>();
     Set<String> keys = new HashSet<>();
@@ -151,29 +212,19 @@ final class ImpactIndex {
               type(variable.getType());
             } else if (binding instanceof ITypeBinding bound) type(bound);
             if (node instanceof Expression expression) type(expression.resolveTypeBinding());
-          }
-
-          @Override
-          public boolean visit(SimpleName name) {
-            uses.add(name.getIdentifier());
-            IBinding binding = name.resolveBinding();
+            if (node instanceof SimpleName name) uses.add(name.getIdentifier());
             if (binding != null) {
+              Location found = location(file, version, node, binding, source, language);
+              if (found == null) return;
               String key = AstFacts.declaration(binding).getKey();
               if (key != null) {
                 keys.add(key);
                 references
                     .computeIfAbsent(key, ignored -> new TreeMap<>())
                     .computeIfAbsent(file, ignored -> new ArrayList<>())
-                    .add(
-                        new Location(
-                            file,
-                            version,
-                            name.getStartPosition(),
-                            name.getStartPosition() + name.getLength(),
-                            name.isDeclaration()));
+                    .add(found);
               }
             }
-            return true;
           }
         });
     files.put(file, new Facts(shape(unit), uses, keys));

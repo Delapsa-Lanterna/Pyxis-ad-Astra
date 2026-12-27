@@ -33,7 +33,6 @@ final class EditorRelations {
   }
 
   static String role(ASTNode node) {
-    if (node instanceof SimpleName name && name.isDeclaration()) return "declaration";
     if (AstFacts.ancestor(node, ImportDeclaration.class) != null) return "import";
     ASTNode parent = node.getParent();
     if (parent instanceof MethodInvocation call && call.getName() == node
@@ -142,12 +141,17 @@ final class EditorRelations {
     for (var call : calls) {
       if (!(AstFacts.binding(call) instanceof IMethodBinding target) || target.isRecovered())
         continue;
+      if (target.isConstructor()) {
+        var location =
+            ImpactIndex.location(
+                file, project.versions.get(file), call, target, source(file), project.language);
+        if (location != null) add(location.json(), location.role(), signature(target));
+        continue;
+      }
       ASTNode name =
           call instanceof MethodInvocation invoke
               ? invoke.getName()
-              : call instanceof SuperMethodInvocation inherited
-                  ? inherited.getName()
-                  : call instanceof ClassInstanceCreation creation ? creation.getType() : call;
+              : call instanceof SuperMethodInvocation inherited ? inherited.getName() : call;
       add(
           AstFacts.object(
               "file", file, "version", project.versions.get(file), "range", AstFacts.range(name)),
@@ -292,23 +296,21 @@ final class EditorRelations {
           result.addProperty("binaryName", type.getTypeDeclaration().getBinaryName());
         }
         if (binary != null) {
-          var names = new ArrayList<SimpleName>();
+          var matches = new ArrayList<ImpactIndex.Location>();
           unit.accept(
               new ASTVisitor() {
                 @Override
-                public boolean visit(SimpleName name) {
-                  if (!purpose.equals("occurrences") && name.isDeclaration()) return true;
-                  IBinding target = name.resolveBinding();
-                  if (target != null && key.equals(AstFacts.declaration(target).getKey()))
-                    names.add(name);
-                  return true;
+                public void preVisit(ASTNode node) {
+                  IBinding target = AstFacts.binding(node);
+                  if (target == null || !key.equals(AstFacts.declaration(target).getKey())) return;
+                  var location =
+                      ImpactIndex.location(file, 1, node, target, binary.text(), project.language);
+                  if (location != null
+                      && (purpose.equals("occurrences") || !location.declaration()))
+                    matches.add(location);
                 }
               });
-          for (var name : names)
-            add(
-                AstFacts.object("file", file, "version", 1, "range", AstFacts.range(name)),
-                null,
-                null);
+          for (var location : matches) add(location.json(), location.role(), null);
         }
         var byFile = project.impact.references.get(key);
         if (byFile != null) {
@@ -316,7 +318,7 @@ final class EditorRelations {
             if (purpose.equals("occurrences") && !entry.getKey().equals(file)) continue;
             for (var location : entry.getValue()) {
               if (!purpose.equals("occurrences") && location.declaration()) continue;
-              add(location.json(), null, null);
+              add(location.json(), location.role(), null);
             }
           }
         }

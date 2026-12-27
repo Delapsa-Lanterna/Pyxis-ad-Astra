@@ -1,7 +1,6 @@
 package com.delapsalanterna.pyxis.javaanalysis;
 
 import com.google.gson.JsonObject;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.jar.JarFile;
@@ -128,7 +127,7 @@ final class BinarySources {
             new Document(
                 id,
                 target.unitName(),
-                new String(stream.readAllBytes(), StandardCharsets.UTF_8),
+                AnalysisProject.decodeSource(stream.readAllBytes(), id),
                 source.toString(),
                 path.toString(),
                 target.archive().digest(),

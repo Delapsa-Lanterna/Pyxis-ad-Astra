@@ -3,7 +3,81 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 /** @param {import('./session.mjs').Session} session @param {string} directory @param {string} javaHome */
+async function constructors(session, directory, javaHome) {
+  const project = 'constructors';
+  const file = join(directory, 'Entry.java');
+  const source = [
+    'public class Entry {',
+    '  Entry(int n) {}',
+    '  Entry(String s) { /* this */ this(1); }',
+    '  static Entry make() { return new Entry(2); }',
+    '  static void run() { make(); new Entry(""); }',
+    '  static java.util.function.IntFunction<Entry> build = Entry::/* new */new;',
+    '}',
+    'class Child extends Entry { Child() { super(3); } }',
+    'enum Mode { A(4), B(5); Mode(int n) {} }',
+    'class Box<T> { Box(T t) {} static Box<Entry> box = new Box<Entry>(null); }',
+  ].join('\r\n');
+  await mkdir(directory, { recursive: true });
+  await writeFile(file, source);
+  const { revision } = (await session.request('open', { project, sources: [directory], classpath: [], javaHome })).value;
+  /** @param {string} purpose @param {string} token */
+  const inspect = async (purpose, token) =>
+    (await session.request('inspect', { project, file, revision, purpose, offset: source.indexOf(token) + 1 })).value;
+  /** @param {{locations: {range:{start:number,end:number},role:string}[]}} report */
+  const places = (report) => report.locations.map(({ range, role }) => [range.start, source.slice(range.start, range.end), role]);
+  try {
+    const declaration = 'Entry(int';
+    const calls = ['this(1)', 'Entry(2)', 'new;', 'super(3)'];
+    const expected = calls.map((token) => [source.indexOf(token), token.split(/[;(]/)[0], 'call']);
+    const uses = await inspect('references', declaration);
+    assert.deepEqual(places(uses), expected);
+    assert.equal(uses.referenceCount, calls.length);
+    assert.deepEqual(places(await inspect('callers', declaration)), expected);
+    assert.deepEqual(places(await inspect('occurrences', declaration)), [
+      [source.indexOf(declaration), 'Entry', 'declaration'],
+      ...expected,
+    ]);
+    for (const token of calls) {
+      const definition = await inspect('declaration', token);
+      assert.equal(definition.binding.key, uses.binding.key);
+      assert.deepEqual(places(definition), [[source.indexOf(declaration), 'Entry', 'declaration']]);
+    }
+    assert.deepEqual(places(await inspect('references', 'Entry(String')), [[source.indexOf('Entry("")'), 'Entry', 'call']]);
+    assert.deepEqual(places(await inspect('references', 'make()')), [[source.lastIndexOf('make()'), 'make', 'call']]);
+    assert.deepEqual(places(await inspect('references', 'Mode(int')), [
+      [source.indexOf('A(4)'), 'A', 'call'],
+      [source.indexOf('B(5)'), 'B', 'call'],
+    ]);
+    assert.deepEqual(places(await inspect('references', 'Box(T')), [[source.lastIndexOf('Box<Entry>'), 'Box', 'call']]);
+    const types = places(await inspect('references', 'Entry {'));
+    assert.ok(types.some(([start, , role]) => start === source.indexOf('Entry(2)') && role === 'type'));
+    assert.equal((await inspect('declaration', 'Entry>(null)')).locations[0].range.start, source.indexOf('Entry {'));
+    const raw = (await session.request('query', { project, revision, file, offset: source.indexOf(declaration) + 1 })).value;
+    assert.equal(raw.declarations.length, 1);
+    assert.equal(raw.references.length, calls.length);
+    const changed = source.replace('Entry(2)', 'Entry("label")');
+    const update = await session.request('editorUpdate', {
+      project,
+      expectedRevision: revision,
+      documents: [{ file, source: changed, version: 0 }],
+    });
+    const current = await session.request('inspect', {
+      project,
+      file,
+      revision: update.value.revision,
+      purpose: 'references',
+      offset: source.indexOf(declaration),
+    });
+    assert.equal(current.value.referenceCount, calls.length - 1);
+  } finally {
+    await session.request('close', { project });
+  }
+}
+
+/** @param {import('./session.mjs').Session} session @param {string} directory @param {string} javaHome */
 export async function editorRelations(session, directory, javaHome) {
+  await constructors(session, directory + '-constructors', javaHome);
   const project = 'editor-relations',
     file = join(directory, 'Entry.java'),
     signal = join(directory, 'Signal.java'),

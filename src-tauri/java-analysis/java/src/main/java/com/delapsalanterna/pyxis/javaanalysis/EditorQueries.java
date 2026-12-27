@@ -126,10 +126,11 @@ final class EditorQueries {
       return result;
     }
     int length = binary == null ? copy.getBuffer().getLength() : binary.text().length();
-    if (length == 0) return result;
     if (input.offset() < 0 || input.offset() > length)
-      throw new IllegalArgumentException("Offset is outside source");
-    ASTNode selected = NodeFinder.perform(unit, Math.min(input.offset(), length - 1), 0);
+      throw new Protocol.Failure(
+          "engine.invalid_offset", "Offset is outside source", file, input.offset());
+    if (length == 0) return result;
+    ASTNode selected = AstFacts.selection(unit, Math.min(input.offset(), length - 1));
     if (selected instanceof StringLiteral || selected instanceof TextBlock) return result;
     Protocol.SemanticNode facts =
         binary == null ? project.semanticNodes.get(file).get(selected) : null;
