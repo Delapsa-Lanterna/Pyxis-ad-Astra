@@ -79,7 +79,7 @@ pub fn validate_weapon_spec_class(
     path: &Path,
     schema: &'static Value,
 ) -> AppResult<()> {
-    validate_weapon_rule(content, path, &schema["definitions"]["save"]["nested"][0])
+    validate_weapon_rule(content, path, &schema::weapon_save_rules(schema)[0])
 }
 pub fn validate_weapon_editor_spec(
     content: &Value,
@@ -88,10 +88,7 @@ pub fn validate_weapon_editor_spec(
 ) -> AppResult<()> {
     let mut issues = Vec::new();
     let mut code = "config.shape_invalid";
-    for rule in schema["definitions"]["save"]["nested"]
-        .as_array()
-        .expect("bundled weapon rules")
-    {
+    for rule in schema::weapon_save_rules(schema) {
         if let Err(error) = validate_weapon_rule(content, path, rule) {
             if issues.is_empty() {
                 code = error.code();

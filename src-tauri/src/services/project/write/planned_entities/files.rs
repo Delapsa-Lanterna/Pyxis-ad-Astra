@@ -44,11 +44,11 @@ impl Batch {
             }
             let value = Value::Object(op.fields.expect("create").clone());
             let effective = json_composition::compose_game_json(&target.composition, &value)?;
-            misc_config::validate_misc_config(
+            misc_config::validate_misc_config_save(
                 kind,
                 &effective,
                 &parsers::bundled_schema(misc_config::misc_config_schema_id(kind))["root"],
-                true,
+                &target.composition,
             )?;
             io::stage_json_document(&mut self.builder, path, None, &create_document(&value)?)?;
         }
@@ -59,6 +59,7 @@ impl Batch {
         &self,
         op: &Operation<'_>,
         before: &EntityEditTarget,
+        previous: Option<&JsonComposition>,
         composition: &JsonComposition,
     ) -> AppResult<(JsonWrite, Value)> {
         let kind = before.kind;
@@ -89,13 +90,15 @@ impl Batch {
             EntityKind::Variant | EntityKind::Skin | EntityKind::Faction
         ) {
             let definition = parsers::bundled_schema(schema::entity_schema_id(kind));
-            if let Some(original) = original {
-                let baseline =
-                    json_composition::compose_game_json(composition, &original.content.to_json()?)?;
-                schema::validate_document_change(definition, &baseline, &effective, true)?;
+            let baseline;
+            let prior = if let Some(source) = original {
+                let data = source.content.to_json()?;
+                baseline = json_composition::compose_game_json(previous.expect("rename"), &data)?;
+                Some((&baseline, content::has_local_id(kind, &data)))
             } else {
-                schema::validate_document(definition, &effective)?;
-            }
+                None
+            };
+            schema::validate_document_change(definition, prior, &effective, true)?;
         }
         Ok((request, effective))
     }
@@ -104,9 +107,15 @@ impl Batch {
         let Some(kind) = op.file else {
             return self.stage_config(op);
         };
-        if op.action != Action::Create {
-            self.targets.get(&mut self.session, op.kind, op.id)?;
-        }
+        let previous = if op.action != Action::Create {
+            Some(
+                self.targets
+                    .get(&mut self.session, op.kind, op.id)?
+                    .composition,
+            )
+        } else {
+            None
+        };
         let snapshot = entity_targets::batch_target(
             &mut self.targets.indexes,
             &mut self.session,
@@ -164,7 +173,8 @@ impl Batch {
         {
             op.overwrite(&mut review, shadow.as_deref().unwrap_or(path))?;
         }
-        let (request, effective) = self.spec_request(op, &before, &composition)?;
+        let (request, effective) =
+            self.spec_request(op, &before, previous.as_ref(), &composition)?;
         if op.action == Action::Rename {
             self.remove_spec(kind, op.id, &mut review)?;
         }

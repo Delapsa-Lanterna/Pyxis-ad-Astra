@@ -146,9 +146,13 @@ pub fn save_misc_config(
     let mut layers = query_json_composition(&input.session_id, relative)?;
     layers.replace |= input.json_write.replaces(relative);
     let effective = json_composition::compose_game_json(&layers, &data)?;
-    let complete = !layers.layers.is_empty() || layers.replace;
-    definition::validate_misc_config(input.kind, &effective, config_schema(input.kind), complete)
-        .map_err(|error| error.at_path(&path))?;
+    definition::validate_misc_config_save(
+        input.kind,
+        &effective,
+        config_schema(input.kind),
+        &layers,
+    )
+    .map_err(|error| error.at_path(&path))?;
     let mut builder = FileChangeSetBuilder::new(Path::new(&input.mod_root))?;
     let actual = io::stage_json_document(&mut builder, relative, source.as_ref(), &input.document)?;
     stage_replace_paths(&mut builder, &input.json_write)?;

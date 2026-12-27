@@ -281,7 +281,7 @@ fn record_validation_filters_local_ids_and_preserves_actual_cells() {
     fs::write(&file, "id,OPs,name,OPs\r\n#one,1,Ignore,2\r\ngun,1,\"a\r\n星🚀\",\"1.50\"\r\ngun,12.5\r\nother,bad,Other\r\n").unwrap();
     fs::write(
         local.join("data/weapons/gun.wpn"),
-        r#"{id:"gun",specClass:"projectile",projectileSpecId:"gone"}"#,
+        "{id:'gun',specClass:'projectile',projectileSpecId:'gone',muzzleFlashSpec:{particleCount:1}}",
     )
     .unwrap();
     fs::write(
@@ -350,6 +350,15 @@ fn record_validation_filters_local_ids_and_preserves_actual_cells() {
     assert_eq!(work_counts::count("read", &file), before);
     let all = validate_records(session, &json!({})).unwrap();
     let issues = all["issues"].as_array().unwrap();
+    for path in [
+        "muzzleFlashSpec.length",
+        "turretOffsets",
+        "hardpointOffsets",
+    ] {
+        assert!(issues.iter().any(|i| i["kind"] == "weaponSpec"
+            && i["path"] == path
+            && i["location"]["path"] == "data/weapons/gun.wpn"));
+    }
     assert!(
         issues
             .iter()

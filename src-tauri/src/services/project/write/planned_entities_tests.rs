@@ -1,5 +1,7 @@
 use super::stage;
+use crate::domain::entity_construction;
 use crate::io::FileChangeSetBuilder;
+use crate::models::AssociatedSpecCreateParams;
 use crate::parsers::game;
 use crate::services::project::open_reader_session;
 use crate::services::project::test_support::project_workspace;
@@ -216,6 +218,39 @@ fn renames_specs_with_linked_rows_descriptions_and_parent_variants() {
 }
 
 #[test]
+fn rename_compares_required_fields_with_the_previous_path_and_local_identity() {
+    let work = project_workspace("planned_rename_baseline");
+    let root = work.join("mods/local");
+    let path = "data/hulls/unit.ship";
+    write(&root, path, "{hullId:'unit',hullName:'Old'}");
+    write(&root, "data/hulls/partial.ship", "{hullName:'Patch'}");
+    write(
+        &work.join("starsector-core"),
+        path,
+        "{hullId:'unit',width:2}",
+    );
+    let session = open_reader_session(&root, Some(&work)).unwrap().session_id;
+    let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+    for id in ["unit", "partial"] {
+        let op = rename("shipSpec", id, "next");
+        let issues = stage(&session, &[op], &mut builder)
+            .unwrap_err()
+            .field_problems();
+        assert!(issues.iter().any(|issue| issue.path == "width"));
+        assert!(builder.staged_changes().is_empty());
+    }
+    let mut keep = rename("shipSpec", "unit", "next");
+    keep["keepFilename"] = json!(true);
+    stage(&session, &[keep], &mut builder).unwrap();
+    assert_eq!(
+        document(&builder, path),
+        json!({"hullId":"next","hullName":"Old"})
+    );
+    drop(builder);
+    work.close().unwrap();
+}
+
+#[test]
 fn prepares_typed_creation_and_confirmed_removal_without_writing() {
     let (work, root, session) = fixture();
     let mut builder = FileChangeSetBuilder::new(&root).unwrap();
@@ -227,12 +262,14 @@ fn prepares_typed_creation_and_confirmed_removal_without_writing() {
         ),
         remove("projectile", "bolt"),
         create("config", "strings", json!({"group":{"first":"First"}})),
+        create("config", "sounds", json!({})),
         remove("config", "settings"),
     ];
     let (reviews, _) = stage(&session, &operations, &mut builder).unwrap();
     let value = document(&builder, "data/variants/new_one.variant");
     assert_eq!(value["variantId"], "new_one");
     assert_eq!(value["custom"], false);
+    assert_eq!(document(&builder, "data/config/sounds.json"), json!({}));
     assert_eq!(
         document(&builder, "data/strings/strings.json")["group"]["first"],
         "First"
@@ -251,6 +288,86 @@ fn prepares_typed_creation_and_confirmed_removal_without_writing() {
     }
     drop(builder);
     work.close().unwrap();
+}
+
+#[test]
+fn creates_a_ship_only_with_well_formed_slots_and_builtin_equipment() {
+    let (work, root, session) = fixture();
+    let mut ship = entity_construction::create_associated_spec(&AssociatedSpecCreateParams::Ship {
+        id: "fresh".into(),
+        hull_name: "Fresh".into(),
+    });
+    ship["spriteName"] = json!("graphics/ship.png");
+    ship["weaponSlots"] = json!([{
+        "id":"A.1","type":"BUILT_IN","size":"SMALL","mount":"HIDDEN",
+        "angle":0,"arc":90,"locations":[0,0]
+    }]);
+    ship["builtInWeapons"] = json!({"A.1":false});
+    ship["engineSlots"] =
+        json!([{"style":"CUSTOM","angle":0,"length":1,"width":2,"location":[0,0]}]);
+    let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+    let invalid = create("shipSpec", "fresh", ship.clone());
+    let issues = stage(&session, &[invalid], &mut builder)
+        .unwrap_err()
+        .field_problems();
+    assert_eq!(issues.len(), 2);
+    for path in [r#"builtInWeapons["A.1"]"#, "engineSlots[0].styleSpec"] {
+        assert!(issues.iter().any(|issue| issue.path == path));
+    }
+    assert!(builder.staged_changes().is_empty());
+    ship["builtInWeapons"]["A.1"] = json!("old");
+    ship["engineSlots"][0]["styleId"] = json!("custom");
+    let valid = create("shipSpec", "fresh", ship.clone());
+    stage(&session, &[valid], &mut builder).unwrap();
+    assert_eq!(document(&builder, "data/hulls/fresh.ship"), ship);
+    drop(builder);
+    work.close().unwrap();
+}
+
+#[test]
+fn validates_sound_creation_against_available_samples_or_whole_file_replacement() {
+    let path = "data/config/sounds.json";
+    for (replace, inherited, error) in [
+        (false, false, None),
+        (true, false, Some("misc_config.shape_invalid")),
+        (false, true, Some("config.shape_invalid")),
+    ] {
+        let work = project_workspace("planned_sound_creation");
+        let root = work.join("mods/local");
+        let paths = if replace { vec![path] } else { vec![] };
+        write(
+            &root,
+            "mod_info.json",
+            &json!({"id":"local","replace":paths}).to_string(),
+        );
+        if inherited {
+            write(
+                &work.join("starsector-core"),
+                path,
+                "{sample:{sounds:[{file:'first.ogg'}]}}",
+            );
+        }
+        let session = open_reader_session(&root, inherited.then_some(work.as_ref()))
+            .unwrap()
+            .session_id;
+        let value = json!({"sample":{"fx":{"pitch":1,"volume":1,"sounds":[1]}}});
+        let mut request = create("config", "sounds", value.clone());
+        if inherited {
+            request["allowOverwrite"] = json!(true);
+        }
+        let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+        let result = plan_sources::stage(&session, &[request], &mut builder);
+        if let Some(code) = error {
+            assert_eq!(result.unwrap_err().code(), code);
+            assert!(builder.staged_changes().is_empty());
+        } else {
+            result.unwrap();
+            assert_eq!(document(&builder, path), value);
+        }
+        assert!(!root.join(path).exists());
+        drop(builder);
+        work.close().unwrap();
+    }
 }
 
 #[test]

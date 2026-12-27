@@ -252,7 +252,78 @@ async function mcp(run, sample) {
 }
 
 /** @param {Run} run @param {string} cwd */
+async function shipSlots(run, cwd) {
+  const root = join(cwd, '槽位冲突');
+  const path = join(root, 'data/hulls/unit.ship');
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(join(root, 'mod_info.json'), JSON.stringify({ id: 'external_slots', name: '槽位', version: '1', gameVersion: '0.98a' }), {
+    flag: 'wx',
+  });
+  const before = JSON.stringify({ hullId: 'unit', hullName: 'Unit', weaponSlots: [{ id: 'A', locations: [0, 2] }, { id: 'B' }] });
+  await writeFile(path, before, { flag: 'wx' });
+  const base = ['--project', root];
+  const input = {
+    operations: [{ operation: 'set_field', kind: 'shipSpec', id: 'unit', field: '/weaponSlots/1/id', expected: 'B', value: 'A' }],
+  };
+  await run(['mcp', ...base], {
+    async mcp({ request }) {
+      const response = await request('duplicate', 'tools/call', { name: 'change_plan', arguments: input });
+      assert.equal(response.result.isError, true, 'Duplicate weapon slot was accepted for publication');
+      const { issues } = response.result.structuredContent;
+      assert.equal(issues.length, 1);
+      assert.equal(issues[0].code, 'spec.slot_id_duplicate');
+      assert.equal(issues[0].path, 'weaponSlots[1].id');
+    },
+  });
+  assert.equal(await readFile(path, 'utf8'), before);
+  await run(['cli', 'change', 'plan', ...base, '--stdin'], { input, expectedError: 'config.shape_invalid' });
+  assert.equal(await readFile(path, 'utf8'), before);
+  const conflict = before.replace('"B"', '"A"');
+  await writeFile(path, conflict);
+  const report = JSON.parse(await run(['cli', 'validate', ...base, '--stdin', '--json'], { input: { kind: 'shipSpec', ids: ['unit'] } }));
+  assert.equal(report.valid, false);
+  assert.ok(
+    report.issues.some(
+      (/** @type {{code:string,path:string}} */ issue) => issue.code === 'spec.slot_id_duplicate' && issue.path === 'weaponSlots[1].id',
+    ),
+  );
+  assert.equal(await readFile(path, 'utf8'), conflict);
+}
+
+/** @param {Run} run @param {string} cwd */
+async function soundConfig(run, cwd) {
+  const root = join(cwd, '声音覆盖');
+  const path = 'data/config/sounds.json';
+  const input = { operations: [{ operation: 'create', kind: 'config', id: 'sounds', value: {} }] };
+  const descriptor = join(root, 'mod_info.json');
+  const info = { id: 'external_sounds', name: '声音', version: '1', gameVersion: '0.98a' };
+  const cli = ['cli', 'change', 'plan', '--project', root, '--stdin', '--json'];
+  await mkdir(root);
+  await writeFile(descriptor, JSON.stringify({ ...info, replace: [path] }), { flag: 'wx' });
+  await run(cli, { input, expectedError: 'misc_config.shape_invalid' });
+  assert.deepEqual(await readdir(root), ['mod_info.json']);
+  await writeFile(descriptor, JSON.stringify(info));
+  const proposal = JSON.parse(await run(cli, { input }));
+  assert.deepEqual(
+    proposal.files.map((/** @type {FileVersion} */ file) => file.path),
+    [path],
+  );
+  assert.deepEqual(await readdir(root), ['mod_info.json']);
+  await run(['mcp', '--project', root, '--access', 'apply'], {
+    async mcp({ call }) {
+      const result = await call('change_apply', { planId: proposal.planId, ...input });
+      assert.equal(result.verified, true);
+      assert.deepEqual(result.files, proposal.files);
+      assert.deepEqual(JSON.parse(await readFile(join(root, path), 'utf8')), {});
+      assert.equal(await readFile(descriptor, 'utf8'), JSON.stringify(info));
+    },
+  });
+}
+
+/** @param {Run} run @param {string} cwd */
 export async function entities(run, cwd) {
+  await shipSlots(run, cwd);
+  await soundConfig(run, cwd);
   await cli(run, await fixture(cwd, 'CLI'));
   await mcp(run, await fixture(cwd, 'MCP'));
 }

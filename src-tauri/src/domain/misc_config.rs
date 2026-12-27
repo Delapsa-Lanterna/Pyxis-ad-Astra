@@ -1,7 +1,7 @@
 use crate::domain::schema::{self, ScalarKind, ScalarRule};
 use crate::errors::{AppError, AppResult};
 use crate::models::file_value::Value as FileValue;
-use crate::models::{CORVUS_SPAWNPOINTS, MiscConfigFileKind, MiscConfigKind};
+use crate::models::{CORVUS_SPAWNPOINTS, JsonComposition, MiscConfigFileKind, MiscConfigKind};
 use serde_json::Value;
 
 pub const MISC_CONFIG_FILES: &[MiscConfigKind] = &[
@@ -43,6 +43,18 @@ pub fn misc_config_schema_id(kind: MiscConfigKind) -> &'static str {
         MiscConfigKind::DefaultShipRoles => "default-ship-roles",
         MiscConfigKind::Strings => "strings",
     }
+}
+
+/// A save with no known base or replacement may be a partial override.
+/// Check required members and sound indices only when the merged content is complete.
+pub fn validate_misc_config_save(
+    kind: MiscConfigKind,
+    effective: &Value,
+    schema: &Value,
+    composition: &JsonComposition,
+) -> AppResult<()> {
+    let complete = composition.replace || !composition.layers.is_empty();
+    validate_misc_config(kind, effective, schema, complete)
 }
 
 pub fn validate_misc_config(

@@ -563,6 +563,94 @@ fn rejects_ambiguous_physical_sources_and_detects_legacy_invalid_field_changes()
 }
 
 #[test]
+fn checks_nested_spec_edits_and_allows_unchanged_full_and_sparse_issues() {
+    let work = project_workspace("planned_nested_specs");
+    let sparse = "data/hulls/patch.ship";
+    for (path, text) in [
+        (
+            SHIP,
+            "{hullId:'unit',hullName:'Old',weaponSlots:[{id:'A',locations:[0,2]},{id:'B'}]}",
+        ),
+        (sparse, "{hullName:'Old',engineSlots:[{angle:'bad'}]}"),
+        (
+            "data/weapons/unit.wpn",
+            "{id:'unit',specClass:'beam',turretOffsets:[0,0],hardpointOffsets:[0,0],smokeSpec:{cloudDuration:2}}",
+        ),
+        (
+            "data/weapons/proj/unit.proj",
+            "{id:'unit',explosionSpec:{duration:2},engineSlots:[{loc:[0,2]}]}",
+        ),
+    ] {
+        write(&work, path, text);
+    }
+    let session = open_reader_session(&work, None).unwrap().session_id;
+    let mut builder = FileChangeSetBuilder::new(&work).unwrap();
+    let duplicate = edit(
+        "shipSpec",
+        "unit",
+        "/weaponSlots/1/id",
+        json!("B"),
+        json!("A"),
+    );
+    let error = stage(&session, &[duplicate], &mut builder).unwrap_err();
+    let issues = error.field_problems();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].path, "weaponSlots[1].id");
+    assert_eq!(issues[0].code, "spec.slot_id_duplicate");
+    let empty = edit(
+        "weaponSpec",
+        "unit",
+        "/turretOffsets",
+        json!([0, 0]),
+        json!([]),
+    );
+    let error = stage(&session, &[empty], &mut builder).unwrap_err();
+    assert_eq!(error.code(), "spec.weapon_turret_barrel_required");
+    for (kind, field, path) in [
+        (
+            "shipSpec",
+            "/weaponSlots/0/locations/1",
+            "weaponSlots[0].locations[1]",
+        ),
+        (
+            "weaponSpec",
+            "/smokeSpec/cloudDuration",
+            "smokeSpec.cloudDuration",
+        ),
+        (
+            "projectile",
+            "/explosionSpec/duration",
+            "explosionSpec.duration",
+        ),
+        (
+            "projectile",
+            "/engineSlots/0/loc/1",
+            "engineSlots[0].loc[1]",
+        ),
+    ] {
+        let edit = edit(kind, "unit", field, json!(2), Value::Null);
+        let error = stage(&session, &[edit], &mut builder).unwrap_err();
+        assert_eq!(error.field_problems()[0].path, path);
+    }
+    let invalid = edit(
+        "shipSpec",
+        "patch",
+        "/engineSlots/0/angle",
+        json!("bad"),
+        json!("other"),
+    );
+    assert!(stage(&session, &[invalid], &mut builder).is_err());
+    assert!(builder.staged_changes().is_empty());
+    let edits =
+        ["unit", "patch"].map(|id| edit("shipSpec", id, "/hullName", json!("Old"), json!("New")));
+    stage(&session, &edits, &mut builder).unwrap();
+    assert_eq!(document(&builder, sparse)["engineSlots"][0]["angle"], "bad");
+    assert_eq!(document(&builder, SHIP)["weaponSlots"][1]["id"], "B");
+    drop(builder);
+    work.close().unwrap();
+}
+
+#[test]
 fn a_cached_composed_value_cannot_authorize_an_edit_after_its_source_changes() {
     let (work, root, session) = fixture();
     let operations = [edit(
@@ -608,6 +696,31 @@ fn whole_file_consent_cannot_change_an_implicit_file_identity() {
     operation["allowReplace"] = json!(true);
     let error = stage(&session, &[operation], &mut builder).unwrap_err();
     assert_eq!(error.code(), "spec.id_mismatch");
+    assert!(builder.staged_changes().is_empty());
+    drop(builder);
+    work.close().unwrap();
+}
+
+#[test]
+fn replacing_a_sparse_file_checks_newly_required_fields() {
+    let work = project_workspace("planned_required_override");
+    let root = work.join("mods/local");
+    let path = "data/hulls/unit.ship";
+    write(&root, INFO, "{id:'local'}");
+    write(&root, path, "{hullName:'Patch'}");
+    write(
+        &work.join("starsector-core"),
+        path,
+        "{hullId:'unit',tags:['old']}",
+    );
+    let session = open_reader_session(&root, Some(&work)).unwrap().session_id;
+    let mut op = edit("shipSpec", "unit", "/tags/0", json!("old"), json!("next"));
+    op["allowReplace"] = json!(true);
+    let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+    let issues = stage(&session, &[op], &mut builder)
+        .unwrap_err()
+        .field_problems();
+    assert!(issues.iter().any(|issue| issue.path == "width"));
     assert!(builder.staged_changes().is_empty());
     drop(builder);
     work.close().unwrap();

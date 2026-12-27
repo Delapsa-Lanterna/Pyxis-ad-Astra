@@ -44,6 +44,7 @@ pub(super) fn read(root: &FsRootBoundary, path: &str) -> AppResult<Arc<JsonSourc
 fn validate(
     session: &ProjectSession,
     target: &Target,
+    original: &Value,
     local: &Value,
     before: &Value,
     after: &Value,
@@ -52,17 +53,17 @@ fn validate(
     match target.kind {
         Kind::ModInfo => schema::validate_document_change(
             parsers::bundled_schema("mod-info"),
-            before,
+            Some((before, true)),
             after,
             true,
         ),
-        Kind::Config(kind) => {
-            let definition = parsers::bundled_schema(misc_config::misc_config_schema_id(kind));
-            let complete =
-                replacing || target.composition.replace || !target.composition.layers.is_empty();
-            misc_config::validate_misc_config(kind, after, &definition["root"], complete)
-        }
-        Kind::Entity(kind) => {
+        Kind::Config(kind) => misc_config::validate_misc_config_save(
+            kind,
+            after,
+            &parsers::bundled_schema(misc_config::misc_config_schema_id(kind))["root"],
+            &target.composition,
+        ),
+        Kind::Entity(kind @ (EntityKind::Variant | EntityKind::Faction | EntityKind::Skin)) => {
             content::validate_entity_content_in(
                 session,
                 kind,
@@ -70,26 +71,14 @@ fn validate(
                 local,
                 replacing,
                 Some(&target.composition),
-            )?;
-            // These editor kinds have additional schema fields beyond their specialized save rules.
-            if !matches!(
-                kind,
-                EntityKind::Variant | EntityKind::Faction | EntityKind::Skin
-            ) {
-                let definition =
-                    entity_definitions::entity_spec_definition(kind).expect("specification");
-                let complete = local[definition.id_field]
-                    .as_str()
-                    .is_some_and(|id| !id.is_empty());
-                schema::validate_document_change(
-                    parsers::bundled_schema(schema::entity_schema_id(kind)),
-                    before,
-                    after,
-                    complete,
-                )?;
-            }
-            Ok(())
+            )
         }
+        Kind::Entity(kind) => schema::validate_document_change(
+            parsers::bundled_schema(schema::entity_schema_id(kind)),
+            Some((before, content::has_local_id(kind, original))),
+            after,
+            content::has_local_id(kind, local),
+        ),
     }
 }
 
@@ -163,7 +152,9 @@ fn prepare(
         }
     }
     let candidate = candidate.as_ref().unwrap_or(&after);
-    validate(session, target, candidate, &before, &after, replacing)?;
+    validate(
+        session, target, &local, candidate, &before, &after, replacing,
+    )?;
     Ok((
         document::render(source, &local, candidate)?,
         replacing,
@@ -213,7 +204,8 @@ fn mission(
         };
         edit.apply(&mut after, relative, review)?;
     }
-    schema::validate_document_change(parsers::bundled_schema("mission"), &before, &after, true)?;
+    let definition = parsers::bundled_schema("mission");
+    schema::validate_document_change(definition, Some((&before, true)), &after, true)?;
     if let Some(source) = source {
         let result = document::render(source, &before["descriptor"], &after["descriptor"])?;
         output.push((descriptor, result.text.to_string()));

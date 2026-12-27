@@ -5,6 +5,7 @@ use crate::models::file_content::{ChildFormats, JsonTarget, OutputFormat};
 use crate::models::file_value::{Text, Value as FileValue};
 use crate::parsers::game::number;
 use serde_json::{Deserializer, Map, Value};
+use std::collections::HashSet;
 use std::iter;
 
 pub(crate) mod csv;
@@ -408,16 +409,26 @@ pub(crate) fn value_at<'a>(root: &'a Value, keys: &[String]) -> Option<&'a Value
     })
 }
 
-/// A field already invalid before the edit may stay invalid only with the exact old value.
+/// The bundled weapon schema keeps the class rule first, followed by the mount rules.
+pub(crate) fn weapon_save_rules(schema: &Value) -> &[Value] {
+    schema["definitions"]["save"]["nested"]
+        .as_array()
+        .expect("bundled weapon rules")
+}
+
+/// New documents must pass all checks. Only unchanged errors may survive an edit.
+/// A sparse file can become complete when a rename or replacement writes its first local ID.
 pub(crate) fn validate_document_change(
-    schema: &Value,
-    before: &Value,
+    schema: &'static Value,
+    before: Option<(&Value, bool)>,
     after: &Value,
     complete: bool,
 ) -> AppResult<()> {
     let mut issues = document_issues(schema, after, complete);
-    if !issues.is_empty() {
-        let previous = document_issues(schema, before, complete);
+    if !issues.is_empty()
+        && let Some((before, was_complete)) = before
+    {
+        let previous = document_issues(schema, before, was_complete);
         issues.retain(|issue| {
             !previous.iter().any(|old| {
                 old.path == issue.path && old.code == issue.code && old.message == issue.message
@@ -425,16 +436,23 @@ pub(crate) fn validate_document_change(
                 .is_none_or(|keys| value_at(before, &keys) != value_at(after, &keys))
         });
     }
+    if schema["id"] == "spec-weapon"
+        && let Some(code) = weapon_save_rules(schema)
+            .iter()
+            .filter_map(|rule| rule["issueCode"].as_str())
+            .find(|code| issues.iter().any(|issue| issue.code == *code))
+    {
+        return Err(AppError::Validation { code, issues });
+    }
     checked(issues)
 }
 
 fn read_path<'a>(root: &'a Value, path: &str) -> Option<&'a Value> {
-    root.get(path).or_else(|| {
-        root.pointer(&format!(
-            "/{}",
-            path.replace(['.', '['], "/").replace(']', "")
-        ))
-    })
+    if path.contains(['.', '[']) {
+        value_at(root, &field_path(path)?)
+    } else {
+        root.get(path)
+    }
 }
 fn visible(condition: &Value, root: &Value) -> bool {
     let branch = |condition: &Value| {
@@ -520,7 +538,19 @@ pub fn document_issues(schema: &Value, data: &Value, complete: bool) -> Vec<Fiel
                 .map(move |field| (field, visible(&section["visibleWhen"], data)))
         })
         .collect::<Vec<_>>();
-    for (field, section_visible) in &fields {
+    inspect_fields(&fields, data, "", complete, &mut issues);
+    inspect_spec_definitions(schema, data, complete, &mut issues);
+    issues
+}
+
+fn inspect_fields(
+    fields: &[(&Value, bool)],
+    data: &Value,
+    prefix: &str,
+    complete: bool,
+    issues: &mut Vec<FieldProblem>,
+) {
+    for (field, section_visible) in fields {
         let key = field["key"].as_str().expect("field key");
         let key = key.trim_prefix("file.");
         let mut effective = (*field).clone();
@@ -541,14 +571,112 @@ pub fn document_issues(schema: &Value, data: &Value, complete: bool) -> Vec<Fiel
         inspect(
             &effective,
             read_path(data, key),
-            key,
+            &format!("{prefix}{key}"),
             complete,
             data,
-            &mut issues,
+            issues,
         );
     }
-    issues
 }
+
+// The canvas editors bind these definitions to individual objects and array rows.
+// Their field keys use paths relative to the row, including indexed coordinates.
+fn inspect_spec_definitions(
+    schema: &Value,
+    data: &Value,
+    complete: bool,
+    issues: &mut Vec<FieldProblem>,
+) {
+    let definitions = &schema["definitions"];
+    let rows = |name: &str| {
+        data[name]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .filter(|(_, row)| row.is_object())
+    };
+    let nested = |field: &Value, row: &Value, prefix: &str, issues: &mut Vec<FieldProblem>| {
+        let fields = field["nested"]
+            .as_array()
+            .expect("specification field group")
+            .iter()
+            .map(|field| (field, true))
+            .collect::<Vec<_>>();
+        inspect_fields(&fields, row, prefix, complete, issues);
+    };
+    let declared = |field: &Value, issues: &mut Vec<FieldProblem>| {
+        let key = field["key"].as_str().expect("specification field");
+        if field["nested"].is_array() && data[key].is_object() {
+            nested(field, &data[key], &format!("{key}."), issues);
+        } else {
+            inspect(field, data.get(key), key, complete, data, issues);
+        }
+    };
+    match schema["id"].as_str() {
+        Some("spec-weapon") => {
+            // The first save rule is already referenced by the specClass section field.
+            for field in &weapon_save_rules(schema)[1..] {
+                declared(field, issues);
+            }
+            for name in ["muzzleFlashSpec", "smokeSpec"] {
+                declared(&definitions[name], issues);
+            }
+            return;
+        }
+        Some("spec-projectile") => declared(&definitions["explosion"], issues),
+        Some("spec-ship") => {
+            for name in [
+                "bounds",
+                "weaponSlots",
+                "builtInMods",
+                "builtInWings",
+                "builtInWeapons",
+            ] {
+                declared(&definitions[name], issues);
+            }
+            let mut seen = HashSet::new();
+            for (index, slot) in rows("weaponSlots") {
+                let prefix = format!("weaponSlots[{index}].");
+                nested(&definitions["slot"], slot, &prefix, issues);
+                let Some(id) = slot["id"].as_str() else {
+                    continue;
+                };
+                if !seen.insert(id) {
+                    let mut issue = problem(
+                        &definitions["slot"],
+                        &format!("{prefix}id"),
+                        &format!("槽位 ID {id} 已被使用"),
+                    );
+                    issue.code = "spec.slot_id_duplicate".into();
+                    issues.push(issue);
+                }
+                if matches!(slot["type"].as_str(), Some("BUILT_IN" | "DECORATIVE"))
+                    && let Some(weapon) = data["builtInWeapons"].get(id)
+                {
+                    inspect(
+                        &definitions["builtInWeapon"],
+                        Some(weapon),
+                        &format!("builtInWeapons[{}]", slot["id"]),
+                        complete,
+                        data,
+                        issues,
+                    );
+                }
+            }
+        }
+        _ => return,
+    }
+    declared(&definitions["engineSlots"], issues);
+    for (index, engine) in rows("engineSlots") {
+        let prefix = format!("engineSlots[{index}].");
+        nested(&definitions["engine"], engine, &prefix, issues);
+        if engine["style"] == "CUSTOM" {
+            nested(&definitions["customEngine"], engine, &prefix, issues);
+        }
+    }
+}
+
 fn inspect(
     field: &Value,
     value: Option<&Value>,
@@ -718,7 +846,7 @@ fn inspect(
         "enum"
             if field["options"]
                 .as_array()
-                .is_some_and(|options| !options.contains(value))
+                .is_some_and(|options| !options.is_empty() && !options.contains(value))
                 && (field["required"] == true || value.as_str() != Some("")) =>
         {
             issues.push(problem(field, path, "值不在允许范围内"));
@@ -804,6 +932,7 @@ mod tests {
         validate_partial_document(&schema, &json!({})).unwrap();
         assert!(validate_partial_document(&schema, &json!({"width":"invalid"})).is_err());
         data["width"] = json!(2);
+        data["center[0]"] = json!(2);
         data["center"] = json!([]);
         assert!(
             validate_document(&schema, &data)

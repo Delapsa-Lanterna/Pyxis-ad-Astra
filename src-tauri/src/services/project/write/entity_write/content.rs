@@ -31,6 +31,13 @@ fn content_schema(kind: EntityKind) -> Option<&'static Value> {
         _ => Some(parsers::bundled_schema(schema::entity_schema_id(kind))),
     }
 }
+pub(in crate::services::project) fn has_local_id(kind: EntityKind, data: &Value) -> bool {
+    let id = entity_definitions::entity_spec_definition(kind)
+        .expect("file kind")
+        .id_field;
+    data[id].as_str().is_some_and(|value| !value.is_empty())
+}
+
 pub(in crate::services::project) fn validate_entity_content_in(
     session: &ProjectSession,
     kind: EntityKind,
@@ -55,14 +62,8 @@ pub(in crate::services::project) fn validate_entity_content_in(
             issues.extend(error.field_problems());
         }
     };
-    let id = entity_definitions::entity_spec_definition(kind)
-        .expect("file kind")
-        .id_field;
-    if data
-        .get(id)
-        .and_then(Value::as_str)
-        .is_none_or(str::is_empty)
-    {
+    let complete = has_local_id(kind, data);
+    if !complete {
         collect(schema::validate_partial_document(definition, &effective));
     } else if matches!(
         kind,
@@ -70,13 +71,7 @@ pub(in crate::services::project) fn validate_entity_content_in(
     ) {
         collect(schema::validate_document(definition, &effective));
     }
-    if kind == EntityKind::Weapon
-        && data
-            .get(id)
-            .and_then(Value::as_str)
-            .is_some_and(|value| !value.is_empty())
-        && effective.get("specClass").is_some()
-    {
+    if kind == EntityKind::Weapon && complete && effective.get("specClass").is_some() {
         collect(entity_construction::validate_weapon_editor_spec(
             &effective,
             &Path::new(&session.manifest.mod_root).join(relative),
@@ -89,6 +84,7 @@ pub(in crate::services::project) fn validate_entity_content_in(
         ));
     }
     if kind == EntityKind::Ship
+        && complete
         && let Some(bounds) = effective.get("bounds")
     {
         collect(schema::validate_field(
