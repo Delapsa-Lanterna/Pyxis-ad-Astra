@@ -1081,3 +1081,49 @@ fn byte_pages_core_cursor_tracks_the_physical_file_even_for_identical_rows() {
     work.close().unwrap();
     assert_eq!(resumed.unwrap_err().code(), "entity.stale_cursor");
 }
+
+#[test]
+fn byte_pages_explanations_track_core_physical_and_inherited_versions() {
+    let work = project_workspace("query_pages_core_explanations");
+    let local = work.join("local");
+    let game = work.join("game");
+    let root = game.join("starsector-core");
+    let spec = "data/weapons/gun.wpn";
+    let standalone = "data/weapons/solo.wpn";
+    write(&local, "mod_info.json", r#"{"id":"owner"}"#);
+    write(&local, spec, r#"{"id":"gun"}"#);
+    let text = "星".repeat(50_000);
+    let csv = format!("id,name\ngun,{text}\n");
+    let inherited = json!({"id":"gun","description":text}).to_string();
+    let physical = json!({"id":"solo","description":text}).to_string();
+    let files = [(WEAPONS, csv), (spec, inherited), (standalone, physical)];
+    for (path, contents) in &files {
+        write(&root, path, contents);
+    }
+    let session = open(&local, Some(&game));
+    let mut queries = [
+        json!({"kind":"weapon","id":"gun","field":"name"}),
+        json!({"kind":"weaponSpec","id":"gun","field":"description"}),
+        json!({"kind":"weaponSpec","id":"solo","field":"description"}),
+    ];
+    for args in &mut queries {
+        let first = relations::explain_source(&session, args).unwrap();
+        assert!(first["chunk"].is_object());
+        args["cursor"] = first["nextCursor"].clone();
+        assert!(relations::explain_source(&session, args).unwrap()["nextCursor"].is_null());
+    }
+    release_project_session(&session).unwrap();
+    core::invalidate_core_cache(&game.to_string_lossy()).unwrap();
+    for (path, contents) in files {
+        write(&root, path, &format!("{contents}\n"));
+    }
+    let session = open(&local, Some(&game));
+    let errors = queries.map(|args| {
+        relations::explain_source(&session, &args)
+            .err()
+            .map(|error| error.code())
+    });
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+    assert_eq!(errors, [Some("entity.stale_cursor"); 3]);
+}

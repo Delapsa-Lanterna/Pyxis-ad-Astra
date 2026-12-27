@@ -21,7 +21,7 @@ fn stale() -> AppError {
     AppError::message("entity.stale_cursor", "The query or its sources changed")
 }
 
-pub(in crate::services) fn session_scope(session_id: &str) -> AppResult<String> {
+pub(crate) fn session_scope(session_id: &str) -> AppResult<String> {
     let handle = session_handle(session_id)?;
     let session = lock_ready_session(&handle)?;
     scope(&session, None)
@@ -105,9 +105,10 @@ impl Version {
 
 pub(in crate::services::project::query) fn scope(
     session: &ProjectSession,
-    collection: Option<Collection>,
+    selection: Option<(Collection, BTreeSet<String>)>,
 ) -> AppResult<String> {
-    let version = Version::capture(session, collection, Sha256::new(), BTreeSet::new())?;
+    let (collection, core) = selection.unzip();
+    let version = Version::capture(session, collection, Sha256::new(), core.unwrap_or_default())?;
     Ok(encode(version.digest()?.finalize()))
 }
 
@@ -373,7 +374,7 @@ impl<'a> Page<'a> {
 }
 
 /// Keeps a small response unchanged. A single large document can be reconstructed exactly.
-pub(in crate::services) fn document<T: Serialize>(
+pub(crate) fn document<T: Serialize>(
     operation: &str,
     input: &Value,
     scope: impl FnOnce() -> AppResult<T>,

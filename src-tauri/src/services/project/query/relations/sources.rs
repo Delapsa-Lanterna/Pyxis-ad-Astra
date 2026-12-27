@@ -5,11 +5,11 @@ use super::{missing, name};
 use crate::domain::json_composition;
 use crate::domain::schema::{field_path, value_at};
 use crate::errors::{AppError, AppResult};
-use crate::models::ResourceSource;
+use crate::models::{FileVersion, ResourceSource};
 use crate::services::project::model::ProjectSession;
 use crate::services::project::session::{lock_ready_session, session_handle};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 struct Layer {
     source: Value,
@@ -23,7 +23,7 @@ fn compose(
     id: &str,
     local: Layer,
     keys: &[String],
-) -> AppResult<Value> {
+) -> AppResult<(Value, Vec<FileVersion>)> {
     let Collection::File(kind) = collection else {
         unreachable!("only entity files compose")
     };
@@ -43,7 +43,9 @@ fn compose(
     let effective = json_composition::compose_game_json(&composition, &local.data)?;
     let origin = json_composition::physical_origin(&composition, &local.data, &effective, keys);
     let mut layers = Vec::with_capacity(composition.layers.len() + 1);
+    let mut versions = Vec::with_capacity(composition.layers.len());
     for layer in composition.layers {
+        versions.push(layer.version);
         let source = if layer.source.source == ResourceSource::Core {
             json!({"kind":"core","modId":null,"path":layer.source.rel_path})
         } else {
@@ -71,10 +73,11 @@ fn compose(
         let value=value_at(&layer.data,path);
         json!({"source":layer.source,"replace":layer.replace,"selected":selected.is_some(),"physicalPath":path,"present":value.is_some(),"value":value})
     }).collect::<Vec<_>>();
-    Ok(
+    Ok((
         json!({"mode":"jsonComposition","source":origin.as_ref().map(|(owner,_)|&layers[*owner].source),
         "physicalPath":origin.map(|(_,path)|path),"present":value.is_some(),"value":value,"layers":rows,"ambiguous":false}),
-    )
+        versions,
+    ))
 }
 
 pub(super) fn explain(
@@ -100,6 +103,7 @@ pub(super) fn explain(
     let mut winner = None;
     let mut count = 0;
     let mut local = None;
+    let mut core = BTreeSet::new();
     let handle = session_handle(session_id)?;
     let mut session = lock_ready_session(&handle)?;
     external_records::visit(
@@ -108,6 +112,7 @@ pub(super) fn explain(
         if file { "effective" } else { "all" },
         Some(&HashSet::from([id])),
         |origin, row| {
+            page::record_core_path(&mut core, origin, &row);
             let source = origin.source(&row);
             let selected = *winner.get_or_insert(origin.index) == origin.index;
             count += usize::from(selected);
@@ -128,12 +133,15 @@ pub(super) fn explain(
     if rows.is_empty() {
         return Err(missing(collection, id));
     }
-    let mut result = if let Some(local) = local.filter(|_| count == 1) {
+    let (mut result, layer_versions) = if let Some(local) = local.filter(|_| count == 1) {
         compose(&mut session, collection, id, local, &keys)?
     } else {
         let unique = (count == 1).then(|| &rows[0]);
-        json!({"mode":if file{"physicalFile"}else{"wholeRow"},"layers":rows,"ambiguous":count>1,
-            "source":unique.map(|row|&row["source"]),"physicalPath":keys,"present":unique.map(|row|&row["present"]),"value":unique.map(|row|&row["value"])})
+        (
+            json!({"mode":if file{"physicalFile"}else{"wholeRow"},"layers":rows,"ambiguous":count>1,
+            "source":unique.map(|row|&row["source"]),"physicalPath":keys,"present":unique.map(|row|&row["present"]),"value":unique.map(|row|&row["value"])}),
+            Vec::new(),
+        )
     };
     result["kind"] = json!(name(collection));
     result["id"] = json!(id);
@@ -141,7 +149,12 @@ pub(super) fn explain(
     page.document(
         "source_explain",
         input,
-        || page::scope(&session, Some(collection)),
+        || {
+            Ok((
+                page::scope(&session, Some((collection, core)))?,
+                layer_versions,
+            ))
+        },
         result,
     )
 }
