@@ -109,6 +109,7 @@ pub fn query_joint_edit_request(query: &JointEditQuery) -> AppResult<JointEditSn
         &query.replace_paths,
         &query.new_sources,
         &BTreeSet::new(),
+        &[],
         true,
     )
 }
@@ -216,15 +217,24 @@ pub(in crate::services::project) fn query_joint_edit_values(
     new_sources: &[JointSourceCreate],
     parent_ids: &BTreeSet<String>,
 ) -> AppResult<JointEditSnapshot> {
-    query_joint_graph(root, values, replace_paths, new_sources, parent_ids, false)
+    query_joint_graph(
+        root,
+        values,
+        replace_paths,
+        new_sources,
+        parent_ids,
+        &[],
+        false,
+    )
 }
 
-fn query_joint_graph(
+pub(in crate::services::project) fn query_joint_graph(
     root: &JointEditRoot,
     values: Option<&BTreeMap<String, JointValue>>,
     replace_paths: &[String],
     new_sources: &[JointSourceCreate],
     parent_ids: &BTreeSet<String>,
+    previous: &[JointEditRecord],
     desktop: bool,
 ) -> AppResult<JointEditSnapshot> {
     for source in new_sources {
@@ -300,6 +310,19 @@ fn query_joint_graph(
                 );
                 graph.spec(EntityKind::Variant, &id, &root.id)?;
             }
+        }
+    }
+    // An earlier save can switch the active description while edits to its former row are pending.
+    // Resolve those identities against the same authoritative table as the current binding.
+    for record in previous {
+        if let JointRecordTarget::Csv {
+            table: CsvTableKey::Descriptions,
+            identity,
+            ..
+        } = &record.target
+            && !graph.records.contains_key(&record.key)
+        {
+            graph.csv(CsvTableKey::Descriptions, identity.clone(), &root.id)?;
         }
     }
     let mut bindings = graph.bindings;
@@ -449,7 +472,7 @@ fn query_joint_graph(
             );
         }
     }
-    let references = reference_catalog(&session, &records, &index, wings)?;
+    let references = reference_catalog(&session, &records, &index, wings, &[])?;
     for record in &mut records {
         if let Some(owners) = references.get(&record.key) {
             record.referenced_by = owners.iter().cloned().collect();
@@ -1170,12 +1193,14 @@ fn reference_settings(
 pub fn prepare_joint_edit(draft: &JointEditDraft) -> AppResult<JointEditPrepared> {
     let retained = retained_joint_sources(&draft.baseline)?;
     let parent_ids = renamed_variants(&draft.baseline.records, &draft.values);
-    let mut snapshot = query_joint_edit_values(
+    let mut snapshot = query_joint_graph(
         &draft.baseline.root,
         Some(&retained),
         &[],
         &draft.baseline.new_sources,
         &parent_ids,
+        &draft.baseline.records,
+        false,
     )?;
     for version in &mut snapshot.base_versions {
         if version.fingerprint.is_none()
@@ -1330,6 +1355,98 @@ fn joint_sources(session: &ProjectSession) -> AppResult<SourceReader> {
     SourceReader::for_session(Path::new(&session.manifest.mod_root))
 }
 
+pub(in crate::services::project) fn spec_resources(
+    kind: EntityKind,
+    id: &str,
+    effective: Option<&Value>,
+    source: Option<&EntityFileLocation>,
+    value: Option<&Value>,
+    composition: Option<&JsonComposition>,
+) -> BTreeMap<String, ResourceRef> {
+    let resources = match (effective, kind) {
+        (Some(data), EntityKind::Ship) => entity_references::ship_resource_refs(id, data),
+        (Some(data), EntityKind::Weapon) => entity_references::weapon_resource_refs(id, data),
+        (Some(data), EntityKind::Projectile) => {
+            entity_references::projectile_resource_refs(id, data)
+        }
+        (Some(data), EntityKind::Skin) => string_field(data, "spriteName")
+            .map(|path| {
+                BTreeMap::from([(
+                    "sprite".into(),
+                    resources::resource_ref(
+                        ResourceSource::Mod,
+                        &path,
+                        ResourceOwnerKind::Skin,
+                        id,
+                        "sprite",
+                    ),
+                )])
+            })
+            .unwrap_or_default(),
+        _ => BTreeMap::new(),
+    };
+    let mut resources = resources;
+    if let Some(source) = source {
+        resource_identity::apply_source_reference(source, &mut resources);
+    }
+    if source.is_some_and(|source| source.source == ResourceSource::Core) {
+        for resource in resources.values_mut() {
+            resource.source = ResourceSource::Core;
+        }
+    }
+    if let (Some(local), Some(sources)) = (value, composition) {
+        entity_references::apply_resource_origins(&mut resources, local, sources);
+    }
+    resources
+}
+
+pub(in crate::services::project) fn description_identity(
+    kind: EntityKind,
+    id: &str,
+    effective: Option<&Value>,
+) -> Option<BTreeMap<String, String>> {
+    let typ = match kind {
+        EntityKind::Ship | EntityKind::Skin => "SHIP",
+        EntityKind::Weapon => "WEAPON",
+        EntityKind::System => "SHIP_SYSTEM",
+        _ => return None,
+    };
+    let id = description_id(kind, id, effective)?;
+    Some(BTreeMap::from([
+        ("id".into(), id),
+        ("type".into(), typ.into()),
+    ]))
+}
+
+pub(in crate::services::project) fn bind_descriptions(
+    session: &mut ProjectSession,
+    records: &mut Vec<JointEditRecord>,
+    owners: Vec<(BTreeMap<String, String>, String)>,
+    staged: Option<&[SessionCsvRow]>,
+) -> AppResult<()> {
+    let table = CsvTableKey::Descriptions;
+    let mut catalog = None;
+    for (identity, owner) in owners {
+        if records.iter().any(|record| {
+            matches!(&record.target, JointRecordTarget::Csv {
+                table: CsvTableKey::Descriptions, identity: target, ..
+            } if target == &identity)
+        }) {
+            continue;
+        }
+        let index = match &catalog {
+            Some(index) => index,
+            None => {
+                csv_tables::ensure_registered_table_rows(session, table)?;
+                catalog.insert(JointCsvIndex::with_staged(session, table, staged)?)
+            }
+        };
+        let key = serde_json::to_string(&("csv", table, &identity))?;
+        records.push(index.record(table, key, identity, &owner, records.len())?);
+    }
+    Ok(())
+}
+
 impl JointGraph<'_> {
     fn csv(
         &mut self,
@@ -1352,19 +1469,16 @@ impl JointGraph<'_> {
             self.tables
                 .insert(table, JointCsvIndex::load(self.session, table)?);
         }
-        let catalog = &self.tables[&table];
-        let identity_key = serde_json::to_string(&identity)?;
-        let found = catalog.rows.get(&identity_key);
+        let mut record =
+            self.tables[&table].record(table, key.clone(), identity, parent, self.records.len())?;
         let value = self.projected_value(
             &key,
-            found.map(|row| Value::Object(row.data.as_ref().clone())),
+            match record.value {
+                JointValue::Present(data) => Some(data),
+                JointValue::Missing => None,
+            },
         );
-        let source = found.map(|row| row.source.clone());
-        let source_version = found.map(|row| row.version.clone());
-        let row_key = found
-            .filter(|row| row.source.source == ResourceSource::Mod)
-            .map(|row| row.row_key.clone())
-            .unwrap_or_else(|| format!("{}:new:joint-{}", table.as_str(), self.records.len()));
+        let source = record.source.as_ref();
         let mut resource_refs = if table == CsvTableKey::Weapons {
             value
                 .as_ref()
@@ -1387,31 +1501,15 @@ impl JointGraph<'_> {
             )
         {
             resource_refs.insert("icon".into(), icon);
-            if let Some(source) = &source {
+            if let Some(source) = source {
                 resource_identity::apply_source_reference(source, &mut resource_refs);
             }
         }
-        let record = JointEditRecord {
-            document: None,
-            composition: None,
-            variant_layers: BTreeMap::new(),
-            key: key.clone(),
-            target: JointRecordTarget::Csv {
-                table,
-                row_key,
-                identity,
-                write: catalog.write.clone(),
-            },
-            source,
-            source_version,
-            value: value
-                .clone()
-                .map(JointValue::Present)
-                .unwrap_or(JointValue::Missing),
-            base_versions: vec![catalog.version.clone()],
-            resource_refs,
-            referenced_by: vec![parent.into()],
-        };
+        record.value = value
+            .clone()
+            .map(JointValue::Present)
+            .unwrap_or(JointValue::Missing);
+        record.resource_refs = resource_refs;
         self.records.insert(key, record);
         Ok(value.unwrap_or(Value::Null))
     }
@@ -1522,43 +1620,14 @@ impl JointGraph<'_> {
                 }
             }
         }
-        let resources = match (&effective, kind) {
-            (Some(data), EntityKind::Ship) => entity_references::ship_resource_refs(id, data),
-            (Some(data), EntityKind::Weapon) => entity_references::weapon_resource_refs(id, data),
-            (Some(data), EntityKind::Projectile) => {
-                entity_references::projectile_resource_refs(id, data)
-            }
-            (Some(data), EntityKind::Skin) => string_field(data, "spriteName")
-                .map(|path| {
-                    BTreeMap::from([(
-                        "sprite".into(),
-                        resources::resource_ref(
-                            ResourceSource::Mod,
-                            &path,
-                            ResourceOwnerKind::Skin,
-                            id,
-                            "sprite",
-                        ),
-                    )])
-                })
-                .unwrap_or_default(),
-            _ => BTreeMap::new(),
-        };
-        let mut resources = resources;
-        if let Some(source) = &source {
-            resource_identity::apply_source_reference(source, &mut resources);
-        }
-        if source
-            .as_ref()
-            .is_some_and(|source| source.source == ResourceSource::Core)
-        {
-            for resource in resources.values_mut() {
-                resource.source = ResourceSource::Core;
-            }
-        }
-        if let (Some(local), Some(sources)) = (&value, &composition) {
-            entity_references::apply_resource_origins(&mut resources, local, sources);
-        }
+        let resources = spec_resources(
+            kind,
+            id,
+            effective.as_ref(),
+            source.as_ref(),
+            value.as_ref(),
+            composition.as_ref(),
+        );
         // Read-only catalog graphs consume effective values directly. Editable graphs retain the sparse source and its layers.
         let (stored, composition) = if editing {
             (value, composition)
@@ -1604,31 +1673,16 @@ impl JointGraph<'_> {
                 serde_json::to_string(&("csv", table, BTreeMap::from([("id", id)])))?,
             );
         }
-        let description_type = match kind {
-            EntityKind::Ship | EntityKind::Skin => Some("SHIP"),
-            EntityKind::Weapon => Some("WEAPON"),
-            EntityKind::System => Some("SHIP_SYSTEM"),
-            _ => None,
-        };
         if self.scope == JointGraphScope::Editing
-            && let Some(typ) = description_type
-            && let Some(description_id) = description_id(kind, id, effective.as_ref())
+            && let Some(identity) = description_identity(kind, id, effective.as_ref())
         {
             if is_root {
                 self.bindings.insert(
                     "description".into(),
-                    serde_json::to_string(&(
-                        "csv",
-                        CsvTableKey::Descriptions,
-                        BTreeMap::from([("id", description_id.as_str()), ("type", typ)]),
-                    ))?,
+                    serde_json::to_string(&("csv", CsvTableKey::Descriptions, &identity))?,
                 );
             }
-            self.csv(
-                CsvTableKey::Descriptions,
-                BTreeMap::from([("id".into(), description_id), ("type".into(), typ.into())]),
-                id,
-            )?;
+            self.csv(CsvTableKey::Descriptions, identity, id)?;
         }
         if self.scope == JointGraphScope::Editing
             && kind == EntityKind::Ship
@@ -1879,11 +1933,23 @@ fn location(source: ResourceSource, root: &Path, rel_path: &str) -> EntityFileLo
     }
 }
 
+pub(in crate::services::project) fn staged_references(
+    session: &ProjectSession,
+    records: &[JointEditRecord],
+    index: &JointHullIndex<'_>,
+    identities: &[EntityIdentityChange],
+    wings: Option<&[SessionCsvRow]>,
+) -> AppResult<BTreeMap<String, BTreeSet<String>>> {
+    let wings = JointCsvIndex::with_staged(session, CsvTableKey::Wings, wings)?;
+    reference_catalog(session, records, index, Some(wings), identities)
+}
+
 fn reference_catalog(
     session: &ProjectSession,
     records: &[JointEditRecord],
     index: &JointHullIndex<'_>,
     wings: Option<JointCsvIndex>,
+    identities: &[EntityIdentityChange],
 ) -> AppResult<BTreeMap<String, BTreeSet<String>>> {
     let current = records
         .iter()
@@ -1956,6 +2022,16 @@ fn reference_catalog(
                     .iter()
                     .map(|record| (EntityKind::Skin, record.skin_hull_id.as_str(), &record.data)),
             )
+            .filter(|(kind, id, _)| {
+                !identities
+                    .iter()
+                    .any(|change| change.before.kind == *kind && change.before.id == *id)
+            })
+            .chain(identities.iter().filter_map(|change| {
+                let target = &change.after;
+                let key = (target.kind, target.id.as_str());
+                current.get(&key).map(|data| (key.0, key.1, *data))
+            }))
             .chain(
                 core_ships
                     .iter()
@@ -1999,20 +2075,9 @@ fn reference_catalog(
                     owner.clone(),
                 );
             }
-            let description_type = match kind {
-                EntityKind::Ship | EntityKind::Skin => Some("SHIP"),
-                EntityKind::Weapon => Some("WEAPON"),
-                _ => None,
-            };
-            if let Some(typ) = description_type
-                && let Some(description_id) = description_id(kind, id, Some(data))
-            {
+            if let Some(identity) = description_identity(kind, id, Some(data)) {
                 add(
-                    serde_json::to_string(&(
-                        "csv",
-                        CsvTableKey::Descriptions,
-                        BTreeMap::from([("id", description_id.as_str()), ("type", typ)]),
-                    ))?,
+                    serde_json::to_string(&("csv", CsvTableKey::Descriptions, identity))?,
                     owner.clone(),
                 );
             }
@@ -2124,31 +2189,79 @@ struct JointCsvIndex {
     rows: BTreeMap<String, JointCsvRow>,
 }
 impl JointCsvIndex {
+    fn record(
+        &self,
+        table: CsvTableKey,
+        key: String,
+        identity: BTreeMap<String, String>,
+        parent: &str,
+        ordinal: usize,
+    ) -> AppResult<JointEditRecord> {
+        let found = self.rows.get(&serde_json::to_string(&identity)?);
+        let row_key = found
+            .filter(|row| row.source.source == ResourceSource::Mod)
+            .map(|row| row.row_key.clone())
+            .unwrap_or_else(|| format!("{}:new:joint-{ordinal}", table.as_str()));
+        Ok(JointEditRecord {
+            document: None,
+            composition: None,
+            variant_layers: BTreeMap::new(),
+            key,
+            target: JointRecordTarget::Csv {
+                table,
+                row_key,
+                identity,
+                write: self.write.clone(),
+            },
+            source: found.map(|row| row.source.clone()),
+            source_version: found.map(|row| row.version.clone()),
+            value: found
+                .map(|row| JointValue::Present(Value::Object(row.data.as_ref().clone())))
+                .unwrap_or(JointValue::Missing),
+            base_versions: vec![self.version.clone()],
+            resource_refs: BTreeMap::new(),
+            referenced_by: vec![parent.into()],
+        })
+    }
     fn load(session: &ProjectSession, table: CsvTableKey) -> AppResult<Self> {
+        Self::with_staged(session, table, None)
+    }
+    fn with_staged(
+        session: &ProjectSession,
+        table: CsvTableKey,
+        staged: Option<&[SessionCsvRow]>,
+    ) -> AppResult<Self> {
         let relative = csv_table_spec(table).rel_path;
         let boundary = FsRootBoundary::new(Path::new(&session.manifest.mod_root), "joint CSV")?;
         let path = boundary.resolve_relative(relative, "joint CSV")?;
         #[cfg(test)]
         work_counts::record("joint-csv-index", &path);
         let write = location(ResourceSource::Mod, boundary.root(), relative);
-        let (version, mod_rows) = if path
-            .try_exists()
-            .map_err(|error| AppError::from(error).at_path(&path))?
-        {
-            csv_tables::read_versioned_table_rows(session, table, &path)?
+        let loaded;
+        let (version, mod_rows) = if let Some(rows) = staged {
+            // The write layer assigns the final version to every local record of this table.
+            (versions::version_for_path(session, relative), rows)
         } else {
-            let (_, rows, _) = csv_tables::read_table_snapshot(session, table)?;
-            (
-                versions::version_for_path(session, relative),
-                Arc::new(rows),
-            )
+            loaded = if path
+                .try_exists()
+                .map_err(|error| AppError::from(error).at_path(&path))?
+            {
+                csv_tables::read_versioned_table_rows(session, table, &path)?
+            } else {
+                let (_, rows, _) = csv_tables::read_table_snapshot(session, table)?;
+                (
+                    versions::version_for_path(session, relative),
+                    Arc::new(rows),
+                )
+            };
+            (loaded.0, loaded.1.as_slice())
         };
         let mut catalog = Self {
             write: write.clone(),
             version: version.clone(),
             rows: BTreeMap::new(),
         };
-        catalog.add_rows(table, &mod_rows, &write, &version)?;
+        catalog.add_rows(table, mod_rows, &write, &version)?;
         for view in &session.references {
             let rows = view.table(table)?;
             let location = view.location(relative);

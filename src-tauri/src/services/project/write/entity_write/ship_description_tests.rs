@@ -397,6 +397,126 @@ fn explicit_description_edits_do_not_move_an_unrelated_row_on_rename() {
     }
 }
 
+fn description_view(snapshot: &Value) -> Value {
+    let record = |binding: &str| {
+        snapshot["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|record| record["key"] == snapshot["bindings"][binding])
+            .unwrap()
+    };
+    let description = record("description");
+    let spec = record("spec");
+    json!({
+        "description":snapshot["bindings"]["description"],
+        "display":snapshot["hull"]["displayBindings"]["description"],
+        "id":description["target"]["identity"],
+        "rowKey":if description["source"]["source"] == "mod" { &description["target"]["rowKey"] } else { &Value::Null },
+        "source":description["source"],
+        "referencedBy":description["referencedBy"],
+        "sourceVersion":description["sourceVersion"],
+        "baseVersions":description["baseVersions"],
+        "value":description["value"],
+        "composition":spec["composition"],
+        "document":spec["document"],
+        "resources":spec["resourceRefs"],
+        "hull":snapshot["hull"]["spec"],
+        "sprite":snapshot["hull"]["sprite"],
+    })
+}
+
+#[test]
+fn joint_ship_receipt_matches_reopening_the_saved_description_and_layers() {
+    if test_support::isolated_test() {
+        return;
+    }
+    let mut failures = Vec::new();
+    for mode in ["added", "removed", "inherited", "missing", "default"] {
+        let (root, initial) = fixture(mode == "removed");
+        release_project_session(&initial.session_id).unwrap();
+        let rows = root.join("data/strings/descriptions.csv");
+        let previous = if mode == "missing" {
+            "id,type,text1\nnew,SHIP,Already here\n".to_owned()
+        } else {
+            fs::read_to_string(&rows).unwrap()
+                + "mine,SHIP,Original binding,,001\nactual,SHIP,Destination,,003\n"
+        };
+        write_utf8_no_bom(&rows, &previous).unwrap();
+        let reference = project_workspace("joint_description_reference");
+        let mut trace = PerformanceTrace::new("description.receipt");
+        let manifest = project::open_project_session_traced(&root, None, &mut trace).unwrap();
+        if mode == "inherited" {
+            fs::create_dir_all(reference.join("data/hulls")).unwrap();
+            for (id, owner) in [("old", "mine"), ("new", "actual")] {
+                let path = reference.join(format!("data/hulls/{id}.ship"));
+                write_utf8_no_bom(
+                    &path,
+                    &json!({"hullId":id,"descriptionId":owner,"spriteName":format!("graphics/{id}.png")}).to_string(),
+                )
+                .unwrap();
+            }
+            let parent =
+                project::open_project_session_traced(&reference, None, &mut trace).unwrap();
+            project::set_reference_order(vec![
+                parent.session_id.clone(),
+                manifest.session_id.clone(),
+            ])
+            .unwrap();
+            project::set_reference_sources(&[parent.session_id]).unwrap();
+        }
+        let result = rename_with(&root, &manifest, "joint", |data| {
+            if mode == "added" {
+                data["descriptionId"] = json!("actual");
+            } else if mode == "removed" {
+                data.as_object_mut().unwrap().remove("descriptionId");
+            }
+        })
+        .unwrap();
+        let snapshot = result.content.unwrap().value;
+        let opened = services::query_joint_edit_request(&JointEditQuery {
+            root: JointEditRoot {
+                kind: JointEditKind::Ship,
+                session_id: manifest.session_id.clone(),
+                mod_root: manifest.mod_root.clone(),
+                id: "new".into(),
+            },
+            row_key: None,
+            replace_paths: vec![],
+            values: None,
+            new_sources: vec![],
+            catalog: None,
+            catalog_source: None,
+        })
+        .unwrap();
+        let expected_id = match mode {
+            "added" | "inherited" => "actual",
+            _ => "new",
+        };
+        let expected = description_view(&json!(opened));
+        let actual = description_view(&snapshot);
+        assert_eq!(expected["id"]["id"], expected_id, "{mode}");
+        if expected != actual {
+            let fields = expected
+                .as_object()
+                .unwrap()
+                .keys()
+                .filter(|field| expected[*field] != actual[*field])
+                .cloned()
+                .collect::<Vec<_>>();
+            failures.push((mode, fields, actual["id"].clone(), expected["id"].clone()));
+        }
+        if mode != "default" {
+            assert_eq!(fs::read_to_string(&rows).unwrap(), previous);
+        }
+        project::set_reference_sources(&[]).unwrap();
+        release_project_session(&manifest.session_id).unwrap();
+        root.close().unwrap();
+        reference.close().unwrap();
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
 #[test]
 fn description_collision_is_atomic() {
     for mode in ["csv", "spec", "joint"] {

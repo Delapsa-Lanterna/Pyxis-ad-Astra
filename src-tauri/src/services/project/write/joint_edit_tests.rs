@@ -122,6 +122,177 @@ fn cleanup(dir: TestWorkspace, root: &JointEditRoot) {
     dir.close().unwrap();
 }
 
+#[test]
+fn joint_skin_description_changes_keep_physical_rows_and_empty_references_distinct() {
+    let (dir, root) = skin_tests::skin_fixture();
+    let mut current = query_joint_edit(&root).unwrap();
+    for desired in [Some("a"), Some(""), None] {
+        let key = current.bindings["spec"].clone();
+        let mut request = payload(current);
+        let JointValue::Present(data) = request.values.get_mut(&key).unwrap() else {
+            unreachable!()
+        };
+        if let Some(id) = desired {
+            data["descriptionId"] = json!(id);
+        } else {
+            data.as_object_mut().unwrap().remove("descriptionId");
+        }
+        current = submit(&request).unwrap().content.unwrap().value;
+        let opened = query_joint_edit(&root).unwrap();
+        assert_eq!(
+            current.bindings.get("description"),
+            opened.bindings.get("description")
+        );
+        assert_eq!(
+            current.hull.as_ref().unwrap().display_bindings,
+            opened.hull.as_ref().unwrap().display_bindings
+        );
+        if let Some(key) = current.bindings.get("description") {
+            let record = current.records.iter().find(|row| row.key == *key).unwrap();
+            let JointRecordTarget::Csv { identity, .. } = &record.target else {
+                unreachable!()
+            };
+            assert_eq!(identity["id"], desired.unwrap_or("child"));
+            assert_eq!(
+                record.value,
+                opened
+                    .records
+                    .iter()
+                    .find(|row| row.key == *key)
+                    .unwrap()
+                    .value
+            );
+        } else {
+            assert_eq!(desired, Some(""));
+        }
+    }
+    assert_eq!(
+        read_csv_data(&dir.join("data/strings/descriptions.csv"))
+            .unwrap()
+            .rows[0]
+            .data["text1"],
+        "Original"
+    );
+    cleanup(dir, &root);
+}
+
+#[test]
+fn joint_description_rebind_uses_staged_versions_and_retains_the_submitted_row() {
+    let (dir, root) = fixture();
+    let snapshot = query_joint_edit(&root).unwrap();
+    let spec = snapshot.bindings["spec"].clone();
+    let old = snapshot.bindings["description"].clone();
+    let mut request = payload(snapshot);
+    for (key, field, value) in [
+        (&spec, "descriptionId", "missing"),
+        (&old, "text1", "Edited"),
+    ] {
+        let JointValue::Present(data) = request.values.get_mut(key).unwrap() else {
+            unreachable!()
+        };
+        data[field] = json!(value);
+    }
+    let saved = submit(&request).unwrap().content.unwrap().value;
+    let opened = query_joint_edit(&root).unwrap();
+    let key = &opened.bindings["description"];
+    assert_eq!(&saved.bindings["description"], key);
+    let missing = saved.records.iter().find(|row| row.key == *key).unwrap();
+    let actual = opened.records.iter().find(|row| row.key == *key).unwrap();
+    assert_eq!(missing.source_version, None);
+    assert_eq!(missing.base_versions, actual.base_versions);
+    assert_eq!(missing.value, JointValue::Missing);
+    let edited = saved.records.iter().find(|row| row.key == old).unwrap();
+    assert_eq!(edited.base_versions, actual.base_versions);
+    assert_eq!(edited.source_version.as_ref(), actual.base_versions.first());
+    assert!(matches!(&edited.value, JointValue::Present(data) if data["text1"] == "Edited"));
+    assert_eq!(
+        read_csv_data(&dir.join("data/strings/descriptions.csv"))
+            .unwrap()
+            .rows[0]
+            .data["text1"],
+        "Edited"
+    );
+    let JointValue::Present(mut later) = edited.value.clone() else {
+        unreachable!()
+    };
+    later["text1"] = json!("Typed during save");
+    let prepared = prepare_joint_edit(&JointEditDraft {
+        replace_paths: Vec::new(),
+        baseline: saved,
+        values: BTreeMap::from([(old.clone(), JointValue::Present(later))]),
+    })
+    .unwrap();
+    assert!(prepared.conflicts.is_empty(), "{:?}", prepared.conflicts);
+    let mut next = payload(prepared.snapshot);
+    next.values = prepared.values;
+    let saved = submit(&next).unwrap().content.unwrap().value;
+    assert_eq!(&saved.bindings["description"], key);
+    let descriptions = read_csv_data(&dir.join("data/strings/descriptions.csv")).unwrap();
+    assert_eq!(descriptions.rows[0].data["id"], "a");
+    assert_eq!(descriptions.rows[0].data["text1"], "Typed during save");
+    cleanup(dir, &root);
+}
+
+#[test]
+fn joint_description_rename_fills_a_retained_missing_binding_once() {
+    let (dir, root) = fixture();
+    let mut current = query_joint_edit(&root).unwrap();
+    for step in ["select", "restore", "rename"] {
+        let key = current.bindings["spec"].clone();
+        let JointValue::Present(mut data) = current
+            .records
+            .iter()
+            .find(|record| record.key == key)
+            .unwrap()
+            .value
+            .clone()
+        else {
+            unreachable!()
+        };
+        match step {
+            "select" => data["descriptionId"] = json!("future"),
+            "restore" => {
+                data.as_object_mut().unwrap().remove("descriptionId");
+            }
+            _ => data["hullId"] = json!("future"),
+        }
+        let prepared = prepare_joint_edit(&JointEditDraft {
+            replace_paths: Vec::new(),
+            baseline: current,
+            values: BTreeMap::from([(key, JointValue::Present(data))]),
+        })
+        .unwrap();
+        assert!(prepared.conflicts.is_empty());
+        let mut request = payload(prepared.snapshot);
+        request.values = prepared.values;
+        current = project_save::execute_typed_save::<JointEditSnapshot>(SaveAction::SaveJointEdit(
+            Box::new(file_formats::joint_submission(request)),
+        ))
+        .unwrap()
+        .content
+        .unwrap()
+        .value;
+    }
+    let opened = query_joint_edit(&current.root).unwrap();
+    let key = &opened.bindings["description"];
+    assert_eq!(&current.bindings["description"], key);
+    let rows = current
+        .records
+        .iter()
+        .filter(|record| record.key == *key)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rows.len(),
+        1,
+        "only the physical row can occupy the binding"
+    );
+    let actual = opened.records.iter().find(|row| row.key == *key).unwrap();
+    assert_eq!(rows[0].value, actual.value);
+    assert_eq!(rows[0].target, actual.target);
+    assert!(matches!(&actual.value, JointValue::Present(data) if data["text1"] == "Original"));
+    cleanup(dir, &root);
+}
+
 fn variant_rename_draft(snapshot: JointEditSnapshot, next: &str) -> JointEditDraft {
     let key = snapshot.bindings["variant"].clone();
     let mut values = payload(snapshot.clone()).values;

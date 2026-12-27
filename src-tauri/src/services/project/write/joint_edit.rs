@@ -332,7 +332,10 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
     }
     let mut tables = BTreeMap::<CsvTableKey, CsvTableDraft>::new();
     let mut identities = Vec::new();
-    let mut description_changes = Vec::<DescriptionRename>::new();
+    let mut description_requests = Vec::<DescriptionRename>::new();
+    let mut owners = Vec::new();
+    let mut layers = None;
+    let mut rebind = false;
     let mut key_map = Vec::new();
     let mut records = snapshot.records.iter().collect::<Vec<_>>();
     records.sort_by_key(|record| !matches!(record.target, JointRecordTarget::Spec { .. }));
@@ -420,24 +423,72 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
                     }
                 }
                 if let Some(rename) = staged.description_rename {
-                    description_changes.push(rename);
+                    description_requests.push(rename);
                 }
-                next.value = JointValue::Present(staged.document.content.to_json()?);
-                next.document = Some(JsonFileContent::from(&staged.document));
-                next.source = Some(staged.identity.after.write.clone());
-                next.target = JointRecordTarget::Spec {
-                    target: staged.identity.after.clone(),
-                };
-                if input.json_write.replaces(&target.write.rel_path)
+                let after = &staged.identity.after;
+                let path = &after.write.rel_path;
+                let is_root =
+                    target.id == snapshot.root.id && root_identity(snapshot.root.kind, target.kind);
+                let has_description = matches!(
+                    after.kind,
+                    EntityKind::Ship | EntityKind::Skin | EntityKind::Weapon
+                );
+                if has_description && (path != &target.write.rel_path || next.composition.is_none())
+                {
+                    next.composition =
+                        Some(content::checked_composition(&mut layers, &session, path)?);
+                }
+                if input.json_write.replaces(path)
                     && let Some(composition) = &mut next.composition
                 {
                     composition.replace = true;
                 }
-                if staged.identity.before.id == snapshot.root.id
-                    && root_identity(snapshot.root.kind, staged.identity.before.kind)
-                {
-                    saved.root.id.clone_from(&staged.identity.after.id);
+                let local = staged.document.content.to_json()?;
+                if has_description {
+                    let effective =
+                        content::effective_data(&local, false, next.composition.as_ref())?;
+                    next.resource_refs = joint_edit::spec_resources(
+                        after.kind,
+                        &after.id,
+                        Some(&effective),
+                        Some(&after.write),
+                        Some(&local),
+                        next.composition.as_ref(),
+                    );
+                    let description =
+                        joint_edit::description_identity(after.kind, &after.id, Some(&effective));
+                    rebind |= target.id != after.id
+                        || record.composition.is_none()
+                        || input.json_write.replaces(path)
+                        || !matches!(&record.value, JointValue::Present(old)
+                            if old.get("descriptionId") == local.get("descriptionId"));
+                    if is_root {
+                        if let Some(identity) = &description {
+                            saved.bindings.insert(
+                                "description".into(),
+                                serde_json::to_string(&(
+                                    "csv",
+                                    CsvTableKey::Descriptions,
+                                    identity,
+                                ))?,
+                            );
+                        } else if after.kind == EntityKind::Skin {
+                            saved.bindings.remove("description");
+                        }
+                    }
+                    if let Some(identity) = description {
+                        owners.push((identity, after.id.clone()));
+                    }
                 }
+                if is_root {
+                    saved.root.id.clone_from(&after.id);
+                }
+                next.value = JointValue::Present(local);
+                next.document = Some(JsonFileContent::from(&staged.document));
+                next.source = Some(after.write.clone());
+                next.target = JointRecordTarget::Spec {
+                    target: after.clone(),
+                };
                 identities.push(staged.identity);
             }
             JointRecordTarget::Csv {
@@ -562,23 +613,35 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
             },
         }
     }
-    if !description_changes.is_empty() {
+    let mut description_changes = Vec::new();
+    if !description_requests.is_empty() {
         csv_tables::ensure_registered_table_rows(&mut session, CsvTableKey::Descriptions)?;
         if let Some(table) = tables.get_mut(&CsvTableKey::Descriptions) {
-            for change in &description_changes {
-                descriptions::rename_description_row(
+            for change in description_requests {
+                if descriptions::rename_description_row(
                     &session,
                     table,
                     &change.previous_id,
                     &change.next_id,
                     change.description_type,
-                )?;
+                )? {
+                    description_changes.push(change);
+                }
             }
         } else if let Some(edits) =
-            descriptions::prepare_description_renames(&session, &description_changes)?
+            descriptions::prepare_description_renames(&session, &description_requests)?
         {
+            description_changes = edits.moved;
             tables.insert(CsvTableKey::Descriptions, edits.table);
         }
+        // The physical row keeps its history and replaces any prior placeholder at its new identity.
+        saved.records.retain(|record| {
+            !matches!(&record.target, JointRecordTarget::Csv {
+                table: CsvTableKey::Descriptions, identity, ..
+            } if description_changes.iter().any(|change|
+                identity.get("id") == Some(&change.next_id)
+                    && identity.get("type").map(String::as_str) == Some(change.description_type)))
+        });
     }
     let mut outputs = BTreeMap::new();
     for (key, draft) in tables {
@@ -670,6 +733,14 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
             _ => {}
         }
     }
+    joint_edit::bind_descriptions(
+        &mut session,
+        &mut saved.records,
+        owners,
+        outputs
+            .get(&CsvTableKey::Descriptions)
+            .map(|table| table.rows.as_slice()),
+    )?;
     let changed = builder
         .staged_changes()
         .iter()
@@ -687,7 +758,7 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
         {
             record.source = (!matches!(record.value, JointValue::Missing))
                 .then(|| record.target.write().clone());
-            record.source_version = Some(version.clone());
+            record.source_version = record.source.as_ref().map(|_| version.clone());
         }
         for identity in &identities {
             record.base_versions.retain(|version| {
@@ -734,11 +805,44 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
         .collect::<BTreeMap<_, _>>()
         .into_values()
         .collect();
-    (saved.hull, saved.variants) = JointHullIndex::new(&saved.records)?.project(
-        saved.root.kind,
-        &saved.root.id,
-        &saved.bindings,
-    )?;
+    let index = JointHullIndex::new(&saved.records)?;
+    (saved.hull, saved.variants) =
+        index.project(saved.root.kind, &saved.root.id, &saved.bindings)?;
+    if rebind {
+        let mut references = joint_edit::staged_references(
+            &session,
+            &saved.records,
+            &index,
+            &identities,
+            outputs
+                .get(&CsvTableKey::Wings)
+                .map(|table| table.rows.as_slice()),
+        )?;
+        for record in &mut saved.records {
+            if matches!(
+                record.target,
+                JointRecordTarget::Csv {
+                    table: CsvTableKey::Descriptions,
+                    ..
+                }
+            ) {
+                record.referenced_by = references
+                    .remove(&record.key)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect();
+            }
+        }
+    }
+    if let Some(hull) = &saved.hull {
+        if let Some(description) = hull.display_bindings.get("description") {
+            saved
+                .bindings
+                .insert("description".into(), description.clone());
+        } else {
+            saved.bindings.remove("description");
+        }
+    }
     let target = WriteContentTarget::Joint {
         root: saved.root.clone(),
     };
@@ -792,12 +896,14 @@ pub fn prepare_joint_save(
                 })
                 .map(|(key, value)| (key.clone(), value.clone())),
         );
-        joint_edit::query_joint_edit_values(
+        joint_edit::query_joint_graph(
             &input.snapshot.root,
             Some(&retained),
             &input.json_write.replace_paths,
             &input.snapshot.new_sources,
             &parent_ids,
+            &input.snapshot.records,
+            false,
         )?
     };
     for record in &current.records {
