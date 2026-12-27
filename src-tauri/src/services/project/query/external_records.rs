@@ -1,6 +1,7 @@
 use super::super::model::{self, MISSION_LIST_REL_PATH, ProjectSession};
 use super::super::session::{lock_ready_session, session_handle};
 use super::entity_records::{Collection, PhysicalRecord, RecordSource};
+use crate::domain::entity_definitions;
 use crate::errors::{AppError, AppResult};
 use crate::models::{CsvTableKey, EntityKind};
 use hex::encode;
@@ -72,6 +73,33 @@ pub(in crate::services) fn file_kind(name: &str) -> Option<EntityKind> {
 /// Returns the physical record names accepted by all three query operations.
 pub(crate) fn record_kinds() -> impl Iterator<Item = &'static str> {
     KINDS.iter().map(|(name, _)| *name)
+}
+
+/// The physical storage determines the available field and identity operations.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RecordStorage {
+    Table,
+    LinkedTable,
+    File,
+    IndexedFile,
+    Mission,
+}
+
+pub(crate) fn records_in(storage: &[RecordStorage]) -> impl Iterator<Item = &'static str> {
+    KINDS.iter().filter_map(move |&(name, collection)| {
+        let target = match collection {
+            Collection::Table(key)
+                if entity_definitions::associated_spec_definition(key).is_some() =>
+            {
+                RecordStorage::LinkedTable
+            }
+            Collection::Table(_) => RecordStorage::Table,
+            Collection::File(EntityKind::Faction) => RecordStorage::IndexedFile,
+            Collection::File(_) => RecordStorage::File,
+            Collection::Missions => RecordStorage::Mission,
+        };
+        storage.contains(&target).then_some(name)
+    })
 }
 
 #[derive(Clone, Copy, Deserialize)]
