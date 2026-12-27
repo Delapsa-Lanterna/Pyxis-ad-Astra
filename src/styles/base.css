@@ -271,10 +271,11 @@ body,
   text-align: left;
   font: 400 12px/18px var(--font-interface);
 }
-.titlebar-workspace-menu .titlebar-workspace-menu-button:hover,
+.titlebar-workspace-menu .titlebar-workspace-menu-button:is(:hover, :focus-visible),
 .titlebar-workspace-menu .active {
-  background: var(--color-primary-soft);
-  color: var(--color-primary);
+  background: var(--color-surface-active);
+  color: var(--color-text);
+  outline-color: currentColor;
 }
 .json-placeholder,
 .empty-state {

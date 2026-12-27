@@ -166,6 +166,37 @@ async function resourceCheck(page) {
   await page.getByLabel('原版字体').check();
 }
 
+/** @param {import('playwright').FrameLocator} main */
+async function promptCheck(main) {
+  await main.getByRole('button', { name: '工作区菜单', exact: true }).click();
+  const menu = main.locator('.titlebar-workspace-menu');
+  const buttons = menu.getByRole('button');
+  const copy = menu.getByRole('button', { name: '复制 MCP 提示词', exact: true });
+  await copy.hover();
+  assert.deepEqual((await buttons.allInnerTexts()).slice(-2), ['关于', '复制 MCP 提示词']);
+  const ratio = await copy.evaluate(async (button) => {
+    await Promise.all(button.getAnimations().map((animation) => animation.finished));
+    const style = globalThis.getComputedStyle(button);
+    /** @param {string} color */
+    function luminance(color) {
+      const rgb = color.match(/\d+/g);
+      if (!rgb || rgb.length !== 3) throw Error('Expected opaque RGB, got ' + color);
+      return rgb.reduce((sum, channel, index) => {
+        const value = Number(channel) / 255;
+        const linear = value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+        return sum + linear * ([0.2126, 0.7152, 0.0722][index] ?? 0);
+      }, 0.05);
+    }
+    const relative = luminance(style.color) / luminance(style.backgroundColor);
+    return Math.max(relative, 1 / relative);
+  });
+  assert.ok(ratio >= 4.5, 'Workspace menu text contrast: ' + ratio);
+  await copy.click();
+  await main.getByText('请在星界罗盘桌面版中复制 MCP 提示词。', { exact: true }).waitFor();
+  await buttons.last().waitFor({ state: 'hidden' });
+  return ratio;
+}
+
 /** @param {import('playwright').Page} page */
 async function feedbackCheck(page) {
   await page.getByRole('button', { name: '确认操作', exact: true }).click();
@@ -197,6 +228,7 @@ export async function verifyBrowserUI(page, output, report) {
   const record = (value) => report.checks.push({ name: 'workspace: ' + JSON.stringify(value), pass: true });
   await mkdir(output, { recursive: true });
   const main = page.frameLocator('iframe[data-window="main"]');
+  record({ promptContrast: await promptCheck(main), desktopOnly: true });
   await main.getByRole('button', { name: '进入编辑' }).first().click();
   await main.getByRole('button', { name: '打开原版' }).click();
   await main.getByText('远行星号原版', { exact: true }).last().waitFor();
