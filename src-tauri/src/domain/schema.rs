@@ -62,6 +62,24 @@ pub(crate) fn numeric_literal(raw: &str) -> Option<f64> {
     }
 }
 
+/// Returns the complete field literal without its optional type suffix and its finite value.
+pub(crate) fn field_number(input: &str) -> Option<(&str, f64)> {
+    let raw = input.trim().trim_suffix(['f', 'F', 'd', 'D']);
+    numeric_literal(raw)
+        .filter(|value| value.is_finite())
+        .map(|value| (raw, value))
+}
+
+/// Decimal integer fields retain every digit, including integral exponents beyond f64 precision.
+pub(crate) fn field_integer(raw: &str, parsed: f64) -> Option<i64> {
+    if hexadecimal(raw) {
+        (parsed.fract() == 0.0 && parsed >= i64::MIN as f64 && parsed < 9223372036854775808.0)
+            .then_some(parsed as i64)
+    } else {
+        decimal_integer(raw)
+    }
+}
+
 impl ScalarRule {
     pub fn prepare(&self, input: &str) -> AppResult<PreparedValue> {
         let (value, output) = match self.kind {
@@ -72,11 +90,8 @@ impl ScalarRule {
                 _ => return Err(input_error("请输入 true 或 false")),
             },
             ScalarKind::Integer | ScalarKind::Float => {
-                let raw = input.trim();
-                let raw = raw.trim_suffix(['f', 'F', 'd', 'D']);
-                let parsed = numeric_literal(raw)
-                    .filter(|value| value.is_finite())
-                    .ok_or_else(|| input_error("请输入完整有效数字"))?;
+                let (raw, parsed) =
+                    field_number(input).ok_or_else(|| input_error("请输入完整有效数字"))?;
                 if self.minimum.is_some_and(|min| parsed < min)
                     || self.maximum.is_some_and(|max| parsed > max)
                 {
@@ -84,15 +99,8 @@ impl ScalarRule {
                 }
                 match self.kind {
                     ScalarKind::Integer => {
-                        let integer = if hexadecimal(raw) {
-                            (parsed.fract() == 0.0
-                                && parsed >= i64::MIN as f64
-                                && parsed < 9223372036854775808.0)
-                                .then_some(parsed as i64)
-                        } else {
-                            decimal_integer(raw)
-                        }
-                        .ok_or_else(|| input_error("请输入整数范围内的整数"))?;
+                        let integer = field_integer(raw, parsed)
+                            .ok_or_else(|| input_error("请输入整数范围内的整数"))?;
                         (FileValue::Integer(integer), OutputFormat::Integer)
                     }
                     ScalarKind::Float => (
