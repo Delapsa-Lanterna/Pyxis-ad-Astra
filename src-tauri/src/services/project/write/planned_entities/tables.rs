@@ -6,8 +6,8 @@ use crate::models::{
     CsvRowPatch, CsvRowPatchAction, CsvTableKey, EntityEditTarget, EntityLinkedRecord,
     JsonWriteOptions,
 };
-use crate::services::project::model::{self, SessionCsvRow};
-use crate::services::project::query::{csv_validation::business_id, entities, external_records};
+use crate::services::project::model::{self, SessionCsvRow, business_id};
+use crate::services::project::query::{entities, external_records};
 use crate::services::project::session::{csv_tables, csv_writes::CsvTableDraft};
 use crate::services::project::sources::core;
 use crate::services::project::versions::version_for_path;

@@ -43,7 +43,6 @@
 - `src-tauri/src/services/misc_config.rs`：已登记配置文件的实际保存与删除。
 - `src-tauri/src/services/project/model.rs`：项目快照、登记表路径和行身份。
 - `src-tauri/src/services/project/performance.rs`：保存排队、业务准备及文件执行的阶段计时。
-- `src-tauri/src/services/project/query/csv_validation.rs`：当前活动记录的业务身份。
 - `src-tauri/src/services/project/query/csv_validation/`：候选表格及关联规格的保存前校验。
 - `src-tauri/src/services/project/query/entities.rs`：本地、引用和原版规格的身份及路径。
 - `src-tauri/src/services/project/query/entity_targets.rs`：正式目标、版本与改名意图。

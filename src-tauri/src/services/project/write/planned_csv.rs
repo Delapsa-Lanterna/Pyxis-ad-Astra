@@ -5,8 +5,8 @@ use crate::errors::{AppError, AppResult};
 use crate::io::{self, FileChangeSetBuilder};
 use crate::models::CsvTableKey;
 use crate::models::file_content::SaveLayout;
-use crate::services::project::model;
-use crate::services::project::query::csv_validation::{business_id, records::validate_csv_change};
+use crate::services::project::model::{self, business_id};
+use crate::services::project::query::csv_validation::records::validate_csv_change;
 use crate::services::project::query::external_records::csv_kind;
 use crate::services::project::session::{
     csv_tables, csv_writes::CsvTableDraft, lock_ready_session, session_handle,

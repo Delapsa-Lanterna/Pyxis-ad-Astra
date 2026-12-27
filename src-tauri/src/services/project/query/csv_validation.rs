@@ -1,6 +1,5 @@
 use super::source_catalog::values;
 use super::{entities, external_records};
-use crate::domain::entity_definitions;
 use crate::errors::{AppError, AppResult};
 use crate::io::{self, FsRootBoundary};
 use crate::models::{CsvTableKey, CsvValidationContext, CsvValidationEntity, EntityKind};
@@ -8,7 +7,7 @@ use crate::services::project::model::{self, ProjectSession};
 use crate::services::project::session::{lock_ready_session, session_handle};
 use crate::services::project::sources::core;
 use crate::services::project::sources::project_csv;
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -24,25 +23,6 @@ const SELF_REFERENCES: [(CsvTableKey, &str); 2] = [
     (CsvTableKey::Industries, "csv:industries.id"),
     (CsvTableKey::Commodities, "csv:commodities.id"),
 ];
-
-/// Uses the literal game identity for both checking and selecting a record to edit.
-pub(in crate::services::project) fn business_id(
-    table: CsvTableKey,
-    comment: bool,
-    cells: &Map<String, Value>,
-) -> Option<&str> {
-    if comment {
-        return None;
-    }
-    let id = cells
-        .get(model::csv_table_spec(table).entity_id_field)?
-        .as_str()?;
-    let active = match table {
-        CsvTableKey::Skills => entity_definitions::csv_id_active(EntityKind::Skill, id),
-        _ => !id.is_empty(),
-    };
-    active.then_some(id)
-}
 
 fn entity_key(kind: EntityKind, id: &str) -> String {
     let name = serde_json::to_value(kind).expect("serializable entity kind");

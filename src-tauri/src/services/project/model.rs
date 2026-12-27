@@ -1,4 +1,5 @@
 use super::sources::{SourceScope, core::CoreSourceRequirements, documents::LoadedSpecRecord};
+use crate::domain::entity_definitions;
 use crate::models::CORVUS_SPAWNPOINTS;
 use crate::models::file_content::{CsvSource, JsonSource};
 use crate::models::{
@@ -176,6 +177,23 @@ pub(super) fn csv_table_spec(key: CsvTableKey) -> &'static CsvTableSpec {
         .expect("registered CSV table")
 }
 
+/// Uses the literal game identity for both checking and selecting a record to edit.
+pub(super) fn business_id(
+    table: CsvTableKey,
+    comment: bool,
+    cells: &Map<String, Value>,
+) -> Option<&str> {
+    if comment {
+        return None;
+    }
+    let id = cells.get(csv_table_spec(table).entity_id_field)?.as_str()?;
+    let active = match table {
+        CsvTableKey::Skills => entity_definitions::csv_id_active(EntityKind::Skill, id),
+        _ => !id.is_empty(),
+    };
+    active.then_some(id)
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct SpecBundle {
     pub ship_files: BTreeMap<String, LoadedSpecRecord>,
@@ -320,6 +338,21 @@ mod tests {
                     "id"
                 }
             );
+        }
+    }
+
+    #[test]
+    fn registered_tables_keep_literal_game_identities() {
+        for spec in csv_table_specs() {
+            for id in ["", " ", " alpha ", "#off", " #off"] {
+                let cells = row(&[(spec.entity_id_field, id)]);
+                assert_eq!(business_id(spec.key, true, &cells), None);
+                let skipped = id.is_empty() || (spec.key == CsvTableKey::Skills && id == "#off");
+                assert_eq!(
+                    business_id(spec.key, false, &cells),
+                    (!skipped).then_some(id)
+                );
+            }
         }
     }
 

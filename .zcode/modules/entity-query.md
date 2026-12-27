@@ -36,7 +36,6 @@
 - `src-tauri/src/parsers/game/`：游戏 JSON/CSV 的正式读取入口、文档方法、数值及文本格式能力。
 - `src-tauri/src/services/project/definitions/entity_definitions.rs`：实体来源、读取准备、刷新与摘要的登记规则。
 - `src-tauri/src/services/project/model.rs`：会话、引用视图、可编辑 CSV 行身份及表格业务元数据。
-- `src-tauri/src/services/project/query/csv_validation.rs`：定位目录和规格关联共用的 CSV 业务行身份。
 - `src-tauri/src/services/project/query/json_layers.rs`：会话所属的正式有序 JSON 来源和版本。
 - `src-tauri/src/services/project/resources/entity_references.rs`：详情、列表资源映射及实际资源来源。
 - `src-tauri/src/services/project/resources/mod.rs`：授权图片引用构造与资源读取批次。

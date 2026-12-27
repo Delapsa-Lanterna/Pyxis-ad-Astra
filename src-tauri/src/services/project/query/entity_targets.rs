@@ -1,10 +1,9 @@
 use super::super::definitions::entity_definitions::entity_definition;
 use super::super::model::{
-    MISSION_LIST_REL_PATH, MISSION_LIST_TABLE_KEY, ProjectSession, SessionCsvRow,
+    MISSION_LIST_REL_PATH, MISSION_LIST_TABLE_KEY, ProjectSession, SessionCsvRow, business_id,
 };
 use super::super::session::{csv_tables, lock_ready_session, session_handle};
 use super::super::versions::version_for_path;
-use super::csv_validation::business_id;
 use super::entity_presentation;
 use crate::domain::{entity_definitions, entity_identity, variant_modules};
 use crate::errors::{AppError, AppResult};

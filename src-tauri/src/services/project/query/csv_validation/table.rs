@@ -1,12 +1,12 @@
 //! Validation reads saved and staged rows through the same physical column projection.
 use super::context::{References, description_kinds};
-use super::{SELF_REFERENCES, business_id, entity_key, relations};
+use super::{SELF_REFERENCES, entity_key, relations};
 use crate::domain::entity_definitions;
 use crate::domain::schema::csv::{self, Column};
 use crate::errors::AppResult;
 use crate::models::file_content::CsvDocument;
 use crate::models::{CsvTableKey, CsvValidationContext, EntityKind};
-use crate::services::project::model::{self, SessionCsvTable};
+use crate::services::project::model::{self, SessionCsvTable, business_id};
 use crate::services::project::session::csv_tables;
 use crate::services::project::sources;
 use serde_json::{Map, Value, json};
