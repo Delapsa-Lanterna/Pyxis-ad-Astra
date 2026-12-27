@@ -1,3 +1,5 @@
+param([switch]$StopOnly)
+
 $OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = "Stop"
 
@@ -40,6 +42,7 @@ if ($Remaining.Count) {
     throw "$ExeName is still running (PID $($Remaining.Id -join ', '))."
 }
 Write-Host "  [OK] No running $ExeName processes." -ForegroundColor Green
+if ($StopOnly) { return }
 
 Write-Host ""
 $DistDir = Join-Path $ProjectDir "dist"

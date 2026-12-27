@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { TestWorkspace } from './shared/test-workspace.mjs';
 
@@ -45,8 +45,9 @@ function Wait-Process {
 }
 `;
 
-for (const entry of ['build.ps1', 'build.bat']) {
-  for (const scenario of ['denied', 'scan', 'timeout', 'restart', 'empty', 'running', 'npm', 'missing']) {
+for (const entry of ['build.ps1', 'build.bat', 'npm run build']) {
+  const frontend = entry === 'npm run build';
+  for (const scenario of ['denied', 'scan', 'timeout', 'restart', 'empty', 'running', ...(frontend ? [] : ['npm', 'missing'])]) {
     test(entry + ' release build with ' + scenario, { skip: process.platform !== 'win32' }, async () => {
       const work = await TestWorkspace.create(tmpdir(), scenario === 'empty' ? 'release [test] 中文' : 'release 中文');
       try {
@@ -61,7 +62,25 @@ for (const entry of ['build.ps1', 'build.bat']) {
           const source = await readFile(new URL('../' + name, import.meta.url), 'utf8');
           if (name === 'build.ps1') assert.ok(source.includes('pyxis-ad-astra.exe'));
           const copy = source.replaceAll(/pyxis-ad-astra/gi, image);
-          await writeFile(work.path(name), (name === 'build.ps1' ? processes : '') + copy);
+          await writeFile(
+            work.path(name),
+            name === 'build.ps1' ? copy.replace('$OutputEncoding = ', processes + '$OutputEncoding = ') : copy,
+          );
+        }
+        // Run the actual Windows desktop build command with private process, npm and Vite fixtures.
+        let build = '';
+        if (frontend) {
+          const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+          const config = JSON.parse(await readFile(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
+          assert.equal(config.build.beforeBuildCommand, entry);
+          build = manifest.scripts.build;
+          await mkdir(work.path('scripts'));
+          for (const file of build.matchAll(/\bnode (scripts\/[\w.-]+\.mjs)/g)) {
+            const name = file[1];
+            assert.ok(name);
+            await writeFile(work.path(name), await readFile(new URL('../' + name, import.meta.url)));
+          }
+          await writeFile(work.path('vite.cmd'), '@echo off\r\necho TEST-VITE %*\r\nexit /b 0\r\n');
         }
         const stub = [
           '@echo off',
@@ -78,8 +97,11 @@ for (const entry of ['build.ps1', 'build.bat']) {
         const shell = join(system, 'System32', 'WindowsPowerShell', 'v1.0');
         const command = join(system, 'System32', 'cmd.exe');
         const batch = entry === 'build.bat';
-        const args = batch ? ['/d', '/s', '/c', entry] : ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', entry];
-        const result = spawnSync(batch ? command : join(shell, 'powershell.exe'), args, {
+        const args =
+          batch || frontend
+            ? ['/d', '/s', '/c', frontend ? build : entry]
+            : ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', entry];
+        const result = spawnSync(batch || frontend ? command : join(shell, 'powershell.exe'), args, {
           cwd: work.root,
           windowsHide: true,
           encoding: 'utf8',
@@ -87,7 +109,7 @@ for (const entry of ['build.ps1', 'build.bat']) {
           env: {
             SystemRoot: system,
             ComSpec: command,
-            PATH: [work.root, shell, join(system, 'System32')].join(';'),
+            PATH: [work.root, shell, join(system, 'System32'), dirname(process.execPath)].join(';'),
             PATHEXT: '.COM;.EXE;.BAT;.CMD',
             TEMP: work.root,
             TMP: work.root,
@@ -101,14 +123,19 @@ for (const entry of ['build.ps1', 'build.bat']) {
         const success = scenario === 'empty' || scenario === 'running';
         assert.equal(result.status === 0, success, log);
         assert.equal(log.includes('TEST-NPM'), stopped, log);
-        assert.equal(log.includes('Build complete!'), success, log);
+        assert.equal(log.includes('Build complete!'), success && !frontend, log);
         assert.equal(existsSync(work.path(output)), success, log);
+        if (frontend) assert.equal(log.includes('TEST-VITE build'), success, log);
         if (!stopped) {
           assert.doesNotMatch(log, /\[OK\]/);
           if (scenario === 'scan') assert.match(log, /Enumeration failed/);
           if (scenario === 'denied') assert.match(log, /Access denied/);
           if (scenario === 'timeout') assert.match(log, /Wait timed out/);
           if (scenario === 'restart') assert.match(log, /PID.*19/);
+          assert.equal(await readFile(work.path('dist/original'), 'utf8'), 'unchanged');
+        } else if (frontend) {
+          assert.match(log, /TEST-NPM run version/);
+          assert.match(log, /TEST-NPM run typecheck:app/);
           assert.equal(await readFile(work.path('dist/original'), 'utf8'), 'unchanged');
         } else {
           assert.match(log, /TEST-NPM .*run tauri -- build --no-bundle/);
