@@ -136,11 +136,7 @@ describe('joint declared editing scope confirmation', () => {
       entry(['23', 'first'], ['1', 'hidden-first']),
       entry(['1', 'second'], ['23', 'hidden-second']),
     ];
-    const modules: RowData[] = [
-      { A: 'remove-first' },
-      { '23': 'first', '1': 'hidden-first' },
-      { '1': 'second', '23': 'hidden-second' },
-    ];
+    const modules: RowData[] = [{ A: 'remove-first' }, { '23': 'first', '1': 'hidden-first' }, { '1': 'second', '23': 'hidden-second' }];
     record.value = { state: 'present', value: { modules } };
     record.document!.content = { kind: 'object', value: [['modules', { kind: 'array', value: source }]] };
     const values = jointFixtureValues(snapshot);
