@@ -110,7 +110,10 @@ pub(super) fn fingerprint(
     }
     Ok(encode(hash.finalize()))
 }
-pub(super) fn persist(entry: &JavaProject, stored: &StoredProject) -> AppResult<()> {
+pub(super) fn persist(entry: &JavaProject, stored: &StoredProject) -> AppResult<String> {
     fs::create_dir_all(entry.file.parent().expect("configuration file parent"))?;
-    io::publish_config_file(&entry.file, serde_json::to_string_pretty(stored)?)
+    let text = serde_json::to_string_pretty(stored)?;
+    let version = io::sha256_digest(text.as_bytes());
+    io::publish_config_file(&entry.file, text)?;
+    Ok(version)
 }

@@ -6,7 +6,7 @@ use crate::models::java_project::{
 };
 #[cfg(windows)]
 use crate::services::java_project::inputs;
-use crate::services::java_project::{artifacts, entry, persist};
+use crate::services::java_project::{artifacts, deployment, entry, persist};
 use crate::services::project::test_support::project_workspace;
 use crate::services::project_sync::release_project_session;
 use crate::services::{project, project_save};
@@ -17,7 +17,9 @@ use serde_json::{Value, json};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::AtomicBool;
+use std::thread;
 
 fn fixture(work: &Path) -> PathBuf {
     let root = work.join("Mod 空格");
@@ -39,6 +41,68 @@ fn open(root: &Path) -> String {
     project::open_reader_session(root, Some(&root.parent().unwrap().join("game")))
         .unwrap()
         .session_id
+}
+
+#[test]
+fn a_separate_reader_can_inspect_but_cannot_build_an_owned_project() {
+    const PROBE: &str = "PYXIS_TEST_JAVA_CLAIM";
+    if let Some(root) = env::var_os(PROBE) {
+        let root = Path::new(&root);
+        let config = root.parent().unwrap().join("config");
+        initialize(&config, None).unwrap();
+        let session = open(root);
+        let info = status(&session, &json!({})).unwrap();
+        let request = json!({"configuration":info["configuration"],"confirm":true});
+        let error = build(&session, &request, &AtomicBool::new(false)).unwrap_err();
+        assert_eq!(error.code(), "project.busy");
+        assert!(!config.exists());
+        release_project_session(&session).unwrap();
+        return;
+    }
+    let work = project_workspace("java_owned_project");
+    let root = fixture(&work);
+    let owner = io::try_claim_project(&root).unwrap().unwrap();
+    let current = thread::current();
+    let output = Command::new(env::current_exe().unwrap())
+        .args(["--exact", current.name().unwrap(), "--nocapture"])
+        .env(PROBE, &root)
+        .output()
+        .unwrap();
+    drop(owner);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    work.close().unwrap();
+}
+
+#[test]
+fn persistent_readers_refresh_saved_settings_and_never_fall_back_on_invalid_configuration() {
+    if test_support::isolated_test() {
+        return;
+    }
+    let work = project_workspace("java_saved_settings");
+    let root = fixture(&work);
+    initialize(&work.join("config"), None).unwrap();
+    let session = open(&root);
+    let initial = status(&session, &json!({})).unwrap();
+    let project = entry(&session).unwrap();
+    let mut saved = project.state.lock().unwrap().stored.clone();
+    saved.settings.primary_jar = Some("jars/another.jar".into());
+    persist(&project, &saved).unwrap();
+    let current = status(&session, &json!({})).unwrap();
+    assert_eq!(current["primaryJar"], "jars/another.jar");
+    assert_ne!(current["configuration"], initial["configuration"]);
+    fs::write(&project.file, "{").unwrap();
+    assert!(status(&session, &json!({})).is_err());
+    let request = json!({"configuration":current["configuration"],"confirm":true});
+    assert!(build(&session, &request, &AtomicBool::new(false)).is_err());
+    assert_eq!(fs::read_to_string(&project.file).unwrap(), "{");
+    fs::remove_file(&project.file).unwrap();
+    assert_eq!(status(&session, &json!({})).unwrap(), initial);
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
 }
 
 #[cfg(windows)]
@@ -311,6 +375,59 @@ fn approve(preview: &Value) -> Value {
 }
 
 #[test]
+fn a_replaced_build_record_invalidates_a_queued_deployment_even_when_the_old_jar_remains() {
+    if test_support::isolated_test() {
+        return;
+    }
+    let work = project_workspace("java_newer_artifact");
+    let config = work.join("config");
+    let root = fixture(&work);
+    initialize(&config, None).unwrap();
+    let session = open(&root);
+    let old = config.join("java-project/build-123/result.jar");
+    let latest = config.join("java-project/build-124/result.jar");
+    for path in [&old, &latest] {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "same bytes").unwrap();
+    }
+    stored_artifact(&session, &old);
+    let query = json!({"artifactId":"123:0","target":"jars/result.jar"});
+    let approval = approve(&preview_deploy(&session, &query).unwrap());
+    let queued = prepare_deploy(&session, &approval).unwrap();
+    let project = entry(&session).unwrap();
+    let mut saved = project.state.lock().unwrap().stored.clone();
+    let build = saved.build.as_mut().unwrap();
+    build.id = "124".into();
+    build.artifacts[0].id = "124:0".into();
+    build.artifacts[0].path = io::forward_slash_path(&latest);
+    persist(&project, &saved).unwrap();
+    assert_eq!(
+        deployment::write(&queued).unwrap_err().code(),
+        "java_project.artifact"
+    );
+    assert_eq!(
+        preview_deploy(&session, &query).unwrap_err().code(),
+        "java_project.artifact"
+    );
+    assert_eq!(
+        prepare_deploy(&session, &approval).unwrap_err().code(),
+        "java_project.artifact"
+    );
+    assert_eq!(status(&session, &json!({})).unwrap()["build"]["id"], "124");
+    assert!(
+        preview_deploy(
+            &session,
+            &json!({"artifactId":"124:0","target":"jars/result.jar"})
+        )
+        .is_ok()
+    );
+    assert!(!root.join("jars/result.jar").exists());
+    assert!(old.is_file() && latest.is_file());
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
 fn deploy_checks_exact_source_and_target_after_reopening_and_at_transaction_time() {
     if test_support::isolated_test() {
         return;
@@ -405,6 +522,52 @@ fn deploy_checks_exact_source_and_target_after_reopening_and_at_transaction_time
 
 #[test]
 #[ignore = "run in a separate process with JAVA_PROJECT_TEST_JAVA pointing to a complete JDK"]
+fn a_failure_after_publication_keeps_the_recorded_build_and_its_jar_together() {
+    let work = project_workspace("java_published_build");
+    let root = fixture(&work);
+    let java = PathBuf::from(env::var_os("JAVA_PROJECT_TEST_JAVA").unwrap());
+    let config = work.join("config");
+    initialize(&config, Some(&java)).unwrap();
+    let session = open(&root);
+    let old = config.join("java-project/build-123/result.jar");
+    fs::create_dir_all(old.parent().unwrap()).unwrap();
+    fs::write(&old, b"previous").unwrap();
+    stored_artifact(&session, &old);
+    // A malformed historic owner is rejected at retirement, after the new
+    // record is durable but before the final project refresh can complete.
+    let project = entry(&session).unwrap();
+    {
+        let mut state = project.state.lock().unwrap();
+        state.stored.build.as_mut().unwrap().id = "invalid-id".into();
+        persist(&project, &state.stored).unwrap();
+    }
+    let info = status(&session, &json!({})).unwrap();
+    let input = json!({"configuration":info["configuration"],"confirm":true});
+    let result = build(&session, &input, &AtomicBool::new(false)).unwrap();
+    assert_eq!(result["phase"], "failed", "{result}");
+    assert_eq!(result["error"]["code"], "java_project.artifact");
+    let current = status(&session, &json!({})).unwrap();
+    let artifact = &current["build"]["artifacts"][0];
+    let query = json!({"artifactId":artifact["id"],"target":"jars/result.jar"});
+    assert_ne!(artifact["id"], "123:0");
+    assert_eq!(
+        preview_deploy(&session, &query).unwrap()["sourceFingerprint"],
+        artifact["fingerprint"]
+    );
+    assert_eq!(result["build"]["id"], current["build"]["id"]);
+    release_project_session(&session).unwrap();
+    let reopened = open(&root);
+    assert_eq!(
+        preview_deploy(&reopened, &query).unwrap()["sourceFingerprint"],
+        artifact["fingerprint"]
+    );
+    assert_eq!(fs::read(&old).unwrap(), b"previous");
+    release_project_session(&reopened).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+#[ignore = "run in a separate process with JAVA_PROJECT_TEST_JAVA pointing to a complete JDK"]
 fn live_headless_build_uses_the_selected_jdk_and_preserves_the_last_successful_jar() {
     let work = project_workspace("java_headless_build");
     let root = fixture(&work);
@@ -441,6 +604,24 @@ fn live_headless_build_uses_the_selected_jdk_and_preserves_the_last_successful_j
         preview_deploy(&second, &query).unwrap()["sourceFingerprint"],
         artifact["fingerprint"]
     );
+    // A different client can change the persisted settings without changing
+    // any project file. The old confirmation must not publish even a task log.
+    let project = entry(&second).unwrap();
+    let mut saved = project.state.lock().unwrap().stored.clone();
+    saved.settings.primary_jar = Some("jars/updated.jar".into());
+    persist(&project, &saved).unwrap();
+    let record = fs::read(&project.file).unwrap();
+    let directory = project.file.parent().unwrap();
+    let logs = fs::read_dir(directory).unwrap().count();
+    assert_eq!(
+        build(&second, &request, &active).unwrap_err().code(),
+        "java_project.stale"
+    );
+    assert_eq!(fs::read(&project.file).unwrap(), record);
+    assert_eq!(fs::read_dir(directory).unwrap().count(), logs);
+    let changed = status(&second, &json!({})).unwrap();
+    assert_eq!(changed["primaryJar"], "jars/updated.jar");
+    let request = json!({"configuration":changed["configuration"],"confirm":true});
     fs::write(root.join("build.gradle"), "// changed").unwrap();
     assert_eq!(
         build(&second, &request, &active).unwrap_err().code(),

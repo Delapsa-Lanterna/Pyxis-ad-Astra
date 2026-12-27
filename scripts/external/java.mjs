@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { copyFile, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, readdir, stat, watch, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -185,6 +185,37 @@ function approval({ artifactId, target, sourceFingerprint, targetFingerprint }) 
   return { artifactId, target, sourceFingerprint, targetFingerprint, confirm: true };
 }
 
+/** @param {Run} run @param {string[]} selected @param {Fixture} sample @param {object} input @param {()=>Promise<void>} compete */
+async function competingBuild(run, selected, sample, input, compete) {
+  // A new task log is created after acquiring the project and before starting javac.
+  // The other client already has an initialized session, so it need not race startup.
+  const logs = join(sample.config, 'java-project');
+  const known = new Set(await readdir(logs));
+  const abort = new AbortController();
+  const started = (async () => {
+    for await (const { filename } of watch(logs, { signal: abort.signal })) {
+      if (filename && /^operation-\d+\.log$/.test(filename) && !known.has(filename)) return;
+    }
+    throw Error('No task log appeared during compilation');
+  })();
+  const worker = run(command(selected, 'build', build), { input, timeoutMs });
+  try {
+    await Promise.race([
+      started,
+      worker.then(() => {
+        throw Error('Build ended before the task log was observed');
+      }),
+    ]);
+    await compete();
+  } finally {
+    abort.abort();
+    await worker;
+  }
+  const result = JSON.parse(await worker);
+  assert.equal(result.phase, 'succeeded', JSON.stringify(result));
+  return result.build;
+}
+
 /** @param {Run} run @param {Fixture} sample @param {string} executable */
 async function builds(run, sample, executable) {
   const selected = flags(sample, sample.config, executable);
@@ -262,8 +293,32 @@ async function builds(run, sample, executable) {
         ['build-' + before.build.id],
       );
       assert.deepEqual(await readFile(dest), installed);
+      const old = await call('java_deploy_preview', inspect);
+      const newer = await competingBuild(run, selected, sample, input, async () => {
+        const conflict = await request('busy', 'tools/call', { name: 'java_build', arguments: input });
+        assert.equal(conflict.result.isError, true);
+        assert.equal(conflict.result.structuredContent.code, 'project.busy');
+      });
+      assert.notEqual(newer.id, before.build.id);
+      for (const [name, args] of [
+        ['java_deploy_preview', inspect],
+        ['java_deploy', approval(old)],
+      ]) {
+        const stale = await request('stale-' + name, 'tools/call', { name, arguments: args });
+        assert.equal(stale.result.isError, true);
+        assert.equal(stale.result.structuredContent.code, 'java_project.artifact');
+      }
+      const latest = await call('java_deploy_preview', { artifactId: newer.artifacts[0].id, target });
+      assert.equal(latest.sourceFingerprint, newer.artifacts[0].fingerprint);
+      assert.equal((await call('java_status', {})).build.id, newer.id);
+      assert.deepEqual(await readFile(dest), installed);
       const next = await call('java_build', input);
       assert.equal(next.phase, 'succeeded', JSON.stringify(next));
+      const retained = await readdir(join(sample.config, 'java-project'));
+      assert.deepEqual(
+        retained.filter((name) => name.startsWith('build-')),
+        ['build-' + next.build.id],
+      );
       const current = await call('java_deploy_preview', { artifactId: next.build.artifacts[0].id, target });
       assert.equal(current.targetFingerprint, preview.sourceFingerprint);
       assert.notEqual(current.sourceFingerprint, current.targetFingerprint);
@@ -278,7 +333,15 @@ async function builds(run, sample, executable) {
       assert.notDeepEqual(deployed, installed);
       // A failed compiler run reports the current error and leaves both successful JARs intact.
       await writeFile(join(sample.project, entry), 'public class Entry { Missing type; }');
-      const failed = await call('java_build', { configuration: (await call('java_status', {})).configuration, confirm: true });
+      const retry = { configuration: (await call('java_status', {})).configuration, confirm: true };
+      await run(command(selected, 'build', build), { input: retry, expectedError: 'java_project.build_failed', timeoutMs });
+      const failedStatus = await call('java_status', {});
+      assert.equal(failedStatus.phase, 'failed');
+      assert.equal(failedStatus.build.id, next.build.id);
+      const failure = await request('compiler', 'tools/call', { name: 'java_build', arguments: retry });
+      assert.equal(failure.result.isError, true);
+      assert.equal(failure.result.structuredContent.code, 'java_project.build_failed');
+      const failed = failure.result.structuredContent.details;
       assert.equal(failed.phase, 'failed', JSON.stringify(failed));
       assert.equal(failed.locations[0].path, entry);
       assert.match(failed.output, /Missing/);

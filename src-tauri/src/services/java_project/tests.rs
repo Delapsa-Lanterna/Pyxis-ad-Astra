@@ -28,6 +28,7 @@ fn fixture(root: &Path) -> Arc<JavaProject> {
         file: root.join("configuration/project.json"),
         state: Mutex::new(ProjectState {
             stored: StoredProject::default(),
+            persisted: None,
             snapshot: JavaProjectSnapshot {
                 task_result: JavaTaskResult {
                     log_path: Some(io::forward_slash_path(&root.join("operation.log"))),
@@ -66,7 +67,7 @@ fn java_config_preserves_last_complete_model() {
         fingerprint: "next".into(),
         ..Default::default()
     };
-    file_formats::check_config_publication(&entry.file, || persist(&entry, &next));
+    file_formats::check_config_publication(&entry.file, || persist(&entry, &next).map(drop));
     let loaded: StoredProject =
         serde_json::from_str(&io::read_utf8_no_bom(&entry.file).unwrap()).unwrap();
     assert_eq!(loaded.fingerprint, next.fingerprint);

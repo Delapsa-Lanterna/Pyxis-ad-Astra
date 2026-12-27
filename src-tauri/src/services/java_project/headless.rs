@@ -1,13 +1,17 @@
 //! Project operations for a process with one launch-time Java selection and project grant.
 use super::tasks::{self, Task};
-use super::{artifacts, deployment, entry, execute, initialize as initialize_project, unavailable};
+use super::{
+    artifacts, deployment, describe, entry, execute, initialize as initialize_project, unavailable,
+};
+use crate::app_data_dir;
 use crate::errors::{AppError, AppResult, ErrorDiagnostic};
 use crate::io::{self, FsRootBoundary};
 use crate::models::java_project::{
     JavaArtifact, JavaBuildMode, JavaBuildResult, JavaDeploy, JavaDeployPreview, JavaDeploySource,
     JavaProjectAction, JavaProjectOperation, JavaProjectSnapshot,
 };
-use crate::models::windows_path_key;
+use crate::models::{ProjectManifest, windows_path_key};
+use crate::services::project;
 use pyxis_java_analysis::java_path;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -19,6 +23,36 @@ use std::sync::atomic::AtomicBool;
 #[cfg(test)]
 #[path = "headless_tests.rs"]
 mod tests;
+
+/// The private configuration directory cannot be a project input or publication target.
+pub(crate) fn configuration_directory(
+    directory: Option<&str>,
+    sources: &[ProjectManifest],
+) -> AppResult<PathBuf> {
+    let path = app_data_dir::external_directory(directory)?;
+    let config = io::canonical_path(&path, "Java configuration")?;
+    let config_key = windows_path_key(&config.to_string_lossy());
+    let private = Path::new(&config_key);
+    for source in sources {
+        for root in [
+            Some(source.mod_root.as_str()),
+            source.starsector_root.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let key = windows_path_key(root);
+            let path = Path::new(&key);
+            if private.starts_with(path) || path.starts_with(private) {
+                return Err(AppError::message(
+                    "java_project.config_scope",
+                    "Java configuration must be separate from the game and project roots",
+                ));
+            }
+        }
+    }
+    Ok(config)
+}
 
 // An explicit launch without Java is distinct from a desktop process using settings.
 #[derive(Clone)]
@@ -229,10 +263,16 @@ pub(crate) fn build(session: &str, input: &Value, cancelled: &AtomicBool) -> App
             "Confirm the exact project configuration before building",
         ));
     }
+    // Only external writers take this lease. Hold it across configuration reload,
+    // child process completion, artifact retirement and task record publication.
+    let manifest = project::current_project_manifest(session)?;
+    let _owner = io::try_claim_project(Path::new(&manifest.mod_root))?.ok_or_else(|| {
+        AppError::message("project.busy", "This project is owned by another process")
+    })?;
     let project = entry(session)?;
     let task = Task::external(&project, cancelled);
     task.check()?;
-    let current = execute(session, session, JavaProjectAction::Read)?;
+    let current = describe(&project, false)?;
     let mut selected = BTreeSet::new();
     match current.mode.as_str() {
         "manual" if request.tasks.is_empty() => {}

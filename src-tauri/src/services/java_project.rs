@@ -38,8 +38,10 @@ fn unavailable<T>(error: PoisonError<T>) -> AppError {
 }
 static PROJECTS: LazyLock<Mutex<BTreeMap<String, Arc<JavaProject>>>> =
     LazyLock::new(Default::default);
+#[derive(Default)]
 struct ProjectState {
     stored: StoredProject,
+    persisted: Option<String>,
     snapshot: JavaProjectSnapshot,
     owner: String,
     source_directories: BTreeSet<PathBuf>,
@@ -80,12 +82,73 @@ fn project_key(mod_root: &Path) -> AppResult<String> {
     let root = io::canonical_path(mod_root, "Java project")?;
     Ok(windows_path_case(&root.to_string_lossy()))
 }
+// A reader may outlive another process's save, build or deployment. Read the complete
+// record before comparing its identity, so the version and the parsed model agree.
+fn restore(file: &Path, state: &mut ProjectState) -> AppResult<()> {
+    if state.snapshot.active {
+        return Ok(());
+    }
+    let text = file
+        .try_exists()?
+        .then(|| io::read_utf8_no_bom(file))
+        .transpose()?;
+    let persisted = text
+        .as_deref()
+        .map(|body| io::sha256_digest(body.as_bytes()));
+    if state.persisted == persisted {
+        return Ok(());
+    }
+    let stored: StoredProject = text
+        .as_deref()
+        .map(parsers::parse_persisted_json)
+        .transpose()?
+        .unwrap_or_default();
+    let mut snapshot = JavaProjectSnapshot {
+        build: stored.build.clone(),
+        revision: state.snapshot.revision + 1,
+        ..Default::default()
+    };
+    if let Some(task) = &stored.last_task {
+        snapshot.task_result.clone_from(task);
+        if let Some(log) = &task.log_path {
+            let directory = file.parent().expect("project configuration directory");
+            let root = io::canonical_path(directory, "Java task directory")?;
+            let log = io::canonical_path(Path::new(log), "Java task log")?;
+            let valid = task.task_id.as_deref().is_some_and(|id| {
+                artifacts::task_id(id)
+                    && windows_path_key(&root.join(format!("operation-{id}.log")).to_string_lossy())
+                        == windows_path_key(&log.to_string_lossy())
+            });
+            if !valid {
+                return Err(AppError::message(
+                    "java_project.task_log",
+                    "Task log does not match the recorded build",
+                ));
+            }
+            (snapshot.output, snapshot.locations) = process::completed(&log)?;
+        }
+    }
+    // Invalidate derived directories and inputs along with the old build identity.
+    *state = ProjectState {
+        stored,
+        persisted,
+        snapshot,
+        ..Default::default()
+    };
+    Ok(())
+}
 fn entry(session: &str) -> AppResult<Arc<JavaProject>> {
     let manifest = project::current_project_manifest(session)?;
     let key = project_key(Path::new(&manifest.mod_root))?;
     let mut projects = PROJECTS.lock().map_err(unavailable)?;
     if let Some(entry) = projects.get(&key) {
-        return Ok(Arc::clone(entry));
+        let entry = Arc::clone(entry);
+        drop(projects);
+        if matches!(headless::selection()?, Selection::Launch(_)) {
+            let mut state = entry.state.lock().map_err(unavailable)?;
+            restore(&entry.file, &mut state)?;
+        }
+        return Ok(entry);
     }
     let root = ROOT.lock().map_err(unavailable)?.clone().ok_or_else(|| {
         AppError::message(
@@ -94,44 +157,12 @@ fn entry(session: &str) -> AppResult<Arc<JavaProject>> {
         )
     })?;
     let file = root.join(format!("{}.json", encode(Sha256::digest(key.as_bytes()))));
-    let stored = if file.is_file() {
-        parsers::parse_persisted_json(&io::read_utf8_no_bom(&file)?)?
-    } else {
-        StoredProject::default()
-    };
-    let mut snapshot = JavaProjectSnapshot {
-        build: stored.build.clone(),
-        ..Default::default()
-    };
-    if let Some(task) = &stored.last_task {
-        snapshot.task_result.clone_from(task);
-        if let Some(log) = &task.log_path {
-            let valid = task.task_id.as_deref().is_some_and(|id| {
-                artifacts::task_id(id)
-                    && windows_path_key(&root.join(format!("operation-{id}.log")).to_string_lossy())
-                        == windows_path_key(log)
-            });
-            if !valid {
-                return Err(AppError::message(
-                    "java_project.task_log",
-                    "Task log does not match the recorded build",
-                ));
-            }
-            let log = io::canonical_path(Path::new(log), "Java task log")?;
-            (snapshot.output, snapshot.locations) = process::completed(&log)?;
-        }
-    }
+    let mut state = ProjectState::default();
+    restore(&file, &mut state)?;
     let entry = Arc::new(JavaProject {
         session: session.into(),
         file,
-        state: Mutex::new(ProjectState {
-            stored,
-            snapshot,
-            owner: String::new(),
-            source_directories: BTreeSet::new(),
-            input_generation: 0,
-            receipt: None,
-        }),
+        state: Mutex::new(state),
         changed: Condvar::new(),
         cancelled: AtomicBool::new(false),
         input_generation: AtomicU64::new(1),
@@ -182,7 +213,7 @@ pub fn execute(
             }
             let mut stored = state.stored.clone();
             stored.settings = settings;
-            persist(&entry, &stored)?;
+            state.persisted = Some(persist(&entry, &stored)?);
             state.stored = stored;
             state.snapshot.revision += 1;
             entry.input_generation.fetch_add(1, Ordering::AcqRel);

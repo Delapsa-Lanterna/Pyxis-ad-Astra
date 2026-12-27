@@ -221,6 +221,7 @@ pub(super) fn operate(
     };
     let started = Instant::now();
     diagnostics::info("java_project.task_started", &json!({"sessionId":entry.session,"taskId":id,"operation":operation,"modRoot":snapshot.mod_root}).to_string());
+    let mut published = false;
     let result = (|| {
         fs::create_dir_all(log.parent().expect("task log parent"))?;
         io::write_utf8_no_bom(&log, "")?;
@@ -237,7 +238,11 @@ pub(super) fn operate(
                 let previous = stored.build.replace(result);
                 stored.build_versions = versions;
                 stored.build_configuration.clone_from(&captured);
-                persist(entry, &stored)?;
+                state.persisted = Some(persist(entry, &stored)?);
+                // Retiring the previous build and refreshing the description can
+                // fail independently. The registered JAR now belongs to the project.
+                published = true;
+                state.snapshot.build.clone_from(&stored.build);
                 state.stored = stored;
                 drop(state);
                 if let Some(previous) = previous {
@@ -276,7 +281,7 @@ pub(super) fn operate(
                     let mut stored = state.stored.clone();
                     stored.model = Some(model);
                     stored.fingerprint = stamp;
-                    persist(entry, &stored)?;
+                    state.persisted = Some(persist(entry, &stored)?);
                     state.stored = stored;
                 }
             }
@@ -284,7 +289,7 @@ pub(super) fn operate(
         Ok(())
     })()
     .and_then(|()| refresh_task(entry).map(|_| ()));
-    if result.is_err() && matches!(operation, JavaProjectOperation::Build { .. }) {
+    if result.is_err() && !published && matches!(operation, JavaProjectOperation::Build { .. }) {
         artifacts::release(entry, &id)?;
     }
     let output = process::completed(&log);
@@ -325,7 +330,7 @@ pub(super) fn operate(
     }
     state.snapshot.task_result.milliseconds = started.elapsed().as_secs_f64() * 1000.;
     state.stored.last_task = Some(state.snapshot.task_result.clone());
-    let persisted = persist(entry, &state.stored);
+    let persisted = persist(entry, &state.stored).map(|version| state.persisted = Some(version));
     if let Err(error) = persisted {
         diagnostics::fault(
             "java_project.task_persistence_failed",
