@@ -6,6 +6,7 @@ import { csvFieldSchema } from '@/domain/schema/csv-value-validation';
 import { readCsvGameValue } from '@/domain/schema/csv-game-values';
 import { schemaStringValue } from '@/domain/schema/schema-values';
 import { jointObject } from '@/domain/joint-edit';
+import { compositionPosition } from '@/domain/json-composition';
 type Inputs = JointHull['fields'][string];
 export function hullFieldValue(inputs: Inputs | undefined, data: ReadonlyMap<string, Readonly<RowData>>): JsonValue | undefined {
   let value: JsonValue | undefined;
@@ -40,7 +41,9 @@ export function hullNumberSource(
 export function hullNumberNote(source: ReturnType<typeof hullNumberSource>, record: JointEditRecord | undefined) {
   if (!source || !record) return '';
   const { raw, input, reading } = source;
-  const path = record.source?.path ?? (record.target.kind === 'spec' ? record.target.target.write.path : record.target.write.path);
+  const inherited = record.composition && compositionPosition(jointObject(record.value), record.composition, [input.path])?.source;
+  const path =
+    inherited?.path ?? record.source?.path ?? (record.target.kind === 'spec' ? record.target.target.write.path : record.target.write.path);
   const value = reading?.value;
   return [
     path,

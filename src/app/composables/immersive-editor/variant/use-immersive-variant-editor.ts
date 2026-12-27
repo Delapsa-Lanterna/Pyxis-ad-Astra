@@ -13,6 +13,7 @@ import {
   variantBranchKeys,
   stripVariant,
   equipVariantWeapon,
+  variantWeaponSlots,
   weaponEquipIncompatibility,
 } from '@/domain/immersive/variant/variant-actions';
 import { queryJointVariantCatalog } from '@/services/joint-edit.service';
@@ -105,7 +106,7 @@ export function useImmersiveVariantEditor(runtime: ImmersiveEditorRuntime) {
           await createOverrides([key]);
           return null;
         }
-        const slot = hull.slots.filter(isRowData).find((slot) => slot.id === slotId)!;
+        const slot = variantWeaponSlots(hull).get(slotId)!;
         const before = deepClone(joint.draftValue.value),
           admitted = joint.inputs.captureContext();
         const current = () =>

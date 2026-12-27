@@ -3,6 +3,7 @@ use super::{
     JsonWriteOptions, ResourceRef, SessionModScope,
 };
 use crate::models::file_content::{JsonFileContent, JsonWrite};
+use crate::models::file_value::Value as FileValue;
 use crate::models::{JsonComposition, ResourceSource};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -192,6 +193,8 @@ pub struct JointHull {
     pub spec: Value,
     pub variant_key: String,
     pub hull_key: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub flux_numbers: BTreeMap<String, FileValue>,
     pub skin_keys: Vec<String>,
     pub fields: BTreeMap<String, Vec<JointFieldBinding>>,
     pub display_bindings: BTreeMap<String, String>,
@@ -217,6 +220,8 @@ pub struct JointModuleBinding {
 pub struct JointReferenceSettings {
     pub resources: BTreeMap<String, ResourceRef>,
     pub values: BTreeMap<String, Value>,
+    #[serde(skip)]
+    pub flux_sources: BTreeMap<String, EntityFileLocation>,
     pub versions: Vec<FileVersion>,
 }
 

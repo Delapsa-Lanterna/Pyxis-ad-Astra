@@ -1,4 +1,5 @@
-use super::{compare_variants, evaluate_variant};
+use super::{compare_variants, evaluate_variant, joint_edit};
+use crate::models::{JointEditKind, JointEditRoot};
 use crate::services::project;
 use crate::services::project::test_support::project_workspace;
 use crate::services::project_sync::release_project_session;
@@ -341,6 +342,73 @@ fn preserves_raw_invalid_charges_and_limits_projection_to_stored_slots() {
 }
 
 #[test]
+fn variant_slot_order_and_cost_match_game_loadouts_before_and_after_resize() {
+    let work = project_workspace("variant_buckets");
+    setup(&work);
+    write(&work, WEAPONS, "id,OPs\nlight,1\nheavy,16777216\n");
+    let cases: Value = serde_json::from_str(include_str!(
+        "../../../../../../src/test/fixtures/variant-rules.json"
+    ))
+    .unwrap();
+    let slots = cases["slotOrder"][1]["order"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|slot| json!({"id":slot,"type":"UNIVERSAL","size":"MEDIUM"}))
+        .collect::<Vec<_>>();
+    write(
+        &work,
+        "data/hulls/base.ship",
+        &json!({"hullId":"base","hullSize":"CRUISER","weaponSlots":slots}).to_string(),
+    );
+    let mut requests = Vec::new();
+    for case in cases["slotOrder"].as_array().unwrap() {
+        for (heavy, used) in case["heavy"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(case["totals"].as_array().unwrap())
+        {
+            let id = format!("ship_{}", requests.len());
+            let mut groups = Vec::new();
+            for group in case["groups"].as_array().unwrap() {
+                let mut weapons = json!({});
+                for slot in group.as_array().unwrap() {
+                    weapons[slot.as_str().unwrap()] =
+                        json!(if slot == heavy { "heavy" } else { "light" });
+                }
+                groups.push(json!({"mode":"LINKED","weapons":weapons}));
+            }
+            let variant = json!({"variantId":id,"hullId":"base","weaponGroups":groups});
+            write(
+                &work,
+                &format!("data/variants/{id}.variant"),
+                &variant.to_string(),
+            );
+            requests.push((json!({"id":id,"variant":variant}), &case["order"], used));
+        }
+    }
+    let session = project::open_reader_session(&work, None)
+        .unwrap()
+        .session_id;
+    for (preview, expected, used) in requests {
+        for request in [json!({"id":preview["id"]}), preview] {
+            let report = evaluate_variant(&session, &request).unwrap();
+            let slots = report["weapons"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|w| &w["slot"])
+                .collect::<Vec<_>>();
+            assert_eq!(json!(slots), *expected, "{request}");
+            assert_eq!(report["opUsed"], *used, "{request}");
+        }
+    }
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
 fn order_rounding_and_integer_overflow_remain_visible_in_the_report() {
     let work = project_workspace("variant_order");
     setup(&work);
@@ -389,6 +457,359 @@ fn order_rounding_and_integer_overflow_remain_visible_in_the_report() {
 }
 
 #[test]
+fn variant_malformed_equipment_is_rejected_in_saved_previews_and_children() {
+    let work = project_workspace("variant_malformed");
+    setup(&work);
+    let cases = [
+        (
+            json!({"weaponGroups":[{"weapons":{"main":7}}]}),
+            r#"weaponGroups[0].weapons["main"]"#,
+        ),
+        (json!({"weaponGroups":[{}]}), "weaponGroups[0].weapons"),
+        (json!({"wings":[7]}), "wings[0]"),
+        (json!({"hullMods":[true]}), "hullMods[0]"),
+        (json!({"permaMods":{}}), "permaMods"),
+        (json!({"sMods":[null]}), "sMods[0]"),
+        (json!({"sModdedBuiltIns":[7]}), "sModdedBuiltIns[0]"),
+        (
+            json!({"modules":[{"port":7},{"port":"sub"}]}),
+            r#"modules[0]["port"]"#,
+        ),
+        (json!({"modules":[{}]}), "modules[0]"),
+    ];
+    let mut requests = Vec::new();
+    for (index, (mut variant, path)) in cases.into_iter().enumerate() {
+        let id = format!("invalid_{index}");
+        variant["variantId"] = json!(id);
+        variant["hullId"] = json!("base");
+        write(
+            &work,
+            &format!("data/variants/{id}.variant"),
+            &variant.to_string(),
+        );
+        requests.push((id, variant, path));
+    }
+    let session = project::open_reader_session(&work, None)
+        .unwrap()
+        .session_id;
+    for (id, variant, path) in requests {
+        let saved = json!({"id":id});
+        let preview = json!({"id":id,"variant":variant});
+        for (request, code) in [
+            (&saved, "variant.invalid_data"),
+            (&preview, "variant.invalid_request"),
+        ] {
+            let error = evaluate_variant(&session, request).unwrap_err();
+            assert_eq!(error.code(), code);
+            assert_eq!(error.location().unwrap().field.as_deref(), Some(path));
+        }
+        let parent = json!({"id":"parent","variant":{"variantId":"parent","hullId":"base","modules":{"port":id}}});
+        let error =
+            compare_variants(&session, &json!({"left":{"id":"sub"},"right":parent})).unwrap_err();
+        assert_eq!(error.code(), "variant.invalid_data");
+        assert_eq!(error.location().unwrap().field.as_deref(), Some(path));
+    }
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn variant_saved_module_pairs_use_game_order_and_disclose_ignored_slots() {
+    let work = project_workspace("variant_module_pairs");
+    setup(&work);
+    let pairs = [
+        json!({"port":"missing","starboard":"sub"}),
+        json!({"starboard":"sub","port":"missing"}),
+    ];
+    for (index, pair) in pairs.iter().enumerate() {
+        let id = format!("pair_{index}");
+        let data = json!({"variantId":id,"hullId":"base","modules":[pair]});
+        write(
+            &work,
+            &format!("data/variants/{id}.variant"),
+            &data.to_string(),
+        );
+    }
+    let session = project::open_reader_session(&work, None)
+        .unwrap()
+        .session_id;
+    for (index, pair) in pairs.iter().enumerate() {
+        let id = format!("pair_{index}");
+        let report = evaluate_variant(&session, &json!({"id":id})).unwrap();
+        assert_eq!(
+            report["modules"],
+            json!([{"slot":"starboard","id":"sub","available":true}])
+        );
+        assert_eq!(report["moduleReports"][0]["id"], "sub");
+        assert_eq!(report["diagnostics"][0]["code"], "variant.module_ignored");
+        assert_eq!(report["diagnostics"][0]["path"], r#"modules[0]["port"]"#);
+        assert!(
+            report["diagnostics"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("starboard")
+        );
+        let preview = json!({"id":id,"variant":{"variantId":id,"hullId":"base","modules":[pair]}});
+        assert_eq!(
+            evaluate_variant(&session, &preview).unwrap_err().code(),
+            "variant.invalid_request"
+        );
+    }
+    for modules in [
+        json!([{"port":"sub"},{"starboard":"missing"}]),
+        json!({"port":"sub","starboard":"missing"}),
+    ] {
+        let preview =
+            json!({"id":"p","variant":{"variantId":"p","hullId":"base","modules":modules}});
+        let report = evaluate_variant(&session, &preview).unwrap();
+        assert_eq!(report["modules"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            report["diagnostics"][0]["path"],
+            if modules.is_array() {
+                r#"modules[1]["starboard"]"#
+            } else {
+                r#"modules["starboard"]"#
+            }
+        );
+    }
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn variant_missing_weapons_keep_slot_definition_and_charge_independent() {
+    let work = project_workspace("variant_missing_weapon");
+    setup(&work);
+    write(
+        &work,
+        "data/hulls/base.ship",
+        r#"{"hullId":"base","hullSize":"FRIGATE","builtInWeapons":{"missing":"absent"}}"#,
+    );
+    let session = project::open_reader_session(&work, None)
+        .unwrap()
+        .session_id;
+    let input = json!({"id":"p","variant":{"variantId":"p","hullId":"base","weaponGroups":[{"weapons":{"unknown":"absent","paid":"light"}}]}});
+    let report = evaluate_variant(&session, &input).unwrap();
+    let weapon = |slot: &str| {
+        report["weapons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["slot"] == slot)
+            .unwrap()
+    };
+    for slot in ["missing", "unknown"] {
+        assert_eq!(weapon(slot)["compatible"], false);
+        assert_eq!(weapon(slot)["compatibilityKnown"], false);
+        assert_eq!(
+            weapon(slot)["reasons"],
+            json!(["slot_missing", "weapon_missing"])
+        );
+    }
+    assert_eq!(weapon("missing")["cost"], 0);
+    assert!(weapon("unknown")["cost"].is_null());
+    assert_eq!(weapon("paid")["cost"], 3);
+    assert_eq!(weapon("paid")["reasons"], json!(["slot_missing"]));
+    assert!(report["opUsed"].is_null());
+    assert!(
+        report["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["path"] == r#"builtInWeapons["missing"]"#)
+    );
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn variant_diagnostics_identify_physical_mods_and_module_indices() {
+    let work = project_workspace("variant_positions");
+    setup(&work);
+    let session = project::open_reader_session(&work, None)
+        .unwrap()
+        .session_id;
+    let input = json!({"id":"p","variant":{"variantId":"p","hullId":"base",
+        "hullMods":["normal","normal"],"sMods":["special_absent"],"permaMods":["perma_absent"],
+        "modules":[{"port":"sub"},{"port":"absent"}]}});
+    let report = evaluate_variant(&session, &input).unwrap();
+    let paths = report["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|issue| issue["path"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    for path in [
+        "hullMods[0]",
+        "hullMods[1]",
+        "sMods[0]",
+        "permaMods[0]",
+        r#"modules[1]["port"]"#,
+    ] {
+        assert!(paths.contains(&path), "{paths:?}");
+    }
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn variant_layers_report_local_and_inherited_array_positions() {
+    if test_support::isolated_test() {
+        return;
+    }
+    let work = project_workspace("variant_layers");
+    let local = work.join("receiver");
+    let reference = work.join("source");
+    setup(&reference);
+    write(&local, "mod_info.json", r#"{"id":"receiver"}"#);
+    write(
+        &reference,
+        ROOT,
+        r#"{"variantId":"fixture","hullId":"base","hullMods":["absent"],"permaMods":["removed"],"modules":[{"port":"sub"}]}"#,
+    );
+    write(
+        &local,
+        ROOT,
+        r#"{"variantId":"fixture","hullId":"base","hullMods":["absent"],"permaMods":["core_clearArray","other"],"modules":[{"starboard":"lost"}]}"#,
+    );
+    let source = project::open_reader_session(&reference, None)
+        .unwrap()
+        .session_id;
+    let session = project::open_reader_session(&local, None)
+        .unwrap()
+        .session_id;
+    project::set_reference_sources(slice::from_ref(&source)).unwrap();
+    let report = evaluate_variant(&session, &json!({"id":"fixture"})).unwrap();
+    let diagnostics = report["diagnostics"].as_array().unwrap();
+    for (path, owner, physical) in [
+        ("hullMods[0]", "fixture", json!(["hullMods", "0"])),
+        ("hullMods[1]", "receiver", json!(["hullMods", "0"])),
+        ("permaMods[0]", "receiver", json!(["permaMods", "1"])),
+        (
+            r#"modules[1]["starboard"]"#,
+            "receiver",
+            json!(["modules", "0", "starboard"]),
+        ),
+    ] {
+        let item = diagnostics
+            .iter()
+            .find(|d| d["path"] == path)
+            .unwrap_or_else(|| panic!("{path}: {diagnostics:?}"));
+        assert_eq!(item["source"]["modId"], owner);
+        assert_eq!(item["physicalPath"], physical);
+    }
+    assert_eq!(report["hullMods"].as_array().unwrap().len(), 3);
+    project::set_reference_sources(&[]).unwrap();
+    release_project_session(&source).unwrap();
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn variant_joint_hull_uses_the_last_slot_definition_and_keeps_the_source() {
+    let work = project_workspace("variant_duplicate_slots");
+    setup(&work);
+    write(
+        &work,
+        "data/hulls/base.ship",
+        r#"{"hullId":"base","weaponSlots":[{"id":"WS 010","type":"ENERGY"},{"id":"WS 010","type":"SYSTEM"}]}"#,
+    );
+    write(
+        &work,
+        ROOT,
+        r#"{"variantId":"fixture","hullId":"base","weaponGroups":[{"weapons":{"WS 010":"light"}}]}"#,
+    );
+    let manifest = project::open_reader_session(&work, None).unwrap();
+    let root = JointEditRoot {
+        session_id: manifest.session_id,
+        mod_root: manifest.mod_root,
+        kind: JointEditKind::Variant,
+        id: "fixture".into(),
+    };
+    let snapshot = joint_edit::query_joint_edit(&root).unwrap();
+    let hull = snapshot.hull.unwrap();
+    assert_eq!(hull.slots.len(), 1);
+    assert_eq!(hull.slots[0]["type"], "SYSTEM");
+    let record = snapshot
+        .records
+        .iter()
+        .find(|r| r.key == hull.hull_key)
+        .unwrap();
+    let source = serde_json::to_value(&record.value).unwrap();
+    assert_eq!(source["value"]["weaponSlots"].as_array().unwrap().len(), 2);
+    release_project_session(&root.session_id).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn variant_float_overflow_identifies_each_input_and_unknown_delta() {
+    let work = project_workspace("variant_float_overflow");
+    setup(&work);
+    write(
+        &work,
+        "data/hulls/ship_data.csv",
+        "id,ordnance points,max flux,flux dissipation,shield type,shield upkeep\nbase,55,500,40,OMNI,1e38\n",
+    );
+    write(
+        &work,
+        "data/config/settings.json",
+        r#"{"fluxPerCapacitor":1e38,"dissipationPerVent":1e38}"#,
+    );
+    let session = project::open_reader_session(&work, None)
+        .unwrap()
+        .session_id;
+    let input = json!({"id":"p","variant":{"variantId":"p","hullId":"base","fluxVents":4,"fluxCapacitors":4}});
+    let comparison = compare_variants(&session, &json!({"left":input,"right":input})).unwrap();
+    let report = &comparison["left"];
+    for (result, field, source) in [
+        ("capacity", "fluxPerCapacitor", "data/config/settings.json"),
+        (
+            "dissipation",
+            "dissipationPerVent",
+            "data/config/settings.json",
+        ),
+        ("shieldFlux", "shield upkeep", "data/hulls/ship_data.csv"),
+    ] {
+        assert!(report[result].is_null() && comparison["delta"][result].is_null());
+        assert!(
+            report["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|issue| issue["code"] == "variant.flux_overflow"
+                    && issue["path"] == field
+                    && issue["source"]["path"] == source
+                    && !issue["raw"].is_null()),
+            "{report}"
+        );
+    }
+    assert_eq!(report["opUsed"], 8);
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn variant_compare_uses_effective_empty_bays_and_autofire() {
+    let work = project_workspace("variant_comparison");
+    setup(&work);
+    let session = project::open_reader_session(&work, None)
+        .unwrap()
+        .session_id;
+    let left = json!({"id":"p","variant":{"variantId":"p","hullId":"base","weaponGroups":[{"weapons":{"main":"light"}}]}});
+    let mut right = left.clone();
+    right["variant"]["wings"] = json!(["", ""]);
+    right["variant"]["weaponGroups"][0]["autofire"] = json!(false);
+    let compare =
+        |right: &Value| compare_variants(&session, &json!({"left":left,"right":right})).unwrap();
+    assert_eq!(compare(&right)["differences"], json!([]));
+    right["variant"]["weaponGroups"][0]["autofire"] = json!(true);
+    right["variant"]["wings"][1] = json!("patrol");
+    assert_eq!(compare(&right)["differences"].as_array().unwrap().len(), 2);
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
 fn rejects_unknown_inputs_and_unsafe_preview_identifiers_before_opening() {
     for input in [
         json!(["fixture"]),
@@ -432,6 +853,127 @@ fn rejects_unknown_inputs_and_unsafe_preview_identifiers_before_opening() {
         "variant.not_found"
     );
     release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn variant_sources_follow_sparse_skin_settings_and_replacement_fields() {
+    if test_support::isolated_test() {
+        return;
+    }
+    let work = project_workspace("variant_field_sources");
+    let reference = work.join("reference");
+    let skin = "data/hulls/skins/skin.skin";
+    setup(&reference);
+    let source = project::open_reader_session(&reference, None)
+        .unwrap()
+        .session_id;
+    project::set_reference_sources(slice::from_ref(&source)).unwrap();
+    for (name, replace, total, field, path) in [
+        ("merged", json!([]), 70, "ordnancePoints", skin),
+        (
+            "replaced",
+            json!([skin]),
+            55,
+            "ordnance points",
+            "data/hulls/ship_data.csv",
+        ),
+    ] {
+        let root = work.join(name);
+        write(
+            &root,
+            "mod_info.json",
+            &json!({"id":name,"replace":replace}).to_string(),
+        );
+        write(&root, skin, r#"{"skinHullId":"skin","baseHullId":"base"}"#);
+        write(
+            &root,
+            "data/config/settings.json",
+            r#"{"fluxPerCapacitor":300}"#,
+        );
+        write(
+            &root,
+            ROOT,
+            r#"{"variantId":"fixture","hullId":"skin","fluxVents":1}"#,
+        );
+        let session = project::open_reader_session(&root, None)
+            .unwrap()
+            .session_id;
+        let report = evaluate_variant(&session, &json!({"id":"fixture"})).unwrap();
+        assert_eq!(report["opTotal"], total);
+        assert_eq!(
+            report["opSource"]["source"],
+            json!({"kind":"reference","modId":"fixture","path":path})
+        );
+        assert_eq!(report["opSource"]["physicalPath"], json!([field]));
+        for (field, owner, path) in [
+            ("fluxVents", name, ROOT),
+            ("fluxCapacitors", "fixture", ROOT),
+            ("fluxPerCapacitor", name, "data/config/settings.json"),
+            ("dissipationPerVent", "fixture", "data/config/settings.json"),
+            ("max flux", "fixture", "data/hulls/ship_data.csv"),
+            ("flux dissipation", "fixture", "data/hulls/ship_data.csv"),
+            ("shield upkeep", "fixture", "data/hulls/ship_data.csv"),
+        ] {
+            let item = &report["fluxSources"][field];
+            assert_eq!(item["source"]["modId"], owner, "{field}: {report}");
+            assert_eq!(item["source"]["path"], path);
+            assert_eq!(item["physicalPath"], json!([field]));
+            assert!(!item["raw"].is_null());
+        }
+        assert_eq!(report["capacity"], 1400.0);
+        assert_eq!(report["dissipation"], 52.0);
+        release_project_session(&session).unwrap();
+    }
+    project::set_reference_sources(&[]).unwrap();
+    release_project_session(&source).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn variant_inherited_flux_keeps_number_types_on_the_desktop_wire() {
+    if test_support::isolated_test() {
+        return;
+    }
+    let work = project_workspace("variant_flux_wire");
+    let local = work.join("receiver");
+    let reference = work.join("source");
+    setup(&reference);
+    write(&local, "mod_info.json", r#"{"id":"receiver"}"#);
+    write(&local, ROOT, r#"{"variantId":"fixture","hullId":"base"}"#);
+    write(
+        &reference,
+        ROOT,
+        r#"{"variantId":"fixture","hullId":"base","fluxVents":2147483648.0,"fluxCapacitors":9223372036854775807}"#,
+    );
+    let source = project::open_reader_session(&reference, None)
+        .unwrap()
+        .session_id;
+    let manifest = project::open_reader_session(&local, None).unwrap();
+    project::set_reference_sources(slice::from_ref(&source)).unwrap();
+    let root = JointEditRoot {
+        session_id: manifest.session_id,
+        mod_root: manifest.mod_root,
+        kind: JointEditKind::Variant,
+        id: "fixture".into(),
+    };
+    let report = evaluate_variant(&root.session_id, &json!({"id":"fixture"})).unwrap();
+    assert_eq!(report["vents"], i32::MAX);
+    assert_eq!(report["capacitors"], -1);
+    assert_eq!(report["opUsed"], 2147483646);
+    let snapshot = joint_edit::query_joint_edit(&root).unwrap();
+    let wire = serde_json::to_value(snapshot.hull.unwrap()).unwrap();
+    assert_eq!(
+        wire["fluxNumbers"]["fluxVents"],
+        json!({"kind":"float","value":"41e0000000000000"})
+    );
+    assert_eq!(
+        wire["fluxNumbers"]["fluxCapacitors"],
+        json!({"kind":"integer","value":"9223372036854775807"})
+    );
+    project::set_reference_sources(&[]).unwrap();
+    release_project_session(&source).unwrap();
+    release_project_session(&root.session_id).unwrap();
     work.close().unwrap();
 }
 

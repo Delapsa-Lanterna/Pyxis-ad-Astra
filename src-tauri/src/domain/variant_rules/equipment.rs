@@ -4,6 +4,7 @@ use crate::domain::variant_modules;
 use crate::models::{CsvTableKey, EntityKind, JointHull};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::iter;
 
 fn rank(value: &Value) -> Option<u8> {
     match value.as_str()? {
@@ -154,13 +155,8 @@ impl Equipment {
                         path(),
                         format!("槽位 {slot} 的武器 ID 为空"),
                     );
-                    // A malformed physical group prevents loading the mount even when a
-                    // later assignment or a built-in weapon supplies a displayable item.
-                    if slots.contains_key(slot.as_str()) || hull.built_in_weapons.contains_key(slot)
-                    {
-                        self.weapon_op = None;
-                        self.equipment_op = None;
-                    }
+                    self.weapon_op = None;
+                    self.equipment_op = None;
                 }
                 if let Some(fixed) = hull.built_in_weapons.get(slot) {
                     if fixed != id && !id.is_empty() {
@@ -203,39 +199,43 @@ impl Equipment {
             let (row, source) = graph.csv(CsvTableKey::Weapons, &id);
             let (spec, spec_source) = graph.spec(EntityKind::Weapon, &id);
             let mut reasons = Vec::new();
+            let known = !id.is_empty() && mounted.is_some() && row.is_some() && spec.is_some();
             if !id.is_empty() {
-                if let Some(mount) = mounted {
-                    if let (Some(data), Some(spec)) = (row, spec) {
-                        if !builtin {
-                            reasons = weapon_compatibility(mount, data, spec);
-                        }
+                if mounted.is_none() {
+                    path = if builtin {
+                        format!("builtInWeapons[{}]", json!(slot))
                     } else {
-                        reasons.push("weapon_missing");
-                    }
-                    if !reasons.is_empty() {
-                        issues.add(
-                            "weapon_compatibility",
-                            &path,
-                            format!(
-                                "槽位 {slot} 的武器 {id} 无法正常安装：{}",
-                                reasons.join(", ")
-                            ),
-                        );
-                    }
-                    if !builtin && mount["type"] == "SYSTEM" {
-                        issues.add(
-                            "system_slot_equipped",
-                            group_path(),
-                            format!("SYSTEM 槽位 {slot} 安装了 {id}"),
-                        );
-                    }
-                } else if !builtin {
-                    path = group_path();
+                        group_path()
+                    };
                     reasons.push("slot_missing");
                     issues.add(
                         "weapon_slot_missing",
                         &path,
-                        format!("船体缺少槽位 {slot}，装配武器 {id} 仍参与计费"),
+                        format!("武器 {id} 的槽位 {slot} 缺失"),
+                    );
+                }
+                if row.is_none() || spec.is_none() {
+                    reasons.push("weapon_missing");
+                } else if !builtin
+                    && let (Some(mount), Some(data), Some(spec)) = (mounted, row, spec)
+                {
+                    reasons = weapon_compatibility(mount, data, spec);
+                }
+                if reasons.iter().any(|reason| *reason != "slot_missing") {
+                    issues.add(
+                        "weapon_compatibility",
+                        &path,
+                        format!(
+                            "槽位 {slot} 的武器 {id} 无法正常安装：{}",
+                            reasons.join(", ")
+                        ),
+                    );
+                }
+                if !builtin && mounted.is_some_and(|mount| mount["type"] == "SYSTEM") {
+                    issues.add(
+                        "system_slot_equipped",
+                        group_path(),
+                        format!("SYSTEM 槽位 {slot} 安装了 {id}"),
                     );
                 }
             }
@@ -254,10 +254,11 @@ impl Equipment {
                 .map(|(sum, cost)| numbers::add_equipment(sum, cost));
             self.weapons.push(json!({
                 "slot":slot,"id":id,"group":position,"mode":group.and_then(|v|v.get("mode")),
-                "autofire":group.and_then(|v|v.get("autofire")),"builtin":builtin,
+                "autofire":group.map(|v|v.get("autofire").cloned().unwrap_or(json!(false))),"builtin":builtin,
+                "replaceable":!builtin && mounted.is_some(),"definitionKnown":row.is_some() && spec.is_some(),
                 "cost":cost,"rawCost":raw,"source":source,"specSource":spec_source,
                 "slotType":mounted.and_then(|s|s.get("type")),"slotSize":mounted.and_then(|s|s.get("size")),
-                "compatible":!id.is_empty()&&reasons.is_empty(),"reasons":reasons
+                "compatibilityKnown":known,"compatible":known&&reasons.is_empty(),"reasons":reasons
             }));
         }
     }
@@ -278,7 +279,8 @@ impl Equipment {
                 .or_else(|| fitted.get(index)?.as_str())
                 .unwrap_or_default();
             let (row, source) = graph.csv(CsvTableKey::Wings, id);
-            let path = format!("wings[{index}]");
+            let key = if builtin { "builtInWings" } else { "wings" };
+            let path = format!("{key}[{index}]");
             let cost = if builtin || id.is_empty() {
                 Some(0)
             } else {
@@ -307,6 +309,33 @@ impl Equipment {
         size: &str,
         issues: &mut Issues,
     ) {
+        let mut paths = BTreeMap::<&str, Vec<(&str, &str, usize)>>::new();
+        for key in iter::once(&hull.hull_key).chain(&hull.skin_keys) {
+            let Some(data) = graph.projection.value(key) else {
+                continue;
+            };
+            for id in strings(&data["removeBuiltInMods"]) {
+                paths.remove(id);
+            }
+            if let Some(items) = data["builtInMods"].as_array() {
+                for (index, id) in items.iter().enumerate() {
+                    if let Some(id) = id.as_str() {
+                        paths
+                            .entry(id)
+                            .or_default()
+                            .push((key, "builtInMods", index));
+                    }
+                }
+            }
+        }
+        for name in ["hullMods", "permaMods", "sMods", "sModdedBuiltIns"] {
+            for (index, id) in strings(&variant[name]).enumerate() {
+                paths
+                    .entry(id)
+                    .or_default()
+                    .push((&hull.variant_key, name, index));
+            }
+        }
         let mut seen = BTreeSet::new();
         let builtins = hull
             .built_in_mods
@@ -339,9 +368,18 @@ impl Equipment {
             } else {
                 Some(0)
             };
-            let path = || format!("hullMods[{}]", json!(id));
+            let mut problem = |code: &str, message: String| {
+                for &(key, name, index) in &paths[id] {
+                    issues.located(
+                        code,
+                        format!("{name}[{index}]"),
+                        &message,
+                        graph.location(key, &[name.into(), index.to_string()]),
+                    );
+                }
+            };
             if row.is_none() {
-                issues.add("hullmod_missing", path(), format!("插件来源缺失：{id}"));
+                problem("hullmod_missing", format!("插件来源缺失：{id}"));
             } else if category == "normal"
                 && (cost.is_none()
                     || field.is_some_and(|name| {
@@ -352,9 +390,8 @@ impl Equipment {
                         )
                     }))
             {
-                issues.add(
+                problem(
                     "hullmod_op_invalid",
-                    path(),
                     format!("插件 {id} 的费用原文无效：{}", json!(raw)),
                 );
             }

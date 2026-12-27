@@ -1,4 +1,4 @@
-import type { JsonFileContent, JsonFileWrite } from './file-content.types';
+import type { FileValue, JsonFileContent, JsonFileWrite } from './file-content.types';
 import type {
   EntityEditTarget,
   EntityFileLocation,
@@ -118,6 +118,7 @@ export interface JointHull {
   spec: RowData;
   variantKey: string;
   hullKey: string;
+  fluxNumbers?: Record<string, FileValue>;
   skinKeys: string[];
   fields: Record<string, JointFieldBinding[]>;
   displayBindings: Record<string, string>;

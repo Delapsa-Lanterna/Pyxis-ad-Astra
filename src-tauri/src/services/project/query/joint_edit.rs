@@ -1009,6 +1009,7 @@ fn reference_settings(
     let mut result = JointReferenceSettings {
         resources: BTreeMap::new(),
         values: BTreeMap::new(),
+        flux_sources: BTreeMap::new(),
         versions: Vec::new(),
     };
     let mut roots = Vec::new();
@@ -1041,10 +1042,11 @@ fn reference_settings(
             resource
         };
         let boundary = FsRootBoundary::new(&root, "joint reference settings")?;
-        let path = boundary.resolve_relative("data/config/settings.json", "reference settings")?;
+        let relative = "data/config/settings.json";
+        let path = boundary.resolve_relative(relative, "reference settings")?;
         if path.exists() {
-            let (settings_version, source) = io::read_versioned_json(&path)?;
-            let data = source.content.to_json()?;
+            let (settings_version, document) = io::read_versioned_json(&path)?;
+            let data = document.content.to_json()?;
             for key in [
                 "baseSensorFrigate",
                 "baseSensorDestroyer",
@@ -1058,6 +1060,11 @@ fn reference_settings(
             ] {
                 if let Some(value) = data.get(key) {
                     result.values.insert(key.into(), value.clone());
+                    if matches!(key, "fluxPerCapacitor" | "dissipationPerVent") {
+                        let mut file = location(source, &root, relative);
+                        file.reference = reference.clone().map(Box::new);
+                        result.flux_sources.insert(key.into(), file);
+                    }
                 }
             }
             if let Some(colors) = data.get("designTypeColors").and_then(Value::as_object) {

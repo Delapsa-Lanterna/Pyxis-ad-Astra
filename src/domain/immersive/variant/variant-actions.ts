@@ -74,14 +74,15 @@ export function weaponEquipIncompatibility(slot: Readonly<RowData>, csv: Readonl
 export function variantBranchKeys(snapshot: JointEditSnapshot, values: Readonly<Record<string, JointValue>>, key: string): string[] {
   return [...variantRecordRoles(snapshot, key, values).keys()];
 }
+// Use the final definition of each slot for mounting, clearing, and sustained flux.
+export function variantWeaponSlots(hull: JointHull) {
+  return new Map(hull.slots.filter(isRowData).map((slot) => [schemaStringValue(slot.id), slot]));
+}
 export function stripVariant(data: Readonly<RowData>, hull: JointHull, editSystemSlots = false): RowData {
   const protectedSlots = new Set(
     editSystemSlots
       ? []
-      : hull.slots
-          .filter(isRowData)
-          .filter((slot) => slot.type === 'SYSTEM')
-          .map((slot) => schemaStringValue(slot.id)),
+      : [...variantWeaponSlots(hull).values()].filter((slot) => slot.type === 'SYSTEM').map((slot) => schemaStringValue(slot.id)),
   );
   const groups = variantWeaponGroups(data).map((group) => ({
     ...group,

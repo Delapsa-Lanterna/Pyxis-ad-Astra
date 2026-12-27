@@ -1,5 +1,6 @@
 use crate::domain::{joint_hull, json_composition, variant_modules};
 use crate::errors::{AppError, AppResult};
+use crate::models::file_value::Value as FileValue;
 use crate::models::{
     CsvTableKey, EntityKind, JointEditKind, JointEditRecord, JointFieldBinding, JointHull,
     JointModuleBinding, JointRecordTarget, JointValue,
@@ -71,14 +72,13 @@ impl<'a> JointHullIndex<'a> {
         self.specs.get(&(kind, id)).copied()
     }
     pub fn variant(&self, variant_key: &str) -> AppResult<Option<JointHull>> {
-        let Some(hull_id) = self
-            .value(variant_key)
-            .and_then(|data| data.get("hullId"))
-            .and_then(Value::as_str)
-        else {
+        let Some(data) = self.value(variant_key) else {
             return Ok(None);
         };
-        self.project_hull(variant_key, hull_id)
+        let Some(hull_id) = data.get("hullId").and_then(Value::as_str) else {
+            return Ok(None);
+        };
+        self.project_hull(variant_key, hull_id, Some(data))
     }
     /// Projects the root and its distinct variants for both queries and accepted writes.
     pub fn project(
@@ -96,7 +96,7 @@ impl<'a> JointHullIndex<'a> {
             }
         }
         let root = if matches!(kind, JointEditKind::Ship | JointEditKind::Skin) {
-            self.project_hull(&bindings["spec"], id)?
+            self.project_hull(&bindings["spec"], id, None)?
         } else {
             bindings
                 .get("variant")
@@ -105,7 +105,12 @@ impl<'a> JointHullIndex<'a> {
         };
         Ok((root, variants))
     }
-    fn project_hull(&self, variant_key: &str, hull_id: &str) -> AppResult<Option<JointHull>> {
+    fn project_hull(
+        &self,
+        variant_key: &str,
+        hull_id: &str,
+        variant: Option<&Value>,
+    ) -> AppResult<Option<JointHull>> {
         let mut current = hull_id;
         let mut skins = Vec::new();
         let mut seen = BTreeSet::new();
@@ -303,6 +308,22 @@ impl<'a> JointHullIndex<'a> {
                     .collect();
             }
         }
+        if variant.is_some() {
+            // Refit resolves a repeated slot by ID. Keep every physical slot in the ship record.
+            let mut positions = BTreeMap::<String, usize>::new();
+            let mut mounts = Vec::with_capacity(slots.len());
+            for slot in slots {
+                if let Some(id) = slot.get("id").and_then(Value::as_str) {
+                    if let Some(index) = positions.get(id) {
+                        mounts[*index] = slot;
+                        continue;
+                    }
+                    positions.insert(id.into(), mounts.len());
+                }
+                mounts.push(slot);
+            }
+            slots = mounts;
+        }
         effective_spec["weaponSlots"] = serde_json::json!(slots);
         effective_spec["builtInWeapons"] = serde_json::json!(weapons);
         effective_spec["builtInMods"] = serde_json::json!(mods);
@@ -312,8 +333,7 @@ impl<'a> JointHullIndex<'a> {
             effective_spec["hullId"] = serde_json::json!(target.id);
         }
         let built_in_weapons = weapons.clone();
-        if let Some(groups) = self
-            .value(variant_key)
+        if let Some(groups) = variant
             .and_then(|data| data.get("weaponGroups"))
             .and_then(Value::as_array)
             && !groups.is_empty()
@@ -356,10 +376,31 @@ impl<'a> JointHullIndex<'a> {
         {
             display_bindings.insert("system".into(), record.key.clone());
         }
+        // JavaScript numbers alone lose both the .0 tag and the low bits of a Long.
+        let flux_numbers = ["fluxVents", "fluxCapacitors"]
+            .into_iter()
+            .filter_map(|key| {
+                let raw = variant?.get(key)?;
+                let value = if let Some(number) = raw.as_i64() {
+                    if i32::try_from(number).is_ok() {
+                        return None;
+                    }
+                    FileValue::Integer(number)
+                } else {
+                    let number = raw.as_f64()?;
+                    if (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&number) {
+                        return None;
+                    }
+                    FileValue::Float(number)
+                };
+                Some((key.into(), value))
+            })
+            .collect();
         Ok(Some(JointHull {
             spec: effective_spec,
             variant_key: variant_key.into(),
             hull_key: hull.key.clone(),
+            flux_numbers,
             skin_keys: skins.iter().rev().map(|skin| skin.key.clone()).collect(),
             fields,
             display_bindings,
@@ -370,8 +411,7 @@ impl<'a> JointHullIndex<'a> {
             built_in_weapons,
             built_in_mods: mods.into_iter().collect(),
             built_in_wings: wings,
-            modules: self
-                .value(variant_key)
+            modules: variant
                 .map(|data| {
                     variant_modules::active_modules(data.get("modules"))
                         .into_iter()

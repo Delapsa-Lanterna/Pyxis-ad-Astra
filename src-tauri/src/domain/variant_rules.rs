@@ -1,16 +1,19 @@
 //! Static refit evaluation over the same accepted hull and equipment graph as the editor.
 use crate::domain::joint_hull::JointHullIndex;
+use crate::domain::variant_modules;
 use crate::errors::{AppError, AppResult};
 use crate::models::{
     CsvTableKey, EntityKind, JointEditRecord, JointEditSnapshot, JointHull, JointRecordTarget,
-    ResourceSource,
 };
 use equipment::Equipment;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 mod equipment;
+mod input;
 mod numbers;
+mod sources;
+pub(crate) use input::validate_equipment;
 #[cfg(test)]
 #[path = "variant_rules/rules_tests.rs"]
 mod tests;
@@ -29,6 +32,36 @@ impl Issues {
             .push(json!({"code":format!("variant.{code}"),"severity":severity,
             "path":path.as_ref(),"message":message.as_ref()}));
     }
+
+    fn located(
+        &mut self,
+        code: &str,
+        path: impl AsRef<str>,
+        message: impl AsRef<str>,
+        (source, physical): (Value, Vec<String>),
+    ) {
+        self.add(code, path, message);
+        let issue = self.0.last_mut().expect("added issue");
+        issue["source"] = source;
+        issue["physicalPath"] = json!(physical);
+    }
+
+    fn flux(&mut self, value: Option<f32>, input: &Value) -> Option<f32> {
+        if value.is_some_and(f32::is_finite) {
+            return value;
+        }
+        let (code, message) = if value.is_none() {
+            ("flux_source", "幅能来源或分配数量无法读取")
+        } else {
+            ("flux_overflow", "幅能计算结果超出单精度范围")
+        };
+        self.add(code, input["field"].as_str().expect("flux field"), message);
+        let issue = self.0.last_mut().expect("added issue");
+        for key in ["raw", "source", "physicalPath"] {
+            issue[key] = input[key].clone();
+        }
+        None
+    }
 }
 
 struct Graph<'a> {
@@ -37,12 +70,14 @@ struct Graph<'a> {
     records: BTreeMap<&'a str, &'a JointEditRecord>,
     rows: BTreeMap<(CsvTableKey, &'a str), &'a JointEditRecord>,
     mod_ids: &'a BTreeMap<String, String>,
+    preview: bool,
 }
 
 impl<'a> Graph<'a> {
     fn new(
         snapshot: &'a JointEditSnapshot,
         mod_ids: &'a BTreeMap<String, String>,
+        preview: bool,
     ) -> AppResult<Self> {
         let projection = JointHullIndex::new(&snapshot.records)?;
         let mut records = BTreeMap::new();
@@ -63,26 +98,8 @@ impl<'a> Graph<'a> {
             records,
             rows,
             mod_ids,
+            preview,
         })
-    }
-
-    fn source(&self, record: &JointEditRecord) -> Value {
-        let Some(file) = &record.source else {
-            return Value::Null;
-        };
-        let kind = if file.source == ResourceSource::Mod {
-            "local"
-        } else {
-            file.source.as_str()
-        };
-        let mut source =
-            json!({"kind":kind,"modId":self.mod_ids.get(&file.root),"path":file.rel_path});
-        if let JointRecordTarget::Csv { row_key, .. } = &record.target
-            && file.source == ResourceSource::Mod
-        {
-            source["rowKey"] = json!(row_key);
-        }
-        source
     }
 
     fn csv(&self, table: CsvTableKey, id: &str) -> (Option<&Value>, Value) {
@@ -100,17 +117,22 @@ impl<'a> Graph<'a> {
         }
     }
 
-    fn report(&self, hull: &JointHull, preview: bool) -> Value {
+    fn report(&self, hull: &JointHull) -> AppResult<Value> {
         let record = self.records[hull.variant_key.as_str()];
         let variant = self
             .projection
             .value(&record.key)
             .expect("projected variant has content");
-        let source = if preview {
-            json!({"kind":"preview"})
-        } else {
-            self.source(record)
-        };
+        let source = self.source(record);
+        if !self.preview || self.snapshot.bindings["variant"] != record.key {
+            validate_equipment(variant, None).map_err(|error| {
+                if let Some(file) = &record.source {
+                    error.at_path(&file.rel_path)
+                } else {
+                    error
+                }
+            })?;
+        }
         let size = hull.spec["hullSize"].as_str().unwrap_or_default();
         let mut issues = Issues::default();
         let hull_row = &hull.display_bindings["csv"];
@@ -121,27 +143,12 @@ impl<'a> Graph<'a> {
             }
         }
         let field = |name: &str| self.projection.field(&hull.fields[name]);
-        // Only the final present binding owns a skin override. A missing CSV record
-        // is distinct from an existing row using the game's optional zero default.
-        let inputs = &hull.fields["ordnance points"];
-        let op_input = inputs
-            .iter()
-            .rev()
-            .find(|input| {
-                self.projection
-                    .value(&input.record_key)
-                    .is_some_and(|row| row.get(&input.path).is_some())
-            })
-            .unwrap_or(&inputs[0]);
-        let op_record = self.records[op_input.record_key.as_str()];
-        let op_raw = field("ordnance points");
-        let op_total = self.projection.value(&op_record.key).map(|_| {
-            op_raw
-                .as_ref()
-                .and_then(numbers::number_value)
-                .unwrap_or(0.0) as i32
-        });
-        let op_source = json!({"field":op_input.path,"raw":op_raw,"source":self.source(op_record)});
+        let (op_record, op_source) = self.hull_field(hull, "ordnance points");
+        let op_total = self
+            .projection
+            .value(&op_record.key)
+            .map(|_| numbers::number_value(&op_source["raw"]).unwrap_or(0.0) as i32);
+        let flux_sources = self.flux_sources(hull);
         let integer = |key: &str, default: i32| {
             field(key)
                 .as_ref()
@@ -181,15 +188,25 @@ impl<'a> Graph<'a> {
         };
         let base_capacity = integer("max flux", 10) as f32;
         let base_dissipation = integer("flux dissipation", 1) as f32;
-        let capacity = caps
-            .zip(increment("fluxPerCapacitor", 200.0))
-            .map(|(n, step)| numbers::flux(base_capacity, n, step));
-        let dissipation = vents
-            .zip(increment("dissipationPerVent", 10.0))
-            .map(|(n, step)| numbers::flux(base_dissipation, n, step));
-        if !capacity.is_some_and(f32::is_finite) || !dissipation.is_some_and(f32::is_finite) {
-            issues.add("flux_source", "hullId", "幅能容量或耗散无法计算");
-        }
+        let capacity = issues.flux(
+            caps.zip(increment("fluxPerCapacitor", 200.0))
+                .map(|(n, step)| numbers::flux(base_capacity, n, step)),
+            &flux_sources[if caps.is_none() {
+                "fluxCapacitors"
+            } else {
+                "fluxPerCapacitor"
+            }],
+        );
+        let dissipation = issues.flux(
+            vents
+                .zip(increment("dissipationPerVent", 10.0))
+                .map(|(n, step)| numbers::flux(base_dissipation, n, step)),
+            &flux_sources[if vents.is_none() {
+                "fluxVents"
+            } else {
+                "dissipationPerVent"
+            }],
+        );
         let shield_flux = if matches!(
             field("shield type").as_ref().and_then(Value::as_str),
             Some("FRONT" | "OMNI")
@@ -198,9 +215,12 @@ impl<'a> Graph<'a> {
                 .as_ref()
                 .and_then(numbers::number_value)
                 .unwrap_or(0.0);
-            upkeep as f32 * base_dissipation
+            issues.flux(
+                Some(upkeep as f32 * base_dissipation),
+                &flux_sources["shield upkeep"],
+            )
         } else {
-            0.0
+            Some(0.0)
         };
         let totals = numbers::totals(op_total, items.equipment_op, items.hullmod_op, vents, caps);
         if totals.overflow {
@@ -229,6 +249,26 @@ impl<'a> Graph<'a> {
             .iter()
             .filter_map(|slot| slot["id"].as_str())
             .collect::<BTreeSet<_>>();
+        let mut positions = BTreeMap::new();
+        if let Some(items) = variant["modules"].as_array() {
+            for (index, item) in items.iter().enumerate() {
+                let entries =
+                    variant_modules::game_entries(item.as_object().expect("validated module"));
+                let selected = entries[0].0;
+                positions.insert(selected, index);
+                for (slot, _) in &entries[1..] {
+                    issues.located(
+                        "module_ignored",
+                        format!("modules[{index}][{}]", json!(slot)),
+                        format!("原版按键顺序选用 {selected}，忽略 {slot}"),
+                        self.location(
+                            &record.key,
+                            &["modules".into(), index.to_string(), (*slot).into()],
+                        ),
+                    );
+                }
+            }
+        }
         let modules = hull
             .modules
             .iter()
@@ -241,10 +281,18 @@ impl<'a> Graph<'a> {
                 let available = slots.contains(module.slot_id.as_str())
                     && self.snapshot.variants.contains_key(&module.variant_key);
                 if !available {
-                    issues.add(
+                    let mut keys = vec!["modules".into()];
+                    let mut path = String::from("modules");
+                    if let Some(index) = positions.get(module.slot_id.as_str()) {
+                        keys.push(index.to_string());
+                        path.push_str(&format!("[{index}]"));
+                    }
+                    keys.push(module.slot_id.clone());
+                    issues.located(
                         "module_missing",
-                        format!("modules[{}]", json!(module.slot_id)),
+                        format!("{path}[{}]", json!(module.slot_id)),
                         "模块装配或槽位来源缺失",
+                        self.location(&record.key, &keys),
                     );
                 }
                 json!({"slot":module.slot_id,"id":id,"available":available})
@@ -252,16 +300,16 @@ impl<'a> Graph<'a> {
             .collect::<Vec<_>>();
         let budget = json!({"weapons":items.weapon_op,"wings":items.wing_op,"equipment":items.equipment_op,
             "hullMods":items.hullmod_op,"vents":vents,"capacitors":caps,"overflow":totals.overflow});
-        json!({
+        Ok(json!({
             "id":variant["variantId"],
             "coverage":{"mode":"static","scripts":false,"combat":false},
             "hullId":variant["hullId"],"hullSize":size,"source":source,
             "opTotal":op_total,"opUsed":totals.used,"opRemaining":totals.remaining,"budget":budget,"opSource":op_source,
-            "capacity":capacity,"dissipation":dissipation,"shieldFlux":shield_flux,
+            "capacity":capacity,"dissipation":dissipation,"shieldFlux":shield_flux,"fluxSources":flux_sources,
             "vents":vents,"capacitors":caps,"fluxLimit":limit,"bayCount":items.bay_count,
             "weapons":items.weapons,"wings":items.wings,"hullMods":items.hullmods,
             "modules":modules,"diagnostics":issues.0,
-        })
+        }))
     }
 }
 
@@ -272,7 +320,7 @@ pub(crate) fn evaluate(
     preview: bool,
     mod_ids: &BTreeMap<String, String>,
 ) -> AppResult<Value> {
-    let graph = Graph::new(snapshot, mod_ids)?;
+    let graph = Graph::new(snapshot, mod_ids, preview)?;
     let root = &snapshot.bindings["variant"];
     if graph.projection.value(root).is_none() {
         return Err(AppError::message(
@@ -283,7 +331,7 @@ pub(crate) fn evaluate(
     let hull = snapshot.variants.get(root).ok_or_else(|| {
         AppError::message("variant.hull_missing", "Variant has no resolvable hullId")
     })?;
-    let mut report = graph.report(hull, preview);
+    let mut report = graph.report(hull)?;
     // Follow installed modules only. Fighter preview variants are independent, and
     // a shared module or a cycle must never multiply the parent's equipment bill.
     let mut modules = Vec::new();
@@ -294,7 +342,7 @@ pub(crate) fn evaluate(
             if seen.insert(binding.variant_key.as_str())
                 && let Some(child) = snapshot.variants.get(&binding.variant_key)
             {
-                modules.push(graph.report(child, false));
+                modules.push(graph.report(child)?);
                 pending.push_back(child);
             }
         }
@@ -308,6 +356,7 @@ fn by_key<'a>(items: &'a Value, key: &str) -> BTreeMap<String, &'a Value> {
         .as_array()
         .into_iter()
         .flatten()
+        .filter(|item| key != "index" || item["id"] != "")
         .map(|item| {
             let id = match &item[key] {
                 Value::String(id) => id.clone(),

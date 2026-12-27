@@ -13,7 +13,6 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter;
 use std::path::Path;
-use std::slice;
 
 #[cfg(test)]
 #[path = "variant_evaluation/evaluation_tests.rs"]
@@ -83,42 +82,7 @@ impl Evaluation {
             ));
         }
         check(data["hullId"].as_str().expect("checked hullId"))?;
-        if let Some(modules) = data.get("modules") {
-            let maps = modules
-                .as_array()
-                .map_or_else(|| slice::from_ref(modules), Vec::as_slice);
-            for map in maps {
-                let entries = map
-                    .as_object()
-                    .ok_or_else(|| invalid("Expected a module map or an array of module maps"))?;
-                for id in entries.values() {
-                    check(id.as_str().ok_or_else(|| invalid("Expected a module ID"))?)?;
-                }
-            }
-        }
-        for name in ["wings", "hullMods", "permaMods", "sMods", "sModdedBuiltIns"] {
-            if let Some(ids) = data.get(name)
-                && ids
-                    .as_array()
-                    .is_none_or(|ids| ids.iter().any(|id| !id.is_string()))
-            {
-                return Err(invalid(format!("Expected an array of IDs for {name}")));
-            }
-        }
-        if let Some(groups) = data.get("weaponGroups") {
-            for group in groups
-                .as_array()
-                .ok_or_else(|| invalid("Expected an array of weapon groups"))?
-            {
-                let weapons = group["weapons"]
-                    .as_object()
-                    .ok_or_else(|| invalid("Expected a weapon map in each group"))?;
-                for id in weapons.values() {
-                    check(id.as_str().ok_or_else(|| invalid("Expected a weapon ID"))?)?;
-                }
-            }
-        }
-        Ok(())
+        variant_rules::validate_equipment(data, Some(check))
     }
 }
 
