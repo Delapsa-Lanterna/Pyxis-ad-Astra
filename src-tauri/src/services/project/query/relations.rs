@@ -1,4 +1,5 @@
 use super::entity_records::Collection;
+use super::external_records::page::Page;
 use super::external_records::{self, KINDS, Kind};
 use crate::errors::{AppError, AppResult};
 use crate::services::project::model::ProjectSession;
@@ -40,6 +41,7 @@ struct References {
     #[serde(default)]
     direction: Direction,
     limit: Option<usize>,
+    cursor: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -51,6 +53,7 @@ struct Impact {
     #[serde(default = "default_depth")]
     depth: usize,
     limit: Option<usize>,
+    cursor: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -68,6 +71,7 @@ struct ImageUses {
     path: String,
     source: Option<String>,
     limit: Option<usize>,
+    cursor: Option<String>,
 }
 
 fn default_depth() -> usize {
@@ -117,12 +121,15 @@ fn source_index(session: &ProjectSession, source: Option<&str>) -> AppResult<Opt
 
 /// Explains a saved CSV cell or a composed JSON field, retaining missing values and duplicate owners.
 pub(crate) fn explain_source(session_id: &str, input: &Value) -> AppResult<Value> {
-    let request: SourceRequest = external_records::decode(input)?;
+    let (page, body) = Page::request(input)?;
+    let request: SourceRequest = external_records::decode(&body)?;
     sources::explain(
         session_id,
         request.kind.0,
         entity_id(&request.id)?,
         &request.field,
+        &body,
+        &page,
     )
 }
 
@@ -130,13 +137,16 @@ pub(crate) fn explain_source(session_id: &str, input: &Value) -> AppResult<Value
 pub(crate) fn find_references(session_id: &str, input: &Value) -> AppResult<Value> {
     let query: References = external_records::decode(input)?;
     let limit = page_limit(query.limit)?;
-    let graph = Graph::read(
+    let page = Page::new(query.cursor.as_deref())?;
+    let (graph, version) = Graph::read(
         session_id,
         query.kind.0,
         entity_id(&query.id)?,
         query.source.as_deref(),
+        input,
+        "references_find",
     )?;
-    Ok(graph.find(&query.direction, limit))
+    graph.find(&query.direction, limit, &page, &version)
 }
 
 /// Follows reverse dependencies by shortest distance, bounding results and reporting omissions.
@@ -148,13 +158,16 @@ pub(crate) fn reference_impact(session_id: &str, input: &Value) -> AppResult<Val
             "Expected a depth between 1 and 8",
         ));
     }
-    let graph = Graph::read(
+    let page = Page::new(query.cursor.as_deref())?;
+    let (graph, version) = Graph::read(
         session_id,
         query.kind.0,
         entity_id(&query.id)?,
         query.source.as_deref(),
+        input,
+        "references_impact",
     )?;
-    Ok(graph.impact(query.depth, limit))
+    graph.impact(query.depth, limit, &page, &version)
 }
 
 /// Reads image metadata and optional bounded content through the authorized session.
@@ -176,5 +189,7 @@ pub(crate) fn asset_references(session_id: &str, input: &Value) -> AppResult<Val
         &query.path,
         query.source.as_deref(),
         page_limit(query.limit)?,
+        &Page::new(query.cursor.as_deref())?,
+        input,
     )
 }

@@ -15,6 +15,7 @@
 - `src-tauri/src/services/project/query/entity_targets.rs`：实际编辑目标、身份意图及正式版本范围。
 - `src-tauri/src/services/project/query/external_records.rs`：外部实体类别、来源选择、过滤、排序、统计、分页、批量读取与字段比较。
 - `src-tauri/src/services/project/query/external_records/numeric.rs`：复用字段数值解析，按整数精度或有限浮点值比较与汇总。
+- `src-tauri/src/services/project/query/external_records/page.rs`：外部查询的版本游标、响应字节预算和完整 JSON 分块。
 - `src-tauri/src/services/project/query/relations.rs`：字段来源、实体引用与影响、图片检查与使用位置的查询入口。
 - `src-tauri/src/services/project/query/relations/`：来源层定位、结构化引用提取、依赖遍历与图片元数据及按需内容读取。
 - `src-tauri/src/services/project/query/skin_engines.rs`：按有效船体和皮肤父链解析引擎槽，并检查候选对现有皮肤的影响。
@@ -117,4 +118,7 @@
 - 船体与皮肤的 `descriptionId` 指向舰船说明，装配 `sModdedBuiltIns` 指向船体插件。直接引用按原文匹配 ID，专用逗号列表按各项去除首尾空白。多层同路径文件保留被覆盖的位置并标明 `active`，生效条目附 `effectivePath`，合并指令按正式组合规则识别。
 - 图片检查仅消费授权根内的图片相对路径，通过正式资源批次取得内容。外部结果交付相对来源、媒体类型、字节数、指纹及从 PNG、JPEG 或 GIF 头部读取的画布尺寸。图片缺失与头部无效分别诊断，缺失图片保留已写入的引用位置。舰船与弹体的自定义引擎按内联样式声明逐槽返回图片字段。
 - `asset_inspect` 默认仅返回元数据。`includeContent: true` 可取得头部有效且原始大小不超过 1 MiB 的图片的 `contentBase64`。超限时保留元数据，`resource.content_too_large` 诊断同时提供实际字节数与上限。
-- 分页必须保持相同排序值的来源顺序，统计覆盖筛选命中的全部记录。游标必须核对请求、作用域、引用修订、内容版本和下一页位置，跨进程读取同一有效版本时可继续翻页。
+- 分页必须保持相同排序值的来源顺序，统计覆盖筛选命中的全部记录。游标按操作、参数、授权根、当前项目在引用中的位置、引用修订、内容版本和下一页位置核对。跨进程读取同一有效版本时可继续翻页。
+- 实体检索、批量读取、字段比较、字段来源、引用、影响和图片引用按实际 JSON 序列化字节数限制单页至 256 KiB。用原请求附上 `cursor` 继续读取，`nextCursor` 为空时结束。影响查询的 `depthLimited` 独立于页数，越过深度边界时末页仍标记 `truncated`。
+- 检索与引用按记录分页，双向引用先返回出向再返回入向。批量读取按物理记录、缺失 ID 的顺序交付，比较按请求字段顺序分页并以 `comparedFields` 标明本页字段。指定单个 ID 和字段即可独立读取大值。
+- 单条记录、单个比较字段、字段来源或响应头超过预算时，按 `chunk.offsetBytes` 依次拼接 `chunk.text`，收到 `chunk.totalBytes` 个 UTF-8 字节后解析该页 JSON。分块期间游标额外绑定本页原文，每块沿用外层 `nextCursor` 交接下一块或下一页。

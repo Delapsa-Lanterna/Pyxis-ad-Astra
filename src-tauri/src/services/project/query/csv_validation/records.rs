@@ -15,6 +15,7 @@ use crate::services::project::model::{
     self, MISSION_LIST_REL_PATH, MISSION_LIST_TABLE_KEY, ProjectSession,
 };
 use crate::services::project::query::entity_records::{self, Collection};
+use crate::services::project::query::external_records::page::{self, Page};
 use crate::services::project::query::external_records::{self, KINDS, Kind};
 use crate::services::project::query::json_layers::JsonLayerBatch;
 use crate::services::project::query::{entities, skin_engines};
@@ -205,7 +206,8 @@ impl Report<'_> {
 /// Checks local records of one kind or all registered kinds. An ID filter requires a kind.
 /// Query failures propagate separately from field diagnostics and missing IDs.
 pub(crate) fn validate_records(session_id: &str, input: &Value) -> AppResult<Value> {
-    let request: Validate = external_records::decode(input)?;
+    let (page, input) = Page::request(input)?;
+    let request: Validate = external_records::decode(&input)?;
     if input.get("kind").is_some_and(Value::is_null) || input.get("ids").is_some_and(Value::is_null)
     {
         return Err(external_records::invalid("Expected non-null kind and ids"));
@@ -344,7 +346,7 @@ pub(crate) fn validate_records(session_id: &str, input: &Value) -> AppResult<Val
         }
         result["sourceScope"] = json!({"core":snapshot.manifest.core_available,"preceding":preceding,"following":following});
     }
-    Ok(result)
+    page.document("validate", &input, || page::scope(&snapshot, None), result)
 }
 
 struct Located<'a> {

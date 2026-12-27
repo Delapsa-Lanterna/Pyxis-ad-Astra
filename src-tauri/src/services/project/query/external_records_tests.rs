@@ -1,7 +1,12 @@
+use super::page;
 use super::{compare_records, csv_kind, file_kind, get_records, record_kinds, search_records};
 use crate::domain::entity_definitions::ENTITY_SPEC_DEFINITIONS;
 use crate::models::{InvalidatedResourceScope, ResourceSource};
 use crate::services::project::model::{self, MISSION_LIST_REL_PATH};
+use crate::services::project::query::csv_validation::records;
+use crate::services::project::query::{relations, variant_evaluation};
+use crate::services::project::session::{lock_ready_session, session_handle};
+use crate::services::project::sources::core;
 use crate::services::project::test_support::project_workspace;
 use crate::services::project::{self, PerformanceTrace};
 use crate::services::project_sync::release_project_session;
@@ -9,6 +14,7 @@ use crate::test_support::{self, work_counts};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
+use std::slice;
 use std::thread;
 
 const WEAPONS: &str = "data/weapons/weapon_data.csv";
@@ -711,4 +717,367 @@ fn physical_csv_identity_can_be_whitespace() {
     assert_eq!(compared["differences"][0]["right"], "20");
     release_project_session(&session).unwrap();
     work.close().unwrap();
+}
+
+fn read_pages(mut input: Value, read: impl Fn(&Value) -> Value) -> Vec<Value> {
+    let mut pages = Vec::new();
+    let mut pending = String::new();
+    for _ in 0..128 {
+        let response = read(&input);
+        let bytes = serde_json::to_vec(&response).unwrap().len();
+        assert!(bytes <= 256 * 1024, "Oversized page: {bytes}");
+        if let Some(chunk) = response.get("chunk") {
+            assert_eq!(chunk["encoding"], "json");
+            assert_eq!(chunk["offsetBytes"], pending.len());
+            assert!(response["message"].is_string());
+            let part = chunk["text"].as_str().unwrap();
+            assert!(!part.is_empty());
+            pending.push_str(part);
+            if chunk["totalBytes"] == pending.len() {
+                pages.push(serde_json::from_str(&pending).unwrap());
+                pending.clear();
+            }
+        } else {
+            assert!(pending.is_empty());
+            pages.push(response.clone());
+        }
+        if response["nextCursor"].is_null() {
+            assert!(pending.is_empty());
+            assert_ne!(response["truncated"], true);
+            return pages;
+        }
+        assert_eq!(response["truncated"], true);
+        assert_ne!(input["cursor"], response["nextCursor"]);
+        input["cursor"] = response["nextCursor"].clone();
+    }
+    panic!("Cursor did not terminate");
+}
+
+#[test]
+fn byte_pages_search_large_sorted_rows_without_skipping_or_recounting() {
+    let work = project_workspace("query_pages_sorted");
+    let label = "航".repeat(4096);
+    let mut csv = String::from("id,name,range\n");
+    for index in 0..52 {
+        csv.push_str(&format!("w{index},{label}{index},7\n"));
+    }
+    write(&work, WEAPONS, &csv);
+    let session = open(&work, None);
+    let input = json!({"kind":"weapon","fields":["id","name"],"limit":500,
+        "sort":{"field":"range","direction":"desc"},"stats":["range"]});
+    let pages = read_pages(input, |args| search_records(&session, args).unwrap());
+    assert!(pages.len() > 1);
+    let mut total = 0;
+    for page in pages {
+        assert_eq!(page["total"], 52);
+        assert_eq!(page["stats"]["range"]["sum"], 364.0);
+        for row in page["rows"].as_array().unwrap() {
+            assert_eq!(row[0], format!("w{total}"));
+            assert_eq!(row[1], format!("{label}{total}"));
+            total += 1;
+        }
+    }
+    assert_eq!(total, 52);
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+fn large_records(root: &Path) -> String {
+    let text = "舰🪐\\x".repeat(36_000);
+    write(
+        root,
+        WEAPONS,
+        &format!("id,name,range\ns,first,1\nbig,{text},2\nt,last,3\n"),
+    );
+    text
+}
+
+#[test]
+fn byte_pages_search_continues_after_a_single_oversized_row() {
+    let work = project_workspace("query_pages_search");
+    let text = large_records(&work);
+    let session = open(&work, None);
+    let args = json!({"kind":"weapon","fields":["name"]});
+    let pages = read_pages(args, |args| search_records(&session, args).unwrap());
+    assert_eq!(pages.len(), 3);
+    for (payload, field) in pages.iter().zip(["first", &text, "last"]) {
+        assert_eq!(payload["rows"], json!([[field]]));
+        assert_eq!(payload["columns"], json!(["name"]));
+        assert_eq!(payload["total"], 3);
+    }
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn byte_pages_get_retains_missing_ids_and_rejects_reused_field_chunks() {
+    let work = project_workspace("query_pages_get");
+    let text = large_records(&work);
+    let session = open(&work, None);
+    let args = json!({"kind":"weapon","ids":["s","big","no","t"],"fields":["name"]});
+    let pages = read_pages(args, |args| get_records(&session, args).unwrap());
+    let values = |key: &str| {
+        pages
+            .iter()
+            .flat_map(|p| p[key].as_array().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(values("missingIds"), vec!["no"]);
+    let records = values("records");
+    assert_eq!(records.len(), 3);
+    assert_eq!(records[0]["fields"]["name"], "first");
+    assert_eq!(records[1]["fields"]["name"], text);
+    assert_eq!(records[2]["fields"]["name"], "last");
+    let mut field = json!({"kind":"weapon","ids":["big"],"fields":["name"]});
+    let first = get_records(&session, &field).unwrap();
+    assert!(first["chunk"].is_object());
+    field["cursor"] = first["nextCursor"].clone();
+    let mut changed = field.clone();
+    changed["fields"] = json!(["range"]);
+    assert_eq!(
+        get_records(&session, &changed).unwrap_err().code(),
+        "entity.stale_cursor"
+    );
+    release_project_session(&session).unwrap();
+    write(&work, WEAPONS, "id,name\nbig,short\n");
+    let session = open(&work, None);
+    assert_eq!(
+        get_records(&session, &field).unwrap_err().code(),
+        "entity.stale_cursor"
+    );
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn byte_pages_compare_preserves_field_values_and_physical_presence() {
+    let work = project_workspace("query_pages_compare");
+    let text = large_records(&work);
+    let session = open(&work, None);
+    let args = json!({"kind":"weapon","left":{"id":"big"},"right":{"id":"s"},
+        "fields":["id","name","range","absent"]});
+    let pages = read_pages(args, |args| compare_records(&session, args).unwrap());
+    let differences = pages
+        .iter()
+        .flat_map(|p| p["differences"].as_array().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        differences
+            .iter()
+            .map(|d| d["field"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["id", "name", "range"]
+    );
+    assert_eq!(differences[1]["left"], text);
+    assert_eq!(differences[1]["leftPresent"], true);
+    assert_eq!(differences[1]["right"], "first");
+    assert!(pages.iter().any(|p| p["left"]["fields"]["name"] == text));
+    assert!(pages.iter().any(|p| p["right"]["fields"]["range"] == "1"));
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn byte_pages_explain_reassembles_a_complete_field_and_its_layers() {
+    let work = project_workspace("query_pages_explain");
+    let text = large_records(&work);
+    let session = open(&work, None);
+    let args = json!({"kind":"weapon","id":"big","field":"name"});
+    let pages = read_pages(args, |args| {
+        relations::explain_source(&session, args).unwrap()
+    });
+    assert_eq!(pages.len(), 1);
+    assert_eq!(pages[0]["value"], text);
+    assert_eq!(pages[0]["layers"][0]["value"], text);
+    assert_eq!(pages[0]["source"]["path"], WEAPONS);
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn byte_pages_oversized_columns_survive_an_empty_result() {
+    let work = project_workspace("query_pages_empty");
+    write(&work, WEAPONS, "id,name\nw,test\n");
+    let session = open(&work, None);
+    let name = "\"\\🪐".repeat(40_000);
+    let input = json!({"kind":"weapon","fields":[name],"filter":{"field":"id","operator":"eq","value":"missing"}});
+    let pages = read_pages(input, |args| search_records(&session, args).unwrap());
+    assert_eq!(pages.len(), 1);
+    assert_eq!(pages[0]["total"], 0);
+    assert_eq!(pages[0]["rows"], json!([]));
+    assert!(pages[0]["columns"][0] == name);
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn byte_pages_get_preserves_duplicate_rows_before_missing_ids() {
+    let work = project_workspace("query_pages_duplicates");
+    let mut data = String::from("id,range\n");
+    for n in 0..501 {
+        data.push_str(&format!("gun,{n}\n"));
+    }
+    write(&work, WEAPONS, &data);
+    let session = open(&work, None);
+    let input = json!({"kind":"weapon","ids":["absent","gun"],"fields":["range"]});
+    let pages = read_pages(input, |args| get_records(&session, args).unwrap());
+    assert_eq!(pages.len(), 2);
+    assert_eq!(pages[0]["records"].as_array().unwrap().len(), 500);
+    assert_eq!(pages[0]["missingIds"], json!([]));
+    assert_eq!(pages[1]["records"].as_array().unwrap().len(), 1);
+    assert_eq!(pages[1]["missingIds"], json!(["absent"]));
+    for (i, record) in pages
+        .iter()
+        .flat_map(|page| page["records"].as_array().unwrap())
+        .enumerate()
+    {
+        assert_eq!(record["fields"]["range"], i.to_string());
+    }
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn byte_pages_validation_returns_all_saved_diagnostics() {
+    let work = project_workspace("query_pages_issues");
+    let mut data = String::from("id,name\n");
+    for n in 0..900 {
+        data.push_str(&format!("unknown{n},Unknown\n"));
+    }
+    write(&work, WEAPONS, &data);
+    let session = open(&work, None);
+    let pages = read_pages(json!({"kind":"weapon"}), |args| {
+        records::validate_records(&session, args).unwrap()
+    });
+    assert_eq!(pages.len(), 1);
+    assert_eq!(pages[0]["checkedCount"], 900);
+    let issues = pages[0]["issues"].as_array().unwrap();
+    let missing = issues
+        .iter()
+        .filter(|problem| problem["code"] == "csv.spec_missing")
+        .collect::<Vec<_>>();
+    assert_eq!(missing.len(), 900);
+    for (index, issue) in missing.into_iter().enumerate() {
+        assert_eq!(issue["id"], format!("unknown{index}"));
+    }
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+fn variant_report(root: &Path) -> Value {
+    write(
+        root,
+        "data/hulls/ship_data.csv",
+        "id,ordnance points,max flux,flux dissipation\nbase,55,500,40\n",
+    );
+    write(
+        root,
+        "data/hulls/base.ship",
+        r#"{"hullId":"base","hullSize":"CRUISER","weaponSlots":[]}"#,
+    );
+    write(root, WEAPONS, "id,OPs\ngun,3\n");
+    write(
+        root,
+        "data/weapons/gun.wpn",
+        r#"{"id":"gun","type":"ENERGY","size":"SMALL"}"#,
+    );
+    let mut weapons = json!({});
+    for i in 0..250 {
+        weapons[format!("S{i}_{}", "槽".repeat(140))] = json!("gun");
+    }
+    json!({"id":"large","variant":{"variantId":"large","hullId":"base","weaponGroups":[{"weapons":weapons}]}})
+}
+
+#[test]
+fn byte_pages_variant_evaluation_returns_the_whole_loadout() {
+    let work = project_workspace("query_pages_loadout");
+    let input = variant_report(&work);
+    let session = open(&work, None);
+    let pages = read_pages(input, |args| {
+        variant_evaluation::evaluate_variant(&session, args).unwrap()
+    });
+    assert_eq!(pages.len(), 1);
+    assert_eq!(pages[0]["opUsed"], 750);
+    assert_eq!(pages[0]["weapons"].as_array().unwrap().len(), 250);
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn byte_pages_variant_comparison_preserves_both_reports() {
+    let work = project_workspace("query_pages_loadouts");
+    let side = variant_report(&work);
+    let session = open(&work, None);
+    let input = json!({"left":side,"right":side});
+    let pages = read_pages(input, |args| {
+        variant_evaluation::compare_variants(&session, args).unwrap()
+    });
+    assert_eq!(pages.len(), 1);
+    assert!(pages[0]["left"] == pages[0]["right"]);
+    assert_eq!(pages[0]["left"]["weapons"].as_array().unwrap().len(), 250);
+    assert_eq!(pages[0]["delta"]["opUsed"], 0);
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn byte_pages_reject_a_changed_local_position_at_equal_reference_revision() {
+    if test_support::isolated_test() {
+        return;
+    }
+    let work = project_workspace("query_pages_position");
+    let local = work.join("local");
+    let upstream = work.join("upstream");
+    write(&local, "mod_info.json", r#"{"id":"owner"}"#);
+    write(&upstream, "mod_info.json", r#"{"id":"peer"}"#);
+    let session = open(&local, None);
+    let reference = open(&upstream, None);
+    let mut tags = Vec::new();
+    for order in [
+        vec![session.clone(), reference.clone()],
+        vec![reference.clone(), session.clone()],
+    ] {
+        project::set_reference_order(order).unwrap();
+        project::set_reference_sources(slice::from_ref(&reference)).unwrap();
+        let handle = session_handle(&session).unwrap();
+        let mut snapshot = lock_ready_session(&handle).unwrap().clone();
+        // Separate CLI processes can publish the same revision number with different orders.
+        snapshot.reference_revision = 1;
+        tags.push(page::scope(&snapshot, None).unwrap());
+    }
+    project::set_reference_sources(&[]).unwrap();
+    project::set_reference_order(vec![]).unwrap();
+    release_project_session(&session).unwrap();
+    release_project_session(&reference).unwrap();
+    work.close().unwrap();
+    assert_ne!(tags[0], tags[1]);
+}
+
+#[test]
+fn byte_pages_core_cursor_tracks_the_physical_file_even_for_identical_rows() {
+    let work = project_workspace("query_pages_core");
+    let local = work.join("local");
+    let game = work.join("game");
+    let root = game.join("starsector-core");
+    write(&local, "mod_info.json", r#"{"id":"owner"}"#);
+    let csv = "id,name\none,First\ntwo,Second\n#note,Before\n";
+    write(&root, WEAPONS, csv);
+    let session = open(&local, Some(&game));
+    let mut args = json!({"kind":"weapon","fields":["id"],"source":"core","limit":1});
+    let first = search_records(&session, &args).unwrap();
+    assert_eq!(first["total"], 2);
+    args["cursor"] = first["nextCursor"].clone();
+    assert_eq!(
+        search_records(&session, &args).unwrap()["rows"],
+        json!([["two"]])
+    );
+    assert_eq!(work_counts::count("read", &root.join(WEAPONS)), 1);
+    release_project_session(&session).unwrap();
+    core::invalidate_core_cache(&game.to_string_lossy()).unwrap();
+    write(&root, WEAPONS, &csv.replace("Before", "After"));
+    let session = open(&local, Some(&game));
+    let resumed = search_records(&session, &args);
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+    assert_eq!(resumed.unwrap_err().code(), "entity.stale_cursor");
 }

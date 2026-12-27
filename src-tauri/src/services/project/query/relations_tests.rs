@@ -871,3 +871,225 @@ fn reference_images_follow_inline_ship_and_projectile_engine_schemas() {
     release_project_session(&session).unwrap();
     work.close().unwrap();
 }
+
+fn verify_reference_pages(input: Value, list: &str, role: &str, read: impl Fn(&Value) -> Value) {
+    let first = read(&input);
+    assert_eq!(first["total"], 501);
+    assert_eq!(first["truncated"], true);
+    let head = first[list].as_array().unwrap();
+    assert_eq!(head.len(), 500);
+    assert!(first["nextCursor"].is_string());
+    let mut second = input;
+    second["cursor"] = first["nextCursor"].clone();
+    let last = read(&second);
+    assert_eq!(last["total"], 501);
+    assert_eq!(last[list].as_array().unwrap().len(), 1);
+    assert_eq!(last["truncated"], false);
+    assert!(last["nextCursor"].is_null());
+    for (n, row) in head
+        .iter()
+        .chain(last[list].as_array().unwrap())
+        .enumerate()
+    {
+        assert_eq!(row[role]["id"], format!("group{n:03}"));
+    }
+}
+
+fn write_wing_users(root: &Path) {
+    let mut wings = String::from("id,variant\n");
+    for n in 0..501 {
+        wings.push_str(&format!("group{n:03},dense\n"));
+    }
+    write(root, "data/hulls/wing_data.csv", &wings);
+    write(
+        root,
+        "data/variants/dense.variant",
+        r#"{variantId:"dense",hullId:"missing"}"#,
+    );
+}
+
+#[test]
+fn byte_pages_reference_find_reaches_all_501_physical_users() {
+    let work = project_workspace("query_pages_find");
+    write_wing_users(&work);
+    let session = open(&work, None);
+    let input = json!({"kind":"variant","id":"dense","direction":"incoming","limit":500});
+    verify_reference_pages(input, "incoming", "author", |args| {
+        find_references(&session, args).unwrap()
+    });
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn byte_pages_reference_impact_reaches_all_501_shortest_paths() {
+    let work = project_workspace("query_pages_impact");
+    write_wing_users(&work);
+    let session = open(&work, None);
+    let input = json!({"kind":"variant","id":"dense","limit":500});
+    verify_reference_pages(input, "affected", "record", |args| {
+        reference_impact(&session, args).unwrap()
+    });
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn byte_pages_asset_references_reaches_all_501_missing_uses() {
+    let work = project_workspace("query_pages_assets");
+    let mut mods = String::from("id,sprite\n");
+    for n in 0..501 {
+        mods.push_str(&format!("group{n:03},graphics/missing.png\n"));
+    }
+    write(&work, "data/hullmods/hull_mods.csv", &mods);
+    let session = open(&work, None);
+    let input = json!({"path":"graphics/missing.png","limit":500});
+    verify_reference_pages(input, "references", "author", |args| {
+        asset_references(&session, args).unwrap()
+    });
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn byte_pages_bind_both_directions_operation_content_and_depth() {
+    let work = project_workspace("query_pages_bind");
+    write_wing_users(&work);
+    let session = open(&work, None);
+    let mut query = json!({"kind":"variant","id":"dense","limit":1});
+    let first = find_references(&session, &query).unwrap();
+    assert!(first["nextCursor"].is_string());
+    assert_eq!(first["outgoing"].as_array().unwrap().len(), 1);
+    assert_eq!(first["incoming"], json!([]));
+    query["cursor"] = first["nextCursor"].clone();
+    let next = find_references(&session, &query).unwrap();
+    assert_eq!(next["incoming"][0]["author"]["id"], "group000");
+    assert_eq!(next["outgoing"], json!([]));
+    assert_eq!(
+        reference_impact(&session, &query).unwrap_err().code(),
+        "entity.stale_cursor"
+    );
+    let mut changed = query.clone();
+    changed["direction"] = json!("incoming");
+    assert_eq!(
+        find_references(&session, &changed).unwrap_err().code(),
+        "entity.stale_cursor"
+    );
+    release_project_session(&session).unwrap();
+    let session = open(&work, None);
+    assert_eq!(find_references(&session, &query).unwrap(), next);
+    release_project_session(&session).unwrap();
+    write(&work, "data/hulls/wing_data.csv", "id,variant\nnew,dense\n");
+    let session = open(&work, None);
+    assert_eq!(
+        find_references(&session, &query).unwrap_err().code(),
+        "entity.stale_cursor"
+    );
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn byte_pages_impact_keeps_depth_truncation_after_last_cursor() {
+    let work = project_workspace("query_pages_depth");
+    write(&work, WEAPONS, "id,name\ngun,Sample\n");
+    for n in 0..2 {
+        write(
+            &work,
+            &format!("data/variants/ship{n}.variant"),
+            &format!(
+                r#"{{variantId:"ship{n}",hullId:"h",weaponGroups:[{{weapons:{{a:"gun"}}}}]}}"#
+            ),
+        );
+    }
+    write(
+        &work,
+        "data/hulls/wing_data.csv",
+        "id,variant\ngroup,ship0\n",
+    );
+    let session = open(&work, None);
+    let mut args = json!({"kind":"weapon","id":"gun","depth":1,"limit":1});
+    let first = reference_impact(&session, &args).unwrap();
+    assert_eq!(first["total"], 2);
+    assert!(first["nextCursor"].is_string());
+    args["cursor"] = first["nextCursor"].clone();
+    let last = reference_impact(&session, &args).unwrap();
+    assert_eq!(last["depthLimited"], true);
+    assert_eq!(last["truncated"], true);
+    assert!(last["nextCursor"].is_null());
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn byte_pages_reject_malformed_cursors_before_reading_the_session() {
+    for cursor in [
+        json!(null),
+        json!(123),
+        json!("1.bad"),
+        json!(format!("0.{}", "a".repeat(64))),
+    ] {
+        for result in [
+            find_references(
+                "invalid",
+                &json!({"kind":"weapon","id":"gun","cursor":cursor}),
+            ),
+            reference_impact(
+                "invalid",
+                &json!({"kind":"weapon","id":"gun","cursor":cursor}),
+            ),
+            asset_references(
+                "invalid",
+                &json!({"path":"graphics/img.png","cursor":cursor}),
+            ),
+            explain_source(
+                "invalid",
+                &json!({"kind":"weapon","id":"gun","field":"name","cursor":cursor}),
+            ),
+        ] {
+            assert_eq!(result.unwrap_err().code(), "entity.invalid_request");
+        }
+    }
+}
+
+#[test]
+fn byte_pages_count_501_slots_but_only_one_affected_variant() {
+    let work = project_workspace("query_pages_slots");
+    write(&work, WEAPONS, "id,name\ngun,Sample\n");
+    let slots = (0..501)
+        .map(|index| format!(r#""S{index}":"gun""#))
+        .collect::<Vec<_>>()
+        .join(",");
+    write(
+        &work,
+        "data/variants/dense.variant",
+        &format!(r#"{{variantId:"dense",hullId:"h",weaponGroups:[{{weapons:{{{slots}}}}}]}}"#),
+    );
+    let session = open(&work, None);
+    let mut args = json!({"kind":"weapon","id":"gun","limit":500,"direction":"incoming"});
+    let first = find_references(&session, &args).unwrap();
+    args["cursor"] = first["nextCursor"].clone();
+    let last = find_references(&session, &args).unwrap();
+    assert_eq!(first["total"], 501);
+    assert_eq!(first["incoming"].as_array().unwrap().len(), 500);
+    assert_eq!(last["incoming"].as_array().unwrap().len(), 1);
+    let mut fields = first["incoming"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(last["incoming"].as_array().unwrap())
+        .map(|item| item["field"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    fields.sort();
+    let mut expected = (0..501)
+        .map(|n| format!(r#"weaponGroups[0]["weapons"]["S{n}"]"#))
+        .collect::<Vec<_>>();
+    expected.sort();
+    assert_eq!(fields, expected);
+    let impact =
+        reference_impact(&session, &json!({"kind":"weapon","id":"gun","limit":500})).unwrap();
+    assert_eq!(impact["total"], 1);
+    assert!(impact["nextCursor"].is_null());
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}

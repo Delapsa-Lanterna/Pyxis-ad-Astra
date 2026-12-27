@@ -1,20 +1,19 @@
-use super::super::model::{self, MISSION_LIST_REL_PATH, ProjectSession};
+use super::super::model::{self, ProjectSession};
 use super::super::session::{lock_ready_session, session_handle};
 use super::entity_records::{Collection, PhysicalRecord, RecordSource};
 use crate::domain::entity_definitions;
 use crate::errors::{AppError, AppResult};
 use crate::models::{CsvTableKey, EntityKind};
-use hex::encode;
 use numeric::{Stats, number};
+use page::Page;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::iter;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 mod numeric;
+pub(in crate::services) mod page;
 #[cfg(test)]
 #[path = "external_records_tests.rs"]
 mod tests;
@@ -175,6 +174,7 @@ struct Get {
     source: Option<String>,
     fields: Vec<String>,
     ids: Vec<String>,
+    cursor: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -192,6 +192,7 @@ struct Compare {
     source: Option<String>,
     left: Side,
     right: Side,
+    cursor: Option<String>,
 }
 
 /// Maps query input failures to the common error code used by both protocols.
@@ -510,69 +511,6 @@ impl Sort {
     }
 }
 
-fn page_offset(cursor: Option<&str>) -> AppResult<usize> {
-    let Some(cursor) = cursor else {
-        return Ok(0);
-    };
-    cursor
-        .split_once('.')
-        .filter(|(_, hash)| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
-        .and_then(|(offset, _)| offset.parse().ok())
-        .filter(|offset| *offset > 0)
-        .ok_or_else(|| invalid("Malformed cursor"))
-}
-
-fn page_cursor(version: &Sha256, offset: usize) -> String {
-    let digest = version
-        .clone()
-        .chain_update(offset.to_le_bytes())
-        .finalize();
-    format!("{offset}.{}", encode(digest))
-}
-
-// A CLI continuation reopens the project, so session IDs and transient row keys
-// cannot participate in the tag. Only accepted content and ordered inputs can.
-fn version_tag(
-    session: &ProjectSession,
-    input: &Value,
-    collection: Collection,
-) -> AppResult<Sha256> {
-    let mut query = input.clone();
-    query
-        .as_object_mut()
-        .expect("decoded object")
-        .remove("cursor");
-    query.sort_all_objects();
-    let mut version = Sha256::new();
-    version.update(serde_json::to_vec(&(
-        &query,
-        session.reference_revision,
-        &session.manifest.starsector_root,
-    ))?);
-    for layer in iter::once(session).chain(session.references.iter().map(|view| &view.session)) {
-        version.update(serde_json::to_vec(&(
-            &layer.manifest.mod_root,
-            mod_id(layer),
-        ))?);
-        match collection {
-            Collection::File(_) => {
-                for (name, file) in layer.source_versions.iter() {
-                    version.update(serde_json::to_vec(&(name, &file.fingerprint))?);
-                }
-            }
-            Collection::Table(_) | Collection::Missions => {
-                let path = if let Collection::Table(table) = collection {
-                    model::csv_table_spec(table).rel_path
-                } else {
-                    MISSION_LIST_REL_PATH
-                };
-                version.update(serde_json::to_vec(&layer.source_versions.get(path))?);
-            }
-        }
-    }
-    Ok(version)
-}
-
 /// Returns one projected page and full-filter statistics, rejecting stale or malformed continuations.
 pub(crate) fn search_records(session_id: &str, input: &Value) -> AppResult<Value> {
     let request: Search = decode(input)?;
@@ -594,11 +532,12 @@ pub(crate) fn search_records(session_id: &str, input: &Value) -> AppResult<Value
     if !(1..=500).contains(&limit) {
         return Err(invalid("Expected a page limit between 1 and 500"));
     }
-    let offset = page_offset(request.cursor.as_deref())?;
+    let page = Page::new(request.cursor.as_deref())?;
+    let offset = page.offset;
     let end = offset.saturating_add(limit);
     let handle = session_handle(session_id)?;
     let mut session = lock_ready_session(&handle)?;
-    let mut core = Sha256::new();
+    let mut core = BTreeSet::new();
     let mut stats = request
         .stats
         .iter()
@@ -608,9 +547,7 @@ pub(crate) fn search_records(session_id: &str, input: &Value) -> AppResult<Value
     let mut rows = Vec::new();
     let source = request.source.as_deref().unwrap_or("effective");
     visit(&mut session, request.kind.0, source, None, |origin, row| {
-        if origin.kind == "core" {
-            core.update(serde_json::to_vec(&(row.path, row.id, row.data)).expect("JSON record"));
-        }
+        page::record_core_path(&mut core, origin, &row);
         if request
             .filter
             .as_ref()
@@ -644,21 +581,7 @@ pub(crate) fn search_records(session_id: &str, input: &Value) -> AppResult<Value
         }
         total += 1;
     })?;
-    let next = if request.cursor.is_some() || total > limit {
-        let version = version_tag(&session, input, request.kind.0)?.chain_update(core.finalize());
-        if request
-            .cursor
-            .is_some_and(|cursor| cursor != page_cursor(&version, offset) || offset >= total)
-        {
-            return Err(AppError::message(
-                "entity.stale_cursor",
-                "The query or its sources changed",
-            ));
-        }
-        (end < total).then(|| page_cursor(&version, end))
-    } else {
-        None
-    };
+    let version = page::version(&session, Some(request.kind.0), input, "entity_search", core)?;
     drop(session);
     let stats = stats
         .into_iter()
@@ -674,11 +597,11 @@ pub(crate) fn search_records(session_id: &str, input: &Value) -> AppResult<Value
         .into_iter()
         .skip(skip)
         .take(limit)
-        .map(|(_, row)| row)
+        .map(|(_, row)| Value::Array(row))
         .collect::<Vec<_>>();
-    Ok(
-        json!({"columns":request.fields,"rows":rows,"total":total,"truncated":next.is_some(),"nextCursor":next,"stats":stats}),
-    )
+    let mut result = json!({"columns":request.fields,"total":total,"stats":stats});
+    result["rows"] = Value::Array(rows);
+    page.rows(&version, total, result, &["rows"])
 }
 
 fn lookup(
@@ -687,9 +610,11 @@ fn lookup(
     source: &str,
     fields: &[String],
     wanted: &HashSet<&str>,
+    core: &mut BTreeSet<String>,
 ) -> AppResult<BTreeMap<String, Vec<Value>>> {
     let mut records = BTreeMap::<String, Vec<Value>>::new();
     visit(session, collection, source, Some(wanted), |origin, row| {
+        page::record_core_path(core, origin, &row);
         let mut inferred = Vec::new();
         let projection = fields
             .iter()
@@ -712,6 +637,7 @@ fn lookup(
 /// Returns requested IDs in input order, including duplicate physical records and a missing-ID list.
 pub(crate) fn get_records(session_id: &str, input: &Value) -> AppResult<Value> {
     let request: Get = decode(input)?;
+    let page = Page::new(request.cursor.as_deref())?;
     names(&request.fields, "fields")?;
     ids(&request.ids)?;
     if request.ids.len() > 500 {
@@ -719,22 +645,41 @@ pub(crate) fn get_records(session_id: &str, input: &Value) -> AppResult<Value> {
     }
     let handle = session_handle(session_id)?;
     let mut session = lock_ready_session(&handle)?;
+    let mut core = BTreeSet::new();
     let mut by_id = lookup(
         &mut session,
         request.kind.0,
         request.source.as_deref().unwrap_or("effective"),
         &request.fields,
         &request.ids.iter().map(String::as_str).collect(),
+        &mut core,
     )?;
+    let version = page::version(&session, Some(request.kind.0), input, "entity_get", core)?;
+    drop(session);
     let mut records = Vec::new();
     let mut missing = Vec::new();
     for id in request.ids {
         match by_id.remove(&id) {
             Some(entries) => records.extend(entries),
-            None => missing.push(id),
+            None => missing.push(Value::String(id)),
         }
     }
-    Ok(json!({"records":records, "missingIds":missing}))
+    let total = records.len() + missing.len();
+    let skip = page.offset.saturating_sub(records.len());
+    let records = records
+        .into_iter()
+        .skip(page.offset)
+        .take(500)
+        .collect::<Vec<_>>();
+    let missing = missing
+        .into_iter()
+        .skip(skip)
+        .take(500 - records.len())
+        .collect();
+    let mut result = json!({});
+    result["records"] = Value::Array(records);
+    result["missingIds"] = Value::Array(missing);
+    page.rows(&version, total, result, &["records", "missingIds"])
 }
 
 fn unique(records: &BTreeMap<String, Vec<Value>>, id: &str) -> AppResult<Value> {
@@ -754,6 +699,7 @@ fn unique(records: &BTreeMap<String, Vec<Value>>, id: &str) -> AppResult<Value> 
 /// Compares selected fields on two unambiguous physical records, preserving missing versus explicit null.
 pub(crate) fn compare_records(session_id: &str, input: &Value) -> AppResult<Value> {
     let request: Compare = decode(input)?;
+    let page = Page::new(request.cursor.as_deref())?;
     names(&request.fields, "fields")?;
     if request.left.id.is_empty() || request.right.id.is_empty() {
         return Err(invalid("Both comparison IDs must be non-empty"));
@@ -763,8 +709,16 @@ pub(crate) fn compare_records(session_id: &str, input: &Value) -> AppResult<Valu
     let right_source = request.right.source.as_deref().unwrap_or(default);
     let handle = session_handle(session_id)?;
     let mut session = lock_ready_session(&handle)?;
+    let mut core = BTreeSet::new();
     let mut read = |source: &str, ids: &HashSet<&str>| {
-        lookup(&mut session, request.kind.0, source, &request.fields, ids)
+        lookup(
+            &mut session,
+            request.kind.0,
+            source,
+            &request.fields,
+            ids,
+            &mut core,
+        )
     };
     let left_id = request.left.id.as_str();
     let right_id = request.right.id.as_str();
@@ -777,16 +731,32 @@ pub(crate) fn compare_records(session_id: &str, input: &Value) -> AppResult<Valu
             unique(&read(right_source, &HashSet::from([right_id]))?, right_id)?,
         )
     };
+    let version = page::version(
+        &session,
+        Some(request.kind.0),
+        input,
+        "entity_compare",
+        core,
+    )?;
+    drop(session);
+    let total = request.fields.len();
+    page.fields(&version, total, |count| {
+        let fields = &request.fields[page.offset.min(total)..page.offset.min(total) + count];
+        compare_fields(&left, &right, fields, count < total)
+    })
+}
+
+fn compare_fields(left: &Value, right: &Value, fields: &[String], paged: bool) -> Value {
     let inferred = |side: &Value, field: &str| {
         side["inferredFields"]
             .as_array()
             .is_some_and(|names| names.iter().any(|name| name == field))
     };
-    let differences = request.fields.iter().filter_map(|field| {
+    let differences = fields.iter().filter_map(|field| {
         let a = left["fields"].get(field);
         let b = right["fields"].get(field);
-        let left_inferred = inferred(&left, field);
-        let right_inferred = inferred(&right, field);
+        let left_inferred = inferred(left, field);
+        let right_inferred = inferred(right, field);
         if a == b && left_inferred == right_inferred {
             return None;
         }
@@ -798,5 +768,20 @@ pub(crate) fn compare_records(session_id: &str, input: &Value) -> AppResult<Valu
         }
         Some(difference)
     }).collect::<Vec<_>>();
-    Ok(json!({"left":left,"right":right,"differences":differences}))
+    let project = |record: &Value| {
+        let values = fields
+            .iter()
+            .filter_map(|key| Some((key.clone(), record["fields"].get(key)?.clone())))
+            .collect::<Map<_, _>>();
+        let inferred_fields = fields
+            .iter()
+            .filter(|key| inferred(record, key))
+            .collect::<Vec<_>>();
+        json!({"id":record["id"],"fields":values,"inferredFields":inferred_fields,"source":record["source"]})
+    };
+    let mut result = json!({"left":project(left),"right":project(right),"differences":differences});
+    if paged {
+        result["comparedFields"] = json!(fields);
+    }
+    result
 }

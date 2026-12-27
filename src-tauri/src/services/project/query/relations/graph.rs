@@ -1,4 +1,5 @@
 use super::super::entity_records::Collection;
+use super::super::external_records::page::{self, Page, Version};
 use super::super::external_records::{self, KINDS};
 use super::super::json_layers::JsonLayerBatch;
 use super::fields::{self, Selection, Usage};
@@ -86,7 +87,9 @@ impl Graph {
         kind: Collection,
         id: &str,
         source: Option<&str>,
-    ) -> AppResult<Self> {
+        input: &Value,
+        operation: &str,
+    ) -> AppResult<(Self, Version)> {
         let handle = session_handle(session_id)?;
         let mut session = lock_ready_session(&handle)?;
         let selected = source_index(&session, source)?;
@@ -97,8 +100,10 @@ impl Graph {
             selected: Vec::new(),
             pairs: Vec::new(),
         };
+        let mut core = BTreeSet::new();
         for &(_, category) in KINDS {
             external_records::visit(&mut session, category, "all", None, |origin, row| {
+                page::record_core_path(&mut core, origin, &row);
                 graph
                     .groups
                     .entry((origin.index, category))
@@ -123,6 +128,7 @@ impl Graph {
                 "Reference sources changed during lookup",
             ));
         }
+        let version = page::version(&session, None, input, operation, core)?;
         drop(session);
         graph.selected = if let Some(index) = selected {
             graph.group(index, kind, id).to_vec()
@@ -133,7 +139,7 @@ impl Graph {
             return Err(missing(kind, id));
         };
         graph.pairs = graph.paired(first).to_vec();
-        Ok(graph)
+        Ok((graph, version))
     }
 
     // Only same-path documents can contribute to one composition. Keep physical
@@ -294,7 +300,13 @@ impl Graph {
             "coverage":{"saved":true,"physicalFields":true,"java":false,"freeText":false,"missionDescriptors":false}})
     }
 
-    pub(super) fn find(&self, direction: &Direction, limit: usize) -> Value {
+    pub(super) fn find(
+        &self,
+        direction: &Direction,
+        limit: usize,
+        page: &Page<'_>,
+        version: &Version,
+    ) -> AppResult<Value> {
         let mut result = self.summary();
         let mut outgoing = Vec::new();
         let mut incoming = Vec::new();
@@ -306,13 +318,13 @@ impl Graph {
                 for usage in &author.uses {
                     let targets = self.resolve(author, usage);
                     if targets.is_empty() {
-                        if total < limit {
+                        if page.includes(total, limit) {
                             outgoing.push(edge(author, usage, None, 0));
                         }
                         total += 1;
                     } else {
                         for &target in &targets {
-                            if total < limit {
+                            if page.includes(total, limit) {
                                 outgoing.push(edge(
                                     author,
                                     usage,
@@ -332,7 +344,7 @@ impl Graph {
                 for usage in author.uses.iter().filter(|usage| usage.id == *id) {
                     let matches = self.resolve(author, usage);
                     if let Some(&target) = matches.iter().find(|index| subjects.contains(*index)) {
-                        if total < limit {
+                        if page.includes(total, limit) {
                             incoming.push(edge(
                                 author,
                                 usage,
@@ -348,11 +360,16 @@ impl Graph {
         result["outgoing"] = Value::Array(outgoing);
         result["incoming"] = Value::Array(incoming);
         result["total"] = json!(total);
-        result["truncated"] = json!(total > limit);
-        result
+        page.rows(version, total, result, &["outgoing", "incoming"])
     }
 
-    pub(super) fn impact(&self, depth: usize, limit: usize) -> Value {
+    pub(super) fn impact(
+        &self,
+        depth: usize,
+        limit: usize,
+        page: &Page<'_>,
+        version: &Version,
+    ) -> AppResult<Value> {
         let mut reverse = vec![Vec::new(); self.rows.len()];
         for (author, record) in self.rows.iter().enumerate() {
             for (slot, usage) in record.uses.iter().enumerate() {
@@ -381,7 +398,7 @@ impl Graph {
                     continue;
                 }
                 let record = &self.rows[author];
-                if total < limit {
+                if page.includes(total, limit) {
                     let usage = &record.uses[slot];
                     affected.push(usage.describe(json!({"record":record.identity(),"field":usage.field,"ordinal":usage.ordinal,
                         "via":self.rows[index].identity(),"depth":distance+1})));
@@ -398,8 +415,8 @@ impl Graph {
         result["affected"] = Value::Array(affected);
         result["total"] = json!(total);
         result["depthLimited"] = json!(deeper);
-        result["truncated"] = json!(total > limit || deeper);
-        result
+        result["truncated"] = json!(deeper);
+        page.rows(version, total, result, &["affected"])
     }
 }
 

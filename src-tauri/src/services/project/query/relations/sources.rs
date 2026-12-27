@@ -1,4 +1,5 @@
 use super::super::entity_records::Collection;
+use super::super::external_records::page::{self, Page};
 use super::super::{entity_presentation, entity_targets, external_records};
 use super::{missing, name};
 use crate::domain::json_composition;
@@ -81,6 +82,8 @@ pub(super) fn explain(
     collection: Collection,
     id: &str,
     field: &str,
+    input: &Value,
+    page: &Page<'_>,
 ) -> AppResult<Value> {
     if field.trim().is_empty() {
         return Err(external_records::invalid("Expected a field name"));
@@ -135,5 +138,10 @@ pub(super) fn explain(
     result["kind"] = json!(name(collection));
     result["id"] = json!(id);
     result["field"] = json!(field);
-    Ok(result)
+    page.document(
+        "source_explain",
+        input,
+        || page::scope(&session, Some(collection)),
+        result,
+    )
 }

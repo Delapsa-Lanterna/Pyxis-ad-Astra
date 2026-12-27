@@ -238,6 +238,30 @@ fn core_cache_handle(starsector_root: &str) -> AppResult<Arc<Mutex<CoreCacheEntr
     }
 }
 
+/// Returns only the accepted versions used by the caller's Core products. Never
+/// reopen source files to construct a continuation for a previously read page.
+pub(in crate::services::project) fn accepted_core_versions(
+    game: &str,
+    paths: &BTreeSet<String>,
+) -> AppResult<Vec<FileVersion>> {
+    let changed = || AppError::message("reference.changed", "读取期间原版来源已变化，请重新查询");
+    let key = core_cache_key(game)?;
+    let directory = io::project_directory_identity(&core_dir(game)?)?;
+    let handle = current_core_cache(&key, directory)?.ok_or_else(changed)?;
+    let entry = lock_core_cache(&handle)?;
+    paths
+        .iter()
+        .map(|path| {
+            entry
+                .sources
+                .versions
+                .get(path)
+                .cloned()
+                .ok_or_else(changed)
+        })
+        .collect()
+}
+
 fn lock_core_cache(handle: &Mutex<CoreCacheEntry>) -> AppResult<MutexGuard<'_, CoreCacheEntry>> {
     handle
         .lock()

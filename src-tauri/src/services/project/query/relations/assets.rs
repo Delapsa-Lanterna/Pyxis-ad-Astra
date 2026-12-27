@@ -1,3 +1,4 @@
+use super::super::external_records::page::{self, Page};
 use super::super::external_records::{self, KINDS};
 use super::{fields, name, source_index};
 use crate::errors::{AppError, AppResult};
@@ -11,6 +12,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use image::{ImageFormat, ImageReader};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{Cursor, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -203,6 +205,8 @@ pub(super) fn references(
     input: &str,
     source: Option<&str>,
     limit: usize,
+    page: &Page<'_>,
+    request: &Value,
 ) -> AppResult<Value> {
     let (path, _) = image_path(input)?;
     let handle = session_handle(session_id)?;
@@ -224,6 +228,7 @@ pub(super) fn references(
     };
     let requested = models::windows_path_case(&path);
     let canonical = selected_image.map(|image| models::windows_path_case(&image.resource.rel_path));
+    let mut core = BTreeSet::new();
     let mut total = 0;
     let mut references = Vec::new();
     for &(_, kind) in KINDS {
@@ -231,6 +236,7 @@ pub(super) fn references(
             continue;
         }
         external_records::visit(&mut session, kind, "all", None, |origin, row| {
+            page::record_core_path(&mut core, origin, &row);
             // Core is isolated. Reference-authored images prefer the author's own
             // root before the ordinary local, ordered-reference and Core fallback.
             let resolved = available
@@ -253,7 +259,7 @@ pub(super) fn references(
                 if key != requested && Some(&key) != canonical.as_ref() {
                     return;
                 }
-                if total < limit {
+                if page.includes(total, limit) {
                     references.push(json!({"author":{"kind":name(kind),"id":row.id,"source":origin.source(&row)},
                         "field":field,"path":value,"missing":resolved.is_none()}));
                 }
@@ -263,7 +269,11 @@ pub(super) fn references(
     }
     result["references"] = Value::Array(references);
     result["total"] = json!(total);
-    result["truncated"] = json!(total > limit);
+    let mut version = page::version(&session, None, request, "asset_references", core)?;
+    drop(session);
+    for image in &available {
+        version.bind((image.layer, &image.source))?;
+    }
     result["coverage"] = json!({"saved":true,"imageFields":true,"java":false,"generatedFrames":false,"missionDescriptors":false});
-    Ok(result)
+    page.rows(&version, total, result, &["references"])
 }

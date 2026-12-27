@@ -242,6 +242,8 @@ fn every_external_kind_describes_its_actual_asset() {
     assert_eq!(kinds.len(), 24);
     for kind in kinds {
         let result = describe_schema(&json!({"kind":kind})).unwrap();
+        let size = serde_json::to_vec(&result).unwrap().len();
+        assert!(size <= 256 * 1024, "{kind} schema exceeds one page: {size}");
         assert_eq!(result["kind"], kind);
         let schema = &result["schema"];
         if let Some(table) = schema["table"].as_str() {

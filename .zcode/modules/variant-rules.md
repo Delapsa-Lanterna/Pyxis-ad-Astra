@@ -24,6 +24,7 @@
 - `src-tauri/src/models/joint_target.rs`：装配业务根及会话身份。
 - `src-tauri/src/models/project_identity.rs`：来源类型、文件版本、实体与业务表类别。
 - `src-tauri/src/services/project/model.rs`：项目来源的 Mod 身份读取。
+- `src-tauri/src/services/project/query/external_records/page.rs`：外部报告的响应字节预算与分块游标。
 - `src-tauri/src/services/project/query/joint_edit.rs`：业务身份校验与装配联合来源图。
 - `src-tauri/src/services/project/session/`：授权会话定位、就绪读取和引用修订。
 - `src/test/fixtures/variant-rules.json`：后端与浏览器共用的装配费用、兼容性及数值对照样本。
@@ -44,7 +45,7 @@
 - 计算消费同次快照的字段绑定、有效槽位、装备记录与设置，覆盖静态基础值和幅能分配。插件运行脚本与战斗过程归游戏运行时。
 - 每份装配与模块报告均以 `coverage` 标明静态计算范围。插件明细保留表中声明的 `script`，超预算警告须说明费用尚未计入脚本调整。
 - 根装配和可达模块各自拥有独立账目。同一物理模块仅交付一份计算结果，各槽位保留各自的模块引用。
-- 结果按装备交付原始费用、静态收费、来源和适用诊断，文件定位只交付所属来源中的相对路径。
+- 结果按装备交付原始费用、静态收费、来源和适用诊断，文件定位只交付所属来源中的相对路径。超出单页预算的评估和比较报告按 [实体查询](entity-query.md) 的完整 JSON 分块规则读取，续读核对双方联合快照与来源顺序。
 - 浏览器编辑器保留交互所需的同步计算，双方消费共同样本约束游戏读取语义。
 
 ## 链路

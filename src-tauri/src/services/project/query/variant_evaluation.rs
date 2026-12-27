@@ -1,6 +1,7 @@
 //! Read-only refit requests share the editor's source graph and its root-scoped read batch.
 use super::super::model;
 use super::super::session::{lock_ready_session, session_handle};
+use super::external_records::page::{self, Page};
 use super::joint_edit;
 use crate::domain::variant_rules;
 use crate::errors::{AppError, AppResult};
@@ -113,7 +114,13 @@ fn versions(snapshot: &JointEditSnapshot) -> impl Iterator<Item = &FileVersion> 
         )
 }
 
-fn run(session_id: &str, left: &Evaluation, right: Option<&Evaluation>) -> AppResult<Value> {
+fn run(
+    session_id: &str,
+    left: &Evaluation,
+    right: Option<&Evaluation>,
+    page: Page<'_>,
+    input: &Value,
+) -> AppResult<Value> {
     let handle = session_handle(session_id)?;
     // Nested graph captures reuse the caller's lease and cached file versions.
     let _lease = io::acquire_root_write_lock(Path::new(&handle.root))?;
@@ -161,6 +168,7 @@ fn run(session_id: &str, left: &Evaluation, right: Option<&Evaluation>) -> AppRe
     };
     let first = capture(left)?;
     let result = variant_rules::evaluate(&first, left.variant.is_some(), &mod_ids)?;
+    let mut other_snapshot = None;
     let output = match right {
         None => result,
         Some(other) if left.same_loadout(other)? => variant_rules::compare(&result, &result),
@@ -177,31 +185,59 @@ fn run(session_id: &str, left: &Evaluation, right: Option<&Evaluation>) -> AppRe
                 return Err(changed());
             }
             let comparison = variant_rules::evaluate(&second, other.variant.is_some(), &mod_ids)?;
+            other_snapshot = Some(second);
             variant_rules::compare(&result, &comparison)
         }
     };
-    if lock_ready_session(&handle)?.reference_revision != revision {
+    let session = lock_ready_session(&handle)?;
+    if session.reference_revision != revision {
         return Err(changed());
     }
-    Ok(output)
+    let operation = if right.is_some() {
+        "variant_compare"
+    } else {
+        "variant_evaluate"
+    };
+    page.document(
+        operation,
+        input,
+        || {
+            let files = versions(&first)
+                .chain(other_snapshot.iter().flat_map(versions))
+                .map(|version| (&version.path, &version.fingerprint))
+                .collect::<BTreeSet<_>>();
+            Ok((page::scope(&session, None)?, files))
+        },
+        output,
+    )
 }
 
 /// Returns one effective loadout or a complete in-memory preview. Rejects invalid
 /// identities, missing roots and inconsistent source snapshots without writing.
 pub(crate) fn evaluate_variant(session_id: &str, input: &Value) -> AppResult<Value> {
-    check_object(input)?;
-    let request = Evaluation::deserialize(input).map_err(|error| invalid(error.to_string()))?;
+    let (page, input) = Page::request(input)?;
+    check_object(&input)?;
+    let request =
+        Evaluation::deserialize(input.as_ref()).map_err(|error| invalid(error.to_string()))?;
     request.validate()?;
-    run(session_id, &request, None)
+    run(session_id, &request, None, page, &input)
 }
 
 /// Evaluates both sides within one project grant and returns deltas and equipment
 /// differences. Incompatible versions of a shared input invalidate the comparison.
 pub(crate) fn compare_variants(session_id: &str, input: &Value) -> AppResult<Value> {
+    let (page, input) = Page::request(input)?;
     check_object(&input["left"])?;
     check_object(&input["right"])?;
-    let request = Compare::deserialize(input).map_err(|error| invalid(error.to_string()))?;
+    let request =
+        Compare::deserialize(input.as_ref()).map_err(|error| invalid(error.to_string()))?;
     request.left.validate()?;
     request.right.validate()?;
-    run(session_id, &request.left, Some(&request.right))
+    run(
+        session_id,
+        &request.left,
+        Some(&request.right),
+        page,
+        &input,
+    )
 }
