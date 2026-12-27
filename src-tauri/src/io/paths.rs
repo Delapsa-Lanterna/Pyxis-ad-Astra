@@ -1,6 +1,8 @@
 use crate::errors::{AppError, AppResult};
 use crate::io::file_changes;
 use crate::models::windows_path_case;
+#[cfg(test)]
+use crate::test_support::work_counts;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -9,6 +11,11 @@ use std::fs::Metadata;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
+use walkdir::DirEntry;
+#[cfg(windows)]
+use walkdir::os::windows::MetadataExt as _;
+#[cfg(windows)]
+use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
 #[derive(Default)]
 struct AuthorizedPaths {
@@ -227,8 +234,32 @@ pub fn canonical_path(path: &Path, label: &str) -> AppResult<PathBuf> {
     Ok(resolved)
 }
 
+/// Windows supplies the leaf attributes during enumeration. Directory descent
+/// and later file reads each check the current object at their own boundary.
+pub(crate) fn validate_discovered_entry(entry: &DirEntry, label: &str) -> AppResult<()> {
+    #[cfg(windows)]
+    if entry.file_type().is_file() {
+        let metadata = entry.metadata().map_err(|error| {
+            AppError::message("io.walk_failed", error.to_string()).at_path(entry.path())
+        })?;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+            return Ok(());
+        }
+    }
+    validate_walk_entry(entry.path(), label)
+}
+
 pub fn validate_walk_entry(path: &Path, label: &str) -> AppResult<()> {
-    reject_link_path(path, label)
+    reject_link_path(path, label)?;
+    #[cfg(test)]
+    if matches!(
+        label,
+        "source directory" | "source file" | "versioned directory"
+    ) && path.is_file()
+    {
+        work_counts::record("walk-leaf-lookup", path);
+    }
+    Ok(())
 }
 
 pub fn validate_safe_absolute_path<'a>(path: &'a Path, label: &str) -> AppResult<&'a Path> {
@@ -379,7 +410,6 @@ pub(crate) fn validate_walk_metadata(
 
 #[cfg(windows)]
 fn is_reparse_point(metadata: &Metadata) -> bool {
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
     metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 

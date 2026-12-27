@@ -108,6 +108,10 @@ fn stamp(path: &Path) -> AppResult<Option<(u64, SystemTime)>> {
         return Ok(None);
     }
     let metadata = fs::metadata(path)?;
+    #[cfg(test)]
+    if metadata.is_file() {
+        work_counts::record("source-stamp-lookup", path);
+    }
     Ok(Some((metadata.len(), metadata.modified()?)))
 }
 fn extension(path: &str) -> Option<&str> {
@@ -312,14 +316,14 @@ impl SourceReader {
             let mut group = Self::for_session(self.root())?;
             let mut parents = BTreeSet::new();
             for path in paths {
-                io::validate_discovered_file(path, &mut parents)?;
                 let key = self.key(path);
                 if let Some(record) = self.records.get(&key) {
                     group.records.insert(key.clone(), record.clone());
                 }
-                let file = group.disk_file(path)?;
-                group.bytes.insert(key, file);
-                group.json_source(path)?;
+                let (version, bytes, metadata) = io::read_discovered_document(path, &mut parents)?;
+                group.accept_json(key, version, &bytes, || {
+                    Ok(Some((metadata.len(), metadata.modified()?)))
+                })?;
             }
             Ok(group)
         })?;
@@ -350,16 +354,25 @@ impl SourceReader {
             return Ok(source);
         }
         let file = self.read_file(&path)?;
+        self.accept_json(key, file.version, &file.bytes, || stamp(&path))
+    }
+    fn accept_json(
+        &mut self,
+        key: String,
+        version: FileVersion,
+        bytes: &[u8],
+        file_stamp: impl FnOnce() -> AppResult<Option<(u64, SystemTime)>>,
+    ) -> AppResult<Arc<JsonSource>> {
         let source = match self.records.get(&key) {
             Some(SourceRecord {
-                version,
+                version: cached,
                 product: SourceProduct::Json(source),
-            }) if *version == file.version => {
+            }) if *cached == version => {
                 self.reused += 1;
                 source.clone()
             }
             _ => {
-                let source = io::parse_json_data(&file.version, &file.bytes)?;
+                let source = io::parse_json_data(&version, bytes)?;
                 self.dirty = true;
                 source
             }
@@ -367,13 +380,13 @@ impl SourceReader {
         self.records.insert(
             key.clone(),
             SourceRecord {
-                version: file.version.clone(),
+                version: version.clone(),
                 product: SourceProduct::Json(source.clone()),
             },
         );
-        io::capture_json(&file.version, source.clone());
-        self.stamps.insert(key.clone(), stamp(&path)?);
-        self.versions.insert(key.clone(), file.version);
+        io::capture_json(&version, source.clone());
+        self.stamps.insert(key.clone(), file_stamp()?);
+        self.versions.insert(key.clone(), version);
         self.loaded.insert(key);
         Ok(source)
     }
@@ -567,7 +580,7 @@ impl SourceReader {
                 let entry = entry.map_err(|error| {
                     AppError::message("io.walk_failed", error.to_string()).at_path(&directory_path)
                 })?;
-                io::validate_walk_entry(entry.path(), "source directory")?;
+                io::validate_discovered_entry(&entry, "source directory")?;
                 if entry.file_type().is_file() {
                     paths.push(entry.into_path());
                 } else if entry.file_type().is_dir() {

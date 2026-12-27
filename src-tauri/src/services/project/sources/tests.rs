@@ -77,6 +77,71 @@ fn cold_core_specs_share_discovery_and_reopen_only_changed_files() {
 
 #[test]
 #[cfg(windows)]
+fn cold_core_sources_take_versions_and_stamps_from_the_read_handle() {
+    let work = TestWorkspace::new("core_open_leaf");
+    let directory = work.join("data/Weapons");
+    fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("原版 武器.wpn");
+    let ignored = directory.join("other.txt");
+    fs::write(&path, "{id:'original'}").unwrap();
+    fs::write(&ignored, "unused").unwrap();
+    let mut reader = SourceReader::for_session(&work).unwrap();
+    let selected = reader.discover("data/weapons", &["wpn"], true).unwrap();
+    fs::write(&path, "{id:'replaced'}").unwrap();
+    reader.load_discovered_documents(&selected).unwrap();
+    let key = "data/Weapons/原版 武器.wpn";
+    assert_eq!(reader.json(&selected[0]).unwrap()["id"], "replaced");
+    let metadata = fs::metadata(&path).unwrap();
+    assert_eq!(
+        reader.stamps[key],
+        Some((metadata.len(), metadata.modified().unwrap()))
+    );
+    assert_eq!(work_counts::count("read", &path), 1);
+    assert_eq!(work_counts::count("read", &ignored), 0);
+    assert_eq!(reader.versions[key], file_version(&path).unwrap());
+    assert_eq!(
+        [
+            work_counts::count("walk-leaf-lookup", &path),
+            work_counts::count("walk-leaf-lookup", &ignored),
+            work_counts::count("source-stamp-lookup", &path),
+        ],
+        [0, 0, 0]
+    );
+    work.close().unwrap();
+}
+
+#[test]
+#[cfg(windows)]
+fn core_discovery_and_cold_reads_reject_a_replaced_leaf_junction() {
+    let (work, outside, link) = TestWorkspace::junction("core_leaf_junction", "parked");
+    let directory = work.join("data/weapons");
+    fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("weapon.wpn");
+    fs::write(&path, "{id:'inside'}").unwrap();
+    fs::write(outside.join("outside.wpn"), "{id:'outside'}").unwrap();
+    let mut reader = SourceReader::for_session(&work).unwrap();
+    let selected = reader.discover("data/weapons", &["wpn"], true).unwrap();
+    fs::remove_file(&path).unwrap();
+    fs::rename(&link, &path).unwrap();
+    let failed = reader.load_discovered_documents(&selected).unwrap_err();
+    assert_eq!(failed.code(), "path.link_rejected");
+    assert!(reader.versions.is_empty());
+    reader.begin_batch();
+    let failed = reader
+        .discover("data/weapons", &["proj"], true)
+        .unwrap_err();
+    assert_eq!(failed.code(), "path.link_rejected");
+    assert_eq!(
+        file_version(&directory).unwrap_err().code(),
+        "path.link_rejected"
+    );
+    fs::remove_dir(&path).unwrap();
+    assert_eq!(work_counts::count("read", &outside.join("outside.wpn")), 0);
+    work.close().unwrap();
+}
+
+#[test]
+#[cfg(windows)]
 fn core_batch_rechecks_a_cached_parent_before_reading_any_replacement() {
     let (work, outside, link) = TestWorkspace::junction("core_batch_parent", "staged");
     let directory = work.join("data/weapons");
@@ -204,6 +269,11 @@ fn directory_staging_retains_only_changed_bytes_and_hands_off_the_same_snapshot(
     assert!(reader.bytes.is_empty());
     assert_eq!(work_counts::count("read", &first), 1);
     assert_eq!(work_counts::count("read", &second), 1);
+    #[cfg(windows)]
+    {
+        assert_eq!(work_counts::count("walk-leaf-lookup", &second), 1);
+        assert_eq!(work_counts::count("source-stamp-lookup", &second), 1);
+    }
     root.close().unwrap();
 }
 

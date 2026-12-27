@@ -9,8 +9,7 @@ use base64::engine::general_purpose::STANDARD;
 use hex::encode;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::fs::File;
+use std::fs::{self, File, Metadata};
 use std::io::Read;
 #[cfg(windows)]
 use std::os::windows::fs::OpenOptionsExt;
@@ -25,7 +24,9 @@ use walkdir::WalkDir;
 #[cfg(windows)]
 use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
 #[cfg(windows)]
-use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ};
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ,
+};
 
 pub fn file_version(path: &Path) -> AppResult<FileVersion> {
     Ok(file_version_snapshot(path)?.version)
@@ -134,19 +135,66 @@ pub(crate) fn read_file_groups<T: Send>(
     })
 }
 
-/// Discovery and reads run separately. Check each leaf and its current
-/// ancestors before reading files from the same physical batch.
-pub(crate) fn validate_discovered_file(
-    path: &Path,
-    parents: &mut BTreeSet<PathBuf>,
-) -> AppResult<()> {
+/// Discovery and reads run separately. Check shared ancestors once within
+/// this physical batch, including the directories above the source root.
+fn validate_discovered_parents(path: &Path, parents: &mut BTreeSet<PathBuf>) -> AppResult<()> {
     for parent in path.ancestors().skip(1) {
         if !parents.insert(parent.to_path_buf()) {
             break;
         }
         io::validate_walk_entry(parent, "source directory")?;
     }
+    Ok(())
+}
+
+pub(crate) fn validate_discovered_file(
+    path: &Path,
+    parents: &mut BTreeSet<PathBuf>,
+) -> AppResult<()> {
+    validate_discovered_parents(path, parents)?;
     io::validate_walk_entry(path, "source file")
+}
+
+fn open_discovered_file(
+    path: &Path,
+    parents: &mut BTreeSet<PathBuf>,
+) -> AppResult<(File, Metadata)> {
+    #[cfg(windows)]
+    validate_discovered_parents(path, parents)?;
+    #[cfg(not(windows))]
+    validate_discovered_file(path, parents)?;
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(windows)]
+    options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    let file = match options.open(path) {
+        Ok(file) => file,
+        Err(error) => {
+            // Opening a junction as a regular file fails before it yields a handle.
+            #[cfg(windows)]
+            io::validate_walk_entry(path, "source file")?;
+            return Err(AppError::from(error).at_path(path));
+        }
+    };
+    let metadata = file
+        .metadata()
+        .map_err(|error| AppError::from(error).at_path(path))?;
+    #[cfg(windows)]
+    io::validate_walk_metadata(path, &metadata, "source file")?;
+    Ok((file, metadata))
+}
+
+pub(crate) fn read_discovered_document(
+    path: &Path,
+    parents: &mut BTreeSet<PathBuf>,
+) -> AppResult<(FileVersion, Vec<u8>, Metadata)> {
+    let (mut file, metadata) = open_discovered_file(path, parents)?;
+    let (version, bytes) = read_source_bytes(path, || {
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    })?;
+    Ok((version, bytes, metadata))
 }
 
 fn directory_hashes(root: &Path, paths: &[PathBuf]) -> AppResult<Vec<(String, String)>> {
@@ -154,8 +202,7 @@ fn directory_hashes(root: &Path, paths: &[PathBuf]) -> AppResult<Vec<(String, St
     let mut parents = BTreeSet::new();
     let mut buffer = [0u8; 32768];
     for path in paths {
-        validate_discovered_file(path, &mut parents)?;
-        let mut file = File::open(path).map_err(|error| AppError::from(error).at_path(path))?;
+        let (mut file, _) = open_discovered_file(path, &mut parents)?;
         let mut hash = FINGERPRINT_OFFSET;
         let mut size = 0u64;
         loop {
@@ -434,6 +481,8 @@ mod tests {
     use crate::test_support::TestWorkspace;
     use crate::test_support::work_counts;
     use std::fs;
+    #[cfg(windows)]
+    use std::fs::File;
     use std::path::Path;
     #[cfg(windows)]
     use std::slice;
@@ -468,6 +517,28 @@ mod tests {
                 if index < 8 { 2 } else { 3 }
             );
         }
+        work.close().unwrap();
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn directory_reads_check_each_leaf_on_its_open_handle() {
+        let work = TestWorkspace::new("directory_open_leaf");
+        let path = work.join("原版 武器.wpn");
+        fs::write(&path, b"first").unwrap();
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+        let before = file_version(&work).unwrap();
+        fs::write(&path, b"later").unwrap();
+        File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        let conflict = verify_versions(&work.to_string_lossy(), &[before]).unwrap_err();
+        assert_eq!(conflict.code(), "write.version_conflict");
+        assert_eq!(work_counts::count("read", &path), 2);
+        assert_eq!(work_counts::count("walk-leaf-lookup", &path), 0);
         work.close().unwrap();
     }
 
