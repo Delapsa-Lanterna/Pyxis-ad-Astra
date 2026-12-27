@@ -14,6 +14,8 @@ const conflictLabels: Record<string, string> = {
   record_component_collision: '记录类型已存在同名成员',
   method_signature_collision: '所属类型已存在同名且参数相同的方法',
   type_file_collision: '目标源码文件已存在',
+  rename_binding: '改名会改变已有字段或类型引用指向的声明',
+  rename_override: '改名会改变父类或接口中的方法覆写关系',
   method_binding_changed: '修改会改变已有调用的方法选择',
   edit_compilation_changed: '修改会引入新的编译错误，请检查类型选择与源码',
   edit_comments_changed: '修改会影响原有注释，请手动调整',

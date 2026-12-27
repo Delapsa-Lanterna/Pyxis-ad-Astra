@@ -160,7 +160,8 @@ final class SourceSignature {
         conflicts.add("edit_compilation_changed");
         return;
       }
-      if (!overrides(before, method.getName()).equals(overrides(after, method.getName()))) {
+      if (!SourceChecks.overrides(before, method.getName(), Set.of())
+          .equals(SourceChecks.overrides(after, method.getName(), Set.of()))) {
         conflicts.add("signature_override");
         return;
       }
@@ -170,27 +171,6 @@ final class SourceSignature {
         return;
       }
     }
-  }
-
-  // A new override is legal Java but can silently change virtual dispatch even without callers
-  // here.
-  private static Set<String> overrides(CompilationUnit unit, String name) {
-    Set<String> matches = new HashSet<>();
-    unit.accept(
-        new ASTVisitor() {
-          @Override
-          public boolean visit(MethodDeclaration declaration) {
-            if (!declaration.getName().getIdentifier().equals(name)) return true;
-            var binding = declaration.resolveBinding();
-            if (binding != null)
-              for (var parent : AstFacts.ancestors(binding.getDeclaringClass()))
-                for (var inherited : parent.getDeclaredMethods())
-                  if (binding.overrides(inherited))
-                    matches.add(binding.getKey() + " -> " + inherited.getKey());
-            return true;
-          }
-        });
-    return matches;
   }
 
   private static int end(ASTNode node) {

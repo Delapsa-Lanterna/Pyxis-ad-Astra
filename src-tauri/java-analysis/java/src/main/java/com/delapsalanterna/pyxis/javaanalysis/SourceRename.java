@@ -1,5 +1,6 @@
 package com.delapsalanterna.pyxis.javaanalysis;
 
+import com.google.gson.JsonObject;
 import java.nio.file.Path;
 import java.util.*;
 import org.eclipse.jdt.core.*;
@@ -13,6 +14,7 @@ final class SourceRename {
       String file,
       Map<String, List<Protocol.TextEdit>> edits,
       Map<String, String> moves,
+      JsonObject result,
       List<String> conflicts)
       throws Exception {
     String next = request.name();
@@ -51,7 +53,6 @@ final class SourceRename {
         if (method.getName().equals(target.getName()) && method.getParameterTypes().length == 0)
           keys.add(method.getKey());
     }
-    boolean[] competing = {false};
     if (target instanceof IMethodBinding method) {
       List<IMethodBinding> declarations = new ArrayList<>();
       methods.add(method);
@@ -61,7 +62,6 @@ final class SourceRename {
               @Override
               public boolean visit(MethodDeclaration node) {
                 IMethodBinding candidate = node.resolveBinding();
-                competing[0] |= node.getName().getIdentifier().equals(next);
                 if (candidate != null) declarations.add(candidate.getMethodDeclaration());
                 return true;
               }
@@ -215,16 +215,70 @@ final class SourceRename {
         else moves.put(entry.getKey(), destination);
       }
     }
-    if (competing[0]) {
-      var preview = SourceChecks.rebind(project, edits, edits.keySet());
-      for (var entry : preview.entrySet()) {
-        var expected = SourceChecks.calls(project.asts.get(entry.getKey()), keys, next, List.of());
-        if (!expected.equals(SourceChecks.calls(entry.getValue(), Set.of(), null, List.of()))) {
+    if (!conflicts.isEmpty()) return;
+    // A new name can capture an unedited reference or override an unedited descendant.
+    Set<String> inspected = new LinkedHashSet<>(edits.keySet());
+    if (!(target instanceof IVariableBinding variable
+        && !variable.isField()
+        && !variable.isRecordComponent()))
+      for (var copy : project.copies.entrySet()) {
+        String text = copy.getValue().getSource();
+        if (text.contains(next) || text.contains("\\u")) inspected.add(copy.getKey());
+      }
+    var preview = SourceChecks.rebind(project, edits, inspected, moves, null);
+    for (var entry : preview.entrySet())
+      if (SourceChecks.newErrors(project.asts.get(entry.getKey()), entry.getValue())) {
+        conflicts.add("edit_compilation_changed");
+        return;
+      }
+    for (var entry : preview.entrySet()) {
+      CompilationUnit before = project.asts.get(entry.getKey()), after = entry.getValue();
+      if (target instanceof ITypeBinding type && !type.isTypeVariable()) {
+        String binary = type.getBinaryName();
+        String renamed = binary.substring(0, binary.length() - type.getName().length()) + next;
+        if (!SourceChecks.sameTypeBindings(before, after, binary, renamed)) {
+          conflicts.add("rename_binding");
+          return;
+        }
+      } else if (target instanceof IMethodBinding || record != null) {
+        if (!SourceChecks.overrides(before, next, keys)
+            .equals(SourceChecks.overrides(after, next, Set.of()))) {
+          conflicts.add("rename_override");
+          return;
+        }
+        if (!SourceChecks.calls(before, keys, next, List.of())
+            .equals(SourceChecks.calls(after, Set.of(), null, List.of()))) {
           conflicts.add("method_binding_changed");
-          break;
+          return;
         }
       }
+      if (target instanceof IVariableBinding
+          && !fields(before, keys, next).equals(fields(after, Set.of(), null))) {
+        conflicts.add("rename_binding");
+        return;
+      }
     }
+    if (target instanceof ITypeBinding type) SourceRefactor.reportTypes(result, type);
+  }
+
+  private static List<String> fields(CompilationUnit unit, Set<String> renamed, String name) {
+    List<String> uses = new ArrayList<>();
+    unit.accept(
+        new ASTVisitor() {
+          @Override
+          public boolean visit(SimpleName node) {
+            if (node.resolveBinding() instanceof IVariableBinding variable && variable.isField()) {
+              var field = variable.getVariableDeclaration();
+              var owner = field.getDeclaringClass();
+              uses.add(
+                  (owner == null ? "" : owner.getKey())
+                      + "|"
+                      + (renamed.contains(field.getKey()) ? name : field.getName()));
+            }
+            return true;
+          }
+        });
+    return uses;
   }
 
   private static String fieldName(SimpleName name, IVariableBinding field, String next) {

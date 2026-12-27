@@ -1,6 +1,9 @@
 package com.delapsalanterna.pyxis.javaanalysis;
 
+import java.nio.file.Path;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.eclipse.jdt.core.*;
 import org.eclipse.jdt.core.compiler.IProblem;
 import org.eclipse.jdt.core.dom.*;
@@ -85,14 +88,15 @@ final class SourceChecks {
   static Map<String, CompilationUnit> rebind(
       AnalysisProject project, Map<String, List<Protocol.TextEdit>> edits, Set<String> inspected)
       throws Exception {
-    return rebind(project, edits, inspected, Map.of());
+    return rebind(project, edits, inspected, Map.of(), null);
   }
 
   static Map<String, CompilationUnit> rebind(
       AnalysisProject project,
       Map<String, List<Protocol.TextEdit>> edits,
       Set<String> inspected,
-      Map<String, String> packages)
+      Map<String, String> moves,
+      String destinationPackage)
       throws Exception {
     Map<String, CompilationUnit> result = new LinkedHashMap<>();
     Map<ICompilationUnit, String> names = new HashMap<>();
@@ -104,13 +108,18 @@ final class SourceChecks {
             JavaCore.createCompilationUnitFrom(project.resources.get(entry.getKey()))
                 .getWorkingCopy(owner, null);
         copies.add(copy);
-        if (packages.containsKey(entry.getKey())) {
-          // Shadow the old location while resolving the new package, without publishing either.
+        String destination = moves.get(entry.getKey());
+        if (destination != null && !destination.equals(entry.getKey())) {
+          // The old name must be vacant while the preview resolves the new name and package.
           copy.getBuffer().setContents("");
           var root = (IPackageFragmentRoot) copy.getAncestor(IJavaElement.PACKAGE_FRAGMENT_ROOT);
+          var target =
+              destinationPackage == null
+                  ? (IPackageFragment) copy.getParent()
+                  : root.getPackageFragment(destinationPackage);
           copy =
-              root.getPackageFragment(packages.get(entry.getKey()))
-                  .getCompilationUnit(copy.getElementName())
+              target
+                  .getCompilationUnit(Path.of(destination).getFileName().toString())
                   .getWorkingCopy(owner, null);
           copies.add(copy);
         }
@@ -180,6 +189,83 @@ final class SourceChecks {
     return Arrays.stream(method.getParameterTypes())
         .map(type -> type.getErasure().getQualifiedName())
         .toArray(String[]::new);
+  }
+
+  // A legal override can change dispatch even without a call site in the current project.
+  static Set<String> overrides(CompilationUnit unit, String name, Set<String> renamed) {
+    Set<String> matches = new HashSet<>();
+    unit.accept(
+        new ASTVisitor() {
+          @Override
+          public boolean visit(MethodDeclaration declaration) {
+            var method = declaration.resolveBinding();
+            if (method == null
+                || !(name.equals(method.getName()) || renamed.contains(method.getKey())))
+              return true;
+            for (var parent : AstFacts.ancestors(method.getDeclaringClass()))
+              for (var inherited : parent.getDeclaredMethods())
+                if (method.overrides(inherited))
+                  matches.add(identity(method) + " -> " + identity(inherited));
+            return true;
+          }
+
+          private String identity(IMethodBinding method) {
+            var declaration = method.getMethodDeclaration();
+            return declaration.getDeclaringClass().getTypeDeclaration().getKey()
+                + "|"
+                + (renamed.contains(declaration.getKey()) ? name : declaration.getName())
+                + Arrays.toString(parameters(declaration));
+          }
+        });
+    return matches;
+  }
+
+  static boolean sameTypeBindings(
+      CompilationUnit before, CompilationUnit after, String oldName, String nextName) {
+    Pattern descriptor =
+        Pattern.compile("L" + Pattern.quote(oldName.replace('.', '/')) + "(?=[;$<.])");
+    String replacement = Matcher.quoteReplacement("L" + nextName.replace('.', '/'));
+    var expected =
+        bindings(before).stream()
+            .map(key -> descriptor.matcher(key).replaceAll(replacement))
+            .toList();
+    return expected.equals(bindings(after));
+  }
+
+  // Ignore imports and package segments, compare references and inherited contracts in source
+  // order.
+  private static List<String> bindings(CompilationUnit ast) {
+    List<String> result = new ArrayList<>();
+    ast.accept(
+        new ASTVisitor() {
+          @Override
+          public boolean visit(PackageDeclaration node) {
+            return false;
+          }
+
+          @Override
+          public boolean visit(ImportDeclaration node) {
+            return false;
+          }
+
+          @Override
+          public void preVisit(ASTNode node) {
+            if (node instanceof MethodDeclaration method && method.resolveBinding() != null) {
+              var declaration = method.resolveBinding();
+              for (var parent : AstFacts.ancestors(declaration.getDeclaringClass()))
+                for (var inherited : parent.getDeclaredMethods())
+                  if (declaration.overrides(inherited))
+                    result.add(inherited.getMethodDeclaration().getKey());
+            }
+            if (!(node instanceof SimpleName || AstFacts.callGroup(node) != null)) return;
+            var binding = AstFacts.binding(node);
+            if (binding instanceof ITypeBinding
+                || binding instanceof IMethodBinding
+                || binding instanceof IVariableBinding variable && variable.isField())
+              result.add(AstFacts.declaration(binding).getKey());
+          }
+        });
+    return result;
   }
 
   private SourceChecks() {}

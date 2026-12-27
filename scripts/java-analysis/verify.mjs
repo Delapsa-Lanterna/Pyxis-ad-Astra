@@ -18,6 +18,7 @@ import { javaBrowse, literalNavigation } from './java-browse.mjs';
 import { sourceMove } from './source-move.mjs';
 import { sourceGeneration } from './source-generation.mjs';
 import { sourceImports } from './source-imports.mjs';
+import { renameChecks } from './source-rename.mjs';
 import { sourceActions } from './source-actions.mjs';
 
 const { values } = parseArgs({
@@ -139,6 +140,7 @@ else {
         binaryNavigation: await binaryNavigation(session, work.path('binary-navigation'), javaHome),
       };
       report.sourceActions = {
+        rename: await renameChecks(session, work.path('source-rename'), javaHome),
         move: await sourceMove(session, work.path('source-move'), javaHome),
         parameterOrder: await sourceSignature(session, work.path('source-signature'), javaHome),
         extraction: await sourceExtract(session, work.path('source-extract'), javaHome),

@@ -1,9 +1,8 @@
 package com.delapsalanterna.pyxis.javaanalysis;
 
+import com.google.gson.JsonObject;
 import java.nio.file.*;
 import java.util.*;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import org.eclipse.jdt.core.dom.*;
 
 /** Move one top-level source within its own source root and plan the bound imports and users. */
@@ -14,6 +13,7 @@ final class SourceMove {
       String file,
       Map<String, List<Protocol.TextEdit>> edits,
       Map<String, String> moves,
+      JsonObject result,
       List<String> conflicts)
       throws Exception {
     String destination = request.name();
@@ -123,12 +123,7 @@ final class SourceMove {
       }
       if (!changes.isEmpty()) edits.put(path, changes);
     }
-    var after =
-        SourceChecks.rebind(project, edits, project.asts.keySet(), Map.of(file, destination));
-    Pattern descriptor =
-        Pattern.compile(
-            "L" + Pattern.quote(type.getQualifiedName().replace('.', '/')) + "(?=[;$<.])");
-    String replacement = Matcher.quoteReplacement("L" + nextName.replace('.', '/'));
+    var after = SourceChecks.rebind(project, edits, project.asts.keySet(), moves, destination);
     for (var item : after.entrySet()) {
       var before = project.asts.get(item.getKey());
       if (SourceChecks.newErrors(before, item.getValue())) {
@@ -142,56 +137,17 @@ final class SourceMove {
         conflicts.add("edit_comments_changed");
         return;
       }
-      var expected =
-          bindings(before).stream()
-              .map(key -> descriptor.matcher(key).replaceAll(replacement))
-              .toList();
-      if (!expected.equals(bindings(item.getValue()))) {
+      if (!SourceChecks.sameTypeBindings(before, item.getValue(), type.getBinaryName(), nextName)) {
         conflicts.add("move_binding");
         return;
       }
     }
+    SourceRefactor.reportTypes(result, type);
   }
 
   private static Protocol.TextEdit replace(ASTNode node, String text) {
     return new Protocol.TextEdit(
         node.getStartPosition(), node.getStartPosition() + node.getLength(), text);
-  }
-
-  // Ignore imports and package segments, compare references and inherited contracts in source
-  // order.
-  private static List<String> bindings(CompilationUnit ast) {
-    List<String> result = new ArrayList<>();
-    ast.accept(
-        new ASTVisitor() {
-          @Override
-          public boolean visit(PackageDeclaration node) {
-            return false;
-          }
-
-          @Override
-          public boolean visit(ImportDeclaration node) {
-            return false;
-          }
-
-          @Override
-          public void preVisit(ASTNode node) {
-            if (node instanceof MethodDeclaration method && method.resolveBinding() != null) {
-              var declaration = method.resolveBinding();
-              for (var parent : AstFacts.ancestors(declaration.getDeclaringClass()))
-                for (var inherited : parent.getDeclaredMethods())
-                  if (declaration.overrides(inherited))
-                    result.add(inherited.getMethodDeclaration().getKey());
-            }
-            if (!(node instanceof SimpleName || AstFacts.callGroup(node) != null)) return;
-            var binding = AstFacts.binding(node);
-            if (binding instanceof ITypeBinding
-                || binding instanceof IMethodBinding
-                || binding instanceof IVariableBinding variable && variable.isField())
-              result.add(AstFacts.declaration(binding).getKey());
-          }
-        });
-    return result;
   }
 
   private SourceMove() {}

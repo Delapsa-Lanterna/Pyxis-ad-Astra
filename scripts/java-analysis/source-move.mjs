@@ -41,6 +41,7 @@ export async function sourceMove(session, directory, javaHome) {
     const plan = await move('dest.pkg');
     assert.deepEqual(plan.conflicts, []);
     assert.equal(plan.files.length, 4);
+    assert.deepEqual(plan.affectedTypes, ['old.Entry', 'old.Entry$Inner']);
     await accept(plan);
     assert.ok(source.has(target) && !source.has(file));
     assert.match(source.get(target), /^\/\/ 🪐\r\npackage dest\.pkg; \/\/ keep\r\n\r\nimport old\.Helper;/);

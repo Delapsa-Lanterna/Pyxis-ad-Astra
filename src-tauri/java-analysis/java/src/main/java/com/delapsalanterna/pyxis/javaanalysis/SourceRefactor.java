@@ -2,6 +2,7 @@ package com.delapsalanterna.pyxis.javaanalysis;
 
 import com.google.gson.*;
 import java.util.*;
+import org.eclipse.jdt.core.dom.ITypeBinding;
 
 /** Plans edits without modifying either the source directories or their working copies. */
 final class SourceRefactor {
@@ -25,9 +26,9 @@ final class SourceRefactor {
     else if (request.purpose().equals("changeSignature"))
       SourceSignature.plan(project, request, file, edits, result, conflicts);
     else if (request.purpose().equals("moveType"))
-      SourceMove.plan(project, request, file, edits, moves, conflicts);
+      SourceMove.plan(project, request, file, edits, moves, result, conflicts);
     else if (request.purpose().equals("rename"))
-      SourceRename.plan(project, request, file, edits, moves, conflicts);
+      SourceRename.plan(project, request, file, edits, moves, result, conflicts);
     else throw new IllegalArgumentException("Unknown source assistance purpose");
     JsonArray files = new JsonArray();
     if (conflicts.isEmpty() && !result.has("choices"))
@@ -45,6 +46,18 @@ final class SourceRefactor {
     result.add("files", files);
     result.add("conflicts", Protocol.JSON.toJsonTree(conflicts));
     return result;
+  }
+
+  static void reportTypes(JsonObject result, ITypeBinding type) {
+    if (type.isTypeVariable() || type.isLocal()) return;
+    JsonArray names = new JsonArray();
+    collectTypes(names, type);
+    result.add("affectedTypes", names);
+  }
+
+  private static void collectTypes(JsonArray names, ITypeBinding type) {
+    names.add(type.getBinaryName());
+    for (var member : type.getDeclaredTypes()) collectTypes(names, member);
   }
 
   private SourceRefactor() {}

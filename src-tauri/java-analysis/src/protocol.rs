@@ -389,6 +389,8 @@ pub struct Assistance {
     pub actions: Vec<String>,
     #[serde(default)]
     pub parameters: Vec<String>,
+    #[serde(default)]
+    pub affected_types: Vec<String>,
     pub argument: u32,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]

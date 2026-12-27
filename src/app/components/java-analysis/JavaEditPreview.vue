@@ -2,11 +2,12 @@
   <div class="code-review">
     <div class="action-group">
       <strong>{{ actions.title.value }}</strong>
-      <span v-if="plan.purpose === 'moveType'" class="ui-text-muted">同步工程中的 Java 引用，请核对配置文件和字符串中的完整类名</span>
+      <span v-if="plan.affectedTypes?.length" class="ui-text-muted">本次只修改 Java 源码，配置和字符串中的类名需手动更新</span>
       <span v-if="plan.purpose === 'implement'" class="ui-text-muted">生成方法骨架，请按插件逻辑填写方法体</span>
       <span>{{ plan.files.length }} 个文件 · {{ items.length }} 处修改</span>
       <span v-if="actions.stale.value" class="ui-notice" role="status">来源已变化，请重新生成预览</span>
     </div>
+    <slot v-if="plan.affectedTypes?.length" name="configuration" :type-name="plan.affectedTypes" />
     <template v-if="plan.parameters?.length">
       <span class="ui-text-muted">按新顺序排列参数。修改范围为当前工程中已解析的声明与调用，请另外核对外部使用者。</span>
       <div v-for="(id, index) in actions.order.value" :key="id" class="action-group">

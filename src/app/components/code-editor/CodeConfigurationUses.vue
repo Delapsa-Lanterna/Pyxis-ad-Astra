@@ -1,18 +1,28 @@
 <template>
   <section aria-label="配置引用">
     <div class="ui-control-between">
-      <h3 class="code-region-title" :title="name">配置引用 · {{ pending ? '读取中' : index ? matches.length : '未就绪' }}</h3>
-      <n-button size="tiny" quaternary :disabled="pending" aria-label="刷新配置引用" @click="catalog.refresh">刷新</n-button>
+      <h3 class="code-region-title" :title="names.join(', ')">配置引用 · {{ pending ? '读取中' : index ? count : '未就绪' }}</h3>
+      <div class="action-group">
+        <n-button
+          v-if="Array.isArray(name) && count"
+          size="tiny"
+          :aria-expanded="expanded"
+          :aria-label="expanded ? '收起配置引用' : '展开配置引用'"
+          @click="expanded = !expanded"
+          >{{ expanded ? '收起' : '展开' }}</n-button
+        >
+        <n-button size="tiny" quaternary :disabled="pending" aria-label="刷新配置引用" @click="catalog.refresh">刷新</n-button>
+      </div>
     </div>
     <details v-if="problems.length" class="ui-text-wrap code-warning">
       <summary>有 {{ problems.length }} 处未能解析，结果可能不完整</summary>
       <p v-for="(message, i) in problems" :key="i">{{ message }}</p>
     </details>
-    <JavaReferenceRows :items="matches" v-slot="{ item }">
+    <JavaReferenceRows v-if="!Array.isArray(name) || expanded" :items="matches" v-slot="{ item }">
       <button class="code-result-entry ui-button ui-control-button" :title="item.record.relative + ' · ' + item.field" @click="open(item)">
         <span class="code-location">
           <span
-            ><strong>{{ label(item) }}</strong> · {{ item.field }}</span
+            ><strong>{{ label(item) }}</strong> · {{ item.field }}<template v-if="names.length > 1"> · {{ item.type }}</template></span
           >
           <span class="ui-text-muted"
             >{{ item.record.source.label }} · {{ item.record.relative }} · {{ item.record.draft ? '本窗草稿 · ' : ''
@@ -24,7 +34,7 @@
   </section>
 </template>
 <script setup lang="ts">
-import { computed, onScopeDispose } from 'vue';
+import { computed, onScopeDispose, ref } from 'vue';
 import JavaReferenceRows from '@/app/components/java-analysis/JavaReferenceRows.vue';
 import type { useCodeConfiguration } from '@/app/composables/code-editor/use-code-configuration';
 import type { ScriptUse } from '@/app/composables/code-editor/code-script-uses';
@@ -34,13 +44,16 @@ import { locateConfiguration } from '@/app/composables/code-editor/use-code-conf
 
 const { catalog, name, analysis } = defineProps<{
   catalog: ReturnType<typeof useCodeConfiguration>;
-  name: string;
+  name: string | string[];
   analysis: ReturnType<typeof useJavaEditor>;
 }>();
 const { index, problems, pending } = catalog;
 onScopeDispose(catalog.retain());
 const feedback = useAppFeedback();
-const matches = computed<ScriptUse[]>(() => index.value?.get(name) ?? []);
+const names = computed(() => (typeof name === 'string' ? [name] : name));
+const expanded = ref(false);
+const count = computed(() => names.value.reduce((total, type) => total + (index.value?.get(type)?.length ?? 0), 0));
+const matches = computed(() => names.value.flatMap((type) => (index.value?.get(type) ?? []).map((item) => ({ ...item, type }))));
 const states = { active: '生效', hidden: '已覆盖', external: '后序引用', duplicate: '同层重号', unknown: '组合失败' };
 function label({ record }: ScriptUse) {
   const target = record.target;

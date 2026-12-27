@@ -10,12 +10,17 @@ export async function verifySourceActions(page, output) {
   await surface.fill('class Orbit {}\r\n');
   await editor.getByRole('button', { name: '保存', exact: true }).click();
   await editor.locator('footer').filter({ hasText: '已保存' }).waitFor();
-  await page.evaluate(() => {
+  const originals = await page.evaluate(() => {
     const workspace = Reflect.get(globalThis, 'browserWorkspace');
     const project = workspace.projects.find(
       /** @param {{manifest:{modRoot:string}}} entry */ (entry) => entry.manifest.modRoot.endsWith('/code_sample'),
     );
     const file = project.manifest.modRoot + '/src/Third.java';
+    const configs = [
+      ['/mod_info.json', JSON.stringify({ id: 'code_sample', name: 'Third', modPlugin: 'Orbit' })],
+      ['/data/config/settings.json', JSON.stringify({ plugins: { mover: 'Third', nested: 'Orbit$Effect', unrelated: 'Orbit$Unrelated' } })],
+    ];
+    for (const [path, text] of configs) project.textFiles.set(project.manifest.modRoot + path, text);
     const common = {
       assistance: true,
       project: 'fixture',
@@ -72,6 +77,7 @@ export async function verifySourceActions(page, output) {
     workspace.javaQueries.assists.set(file + ':moveType', {
       ...common,
       purpose: 'moveType',
+      affectedTypes: ['Third'],
       files: [
         {
           file,
@@ -90,7 +96,16 @@ export async function verifySourceActions(page, output) {
     workspace.javaQueries.assists.set(file + ':rename', {
       ...common,
       purpose: 'rename',
-      files: [{ file, version: 1, source: 'class Orbit {}\n', target: null, edits: [{ from: 6, to: 11, text: 'Beacon' }] }],
+      affectedTypes: ['Orbit', 'Orbit$Effect'],
+      files: [
+        {
+          file,
+          version: 1,
+          source: 'class Orbit { static class Effect {} }\n',
+          target: null,
+          edits: [{ from: 6, to: 11, text: 'Beacon' }],
+        },
+      ],
     });
     workspace.javaQueries.assists.set(file + ':signature', {
       ...common,
@@ -107,6 +122,7 @@ export async function verifySourceActions(page, output) {
       purpose: 'imports',
       choices: [{ name: 'List', candidates: ['java.util.List', 'java.awt.List'] }],
     });
+    return configs;
   });
   await surface.fill('');
   await surface.pressSequentially('val');
@@ -162,6 +178,23 @@ export async function verifySourceActions(page, output) {
   await packageName.fill('alpha');
   await packageName.press('Enter');
   await editor.getByText(/目标路径：.*alpha\/Third.java/).waitFor();
+  const impact = editor.getByRole('region', { name: '修改预览' }).getByRole('region', { name: '配置引用' });
+  async function showImpact(/** @type {number} */ count) {
+    const header = impact.getByRole('heading', { name: '配置引用 · ' + count, exact: true });
+    await header.waitFor();
+    const position = await header.evaluate((node) => {
+      const pane = node.closest('[aria-label="修改预览"]');
+      if (!pane) throw new Error('配置引用应位于修改预览中');
+      const box = node.getBoundingClientRect(),
+        frame = pane.getBoundingClientRect();
+      return { top: box.top - frame.top, bottom: frame.bottom - box.bottom };
+    });
+    assert.ok(position.top >= 0 && position.bottom >= 0, JSON.stringify(position));
+    await impact.getByRole('button', { name: '展开配置引用' }).click();
+  }
+  await showImpact(1);
+  await impact.getByRole('button', { name: /plugins.*mover.*settings\.json/ }).waitFor();
+  assert.equal(await impact.locator('button.code-result-entry').count(), 1);
   await editor.getByRole('button', { name: '接纳整批修改', exact: true }).click();
   await surface.filter({ hasText: 'package alpha;' }).waitFor();
   await surface.press('Control+z');
@@ -184,14 +217,22 @@ export async function verifySourceActions(page, output) {
   await editor.getByText('来源已变化，请重新生成预览').waitFor();
   assert.equal(await apply.isDisabled(), true);
   await editor.getByRole('button', { name: '取消', exact: true }).click();
-  await surface.fill('class Orbit {}\r\n');
+  await surface.fill('class Orbit { static class Effect {} }\r\n');
   await editor.getByRole('button', { name: 'Java 操作', exact: true }).click();
   await editor.getByRole('textbox', { name: '重命名的新名称' }).fill('Beacon');
   await editor.getByRole('button', { name: '预览重命名', exact: true }).click();
   await editor.getByRole('region', { name: '修改预览' }).waitFor();
   await editor.getByRole('button', { name: '行 1，列 7', exact: true }).waitFor();
-  assert.equal(await editor.getByLabel('原文', { exact: true }).innerText(), 'class Orbit {}');
-  assert.equal(await editor.getByLabel('修改后', { exact: true }).innerText(), 'class Beacon {}');
+  await showImpact(2);
+  await impact.getByRole('button', { name: /modPlugin.*mod_info\.json/ }).waitFor();
+  await impact.getByRole('button', { name: /plugins.*nested.*settings\.json/ }).waitFor();
+  assert.equal(await impact.locator('button.code-result-entry').count(), 2);
+  assert.match(await impact.innerText(), /Orbit\$Effect/);
+  await impact.getByRole('button', { name: '收起配置引用' }).click();
+  assert.equal(await impact.getByRole('listitem').count(), 0);
+  assert.match(await editor.getByRole('region', { name: '修改预览' }).innerText(), /手动更新/);
+  assert.equal(await editor.getByLabel('原文', { exact: true }).innerText(), 'class Orbit { static class Effect {} }');
+  assert.equal(await editor.getByLabel('修改后', { exact: true }).innerText(), 'class Beacon { static class Effect {} }');
   assert.match(await surface.innerText(), /class Orbit/);
   await editor.locator('.code-editor').screenshot({ path: join(output, 'java-preview.png') });
   await apply.click();
@@ -203,6 +244,13 @@ export async function verifySourceActions(page, output) {
   assert.match(await surface.innerText(), /class Beacon/);
   await editor.getByRole('button', { name: '保存', exact: true }).click();
   await editor.locator('footer').filter({ hasText: '已保存' }).waitFor();
+  const stored = await page.evaluate((configs) => {
+    const project = Reflect.get(globalThis, 'browserWorkspace').projects.find(
+      /** @param {{manifest:{modRoot:string}}} entry */ (entry) => entry.manifest.modRoot.endsWith('/code_sample'),
+    );
+    return configs.map(([path]) => [path, project.textFiles.get(project.manifest.modRoot + path)]);
+  }, originals);
+  assert.deepEqual(stored, originals);
   for (const theme of appThemes)
     for (const width of [800, 1280]) {
       await page.setViewportSize({ width, height: 900 });

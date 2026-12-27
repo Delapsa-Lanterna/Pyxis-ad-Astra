@@ -150,6 +150,7 @@ export interface JavaAssistance {
   conflicts: string[];
   actions?: JavaEditPurpose[];
   parameters?: string[];
+  affectedTypes?: string[];
 }
 
 export interface JavaManagementSnapshot {

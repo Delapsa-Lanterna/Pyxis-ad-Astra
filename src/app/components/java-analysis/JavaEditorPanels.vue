@@ -83,7 +83,9 @@
         <p v-for="item of actions.conflicts.value" :key="item" role="status">{{ item }}</p>
       </div>
       <p v-else-if="!actions.plan.value" class="ui-text-muted">选择 Java 修改操作后在此查看原文与改动</p>
-      <JavaEditPreview v-else :analysis="analysis" :plan="actions.plan.value" :actions="actions" />
+      <JavaEditPreview v-else :analysis="analysis" :plan="actions.plan.value" :actions="actions">
+        <template #configuration="{ typeName }"><slot name="configuration" :type-name="typeName" /></template>
+      </JavaEditPreview>
     </section>
     <slot v-else-if="selected === 'log'" name="log" />
     <section v-else :key="selected" class="code-results-content ui-content-fill ui-content-scroll">
