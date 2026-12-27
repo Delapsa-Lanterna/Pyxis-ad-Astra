@@ -60,6 +60,12 @@ export async function verifyEditors(page, output) {
     assert.ok(await control.getAttribute('aria-label'));
     assert.ok(await control.getAttribute('title'));
   }
+  // Switch anchors while the file path is still displayed. Its exit must not briefly show the next label.
+  await path.hover();
+  await editor
+    .getByRole('tooltip')
+    .filter({ hasText: /Third\.java$/ })
+    .waitFor();
   await editor.getByRole('button', { name: '查找与替换', exact: true }).hover();
   const tooltip = editor.getByRole('tooltip').filter({ hasText: '查找与替换' });
   await tooltip.waitFor();
@@ -87,17 +93,29 @@ export async function verifyEditors(page, output) {
   try {
     await fontSession.send('DOM.enable');
     await fontSession.send('CSS.enable');
-    const nodes = (await fontSession.send('DOM.getFlattenedDocument', { depth: -1, pierce: true })).nodes;
-    const node = nodes.find((node) => node.nodeName === 'SPAN' && node.attributes?.includes('tooltip'));
-    assert.ok(node);
-    fontEvidence.defaultGlyphs = (await fontSession.send('CSS.getPlatformFontsForNode', { nodeId: node.nodeId })).fonts;
+    /** @param {string} name */
+    async function tooltipFonts(name) {
+      await tooltip.screenshot({ path: join(output, 'tooltip-' + name + '.png'), animations: 'disabled' });
+      // Frontend node ids belong to the current DOM snapshot. Resolve the visible label after each settings change.
+      const { nodes } = await fontSession.send('DOM.getFlattenedDocument', { depth: -1, pierce: true });
+      const labels = nodes.filter((node) => node.nodeValue === '查找与替换').map((node) => node.parentId);
+      const node = nodes.find((node) => labels.includes(node.nodeId) && node.attributes?.includes('tooltip'));
+      assert.ok(node);
+      return (await fontSession.send('CSS.getPlatformFontsForNode', { nodeId: node.nodeId })).fonts;
+    }
+    const initialFonts = await tooltipFonts('default');
+    assert.equal(
+      initialFonts.reduce((count, font) => count + font.glyphCount, 0),
+      5,
+    );
+    fontEvidence.defaultGlyphs = initialFonts;
     await setFieldFont('SimSun');
     assert.ok(
       (
         await tooltip.evaluate((element) => /** @type {Window} */ (element.ownerDocument.defaultView).getComputedStyle(element).fontFamily)
       ).startsWith('SimSun'),
     );
-    const customFonts = (await fontSession.send('CSS.getPlatformFontsForNode', { nodeId: node.nodeId })).fonts;
+    const customFonts = await tooltipFonts('simsun');
     assert.ok(customFonts.some((font) => font.familyName === 'SimSun' && font.glyphCount === 5));
     fontEvidence.customGlyphs = customFonts;
   } finally {

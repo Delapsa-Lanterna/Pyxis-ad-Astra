@@ -22,12 +22,14 @@ const text = ref(''),
   show = ref(false);
 const point = ref({ x: 0, y: 0 });
 let anchor: Element | null = null;
+let anchorTitle = '';
 let timer: ReturnType<typeof setTimeout>;
 const observer = new MutationObserver(() => {
   const title = anchor!.getAttribute('title');
   observer.disconnect();
   if (title) {
-    text.value = title;
+    anchorTitle = title;
+    if (show.value) text.value = title;
     suppressTitle();
   } else {
     anchor = null;
@@ -41,7 +43,7 @@ function dismiss() {
 function close() {
   dismiss();
   observer.disconnect();
-  if (anchor?.getAttribute('title') === '') anchor.setAttribute('title', text.value);
+  if (anchor?.getAttribute('title') === '') anchor.setAttribute('title', anchorTitle);
   anchor = null;
 }
 function suppressTitle() {
@@ -54,12 +56,15 @@ function open(event: MouseEvent) {
   close();
   if (closing?.value || !target?.getAttribute('title') || target.closest('[inert]')) return;
   anchor = target;
-  text.value = target.getAttribute('title')!;
+  anchorTitle = target.getAttribute('title')!;
   suppressTitle();
-  point.value = { x: event.clientX, y: event.clientY + 16 };
+  // 旧提示淡出期间保留原来的位置和文字，等新目标真正显示时再一起切换。
+  const position = { x: event.clientX, y: event.clientY + 16 };
   timer = setTimeout(() => {
-    if (anchor!.isConnected) show.value = true;
-    else close();
+    if (!anchor!.isConnected) return close();
+    text.value = anchorTitle;
+    point.value = position;
+    show.value = true;
   }, 400);
 }
 function leave(event: MouseEvent) {
