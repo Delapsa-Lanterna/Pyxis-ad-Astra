@@ -72,3 +72,46 @@ it('tracks ordered declarations by raw offset through a long outline and repeate
   }
   expect(symbolIndex(entries, text.length)).toBe(4999);
 });
+
+it('locates interface constants, annotation types and elements without indexing their initializers', () => {
+  const raw =
+    '// 🚀\r\ninterface Ship { int LOW=1, HIGH=LOW+1; @Deprecated @interface Slot { String id() default "HIGH"; int limit() default LOW; } }';
+  const entries = sourceSymbols(readTextContent(raw), 'java');
+  const expected = [
+    ['Ship', 0],
+    ['LOW', 1],
+    ['HIGH', 1],
+    ['Slot', 1],
+    ['id', 2],
+    ['limit', 2],
+  ] as const;
+  expect(entries.map(({ name, depth, range }) => [name, depth, range.start, raw.slice(range.start, range.end)])).toEqual(
+    expected.map(([name, depth]) => [name, depth, raw.indexOf(name), name]),
+  );
+  const doc = raw.replace('\r\n', '\n');
+  const state = EditorState.create({ doc, extensions: javaLanguage, selection: { anchor: doc.indexOf('default LOW') } });
+  expect(javaBreadcrumb(state)).toBe('Ship › Slot › limit');
+});
+it.each([
+  [
+    'kotlin',
+    'tasks.register<org.gradle.jvm.tasks.Jar>("deploy") {}\r\nval source by tasks.registering(Jar::class)\r\nfun prepare() {}',
+    ['deploy', 'source', 'prepare'],
+  ],
+  [
+    'groovy',
+    'task buildMod(type:Jar) {}\r\ntasks.create(name: "deploy", type: Jar)\r\ndef prepare() {}',
+    ['buildMod', 'deploy', 'prepare'],
+  ],
+] as const)('jumps to the task name in %s build scripts and preserves separate declarations', (mode, script, expected) => {
+  const raw = '// tasks.register("decoy")\r\n' + script;
+  const entries = sourceSymbols(readTextContent(raw), mode);
+  expect(entries.map(({ name, range }) => [name, raw.slice(range.start, range.end)])).toEqual(
+    expected.map((name) => [name, name === 'deploy' ? '"deploy"' : name]),
+  );
+});
+
+it('keeps unrelated function arguments out of Gradle task navigation', () => {
+  const script = 'val create = file("lib.jar")\nval register = getProperty("skip")\ntasks.register<Jar>("release") {}';
+  expect(sourceSymbols(readTextContent(script), 'kotlin').map((entry) => entry.name)).toEqual(['create', 'register', 'release']);
+});

@@ -38,7 +38,8 @@ export const outlineNames: Record<TextSyntax, string> = {
   plain: '文本标题',
 };
 
-const javaScope = /^(?:Class|Method|(?:Compact)?Constructor|Interface|Enum|Record|AnnotationType)Declaration$/;
+const javaScope = /^(?:Class|Method|(?:Compact)?Constructor|Interface|Enum|Record|AnnotationType(?:Element)?)Declaration$/;
+const declarationTag = (owner: string) => (owner.startsWith('AnnotationType') ? 'Identifier' : 'Definition');
 
 // 只沿当前增量树向上找。声明名的定位范围不包含方法体，按上一条大纲推断会跨越右花括号。
 export function javaBreadcrumb(state: EditorState) {
@@ -46,7 +47,7 @@ export function javaBreadcrumb(state: EditorState) {
   const current = syntaxTree(state).resolveInner(state.selection.main.head, 1);
   for (let node: typeof current | null = current; node; node = node.parent) {
     if (!javaScope.test(node.name)) continue;
-    const name = node.getChild('Definition');
+    const name = node.getChild(declarationTag(node.name));
     if (name) names.push(state.sliceDoc(name.from, name.to));
   }
   return names.reverse().join(' › ');
@@ -75,17 +76,21 @@ export function sourceSymbols(content: TextContent, mode: TextSyntax): CodeSymbo
     const language = mode === 'java' ? javaLanguage : textStream(mode);
     const input = mode === 'csv' ? text.line(1).text : new DocInput(text);
     const tree = language.parser.parse(input);
+    const script = mode === 'kotlin' || mode === 'groovy';
     let depth = 0,
       scriptName = false;
+    let registration = -1,
+      taskArgument = false;
     tree.iterate({
       enter(item) {
         const { name: tag, from, to } = item;
         if (tag === 'Document' || tag === 'Program') return;
         if (mode === 'java') {
-          if (tag !== 'Definition') return;
+          if (tag !== 'Definition' && tag !== 'Identifier') return;
           let owner = item.node.parent;
           if (owner?.name === 'VariableDeclarator') owner = owner.parent;
-          if (!owner || !(javaScope.test(owner.name) || owner.name === 'FieldDeclaration' || owner.name === 'EnumConstant')) return;
+          if (!owner || !(javaScope.test(owner.name) || /^(?:FieldDeclaration|ConstantDeclaration|EnumConstant)$/.test(owner.name))) return;
+          if (tag !== declarationTag(owner.name) || (tag === 'Identifier' && owner.getChild(tag)?.from !== from)) return;
           let level = 0;
           for (let parent = owner.parent; parent; parent = parent.parent)
             if (/^(?:Class|Interface|Enum|Record|AnnotationType)Body$/.test(parent.name)) level++;
@@ -94,6 +99,8 @@ export function sourceSymbols(content: TextContent, mode: TextSyntax): CodeSymbo
         }
         const word = text.sliceString(from, to);
         if (tag === 'bracket') {
+          taskArgument = registration >= 0 && word === '(' && /^\s*(?:<[^;=(){}]+>\s*)?$/.test(text.sliceString(registration, from));
+          registration = -1;
           depth = Math.max(0, depth + ('[{('.includes(word) ? 1 : -1));
           return;
         }
@@ -104,12 +111,23 @@ export function sourceSymbols(content: TextContent, mode: TextSyntax): CodeSymbo
         }
         if (tag === 'angleBracket') depth = Math.max(0, depth - 1);
         if (tag === 'comment') return;
-        const script = mode === 'kotlin' || mode === 'groovy';
-        if (tag === 'propertyName' || (script && (scriptName || /^(?:plugins|dependencies|repositories)$/.test(word)))) {
+        // Gradle 的 register<任务类型>(名称) 和 create(name: 名称) 都在实参中提供任务名。
+        const taskName = taskArgument && tag === 'string';
+        if (word !== 'name') taskArgument = false;
+        if (
+          tag === 'propertyName' ||
+          taskName ||
+          (script && ((scriptName && tag !== 'keyword') || /^(?:plugins|dependencies|repositories)$/.test(word)))
+        ) {
           const label = word.replace(/^["']|["']$/g, '');
           add(label, tag, Math.max(0, depth - Number(mode === 'json')), from, to);
         }
-        scriptName = script && /^(?:task|fun|def|val|var|register|create|class|interface|object)$/.test(word);
+        scriptName =
+          script &&
+          tag === 'keyword' &&
+          /^(?:task|fun|def|val|var|class|interface|object)$/.test(word) &&
+          !(word === 'class' && text.sliceString(Math.max(0, from - 2), from) === '::');
+        if (script && (word === 'register' || word === 'create')) registration = to;
       },
     });
   }
