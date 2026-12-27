@@ -198,6 +198,8 @@ impl Options {
 
 struct Runtime {
     options: Options,
+    #[cfg(windows)]
+    desktop_project: project_session::DesktopProject,
     persistent: bool,
     java_ready: bool,
     sessions: Vec<ProjectManifest>,
@@ -209,6 +211,8 @@ impl Runtime {
     fn new(options: Options, persistent: bool) -> Self {
         Self {
             options,
+            #[cfg(windows)]
+            desktop_project: project_session::DesktopProject::default(),
             persistent,
             java_ready: false,
             sessions: Vec::new(),
@@ -523,7 +527,7 @@ fn dispatch_request(
     let mut result = if runtime.options.desktop && !matches!(tool.operation, Operation::Schema) {
         #[cfg(windows)]
         {
-            desktop::forward(&runtime.options, tool, input, &runtime.cancelled)?
+            desktop::forward(runtime, tool, input)?
         }
         #[cfg(not(windows))]
         {

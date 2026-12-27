@@ -22,6 +22,8 @@ pub use paths::*;
 pub(crate) use project_bridge::{
     ConfirmPublish, ProjectBridge, call_project_bridge, start_project_bridge,
 };
+#[cfg(windows)]
+pub(crate) use project_ownership::DirectoryId;
 pub(crate) use project_ownership::{
     ProjectOwnership, project_directory_identity, try_claim_project,
 };

@@ -1,5 +1,5 @@
 //! Each local named-pipe connection carries one request and one response.
-use super::project_ownership::{self, ProjectOwnership};
+use super::project_ownership::{DirectoryId, ProjectOwnership};
 use crate::diagnostics;
 use crate::errors::{AppError, AppResult};
 use channel::Channel;
@@ -7,7 +7,6 @@ use security::Peer;
 use serde_json::{Value, json};
 use std::io::{Error, ErrorKind, Result as IoResult, Write};
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
-use std::path::Path;
 use std::process;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -112,13 +111,13 @@ fn client_error(stage: &'static str, error: &Error) -> AppError {
 /// Sends a single request to the owner of an authorized root. Only a missing
 /// listener returns None. A lost reply after transmission is never retried.
 pub(crate) fn call_project_bridge(
-    root: &Path,
+    target: DirectoryId,
     request: &Value,
     timeout: Duration,
     cancelled: &AtomicBool,
 ) -> AppResult<Option<Value>> {
     let end = Instant::now() + timeout.min(MAX_WAIT);
-    let name = project_ownership::project_pipe_name(root)?;
+    let name = target.pipe_name();
     let packet = encode(request, REQUEST_LIMIT)
         .map_err(|error| client_error("bridge.request_too_large", &error))?;
     let Some(pipe) =

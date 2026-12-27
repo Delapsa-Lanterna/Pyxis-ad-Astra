@@ -50,28 +50,79 @@ pub fn ensure_session_mod_scope(scope: &impl SessionModScope) -> AppResult<()> {
 /// Resolve only the directory explicitly granted by the external caller.
 pub(crate) fn external_mod_root(path: &str) -> AppResult<PathBuf> {
     let boundary = FsRootBoundary::new(Path::new(path), "mod root")?;
-    let root = boundary.root();
+    require_descriptor(boundary.root())?;
+    Ok(boundary.root().to_path_buf())
+}
+
+fn require_descriptor(root: &Path) -> AppResult<()> {
     if !project::is_mod_root(root) {
         return Err(
             AppError::message("project.descriptor_missing", "项目目录缺少 mod_info.json")
                 .at_path(root),
         );
     }
-    Ok(root.to_path_buf())
+    Ok(())
 }
 
-/// Only contact the desktop owner of the exact authorized project.
 #[cfg(windows)]
-pub(crate) fn request_desktop_project(
-    path: &str,
-    request: &Value,
-    cancelled: &AtomicBool,
-) -> AppResult<Value> {
-    let root = external_mod_root(path)?;
-    io::call_project_bridge(&root, request, Duration::from_secs(60), cancelled)?.ok_or_else(|| {
+#[derive(Default)]
+pub(crate) enum DesktopProject {
+    #[default]
+    Unbound,
+    Bound(io::DirectoryId),
+    Expired,
+}
+
+#[cfg(windows)]
+impl DesktopProject {
+    fn expire(&mut self) -> AppError {
+        *self = Self::Expired;
         AppError::message(
-            "bridge.not_open",
-            "Open this project in the desktop application before using --context desktop",
+            "session.root_changed",
+            "项目目录已更换，请重新启动桌面协作会话",
         )
-    })
+    }
+
+    pub(crate) fn request(
+        &mut self,
+        path: &str,
+        mut request: Value,
+        cancelled: &AtomicBool,
+    ) -> AppResult<Value> {
+        if matches!(self, Self::Expired) {
+            return Err(self.expire());
+        }
+        let path = Path::new(path);
+        let resolve = || {
+            let boundary = FsRootBoundary::new(path, "mod root")?;
+            let id = io::DirectoryId::resolve(boundary.root())?;
+            Ok::<_, AppError>((boundary, id))
+        };
+        let (boundary, id) = match resolve() {
+            Ok(pair) => pair,
+            Err(error)
+                if matches!(self, Self::Bound(_))
+                    && (matches!(error.code(), "path.link_rejected" | "path.not_directory")
+                        || !path.try_exists()?) =>
+            {
+                return Err(self.expire());
+            }
+            Err(error) => return Err(error),
+        };
+        if matches!(self, Self::Bound(expected) if *expected != id) {
+            return Err(self.expire());
+        }
+        require_descriptor(boundary.root())?;
+        *self = Self::Bound(id);
+        // Both the endpoint and the receiver's ownership check use the same lookup.
+        request["projectIdentity"] = json!(id.bytes());
+        io::call_project_bridge(id, &request, Duration::from_secs(60), cancelled)?.ok_or_else(
+            || {
+                AppError::message(
+                    "bridge.not_open",
+                    "Open this project in the desktop application before using --context desktop",
+                )
+            },
+        )
+    }
 }

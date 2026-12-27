@@ -97,6 +97,7 @@
 - `src-tauri/src/services/project/resources/media_cache.rs`：正式设置接纳时配置后端媒体预算，向性能监视交付导出时的用量读取能力。
 - `src-tauri/src/services/project/session.rs`：会话打开、关闭、内容更新与内部登记及就绪访问能力交付。
 - `src-tauri/src/services/project/session/references.rs`：桌面已接纳的引用来源顺序。
+- `src-tauri/src/services/project/session/registry.rs`：桌面协作授权目录与当前会话占用身份的核对。
 - `src-tauri/src/services/project_sync.rs`：项目保存队列、完整会话释放、结果发布和未完成工作寿命。
 - `src-tauri/src/services/project_sync/source_changes.rs`：根订阅角色与寿命、来源状态、合并批次、后台排队及 Core 分发。
 - `src-tauri/src/services/windows.rs`：原生窗口能力，拥有身份登记、创建复用、目标占用、实例交接与关闭等待。
@@ -261,8 +262,7 @@
 
 ### 复制 MCP 提示词
 
-1. 主窗口在工作区菜单或标题栏右键菜单选择复制 MCP 提示词，收起菜单并保留当前页面。
-2. 原生命令返回当前程序完整路径，窗口组装独立与桌面模式、提案交接和写后复核的中文指引与 MCP stdio 参数，写入系统剪贴板后提示实际结果。
+主窗口在工作区菜单或标题栏右键菜单选择复制 MCP 提示词，收起菜单并保留当前页面。原生命令返回当前程序完整路径，窗口组装独立与桌面模式、提案交接和写后复核的中文指引与 MCP stdio 参数，写入系统剪贴板后提示实际结果。
 
 ### 桌面外部写入
 

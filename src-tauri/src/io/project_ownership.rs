@@ -29,7 +29,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 use windows_sys::Win32::System::Threading::{CreateMutexExW, SYNCHRONIZATION_SYNCHRONIZE};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-struct DirectoryId {
+pub(crate) struct DirectoryId {
     volume: u64,
     file: u128,
 }
@@ -73,7 +73,12 @@ pub(crate) fn project_directory_identity(root: &Path) -> AppResult<[u8; 24]> {
 }
 
 impl DirectoryId {
-    fn bytes(self) -> [u8; 24] {
+    #[cfg(windows)]
+    pub(crate) fn resolve(root: &Path) -> AppResult<Self> {
+        project_directory(root).map(|(_, id)| id)
+    }
+
+    pub(crate) fn bytes(self) -> [u8; 24] {
         let mut key = [0u8; 24];
         key[..8].copy_from_slice(&self.volume.to_le_bytes());
         key[8..].copy_from_slice(&self.file.to_le_bytes());
@@ -123,7 +128,7 @@ impl DirectoryId {
         )
     }
 
-    fn pipe_name(self) -> String {
+    pub(super) fn pipe_name(self) -> String {
         format!(r"\\.\pipe\{}", self.name())
     }
 }
@@ -133,12 +138,6 @@ impl ProjectOwnership {
     pub(super) fn pipe_name(&self) -> String {
         self.id.pipe_name()
     }
-}
-
-#[cfg(windows)]
-pub(super) fn project_pipe_name(root: &Path) -> AppResult<String> {
-    let (_directory, id) = project_directory(root)?;
-    Ok(id.pipe_name())
 }
 
 /// Claims an already authorized directory. Local callers share the lease across threads.

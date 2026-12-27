@@ -14,6 +14,7 @@ use tauri::AppHandle;
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Request {
     version: String,
+    project_identity: [u8; 24],
     access: Access,
     delete: bool,
     replace: bool,
@@ -21,12 +22,12 @@ struct Request {
     input: Value,
 }
 
-fn context(root: &str, access: Access) -> AppResult<(Runtime, Vec<String>)> {
+fn context(root: &str, request: &Request) -> AppResult<(Runtime, Vec<String>)> {
     let projects = project::registered_manifests(root, ResourceSource::Mod)?;
     let current = projects
         .first()
         .ok_or_else(|| AppError::message("bridge.not_open", "The desktop project has closed"))?;
-    project::ensure_project_session_mod_root(&current.session_id, root)?;
+    project::ensure_desktop_project(&current.session_id, root, request.project_identity)?;
     let ids = projects
         .iter()
         .map(|project| project.session_id.clone())
@@ -49,7 +50,7 @@ fn context(root: &str, access: Access) -> AppResult<(Runtime, Vec<String>)> {
     let options = Options {
         desktop: true,
         project: Some(current.mod_root.clone()),
-        access,
+        access: request.access,
         order: Some(position),
         ..Options::default()
     };
@@ -68,7 +69,7 @@ fn handle(
     if request.version != VERSION {
         return Err(argument("Desktop version mismatch"));
     }
-    let (mut runtime, ids) = context(root, request.access)?;
+    let (mut runtime, ids) = context(root, &request)?;
     let tool = capabilities(&runtime.options, runtime.persistent)
         .into_iter()
         .find(|item| item.name == request.name)
@@ -83,7 +84,7 @@ fn handle(
         return execute_local(&mut runtime, &tool, &request.input, None);
     }
     app_lifecycle::with_external_write_guard(app, &ids, |guard| {
-        let (mut desktop, registered) = context(root, request.access)?;
+        let (mut desktop, registered) = context(root, &request)?;
         if registered != ids {
             return Err(AppError::message(
                 "bridge.busy",
@@ -111,5 +112,47 @@ pub(crate) fn desktop_request(
     match handle(app, root, request, confirm) {
         Ok(value) => json!({"result":value}),
         Err(error) => json!({"error":error}),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Request, VERSION, context};
+    use crate::io;
+    use crate::services::project::test_support::project_workspace;
+    use crate::services::project::{PerformanceTrace, open_project_session_traced};
+    use crate::test_support;
+    use serde_json::json;
+    use std::fs;
+
+    #[test]
+    fn the_desktop_rechecks_the_authorized_identity_after_handoff() {
+        if test_support::isolated_test() {
+            return;
+        }
+        let work = project_workspace("desktop_handoff");
+        let root = work.join("project");
+        fs::create_dir(&root).unwrap();
+        let mut request: Request = serde_json::from_value(json!({
+            "version":VERSION,"projectIdentity":io::project_directory_identity(&root).unwrap(),
+            "access":"read","delete":false,"replace":false,"name":"project_inspect","input":{}
+        }))
+        .unwrap();
+        fs::rename(&root, work.join("moved")).unwrap();
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("mod_info.json"), "{}").unwrap();
+        let project =
+            open_project_session_traced(&root, None, &mut PerformanceTrace::new("fixture"))
+                .unwrap();
+        let Err(error) = context(&project.mod_root, &request) else {
+            panic!("a request for a different project reached the new owner");
+        };
+        assert_eq!(error.code(), "session.root_changed");
+        request.project_identity = io::project_directory_identity(&root).unwrap();
+        assert_eq!(
+            context(&project.mod_root, &request).unwrap().1,
+            [project.session_id]
+        );
+        work.close().unwrap();
     }
 }

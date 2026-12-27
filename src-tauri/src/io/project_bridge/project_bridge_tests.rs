@@ -1,4 +1,5 @@
-use super::try_claim_project;
+use super::{DirectoryId, try_claim_project};
+use crate::errors::AppResult;
 use crate::io::{self, ProjectBridge};
 use crate::test_support::TestWorkspace;
 use serde_json::{Value, json};
@@ -19,6 +20,15 @@ const PROBE_ROOT: &str = "PYXIS_TEST_PROJECT_BRIDGE_ROOT";
 const PROBE_PIPE: &str = "PYXIS_TEST_PROJECT_BRIDGE_PIPE";
 const WAIT: Duration = Duration::from_secs(10);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+fn call(
+    root: &Path,
+    request: &Value,
+    timeout: Duration,
+    cancelled: &AtomicBool,
+) -> AppResult<Option<Value>> {
+    io::call_project_bridge(DirectoryId::resolve(root)?, request, timeout, cancelled)
+}
 
 fn child(exe: &Path, root: &Path, pipe: &str) -> String {
     let output = Command::new(exe)
@@ -48,7 +58,7 @@ fn another_process_can_reach_the_desktop_owning_the_physical_project() {
         eprintln!("DESKTOP_PID={pid}");
         drop(pipe);
         let request = json!({"text":"星界🚀".repeat(32_768)});
-        let result = io::call_project_bridge(Path::new(&root), &request, WAIT, &ACTIVE)
+        let result = call(Path::new(&root), &request, WAIT, &ACTIVE)
             .unwrap()
             .unwrap();
         assert_eq!(result["client"], process::id());
@@ -77,11 +87,7 @@ fn another_process_can_reach_the_desktop_owning_the_physical_project() {
     assert_ne!(calls.try_recv().unwrap(), process::id());
     assert!(calls.try_recv().is_err());
     drop(bridge);
-    assert!(
-        io::call_project_bridge(&work, &Value::Null, WAIT, &ACTIVE)
-            .unwrap()
-            .is_none()
-    );
+    assert!(call(&work, &Value::Null, WAIT, &ACTIVE).unwrap().is_none());
     drop(owner);
     work.close().unwrap();
 }
@@ -105,7 +111,7 @@ fn concurrent_calls_follow_a_renamed_directory_and_release_the_single_listener()
     fs::rename(&original, &root).unwrap();
     fs::create_dir(&original).unwrap();
     assert!(
-        io::call_project_bridge(&original, &Value::Null, WAIT, &ACTIVE)
+        call(&original, &Value::Null, WAIT, &ACTIVE)
             .unwrap()
             .is_none()
     );
@@ -119,9 +125,7 @@ fn concurrent_calls_follow_a_renamed_directory_and_release_the_single_listener()
         for (index, path) in paths.into_iter().enumerate() {
             scope.spawn(move || {
                 assert_eq!(
-                    io::call_project_bridge(&path, &json!(index), WAIT, &ACTIVE)
-                        .unwrap()
-                        .unwrap(),
+                    call(&path, &json!(index), WAIT, &ACTIVE).unwrap().unwrap(),
                     index
                 );
             });
@@ -131,9 +135,7 @@ fn concurrent_calls_follow_a_renamed_directory_and_release_the_single_listener()
     drop(bridge);
     let next = io::start_project_bridge(&owner, |_, _, _| json!("new")).unwrap();
     assert_eq!(
-        io::call_project_bridge(&root, &Value::Null, WAIT, &ACTIVE)
-            .unwrap()
-            .unwrap(),
+        call(&root, &Value::Null, WAIT, &ACTIVE).unwrap().unwrap(),
         "new"
     );
     drop(next);
@@ -158,9 +160,7 @@ fn a_request_timeout_is_uncertain_and_never_replays_or_blocks_listener_release()
     .unwrap();
     let request = json!({"id":123});
     thread::scope(|scope| {
-        let result = scope.spawn(|| {
-            io::call_project_bridge(&work, &request, Duration::from_millis(750), &ACTIVE)
-        });
+        let result = scope.spawn(|| call(&work, &request, Duration::from_millis(750), &ACTIVE));
         assert_eq!(calls.recv_timeout(WAIT).unwrap(), request);
         assert_eq!(
             result.join().unwrap().unwrap_err().code(),
@@ -193,28 +193,22 @@ fn sizes_are_bounded_on_both_sides_and_invalid_input_never_reaches_the_handler()
     .unwrap();
     let large = Value::String("x".repeat(8 * 1024 * 1024));
     assert_eq!(
-        io::call_project_bridge(&work, &large, WAIT, &ACTIVE)
-            .unwrap_err()
-            .code(),
+        call(&work, &large, WAIT, &ACTIVE).unwrap_err().code(),
         "bridge.request_too_large"
     );
     assert_eq!(
-        io::call_project_bridge(&work, &Value::Null, Duration::ZERO, &ACTIVE)
+        call(&work, &Value::Null, Duration::ZERO, &ACTIVE)
             .unwrap_err()
             .code(),
         "bridge.timeout"
     );
     assert!(calls.try_recv().is_err());
     assert_eq!(
-        io::call_project_bridge(&work, &Value::Null, WAIT, &ACTIVE)
-            .unwrap_err()
-            .code(),
+        call(&work, &Value::Null, WAIT, &ACTIVE).unwrap_err().code(),
         "bridge.uncertain"
     );
     assert_eq!(
-        io::call_project_bridge(&work, &json!("next"), WAIT, &ACTIVE)
-            .unwrap()
-            .unwrap(),
+        call(&work, &json!("next"), WAIT, &ACTIVE).unwrap().unwrap(),
         "ok"
     );
     assert_eq!(calls.try_iter().count(), 2);
@@ -233,7 +227,7 @@ fn a_different_executable_cannot_read_the_greeting_or_send_a_request() {
         let mut hello = [0; 1];
         assert!(matches!(pipe.read(&mut hello), Ok(0) | Err(_)));
         drop(pipe);
-        let result = io::call_project_bridge(
+        let result = call(
             Path::new(&root),
             &json!({"private":"do not send"}),
             WAIT,
@@ -321,7 +315,7 @@ fn the_pipe_rejects_forged_malformed_or_oversized_frames() {
         assert!(calls.try_recv().is_err());
     }
     assert_eq!(
-        io::call_project_bridge(&work, &json!("accepted"), WAIT, &ACTIVE)
+        call(&work, &json!("accepted"), WAIT, &ACTIVE)
             .unwrap()
             .unwrap(),
         "accepted"
@@ -352,9 +346,8 @@ fn a_disconnected_caller_cannot_publish_after_desktop_preparation() {
     })
     .unwrap();
     thread::scope(|scope| {
-        let client = scope.spawn(|| {
-            io::call_project_bridge(&work, &json!("write"), Duration::from_millis(750), &ACTIVE)
-        });
+        let client =
+            scope.spawn(|| call(&work, &json!("write"), Duration::from_millis(750), &ACTIVE));
         waiting.recv_timeout(WAIT).unwrap();
         assert_eq!(
             client.join().unwrap().unwrap_err().code(),
@@ -400,8 +393,7 @@ fn cancellation_is_sampled_at_publication_and_cannot_revoke_a_committed_write() 
     for cancel_before in [true, false] {
         let cancelled = AtomicBool::new(false);
         thread::scope(|scope| {
-            let client =
-                scope.spawn(|| io::call_project_bridge(&work, &json!("write"), WAIT, &cancelled));
+            let client = scope.spawn(|| call(&work, &json!("write"), WAIT, &cancelled));
             assert_eq!(stage.recv_timeout(WAIT).unwrap(), "prepared");
             if !cancel_before {
                 advance.send(()).unwrap();
@@ -421,7 +413,7 @@ fn cancellation_is_sampled_at_publication_and_cannot_revoke_a_committed_write() 
         });
         assert_eq!(count.load(Ordering::SeqCst), usize::from(!cancel_before));
         assert_eq!(
-            io::call_project_bridge(&work, &json!("read"), WAIT, &cancelled).unwrap(),
+            call(&work, &json!("read"), WAIT, &cancelled).unwrap(),
             Some(json!(true))
         );
     }

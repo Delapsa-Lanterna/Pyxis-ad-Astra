@@ -171,6 +171,18 @@ pub(crate) fn bind_project_bridge(
     Ok(())
 }
 
+#[cfg(windows)]
+pub(crate) fn ensure_desktop_project(id: &str, root: &str, expected: [u8; 24]) -> AppResult<()> {
+    let registered = session_handle(id)?;
+    if registered.ownership.as_ref().map(|owner| owner.identity()) != Some(expected) {
+        return Err(AppError::message(
+            "session.root_changed",
+            "桌面项目与已授权目录不一致，请重新启动桌面协作会话",
+        ));
+    }
+    super::ensure_project_session_mod_root(id, root)
+}
+
 pub(crate) fn registered_mod_session(root: &str) -> AppResult<Option<String>> {
     let root = windows_path_key(root);
     Ok(lock_registry()?
