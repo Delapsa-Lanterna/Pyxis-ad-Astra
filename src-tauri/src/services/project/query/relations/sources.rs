@@ -16,48 +16,6 @@ struct Layer {
     replace: bool,
 }
 
-// The first array in a path owns each complete element. Walk the surviving suffix
-// backwards from the actual merged length, so clear/color/music resets need no second merge.
-fn physical_origin(
-    layers: &[Layer],
-    effective: &Value,
-    keys: &[String],
-) -> Option<(usize, Vec<String>)> {
-    value_at(effective, keys)?;
-    if let Some(index) = layers.iter().rposition(|layer| layer.replace) {
-        return Some((index, keys.to_vec()));
-    }
-    let mut current = effective;
-    for (depth, key) in keys.iter().enumerate() {
-        if let Some(array) = current.as_array() {
-            let wanted = key.parse::<usize>().ok()?;
-            let mut end = array.len();
-            for (index, layer) in layers.iter().enumerate().rev() {
-                let Some(items) = value_at(&layer.data, &keys[..depth]).and_then(Value::as_array)
-                else {
-                    continue;
-                };
-                let header = usize::from(
-                    index > 0 && items.first().and_then(Value::as_str) == Some("core_clearArray"),
-                );
-                let start = end.checked_sub(items.len() - header)?;
-                if wanted >= start {
-                    let mut original = keys.to_vec();
-                    original[depth] = (wanted - start + header).to_string();
-                    return Some((index, original));
-                }
-                end = start;
-            }
-            return None;
-        }
-        current = current.get(key)?;
-    }
-    let last = layers
-        .iter()
-        .rposition(|layer| value_at(&layer.data, keys).is_some())?;
-    Some((last, keys.to_vec()))
-}
-
 fn compose(
     session: &mut ProjectSession,
     collection: Collection,
@@ -82,6 +40,7 @@ fn compose(
         ));
     }
     let effective = json_composition::compose_game_json(&composition, &local.data)?;
+    let origin = json_composition::physical_origin(&composition, &local.data, &effective, keys);
     let mut layers = Vec::with_capacity(composition.layers.len() + 1);
     for layer in composition.layers {
         let source = if layer.source.source == ResourceSource::Core {
@@ -104,7 +63,6 @@ fn compose(
         replace: composition.replace,
         ..local
     });
-    let origin = physical_origin(&layers, &effective, keys);
     let value = value_at(&effective, keys);
     let rows=layers.iter().enumerate().map(|(index,layer)|{
         let selected=origin.as_ref().filter(|(owner,_)|index==*owner);

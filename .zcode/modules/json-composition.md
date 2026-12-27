@@ -8,11 +8,12 @@ JSON 来源组合与覆盖模块维护 Starsector 有序 JSON 来源的有效内
 
 ### 拥有
 
-- `src-tauri/src/domain/json_composition.rs`：游戏 JSON 合并、排除字段、稀疏编辑及整体覆盖判定。
+- `src-tauri/src/domain/json_composition.rs`：游戏 JSON 合并、字段物理来源、排除字段、稀疏编辑及整体覆盖判定。
 - `src/domain/json-composition.ts`：前端内容组合、来源定位、稀疏编辑及覆盖撤销。
 
 ### 消费
 
+- `src-tauri/src/domain/schema.rs`：按实际父容器类型读取字段路径。
 - `src/shared/lib/json-edits.ts`：JSON 对象赋值、移除和整体数组差异。
 - `src/shared/lib/row-data.ts`：对象内容判定。
 - `src/shared/lib/stable-compare.ts`：JSON 内容相等判断。
@@ -21,7 +22,9 @@ JSON 来源组合与覆盖模块维护 Starsector 有序 JSON 来源的有效内
 
 ### 关联
 
+- `src-tauri/src/domain/variant_rules.rs`：装配预算、幅能与诊断字段的实际来源。
 - `src-tauri/src/services/project/query/json_layers.rs`：正式有序来源及版本读取。
+- `src-tauri/src/services/project/query/relations/sources.rs`：逐层解释字段的物理文件与原始路径。
 - `src-tauri/src/services/project/write/planned_json.rs`：按实际生效值生成稀疏覆盖并交付整体取代影响。
 - `src/test/fixtures/json-composition.json`：前后端共同的游戏合并样本。
 

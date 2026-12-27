@@ -1,3 +1,4 @@
+use crate::domain::schema::value_at;
 use crate::errors::{AppError, AppResult};
 use crate::models::JsonComposition;
 use serde_json::{Map, Value};
@@ -77,6 +78,56 @@ pub fn compose_game_json(composition: &JsonComposition, local: &Value) -> AppRes
         merge_game_json(&mut result, value, &composition.excluded)?;
     }
     Ok(result)
+}
+
+/// Resolves a merged path to a layer index and physical path. The local file
+/// follows all inherited layers. An array owns each complete element.
+pub(crate) fn physical_origin(
+    composition: &JsonComposition,
+    local: &Value,
+    effective: &Value,
+    keys: &[String],
+) -> Option<(usize, Vec<String>)> {
+    value_at(effective, keys)?;
+    let layers = &composition.layers;
+    if composition.replace || layers.is_empty() {
+        return Some((layers.len(), keys.to_vec()));
+    }
+    if let Some(index) = layers.iter().rposition(|layer| layer.replace) {
+        return Some((index, keys.to_vec()));
+    }
+    let data = |index: usize| layers.get(index).map_or(local, |layer| &layer.data);
+    let mut current = effective;
+    for (depth, key) in keys.iter().enumerate() {
+        if let Some(array) = current.as_array() {
+            let wanted = key.parse::<usize>().ok()?;
+            // Walk the surviving suffix backwards to account for clears and resets.
+            let mut end = array.len();
+            for index in (0..=layers.len()).rev() {
+                let Some(items) = value_at(data(index), &keys[..depth]).and_then(Value::as_array)
+                else {
+                    continue;
+                };
+                let header = usize::from(index > 0 && has_clear_marker(items));
+                let start = end.checked_sub(items.len() - header)?;
+                if wanted >= start {
+                    let mut physical = keys.to_vec();
+                    physical[depth] = (wanted - start + header).to_string();
+                    return Some((index, physical));
+                }
+                end = start;
+            }
+            return None;
+        }
+        if composition.excluded.contains(key) {
+            return Some((0, keys.to_vec()));
+        }
+        current = current.get(key)?;
+    }
+    let index = (0..=layers.len())
+        .rev()
+        .find(|&index| value_at(data(index), keys).is_some())?;
+    Some((index, keys.to_vec()))
 }
 
 /// Converts a change of the effective document to edits of the owning file.
