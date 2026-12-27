@@ -51,7 +51,7 @@ fn compose(
                 .iter()
                 .find(|reference| Some(&reference.identity) == layer.source.reference.as_deref())
                 .ok_or_else(|| AppError::message("reference.changed", "Unavailable JSON layer"))?;
-            json!({"kind":"reference","modId":external_records::mod_id(&reference.session),"path":layer.source.rel_path})
+            json!({"kind":"reference","modId":external_records::mod_id(&reference.session),"path":layer.source.rel_path,"compositionScope":"preceding"})
         };
         layers.push(Layer {
             source,

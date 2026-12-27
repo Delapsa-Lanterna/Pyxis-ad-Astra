@@ -128,7 +128,7 @@ pub(crate) fn validate_records(session_id: &str, input: &Value) -> AppResult<Val
         if request.kind.is_none() {
             return Err(external_records::invalid("An ids filter requires kind"));
         }
-        external_records::names(ids, "ids")?;
+        external_records::ids(ids)?;
     }
     let ids = request
         .ids

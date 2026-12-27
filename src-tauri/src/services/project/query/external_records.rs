@@ -5,7 +5,8 @@ use crate::domain::entity_definitions;
 use crate::errors::{AppError, AppResult};
 use crate::models::{CsvTableKey, EntityKind};
 use hex::encode;
-use serde::{Deserialize, Serialize};
+use numeric::{Stats, number};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
@@ -13,6 +14,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::iter;
 
+mod numeric;
 #[cfg(test)]
 #[path = "external_records_tests.rs"]
 mod tests;
@@ -223,18 +225,22 @@ pub(super) fn decode<'a, T: Deserialize<'a>>(input: &'a Value) -> AppResult<T> {
     T::deserialize(input).map_err(|error| invalid(error.to_string()))
 }
 
-pub(super) fn names(values: &[String], label: &str) -> AppResult<()> {
+fn distinct(values: &[String], label: &str, missing: fn(&str) -> bool) -> AppResult<()> {
     let mut seen = HashSet::new();
-    if values.is_empty()
-        || values
-            .iter()
-            .any(|value| value.trim().is_empty() || !seen.insert(value))
-    {
+    if values.is_empty() || values.iter().any(|v| missing(v) || !seen.insert(v)) {
         return Err(invalid(format!(
             "Expected distinct non-empty names in {label}"
         )));
     }
     Ok(())
+}
+
+fn names(values: &[String], label: &str) -> AppResult<()> {
+    distinct(values, label, |name| name.trim().is_empty())
+}
+
+pub(super) fn ids(values: &[String]) -> AppResult<()> {
+    distinct(values, "ids", str::is_empty)
 }
 
 /// Returns the nonempty Mod ID declared by this layer, if available.
@@ -247,6 +253,7 @@ pub(super) struct Origin<'a> {
     pub index: usize,
     pub kind: &'static str,
     pub mod_id: Option<&'a str>,
+    composition_scope: Option<&'static str>,
 }
 
 impl Origin<'_> {
@@ -255,6 +262,9 @@ impl Origin<'_> {
         let mut source = json!({"kind":self.kind,"modId":self.mod_id,"path":row.path});
         if let Some(key) = &row.row_key {
             source["rowKey"] = Value::String(key.as_ref().to_owned());
+        }
+        if let Some(scope) = self.composition_scope {
+            source["compositionScope"] = Value::from(scope);
         }
         source
     }
@@ -326,6 +336,7 @@ pub(super) fn visit(
                 index: 0,
                 kind: "local",
                 mod_id: id.as_deref(),
+                composition_scope: None,
             },
             RecordSource::Local(session),
         )?;
@@ -333,6 +344,10 @@ pub(super) fn visit(
             return Ok(());
         }
     }
+    let preceding = session
+        .preceding_references()?
+        .map(|view| &view.identity.session_id)
+        .collect::<HashSet<_>>();
     for (index, reference) in session.references.iter().enumerate() {
         if selected.is_some_and(|layer| layer != index + 1) {
             continue;
@@ -344,6 +359,13 @@ pub(super) fn visit(
                     index: index + 1,
                     kind: "reference",
                     mod_id: id.as_deref(),
+                    composition_scope: matches!(collection, Collection::File(_)).then_some(
+                        if preceding.contains(&reference.identity.session_id) {
+                            "preceding"
+                        } else {
+                            "following"
+                        },
+                    ),
                 },
                 RecordSource::Local(snapshot),
             )
@@ -363,18 +385,12 @@ pub(super) fn visit(
                 index: usize::MAX,
                 kind: "core",
                 mod_id: None,
+                composition_scope: None,
             },
             RecordSource::Core(root),
         )?;
     }
     Ok(())
-}
-
-fn number(value: &Value) -> Option<f64> {
-    value
-        .as_f64()
-        .or_else(|| value.as_str()?.trim().parse().ok())
-        .filter(|v| v.is_finite())
 }
 
 fn field<'a>(row: &PhysicalRecord<'a>, name: &str) -> Option<Cow<'a, Value>> {
@@ -405,7 +421,8 @@ impl Filter {
         match self.operator {
             Operator::Eq | Operator::Ne => {
                 let equal = if self.value.is_number() {
-                    number(&value) == self.value.as_f64()
+                    let operand = number(&self.value).expect("JSON number");
+                    number(&value).is_some_and(|actual| actual.compare(operand).is_eq())
                 } else {
                     *value == self.value
                 };
@@ -419,11 +436,12 @@ impl Filter {
                     return false;
                 };
                 let expected = number(&self.value).expect("validated numeric comparison");
+                let order = actual.compare(expected);
                 match self.operator {
-                    Operator::Gt => actual > expected,
-                    Operator::Gte => actual >= expected,
-                    Operator::Lt => actual < expected,
-                    Operator::Lte => actual <= expected,
+                    Operator::Gt => order.is_gt(),
+                    Operator::Gte => order.is_ge(),
+                    Operator::Lt => order.is_lt(),
+                    Operator::Lte => order.is_le(),
                     _ => unreachable!("numeric operator"),
                 }
             }
@@ -446,7 +464,7 @@ impl Sort {
         };
         // Numeric and textual domains have a fixed relative order to keep mixed columns transitive.
         let order = match (number(left), number(right)) {
-            (Some(a), Some(b)) => a.total_cmp(&b),
+            (Some(a), Some(b)) => a.compare(b),
             (Some(_), None) => Ordering::Less,
             (None, Some(_)) => Ordering::Greater,
             (None, None) => match (left.as_str(), right.as_str()) {
@@ -460,23 +478,6 @@ impl Sort {
             Direction::Asc => order,
             Direction::Desc => order.reverse(),
         }
-    }
-}
-
-#[derive(Default, Serialize)]
-struct Stats {
-    count: usize,
-    sum: f64,
-    min: Option<f64>,
-    max: Option<f64>,
-}
-
-impl Stats {
-    fn add(&mut self, value: f64) {
-        self.count += 1;
-        self.sum += value;
-        self.min = Some(self.min.map_or(value, |min| min.min(value)));
-        self.max = Some(self.max.map_or(value, |max| max.max(value)));
     }
 }
 
@@ -630,9 +631,10 @@ pub(crate) fn search_records(session_id: &str, input: &Value) -> AppResult<Value
         None
     };
     drop(session);
-    if stats.values().any(|s| !s.sum.is_finite()) {
-        return Err(invalid("Numeric aggregate overflow"));
-    }
+    let stats = stats
+        .into_iter()
+        .map(|(key, values)| Ok((key, values.finish()?)))
+        .collect::<AppResult<BTreeMap<_, _>>>()?;
     let skip = if let Some(sort) = &request.sort {
         sort.retain_page_candidates(&mut rows, end);
         offset
@@ -659,15 +661,21 @@ fn lookup(
 ) -> AppResult<BTreeMap<String, Vec<Value>>> {
     let mut records = BTreeMap::<String, Vec<Value>>::new();
     visit(session, collection, source, Some(wanted), |origin, row| {
+        let mut inferred = Vec::new();
         let projection = fields
             .iter()
-            .filter_map(|name| field(&row, name).map(|value| (name.clone(), value.into_owned())))
+            .filter_map(|name| {
+                let value = field(&row, name)?;
+                if matches!(value, Cow::Owned(_)) {
+                    inferred.push(name);
+                }
+                Some((name.clone(), value.into_owned()))
+            })
             .collect::<Map<_, _>>();
         let source = origin.source(&row);
-        records
-            .entry(row.id.to_owned())
-            .or_default()
-            .push(json!({"id":row.id,"fields":projection,"source":source}));
+        records.entry(row.id.to_owned()).or_default().push(
+            json!({"id":row.id,"fields":projection,"inferredFields":inferred,"source":source}),
+        );
     })?;
     Ok(records)
 }
@@ -676,7 +684,7 @@ fn lookup(
 pub(crate) fn get_records(session_id: &str, input: &Value) -> AppResult<Value> {
     let request: Get = decode(input)?;
     names(&request.fields, "fields")?;
-    names(&request.ids, "ids")?;
+    ids(&request.ids)?;
     if request.ids.len() > 500 {
         return Err(invalid("Expected at most 500 IDs"));
     }
@@ -718,7 +726,7 @@ fn unique(records: &BTreeMap<String, Vec<Value>>, id: &str) -> AppResult<Value> 
 pub(crate) fn compare_records(session_id: &str, input: &Value) -> AppResult<Value> {
     let request: Compare = decode(input)?;
     names(&request.fields, "fields")?;
-    if request.left.id.trim().is_empty() || request.right.id.trim().is_empty() {
+    if request.left.id.is_empty() || request.right.id.is_empty() {
         return Err(invalid("Both comparison IDs must be non-empty"));
     }
     let default = request.source.as_deref().unwrap_or("effective");
@@ -740,10 +748,26 @@ pub(crate) fn compare_records(session_id: &str, input: &Value) -> AppResult<Valu
             unique(&read(right_source, &HashSet::from([right_id]))?, right_id)?,
         )
     };
+    let inferred = |side: &Value, field: &str| {
+        side["inferredFields"]
+            .as_array()
+            .is_some_and(|names| names.iter().any(|name| name == field))
+    };
     let differences = request.fields.iter().filter_map(|field| {
         let a = left["fields"].get(field);
         let b = right["fields"].get(field);
-        (a != b).then(|| json!({"field":field,"left":a,"right":b,"leftPresent":a.is_some(),"rightPresent":b.is_some()}))
+        let left_inferred = inferred(&left, field);
+        let right_inferred = inferred(&right, field);
+        if a == b && left_inferred == right_inferred {
+            return None;
+        }
+        let mut difference = json!({"field":field,"left":a,"right":b,
+            "leftPresent":a.is_some() && !left_inferred, "rightPresent":b.is_some() && !right_inferred});
+        if left_inferred || right_inferred {
+            difference["leftInferred"] = json!(left_inferred);
+            difference["rightInferred"] = json!(right_inferred);
+        }
+        Some(difference)
     }).collect::<Vec<_>>();
     Ok(json!({"left":left,"right":right,"differences":differences}))
 }

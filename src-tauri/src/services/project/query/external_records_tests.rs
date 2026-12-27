@@ -526,3 +526,189 @@ fn file_fields_keep_null_and_nested_values_without_resource_or_target_loading() 
     release_project_session(&session).unwrap();
     work.close().unwrap();
 }
+
+#[test]
+fn numeric_filters_stats_and_sort_recognize_game_literals_without_rewriting_cells() {
+    let work = project_workspace("external_literals");
+    write(
+        &work,
+        WEAPONS,
+        "id,OPs\na,2D\nb,2f\nc,0x1p1\nd,2\ne,10\nf,-0X1.8p+1F\ng,2ff\nh,NaN\ni,Infinity\n",
+    );
+    let session = open(&work, None);
+    let mut request = json!({"kind":"weapon","fields":["OPs"],"stats":["OPs"],
+        "filter":{"field":"OPs","operator":"eq","value":2}});
+    let equal = search_records(&session, &request).unwrap();
+    assert_eq!(equal["rows"], json!([["2D"], ["2f"], ["0x1p1"], ["2"]]));
+    assert_eq!(
+        equal["stats"]["OPs"],
+        json!({"count":4,"min":2.0,"max":2.0,"sum":8.0})
+    );
+    request["filter"]["value"] = json!("2D");
+    assert_eq!(
+        search_records(&session, &request).unwrap()["rows"],
+        json!([["2D"]])
+    );
+    request["filter"] = json!({"field":"OPs","operator":"lte","value":"0x1p1D"});
+    request["sort"] = json!({"field":"OPs","direction":"asc"});
+    let sorted = search_records(&session, &request).unwrap();
+    assert_eq!(
+        sorted["rows"],
+        json!([["-0X1.8p+1F"], ["2D"], ["2f"], ["0x1p1"], ["2"]])
+    );
+    assert_eq!(
+        sorted["stats"]["OPs"],
+        json!({"count":5,"min":-3.0,"max":2.0,"sum":5.0})
+    );
+    request.as_object_mut().unwrap().remove("filter");
+    assert_eq!(
+        search_records(&session, &request).unwrap()["stats"]["OPs"]["count"],
+        6
+    );
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn numeric_identity_keeps_signed_longs_distinct_in_filters_and_pages() {
+    let work = project_workspace("external_long_identity");
+    for (id, value) in [
+        ("a", 9_007_199_254_740_993_i64),
+        ("b", 9_007_199_254_740_992),
+        ("c", -9_007_199_254_740_992),
+        ("d", -9_007_199_254_740_993),
+    ] {
+        write(
+            &work,
+            &format!("data/weapons/{id}.wpn"),
+            &json!({"id":id,"width":value}).to_string(),
+        );
+    }
+    let session = open(&work, None);
+    let mut input = json!({"kind":"weaponSpec","fields":["id"],"filter":{"field":"width"}});
+    for (op, operand, ids) in [
+        ("eq", json!(9_007_199_254_740_993_i64), json!([["a"]])),
+        (
+            "ne",
+            json!(9_007_199_254_740_993_i64),
+            json!([["b"], ["c"], ["d"]]),
+        ),
+        ("gt", json!(9_007_199_254_740_992.0), json!([["a"]])),
+        ("lt", json!(-9_007_199_254_740_992.0), json!([["d"]])),
+        ("eq", json!(-9_007_199_254_740_993_i64), json!([["d"]])),
+        ("lte", json!("-9007199254740993"), json!([["d"]])),
+    ] {
+        input["filter"]["operator"] = json!(op);
+        input["filter"]["value"] = operand;
+        assert_eq!(
+            search_records(&session, &input).unwrap()["rows"],
+            ids,
+            "{input}"
+        );
+    }
+    let mut sort = json!({"kind":"weaponSpec","fields":["id"],"limit":2,"stats":["width"],
+        "sort":{"field":"width","direction":"asc"}});
+    let page = search_records(&session, &sort).unwrap();
+    assert_eq!(page["rows"], json!([["d"], ["c"]]));
+    assert_eq!(
+        page["stats"]["width"],
+        json!({"count":4,"min":-9_007_199_254_740_993_i64,
+        "max":9_007_199_254_740_993_i64,"sum":0.0})
+    );
+    sort["cursor"] = page["nextCursor"].clone();
+    assert_eq!(
+        search_records(&session, &sort).unwrap()["rows"],
+        json!([["b"], ["a"]])
+    );
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn numeric_statistics_preserve_exact_integer_sums_and_report_overflow() {
+    let work = project_workspace("external_exact_sum");
+    write(
+        &work,
+        WEAPONS,
+        "id,exact,tooLarge,nonFinite,small\na,9007199254740992,18446744073709551615,1e308,-1.25\nb,1,1,1e308,-1\n",
+    );
+    let session = open(&work, None);
+    let mut input = json!({"kind":"weapon","fields":["id"],"stats":["exact"]});
+    let stats = &search_records(&session, &input).unwrap()["stats"]["exact"];
+    assert_eq!(stats["sum"], 9_007_199_254_740_993_i64);
+    for key in ["tooLarge", "nonFinite"] {
+        input["stats"] = json!([key]);
+        assert_eq!(
+            search_records(&session, &input).unwrap_err().code(),
+            "entity.invalid_request"
+        );
+    }
+    let query = json!({"kind":"weapon","fields":["id"],"filter":{"field":"small","operator":"gt","value":-1.25}});
+    assert_eq!(
+        search_records(&session, &query).unwrap()["rows"],
+        json!([["b"]])
+    );
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn physical_compare_reports_filename_identity_separately_from_an_explicit_field() {
+    let work = project_workspace("external_inferred");
+    let path = "data/weapons/w.wpn";
+    write(&work.join("local"), path, r#"{"width":7}"#);
+    write(
+        &work.join("game/starsector-core"),
+        path,
+        r#"{"id":"w","width":7}"#,
+    );
+    let session = open(&work.join("local"), Some(&work.join("game")));
+    let result = compare_records(
+        &session,
+        &json!({"kind":"weaponSpec","fields":["id","width"],
+        "left":{"source":"local","id":"w"},"right":{"source":"core","id":"w"}}),
+    )
+    .unwrap();
+    assert_eq!(result["left"]["fields"], json!({"id":"w","width":7}));
+    assert_eq!(result["left"]["source"]["path"], path);
+    assert_eq!(result["left"]["inferredFields"], json!(["id"]));
+    assert_eq!(result["right"]["inferredFields"], json!([]));
+    assert_eq!(
+        result["differences"],
+        json!([{"field":"id","left":"w","right":"w",
+        "leftPresent":false,"rightPresent":true,"leftInferred":true,"rightInferred":false}])
+    );
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn physical_csv_identity_can_be_whitespace() {
+    let work = project_workspace("external_exact_blank");
+    write(
+        &work,
+        WEAPONS,
+        "name,id,range\nA,gun,10\nB, gun ,20\nC,   ,30\n",
+    );
+    let session = open(&work, None);
+    let ids = json!(["gun", " gun ", "   "]);
+    let result = get_records(
+        &session,
+        &json!({"kind":"weapon","ids":ids,"fields":["id","range"]}),
+    )
+    .unwrap();
+    assert_eq!(result["missingIds"], json!([]));
+    assert_eq!(
+        result["records"][2]["fields"],
+        json!({"id":"   ","range":"30"})
+    );
+    let compared = compare_records(
+        &session,
+        &json!({"kind":"weapon","fields":["range"],
+        "left":{"id":"   "},"right":{"id":" gun "}}),
+    )
+    .unwrap();
+    assert_eq!(compared["differences"][0]["right"], "20");
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
