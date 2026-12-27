@@ -15,7 +15,7 @@ import {
   sameTextContent,
   type TextContent,
 } from '@/shared/runtime/text-document';
-import { AppError, errorCodeOf, errorDiagnosticOf } from '@/shared/lib/errors';
+import { AppError, errorCodeOf, errorDiagnosticOf, formatError } from '@/shared/lib/errors';
 import { normalizeFsPath, pathBelongsToRoot, pathBasename } from '@/shared/lib/paths';
 import type { JavaBrowseRequest, JavaInspection, JavaLocation, JavaQueryPurpose, JavaAssistPurpose, JavaNavigation } from '@/shared/types';
 import type { JavaEditorFile, JavaEditorFiles } from './java-editor-files';
@@ -25,6 +25,8 @@ import { debugLog, recordQueuedLog } from '@/shared/runtime/app-log-queue';
 function sameSource(path: string, source: string) {
   return path === source || (!path.startsWith('jar:') && normalizeFsPath(path) === normalizeFsPath(source));
 }
+
+const closedSessions = new Set(['java_analysis.not_started', 'java_analysis.session_closed', 'java_analysis.session_unknown']);
 
 interface StackPosition {
   sourceName: string;
@@ -43,7 +45,8 @@ export function useJavaEditor(
   },
 ) {
   const status = shallowRef('打开 Java 文件后启动分析'),
-    problem = shallowRef(''),
+    failure = shallowRef<{ cause: unknown; message: string }>(),
+    problem = computed(() => failure.value?.message ?? ''),
     results = shallowReactive(new Map<JavaEditorFile, JavaInspection>()),
     verified = shallowReactive(new Set<JavaEditorFile>()),
     referencesStale = shallowRef(false);
@@ -84,7 +87,13 @@ export function useJavaEditor(
     if (!disposed) {
       const diagnostic = errorDiagnosticOf(error);
       status.value = 'Java 分析失败';
-      problem.value = diagnostic.message;
+      if (available.value && closedSessions.has(diagnostic.code)) {
+        available.value = false;
+        clearTimeout(timer);
+        generation++;
+        invalidate(true);
+      }
+      failure.value = { cause: error, message: formatError(error) };
       recordQueuedLog({
         level: 'error',
         code: 'java_analysis.window_failed',
@@ -94,6 +103,18 @@ export function useJavaEditor(
         fields: { modRoot, errorCode: diagnostic.code },
       });
     }
+  }
+  // Foreground queries report their own errors. Losing the session also
+  // invalidates every caller's projections before another queued read runs.
+  function sessionRequest<T>(request: () => Promise<T>, priority = 0) {
+    return serialize(async () => {
+      try {
+        return await request();
+      } catch (error) {
+        if (closedSessions.has(errorCodeOf(error))) fail(error);
+        throw error;
+      }
+    }, priority);
   }
   const javaPath = (path: string) =>
     path.endsWith('.java') && (path.startsWith('jar:') || !roots || roots.value.some((root) => pathBelongsToRoot(path, root)));
@@ -126,7 +147,7 @@ export function useJavaEditor(
     scanning.value = true;
     try {
       if (!available.value) await start();
-      await serialize(async () => {
+      await sessionRequest(async () => {
         if (!available.value || disposed) return;
         await flush();
         const anchor = scanAnchor.value;
@@ -332,17 +353,18 @@ export function useJavaEditor(
     }
     changed = false;
     status.value = 'Java 分析就绪';
-    problem.value = '';
+    failure.value = undefined;
   }
-  let preparing: Promise<void> | undefined;
+  const preparing = shallowRef<Promise<void>>();
   function start() {
-    if (preparing) return preparing;
-    preparing = serialize(async () => {
+    if (preparing.value) return preparing.value;
+    preparing.value = serialize(async () => {
+      if (disposed) return;
       available.value = false;
       invalidate(true);
       status.value = '准备 Java 分析';
-      problem.value = '';
       await startJavaEditor();
+      if (disposed) return;
       available.value = true;
       for (const entry of tracked.values()) {
         entry.full = true;
@@ -351,16 +373,22 @@ export function useJavaEditor(
     })
       .catch(fail)
       .finally(() => {
-        preparing = undefined;
+        preparing.value = undefined;
       });
-    return preparing;
+    return preparing.value;
   }
-  async function browse(request: JavaBrowseRequest, current: () => boolean = () => true) {
+  function ensureStarted(retry = false) {
+    if (preparing.value) return preparing.value;
+    const needed = failure.value ? retry : !available.value;
+    return needed ? start() : undefined;
+  }
+  const browseEpoch = computed(() => (available.value && !preparing.value && !failure.value ? sourceEpoch.value : null));
+  async function browse(request: JavaBrowseRequest, current: () => boolean = () => true, retry = false) {
     if (disposed || !current()) return null;
-    if (!available.value) await start();
+    if (preparing.value || !available.value || failure.value) await ensureStarted(retry);
     if (disposed || !current()) return null;
-    if (!available.value) throw new AppError(problem.value);
-    return serialize(async () => {
+    if (failure.value) throw failure.value.cause;
+    return sessionRequest(async () => {
       if (!available.value || disposed || !current()) return null;
       await flush();
       if (disposed || !current()) return null;
@@ -375,7 +403,7 @@ export function useJavaEditor(
     }, 2);
   }
   async function openType(name: string, current: () => boolean = () => true, stack?: StackPosition) {
-    const match = await browse({ purpose: 'type', name }, current);
+    const match = await browse({ purpose: 'type', name }, current, true);
     if (!current()) return;
     if (!match) throw new AppError('工程已变化，请重新定位类型');
     if (match.declaration) return visit({ file: match.declaration.file, range: match.declaration.range, stack });
@@ -386,7 +414,7 @@ export function useJavaEditor(
     if (!current()) return;
     if (!found || javaPath(found.file)) throw new AppError('当前源码与类路径中找不到声明：' + name);
     const { file, source } = found;
-    const result = await serialize(() => inspectJavaEditor(file, 0, 'document', source), 2);
+    const result = await sessionRequest(() => inspectJavaEditor(file, 0, 'document', source), 2);
     if (!current()) return;
     const target = result.outline.find(
       (row) => row.kind.endsWith('Declaration') && row.kind !== 'MethodDeclaration' && row.detail === name,
@@ -428,7 +456,11 @@ export function useJavaEditor(
       },
       purpose === 'hover' || purpose === 'occurrences' ? 1 : 2,
     ).catch((error) => {
-      if (host.active.value === document && captured === document.document.content.value && file === document.path.value) fail(error);
+      if (
+        closedSessions.has(errorCodeOf(error)) ||
+        (host.active.value === document && captured === document.document.content.value && file === document.path.value)
+      )
+        fail(error);
       return null;
     });
     if (purpose === 'hover') {
@@ -454,7 +486,7 @@ export function useJavaEditor(
       } else {
         if (!available.value) await start();
         if (!available.value || disposed) return;
-        const result = await serialize(() => inspectJavaEditor(location.file, 0, 'source'), 2);
+        const result = await sessionRequest(() => inspectJavaEditor(location.file, 0, 'source'), 2);
         if (disposed) return;
         document = (await host.openSnapshot(location.file, result.source!, temporary)) ?? undefined;
         if (!document) return;
@@ -464,7 +496,7 @@ export function useJavaEditor(
             label: result.archiveKind === 'decompiled' ? '反编译，只读' : '附带源码，只读',
             origin: result.origin,
           });
-        const projection = await serialize(() => inspectJavaEditor(location.file, 0, 'document'), 2);
+        const projection = await sessionRequest(() => inspectJavaEditor(location.file, 0, 'document'), 2);
         if (!disposed && host.documents.includes(document)) accept(document, projection);
       }
     }
@@ -584,7 +616,7 @@ export function useJavaEditor(
     const file = document.path.value,
       captured = document.document.content.value,
       selected = position ?? document.document.state.value.selection.main.from;
-    return serialize(
+    return sessionRequest(
       async () => {
         if (
           !available.value ||
@@ -663,7 +695,7 @@ export function useJavaEditor(
     results.clear();
     verified.clear();
     hover = undefined;
-    if (available.value || preparing) void serialize(closeJavaEditor).catch(fail);
+    if (available.value || preparing.value) void serialize(closeJavaEditor).catch(fail);
   });
   return {
     status,
@@ -687,6 +719,8 @@ export function useJavaEditor(
     detail,
     extensions,
     start,
+    ensureStarted,
+    browseEpoch,
     browse,
     openType,
     navigate,
@@ -707,14 +741,15 @@ export function useJavaEditor(
     canEdit: computed(() => !!host.active.value && !host.active.value.readOnly && registered(host.active.value)),
     // A path change drops the old outline. Explicit queries flush the new identity themselves.
     canQuery: computed(() => available.value && !problem.value && !!host.active.value && java(host.active.value)),
-    isStarted: () => available.value || !!preparing,
+    isStarting: () => !!preparing.value,
+    isStarted: () => available.value || !!preparing.value,
     isReady: () => available.value && !disposed,
     refresh: () => {
       hover = undefined;
-      return serialize(refresh);
+      return sessionRequest(refresh);
     },
     refreshSources: (paths: string[], mode: 'files' | 'configure' | 'references') =>
-      serialize(async () => {
+      sessionRequest(async () => {
         if (!available.value || disposed) return;
         invalidate(false);
         if (mode === 'configure') await configureJavaEditor();

@@ -12,6 +12,7 @@ import { scanCodeFiles, scanInputs, scanProgress } from './use-code-scan';
 import { useCodeSnapshots } from './use-code-snapshots';
 import { useCodeFileActions } from './use-code-file-actions';
 import { useCodeProject } from './use-code-project';
+import { useJavaEditor } from '@/app/composables/java-analysis/use-java-editor';
 import { useCodeReading } from './use-code-reading';
 import type { CodeEditorSources, CodeLayout, FileDirectory } from '@/shared/types';
 
@@ -24,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   snapshot: vi.fn<(path: string) => Promise<void>>(async () => {}),
   preview: vi.fn(),
   browse: vi.fn(),
+  start: vi.fn(),
   write: vi.fn(),
   reserve: vi.fn(),
   pending: vi.fn<() => Promise<string[]>>(),
@@ -32,6 +34,11 @@ const mocks = vi.hoisted(() => ({
   readLayout: vi.fn<() => Promise<CodeLayout | null>>(),
   saveLayout: vi.fn<(layout: CodeLayout) => Promise<void>>(),
   choice: vi.fn(),
+}));
+vi.mock('@/services/java-analysis.service', () => ({
+  startJavaEditor: mocks.start,
+  closeJavaEditor: async () => {},
+  browseJavaEditor: mocks.browse,
 }));
 vi.mock('@/services/code-editor.service', () => ({
   readCodeLayout: mocks.readLayout,
@@ -924,6 +931,43 @@ it('reads loose script candidates in root order and stops at the first real read
   expect(mocks.documents).toHaveBeenCalledTimes(3);
 });
 
+it('keeps a failed Java launch idle while editing the template name, then previews just the latest name on refresh', async () => {
+  const { host, project } = await setup();
+  const { value: actions } = mountSetup(() => {
+    const analysis = useJavaEditor(host, owner.modRoot, project.analysisRoots);
+    return useCodeFileActions(host, project, mocks.pending, mocks.settle, analysis.browse);
+  });
+  mocks.start.mockRejectedValueOnce(new Error('Analysis unavailable')).mockResolvedValue(undefined);
+  mocks.browse.mockResolvedValue({ template: 'public class Ray {}', entries: [{ typeName: 'BeamEffectPlugin', origin: 'game.jar' }] });
+  vi.useFakeTimers();
+  try {
+    actions.begin('java', 'src', true);
+    actions.template.value = 'beam';
+    actions.input.value = 'src/R';
+    await vi.advanceTimersByTimeAsync(400);
+    expect(actions.message.value).toContain('Analysis unavailable');
+    actions.input.value = 'src/Ra';
+    await vi.advanceTimersByTimeAsync(400);
+    actions.input.value = 'src/Ray';
+    await vi.advanceTimersByTimeAsync(400);
+    expect(mocks.start).toHaveBeenCalledOnce();
+    expect(actions.message.value).toContain('Analysis unavailable');
+    expect(actions.confirm.value).toBe(false);
+    expect(mocks.browse).not.toHaveBeenCalled();
+    expect(mocks.preview).not.toHaveBeenCalled();
+    actions.refresh();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(mocks.start).toHaveBeenCalledTimes(2);
+    expect(mocks.browse).toHaveBeenCalledExactlyOnceWith({ purpose: 'template', name: 'beam', query: 'Ray' });
+    expect(actions.generated.value?.name).toBe('Ray');
+    expect(actions.confirm.value).toBe(true);
+    expect(actions.message.value).toBe('');
+    expect(mocks.write).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('binds a generated script to its actual API and refuses a changed origin before reserving files', async () => {
   const { actions, host } = await setup();
   const source = 'package light;\npublic class Pulse implements BeamEffectPlugin {}\n';
@@ -933,7 +977,7 @@ it('binds a generated script to its actual API and refuses a changed origin befo
   actions.template.value = 'beam';
   actions.input.value = 'src/light/Pulse';
   await vi.waitFor(() => expect(actions.confirm.value).toBe(true));
-  expect(mocks.browse).toHaveBeenCalledWith({ purpose: 'template', name: 'beam', query: 'light.Pulse' }, expect.any(Function));
+  expect(mocks.browse).toHaveBeenCalledWith({ purpose: 'template', name: 'beam', query: 'light.Pulse' }, expect.any(Function), false);
   expect(mocks.preview).toHaveBeenCalledWith({ kind: 'createFile', target: 'src/light/Pulse.java', text: source });
   expect(actions.generated.value?.origin).toBe('game/starfarer.api.jar');
   expect(mocks.write).not.toHaveBeenCalled();

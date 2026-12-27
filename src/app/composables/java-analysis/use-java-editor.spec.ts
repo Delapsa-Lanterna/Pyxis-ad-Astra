@@ -6,7 +6,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { Transaction } from '@codemirror/state';
-import { ref } from 'vue';
+import { nextTick, ref, watch } from 'vue';
+import { useApiBrowser } from './use-api-browser';
 import { mountSetup } from '@/test/unit/mount-setup';
 import { createSettingsFixture } from '@/test/fixtures/settings';
 import { initializeSettingsStore } from '@/stores/settings.store';
@@ -186,6 +187,263 @@ it('uses the engine source extension and refreshes parameters after typed delimi
   await vi.waitFor(() => expect(mocks.assist).toHaveBeenCalled());
   expect(mocks.assist.mock.calls[0]![2]).toBe('complete');
 });
+function apiWindow() {
+  vi.useFakeTimers();
+  const mounted = mountSetup(() => {
+    const host = useTextFiles({ sessionId: 'sample', modRoot: 'M:/sample' });
+    const analysis = useJavaEditor(host, 'M:/sample');
+    const visible = ref(false);
+    const api = useApiBrowser(analysis, () => visible.value);
+    const alerts: string[] = [];
+    watch(analysis.problem, (value) => alerts.push(value), { flush: 'sync' });
+    return { host, analysis, api, visible, alerts };
+  });
+  mocks.browse.mockImplementation(async ({ purpose }) => ({
+    purpose,
+    project: 'sample',
+    revision: 1,
+    entries: [],
+    total: 0,
+    locations: [],
+    parents: [],
+    declaration: null,
+  }));
+  return { ...mounted.value, wrapper: mounted.wrapper };
+}
+
+async function advance(ms = 1000) {
+  await nextTick();
+  await vi.advanceTimersByTimeAsync(ms);
+}
+
+it.each(['apiPackages', 'apiTypes', 'apiMethods', 'type', 'member'] as const)(
+  'ends a failed %s startup once and waits for an explicit retry',
+  async (purpose) => {
+    const { host, api, analysis, visible, alerts } = apiWindow();
+    await host.ready;
+    mocks.start.mockRejectedValue(new Error('Component unavailable'));
+    if (purpose === 'member')
+      api.choose({ kind: 'field', typeName: 'Sample', name: 'value', key: 'value', origin: 'lib', signature: 'int value' });
+    else if (purpose === 'type') api.follow('Sample');
+    else api.search(purpose);
+    visible.value = true;
+    await advance(5000);
+    expect(mocks.start).toHaveBeenCalledOnce();
+    expect(mocks.log).toHaveBeenCalledOnce();
+    expect(mocks.browse).not.toHaveBeenCalled();
+    expect(api.pending.value).toBe(false);
+    expect(api.ready.value).toBe(false);
+    expect(analysis.problem.value).toContain('Component unavailable');
+    await host.openFiles([{ path: 'M:/sample/src/Orbit.java' }]);
+    host.active.value!.setText('class Changed {}');
+    await advance();
+    api.search('apiMethods', 'orb');
+    await advance();
+    expect(mocks.start).toHaveBeenCalledOnce();
+    expect(api.pending.value).toBe(false);
+    api.refresh();
+    await advance();
+    expect(mocks.start).toHaveBeenCalledTimes(2);
+    expect(mocks.log).toHaveBeenCalledTimes(2);
+    expect(alerts).toEqual([analysis.problem.value]);
+    mocks.start.mockResolvedValue();
+    await analysis.start();
+    await advance();
+    expect(mocks.start).toHaveBeenCalledTimes(3);
+    expect(mocks.sync).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ source: 'class Changed {}' })]);
+    expect(mocks.browse).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ purpose: 'apiMethods', query: 'orb' }));
+    expect(api.ready.value).toBe(true);
+    expect(api.pending.value).toBe(false);
+    expect(analysis.problem.value).toBe('');
+  },
+);
+
+it('queries as soon as startup finishes, refreshes changed drafts once and stops when hidden', async () => {
+  const { api, host, visible } = apiWindow();
+  await host.ready;
+  await host.openFiles([{ path: 'M:/sample/src/Orbit.java' }]);
+  visible.value = true;
+  await advance(10);
+  expect(api.ready.value).toBe(true);
+  expect(mocks.browse).toHaveBeenCalledOnce();
+  host.active.value!.setText('class First {}');
+  await advance(150);
+  host.active.value!.setText('class Last {}');
+  await advance(299);
+  expect(mocks.browse).toHaveBeenCalledOnce();
+  await advance();
+  expect(mocks.sync).toHaveBeenCalledTimes(2);
+  const baseline = mocks.sync.mock.calls[0]![0][0]!.source!;
+  const update = mocks.sync.mock.calls[1]![0][0]!;
+  expect(baseline).toBe('// 星🪐\r\nclass Orbit {}');
+  expect(update.source).toBeNull();
+  expect(update.edits.reduceRight((text, { from, to, text: insert }) => text.slice(0, from) + insert + text.slice(to), baseline)).toBe(
+    'class Last {}',
+  );
+  expect(mocks.sync.mock.invocationCallOrder[1]).toBeLessThan(mocks.browse.mock.invocationCallOrder[1]!);
+  expect(mocks.browse).toHaveBeenCalledTimes(2);
+  expect(mocks.start).toHaveBeenCalledOnce();
+  host.active.value!.setText('class Hidden {}');
+  visible.value = false;
+  await advance();
+  expect(mocks.browse).toHaveBeenCalledTimes(2);
+  expect(api.pending.value).toBe(false);
+});
+
+it('shares a slow failed startup, retries the latest search once and leaves query errors local', async () => {
+  const { api, host, visible, analysis } = apiWindow();
+  await host.ready;
+  mocks.start.mockImplementationOnce(() => new Promise((_, reject) => setTimeout(() => reject(new Error('Launch rejected')), 700)));
+  visible.value = true;
+  await advance(350);
+  api.search('apiTypes', 'Orbit');
+  await advance();
+  expect(mocks.start).toHaveBeenCalledOnce();
+  expect(api.pending.value).toBe(false);
+  expect(analysis.problem.value).toContain('Launch rejected');
+  expect(api.problem.value).toBe('');
+  mocks.browse.mockRejectedValueOnce(new Error('Lookup rejected'));
+  api.refresh();
+  await advance();
+  expect(analysis.problem.value).toBe('');
+  expect(api.problem.value).toBe('Lookup rejected');
+  expect(mocks.browse).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ query: 'Orbit' }));
+  api.refresh();
+  await advance();
+  expect(mocks.start).toHaveBeenCalledTimes(2);
+  expect(mocks.browse).toHaveBeenCalledTimes(2);
+  expect(api.ready.value).toBe(true);
+  expect(api.problem.value).toBe('');
+});
+
+it('releases a window closed during startup without publishing or querying the hidden API', async () => {
+  const { wrapper, visible, analysis, host } = apiWindow();
+  await host.ready;
+  mocks.start.mockImplementationOnce(() => new Promise((resolve) => setTimeout(resolve, 700)));
+  visible.value = true;
+  await advance(350);
+  wrapper.unmount();
+  await advance();
+  await analysis.settle();
+  expect(mocks.start).toHaveBeenCalledOnce();
+  expect(mocks.close).toHaveBeenCalledOnce();
+  expect(mocks.browse).not.toHaveBeenCalled();
+  expect(mocks.log).not.toHaveBeenCalled();
+});
+
+it('holds the failure during a slow retry and uses only the last visible search after recovery', async () => {
+  const { api, host, analysis, alerts, visible } = apiWindow();
+  await host.ready;
+  mocks.start.mockRejectedValueOnce(new Error('Start failed'));
+  await analysis.start();
+  visible.value = true;
+  await advance();
+  expect(mocks.start).toHaveBeenCalledOnce();
+  expect(api.pending.value).toBe(false);
+  mocks.start.mockImplementationOnce(() => new Promise((done) => setTimeout(done, 1200)));
+  api.refresh();
+  await advance(350);
+  expect(api.pending.value).toBe(true);
+  expect(alerts).toEqual(['Start failed']);
+  api.search('apiTypes', 'Previous');
+  await advance(350);
+  api.search('apiMethods', 'Latest');
+  api.refresh();
+  await advance(350);
+  expect(mocks.browse).not.toHaveBeenCalled();
+  expect(analysis.problem.value).toBe('Start failed');
+  await advance();
+  expect(alerts).toEqual(['Start failed', '']);
+  expect(mocks.start).toHaveBeenCalledTimes(2);
+  expect(mocks.browse).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ purpose: 'apiMethods', query: 'Latest' }));
+});
+
+it.each(['not_started', 'session_unknown', 'session_closed'])(
+  'stops API reads on %s and republishes the current draft on manual refresh',
+  async (reason) => {
+    const { host, api, analysis, visible } = apiWindow();
+    await host.ready;
+    await host.openFiles([{ path: 'M:/sample/src/Orbit.java' }]);
+    visible.value = true;
+    await advance();
+    expect(api.ready.value).toBe(true);
+    const failure = { code: 'java_analysis.' + reason, message: 'Session is no longer available', location: null };
+    mocks.browse.mockRejectedValueOnce(failure);
+    api.refresh();
+    await advance();
+    expect(analysis.isReady()).toBe(false);
+    expect(analysis.canQuery.value).toBe(false);
+    expect(analysis.current.value).toBeUndefined();
+    expect(analysis.problem.value).toContain('重试');
+    expect(api.problem.value).toBe('');
+    expect(api.retained.value).toBe(false);
+    expect(api.ready.value).toBe(false);
+    expect(mocks.log).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: failure.message, fields: expect.objectContaining({ errorCode: failure.code }) }),
+    );
+    host.active.value!.setText('class AfterStop {}');
+    api.search('apiTypes', 'Recovered');
+    await advance();
+    expect(mocks.start).toHaveBeenCalledOnce();
+    expect(mocks.sync).toHaveBeenCalledOnce();
+    expect(mocks.browse).toHaveBeenCalledTimes(2);
+    api.refresh();
+    await advance();
+    expect(mocks.start).toHaveBeenCalledTimes(2);
+    expect(mocks.sync).toHaveBeenLastCalledWith([expect.objectContaining({ source: 'class AfterStop {}' })]);
+    expect(mocks.browse).toHaveBeenCalledTimes(3);
+    expect(mocks.browse).toHaveBeenLastCalledWith(expect.objectContaining({ query: 'Recovered' }));
+    expect(api.ready.value).toBe(true);
+  },
+);
+
+it('discards an earlier detail response and its member page after changing the API search', async () => {
+  const { host, api, visible } = apiWindow();
+  await host.ready;
+  visible.value = true;
+  let resolve!: (data: Awaited<ReturnType<typeof browseJavaEditor>>) => void;
+  mocks.browse.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
+  api.follow('First');
+  await advance();
+  expect(mocks.browse).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ purpose: 'type', name: 'First' }));
+  api.search('apiTypes', 'Latest');
+  await advance();
+  resolve({ purpose: 'type', total: 1, project: 'sample', revision: 1, entries: [], parents: [], locations: [], declaration: null });
+  await advance();
+  expect(mocks.browse).toHaveBeenCalledTimes(2);
+  expect(mocks.browse).toHaveBeenLastCalledWith(expect.objectContaining({ query: 'Latest' }));
+  expect(api.details.value).toBeUndefined();
+  expect(api.page.value?.purpose).toBe('apiTypes');
+  expect(api.ready.value).toBe(true);
+  expect(api.problem.value).toBe('');
+});
+
+it('does not issue API queries while the initial draft upload fails and resends the full draft once', async () => {
+  const { host, api, analysis, visible } = apiWindow();
+  await host.ready;
+  await host.openFiles([{ path: 'M:/sample/src/Orbit.java' }]);
+  host.active.value!.setText('class NotYetSent {}');
+  mocks.sync.mockRejectedValueOnce(new Error('First upload failed'));
+  visible.value = true;
+  await advance();
+  expect(analysis.problem.value).toBe('First upload failed');
+  expect(api.pending.value).toBe(false);
+  expect(mocks.browse).not.toHaveBeenCalled();
+  expect(mocks.sync).toHaveBeenCalledOnce();
+  api.refresh();
+  await advance();
+  expect(mocks.sync).toHaveBeenCalledTimes(2);
+  expect(mocks.sync).toHaveBeenLastCalledWith([expect.objectContaining({ source: 'class NotYetSent {}' })]);
+  expect(mocks.browse).toHaveBeenCalledOnce();
+  expect(analysis.problem.value).toBe('');
+  expect(analysis.canQuery.value).toBe(true);
+});
+
 it('records one failed startup with the original diagnostic and window scope', async () => {
   const { analysis } = await open();
   mocks.start.mockRejectedValueOnce(new Error('sample startup failure'));

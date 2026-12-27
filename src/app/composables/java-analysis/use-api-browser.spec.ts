@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { effectScope, nextTick, ref } from 'vue';
+import { computed, effectScope, nextTick, ref } from 'vue';
 import type { JavaApiEntry, JavaBrowse, JavaBrowseRequest } from '@/shared/types';
 import { useApiBrowser } from './use-api-browser';
 const method: JavaApiEntry = {
@@ -29,8 +29,14 @@ it('loads pages on demand and preserves the selected package and query across me
     visible = ref(false),
     sourceEpoch = ref(0);
   const browse = vi.fn(async (request: JavaBrowseRequest) => ({ ...match, purpose: request.purpose }));
+  const ensureStarted = vi.fn(async () => {});
   try {
-    const api = lifetime.run(() => useApiBrowser({ browse, sourceEpoch }, () => visible.value))!;
+    const api = lifetime.run(() =>
+      useApiBrowser(
+        { browse, browseEpoch: computed(() => sourceEpoch.value), isStarting: () => false, ensureStarted },
+        () => visible.value,
+      ),
+    )!;
     const tick = async () => {
       await nextTick();
       await vi.advanceTimersByTimeAsync(350);
@@ -72,6 +78,7 @@ it('loads pages on demand and preserves the selected package and query across me
     visible.value = false;
     await tick();
     expect(api.ready.value).toBe(false);
+    expect(ensureStarted).toHaveBeenCalledExactlyOnceWith(false);
   } finally {
     lifetime.stop();
   }

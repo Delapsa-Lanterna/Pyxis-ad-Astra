@@ -128,7 +128,7 @@ export function useCodeEditorWindow(view: () => EditorView | undefined, layout: 
     (needed) => {
       if (needed && !requested) {
         requested = true;
-        if (!analysis.isStarted()) void analysis.start();
+        void analysis.ensureStarted();
       }
     },
     { immediate: true },

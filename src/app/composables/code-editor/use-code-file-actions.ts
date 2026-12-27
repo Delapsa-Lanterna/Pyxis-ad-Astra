@@ -105,24 +105,25 @@ export function useCodeFileActions(
     if (kind === 'createFile') return { kind, target, text: '' };
     return { kind, source, target };
   }
-  async function generate(plan: ScriptPlan, current: () => boolean) {
+  async function generate(plan: ScriptPlan, current: () => boolean, restart = false) {
     const name = javaTarget(absolute(plan.target), roots.value).qualified;
-    const result = await browse({ purpose: 'template', name: plan.template, query: name }, current);
+    const result = await browse({ purpose: 'template', name: plan.template, query: name }, current, restart);
     const entry = result?.entries[0];
     if (!result) throw new AppError('Java 工程已变化，请重新预览');
     if (!result.template || !entry) throw new AppError('此工程无法生成该脚本，请检查 Java 分析组件和游戏 API 依赖');
     return { ...plan, name, origin: entry.origin, base: entry.typeName, text: result.template };
   }
   const generated = shallowRef<Awaited<ReturnType<typeof generate>>>();
-  async function readPreview(plan: CodeFileOperation | ScriptPlan, signal: AbortSignal) {
+  async function readPreview(plan: CodeFileOperation | ScriptPlan, signal: AbortSignal, restart: boolean) {
     if (plan.kind !== 'script') return { preview: await previewCodeFiles(plan) };
-    const script = await generate(plan, () => !signal.aborted);
+    const script = await generate(plan, () => !signal.aborted, restart);
     signal.throwIfAborted();
     return { preview: await previewCodeFiles({ kind: 'createFile', target: script.target, text: script.text }), script };
   }
   watch(
     [editing, input, template, retry, roots],
-    (_values, _old, cleanup) => {
+    (values, previous, cleanup) => {
+      const restart = values[3] !== previous[3];
       preview.value = undefined;
       generated.value = undefined;
       message.value = '';
@@ -144,7 +145,7 @@ export function useCodeFileActions(
           reads.schedule(
             'preview',
             () =>
-              void reads.consume('preview', captured, (signal) => readPreview(captured, signal), {
+              void reads.consume('preview', captured, (signal) => readPreview(captured, signal, restart), {
                 ready(value) {
                   preview.value = value.preview;
                   generated.value = value.script;

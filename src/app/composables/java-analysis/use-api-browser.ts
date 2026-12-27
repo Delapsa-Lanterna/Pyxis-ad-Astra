@@ -1,16 +1,19 @@
 import { computed, ref, shallowRef, watch } from 'vue';
 import type { JavaApiEntry, JavaBrowse, JavaBrowseRequest } from '@/shared/types';
 import type { useJavaEditor } from './use-java-editor';
-import { errorDiagnosticOf } from '@/shared/lib/errors';
+import { formatError } from '@/shared/lib/errors';
 
 export type ApiScope = 'apiTypes' | 'apiMethods' | 'apiPackages';
 type Selection = { name: string; member?: JavaApiEntry; offset: number };
-export function useApiBrowser(analysis: Pick<ReturnType<typeof useJavaEditor>, 'browse' | 'sourceEpoch'>, visible: () => boolean) {
+export function useApiBrowser(
+  analysis: Pick<ReturnType<typeof useJavaEditor>, 'browse' | 'browseEpoch' | 'ensureStarted' | 'isStarting'>,
+  visible: () => boolean,
+) {
   const term = ref(''),
     folder = ref(''),
     scope = ref<ApiScope>('apiTypes'),
     offset = ref(0);
-  const pending = ref(false),
+  const loading = ref(false),
     problem = ref(''),
     retry = ref(0);
   const history = shallowRef<Selection[]>([]);
@@ -48,22 +51,33 @@ export function useApiBrowser(analysis: Pick<ReturnType<typeof useJavaEditor>, '
     query: term.value.trim(),
     offset: offset.value,
   }));
+  // Starting analysis invalidates source projections. Only opening the panel or
+  // requesting a refresh may start it, never the invalidation itself.
   watch(
-    [visible, request, selected, retry, analysis.sourceEpoch],
-    ([show, query, item], previous, cleanup) => {
-      retained.value = (ready.value || retained.value) && query === previous[1] && item === previous[2];
+    [visible, retry],
+    ([show, attempt], previous) => {
+      if (show) void analysis.ensureStarted(!!previous[0] && previous[1] !== attempt);
+    },
+    { immediate: true },
+  );
+  const pending = computed(() => visible() && (analysis.isStarting() || loading.value));
+  watch(
+    [visible, request, selected, retry, analysis.browseEpoch],
+    ([show, query, item, , epoch], previous, cleanup) => {
+      retained.value = epoch !== null && (ready.value || retained.value) && query === previous[1] && item === previous[2];
       ready.value = false;
-      pending.value = false;
-      if (!show) return;
+      loading.value = false;
+      problem.value = '';
+      if (!show || epoch === null) return;
       let live = true;
-      const current = () => live;
+      const current = () => live && analysis.browseEpoch.value === epoch;
       async function load() {
         try {
           const data = await analysis.browse(
             item ? { purpose: item.member ? 'member' : 'type', name: item.name, query: item.member?.key } : query,
             current,
           );
-          if (!live) return;
+          if (!current()) return;
           if (!data) {
             problem.value = '源码已变化，请刷新';
             return;
@@ -73,7 +87,7 @@ export function useApiBrowser(analysis: Pick<ReturnType<typeof useJavaEditor>, '
             list = null;
             if (data.total && !item.member) {
               list = await analysis.browse({ purpose: 'members', name: item.name, offset: item.offset }, current);
-              if (!live) return;
+              if (!current()) return;
               if (list?.revision !== data.revision) {
                 problem.value = '源码已变化，请刷新';
                 return;
@@ -84,14 +98,13 @@ export function useApiBrowser(analysis: Pick<ReturnType<typeof useJavaEditor>, '
           page.value = list ?? undefined;
           ready.value = true;
         } catch (error) {
-          if (live) problem.value = errorDiagnosticOf(error).message;
+          if (current()) problem.value = formatError(error);
         } finally {
-          if (live) pending.value = false;
+          if (live) loading.value = false;
         }
       }
-      problem.value = '';
-      pending.value = true;
-      const delay = previous[1]?.query !== query.query ? 120 : previous[4] !== analysis.sourceEpoch.value ? 300 : 0;
+      loading.value = true;
+      const delay = !previous[0] || previous[4] === null ? 0 : previous[1]?.query !== query.query ? 120 : previous[4] !== epoch ? 300 : 0;
       const timer = setTimeout(() => void load(), delay);
       cleanup(() => {
         live = false;

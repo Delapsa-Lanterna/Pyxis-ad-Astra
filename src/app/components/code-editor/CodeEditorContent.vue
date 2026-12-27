@@ -363,7 +363,7 @@
     </CodeWorkspaceLayout>
     <footer class="code-editor-status ui-control-row ui-text-muted ui-text-small">
       <span role="status" class="ui-text-truncate" :title="fileStatus">{{ fileStatus }}</span>
-      <n-button v-if="(semantic || showOverview) && analysis.problem.value" size="tiny" @click="run(analysis.start)">重试分析</n-button>
+      <n-button v-if="analysisProblem" size="tiny" :disabled="analysis.isStarting()" @click="run(analysis.start)">重试分析</n-button>
       <CodeViewTools
         v-if="active && !showOverview"
         v-model:show="viewShown"
@@ -377,9 +377,7 @@
         ></span
       >
     </footer>
-    <div v-if="(semantic || showOverview) && analysis.problem.value" class="ui-notice" role="alert">
-      {{ analysis.problem.value }}。请在设置的 Java 分析卡片检查组件和 Java 17。
-    </div>
+    <div v-if="analysisProblem" class="ui-notice ui-text-wrap" role="alert">{{ analysisProblem }}</div>
   </main>
 </template>
 <script setup lang="ts">
@@ -541,6 +539,7 @@ const displayPath = computed(() => {
 });
 const breadcrumb = computed(() => (syntax.value === 'java' && active.value ? javaBreadcrumb(active.value.document.state.value) : ''));
 const semantic = computed(() => !!active.value && analysis.supports(active.value));
+const analysisProblem = computed(() => (apiShown.value || semantic.value || showOverview.value) && analysis.problem.value);
 const palette = useTemplateRef<InstanceType<typeof CodePalette>>('palette');
 const renameInput = useTemplateRef<InputInst>('renameInput');
 let focusingRename = false;
