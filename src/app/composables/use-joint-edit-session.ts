@@ -154,6 +154,7 @@ export function useJointEditSession(
         after.meta.receipt?.identityChanges ?? [],
         after.meta.receipt?.keyMap ?? [],
         submitted,
+        after.value,
       ),
     acceptSaved: async (snapshot) => {
       if (finalCheck && stableDeepEqual(finalCheck.values, snapshot.value))

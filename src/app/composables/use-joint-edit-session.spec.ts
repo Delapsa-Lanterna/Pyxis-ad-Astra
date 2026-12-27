@@ -7,6 +7,7 @@ import { savedWriteFixture, sessionUpdateFixture } from '@/test/fixtures/write-r
 import type { JointEditSnapshot, JointEditWriteResult, JointValue, FieldProblem } from '@/shared/types';
 import { AppError } from '@/shared/lib/errors';
 import { shipJointFixture } from '@/test/fixtures/joint-edit/ship-joint-edit';
+import { fixtureCsvRecord } from '@/test/fixtures/joint-edit/joint-record';
 
 const mocks = vi.hoisted(() => ({
   open: vi.fn(),
@@ -382,6 +383,52 @@ describe('joint snapshot session acceptance', () => {
     await flushPromises();
     expect(session.currentTarget.value).toEqual(next);
     wrapper.unmount();
+  });
+  it('accepts the new description while keeping input captured on the previous row during save', async () => {
+    const graph = shipJointFixture();
+    const next = structuredClone(graph);
+    const selected = fixtureCsvRecord(
+      'other',
+      'descriptions',
+      { id: 'other', type: 'SHIP' },
+      { id: 'other', type: 'SHIP', text1: 'Other' },
+    );
+    next.records.push(selected);
+    next.bindings.description = selected.key;
+    mocks.open.mockResolvedValueOnce(graph);
+    let session!: ReturnType<typeof useJointEditSession>;
+    const wrapper = mount({
+      setup() {
+        session = useJointEditSession({ editableRecords: (snapshot) => [snapshot.bindings.spec!, snapshot.bindings.description!] });
+        return () => null;
+      },
+    });
+    try {
+      await session.loadTarget(graph.root);
+      const spec: JointValue = { state: 'present', value: { hullId: 'lasher', descriptionId: 'other' } };
+      next.records.find((record) => record.key === 'spec')!.value = spec;
+      session.setDraft({ ...session.draftValue.value, spec });
+      let finish!: (result: JointEditWriteResult) => void;
+      mocks.save.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+      const pending = session.saveDraft();
+      await flushPromises();
+      const description: JointValue = { state: 'present', value: { id: 'lasher', type: 'SHIP', text1: 'Still editing' } };
+      session.setDraft({ ...session.draftValue.value, description });
+      finish({ ...savedWriteFixture(), content: { target: { kind: 'joint', root: next.root }, value: next } });
+      await pending;
+      expect(session.baselineSnapshot.value?.value).toEqual({ spec, other: selected.value });
+      expect(session.draftValue.value).toEqual({ spec, other: selected.value, description });
+      expect(session.dirty.value).toBe(true);
+      const actual = structuredClone(next);
+      actual.records.find((record) => record.key === 'description')!.value = description;
+      mocks.save.mockResolvedValueOnce({ ...savedWriteFixture(), content: { target: { kind: 'joint', root: next.root }, value: actual } });
+      await session.saveDraft();
+      expect(mocks.save.mock.calls[1]![0].values).toEqual({ spec, other: selected.value, description });
+      expect(session.draftValue.value).toEqual({ spec, other: selected.value });
+      expect(session.dirty.value).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
   });
   it('accepts the actual baseline before synchronization and preserves input made during save', async () => {
     let session!: ReturnType<typeof useJointEditSession>;

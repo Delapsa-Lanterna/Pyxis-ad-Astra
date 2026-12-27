@@ -263,6 +263,54 @@ describe('joint edit field and physical target projection', () => {
     const result = rebaseJointDraft(jointFixtureValues(before), before, after, [{ before: original.target.target, after: target }], []);
     expect(result.spec).toEqual(after.records[0]!.value);
   });
+  it('keeps post-submit edits and undo snapshots on the physical description when a reference selects another row', () => {
+    const before = shipJointFixture();
+    const previous = before.records.find((record) => record.key === 'description')!;
+    const after = structuredClone(before);
+    const accepted = after.records.find((record) => record.key === previous.key)!;
+    const other = structuredClone(accepted);
+    if (other.target.kind !== 'csv') throw new Error('CSV fixture');
+    other.key = 'selected';
+    other.target.rowKey = 'other-row';
+    other.target.identity = { id: 'shared', type: 'SHIP' };
+    other.value = present({ ...other.target.identity, text1: 'Other ship' });
+    after.records.push(other);
+    after.bindings.description = other.key;
+    const submitted = jointFixtureValues(before);
+    const acceptedValues = jointFixtureValues(after);
+    const untouched = rebaseJointDraft(submitted, before, after, [], [], submitted, acceptedValues);
+    expect(untouched).toEqual(acceptedValues);
+    const local = present({ id: 'lasher', type: 'SHIP', text1: 'Edited while saving', text2: 'second' });
+    const later = rebaseJointDraft({ ...submitted, description: local }, before, after, [], [], submitted, acceptedValues);
+    expect(later).toEqual({ ...acceptedValues, description: local });
+    expect(later.selected).not.toBe(other.value);
+    expect(later.description).not.toBe(local);
+    const replay = prepareJointRebase(before, after, [], []);
+    const restored = replay({ description: local });
+    expect(restored).toEqual({ description: local });
+    expect(restored.description).not.toBe(later.description);
+    expect(replay({ description: submitted.description! })).toEqual({ description: accepted.value });
+    expect(other.value).toEqual(present({ id: 'shared', type: 'SHIP', text1: 'Other ship' }));
+  });
+  it('keeps the edited description distinct when both old and new rows occur in the previous graph', () => {
+    const before = shipJointFixture();
+    const selected = structuredClone(before.records.find((record) => record.key === 'description')!);
+    if (selected.target.kind !== 'csv') throw new Error('CSV fixture');
+    selected.key = 'already-loaded';
+    selected.target.rowKey = 'separate-row';
+    selected.target.identity = { id: 'other', type: 'SHIP' };
+    selected.value = present({ ...selected.target.identity, text1: 'Other ship' });
+    before.records.push(selected);
+    const after = structuredClone(before);
+    after.bindings.description = selected.key;
+    const replay = prepareJointRebase(before, after, [], []);
+    const edits = {
+      description: present({ id: 'lasher', type: 'SHIP', text1: 'First' }),
+      [selected.key]: present({ id: 'other', type: 'SHIP', text1: 'Second' }),
+    };
+    expect(replay(edits)).toEqual(edits);
+    expect(replay(Object.fromEntries(Object.entries(edits).reverse()))).toEqual(edits);
+  });
   it('maps a changed root description binding and preserves only its edited content', () => {
     const before = shipJointFixture();
     const after = structuredClone(before);

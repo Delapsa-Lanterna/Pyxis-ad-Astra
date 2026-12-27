@@ -278,6 +278,8 @@ export function prepareJointRebase(
       if (target.kind === 'csv')
         next = targets.get(JSON.stringify(['csv', target.table, rows.get(target.rowKey) ?? target.rowKey])) ?? next;
     }
+    // Rebinding a description leaves its previous row intact. Undo and later input belong to that row.
+    if (target.kind === 'csv' && target.table === 'descriptions') next = records.get(previous.key) ?? next;
     // A newly replaced file has no inherited fields. Replay earlier sparse states as their effective content.
     const materialize = previous.composition && !previous.composition.replace && next?.composition?.replace;
     const identityFields =
@@ -325,6 +327,7 @@ export function rebaseJointDraft(
   changes: readonly EntityIdentityChange[],
   keyMap: readonly CsvRowKeyMapping[],
   submitted?: Record<string, JointValue>,
+  accepted?: Readonly<Record<string, JointValue>>,
 ): Record<string, JointValue> {
   const origin = submitted
     ? {
@@ -337,7 +340,16 @@ export function rebaseJointDraft(
         })),
       }
     : before;
-  return prepareJointRebase(origin, after, changes, keyMap)(values);
+  const mapped = prepareJointRebase(origin, after, changes, keyMap)(values);
+  if (accepted) {
+    // Seed only the adapter's editable descriptions. A previous row stays in the draft while it has later edits.
+    for (const { key, target, value } of after.records) {
+      if (target.kind !== 'csv' || target.table !== 'descriptions') continue;
+      if (Object.hasOwn(accepted, key)) mapped[key] ??= deepClone(accepted[key]!);
+      else if (stableDeepEqual(mapped[key], value)) delete mapped[key];
+    }
+  }
+  return mapped;
 }
 
 function rebaseValue(base: JointValue, local: JointValue, current: JointValue): JointValue {
