@@ -140,8 +140,31 @@ fn a_versioned_batch_stages_edits_moves_creation_deletion_and_transcoding_before
         assert!(is_operation(operation["operation"].as_str().unwrap()));
         assert_eq!(result["operation"], operation["operation"]);
         assert_eq!(result["path"], operation["path"]);
+        assert_eq!(result["truncated"], false);
     }
+    assert_eq!(
+        review[0]["edits"],
+        json!([
+            {"start":2,"end":4,"before":"🌠","after":"⭐","truncated":false},
+            {"start":19,"end":23,"before":"last","after":"尾","truncated":false}
+        ])
+    );
+    assert!(!review[0].to_string().contains("second"));
     assert_eq!(review[1]["count"], 2);
+    assert_eq!(review[1]["find"], "x");
+    assert_eq!(review[1]["replace"], "星");
+    assert_eq!(
+        review[1]["matches"],
+        json!([{"start":0,"end":1},{"start":3,"end":4}])
+    );
+    assert_eq!(review[2]["target"], "src/moved.txt");
+    assert_eq!(review[3]["preview"], "new\r\n");
+    assert_eq!(review[3]["totalLines"], 2);
+    assert_eq!(review[4]["totalLines"], 1);
+    assert!(review[4].get("preview").is_none());
+    assert_eq!(review[5]["preview"], "中");
+    assert_eq!(review[5]["sourceEncoding"], "gb18030");
+    assert_eq!(review[5]["targetEncoding"], "utf-8");
     assert_eq!(fs::read_to_string(work.join(PATH)).unwrap(), TEXT);
     assert!(!work.join("new").exists());
     assert!(work.join("remove.txt").exists());
@@ -165,6 +188,111 @@ fn a_versioned_batch_stages_edits_moves_creation_deletion_and_transcoding_before
     assert_eq!(fs::read_to_string(work.join("legacy.txt")).unwrap(), "中");
     assert!(!work.join("old.txt").exists());
     assert!(!work.join("remove.txt").exists());
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn review_only_shows_selected_ranges_and_caps_unicode_lines_and_match_counts() {
+    let work = project_workspace("file_review_limits");
+    let session = open(&work);
+    let prefix = format!("{}🌠", "界".repeat(159));
+    let long = format!("{prefix}private");
+    let source = format!("a\r\n{long}\r\nunselected");
+    let end = 3 + long.encode_utf16().count();
+    fs::write(work.join(PATH), &source).unwrap();
+    let repeated = "🌠x\r\n".repeat(40);
+    fs::write(work.join("many.txt"), &repeated).unwrap();
+    let legacy = b"one\r\ntwo\rthree\nprivate\xA3";
+    fs::write(work.join("legacy.txt"), legacy).unwrap();
+    let operations = [
+        json!({"operation":"text_edit","path":PATH,"version":io::sha256_digest(source.as_bytes()),"edits":[
+            {"start":3,"end":end,"expected":long,"text":"first\r\nsecond\rthird\nprivate"},
+            {"start":0,"end":0,"expected":"","text":"插"},
+            {"start":1,"end":3,"expected":"\r\n","text":""}]}),
+        json!({"operation":"text_replace","path":"many.txt","version":io::sha256_digest(repeated.as_bytes()),
+            "find":"x","replace":long,"count":40,"confirm":true}),
+        json!({"operation":"file_create","path":"new.txt","text":format!("{}\r\nprivate", "a".repeat(159)),"confirm":true}),
+        json!({"operation":"text_transcode","path":"legacy.txt","version":io::sha256_digest(legacy),"encoding":"windows-1252","confirm":true}),
+    ];
+    let mut builder = FileChangeSetBuilder::new(&work).unwrap();
+    let review = stage(&session, &operations, &mut builder).unwrap();
+    assert!(review.iter().all(|item| item["truncated"] == true));
+    assert_eq!(
+        review[0]["edits"],
+        json!([
+            {"start":0,"end":0,"before":"","after":"插","truncated":false},
+            {"start":1,"end":3,"before":"\r\n","after":"","truncated":false},
+            {"start":3,"end":end,"before":prefix,"after":"first\r\nsecond\rthird\n","truncated":true}
+        ])
+    );
+    assert_eq!(review[1]["count"], 40);
+    assert_eq!(review[1]["replace"], prefix);
+    assert_eq!(review[1]["matches"].as_array().unwrap().len(), 32);
+    assert_eq!(review[1]["matches"][31], json!({"start":157,"end":158}));
+    assert_eq!(review[2]["preview"], "a".repeat(159));
+    assert_eq!(review[3]["preview"], "one\r\ntwo\rthree\n");
+    assert_eq!(review[3]["totalLines"], 4);
+    let printed = serde_json::to_string(&review).unwrap();
+    assert!(!printed.contains("private") && !printed.contains("unselected"));
+    assert_eq!(fs::read_to_string(work.join(PATH)).unwrap(), source);
+    assert_eq!(builder.apply().unwrap().len(), 4);
+    assert_eq!(
+        fs::read_to_string(work.join("many.txt")).unwrap(),
+        repeated.replace('x', &long)
+    );
+    assert_eq!(
+        fs::read_to_string(work.join("legacy.txt")).unwrap(),
+        "one\r\ntwo\rthree\nprivate£"
+    );
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn previews_are_bounded_across_the_whole_batch_even_for_many_short_edits() {
+    let work = project_workspace("file_review_budget");
+    let session = open(&work);
+    let source = "x".repeat(33);
+    let version = io::sha256_digest(source.as_bytes());
+    let replacement = "m".repeat(160);
+    let edits = (0..33)
+        .map(|index| {
+            json!({
+                "start":index, "end":index+1, "expected":"x", "text":replacement
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut operations = Vec::new();
+    for index in 0..17 {
+        let path = format!("{index}.txt");
+        fs::write(work.join(&path), &source).unwrap();
+        operations
+            .push(json!({"operation":"text_edit","path":path,"version":version,"edits":edits}));
+    }
+    let mut builder = FileChangeSetBuilder::new(&work).unwrap();
+    let reviews = stage(&session, &operations, &mut builder).unwrap();
+    let mut characters = 0;
+    let mut positions = 0;
+    for review in &reviews {
+        assert_eq!(review["count"], 33);
+        assert_eq!(review["truncated"], true);
+        let edits = review["edits"].as_array().unwrap();
+        assert!(edits.len() <= 32);
+        positions += edits.len();
+        for item in edits {
+            for field in ["before", "after"] {
+                characters += item[field].as_str().unwrap().chars().count();
+            }
+        }
+    }
+    assert_eq!(positions, 512);
+    assert_eq!(characters, 16_384);
+    assert_eq!(builder.apply().unwrap().len(), 17);
+    assert_eq!(
+        fs::read_to_string(work.join("16.txt")).unwrap(),
+        replacement.repeat(33)
+    );
     release_project_session(&session).unwrap();
     work.close().unwrap();
 }

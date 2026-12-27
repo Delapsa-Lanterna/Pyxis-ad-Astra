@@ -109,6 +109,57 @@ function checkVersions({ before, after, operations }, files) {
   }
 }
 
+/** @param {Fixture} sample @param {object[]} changes */
+function checkReview({ operations, before, after }, changes) {
+  const details = [
+    {
+      count: 2,
+      edits: [
+        { start: 2, end: 4, before: '🌠', after: '⭐', truncated: false },
+        { start: 19, end: 23, before: 'last', after: '尾', truncated: false },
+      ],
+    },
+    { preview: 'new\r\n', totalLines: 2 },
+    { target: 'src/已移动.txt' },
+    { totalLines: 1 },
+    {
+      count: 2,
+      find: 'x',
+      replace: '星',
+      matches: [
+        { start: 0, end: 1 },
+        { start: 3, end: 4 },
+      ],
+    },
+    { sourceEncoding: 'gb18030', targetEncoding: 'utf-8', preview: '中', totalLines: 1 },
+    { sourceEncoding: 'windows-1252', targetEncoding: 'utf-8', preview: 'Â£\r\n', totalLines: 2 },
+  ];
+  assert.deepEqual(
+    changes,
+    operations.map(({ operation, path, target }, index) => ({
+      operation,
+      path,
+      count: 1,
+      truncated: false,
+      beforeBytes: Buffer.byteLength(before[path] ?? ''),
+      afterBytes: Buffer.byteLength(after[target ?? path] ?? ''),
+      ...details[index],
+    })),
+  );
+}
+
+const preview = '星'.repeat(159) + '🌠';
+const longCreate = { operation: 'file_create', path: 'large.txt', text: preview + 'hidden'.repeat(10_000), confirm: true };
+
+/** @param {{changes: object[], files: FileVersion[]}} plan */
+function checkLongReview(plan) {
+  assert.partialDeepStrictEqual(plan.changes, [
+    { path: 'large.txt', preview, truncated: true, afterBytes: Buffer.byteLength(longCreate.text) },
+  ]);
+  assert.deepEqual(plan.files, [{ path: longCreate.path, beforeHash: null, afterHash: digest(longCreate.text) }]);
+  assert.ok(!JSON.stringify(plan).includes('hidden'));
+}
+
 /** @param {Fixture} sample @param {string} operation @param {string[]} [options] */
 function command({ project }, operation, options = []) {
   return ['cli', ...operation.split('_'), '--project', project, ...options, '--json', '--stdin'];
@@ -184,6 +235,8 @@ async function cliChanges(run, sample) {
   }
   const review = JSON.parse(await run(plan, { input: { operations } }));
   assert.match(review.planId, /^[a-f0-9]{64}$/);
+  checkReview(sample, review.changes);
+  checkLongReview(JSON.parse(await run(plan, { input: { operations: [longCreate] } })));
   checkVersions(sample, review.files);
   const submission = { operations, planId: review.planId };
   for (const permissions of [[], access, [...access, '--allow-delete'], [...access, '--allow-replace']]) {
@@ -231,6 +284,8 @@ async function mcpChanges(run, sample) {
       });
       assert.equal(rejected.result.isError, true);
       const summary = await call('change_plan', input);
+      checkReview(sample, summary.changes);
+      checkLongReview(await call('change_plan', { operations: [longCreate] }));
       checkVersions(sample, summary.files);
       await checkDisk(sample, sample.before);
       const result = await call('change_apply', { planId: summary.planId });

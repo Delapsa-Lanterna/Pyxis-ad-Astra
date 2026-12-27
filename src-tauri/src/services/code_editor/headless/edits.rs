@@ -1,5 +1,6 @@
 use super::{
-    DOCUMENT_BYTES, boundary, bytes, decode, decode_text, editable, files, invalid, resolve,
+    DOCUMENT_BYTES, boundary, bytes, decode, decode_text, editable, files, invalid, line_starts,
+    resolve,
 };
 use crate::errors::{AppError, AppResult};
 use crate::io::{self, FileChangeSetBuilder, FileReadBatch, FsRootBoundary};
@@ -10,6 +11,62 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 
 const MAX_EDITS: usize = 2500;
+
+// Review limits apply only to what is disclosed. The stage and its digest still
+// cover every requested change and the exact, unabridged bytes on both sides.
+struct ReviewBudget {
+    snapshot_bytes: usize,
+    characters: usize,
+    positions: usize,
+}
+
+impl ReviewBudget {
+    fn positions(&mut self, count: usize) -> usize {
+        let shown = count.min(32).min(self.positions);
+        self.positions -= shown;
+        shown
+    }
+
+    fn excerpt<'a>(&mut self, text: &'a str) -> &'a str {
+        let limit = text
+            .char_indices()
+            .nth(160.min(self.characters))
+            .map_or(text.len(), |(byte, _)| byte);
+        let mut end = line_starts(&text[..limit]).nth(3).unwrap_or(limit);
+        // Preserve the original delimiters, including a CRLF at the cut.
+        if text[..end].ends_with('\r') && text[end..].starts_with('\n') {
+            end -= 1;
+        }
+        let shown = &text[..end];
+        self.characters -= shown.chars().count();
+        shown
+    }
+
+    fn file(&mut self, review: &mut Value, text: &str) {
+        let shown = self.excerpt(text);
+        review["totalLines"] = json!(line_starts(text).count());
+        review["preview"] = json!(shown);
+        review["truncated"] = json!(shown.len() < text.len());
+    }
+
+    fn edits(&mut self, review: &mut Value, edits: &[Edit]) {
+        let shown = self.positions(edits.len());
+        let mut truncated = shown < edits.len();
+        let mut ranges = Vec::with_capacity(shown);
+        // The sorted expected selections have already been matched byte-for-byte.
+        // Never include surrounding lines or shift later offsets by earlier edits.
+        for edit in &edits[..shown] {
+            let before = self.excerpt(&edit.expected);
+            let after = self.excerpt(&edit.text);
+            let clipped = before.len() < edit.expected.len() || after.len() < edit.text.len();
+            truncated |= clipped;
+            ranges.push(json!({"start":edit.start,"end":edit.end,"before":before,"after":after,"truncated":clipped}));
+        }
+        review["count"] = json!(edits.len());
+        review["edits"] = Value::Array(ranges);
+        review["truncated"] = json!(truncated);
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -133,16 +190,42 @@ fn edit(source: &str, edits: &mut [Edit]) -> AppResult<String> {
     Ok(text)
 }
 
-fn replace(source: &str, find: &str, replacement: &str, count: usize) -> AppResult<String> {
+fn replace(
+    source: &str,
+    find: &str,
+    replacement: &str,
+    count: usize,
+    budget: &mut ReviewBudget,
+    review: &mut Value,
+) -> AppResult<String> {
     if find.is_empty() || !(1..=MAX_EDITS).contains(&count) {
         return Err(invalid("Expected a nonempty literal and 1 to 2500 matches"));
     }
-    if source.matches(find).count() != count {
+    let shown = budget.positions(count);
+    let mut matches = source.match_indices(find);
+    let mut ranges = Vec::with_capacity(shown);
+    let length = find.encode_utf16().count();
+    let (mut previous, mut end) = (0, 0);
+    for (byte, _) in matches.by_ref().take(shown) {
+        let start = end + source[previous..byte].encode_utf16().count();
+        end = start + length;
+        previous = byte + find.len();
+        ranges.push(json!({"start":start,"end":end}));
+    }
+    if ranges.len() + matches.count() != count {
         return Err(conflict());
     }
     // Bound expansion before allocating a replacement for a common short literal.
     let retained = source.len() - find.len() * count;
     size(retained.saturating_add(replacement.len().saturating_mul(count)))?;
+    let before = budget.excerpt(find);
+    let after = budget.excerpt(replacement);
+    review["count"] = json!(count);
+    review["find"] = json!(before);
+    review["replace"] = json!(after);
+    review["matches"] = Value::Array(ranges);
+    review["truncated"] =
+        json!(shown < count || before.len() < find.len() || after.len() < replacement.len());
     Ok(source.replace(find, replacement))
 }
 
@@ -162,7 +245,7 @@ fn stage_one(
     reader: &FileReadBatch,
     builder: &mut FileChangeSetBuilder,
     input: &Value,
-    budget: &mut usize,
+    budget: &mut ReviewBudget,
 ) -> AppResult<Value> {
     // Struct deserialization also accepts positional arrays. The edit contract
     // requires every range and its expected text to be named explicitly.
@@ -232,32 +315,47 @@ fn stage_one(
         Vec::new()
     };
     let mut target = None;
-    let (after, count) = match operation {
-        Operation::FileCreate { text, .. } => (Some(text), 1),
+    let mut review = json!({"operation":input["operation"],"path":path,"count":1,
+        "beforeBytes":content.len(),"truncated":false});
+    let after = match operation {
+        Operation::FileCreate { text, .. } => {
+            budget.file(&mut review, &text);
+            Some(text)
+        }
         Operation::TextEdit { mut edits, .. } => {
             let next = edit(text::plain_utf8(&content)?, &mut edits)?;
-            (Some(next), edits.len())
+            budget.edits(&mut review, &edits);
+            Some(next)
         }
         Operation::TextReplace {
             find,
             replace: replacement,
             count,
             ..
-        } => {
-            let next = replace(text::plain_utf8(&content)?, &find, &replacement, count)?;
-            (Some(next), count)
-        }
+        } => Some(replace(
+            text::plain_utf8(&content)?,
+            &find,
+            &replacement,
+            count,
+            budget,
+            &mut review,
+        )?),
         Operation::TextTranscode { encoding, .. } => {
             if encoding == "utf-8" {
                 return Err(invalid("Choose a legacy source encoding for transcoding"));
             }
             // Valid UTF-8 can also be a legacy byte sequence. Honor the reviewed
             // source encoding just as the editor does, without guessing from the bytes.
-            (Some(decode_text(&content, &encoding)?), 1)
+            let text = decode_text(&content, &encoding)?;
+            review["sourceEncoding"] = json!(encoding);
+            review["targetEncoding"] = json!("utf-8");
+            budget.file(&mut review, &text);
+            Some(text)
         }
         Operation::FileDelete { .. } => {
-            text::plain_utf8(&content)?;
-            (None, 1)
+            // File removal is authorized by identity and version, not a text selection.
+            review["totalLines"] = json!(line_starts(text::plain_utf8(&content)?).count());
+            None
         }
         Operation::FileMove {
             target: requested, ..
@@ -270,7 +368,7 @@ fn stage_one(
                 ));
             }
             target = Some(io::forward_slash_relative_path(root.root(), &to));
-            (Some(text::plain_utf8(&content)?.to_owned()), 1)
+            Some(text::plain_utf8(&content)?.to_owned())
         }
     };
     let after_bytes = after.as_ref().map_or(0, String::len);
@@ -284,7 +382,8 @@ fn stage_one(
             "A text edit cannot publish binary contents",
         ));
     }
-    *budget = budget
+    budget.snapshot_bytes = budget
+        .snapshot_bytes
         .checked_sub(content.len() + after_bytes)
         .ok_or_else(|| AppError::message("write.snapshot_bytes", "Text review exceeds 32 MiB"))?;
     let before = builder.staged_changes().len();
@@ -304,8 +403,7 @@ fn stage_one(
     if change.before_exists == creating {
         return Err(conflict());
     }
-    let mut review = json!({"operation":input["operation"],"path":path,"count":count,
-        "beforeBytes":content.len(),"afterBytes":after_bytes});
+    review["afterBytes"] = json!(after_bytes);
     if let Some(target) = target {
         review["target"] = json!(target);
     }
@@ -330,7 +428,11 @@ pub(crate) fn stage(
         ));
     }
     let mut candidate = FileChangeSetBuilder::new(root.root())?;
-    let mut budget = files::MAX_BYTES;
+    let mut budget = ReviewBudget {
+        snapshot_bytes: files::MAX_BYTES,
+        characters: 16_384,
+        positions: 512,
+    };
     let reader = FileReadBatch::default();
     let mut result = Vec::with_capacity(operations.len());
     for operation in operations {
