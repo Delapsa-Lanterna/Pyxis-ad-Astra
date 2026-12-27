@@ -67,7 +67,15 @@ export function pairedSourcePaths(rel) {
   if (/\.(?:spec|test|check)\.[cm]?[jt]sx?$/.test(rel)) {
     const stem = rel.replace(/\.(?:spec|test|check)\.[cm]?[jt]sx?$/, '');
     const extension = rel.slice(rel.lastIndexOf('.'));
-    return [stem + extension, stem + '.vue', ...(extension === '.mjs' ? [stem + '.js'] : [])];
+    const sources = [stem + extension, stem + '.vue', ...(extension === '.mjs' ? [stem + '.js'] : [])];
+    if (stem.startsWith('src/services/') && !stem.endsWith('.service')) sources.push(stem + '.service.ts');
+    if (/^src\/(?:windows|stores)\/.+-(?:window|store)$/.test(stem)) sources.push(stem.replace(/-(window|store)$/, '.$1.ts'));
+    if (stem.startsWith('src/app/components/') && stem.includes('-')) {
+      const name = stem.slice(stem.lastIndexOf('/') + 1).replace(/(?:^|-)([a-z])/g, (part) => part.replace('-', '').toUpperCase());
+      sources.push(stem.slice(0, stem.lastIndexOf('/') + 1) + name + '.vue');
+    }
+    if (stem.endsWith('.events')) sources.push(stem.slice(0, -7) + extension);
+    return [...new Set(sources)];
   }
   return /_tests?\.rs$/.test(rel) ? [rel.replace(/_tests?\.rs$/, '.rs')] : [];
 }

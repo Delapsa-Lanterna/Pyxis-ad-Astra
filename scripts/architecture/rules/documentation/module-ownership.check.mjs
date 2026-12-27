@@ -1,5 +1,11 @@
 import { test } from 'node:test';
-import { moduleDocumentText, messages, moduleDocumentFixtures, moduleIndexText } from '../../testing/fixtures.mjs';
+import {
+  moduleDependencyFixtures,
+  moduleDocumentText,
+  messages,
+  moduleDocumentFixtures,
+  moduleIndexText,
+} from '../../testing/fixtures.mjs';
 import assert from 'node:assert/strict';
 import { moduleOwnershipRule } from './module-ownership.mjs';
 
@@ -81,4 +87,54 @@ test('schema files require an explicit schema module owner', () => {
   const diagnostics = moduleOwnershipRule.check(context);
   assert.ok(diagnostics.some((diagnostic) => diagnostic.message.includes('schema paths must be owned by the schema module')));
   assert.ok(diagnostics.some((diagnostic) => diagnostic.target === 'schemas/unowned.json'));
+});
+
+for (const [implementation, declaration, testFile] of /** @type {const} */ ([
+  ['external/mod.rs', '#[path = "runtime_tests.rs"] mod tests;', 'external/runtime_tests.rs'],
+  [
+    'io/project_ownership.rs',
+    '#[path = "project_bridge/project_bridge_tests.rs"] mod bridge;',
+    'io/project_bridge/project_bridge_tests.rs',
+  ],
+  [
+    'services/project/query/joint_edit.rs',
+    '#[path = "joint_edit/source_id_tests.rs"] mod tests;',
+    'services/project/query/joint_edit/source_id_tests.rs',
+  ],
+  [
+    'services/project/query/variant_evaluation.rs',
+    '#[path = "variant_evaluation/evaluation_tests.rs"] mod tests;',
+    'services/project/query/variant_evaluation/evaluation_tests.rs',
+  ],
+  ['services/windows.rs', 'mod external_write_tests;', 'services/windows/external_write_tests.rs'],
+]))
+  test('registered Rust tests inherit the declaring implementation: ' + testFile, () => {
+    const root = 'src-tauri/src/';
+    const context = moduleDependencyFixtures(
+      { [root + implementation]: '#[cfg(test)]\n' + declaration, [root + testFile]: '' },
+      { fixture: [root + implementation, 'tsconfig.json'] },
+    );
+    assert.equal(context.moduleMap.owners.get(root + testFile), '.zcode/modules/fixture.md', testFile);
+    assert.deepEqual(moduleOwnershipRule.check(context), []);
+  });
+
+test('orphan tests retain their paths even when a comment resembles a registration', () => {
+  const owner = 'src-tauri/src/external/mod.rs';
+  const orphans = ['src-tauri/src/external/ghost_tests.rs', 'src/services/missing.spec.ts', 'src/features/missing.test.ts'];
+  const context = moduleDependencyFixtures(
+    { [owner]: '// #[path = "ghost_tests.rs"] mod tests;', ...Object.fromEntries(orphans.map((file) => [file, ''])) },
+    { sample: [owner, 'tsconfig.json'] },
+  );
+  const failures = moduleOwnershipRule.check(context);
+  assert.deepEqual(
+    failures.map(({ file }) => file),
+    orphans,
+  );
+  for (const failure of failures) {
+    assert.equal(failure.ruleId, 'module-ownership');
+    assert.equal(failure.target, failure.file);
+    assert.equal(failure.line, 1);
+    assert.equal(failure.column, 1);
+    assert.equal(failure.expected, 'test implementation or owned test directory');
+  }
 });

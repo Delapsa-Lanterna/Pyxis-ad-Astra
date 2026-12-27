@@ -1,4 +1,6 @@
 import { pairedSourcePaths } from '../../shared/files.mjs';
+import { stripRustCommentsAndStrings } from '../../shared/rust-source.mjs';
+import { posix } from 'node:path';
 /** @typedef {{path: string, group: string, line: number}} ModuleReference */
 /** @typedef {{lines: string[], headings: {name: string, index: number}[], references: ModuleReference[], styleLines: number[]}} ModuleFacts */
 
@@ -26,7 +28,48 @@ export function moduleFacts(text) {
 const MODULE_DIRECTORY = '.zcode/modules/';
 const MODULE_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*\.md$/;
 
-/** @param {readonly {rel: string, document: ModuleFacts}[]} files @param {ReadonlySet<string>} paths
+// Integration suites span several files. Inherit the owner of the entry they exercise.
+const suiteSources = new Map([
+  ['src/app/components/immersive/ImmersiveRenderers.spec.ts', 'src/app/components/immersive/immersive-render-context.ts'],
+  ['src/domain/spec-editor/spec-normalization.spec.ts', 'src/domain/spec-editor/spec-fields.ts'],
+  ['src/orchestrators/csv-validation.orchestrator.spec.ts', 'src/orchestrators/csv-save.orchestrator.ts'],
+  ['src/orchestrators/workspace-opening-lifecycle.spec.ts', 'src/orchestrators/workspace-opening.orchestrator.ts'],
+  ['src/orchestrators/workspace-opening-navigation.spec.ts', 'src/orchestrators/workspace-opening.orchestrator.ts'],
+  ['src/services/application-commands.spec.ts', 'src-tauri/src/commands/mod.rs'],
+  ['src/services/persistence-commands.spec.ts', 'src-tauri/src/commands/mod.rs'],
+  ['src/services/reading-commands.spec.ts', 'src-tauri/src/commands/mod.rs'],
+  ['src/services/resource-media-query.spec.ts', 'src/services/resource-media.service.ts'],
+  ['src/services/session-query-invalidation.spec.ts', 'src/services/query-cache.service.ts'],
+  ['src-tauri/src/services/project/performance_retained_tests.rs', 'src-tauri/src/services/project/performance.rs'],
+  ['src-tauri/src/services/project/write/csv_first_save_tests.rs', 'src-tauri/src/services/project/write/csv_patch.rs'],
+  ['src-tauri/src/services/project/write/joint_skin_tests.rs', 'src-tauri/src/services/project/write/joint_edit.rs'],
+  ['src-tauri/src/services/schema_tests.rs', 'src-tauri/src/domain/schema.rs'],
+]);
+
+/** @param {readonly {rel:string,text?:string}[]} files */
+function rustTestDeclarations(files) {
+  const sources = new Map();
+  for (const { rel, text } of files) {
+    if (!rel.endsWith('.rs') || !text?.includes('mod ') || !text.includes('test')) continue;
+    const code = stripRustCommentsAndStrings(text);
+    for (const match of code.matchAll(/((?:#\s*\[[^\]]*\]\s*)*)\bmod\s+(\w+)\s*;/g)) {
+      const attribute = /#\s*\[\s*path\s*=\s*\]/.exec(match[1] ?? '');
+      let testFile;
+      if (attribute) {
+        const offset = match.index + attribute.index;
+        const path = /"([^"]+)"/.exec(text.slice(offset, offset + attribute[0].length))?.[1];
+        if (path) testFile = posix.join(posix.dirname(rel), path);
+      } else {
+        const directory = /\/(?:mod|lib|main)\.rs$/.test(rel) ? posix.dirname(rel) : rel.slice(0, -3);
+        testFile = posix.join(directory, match[2] + '.rs');
+      }
+      if (testFile && /(?:\/|_)tests?\.rs$/.test(testFile)) sources.set(testFile, rel);
+    }
+  }
+  return sources;
+}
+
+/** @param {readonly {rel: string, document: ModuleFacts, text?:string}[]} files @param {ReadonlySet<string>} paths
  * @returns {{descendants:Map<string,string[]>,index:Map<string,{title:string,line:number}>,shared:Set<string>,owners:Map<string,string>,ownershipReferences:{rel:string,file:string,line:number,path:string}[],failures:import('../../shared/frontend-source.mjs').SourceFailure[]}} */
 export function moduleMapFacts(files, paths) {
   /** @type {Map<string, string[]>} */
@@ -59,9 +102,13 @@ export function moduleMapFacts(files, paths) {
   const shared = readSharedPaths(map, paths, report);
   const ownershipReferences = readOwnershipReferences(files, descendants);
   const owners = new Map(ownershipReferences.filter(({ rel }) => !shared.has(rel)).map(({ rel, file }) => [rel, file]));
+  const declarations = rustTestDeclarations(files);
   for (const rel of paths) {
-    const source = pairedSourcePaths(rel).find((source) => owners.has(source));
-    if (source && !owners.has(rel) && !shared.has(rel)) owners.set(rel, /** @type {string} */ (owners.get(source)));
+    if (owners.has(rel) || shared.has(rel)) continue;
+    const source = pairedSourcePaths(rel).find((source) => owners.has(source)) ?? suiteSources.get(rel) ?? declarations.get(rel);
+    if (!source) continue;
+    if (shared.has(source)) shared.add(rel);
+    else if (owners.has(source)) owners.set(rel, /** @type {string} */ (owners.get(source)));
   }
   return { descendants, index, shared, owners, ownershipReferences, failures };
 }

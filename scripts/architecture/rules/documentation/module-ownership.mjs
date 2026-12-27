@@ -59,9 +59,17 @@ export const moduleOwnershipRule = defineRule('module-ownership', '.zcode/module
       });
   for (const rel of context.paths) {
     if (!index.size) break;
-    if (rel.endsWith('/') || specFile(rel) || /(?:^|\/)tests?\//.test(rel)) continue;
+    if (rel.endsWith('/')) continue;
     if (!/^(?:src\/|src-tauri\/|scripts\/|schemas\/|\.github\/)/.test(rel) && !/^[^/]+\.(?:[cm]?[jt]s|json|html|toml|ps1|bat)$/.test(rel))
       continue;
+    if (specFile(rel) || pairedSourcePaths(rel).length || /(?:^|\/)tests?(?:\/|\.rs$)/.test(rel)) {
+      if (!owners.has(rel) && !shared.has(rel))
+        report({ rel }, { line: 1, column: 1 }, 'tests must inherit a registered implementation or directory', {
+          target: rel,
+          expected: 'test implementation or owned test directory',
+        });
+      continue;
+    }
     if (!owners.has(rel) && !shared.has(rel))
       report({ rel }, { line: 1, column: 1 }, 'repository files must have one module owner or public identity', {
         target: rel,

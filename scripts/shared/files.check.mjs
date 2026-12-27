@@ -17,6 +17,17 @@ test('test counterparts preserve language and directory identity', () => {
   assert.deepEqual(pairedSourcePaths('src/value.ts'), []);
 });
 
+test('test counterparts retain the application naming conventions of their implementation', () => {
+  for (const [testFile, source] of /** @type {const} */ ([
+    ['src/services/query-cache.spec.ts', 'src/services/query-cache.service.ts'],
+    ['src/stores/settings-store.spec.ts', 'src/stores/settings.store.ts'],
+    ['src/windows/text-editor-window.spec.ts', 'src/windows/text-editor.window.ts'],
+    ['src/app/components/project-sync-notice.spec.ts', 'src/app/components/ProjectSyncNotice.vue'],
+    ['src/app/composables/use-app-close-participant.events.spec.ts', 'src/app/composables/use-app-close-participant.ts'],
+  ]))
+    assert.ok(pairedSourcePaths(testFile).includes(source), testFile);
+});
+
 test('collection follows Git ignore semantics for tracked and untracked files across nested scopes', async () => {
   const work = await TestWorkspace.create(tmpdir(), 'pyxis-ignore-paths');
   try {
