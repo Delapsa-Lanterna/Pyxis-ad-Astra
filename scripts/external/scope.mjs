@@ -186,9 +186,69 @@ async function sequentialWrites(run, cwd) {
 }
 
 /** @param {Run} run @param {string} cwd */
+async function inspection(run, cwd) {
+  const root = join(cwd, 'inspection');
+  const upstream = join(cwd, 'inspection-source');
+  await mod(root, 'inspection');
+  await mod(upstream, 'upstream');
+  const path = 'data/strings/strings.json';
+  const image = 'graphics/fixture.gif';
+  const bytes = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAkQBADs=', 'base64');
+  for (const project of [root, upstream]) await mkdir(join(project, 'data/strings'));
+  await writeFile(join(root, path), JSON.stringify({ group: { 'a/b~c': '本地' } }), { flag: 'wx' });
+  await writeFile(join(upstream, path), JSON.stringify({ group: { text: '继承' } }), { flag: 'wx' });
+  await mkdir(join(upstream, 'graphics'));
+  await writeFile(join(upstream, image), bytes, { flag: 'wx' });
+  const limit = 1024 * 1024;
+  await writeFile(join(root, 'large.gif'), Buffer.concat([bytes, Buffer.alloc(limit + 1 - bytes.length)]), { flag: 'wx' });
+  const base = ['--project', root, '--reference', upstream, '--access', 'read'];
+  /** @param {string} group @param {object} input */
+  const inspect = async (group, input) => JSON.parse(await run(['cli', group, 'inspect', ...base, '--stdin', '--json'], { input }));
+  const catalog = await inspect('config', {});
+  assert.equal(catalog.files.length, 9);
+  assert.equal(catalog.files[0].path, 'mod_info.json');
+  assert.equal(catalog.files[1].path, path);
+  assert.deepEqual(catalog.files[1].target, { kind: 'config', id: 'strings' });
+  const inherited = { kind: 'strings', pointer: '/group/text' };
+  const report = await inspect('config', inherited);
+  assert.equal(report.local.present, false);
+  assert.equal(report.effective.value, '继承');
+  assert.equal(report.effective.source.modId, 'upstream');
+  assert.equal(report.valid, true);
+  const source = { path: image, source: 'reference:upstream' };
+  const metadata = await inspect('asset', source);
+  assert.equal(metadata.bytes, bytes.length);
+  assert.equal(metadata.contentBase64, undefined);
+  const content = await inspect('asset', { ...source, includeContent: true });
+  assert.deepEqual(Buffer.from(content.contentBase64, 'base64'), bytes);
+  assert.equal(content.fingerprint, metadata.fingerprint);
+  const large = { path: 'large.gif', includeContent: true };
+  const limited = await inspect('asset', large);
+  assert.equal(limited.diagnostic.code, 'resource.content_too_large');
+  assert.equal(limited.diagnostic.maxBytes, limit);
+  assert.equal(limited.diagnostic.bytes, limit + 1);
+  assert.equal(limited.width, 1);
+  assert.equal(limited.contentBase64, undefined);
+  await run(['mcp', ...base], {
+    async mcp({ call, names }) {
+      assert.ok(names.includes('config_inspect'));
+      assert.deepEqual(await call('config_inspect', {}), catalog);
+      assert.equal((await call('config_inspect', catalog.examples[0])).effective.value, 'inspection');
+      assert.deepEqual(await call('config_inspect', inherited), report);
+      const local = await call('config_inspect', { kind: 'strings', pointer: '/group/a~1b~0c' });
+      assert.equal(local.local.value, '本地');
+      assert.equal(local.effective.source.kind, 'local');
+      assert.deepEqual(await call('asset_inspect', source), metadata);
+      assert.deepEqual(await call('asset_inspect', { ...source, includeContent: true }), content);
+      assert.deepEqual(await call('asset_inspect', large), limited);
+    },
+  });
+}
+
+/** @param {Run} run @param {string} cwd */
 export async function scope(run, cwd) {
   const failures = [];
-  for (const scenario of [scopes, grants, refresh, handoff, replacedProject, sequentialWrites]) {
+  for (const scenario of [scopes, grants, refresh, handoff, replacedProject, sequentialWrites, inspection]) {
     try {
       await scenario(run, cwd);
     } catch (error) {
