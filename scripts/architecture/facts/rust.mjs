@@ -231,4 +231,26 @@ function embeddedLiteral(expression) {
   );
 }
 
+/** @param {import('./context.mjs').ArchitectureFile} file */
+export function externalRegistrations(file) {
+  const at = sourcePositions(file.text);
+  const tools = [];
+  for (const fn of file.rust.functions) {
+    if (fn.name !== 'entries') continue;
+    for (const call of file.rust.calls) {
+      if (call.offset < fn.start || call.offset >= fn.end || !['read', 'tool'].includes(call.name)) continue;
+      tools.push({ name: call.literals[0], line: call.line, column: call.column });
+    }
+    // The write capabilities use a struct literal instead of the read-only constructor.
+    const body = file.rust.code.slice(fn.start, fn.end);
+    for (const match of body.matchAll(/\bCapability\s*\{[^{}]*?\bname\s*:/g)) {
+      const offset = fn.start + match.index;
+      const start = offset + match[0].length;
+      const end = file.rust.code.indexOf(',', start);
+      tools.push({ name: embeddedLiteral(file.text.slice(start, end)), ...at(offset) });
+    }
+  }
+  return tools;
+}
+
 export { productionRustSource };

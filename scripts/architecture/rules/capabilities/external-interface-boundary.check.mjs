@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { architectureFixtures } from '../../testing/fixtures.mjs';
+import { commandOwners } from './command-policy.mjs';
+import { coverage, sharedTools } from './external-policy.mjs';
 import { externalInterfaceBoundaryRule } from './external-interface-boundary.mjs';
 
 const root = 'src-tauri/src/external/';
@@ -89,6 +91,66 @@ for (const protocol of ['cli', 'mcp']) {
     }
   });
 }
+
+test('every shared tool needs an applicability decision and representative tests at known paths', () => {
+  const diagnostics = check({
+    catalog:
+      'fn entries(){\n  read("unregistered", "description", Read, schema);\n  /* read("fake", ..) */\n  read("entity_get", "description", Get, schema);\n}',
+    java: 'fn entries(){\n  tool("java_unregistered", "description", Read, schema);\n}',
+  });
+  for (const [name, file] of [
+    ['unregistered', 'catalog'],
+    ['java_unregistered', 'java'],
+  ]) {
+    const diagnostic = diagnostics.find((item) => item.symbol === name);
+    assert.ok(diagnostic, name);
+    assert.equal(diagnostic.ruleId, 'external-interface-boundary');
+    assert.equal(diagnostic.file, root + file + '.rs');
+    assert.equal(diagnostic.line, 2);
+    assert.equal(diagnostic.column, 3);
+    assert.equal(diagnostic.expected, 'desktop, CLI and MCP applicability');
+  }
+  assert.ok(!diagnostics.some((item) => item.symbol === 'fake'));
+  assert.ok(diagnostics.some((item) => item.symbol === 'project_inspect' && item.expected === 'registered shared tool'));
+  assert.ok(diagnostics.some((item) => item.target === 'scripts/external/queries.mjs' && item.expected === 'representative test'));
+});
+
+test('complete applicability includes literal struct registrations and rejects a newly declared desktop command', () => {
+  const declarations = sharedTools.map((name) => 'Capability { name: /* tool */ "' + name + '", access: Read }');
+  const tests = coverage.flatMap((row) => [row.desktop, ...(row.external ? [row.external] : [])]);
+  const context = architectureFixtures({
+    [root + 'mod.rs']: shared,
+    [root + 'cli.rs']: adapter,
+    [root + 'mcp.rs']: adapter,
+    [root + 'catalog.rs']: 'fn entries(){ vec![' + declarations.join(',') + '] }\n#[cfg(test)] fn entries(){ read("fake", schema); }',
+    ...Object.fromEntries(tests.map((path) => [path, ''])),
+  });
+  assert.deepEqual(externalInterfaceBoundaryRule.check(context), []);
+  const owner = commandOwners['src/services/file-browser.service.ts'];
+  owner.push('query_unregistered');
+  try {
+    const diagnostics = externalInterfaceBoundaryRule.check(context);
+    assert.equal(diagnostics.length, 1);
+    assert.equal(diagnostics[0]?.symbol, 'query_unregistered');
+    assert.equal(diagnostics[0]?.expected, 'desktop, CLI and MCP applicability');
+  } finally {
+    owner.pop();
+  }
+});
+
+test('a missing registry cannot bypass the capability check in a full source tree', () => {
+  const context = architectureFixtures({
+    [root + 'mod.rs']: shared,
+    [root + 'cli.rs']: adapter,
+    [root + 'mcp.rs']: adapter,
+    'scripts/architecture/rules/capabilities/external-policy.mjs': "const name = 'project_inspect';",
+  });
+  const diagnostic = externalInterfaceBoundaryRule.check(context).find((item) => item.symbol === 'project_inspect');
+  assert.ok(diagnostic);
+  assert.equal(diagnostic.line, 1);
+  assert.equal(diagnostic.column, 14);
+  assert.equal(diagnostic.expected, 'registered shared tool');
+});
 
 test('direct disk writes stay outside every external interface, including private helpers and aliases', () => {
   for (const [name, source, target, column = 3] of /** @type {const} */ ([

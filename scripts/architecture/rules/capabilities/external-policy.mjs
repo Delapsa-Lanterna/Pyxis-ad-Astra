@@ -162,12 +162,17 @@ export const coverage = [
       'query_entity_records',
       'query_csv_table_index',
       'query_csv_table_rows',
-      'query_misc_config_files',
-      'query_misc_config_file',
     ],
     tools: ['entity_search', 'entity_get', 'entity_compare'],
     desktop: 'src/app/composables/use-workspace-entity-search.spec.ts',
     external: 'scripts/external/queries.mjs',
+  },
+  {
+    area: 'Configuration inspection',
+    commands: ['query_misc_config_files', 'query_misc_config_file'],
+    tools: ['config_inspect'],
+    desktop: 'src/app/components/field-editor/misc-config-fields.spec.ts',
+    external: 'scripts/external/scope.mjs',
   },
   {
     area: 'Schema and validation',
@@ -243,7 +248,7 @@ export const coverage = [
   },
   {
     area: 'Review and publish',
-    tools: ['change_plan', 'change_apply', 'change_verify'],
+    tools: ['change_plan', 'change_inspect', 'change_apply', 'change_verify'],
     desktop: 'scripts/desktop/cases/external.mjs',
     external: 'scripts/external/changes.mjs',
   },

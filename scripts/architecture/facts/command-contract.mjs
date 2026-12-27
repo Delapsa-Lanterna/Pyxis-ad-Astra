@@ -19,6 +19,13 @@ export function commandRegistrations(entry) {
   return registrations;
 }
 
+/** @param {import('./context.mjs').ArchitectureFile | undefined} file @param {string} name */
+export function policyPosition(file, name) {
+  if (!file) return { line: 1, column: 1 };
+  const offset = file.text.indexOf("'" + name + "'");
+  return sourcePositions(file.text)(Math.max(0, offset));
+}
+
 /** @param {import('./rust.mjs').RustFunction} fn */
 export function commandParameters(fn) {
   const snake = /\brename_all\s*=\s*"snake_case"/.test(fn.attributeArguments.get('command_macros::command') ?? '');
