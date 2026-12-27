@@ -595,7 +595,7 @@ fn source_options_from_rows<'a>(
         let Some(cell_value) = row.get(column).and_then(Value::as_str) else {
             continue;
         };
-        if cell_value.trim().is_empty() {
+        if cell_value.is_empty() {
             continue;
         }
         let values: Vec<&str> = if is_id_column {
@@ -1196,6 +1196,30 @@ mod tests {
                 .iter()
                 .all(|option| option.origin == ResourceSource::Core)
         );
+        root.close().unwrap();
+    }
+
+    #[test]
+    fn joint_exact_source_options_include_all_nonempty_csv_ids() {
+        let root = project_workspace("joint_exact_source");
+        fs::create_dir_all(root.join("data/campaign")).unwrap();
+        fs::write(
+            root.join("data/campaign/commodities.csv"),
+            "id,name\n,Empty\n ,Space\n base,Spaced\nbase,Exact\n",
+        )
+        .unwrap();
+        let mut trace = PerformanceTrace::new("project.openSession");
+        let manifest = open_project_session_traced(&root, None, &mut trace).unwrap();
+        let groups =
+            query_source_option_catalog(&manifest.session_id, "csv:commodities.id").unwrap();
+        let mut values = groups
+            .iter()
+            .flat_map(|group| group.options.iter())
+            .map(|option| option.value.as_str())
+            .collect::<Vec<_>>();
+        values.sort();
+        assert_eq!(values, [" ", " base", "base"]);
+        release_project_session(&manifest.session_id).unwrap();
         root.close().unwrap();
     }
 

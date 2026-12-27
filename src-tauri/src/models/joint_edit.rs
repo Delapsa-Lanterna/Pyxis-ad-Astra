@@ -156,6 +156,8 @@ pub struct JointEditRecord {
     pub document: Option<JsonFileContent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub composition: Option<JsonComposition>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub variant_layers: BTreeMap<usize, FileValue>,
     pub key: String,
     pub target: JointRecordTarget,
     pub source: Option<EntityFileLocation>,

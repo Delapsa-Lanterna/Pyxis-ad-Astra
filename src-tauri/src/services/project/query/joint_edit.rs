@@ -63,6 +63,15 @@ pub(super) fn validate_source_identifier(id: &str) -> AppResult<()> {
     Ok(())
 }
 
+// Reference identities are exact. Only display labels and token lists trim whitespace.
+fn reference_id(value: &Value, field: &str) -> Option<String> {
+    value
+        .get(field)?
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+}
+
 pub fn query_joint_edit_request(query: &JointEditQuery) -> AppResult<JointEditSnapshot> {
     let _lease = io::acquire_root_write_lock(Path::new(&query.root.mod_root))?;
     let mut root = query.root.clone();
@@ -94,12 +103,13 @@ pub fn query_joint_edit_request(query: &JointEditQuery) -> AppResult<JointEditSn
             .ok_or_else(|| AppError::message("joint.id_missing", "来源行缺少 ID"))?
             .into();
     }
-    query_joint_edit_values(
+    query_joint_graph(
         &root,
         query.values.as_ref(),
         &query.replace_paths,
         &query.new_sources,
         &BTreeSet::new(),
+        true,
     )
 }
 
@@ -138,7 +148,11 @@ pub(in crate::services::project) fn retained_joint_sources(
                 .try_exists()
                 .map_err(|error| AppError::from(error).at_path(&source.path))?
         {
-            values.insert(record.key.clone(), record.value.clone());
+            let mut value = record.value.clone();
+            if let (Some(document), JointValue::Present(current)) = (&record.document, &mut value) {
+                joint_edit::restore_projection(current, &document.content.to_json()?);
+            }
+            values.insert(record.key.clone(), value);
         }
     }
     Ok(values)
@@ -202,6 +216,17 @@ pub(in crate::services::project) fn query_joint_edit_values(
     new_sources: &[JointSourceCreate],
     parent_ids: &BTreeSet<String>,
 ) -> AppResult<JointEditSnapshot> {
+    query_joint_graph(root, values, replace_paths, new_sources, parent_ids, false)
+}
+
+fn query_joint_graph(
+    root: &JointEditRoot,
+    values: Option<&BTreeMap<String, JointValue>>,
+    replace_paths: &[String],
+    new_sources: &[JointSourceCreate],
+    parent_ids: &BTreeSet<String>,
+    desktop: bool,
+) -> AppResult<JointEditSnapshot> {
     for source in new_sources {
         if !matches!(
             source.kind,
@@ -237,6 +262,7 @@ pub(in crate::services::project) fn query_joint_edit_values(
         core_sources: BTreeMap::new(),
         scope: JointGraphScope::Editing,
         draft_values: values,
+        desktop,
         replace_paths,
         bindings: BTreeMap::new(),
         damage_icons,
@@ -267,7 +293,7 @@ pub(in crate::services::project) fn query_joint_edit_values(
                 BTreeMap::from([("id".into(), root.id.clone())]),
                 "root",
             )?;
-            if let Some(id) = string_field(&row, "variant") {
+            if let Some(id) = reference_id(&row, "variant") {
                 graph.bindings.insert(
                     "variant".into(),
                     serde_json::to_string(&("spec", EntityKind::Variant, &id))?,
@@ -369,6 +395,7 @@ pub(in crate::services::project) fn query_joint_edit_values(
         records.push(JointEditRecord {
             document: Some(JsonFileContent::from(document.as_ref())),
             composition: None,
+            variant_layers: BTreeMap::new(),
             key,
             target: JointRecordTarget::Spec {
                 target: info.target,
@@ -415,7 +442,7 @@ pub(in crate::services::project) fn query_joint_edit_values(
             && let JointValue::Present(data) = &record.value
             && string_field(data, &field.path).as_deref() == Some("PHASE")
         {
-            let id = string_field(data, "defense id").unwrap_or_else(|| "phasecloak".into());
+            let id = reference_id(data, "defense id").unwrap_or_else(|| "phasecloak".into());
             bindings.insert(
                 "defense".into(),
                 serde_json::to_string(&("spec", EntityKind::System, id))?,
@@ -661,7 +688,7 @@ fn variant_catalog(
                     );
                 }
                 if renders_loaded_missiles(&weapon.data)
-                    && let Some(shot) = string_field(&weapon.data, "projectileSpecId")
+                    && let Some(shot) = reference_id(&weapon.data, "projectileSpecId")
                 {
                     let current = match projectiles.entry(shot) {
                         Entry::Occupied(found) => found.into_mut(),
@@ -854,6 +881,7 @@ fn module_variant_catalog(
         core_sources: BTreeMap::new(),
         scope: JointGraphScope::HullCatalog,
         draft_values: None,
+        desktop: false,
         replace_paths: &[],
         bindings: BTreeMap::new(),
         damage_icons: BTreeMap::new(),
@@ -942,6 +970,7 @@ fn catalog_wing_previews(
         core_sources: BTreeMap::new(),
         scope: JointGraphScope::Preview,
         draft_values: None,
+        desktop: false,
         replace_paths: &[],
         bindings: BTreeMap::new(),
         damage_icons,
@@ -966,7 +995,7 @@ fn catalog_wing_previews(
             .iter()
             .filter_map(|id| index.spec(EntityKind::Weapon, id))
             .filter_map(|record| index.value(&record.key))
-            .filter_map(|data| string_field(data, "projectileSpecId"))
+            .filter_map(|data| reference_id(data, "projectileSpecId"))
             .collect::<BTreeSet<_>>();
         let specs = records
             .iter()
@@ -1171,6 +1200,18 @@ pub fn prepare_joint_edit(draft: &JointEditDraft) -> AppResult<JointEditPrepared
         .iter()
         .filter(|record| draft.values.contains_key(&record.key))
     {
+        let mut baseline = base.value.clone();
+        let mut edited = draft.values[&base.key].clone();
+        if let (JointRecordTarget::Spec { target }, Some(document)) = (&base.target, &base.document)
+            && target.kind == EntityKind::Variant
+        {
+            let source = document.content.to_json()?;
+            for value in [&mut baseline, &mut edited] {
+                if let JointValue::Present(data) = value {
+                    joint_edit::restore_projection(data, &source);
+                }
+            }
+        }
         let mut disk = current
             .get(&base.key)
             .map(|record| record.value.clone())
@@ -1180,17 +1221,16 @@ pub fn prepare_joint_edit(draft: &JointEditDraft) -> AppResult<JointEditPrepared
                 source.source == ResourceSource::Mod && !Path::new(&source.path).exists()
             })
         {
-            disk = base.value.clone();
+            disk = baseline.clone();
         }
-        let edited = draft.values.get(&base.key).unwrap_or(&base.value);
         values.insert(
             base.key.clone(),
             joint_edit::merge_joint_value(
                 &base.key,
                 &[],
-                &base.value,
+                &baseline,
                 &disk,
-                edited,
+                &edited,
                 &mut conflicts,
             ),
         );
@@ -1279,6 +1319,7 @@ struct JointGraph<'a> {
     core_sources: BTreeMap<EntityKind, BTreeMap<String, EntityFileLocation>>,
     scope: JointGraphScope,
     draft_values: Option<&'a BTreeMap<String, JointValue>>,
+    desktop: bool,
     replace_paths: &'a [String],
     bindings: BTreeMap<String, String>,
     damage_icons: BTreeMap<String, ResourceRef>,
@@ -1353,6 +1394,7 @@ impl JointGraph<'_> {
         let record = JointEditRecord {
             document: None,
             composition: None,
+            variant_layers: BTreeMap::new(),
             key: key.clone(),
             target: JointRecordTarget::Csv {
                 table,
@@ -1377,7 +1419,8 @@ impl JointGraph<'_> {
     fn spec(&mut self, kind: EntityKind, id: &str, parent: &str) -> AppResult<()> {
         validate_source_identifier(id)?;
         let key = serde_json::to_string(&("spec", kind, id))?;
-        if parent == "root" {
+        let is_root = self.scope == JointGraphScope::Editing && self.records.is_empty();
+        if is_root {
             self.bindings.insert("spec".into(), key.clone());
         }
         if let Some(record) = self.records.get_mut(&key)
@@ -1426,12 +1469,27 @@ impl JointGraph<'_> {
         let value = source_read
             .map(|(_, source)| source.content.to_json())
             .transpose()?;
-        let value = self.projected_value(&key, value);
         let mut composition =
             query_entity_presentation::entity_composition(self.session, &target, &mut self.layers)?;
-        if let Some(layers) = &mut composition
-            && self.replace_paths.contains(&target.write.rel_path)
+        let replacing = self.replace_paths.contains(&target.write.rel_path);
+        let value = if self.desktop
+            && kind == EntityKind::Variant
+            && let Some(JointValue::Present(draft)) =
+                self.draft_values.and_then(|values| values.get(&key))
+            && let Some(source) = &value
         {
+            let mut projected = draft.clone();
+            if replacing && let Some(layers) = &composition {
+                let merged = domain_json_composition::compose_game_json(layers, source)?;
+                joint_edit::restore_projection(&mut projected, &merged);
+            } else {
+                joint_edit::restore_projection(&mut projected, source);
+            }
+            Some(projected)
+        } else {
+            self.projected_value(&key, value)
+        };
+        if replacing && let Some(layers) = &mut composition {
             layers.replace = true;
         }
         let effective = value
@@ -1511,6 +1569,11 @@ impl JointGraph<'_> {
             key.clone(),
             JointEditRecord {
                 document,
+                variant_layers: if kind == EntityKind::Variant {
+                    joint_edit::variant_layers(composition.as_ref())?
+                } else {
+                    BTreeMap::new()
+                },
                 composition,
                 key,
                 target: JointRecordTarget::Spec { target },
@@ -1535,9 +1598,7 @@ impl JointGraph<'_> {
         let csv = csv_table
             .map(|table| self.csv(table, BTreeMap::from([("id".into(), id.into())]), id))
             .transpose()?;
-        if parent == "root"
-            && let Some(table) = csv_table
-        {
+        if is_root && let Some(table) = csv_table {
             self.bindings.insert(
                 "csv".into(),
                 serde_json::to_string(&("csv", table, BTreeMap::from([("id", id)])))?,
@@ -1553,7 +1614,7 @@ impl JointGraph<'_> {
             && let Some(typ) = description_type
             && let Some(description_id) = description_id(kind, id, effective.as_ref())
         {
-            if parent == "root" {
+            if is_root {
                 self.bindings.insert(
                     "description".into(),
                     serde_json::to_string(&(
@@ -1574,9 +1635,9 @@ impl JointGraph<'_> {
             && let Some(row) = &csv
             && string_field(row, "shield type").as_deref() == Some("PHASE")
         {
-            let defense = string_field(row, "defense id").unwrap_or_else(|| "phasecloak".into());
+            let defense = reference_id(row, "defense id").unwrap_or_else(|| "phasecloak".into());
             self.spec(EntityKind::System, &defense, id)?;
-            if parent == "root" {
+            if is_root {
                 self.bindings.insert(
                     "defense".into(),
                     serde_json::to_string(&("spec", EntityKind::System, defense))?,
@@ -1584,16 +1645,16 @@ impl JointGraph<'_> {
             }
         }
         let system = if kind == EntityKind::Ship {
-            csv.as_ref().and_then(|row| string_field(row, "system id"))
+            csv.as_ref().and_then(|row| reference_id(row, "system id"))
         } else {
             effective.as_ref().and_then(|data| {
-                string_field(data, "shipSystemId").or_else(|| string_field(data, "systemId"))
+                reference_id(data, "shipSystemId").or_else(|| reference_id(data, "systemId"))
             })
         };
         if self.scope == JointGraphScope::Editing
             && let Some(system) = system
         {
-            if parent == "root" {
+            if is_root {
                 self.bindings.insert(
                     "system".into(),
                     serde_json::to_string(&("spec", EntityKind::System, &system))?,
@@ -1623,7 +1684,7 @@ impl JointGraph<'_> {
             } else {
                 "baseHullId"
             };
-            if let Some(hull) = string_field(&data, field) {
+            if let Some(hull) = reference_id(&data, field) {
                 let hull_kind = if self.has_skin(&hull)? {
                     EntityKind::Skin
                 } else {
@@ -1679,7 +1740,7 @@ impl JointGraph<'_> {
                             BTreeMap::from([("id".into(), wing.into())]),
                             id,
                         )?;
-                        if let Some(variant) = string_field(&row, "variant") {
+                        if let Some(variant) = reference_id(&row, "variant") {
                             self.spec(EntityKind::Variant, &variant, wing)?;
                         }
                     }
@@ -1695,9 +1756,9 @@ impl JointGraph<'_> {
         }
         if kind == EntityKind::Weapon
             && (self.scope == JointGraphScope::Editing || renders_loaded_missiles(&data))
-            && let Some(projectile) = string_field(&data, "projectileSpecId")
+            && let Some(projectile) = reference_id(&data, "projectileSpecId")
         {
-            if parent == "root" {
+            if is_root {
                 self.bindings.insert(
                     "projectile".into(),
                     serde_json::to_string(&("spec", EntityKind::Projectile, &projectile))?,
@@ -1956,7 +2017,7 @@ fn reference_catalog(
                 );
             }
             for field in ["hullId", "baseHullId"] {
-                if let Some(hull) = string_field(data, field) {
+                if let Some(hull) = reference_id(data, field) {
                     let target = if skin_ids.contains(hull.as_str()) {
                         EntityKind::Skin
                     } else {
@@ -1969,14 +2030,14 @@ fn reference_catalog(
                 }
             }
             if let Some(system) =
-                string_field(data, "shipSystemId").or_else(|| string_field(data, "systemId"))
+                reference_id(data, "shipSystemId").or_else(|| reference_id(data, "systemId"))
             {
                 add(
                     serde_json::to_string(&("spec", EntityKind::System, system))?,
                     owner.clone(),
                 );
             }
-            if let Some(projectile) = string_field(data, "projectileSpecId") {
+            if let Some(projectile) = reference_id(data, "projectileSpecId") {
                 add(
                     serde_json::to_string(&("spec", EntityKind::Projectile, projectile))?,
                     owner.clone(),

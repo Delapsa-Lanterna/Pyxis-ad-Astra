@@ -90,6 +90,7 @@ export type JointValue = { state: 'missing' } | { state: 'present'; value: JsonV
 export interface JointEditRecord {
   document: JsonFileContent | null;
   composition?: JsonComposition;
+  variantLayers?: Record<number, FileValue>;
   key: string;
   target: JointRecordTarget;
   source: EntityFileLocation | null;

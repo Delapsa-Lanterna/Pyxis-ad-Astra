@@ -136,6 +136,218 @@ fn variant_rename_draft(snapshot: JointEditSnapshot, next: &str) -> JointEditDra
     }
 }
 
+fn desktop_variant_preview() -> (JointEditSnapshot, JointEditSnapshot) {
+    let dir = project_workspace("joint_ordered_preview");
+    fs::create_dir_all(dir.join("data/variants")).unwrap();
+    fs::write(
+        dir.join("data/variants/parent.variant"),
+        r#"{
+        "variantId":"parent","hullId":"base",
+        "fluxVents":2147483648.0,"fluxCapacitors":9223372036854775807,
+        "modules":[{"23":"active","1":"ignored"}],
+        "weaponGroups":[{"mode":"LINKED","weapons":{"23":"large","12":"old","1":"small"}}]
+    }"#,
+    )
+    .unwrap();
+    let manifest = project::open_reader_session(&dir, None).unwrap();
+    let root = JointEditRoot {
+        session_id: manifest.session_id,
+        mod_root: manifest.mod_root,
+        kind: JointEditKind::Variant,
+        id: "parent".into(),
+    };
+    let snapshot = query_joint_edit(&root).unwrap();
+    let key = snapshot.bindings["variant"].clone();
+    // The JS client replaced one weapon and serialized every untouched number and index key too.
+    let candidate = json!({
+        "variantId":"parent","hullId":"base",
+        "fluxVents":2147483648_i64,"fluxCapacitors":9223372036854776000_u64,
+        "modules":[{"1":"ignored","23":"active"}],
+        "weaponGroups":[{"mode":"LINKED","weapons":{"1":"small","12":"small","23":"large"}}]
+    });
+    let query = JointEditQuery {
+        root: root.clone(),
+        row_key: None,
+        replace_paths: vec![],
+        values: Some(BTreeMap::from([(key, JointValue::Present(candidate))])),
+        new_sources: vec![],
+        catalog: None,
+        catalog_source: None,
+    };
+    let preview = joint_edit::query_joint_edit_request(&query).unwrap();
+    cleanup(dir, &root);
+    (snapshot, preview)
+}
+
+#[test]
+fn joint_desktop_preview_retains_exact_flux_types_after_weapon_changes() {
+    let (snapshot, preview) = desktop_variant_preview();
+    let initial = snapshot.hull.unwrap().flux_numbers;
+    assert_eq!(initial["fluxVents"], FileValue::Float(2147483648.0));
+    assert_eq!(initial["fluxCapacitors"], FileValue::Integer(i64::MAX));
+    assert_eq!(preview.hull.unwrap().flux_numbers, initial);
+}
+
+#[test]
+fn joint_desktop_preview_preserves_physical_order_for_numeric_slot_keys() {
+    let (snapshot, preview) = desktop_variant_preview();
+    assert_eq!(snapshot.hull.unwrap().modules[0].slot_id, "23");
+    let hull = preview.hull.unwrap();
+    assert_eq!(hull.modules[0].slot_id, "23");
+    let record = preview
+        .records
+        .iter()
+        .find(|record| record.key == hull.variant_key)
+        .unwrap();
+    let JointValue::Present(data) = &record.value else {
+        panic!("missing variant")
+    };
+    let weapons = &data["weaponGroups"][0]["weapons"];
+    assert_eq!(
+        weapons.as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["23", "12", "1"]
+    );
+    assert_eq!(weapons["12"], "small");
+}
+
+#[test]
+fn joint_desktop_save_retains_inherited_variants_and_replacement_previews() {
+    let (dir, mut root) = fixture();
+    release_project_session(&root.session_id).unwrap();
+    let game = project_workspace("variant_desktop_layers");
+    let core = game.join("starsector-core/data/variants");
+    fs::create_dir_all(&core).unwrap();
+    fs::write(core.join("var.variant"),
+        r#"{"variantId":"var","hullId":"a","fluxVents":2147483648.0,"fluxCapacitors":9223372036854775807,"modules":[{"23":"module","1":"ignored"}]}"#,
+    ).unwrap();
+    let physical = dir.join("data/variants/var.variant");
+    fs::write(&physical, r#"{"variantId":"var","hullId":"a"}"#).unwrap();
+    let before = fs::read(&physical).unwrap();
+    root.session_id = project::open_project_session_traced(
+        &dir,
+        Some(&game),
+        &mut PerformanceTrace::new("joint.variant.layers"),
+    )
+    .unwrap()
+    .session_id;
+    root.kind = JointEditKind::Variant;
+    root.id = "var".into();
+    let mut snapshot = query_joint_edit(&root).unwrap();
+    let hull = snapshot.hull.as_ref().unwrap();
+    let flux = hull.flux_numbers.clone();
+    assert_eq!(flux["fluxVents"], FileValue::Float(2147483648.0));
+    assert_eq!(flux["fluxCapacitors"], FileValue::Integer(i64::MAX));
+    assert_eq!(hull.modules[0].slot_id, "23");
+    let key = hull.variant_key.clone();
+    let record = snapshot
+        .records
+        .iter_mut()
+        .find(|record| record.key == key)
+        .unwrap();
+    let projected = json!({"variantId":"var","hullId":"a","fluxVents":2147483648_i64,
+        "fluxCapacitors":9223372036854776000_u64,"modules":[{"1":"ignored","23":"module"}]});
+    record.composition.as_mut().unwrap().layers[0].data = projected.clone();
+    let mut input = payload(snapshot);
+    let csv = &input.snapshot.bindings["hullCsv"];
+    input.values.retain(|target, _| target == csv);
+    let Some(JointValue::Present(row)) = input.values.get_mut(csv) else {
+        panic!("missing CSV")
+    };
+    row["name"] = json!("Edited");
+    let saved = submit(&input).unwrap().content.unwrap().value;
+    assert_eq!(fs::read(&physical).unwrap(), before);
+    let receipt = saved.hull.unwrap();
+    assert_eq!(receipt.flux_numbers, flux);
+    assert_eq!(receipt.modules[0].slot_id, "23");
+    let preview = joint_edit::query_joint_edit_request(&JointEditQuery {
+        root: root.clone(),
+        row_key: None,
+        values: Some(BTreeMap::from([(key, JointValue::Present(projected))])),
+        new_sources: vec![],
+        catalog: None,
+        catalog_source: None,
+        replace_paths: vec!["data/variants/var.variant".into()],
+    })
+    .unwrap()
+    .hull
+    .unwrap();
+    assert_eq!(preview.flux_numbers, flux);
+    assert_eq!(preview.modules[0].slot_id, "23");
+    cleanup(dir, &root);
+    game.close().unwrap();
+}
+
+fn rounded_desktop_snapshot() -> (TestWorkspace, JointEditRoot, JointEditSnapshot) {
+    let (dir, mut root) = fixture();
+    root.kind = JointEditKind::Variant;
+    root.id = "var".into();
+    fs::write(
+        dir.join("data/variants/var.variant"),
+        r#"{"variantId":"var","hullId":"a","fluxVents":2147483648.0,"fluxCapacitors":9223372036854775807}"#,
+    ).unwrap();
+    let mut snapshot = query_joint_edit(&root).unwrap();
+    let record = snapshot
+        .records
+        .iter_mut()
+        .find(|item| item.key == snapshot.bindings["variant"])
+        .unwrap();
+    let JointValue::Present(value) = &mut record.value else {
+        panic!("missing variant")
+    };
+    value["fluxVents"] = json!(2147483648_i64);
+    value["fluxCapacitors"] = json!(9223372036854776000_u64);
+    (dir, root, snapshot)
+}
+
+#[test]
+fn joint_desktop_save_retains_types_in_an_unedited_variants_receipt() {
+    let (dir, root, snapshot) = rounded_desktop_snapshot();
+    let path = dir.join("data/variants/var.variant");
+    let before = fs::read(&path).unwrap();
+    let flux = snapshot.hull.as_ref().unwrap().flux_numbers.clone();
+    let mut input = payload(snapshot);
+    let csv = &input.snapshot.bindings["hullCsv"];
+    input.values.retain(|key, _| key == csv);
+    let Some(JointValue::Present(row)) = input.values.get_mut(csv) else {
+        panic!("missing CSV")
+    };
+    row["name"] = json!("Edited");
+    let saved = submit(&input).unwrap().content.unwrap().value;
+    assert_eq!(fs::read(path).unwrap(), before);
+    assert_eq!(saved.hull.unwrap().flux_numbers, flux);
+    assert_eq!(
+        query_joint_edit(&root).unwrap().hull.unwrap().flux_numbers,
+        flux
+    );
+    cleanup(dir, &root);
+}
+
+#[test]
+fn joint_desktop_save_distinguishes_a_user_edit_from_an_external_number_change() {
+    let (dir, root, snapshot) = rounded_desktop_snapshot();
+    let key = snapshot.bindings["variant"].clone();
+    let mut values = payload(snapshot.clone()).values;
+    values.retain(|id, _| id == &key);
+    let Some(JointValue::Present(data)) = values.get_mut(&key) else {
+        panic!("missing variant")
+    };
+    data["fluxVents"] = json!(4);
+    let draft = JointEditDraft {
+        baseline: snapshot,
+        values,
+        replace_paths: vec![],
+    };
+    let accepted = joint_edit::prepare_joint_edit(&draft).unwrap();
+    assert!(accepted.conflicts.is_empty(), "{:?}", accepted.conflicts);
+    fs::write(dir.join("data/variants/var.variant"),
+        r#"{"variantId":"var","hullId":"a","fluxVents":2147483648,"fluxCapacitors":9223372036854775807}"#,
+    ).unwrap();
+    let changed = joint_edit::prepare_joint_edit(&draft).unwrap();
+    assert_eq!(changed.conflicts.len(), 1);
+    assert_eq!(changed.conflicts[0].path, ["fluxVents"]);
+    cleanup(dir, &root);
+}
+
 #[test]
 fn joint_reads_reuse_sources_and_limit_parent_work() {
     let (dir, mut root) = fixture();

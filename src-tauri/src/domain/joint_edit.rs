@@ -1,6 +1,114 @@
-use crate::models::{JointEditConflict, JointValue};
+use crate::domain::schema;
+use crate::errors::AppResult;
+use crate::models::file_value::{Text, Value as FileValue};
+use crate::models::{
+    EntityKind, JointEditConflict, JointEditRecord, JointRecordTarget, JointValue, JsonComposition,
+};
 use serde_json::{Map, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
+
+// ECMAScript enumerates canonical array indices before ordinary object keys.
+fn index_key(key: &str) -> bool {
+    key.parse::<u32>()
+        .is_ok_and(|i| i != u32::MAX && i.to_string() == key)
+}
+
+fn has_indices(value: &Value) -> bool {
+    match value {
+        Value::Object(items) => {
+            items.keys().any(|k| index_key(k)) || items.values().any(has_indices)
+        }
+        Value::Array(items) => items.iter().any(has_indices),
+        _ => false,
+    }
+}
+
+// Only affected inherited fields need the same lossless wire format as a local document.
+pub(crate) fn variant_layers(
+    composition: Option<&JsonComposition>,
+) -> AppResult<BTreeMap<usize, FileValue>> {
+    let mut result = BTreeMap::new();
+    if let Some(composition) = composition {
+        for (index, layer) in composition.layers.iter().enumerate() {
+            let mut fields = Vec::new();
+            for key in ["fluxVents", "fluxCapacitors", "weaponGroups", "modules"] {
+                if let Some(value) = layer.data.get(key)
+                    && (value.is_f64()
+                        || value.as_i64().is_some_and(|n| i32::try_from(n).is_err())
+                        || has_indices(value))
+                {
+                    fields.push((Text::new(key), schema::prepare_value(value)?.value));
+                }
+            }
+            if !fields.is_empty() {
+                result.insert(index, FileValue::Object(fields));
+            }
+        }
+    }
+    Ok(result)
+}
+
+// Recover only information lost in a JS round trip. The draft owns additions, edits and removals.
+pub(crate) fn restore_projection(draft: &mut Value, original: &Value) {
+    match (draft, original) {
+        (Value::Number(value), Value::Number(source)) if value.as_f64() == source.as_f64() => {
+            value.clone_from(source);
+        }
+        (Value::Object(items), Value::Object(source)) => {
+            if items.keys().any(|key| index_key(key)) {
+                let mut pending = mem::take(items).into_iter().collect::<Vec<_>>();
+                let ranks = source
+                    .keys()
+                    .enumerate()
+                    .map(|(i, key)| (key, i))
+                    .collect::<BTreeMap<_, _>>();
+                pending.sort_by_key(|(key, _)| ranks.get(key).copied().unwrap_or(usize::MAX));
+                items.extend(pending);
+            }
+            for (key, value) in items {
+                if let Some(previous) = source.get(key) {
+                    restore_projection(value, previous);
+                }
+            }
+        }
+        (Value::Array(items), Value::Array(source)) => {
+            let shifted = items.len() != source.len();
+            for (index, value) in items.iter_mut().enumerate() {
+                let prior = if shifted && has_indices(value) {
+                    source
+                        .iter()
+                        .find(|item| *item == value)
+                        .or_else(|| source.get(index))
+                } else {
+                    source.get(index)
+                };
+                if let Some(previous) = prior {
+                    restore_projection(value, previous);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn restore_record(record: &mut JointEditRecord) -> AppResult<()> {
+    if !matches!(&record.target, JointRecordTarget::Spec {target} if target.kind == EntityKind::Variant)
+    {
+        return Ok(());
+    }
+    if let (Some(document), JointValue::Present(value)) = (&record.document, &mut record.value) {
+        restore_projection(value, &document.content.to_json()?);
+    }
+    if let Some(composition) = &mut record.composition {
+        for (index, fields) in &record.variant_layers {
+            if let Some(layer) = composition.layers.get_mut(*index) {
+                restore_projection(&mut layer.data, &fields.to_json()?);
+            }
+        }
+    }
+    Ok(())
+}
 
 pub fn merge_joint_value(
     record_key: &str,

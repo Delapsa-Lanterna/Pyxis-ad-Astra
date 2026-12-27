@@ -5,7 +5,8 @@ use crate::domain::joint_hull::JointHullIndex;
 use crate::domain::schema::ScalarKind;
 use crate::domain::schema::ScalarRule;
 use crate::domain::{
-    csv_column_order, entity_construction, entity_definitions, save_edits, schema,
+    csv_column_order, entity_construction, entity_definitions, joint_edit as domain_joint_edit,
+    save_edits, schema,
 };
 use crate::errors::{AppError, AppResult};
 use crate::io::{self, FileChangeSetBuilder};
@@ -326,6 +327,9 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
     }
     skin_engines::validate_candidates(&session, &hulls)?;
     let mut saved = snapshot.clone();
+    for record in &mut saved.records {
+        domain_joint_edit::restore_record(record)?;
+    }
     let mut tables = BTreeMap::<CsvTableKey, CsvTableDraft>::new();
     let mut identities = Vec::new();
     let mut description_changes = Vec::<DescriptionRename>::new();
