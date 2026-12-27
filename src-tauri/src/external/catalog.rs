@@ -1,5 +1,6 @@
 use super::{Access, Capability, Operation};
 use crate::services;
+use crate::services::{RecordStorage, misc_config};
 use serde_json::{Value, json};
 
 pub(super) fn object(properties: Value, required: &[&str]) -> Value {
@@ -8,7 +9,7 @@ pub(super) fn object(properties: Value, required: &[&str]) -> Value {
     schema
 }
 
-fn kinds(storage: &[services::RecordStorage]) -> Value {
+fn kinds(storage: &[RecordStorage]) -> Value {
     json!({"type":"string","enum":services::records_in(storage).collect::<Vec<_>>()})
 }
 
@@ -51,12 +52,11 @@ fn variant_input() -> Value {
 }
 
 fn field_operations(config: &Value, scalar: &Value) -> Vec<Value> {
-    use services::RecordStorage::{File, IndexedFile, LinkedTable, Mission, Table};
     let required = ["operation", "kind", "id", "field", "value"];
     let operation = json!({"type":"string","const":"set_field"});
     let csv = object(
         json!({
-            "operation":operation,"kind":kinds(&[Table,LinkedTable]),"id":nonblank(),
+            "operation":operation,"kind":kinds(&[RecordStorage::Table,RecordStorage::LinkedTable]),"id":nonblank(),
             "field":{"type":"string","minLength":1,"description":"CSV column name"},
             "expected":scalar,"value":scalar
         }),
@@ -84,8 +84,12 @@ fn field_operations(config: &Value, scalar: &Value) -> Vec<Value> {
     info["not"] = json!({"pattern":"^/(?:id|replace)(?:/|$)"});
     vec![
         csv,
-        json_field(kinds(&[File, IndexedFile]), &trimmed(), &pointer),
-        json_field(kinds(&[Mission]), &trimmed(), &mission),
+        json_field(
+            kinds(&[RecordStorage::File, RecordStorage::IndexedFile]),
+            &trimmed(),
+            &pointer,
+        ),
+        json_field(kinds(&[RecordStorage::Mission]), &trimmed(), &mission),
         json_field(
             json!({"const":"modInfo","type":"string"}),
             &trimmed(),
@@ -96,9 +100,8 @@ fn field_operations(config: &Value, scalar: &Value) -> Vec<Value> {
 }
 
 fn entity_operations() -> Vec<Value> {
-    use services::RecordStorage::{File, IndexedFile, LinkedTable, Mission, Table};
     let flag = json!({"type":"boolean"});
-    let config = json!({"type":"string","enum":services::misc_config::configuration_kinds()});
+    let config = json!({"type":"string","enum":misc_config::configuration_kinds()});
     let scalar = json!({"type":["string","number","boolean"]});
     let mut operations = field_operations(&config, &scalar);
     let identifier = json!({"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9_.-]*$"});
@@ -134,12 +137,18 @@ fn entity_operations() -> Vec<Value> {
     operations.push(create(&config_kind, &config, &document));
     operations.push(delete(&config_kind, &config));
     // Each branch is closed so that options for another storage type cannot leak into it.
-    for storage in [Table, LinkedTable, File, IndexedFile, Mission] {
+    for storage in [
+        RecordStorage::Table,
+        RecordStorage::LinkedTable,
+        RecordStorage::File,
+        RecordStorage::IndexedFile,
+        RecordStorage::Mission,
+    ] {
         let kind = kinds(&[storage]);
         let (value, id) = match storage {
-            Table | LinkedTable => (&row, trimmed()),
-            Mission => (&mission, identifier.clone()),
-            File | IndexedFile => (&document, identifier.clone()),
+            RecordStorage::Table | RecordStorage::LinkedTable => (&row, trimmed()),
+            RecordStorage::Mission => (&mission, identifier.clone()),
+            RecordStorage::File | RecordStorage::IndexedFile => (&document, identifier.clone()),
         };
         let mut creation = create(&kind, &identifier, value);
         let mut removal = delete(&kind, &id);
@@ -150,7 +159,7 @@ fn entity_operations() -> Vec<Value> {
             }),
             &["operation", "kind", "id", "nextId"],
         );
-        if storage == LinkedTable {
+        if storage == RecordStorage::LinkedTable {
             let associated = json!({"type":"string","enum":["read","overwrite"]});
             creation["properties"]["associated"] = associated.clone();
             rename["properties"]["associated"] = associated;
@@ -160,10 +169,10 @@ fn entity_operations() -> Vec<Value> {
                 operation["then"] = json!({"properties":{"id":identifier}});
             }
         }
-        if matches!(storage, File | IndexedFile) {
+        if matches!(storage, RecordStorage::File | RecordStorage::IndexedFile) {
             rename["properties"]["keepFilename"] = flag.clone();
         }
-        if matches!(storage, Mission | IndexedFile) {
+        if matches!(storage, RecordStorage::Mission | RecordStorage::IndexedFile) {
             removal["properties"]["deleteTarget"] = flag.clone();
             removal["required"] = json!(["operation", "kind", "id", "confirmed", "deleteTarget"]);
         }

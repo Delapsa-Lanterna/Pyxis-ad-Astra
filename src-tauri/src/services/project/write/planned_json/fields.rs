@@ -3,6 +3,7 @@ use crate::errors::{AppError, AppResult};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::mem;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -48,7 +49,7 @@ impl Edit<'_> {
                 let slot = items
                     .get_mut(array_index(key)?)
                     .ok_or_else(|| invalid("Array index is outside the existing list"))?;
-                Some(std::mem::replace(slot, request.value.clone()))
+                Some(mem::replace(slot, request.value.clone()))
             }
             _ => return Err(invalid("Expected an object or array at the parent path")),
         };

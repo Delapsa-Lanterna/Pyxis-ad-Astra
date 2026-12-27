@@ -13,7 +13,7 @@ use crate::services::project::sources::core;
 use crate::services::project::versions::version_for_path;
 use crate::services::project::write::{
     csv_patch,
-    planned_csv::{self, Scalar},
+    planned_csv::{self, Edits, Scalar},
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -162,7 +162,7 @@ impl Batch {
         &mut self,
         table: CsvTableKey,
         ops: &[Operation<'_>],
-        fields: planned_csv::Edits<'_>,
+        fields: Edits<'_>,
     ) -> AppResult<()> {
         let path = model::csv_table_spec(table).rel_path;
         let version = version_for_path(&self.session, path);

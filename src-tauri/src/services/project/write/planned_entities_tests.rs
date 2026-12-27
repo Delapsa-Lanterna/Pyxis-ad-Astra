@@ -3,10 +3,12 @@ use crate::io::FileChangeSetBuilder;
 use crate::parsers::game;
 use crate::services::project::open_reader_session;
 use crate::services::project::test_support::project_workspace;
+use crate::services::project::write::plan_sources;
 use crate::test_support::TestWorkspace;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::slice;
 
 const SHIP: &str = "data/hulls/nested/unit.ship";
 const SHIPS: &str = "data/hulls/ship_data.csv";
@@ -157,7 +159,9 @@ fn remove(kind: &str, id: &str) -> Value {
 }
 
 fn create(kind: &str, id: &str, value: Value) -> Value {
-    json!({"operation":"create","kind":kind,"id":id,"value":value})
+    let mut operation = json!({"operation":"create","kind":kind,"id":id});
+    operation["value"] = value;
+    operation
 }
 
 #[test]
@@ -369,7 +373,7 @@ fn groups_table_rows_and_supports_read_overwrite_and_delete_associations() {
     let mut delete = remove("ship", "unit");
     delete["associated"] = json!("delete");
     let mut builder = FileChangeSetBuilder::new(&root).unwrap();
-    let error = stage(&session, std::slice::from_ref(&skill), &mut builder).unwrap_err();
+    let error = stage(&session, slice::from_ref(&skill), &mut builder).unwrap_err();
     assert_eq!(error.code(), "csv.validation_failed");
     assert!(builder.staged_changes().is_empty());
     skill["value"]["description"] = json!("Pilot training");
@@ -446,7 +450,7 @@ fn requires_permission_for_an_implicit_inherited_csv_override() {
     let (work, root, session) = fixture();
     let mut builder = FileChangeSetBuilder::new(&root).unwrap();
     let mut operation = rename("shipSpec", "unit", "occupied");
-    assert!(stage(&session, std::slice::from_ref(&operation), &mut builder).is_err());
+    assert!(stage(&session, slice::from_ref(&operation), &mut builder).is_err());
     assert!(builder.staged_changes().is_empty());
     operation["allowOverwrite"] = json!(true);
     let (review, _) = stage(&session, &[operation], &mut builder).unwrap();
@@ -486,7 +490,7 @@ fn reading_an_existing_association_reports_and_confirms_removal_of_the_previous_
     let mut builder = FileChangeSetBuilder::new(&root).unwrap();
     let mut operation = rename("weapon", "old", "existing");
     operation["associated"] = json!("read");
-    assert!(stage(&session, std::slice::from_ref(&operation), &mut builder).is_err());
+    assert!(stage(&session, slice::from_ref(&operation), &mut builder).is_err());
     assert!(builder.staged_changes().is_empty());
     operation["allowOverwrite"] = json!(true);
     let (review, _) = stage(&session, &[operation], &mut builder).unwrap();
@@ -641,7 +645,6 @@ fn renders_one_candidate_for_direct_field_and_structural_edits_in_the_same_csv()
 
 #[test]
 fn validates_the_final_json_reference_before_delivering_mixed_changes() {
-    use crate::services::project::write::plan_sources;
     let work = project_workspace("mixed_weapon_and_projectile");
     let root = work.join("mods/local");
     let path = "data/weapons/unit.wpn";
@@ -720,7 +723,7 @@ fn denies_unconfirmed_unscoped_colliding_or_invalid_requests_before_handoff() {
     ] {
         let mut builder = FileChangeSetBuilder::new(&root).unwrap();
         assert!(
-            stage(&session, std::slice::from_ref(&op), &mut builder).is_err(),
+            stage(&session, slice::from_ref(&op), &mut builder).is_err(),
             "{op}"
         );
         assert!(builder.staged_changes().is_empty(), "{op}");

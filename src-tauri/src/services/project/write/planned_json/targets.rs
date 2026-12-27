@@ -8,12 +8,15 @@ use crate::models::{
 };
 use crate::services::project::model::{MISSION_LIST_TABLE_KEY, ProjectSession};
 use crate::services::project::query::{
-    entity_targets, external_records, json_layers::JsonLayerBatch,
+    entity_targets::{self, EntityTargetIndex},
+    external_records,
+    json_layers::JsonLayerBatch,
 };
 use crate::services::project::session::csv_tables;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::slice;
 
 #[derive(Clone, Copy)]
 pub(in crate::services::project::write) enum Kind {
@@ -30,7 +33,7 @@ pub(in crate::services::project::write) struct Target {
 
 #[derive(Default)]
 pub(in crate::services::project::write) struct Targets {
-    pub indexes: BTreeMap<EntityKind, entity_targets::EntityTargetIndex>,
+    pub indexes: BTreeMap<EntityKind, EntityTargetIndex>,
     duplicates: BTreeMap<EntityKind, BTreeSet<String>>,
     layers: Option<JsonLayerBatch>,
 }
@@ -60,7 +63,7 @@ impl Targets {
                     .map_err(|_| invalid(format!("Unknown configuration: {id}")))?;
                 let relative = misc_config::misc_config_path(kind);
                 if let Some(version) = session.source_versions.get(relative) {
-                    io::verify_versions(root, std::slice::from_ref(version))?;
+                    io::verify_versions(root, slice::from_ref(version))?;
                 }
                 (Kind::Config(kind), relative.to_owned())
             }
@@ -152,7 +155,7 @@ impl Targets {
         let composition = layers.read(path)?;
         for layer in &composition.layers {
             // A cached Core or reference layer can outlive the bytes used to compose it.
-            io::verify_versions(&layer.source.root, std::slice::from_ref(&layer.version))?;
+            io::verify_versions(&layer.source.root, slice::from_ref(&layer.version))?;
             if !layer.data.is_object() {
                 return Err(
                     AppError::message("json.merge_type", "Expected object layer sources")

@@ -1,5 +1,5 @@
 use super::*;
-use crate::domain::csv_column_order;
+use crate::domain::csv_column_order::{self, CSV_SCHEMAS};
 use crate::models::{CsvTableKey, EntityKind};
 use crate::parsers;
 use crate::test_support::work_counts;
@@ -12,7 +12,7 @@ fn csv_schema_columns_preserve_assets_and_share_validation_rules() {
         for _ in 0..4 {
             scope.spawn(|| {
                 for _ in 0..2 {
-                    for (&table, asset) in csv_column_order::CSV_SCHEMAS.iter() {
+                    for (&table, asset) in CSV_SCHEMAS.iter() {
                         assert_eq!(asset["table"], table.as_str());
                         let columns = csv::columns(table);
                         let order = csv_column_order::standard_csv_columns(table);
@@ -25,8 +25,8 @@ fn csv_schema_columns_preserve_assets_and_share_validation_rules() {
             });
         }
     });
-    assert_eq!(csv_column_order::CSV_SCHEMAS.len(), 15);
-    for table in csv_column_order::CSV_SCHEMAS.keys() {
+    assert_eq!(CSV_SCHEMAS.len(), 15);
+    for table in CSV_SCHEMAS.keys() {
         assert_eq!(
             work_counts::count("csv-schema-parse", Path::new(table.as_str())),
             1

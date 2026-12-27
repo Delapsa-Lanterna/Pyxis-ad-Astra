@@ -1,5 +1,6 @@
 //! Schema inspection and validation expose physical records, without preparing editor targets.
 use super::context::Request;
+use super::entity_key;
 use super::table::{Problem, Table};
 use crate::domain::{csv_column_order, entity_definitions, json_composition, schema};
 use crate::errors::{AppError, AppResult, ErrorLocation, FieldProblem};
@@ -404,7 +405,7 @@ pub(in crate::services::project) fn validate_csv_with_specs(
         context.sources.insert(source.into(), values);
     }
     for ((kind, id), spec) in specs {
-        let key = super::entity_key(*kind, id);
+        let key = entity_key(*kind, id);
         if let Some(spec) = spec {
             context.entities.insert(key, spec.clone());
         } else {

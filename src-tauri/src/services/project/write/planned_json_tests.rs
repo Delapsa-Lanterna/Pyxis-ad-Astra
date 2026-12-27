@@ -8,6 +8,7 @@ use crate::test_support::TestWorkspace;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::slice;
 
 const SHIP: &str = "data/hulls/nested/source.ship";
 const SHIP_TEXT: &str = concat!(
@@ -314,7 +315,7 @@ fn requires_explicit_whole_file_consent_and_merges_the_replace_list_once() {
         json!("updated"),
     );
     let mut builder = FileChangeSetBuilder::new(&root).unwrap();
-    let error = stage(&session, std::slice::from_ref(&change), &mut builder).unwrap_err();
+    let error = stage(&session, slice::from_ref(&change), &mut builder).unwrap_err();
     assert_eq!(error.code(), "plan.replace_required");
     assert!(builder.staged_changes().is_empty());
     change["allowReplace"] = json!(true);
@@ -828,7 +829,7 @@ fn validates_the_entire_document_before_staging_and_rejects_a_stale_source() {
         assert!(builder.staged_changes().is_empty());
     }
     let mut other = FileChangeSetBuilder::new(&work.join("starsector-core")).unwrap();
-    assert!(stage(&session, std::slice::from_ref(&good), &mut other).is_err());
+    assert!(stage(&session, slice::from_ref(&good), &mut other).is_err());
     assert!(other.staged_changes().is_empty());
     drop(other);
     write(&root, SHIP, &SHIP_TEXT.replace("original", "external"));

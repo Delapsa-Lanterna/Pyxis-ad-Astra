@@ -1,6 +1,6 @@
 //! One request covers all selected rows, including both sides of a proposed edit.
 use super::table::Table;
-use super::{entity_key, query_csv_validation};
+use super::{dependent_specs, entity_key, query_csv_validation};
 use crate::errors::AppResult;
 use crate::models::{CsvTableKey, CsvValidationContext, CsvValidationEntity, EntityKind};
 use serde_json::Value;
@@ -83,7 +83,7 @@ impl<'a> Request<'a> {
     }
 
     pub fn include_spec(&mut self, kind: EntityKind, spec: &'a Value) {
-        super::dependent_specs(kind, spec, |dependency, id| {
+        dependent_specs(kind, spec, |dependency, id| {
             self.entities.insert((dependency, id));
         });
     }
