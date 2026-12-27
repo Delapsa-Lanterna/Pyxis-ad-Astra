@@ -277,8 +277,17 @@ async function builds(run, sample, executable) {
   const selected = flags(sample, sample.config, executable);
   const saved = flags(sample, sample.config);
   const dest = join(sample.project, target);
+  // Build and deployment remain available if a saved analysis directory is damaged.
+  await mkdir(join(sample.config, 'java-analysis'), { recursive: true });
+  const metadata = join(sample.config, 'java-analysis/dependencies.json');
+  await writeFile(metadata, '{', { flag: 'wx' });
   const info = JSON.parse(await run(command(selected, 'status'), { input: {} }));
   assert.equal(info.jdkAvailable, true);
+  assert.equal(info.analysis.installation, 'damaged');
+  assert.equal(info.analysis.error.code, 'java_analysis.dependencies_damaged');
+  assert.equal(info.analysis.instances, 0);
+  assert.ok(!JSON.stringify(info).includes(basename(sample.work)));
+  await run(command(selected, 'diagnostics'), { input: {}, expectedError: 'java_analysis.dependencies_damaged' });
   assert.equal(info.primaryJar, target);
   const confirmed = { configuration: info.configuration, confirm: true };
   for (const input of [
@@ -426,6 +435,7 @@ async function builds(run, sample, executable) {
   });
   assert.deepEqual(await readdir(join(sample.project, 'jars')), ['compiled.jar']);
   assert.equal(await readFile(join(sample.project, 'mod_info.json'), 'utf8'), sample.descriptor);
+  assert.equal(await readFile(metadata, 'utf8'), '{');
 }
 
 /** @param {Run} run @param {string} cwd */

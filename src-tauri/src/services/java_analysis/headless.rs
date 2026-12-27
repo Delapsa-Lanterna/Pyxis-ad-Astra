@@ -67,10 +67,21 @@ pub(crate) fn initialize(config_root: &Path) -> AppResult<()> {
 /// Verifies the pinned desktop inventory without scheduling a download or launching Java.
 pub(crate) fn dependency_status() -> AppResult<Value> {
     let current = active()?;
-    let (installation, _, _) = current.manager.inspect()?;
     let (instances, projects) = current.engine.managed_counts()?;
-    Ok(json!({"installation":installation,"jdtVersion":JDT_VERSION,
-        "dependencySet":current.engine.package().version,"instances":instances,"projects":projects}))
+    let mut status = json!({"jdtVersion":JDT_VERSION,
+        "dependencySet":current.engine.package().version,"instances":instances,"projects":projects});
+    match current.manager.inspect() {
+        Ok((installation, _, _)) => status["installation"] = json!(installation),
+        Err(error) => {
+            let damaged = error.code() == "java_analysis.dependencies_damaged";
+            status["installation"] = json!(if damaged { "damaged" } else { "unchecked" });
+            status["error"] = json!({
+                "code":error.code(),
+                "message":if damaged { "Invalid Java analysis dependency directory configuration" } else { "Could not inspect Java analysis dependencies" }
+            });
+        }
+    }
+    Ok(status)
 }
 
 /// Waits for the owned engine and all its reader threads before relinquishing its workspace.

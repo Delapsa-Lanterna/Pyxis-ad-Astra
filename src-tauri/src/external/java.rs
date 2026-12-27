@@ -98,12 +98,24 @@ pub(super) fn execute_java(
     input: &Value,
 ) -> AppResult<Value> {
     let session = runtime.session()?.session_id.clone();
-    if !runtime.java_ready {
+    let inspect = matches!(
+        tool,
+        JavaTool::Status
+            | JavaTool::Diagnostics
+            | JavaTool::Symbols
+            | JavaTool::Definition
+            | JavaTool::References
+    );
+    if !runtime.java_ready || inspect {
         let config =
             project::configuration_directory(runtime.options.config.as_deref(), &runtime.sessions)?;
-        project::initialize(&config, runtime.options.java.as_deref().map(Path::new))?;
-        analysis::initialize(&config)?;
-        runtime.java_ready = true;
+        if !runtime.java_ready {
+            project::initialize(&config, runtime.options.java.as_deref().map(Path::new))?;
+            runtime.java_ready = true;
+        }
+        if inspect {
+            analysis::initialize(&config)?;
+        }
     }
     match tool {
         JavaTool::Status => {
@@ -126,4 +138,67 @@ pub(super) fn execute_java(
 
 pub(super) fn shutdown() -> AppResult<()> {
     analysis::shutdown()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{JavaTool, Options, Runtime, execute_java};
+    use crate::services::project::test_support::project_workspace;
+    use crate::test_support;
+    use serde_json::json;
+    use std::fs;
+
+    #[test]
+    fn broken_analysis_metadata_does_not_block_project_status_or_deployment_checks() {
+        if test_support::isolated_test() {
+            return;
+        }
+        let work = project_workspace("external_java_metadata");
+        let config = work.join("config");
+        let root = work.join("mod");
+        let game = work.join("game");
+        fs::create_dir_all(config.join("java-analysis")).unwrap();
+        let settings = config.join("java-analysis/dependencies.json");
+        fs::write(&settings, "{").unwrap();
+        fs::create_dir_all(game.join("starsector-core")).unwrap();
+        fs::create_dir(game.join("mods")).unwrap();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/Entry.java"), "class Entry {}").unwrap();
+        fs::write(
+            root.join("mod_info.json"),
+            r#"{"id":"fixture","jars":["jars/result.jar"]}"#,
+        )
+        .unwrap();
+        let mut runtime = Runtime::new(
+            Options {
+                project: Some(root.to_string_lossy().into_owned()),
+                game: Some(game.to_string_lossy().into_owned()),
+                config: Some(config.to_string_lossy().into_owned()),
+                ..Default::default()
+            },
+            false,
+        );
+        let inspect = json!({"artifactId":"123:0","target":"jars/result.jar"});
+        let error = execute_java(&mut runtime, JavaTool::DeployPreview, &inspect).unwrap_err();
+        assert_eq!(error.code(), "java_project.artifact");
+        let status = execute_java(&mut runtime, JavaTool::Status, &json!({})).unwrap();
+        assert_eq!(status["sourceCount"], 1);
+        assert_eq!(status["analysis"]["installation"], "damaged");
+        assert_eq!(
+            status["analysis"]["error"]["code"],
+            "java_analysis.dependencies_damaged"
+        );
+        assert_eq!(status["analysis"]["instances"], 0);
+        assert!(!status.to_string().contains("external_java_metadata"));
+        let input = json!({"configuration":status["configuration"], "confirm":true});
+        let failure = execute_java(&mut runtime, JavaTool::Build, &input).unwrap_err();
+        assert_eq!(failure.code(), "java_project.java_required");
+        runtime.close().unwrap();
+        assert_eq!(fs::read(&settings).unwrap(), b"{");
+        assert_eq!(
+            fs::read_dir(config.join("java-analysis")).unwrap().count(),
+            1
+        );
+        work.close().unwrap();
+    }
 }

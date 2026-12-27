@@ -94,6 +94,69 @@ fn check_dependency_failure(runtime: &Arc<AnalysisRuntime>, state: &str, code: &
 }
 
 #[test]
+fn malformed_installation_settings_keep_the_manager_available_for_explicit_repair() {
+    for value in ["{", r#""relative-directory""#] {
+        let work = TestWorkspace::new("java_dependency_settings");
+        let config = work.join("java-analysis");
+        fs::create_dir(&config).unwrap();
+        let settings = config.join("dependencies.json");
+        fs::write(&settings, value).unwrap();
+        let runtime = Arc::new(initialize_at(&work).unwrap());
+        let manager = ComponentManagement::new(Arc::clone(&runtime));
+        let snapshot = manager
+            .begin(ManagementAction::Refresh, "inspect-damaged".into())
+            .unwrap()
+            .wait()
+            .unwrap();
+        assert_eq!(snapshot.installation, "damaged");
+        assert!(snapshot.error.unwrap().contains("dependencies.json"));
+        assert!(snapshot.installation_path.is_empty());
+        for result in [
+            runtime.verify_dependencies(),
+            runtime.remove_dependencies(),
+            runtime.start(&work.join("missing-java.exe")).map(drop),
+        ] {
+            let failure = AppError::from(result.unwrap_err());
+            assert_eq!(failure.code(), "java_analysis.dependencies_damaged");
+            assert_eq!(
+                failure.location().unwrap().path.as_deref(),
+                settings.to_str()
+            );
+        }
+        assert_eq!(runtime.managed_counts().unwrap(), (0, 0));
+        assert_eq!(fs::read_to_string(&settings).unwrap(), value);
+        assert_eq!(fs::read_dir(&config).unwrap().count(), 1);
+        let repaired = work.join("selected");
+        fs::create_dir(&repaired).unwrap();
+        let next = manager
+            .begin(
+                ManagementAction::Directory {
+                    directory: repaired.to_string_lossy().into_owned(),
+                },
+                "select-directory".into(),
+            )
+            .unwrap()
+            .wait()
+            .unwrap();
+        assert_eq!(next.installation, "missing");
+        assert!(next.error.is_none());
+        assert_eq!(
+            runtime.dependency_directory().unwrap(),
+            fs::canonicalize(&repaired).unwrap()
+        );
+        manager.shutdown().unwrap();
+        runtime.shutdown().unwrap();
+        let reopened = initialize_at(&work).unwrap();
+        assert_eq!(
+            reopened.dependency_directory().unwrap(),
+            fs::canonicalize(&repaired).unwrap()
+        );
+        reopened.shutdown().unwrap();
+        work.close().unwrap();
+    }
+}
+
+#[test]
 fn dependency_state_records_one_warning_with_no_java_work() {
     let work = TestWorkspace::new("java_dependency_events");
     let events = Arc::new(Mutex::new(Vec::new()));

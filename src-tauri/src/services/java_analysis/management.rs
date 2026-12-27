@@ -70,12 +70,17 @@ impl ManagementSnapshot {
             }
             Err(error) => {
                 let message = error.to_string();
+                if error.code() == "java_analysis.dependencies_damaged" {
+                    self.installation = "damaged".into();
+                    self.installation_path.clear();
+                } else {
+                    self.installation = "unchecked".into();
+                }
                 diagnostics::fault(
                     "java_analysis.management_inspection",
                     error,
                     json!({"operationKey":self.operation_key}),
                 );
-                self.installation = "unchecked".into();
                 self.staged_bytes = 0;
                 self.installed_bytes = 0;
                 self.phase = "failed".into();
@@ -167,7 +172,7 @@ impl ComponentManagement {
     pub fn new(runtime: Arc<AnalysisRuntime>) -> Arc<Self> {
         let package = runtime.package();
         let version = JDT_VERSION.to_string();
-        let snapshot = ManagementSnapshot {
+        let mut snapshot = ManagementSnapshot {
             revision: 0,
             operation_key: None,
             queued: 0,
@@ -191,6 +196,9 @@ impl ComponentManagement {
             environment: None,
             error: None,
         };
+        if let Err(error) = runtime.dependency_directory() {
+            snapshot.apply_inspection(Err(error.into()));
+        }
         Arc::new(Self {
             runtime,
             state: Mutex::new(ManagementState {

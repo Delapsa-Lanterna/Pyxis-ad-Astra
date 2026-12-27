@@ -35,6 +35,7 @@ struct Instance {
 #[derive(Default)]
 struct State {
     dependency_directory: PathBuf,
+    directory_error: Option<String>,
     instances: BTreeMap<String, Arc<Mutex<Instance>>>,
     projects: BTreeMap<String, BTreeSet<String>>,
     sequence: u64,
@@ -53,14 +54,23 @@ impl AnalysisRuntime {
     /// Loads the installation directory without creating directories, downloading or starting Java.
     pub fn new(config_root: &Path, events: EventSink) -> Result<Self> {
         let mut paths = AnalysisPaths::new(config_root);
-        match fs::read(paths.root.join("dependencies.json")) {
-            Ok(bytes) => paths.dependencies = serde_json::from_slice(&bytes)?,
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
+        // Keep an invalid installation setting separate from the application's startup state.
+        let directory_error = match fs::read(paths.root.join("dependencies.json")) {
+            Ok(bytes) => match serde_json::from_slice::<PathBuf>(&bytes) {
+                Ok(directory) if directory.is_absolute() => {
+                    paths.dependencies = directory;
+                    None
+                }
+                Ok(_) => Some("Expected an absolute dependency directory".into()),
+                Err(error) => Some(error.to_string()),
+            },
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
+            Err(error) => Some(error.to_string()),
+        };
         Ok(Self {
             state: Mutex::new(State {
                 dependency_directory: paths.dependencies.clone(),
+                directory_error,
                 ..State::default()
             }),
             paths,
@@ -74,11 +84,24 @@ impl AnalysisRuntime {
         &self.paths
     }
     pub fn dependency_directory(&self) -> Result<PathBuf> {
-        Ok(self.state()?.dependency_directory.clone())
+        let state = self.state()?;
+        self.directory(&state).map(Path::to_path_buf)
+    }
+    fn directory<'a>(&self, state: &'a State) -> Result<&'a Path> {
+        if let Some(message) = &state.directory_error {
+            return Err(Error::DependenciesDamaged {
+                path: self.paths.root.join("dependencies.json"),
+                source: Box::new(invalid(message.clone())),
+            });
+        }
+        Ok(&state.dependency_directory)
     }
 
     /// Persists the installation root while all analysis instances are released.
     pub fn set_dependency_directory(&self, directory: &Path) -> Result<()> {
+        if !directory.is_absolute() {
+            return Err(invalid("Expected an absolute dependency directory"));
+        }
         let mut state = self.state()?;
         if !state.instances.is_empty() {
             return Err(invalid("Java instances still hold dependencies"));
@@ -89,6 +112,7 @@ impl AnalysisRuntime {
             serde_json::to_vec(directory)?,
         )?;
         state.dependency_directory = directory.to_path_buf();
+        state.directory_error = None;
         Ok(())
     }
     pub fn package(&self) -> &Package {
@@ -185,7 +209,7 @@ impl AnalysisRuntime {
         if !state.instances.is_empty() {
             return Err(invalid("Java instances still hold dependencies"));
         }
-        let result = dependencies::remove(&state.dependency_directory, &self.package.version);
+        let result = dependencies::remove(self.directory(&state)?, &self.package.version);
         self.record("java_analysis.remove", None, &result);
         result
     }
@@ -193,7 +217,7 @@ impl AnalysisRuntime {
     /// Starts an instance from prepared application resources and installed, pinned libraries.
     pub fn start(&self, java: &Path) -> Result<String> {
         let mut state = self.state()?;
-        let root = state.dependency_directory.clone();
+        let root = self.directory(&state).map(Path::to_path_buf);
         state.sequence += 1;
         let timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -211,6 +235,7 @@ impl AnalysisRuntime {
         state.instances.insert(id.clone(), Arc::clone(&instance));
         drop(state);
         let result = (|| {
+            let root = root?;
             let manifest = dependencies::required(&root, &self.package)?;
             fs::create_dir_all(&self.paths.workspaces)?;
             fs::create_dir_all(&self.paths.logs)?;
