@@ -1,7 +1,7 @@
 use super::{CAPABILITIES_KEY, Frame, MODERN, Protocol, VERSION_KEY, deliver, receive};
 use crate::external::{Access, Options, capabilities};
 use serde_json::{Value, json};
-use std::io::{self, Write};
+use std::io::{Result, Write};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
@@ -22,7 +22,7 @@ struct ImmediateClient {
 }
 
 impl Write for ImmediateClient {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+    fn write(&mut self, bytes: &[u8]) -> Result<usize> {
         if bytes == b"\n" {
             assert!(self.next.is_none());
             let value: Value = serde_json::from_slice(&self.response).unwrap();
@@ -42,7 +42,7 @@ impl Write for ImmediateClient {
         Ok(bytes.len())
     }
 
-    fn flush(&mut self) -> io::Result<()> {
+    fn flush(&mut self) -> Result<()> {
         Ok(())
     }
 }

@@ -1,5 +1,6 @@
 use super::unresolved;
 use crate::errors::AppResult;
+use std::mem;
 use std::ops::Range;
 
 fn name_char(c: char) -> bool {
@@ -20,7 +21,7 @@ pub(super) fn may_inherit(words: &[&str]) -> bool {
         match *word {
             "extends" | "implements" => return true,
             "new" => construction = true,
-            "(" => nesting.push(std::mem::take(&mut construction)),
+            "(" => nesting.push(mem::take(&mut construction)),
             ")" => {
                 construction = nesting.pop().unwrap_or(false);
                 if construction && words.get(index + 1) == Some(&"{") {
