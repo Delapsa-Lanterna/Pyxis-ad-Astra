@@ -1,5 +1,6 @@
-use crate::domain::schema;
+use crate::domain::schema::{self, ScalarKind, ScalarRule};
 use crate::errors::{AppError, AppResult};
+use crate::models::file_value::Value as FileValue;
 use crate::models::{CORVUS_SPAWNPOINTS, MiscConfigFileKind, MiscConfigKind};
 use serde_json::Value;
 
@@ -51,5 +52,46 @@ pub fn validate_misc_config(
     complete: bool,
 ) -> AppResult<()> {
     schema::validate_field(schema, data, misc_config_path(kind), complete)
-        .map_err(|error| AppError::message("misc_config.shape_invalid", error.to_string()))
+        .map_err(|error| AppError::message("misc_config.shape_invalid", error.to_string()))?;
+    if kind == MiscConfigKind::Sounds && complete {
+        validate_sound_indices(data)?;
+    }
+    Ok(())
+}
+
+fn validate_sound_indices(data: &Value) -> AppResult<()> {
+    let rule = ScalarRule {
+        kind: ScalarKind::Integer,
+        minimum: Some(0.0),
+        maximum: None,
+    };
+    for (name, group) in data.as_object().expect("validated sound object") {
+        if name == "music" || !group.is_object() {
+            continue;
+        }
+        let length = group["sounds"].as_array().expect("sound sample list").len();
+        for (key, value) in group.as_object().expect("sound group") {
+            if key == "sounds" {
+                continue;
+            }
+            if let Some(indices) = value["sounds"].as_array() {
+                for index in indices {
+                    let input = index
+                        .as_str()
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| index.to_string());
+                    let prepared = rule.prepare(&input)?;
+                    if let FileValue::Integer(index) = prepared.value
+                        && index as usize >= length
+                    {
+                        return Err(AppError::message(
+                            "config.shape_invalid",
+                            format!("音频索引超出 sounds 列表范围：{name}/{key}/sounds"),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }

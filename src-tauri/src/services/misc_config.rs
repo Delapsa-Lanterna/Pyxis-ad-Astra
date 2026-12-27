@@ -1,11 +1,8 @@
 use crate::domain::misc_config::MISC_CONFIG_FILES;
-use crate::domain::schema::ScalarKind;
-use crate::domain::schema::ScalarRule;
 use crate::domain::{json_composition, misc_config as definition, save_edits};
 use crate::errors::{AppError, AppResult};
 use crate::io::{self, FileChangeSetBuilder, FsRootBoundary};
 use crate::models::file_content::JsonFileContent;
-use crate::models::file_value::Value as FileValue;
 use crate::models::{
     FileVersion, JsonDocumentOrigin, MiscConfigEntry, MiscConfigFile, MiscConfigFileKind,
     MiscConfigKind, MiscConfigRead, MiscConfigState, MiscConfigWrite, SaveEdit, WriteContentTarget,
@@ -16,6 +13,11 @@ use crate::services::{query_json_composition, stage_replace_paths};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+/// Configuration operations address registered JSON documents by their serialized names.
+pub(crate) fn configuration_kinds() -> &'static [MiscConfigKind] {
+    MISC_CONFIG_FILES
+}
 
 fn target(root: &str, kind: MiscConfigKind) -> AppResult<PathBuf> {
     FsRootBoundary::new(Path::new(root), "config root")?
@@ -39,7 +41,7 @@ pub(crate) fn validate_misc_config(kind: MiscConfigKind, data: &Value) -> AppRes
 pub fn query_misc_config_files(root: &str) -> AppResult<Vec<MiscConfigEntry>> {
     let _lease = io::acquire_root_write_lock(Path::new(root))?;
     let boundary = FsRootBoundary::new(Path::new(root), "config root")?;
-    MISC_CONFIG_FILES
+    configuration_kinds()
         .iter()
         .copied()
         .map(MiscConfigFileKind::Json)
@@ -147,9 +149,6 @@ pub fn save_misc_config(
     let complete = !layers.layers.is_empty() || layers.replace;
     definition::validate_misc_config(input.kind, &effective, config_schema(input.kind), complete)
         .map_err(|error| error.at_path(&path))?;
-    if input.kind == MiscConfigKind::Sounds && complete {
-        validate_sound_indices(&effective)?;
-    }
     let mut builder = FileChangeSetBuilder::new(Path::new(&input.mod_root))?;
     let actual = io::stage_json_document(&mut builder, relative, source.as_ref(), &input.document)?;
     stage_replace_paths(&mut builder, &input.json_write)?;
@@ -171,40 +170,4 @@ pub fn delete_misc_config(
     let mut builder = FileChangeSetBuilder::new(Path::new(root))?;
     builder.text_file(relative, None)?;
     Ok(WriteResult::from_changes(builder.apply()?))
-}
-fn validate_sound_indices(data: &Value) -> AppResult<()> {
-    let rule = ScalarRule {
-        kind: ScalarKind::Integer,
-        minimum: Some(0.0),
-        maximum: None,
-    };
-    for (name, group) in data.as_object().expect("validated sound object") {
-        if name == "music" || !group.is_object() {
-            continue;
-        }
-        let length = group["sounds"].as_array().expect("sound sample list").len();
-        for (key, value) in group.as_object().expect("sound group") {
-            if key == "sounds" {
-                continue;
-            }
-            if let Some(indices) = value["sounds"].as_array() {
-                for index in indices {
-                    let input = index
-                        .as_str()
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| index.to_string());
-                    let prepared = rule.prepare(&input)?;
-                    if let FileValue::Integer(index) = prepared.value
-                        && index as usize >= length
-                    {
-                        return Err(AppError::message(
-                            "config.shape_invalid",
-                            format!("音频索引超出 sounds 列表范围：{name}/{key}/sounds"),
-                        ));
-                    }
-                }
-            }
-        }
-    }
-    Ok(())
 }
