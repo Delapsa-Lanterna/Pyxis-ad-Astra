@@ -5,7 +5,8 @@ import { projectChangeFixture, committedChangeFixture, dispatchProjectChangeFixt
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { savedTextFixture, savedWriteFixture } from '@/test/fixtures/write-result';
+import { savedTextFixture, savedWriteFixture, sessionUpdateFixture } from '@/test/fixtures/write-result';
+import { retargetTextEditorWindow } from '@/orchestrators/window-identity.orchestrator';
 import { entityTargetFixture } from '@/test/fixtures/entity-target';
 import { initializeSettingsStore, useSettingsStore } from '@/stores/settings.store';
 import { createSettingsFixture } from '@/test/fixtures/settings';
@@ -374,6 +375,51 @@ describe('useTextEditorViewModel editing', () => {
 });
 
 describe('useTextEditorViewModel external text', () => {
+  it('updates parent text after a nested entity changes its id at the same path', async () => {
+    const root = 'C:/mods/alpha',
+      nested = root + '/nested';
+    const before = entityTargetFixture('ship', 'old', 'existing', nested);
+    const path = before.write.path;
+    mocks.loadTextFile.mockResolvedValueOnce(textFileFixture('{hullId: "old"}', { path }));
+    const vm = await initializeViewModel(paramsFixture({ filePath: path }));
+    try {
+      const result = savedTextFixture(path, '{hullId: "new"}');
+      result.baseVersions = [{ path, fingerprint: 'new' }];
+      result.identityChanges = [{ before, after: { ...before, id: 'new' } }];
+      const event = committedChangeFixture(result, 'child', nested);
+      const parent = sessionUpdateFixture('s1', root);
+      parent.content.invalidation.paths = [path];
+      event.result.sessionUpdates.push(parent);
+      await mocks.identityHandler!(event);
+      await dispatchProjectChangeFixture(event);
+      expect(vm.text.value).toBe('{hullId: "new"}');
+      expect(vm.dirty.value).toBe(false);
+    } finally {
+      vm.dispose();
+    }
+  });
+  it('follows a nested project move using the parent editor session and root', async () => {
+    const root = 'C:/mods/alpha',
+      nested = root + '/nested',
+      before = nested + '/notes.txt',
+      after = nested + '/moved.txt';
+    mocks.loadTextFile.mockResolvedValueOnce(textFileFixture('saved', { path: before }));
+    const vm = await initializeViewModel(paramsFixture({ filePath: before }));
+    try {
+      const event = committedChangeFixture(savedTextFixture(after, 'saved'), 'child', nested);
+      const parent = sessionUpdateFixture('s1', root);
+      parent.content.invalidation.renames = [[before, after]];
+      event.result.sessionUpdates.push(parent);
+      mocks.loadTextFile.mockResolvedValueOnce(textFileFixture('saved', { path: after }));
+      await dispatchProjectChangeFixture(event);
+      expect(mocks.loadTextFile).toHaveBeenLastCalledWith('s1', root, after);
+      expect(retargetTextEditorWindow).toHaveBeenLastCalledWith('s1', root, after, '文本编辑器');
+      expect(vm.filePath.value).toBe(after);
+      expect(vm.dirty.value).toBe(false);
+    } finally {
+      vm.dispose();
+    }
+  });
   it('reports deletion without replacing the text and clears the notice when the file returns', async () => {
     const path = 'C:/mods/alpha/notes.txt';
     mocks.loadTextFile.mockClear().mockResolvedValueOnce(textFileFixture('baseline', { path }));

@@ -422,6 +422,10 @@ pub fn relative_path_contains(scope: &str, target: &str) -> bool {
     scope.is_empty() || scope == target || target.starts_with(&format!("{scope}/"))
 }
 
+pub(crate) fn relative_paths_overlap(left: &str, right: &str) -> bool {
+    relative_path_contains(left, right) || relative_path_contains(right, left)
+}
+
 #[cfg(test)]
 mod tests {
     use super::FsRootBoundary;

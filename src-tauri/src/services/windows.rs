@@ -1353,15 +1353,14 @@ pub(crate) fn hold_close(
         held.labels.push(label.clone());
     }
     if let Some((blocking, _)) = state.closing.iter().find(|(id, other)| {
-        let independent_writes = matches!(
-            (&held.external_root, &other.external_root),
-            (Some(a), Some(b)) if a != b
-        );
+        // Siblings may share both the main window and a parent code editor.
+        // Guards in each window are keyed by the actual writing session.
+        if let (Some(a), Some(b)) = (&held.external_root, &other.external_root) {
+            return io::relative_paths_overlap(a, b);
+        }
         Some(**id) != parent
             && (scope.overlaps(&other.scope)
-                || held.labels.iter().any(|label| {
-                    (!independent_writes || label != "main") && other.labels.contains(label)
-                }))
+                || held.labels.iter().any(|label| other.labels.contains(label)))
     }) {
         return Ok(Err(*blocking));
     }

@@ -117,6 +117,62 @@ pub(crate) fn registered_manifests(
         })
         .collect()
 }
+pub(crate) struct NestedProjects {
+    pub(crate) parents: Vec<String>,
+    children: Vec<String>,
+}
+
+impl NestedProjects {
+    pub(crate) fn capture(root: &str) -> AppResult<Self> {
+        let key = models::windows_path_key(root);
+        let mut parents = Vec::new();
+        let mut children = Vec::new();
+        for entry in lock_registry()?
+            .values()
+            .filter(|entry| entry.ownership.is_some())
+        {
+            let other = models::windows_path_key(&entry.root);
+            if other == key {
+                continue;
+            }
+            if io::relative_path_contains(&other, &key) {
+                parents.push(entry.session_id.clone());
+            } else if io::relative_path_contains(&key, &other) {
+                children.push(other);
+            }
+        }
+        Ok(Self { parents, children })
+    }
+
+    pub(crate) fn ensure_current(&self) -> AppResult<()> {
+        for session in &self.parents {
+            session_handle(session)?.ensure_current()?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn ensure_writable(&self, paths: &[String]) -> AppResult<()> {
+        if self.children.is_empty() {
+            return Ok(());
+        }
+        for path in paths {
+            let key = models::windows_path_key(path);
+            if self
+                .children
+                .iter()
+                .any(|child| io::relative_paths_overlap(child, &key))
+            {
+                return Err(AppError::message(
+                    "project.nested_mod",
+                    "路径涉及已打开的子项目，请先关闭子项目并重新审阅修改",
+                )
+                .at_path(Path::new(path)));
+            }
+        }
+        Ok(())
+    }
+}
+
 pub(crate) fn affected_session_ids(
     changes: &[FileChangeRecord],
 ) -> AppResult<Vec<(String, String)>> {
@@ -220,8 +276,28 @@ fn register_session(
         bridge: None,
     };
     entry.ensure_current()?;
-    lock_registry()?.insert(manifest.session_id.clone(), entry);
+    register_bound_session(entry)?;
     Ok(manifest)
+}
+
+fn register_bound_session(entry: RegisteredSession) -> AppResult<()> {
+    let mut registered = lock_registry()?;
+    if entry.ownership.is_some() {
+        // While the registry is locked a writer either sees this editor in its
+        // snapshot, or already holds the overlapping root against new editors.
+        let root = models::windows_path_key(&entry.root);
+        for current in registered.values() {
+            let other = models::windows_path_key(&current.root);
+            if root != other
+                && io::relative_paths_overlap(&root, &other)
+                && let Some(owner) = &current.ownership
+            {
+                drop(owner.openings.try_read().map_err(opening_error)?);
+            }
+        }
+    }
+    registered.insert(entry.session_id.clone(), entry);
+    Ok(())
 }
 pub(super) fn build_registered_session_csv_tables() -> BTreeMap<String, SessionCsvTable> {
     let make = |path: &str, header| SessionCsvTable {

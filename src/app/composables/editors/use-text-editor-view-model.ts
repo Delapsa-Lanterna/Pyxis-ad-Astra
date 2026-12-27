@@ -45,7 +45,6 @@ export function useTextEditorViewModel(params: TextEditorViewModelParams) {
   let pendingIdentity: {
     change?: EntityIdentityChange;
     nextPath: string;
-    event: Pick<CommittedWriteEvent, 'sessionId' | 'modRoot' | 'result'>;
     target: TextEditorTarget;
     preserve: boolean;
   } | null = null;
@@ -285,7 +284,7 @@ export function useTextEditorViewModel(params: TextEditorViewModelParams) {
       if (choice !== 'follow')
         throw new AppError('文件身份交接尚未确认', { code: 'write.identity_pending', action: 'follow-saved-identity' });
     }
-    pendingIdentity = { change, nextPath: change.after.write.path, event, target, preserve };
+    pendingIdentity = { change, nextPath: change.after.write.path, target, preserve };
     await followPendingIdentity(true);
   }
 
@@ -303,7 +302,7 @@ export function useTextEditorViewModel(params: TextEditorViewModelParams) {
       const loaded = await loadTextFile(pending.target.sessionId, pending.target.modRoot, pending.nextPath);
       if (disposed || sequence !== identitySequence || pending !== pendingIdentity || raw !== text.value) return;
       const target = { ...pending.target, path: pending.nextPath };
-      await retargetTextEditorWindow(pending.target.sessionId!, pending.event.modRoot, target.path, title.value);
+      await retargetTextEditorWindow(target.sessionId!, target.modRoot, target.path, title.value);
       if (disposed || sequence !== identitySequence || pending !== pendingIdentity || raw !== text.value) return;
       draftSession.adoptIdentity(
         pending.target,
@@ -357,14 +356,16 @@ export function useTextEditorViewModel(params: TextEditorViewModelParams) {
             if (disposed || textEditorTargetKey(target) !== draftSession.currentTargetKey.value) return;
             if (choice !== 'follow') throw new AppError('文件身份交接尚未确认', { code: 'write.identity_pending' });
           }
-          pendingIdentity = { nextPath, event: change, target, preserve };
+          pendingIdentity = { nextPath, target, preserve };
           await followPendingIdentity(true);
         },
       ];
     const receipt = change.reason === 'refresh' ? null : change.result;
     if (receipt && !draftSession.acceptsSaveDelivery(target, receipt.requestId)) return undefined;
+    // A nested Mod owns its entity identities. The parent editor receives file changes only.
+    const identities = normalizeFsPath(change.modRoot) === normalizeFsPath(target.modRoot) ? receipt?.identityChanges : undefined;
     if (
-      receipt?.identityChanges.some(
+      identities?.some(
         (identity) =>
           normalizeFsPath(identity.after.write.path) === normalizeFsPath(target.path) &&
           (identity.before.id !== identity.after.id ||
@@ -374,7 +375,7 @@ export function useTextEditorViewModel(params: TextEditorViewModelParams) {
       return undefined;
     const baseline = draftSession.baselineSnapshot.value;
     const entity = baseline?.meta.entity ?? null;
-    const identity = receipt?.identityChanges.find((entry) => normalizeFsPath(entry.after.write.path) === normalizeFsPath(target.path));
+    const identity = identities?.find((entry) => normalizeFsPath(entry.after.write.path) === normalizeFsPath(target.path));
     const content = receipt ? committedFileText(receipt, target.path) : undefined;
     if (content === null) {
       draftSession.cancelRead();

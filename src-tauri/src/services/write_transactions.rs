@@ -184,6 +184,7 @@ pub fn replay(
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support;
     use crate::test_support::file_formats;
 
     use crate::services::file_history::query_file_history;
@@ -220,6 +221,98 @@ mod tests {
     use std::sync::mpsc;
     use tauri::async_runtime;
     use tauri::ipc::{Channel, InvokeResponseBody};
+
+    #[test]
+    fn a_nested_move_reaches_the_parent_editor_and_preserves_its_file_identity() {
+        if test_support::isolated_test() {
+            return;
+        }
+        let workspace = project_workspace("nested_move");
+        let open = |name: &str| {
+            let root = workspace.join(name);
+            fs::create_dir(&root).unwrap();
+            fs::write(root.join("mod_info.json"), "{}").unwrap();
+            if name == "parent/nested" {
+                fs::write(root.join("notes.txt"), "saved").unwrap();
+                fs::create_dir_all(root.join("data/variants")).unwrap();
+                fs::write(
+                    root.join("data/variants/demo.variant"),
+                    r#"{"variantId":"demo","hullId":"hull","weaponGroups":[]}"#,
+                )
+                .unwrap();
+            }
+            project::open_project_session_traced(&root, None, &mut PerformanceTrace::new("fixture"))
+                .unwrap()
+        };
+        let outer = open("parent");
+        let sibling = open("parent/nest");
+        let inner = open("parent/nested");
+        let before = Path::new(&inner.mod_root).join("notes.txt");
+        let after = Path::new(&inner.mod_root).join("moved.txt");
+        let old_variant = Path::new(&inner.mod_root).join("data/variants/demo.variant");
+        let new_variant = Path::new(&inner.mod_root).join("data/variants/next.variant");
+        let (tx, rx) = mpsc::channel();
+        for (label, project) in [("parent", &outer), ("sibling", &sibling), ("child", &inner)] {
+            let tx = tx.clone();
+            project_sync::register(
+                label,
+                Some(project.mod_root.clone()),
+                true,
+                Channel::new(move |body| {
+                    if let InvokeResponseBody::Raw(bytes) = body {
+                        let delivery: Value = serde_json::from_slice(&bytes).unwrap();
+                        if delivery["kind"] == "saved" {
+                            tx.send((label, delivery["event"].clone())).unwrap();
+                        }
+                    }
+                    Ok(())
+                }),
+            )
+            .unwrap();
+        }
+        let operations = [
+            json!({"operation":"file_move","path":"notes.txt","target":"moved.txt",
+            "version":io::sha256_digest(b"saved"),"confirm":true}),
+            json!({"operation":"rename","kind":"variant","id":"demo","nextId":"next"}),
+        ];
+        let plan = change_plan::review(&inner.session_id, &operations).unwrap();
+        let applied = change_plan::apply(
+            &inner.session_id,
+            &operations,
+            plan["planId"].as_str().unwrap(),
+            &AtomicBool::new(false),
+            false,
+            None,
+        )
+        .unwrap();
+        assert_eq!(applied["verified"], true);
+        assert_eq!(fs::read(&after).unwrap(), b"saved");
+        for label in ["parent", "sibling", "child"] {
+            project_sync::release_window(label).unwrap();
+        }
+        let events = rx.try_iter().collect::<Vec<_>>();
+        assert_eq!(
+            events.iter().map(|(label, _)| *label).collect::<Vec<_>>(),
+            ["child", "parent"]
+        );
+        for (label, event) in events {
+            let session = if label == "child" { &inner } else { &outer };
+            let updates = event["result"]["sessionUpdates"].as_array().unwrap();
+            let update = updates
+                .iter()
+                .find(|u| u["sessionId"] == session.session_id)
+                .unwrap();
+            let moves = update["content"]["invalidation"]["renames"]
+                .as_array()
+                .unwrap();
+            assert!(moves.contains(&json!([before, after])));
+            assert_eq!(
+                moves.contains(&json!([old_variant, new_variant])),
+                label == "parent"
+            );
+        }
+        workspace.close().unwrap();
+    }
 
     #[test]
     fn mixed_plan_keeps_plain_moves_separate_from_entity_handoffs_in_both_directions() {

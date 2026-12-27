@@ -83,6 +83,17 @@ impl SaveWindow {
             .as_ref()
             .is_none_or(|owned| windows_path_key(owned) == windows_path_key(root))
     }
+
+    fn receives_commit(&self, root_key: &str, updates: &[CommittedSessionUpdate]) -> bool {
+        self.root.as_ref().is_none_or(|owned| {
+            let key = windows_path_key(owned);
+            key == root_key
+                || io::relative_path_contains(&key, root_key)
+                    && updates
+                        .iter()
+                        .any(|update| windows_path_key(&update.mod_root) == key)
+        })
+    }
 }
 #[derive(Default)]
 struct ProjectSaves {
@@ -532,7 +543,7 @@ pub fn execute_queued<T: Serialize>(
         for (label, window) in saves
             .windows
             .iter()
-            .filter(|(_, window)| window.belongs_to(&task.root))
+            .filter(|(_, window)| window.receives_commit(&task.root, &result.session_updates))
         {
             if let Err(error) = frame.send(label, window) {
                 diagnostics::failure(

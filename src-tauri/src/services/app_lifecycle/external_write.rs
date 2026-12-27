@@ -6,6 +6,7 @@ use super::{
 use crate::diagnostics;
 use crate::errors::{AppError, AppResult};
 use crate::models::FileChangeRecord;
+use crate::services::project::NestedProjects;
 use serde_json::json;
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
@@ -30,16 +31,17 @@ pub(crate) struct EditorHold<'a, R: Runtime> {
     app: &'a AppHandle<R>,
     id: u64,
     operation: Arc<CloseTask>,
+    nested: NestedProjects,
     notified: usize,
 }
 
 impl<'a, R: Runtime> EditorHold<'a, R> {
-    fn reserve(app: &'a AppHandle<R>, session_ids: &[String]) -> AppResult<Self> {
-        let session = session_ids.first().ok_or_else(unavailable)?;
-        let root = project::current_project_manifest(session)?.mod_root;
-        let scope = CloseScope::Sessions {
-            session_ids: session_ids.to_vec(),
-        };
+    fn reserve(app: &'a AppHandle<R>, mut session_ids: Vec<String>) -> AppResult<Self> {
+        let root = project::current_project_manifest(&session_ids[0])?.mod_root;
+        // Keep the actual writer first. All editors check the final absolute paths.
+        let nested = NestedProjects::capture(&root)?;
+        session_ids.extend(nested.parents.iter().cloned());
+        let scope = CloseScope::Sessions { session_ids };
         // A concurrent close must always see the task associated with a held scope.
         let mut operations = OPERATIONS.lock().map_err(|_| poisoned())?;
         let id = SEQUENCE.fetch_add(1, Ordering::Relaxed) + 1;
@@ -63,6 +65,7 @@ impl<'a, R: Runtime> EditorHold<'a, R> {
             app,
             id,
             operation,
+            nested,
             notified: 0,
         })
     }
@@ -95,13 +98,15 @@ impl<'a, R: Runtime> EditorHold<'a, R> {
             .into_iter()
             .cloned()
             .collect::<Vec<_>>();
+        self.nested.ensure_writable(&paths)?;
         self.check_editors(&paths)?;
         approve()?;
         // A participant can be reloaded or removed during client confirmation.
         if self.operation.state()?.cancelled {
             return Err(unavailable());
         }
-        Ok(())
+        // Parent projections also run after publication. Catch a replaced parent before writing.
+        self.nested.ensure_current()
     }
 
     fn check_editors(&mut self, paths: &[String]) -> AppResult<()> {
@@ -190,6 +195,9 @@ pub(crate) fn with_external_write_guard<T, R: Runtime>(
     session_ids: &[String],
     action: impl FnOnce(&mut EditorHold<'_, R>) -> AppResult<T>,
 ) -> AppResult<T> {
-    let mut held = EditorHold::reserve(app, session_ids)?;
-    project::with_project_openings_held(&session_ids[0], || action(&mut held))
+    let session = session_ids.first().ok_or_else(unavailable)?;
+    project::with_project_openings_held(session, || {
+        let mut held = EditorHold::reserve(app, session_ids.to_vec())?;
+        action(&mut held)
+    })
 }

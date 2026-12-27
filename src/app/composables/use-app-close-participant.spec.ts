@@ -70,6 +70,7 @@ async function setup(
   flushSettings = async () => {},
   dirtyForScope?: () => boolean,
   activeSessionId?: () => string | null,
+  activePath?: () => string,
 ) {
   let guard!: ReturnType<typeof useAppCloseParticipant>;
   const Content = {
@@ -78,6 +79,7 @@ async function setup(
         dirty,
         dirtyForScope,
         activeSessionId,
+        activePath,
         title: 'fixture',
         content: 'fixture',
         acceptReleasedSessions: api.acceptReleased,
@@ -388,6 +390,41 @@ function editable(sessionId: string) {
   return { participant, inputs, dirty, saving, modRoot };
 }
 describe('desktop external writes', () => {
+  it('protects a nested path in its parent editor while leaving unrelated drafts in place', async () => {
+    const outer = editable('parent'),
+      other = editable('parent'),
+      unrelated = editable('sibling');
+    outer.participant.editing.targets.value[0]!.path = 'M:/parent/Nested/notes.txt';
+    outer.dirty.value = other.dirty.value = unrelated.dirty.value = true;
+    const active = ref('M:/parent/data.json');
+    const { guard, wrapper } = await setup(ref(true), undefined, undefined, undefined, () => active.value);
+    const step = (operationId: number, phase: 'guardWrite' | 'releaseWrite') =>
+      api.listener({
+        ...intent(phase),
+        operationId,
+        scope: { kind: 'sessions', sessionIds: ['child', 'parent'] },
+        writePaths: ['m:\\parent\\nested\\NOTES.txt'],
+      });
+    const edit = () => document.body.dispatchEvent(new InputEvent('beforeinput', { data: 'x', bubbles: true, cancelable: true }));
+    try {
+      await step(61, 'guardWrite');
+      expect(api.reply).toHaveBeenLastCalledWith(61, 'guardWrite', false, expect.objectContaining({ code: 'bridge.unsaved' }));
+      await step(61, 'releaseWrite');
+      outer.dirty.value = false;
+      await step(62, 'guardWrite');
+      expect(api.reply).toHaveBeenLastCalledWith(62, 'guardWrite', true, null, { kind: 'guarded' });
+      expect(edit()).toBe(true);
+      active.value = 'M:/parent/nested/notes.txt';
+      expect(edit()).toBe(false);
+      await step(62, 'releaseWrite');
+      expect(edit()).toBe(true);
+      expect(other.dirty.value).toBe(true);
+      expect(unrelated.dirty.value).toBe(true);
+    } finally {
+      guard.dispose();
+      wrapper.unmount();
+    }
+  });
   it('keeps unrelated projects editable and checks all group members even with its own queue notice', async () => {
     const current = ref('other');
     const { participant, modRoot } = editable('mine');

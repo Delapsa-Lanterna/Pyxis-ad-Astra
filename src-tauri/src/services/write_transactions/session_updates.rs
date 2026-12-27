@@ -23,17 +23,13 @@ pub(super) fn refresh_committed_sessions<T>(
         .filter(|identity| identity.before.write.path != identity.after.write.path)
         .map(|identity| pair(&identity.before.write.path, &identity.after.write.path))
         .collect::<BTreeSet<_>>();
-    let renames = changes
+    let moves = changes
         .iter()
         .filter(|change| {
-            change.before_exists
-                && change.after_exists
-                && change.before_path != change.after_path
-                && (entity_moves.is_empty()
-                    || !entity_moves.contains(&pair(&change.before_path, &change.after_path)))
+            change.before_exists && change.after_exists && change.before_path != change.after_path
         })
-        .map(|change| (change.before_path.clone(), change.after_path.clone()))
         .collect::<Vec<_>>();
+    let publisher = windows_path_key(root);
     let affected = io::retry_committed(root, CommittedStage::Projection, || {
         if changes.is_empty() {
             Ok(session_id
@@ -66,8 +62,21 @@ pub(super) fn refresh_committed_sessions<T>(
                 }
                 result
             })?;
-            if !renames.is_empty() && windows_path_key(&mod_root) == windows_path_key(root) {
-                update.invalidation.renames = Some(renames.clone());
+            if !moves.is_empty() {
+                let owner = windows_path_key(&mod_root);
+                if io::relative_path_contains(&owner, &publisher) {
+                    // Enclosing projects see a nested entity as a file in their own tree.
+                    let renames = moves
+                        .iter()
+                        .filter(|change| {
+                            owner != publisher
+                                || !entity_moves
+                                    .contains(&pair(&change.before_path, &change.after_path))
+                        })
+                        .map(|change| (change.before_path.clone(), change.after_path.clone()))
+                        .collect::<Vec<_>>();
+                    update.invalidation.renames = (!renames.is_empty()).then_some(renames);
+                }
             }
             Ok(CommittedSessionUpdate {
                 session_id,
