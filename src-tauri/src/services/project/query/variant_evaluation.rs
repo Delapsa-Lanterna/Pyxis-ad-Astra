@@ -167,7 +167,11 @@ fn run(
         )
     };
     let first = capture(left)?;
-    let result = variant_rules::evaluate(&first, left.variant.is_some(), &mod_ids)?;
+    let result = page.resolve(variant_rules::evaluate(
+        &first,
+        left.variant.is_some(),
+        &mod_ids,
+    ))?;
     let mut other_snapshot = None;
     let output = match right {
         None => result,
@@ -184,7 +188,11 @@ fn run(
             }) {
                 return Err(changed());
             }
-            let comparison = variant_rules::evaluate(&second, other.variant.is_some(), &mod_ids)?;
+            let comparison = page.resolve(variant_rules::evaluate(
+                &second,
+                other.variant.is_some(),
+                &mod_ids,
+            ))?;
             other_snapshot = Some(second);
             variant_rules::compare(&result, &comparison)
         }

@@ -1,6 +1,7 @@
 use super::page;
 use super::{compare_records, csv_kind, file_kind, get_records, record_kinds, search_records};
 use crate::domain::entity_definitions::ENTITY_SPEC_DEFINITIONS;
+use crate::errors::AppResult;
 use crate::models::{InvalidatedResourceScope, ResourceSource};
 use crate::services::project::model::{self, MISSION_LIST_REL_PATH};
 use crate::services::project::query::csv_validation::records;
@@ -734,7 +735,10 @@ fn read_pages(mut input: Value, read: impl Fn(&Value) -> Value) -> Vec<Value> {
             assert!(!part.is_empty());
             pending.push_str(part);
             if chunk["totalBytes"] == pending.len() {
-                pages.push(serde_json::from_str(&pending).unwrap());
+                let decoded: Value = serde_json::from_str(&pending).unwrap();
+                assert_eq!(response["nextCursor"], decoded["nextCursor"]);
+                assert_eq!(response["truncated"] == true, decoded["truncated"] == true);
+                pages.push(decoded);
                 pending.clear();
             }
         } else {
@@ -1126,4 +1130,164 @@ fn byte_pages_explanations_track_core_physical_and_inherited_versions() {
     release_project_session(&session).unwrap();
     work.close().unwrap();
     assert_eq!(errors, [Some("entity.stale_cursor"); 3]);
+}
+
+#[test]
+fn byte_pages_lookup_preserves_direct_errors_and_rejects_lost_continuation_targets() {
+    let work = project_workspace("query_pages_lost");
+    let report = variant_report(&work);
+    let text = "🛰".repeat(70_000);
+    write(&work, WEAPONS, &format!("id,name\ngun,{text}\nx,b\nx,c\n"));
+    write(
+        &work,
+        "data/hullmods/hull_mods.csv",
+        "id,sprite\na,g.png\nb,g.png\n",
+    );
+    for id in ["a", "b"] {
+        write(
+            &work,
+            &format!("data/variants/{id}.variant"),
+            &format!(
+                r#"{{variantId:"{id}",hullId:"base",weaponGroups:[{{weapons:{{A:"gun"}}}}]}}"#
+            ),
+        );
+    }
+    let session = open(&work, None);
+    let mut results = Vec::new();
+    let mut check = |query: fn(&str, &Value) -> AppResult<Value>,
+                     args: Value,
+                     mut changed: Value,
+                     expected: &str| {
+        let next = query(&session, &args).unwrap()["nextCursor"].clone();
+        assert!(next.is_string(), "{args}");
+        assert_eq!(
+            query(&session, &changed).unwrap_err().code(),
+            expected,
+            "{changed}"
+        );
+        changed["cursor"] = next;
+        results.push(query(&session, &changed).unwrap_err().code());
+    };
+    let target = json!({"kind":"weapon","id":"gun","limit":1});
+    for call in [relations::find_references, relations::reference_impact] {
+        check(
+            call,
+            target.clone(),
+            json!({"kind":"weapon","id":"absent","limit":1}),
+            "entity.not_found",
+        );
+        check(
+            call,
+            target.clone(),
+            json!({"kind":"weapon","id":"gun","source":"gone","limit":1}),
+            "entity.source_unavailable",
+        );
+    }
+    check(
+        relations::asset_references,
+        json!({"path":"g.png","limit":1}),
+        json!({"path":"g.png","source":"gone","limit":1}),
+        "entity.source_unavailable",
+    );
+    check(
+        relations::explain_source,
+        json!({"kind":"weapon","id":"gun","field":"name"}),
+        json!({"kind":"weapon","id":"absent","field":"name"}),
+        "entity.not_found",
+    );
+    let get = json!({"kind":"weapon","fields":["name"],"ids":["gun"]});
+    let search = json!({"kind":"weapon","fields":["id"],"limit":1});
+    for (query, args) in [
+        (get_records as fn(&str, &Value) -> AppResult<Value>, get),
+        (search_records, search),
+    ] {
+        let mut changed = args.clone();
+        changed["source"] = json!("gone");
+        check(query, args, changed, "entity.source_unavailable");
+    }
+    let compare =
+        json!({"kind":"weapon","fields":["name"],"left":{"id":"gun"},"right":{"id":"gun"}});
+    for (right, code) in [
+        (json!({"id":"absent"}), "entity.not_found"),
+        (json!({"id":"x"}), "entity.ambiguous_id"),
+        (
+            json!({"id":"gun","source":"gone"}),
+            "entity.source_unavailable",
+        ),
+    ] {
+        let mut changed = compare.clone();
+        changed["right"] = right;
+        check(compare_records, compare.clone(), changed, code);
+    }
+    let missing = json!({"id":"missing"});
+    check(
+        variant_evaluation::evaluate_variant,
+        report.clone(),
+        missing.clone(),
+        "variant.not_found",
+    );
+    check(
+        variant_evaluation::compare_variants,
+        json!({"left":report,"right":report}),
+        json!({"left":report,"right":missing}),
+        "variant.not_found",
+    );
+    // An inaccessible resource remains an actionable error with or without a cursor.
+    let mut image = json!({"path":"g.png","limit":1});
+    let next = relations::asset_references(&session, &image).unwrap()["nextCursor"].clone();
+    fs::create_dir(work.join("g.png")).unwrap();
+    assert_eq!(
+        relations::asset_references(&session, &image)
+            .unwrap_err()
+            .code(),
+        "resource.not_file"
+    );
+    image["cursor"] = next;
+    assert_eq!(
+        relations::asset_references(&session, &image)
+            .unwrap_err()
+            .code(),
+        "resource.not_file"
+    );
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+    assert_eq!(results, ["entity.stale_cursor"; 13]);
+}
+
+#[test]
+fn byte_pages_lookup_disambiguates_source_loss_from_unavailable_references() {
+    if test_support::isolated_test() {
+        return;
+    }
+    let work = project_workspace("query_pages_source_loss");
+    let open_mod = |name: &str, id: &str| {
+        let root = work.join(name);
+        write(&root, "mod_info.json", &json!({"id":id}).to_string());
+        write(&root, WEAPONS, "id,name\none,A\ntwo,B\n");
+        open(&root, None)
+    };
+    let session = open_mod("local", "local");
+    let first = open_mod("first", "alpha");
+    let duplicate = open_mod("duplicate", "alpha");
+    project::set_reference_sources(slice::from_ref(&first)).unwrap();
+    let args = json!({"kind":"weapon","fields":["id"],"source":"reference:alpha","limit":1});
+    let mut next = args.clone();
+    next["cursor"] = search_records(&session, &args).unwrap()["nextCursor"].clone();
+    let mut codes = Vec::new();
+    for (ids, code) in [
+        (
+            vec![first.clone(), duplicate.clone()],
+            "entity.ambiguous_source",
+        ),
+        (vec![], "entity.source_unavailable"),
+    ] {
+        project::set_reference_sources(&ids).unwrap();
+        assert_eq!(search_records(&session, &args).unwrap_err().code(), code);
+        codes.push(search_records(&session, &next).unwrap_err().code());
+    }
+    for id in [session, first, duplicate] {
+        release_project_session(&id).unwrap();
+    }
+    work.close().unwrap();
+    assert_eq!(codes, ["entity.stale_cursor"; 2]);
 }

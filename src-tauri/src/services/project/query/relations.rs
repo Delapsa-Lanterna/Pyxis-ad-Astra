@@ -123,14 +123,14 @@ fn source_index(session: &ProjectSession, source: Option<&str>) -> AppResult<Opt
 pub(crate) fn explain_source(session_id: &str, input: &Value) -> AppResult<Value> {
     let (page, body) = Page::request(input)?;
     let request: SourceRequest = external_records::decode(&body)?;
-    sources::explain(
+    page.resolve(sources::explain(
         session_id,
         request.kind.0,
         entity_id(&request.id)?,
         &request.field,
         &body,
         &page,
-    )
+    ))
 }
 
 /// Resolves incoming physical uses and outgoing dependencies for a record and its paired definition.
@@ -138,14 +138,14 @@ pub(crate) fn find_references(session_id: &str, input: &Value) -> AppResult<Valu
     let query: References = external_records::decode(input)?;
     let limit = page_limit(query.limit)?;
     let page = Page::new(query.cursor.as_deref())?;
-    let (graph, version) = Graph::read(
+    let (graph, version) = page.resolve(Graph::read(
         session_id,
         query.kind.0,
         entity_id(&query.id)?,
         query.source.as_deref(),
         input,
         "references_find",
-    )?;
+    ))?;
     graph.find(&query.direction, limit, &page, &version)
 }
 
@@ -159,14 +159,14 @@ pub(crate) fn reference_impact(session_id: &str, input: &Value) -> AppResult<Val
         ));
     }
     let page = Page::new(query.cursor.as_deref())?;
-    let (graph, version) = Graph::read(
+    let (graph, version) = page.resolve(Graph::read(
         session_id,
         query.kind.0,
         entity_id(&query.id)?,
         query.source.as_deref(),
         input,
         "references_impact",
-    )?;
+    ))?;
     graph.impact(query.depth, limit, &page, &version)
 }
 

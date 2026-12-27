@@ -211,7 +211,7 @@ pub(super) fn references(
     let (path, _) = image_path(input)?;
     let handle = session_handle(session_id)?;
     let mut session = lock_ready_session(&handle)?;
-    let selected = source_index(&session, source)?;
+    let selected = page.resolve(source_index(&session, source))?;
     let mut available = Vec::new();
     for index in indices(&session) {
         if let Some(image) = candidate(&session, index, &path)? {

@@ -220,6 +220,27 @@ impl<'a> Page<'a> {
         self.chunk(&version, &text, None, result["truncated"] == true)
     }
 
+    /// A continuation cannot resolve its original target if the selected source
+    /// disappeared or stopped being unique. Preserve all access and I/O errors.
+    pub fn resolve<T>(&self, result: AppResult<T>) -> AppResult<T> {
+        match result {
+            Err(error)
+                if self.cursor.is_some()
+                    && matches!(
+                        error.code(),
+                        "entity.not_found"
+                            | "entity.ambiguous_id"
+                            | "entity.source_unavailable"
+                            | "entity.ambiguous_source"
+                            | "variant.not_found"
+                    ) =>
+            {
+                Err(stale())
+            }
+            other => other,
+        }
+    }
+
     pub fn includes(&self, index: usize, limit: usize) -> bool {
         index >= self.offset && index < self.offset.saturating_add(limit)
     }

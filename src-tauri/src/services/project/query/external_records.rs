@@ -546,7 +546,7 @@ pub(crate) fn search_records(session_id: &str, input: &Value) -> AppResult<Value
     let mut total = 0;
     let mut rows = Vec::new();
     let source = request.source.as_deref().unwrap_or("effective");
-    visit(&mut session, request.kind.0, source, None, |origin, row| {
+    let read = visit(&mut session, request.kind.0, source, None, |origin, row| {
         page::record_core_path(&mut core, origin, &row);
         if request
             .filter
@@ -580,7 +580,8 @@ pub(crate) fn search_records(session_id: &str, input: &Value) -> AppResult<Value
             }
         }
         total += 1;
-    })?;
+    });
+    page.resolve(read)?;
     let version = page::version(&session, Some(request.kind.0), input, "entity_search", core)?;
     drop(session);
     let stats = stats
@@ -646,14 +647,14 @@ pub(crate) fn get_records(session_id: &str, input: &Value) -> AppResult<Value> {
     let handle = session_handle(session_id)?;
     let mut session = lock_ready_session(&handle)?;
     let mut core = BTreeSet::new();
-    let mut by_id = lookup(
+    let mut by_id = page.resolve(lookup(
         &mut session,
         request.kind.0,
         request.source.as_deref().unwrap_or("effective"),
         &request.fields,
         &request.ids.iter().map(String::as_str).collect(),
         &mut core,
-    )?;
+    ))?;
     let version = page::version(&session, Some(request.kind.0), input, "entity_get", core)?;
     drop(session);
     let mut records = Vec::new();
@@ -711,24 +712,25 @@ pub(crate) fn compare_records(session_id: &str, input: &Value) -> AppResult<Valu
     let mut session = lock_ready_session(&handle)?;
     let mut core = BTreeSet::new();
     let mut read = |source: &str, ids: &HashSet<&str>| {
-        lookup(
+        page.resolve(lookup(
             &mut session,
             request.kind.0,
             source,
             &request.fields,
             ids,
             &mut core,
-        )
+        ))
     };
     let left_id = request.left.id.as_str();
     let right_id = request.right.id.as_str();
+    let pick = |records: &_, id: &str| page.resolve(unique(records, id));
     let (left, right) = if left_source == right_source {
         let both = read(left_source, &HashSet::from([left_id, right_id]))?;
-        (unique(&both, left_id)?, unique(&both, right_id)?)
+        (pick(&both, left_id)?, pick(&both, right_id)?)
     } else {
         (
-            unique(&read(left_source, &HashSet::from([left_id]))?, left_id)?,
-            unique(&read(right_source, &HashSet::from([right_id]))?, right_id)?,
+            pick(&read(left_source, &HashSet::from([left_id]))?, left_id)?,
+            pick(&read(right_source, &HashSet::from([right_id]))?, right_id)?,
         )
     };
     let version = page::version(
