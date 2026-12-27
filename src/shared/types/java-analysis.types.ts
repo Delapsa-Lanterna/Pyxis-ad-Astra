@@ -160,7 +160,7 @@ export interface JavaManagementSnapshot {
   action: JavaManagementAction | null;
   active: boolean;
   phase: string;
-  installation: 'unchecked' | 'missing' | 'installed' | 'damaged';
+  installation: 'unchecked' | 'missing' | 'incompatible' | 'installed' | 'damaged';
   jdtVersion: string;
   downloadBytes: number;
   installedBytes: number;

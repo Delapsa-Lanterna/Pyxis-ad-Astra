@@ -91,6 +91,43 @@ describe('Java component management card', () => {
     expect(wrapper.text()).not.toContain('安装占用');
     expect(wrapper.text()).toContain('下载大小 17.22 MiB');
   });
+  it('keeps a different dependency set intact and installs the requested one only on demand', async () => {
+    const wrapper = card();
+    await flushPromises();
+    const button = (name: string) => wrapper.findAllComponents(nButton).find((entry) => entry.text() === name)!;
+    const other = snapshot({ revision: 2, installation: 'incompatible' });
+    receive(other);
+    await flushPromises();
+    expect(wrapper.text()).toContain('组件清单与当前要求不一致');
+    expect(wrapper.text()).toContain('目标版本 JDT 3.47.0');
+    expect(button('移除组件').props('disabled')).toBe(true);
+    expect(button('环境自检').props('disabled')).toBe(true);
+    expect(button('安装匹配版本').props('disabled')).toBe(false);
+    expect(mocks.manage).not.toHaveBeenCalled();
+    receive({ ...other, revision: 3, stagedBytes: 12 });
+    await flushPromises();
+    expect(button('移除组件').props('disabled')).toBe(false);
+    await button('移除组件').trigger('click');
+    expect(mocks.feedback.confirmDanger).toHaveBeenCalledWith(
+      expect.objectContaining({ content: expect.stringContaining('保留其他版本') }),
+    );
+    expect(mocks.manage).not.toHaveBeenCalled();
+    mocks.manage.mockResolvedValueOnce(
+      snapshot({ revision: 4, action: { kind: 'download' }, phase: 'succeeded', installation: 'installed', installedBytes: 18062061 }),
+    );
+    await button('安装匹配版本').trigger('click');
+    await flushPromises();
+    expect(mocks.manage).toHaveBeenCalledExactlyOnceWith({ kind: 'download' }, expect.any(String));
+    expect(wrapper.text()).toContain('已安装版本 JDT 3.47.0');
+    expect(button('环境自检').props('disabled')).toBe(false);
+    receive({ ...other, revision: 5, installation: 'damaged' });
+    await flushPromises();
+    expect(wrapper.text()).toContain('需要修复');
+    expect(button('检查并修复').props('disabled')).toBe(false);
+    expect(button('移除组件').props('disabled')).toBe(false);
+    expect(button('环境自检').props('disabled')).toBe(true);
+  });
+
   it('keeps dangerous actions red and blocks dependency changes while analysis is active', async () => {
     const wrapper = card();
     await flushPromises();

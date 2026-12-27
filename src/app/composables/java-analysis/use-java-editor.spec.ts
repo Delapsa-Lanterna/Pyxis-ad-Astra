@@ -444,6 +444,40 @@ it('does not issue API queries while the initial draft upload fails and resends 
   expect(analysis.canQuery.value).toBe(true);
 });
 
+it.each([
+  ['dependencies_missing', '尚未安装', '下载安装'],
+  ['dependencies_mismatch', '组件清单与当前要求不一致', '安装匹配版本'],
+  ['dependencies_damaged', '损坏', '检查并修复'],
+  ['game_missing', '游戏目录', '设置'],
+  ['game_root_required', '游戏目录', '设置'],
+  ['java_start', 'Java 17', '设置'],
+  ['operation_busy', '正在管理', '重试'],
+])('shows the specific action for %s and retains the complete diagnostic in the log', async (reason, explanation, action) => {
+  const { host, analysis, api, visible } = apiWindow();
+  await host.ready;
+  const cause = {
+    code: 'java_analysis.' + reason,
+    message: 'Native failure (os error 2)',
+    location: { path: 'M:/java-analysis/dependencies/required' },
+  };
+  mocks.start.mockRejectedValueOnce(new AppError(cause.message, { command: 'java_editor', cause }));
+  visible.value = true;
+  await advance();
+  expect(analysis.problem.value).toContain(explanation);
+  expect(analysis.problem.value).toContain(action);
+  expect(analysis.problem.value).not.toContain('os error');
+  expect(api.problem.value).toBe('');
+  expect(mocks.log).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      level: reason === 'dependencies_missing' || reason === 'dependencies_mismatch' ? 'warning' : 'error',
+      path: cause.location.path,
+      message: cause.message,
+      fields: expect.objectContaining({ errorCode: cause.code }),
+    }),
+  );
+  expect(mocks.start).toHaveBeenCalledOnce();
+});
+
 it('records one failed startup with the original diagnostic and window scope', async () => {
   const { analysis } = await open();
   mocks.start.mockRejectedValueOnce(new Error('sample startup failure'));

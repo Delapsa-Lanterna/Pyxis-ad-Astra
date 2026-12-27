@@ -116,7 +116,7 @@ impl AnalysisRuntime {
                 .filter(|error| !matches!(error, Error::Cancelled))
                 .map(ToString::to_string),
             context: json!({"dependencySet":self.package.version,"jars":self.package.artifacts.len(),"cancelled":matches!(result, Err(Error::Cancelled))}),
-            fault: result.is_err(),
+            fault: matches!(result, Err(error) if !matches!(error, Error::DependenciesMissing { .. } | Error::DependenciesMismatch { .. })),
         });
     }
 
@@ -163,6 +163,11 @@ impl AnalysisRuntime {
         }
     }
 
+    /// Performs the same inventory check as startup, without preparing a JVM.
+    pub fn verify_dependencies(&self) -> Result<()> {
+        dependencies::required(&self.dependency_directory()?, &self.package).map(drop)
+    }
+
     pub fn instance_count(&self) -> Result<usize> {
         Ok(self.state()?.instances.len())
     }
@@ -188,7 +193,7 @@ impl AnalysisRuntime {
     /// Starts an instance from prepared application resources and installed, pinned libraries.
     pub fn start(&self, java: &Path) -> Result<String> {
         let mut state = self.state()?;
-        let dependencies = state.dependency_directory.join(&self.package.version);
+        let root = state.dependency_directory.clone();
         state.sequence += 1;
         let timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -206,6 +211,7 @@ impl AnalysisRuntime {
         state.instances.insert(id.clone(), Arc::clone(&instance));
         drop(state);
         let result = (|| {
+            let manifest = dependencies::required(&root, &self.package)?;
             fs::create_dir_all(&self.paths.workspaces)?;
             fs::create_dir_all(&self.paths.logs)?;
             fs::create_dir(&workspace)?;
@@ -218,10 +224,11 @@ impl AnalysisRuntime {
             ] {
                 fs::write(builtin.join(name), bytes)?;
             }
-            Engine::start(
+            Engine::start_verified(
                 java,
                 &builtin,
-                &dependencies,
+                &root.join(&self.package.version),
+                &manifest,
                 &workspace,
                 &self.paths.logs.join(format!("{id}.log")),
             )
@@ -242,12 +249,9 @@ impl AnalysisRuntime {
                         self.record("java_analysis.cleanup_failed", Some(&id), &cleanup);
                     }
                 }
-                self.record::<()>(
-                    "java_analysis.start_failed",
-                    Some(&id),
-                    &Err(invalid(error.to_string())),
-                );
-                Err(error)
+                let failure = Err(error);
+                self.record("java_analysis.start_failed", Some(&id), &failure);
+                failure
             }
         }
     }

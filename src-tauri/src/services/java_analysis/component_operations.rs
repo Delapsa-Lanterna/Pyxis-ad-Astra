@@ -5,7 +5,7 @@ use crate::services::java_analysis::environment::probe_java;
 use crate::services::java_analysis::sessions::stop_owned_analysis;
 use pyxis_java_analysis::protocol::AnalysisResult;
 use pyxis_java_analysis::versions::DEFAULT_LANGUAGE;
-use pyxis_java_analysis::{AnalysisRequest, java_path};
+use pyxis_java_analysis::{AnalysisRequest, Error as AnalysisError, java_path};
 use serde_json::json;
 use std::fs;
 use std::path::Path;
@@ -13,10 +13,12 @@ use std::time::Instant;
 
 impl ComponentManagement {
     pub(super) fn inspect(&self) -> AppResult<(String, u64, u64)> {
-        let installation = match self.runtime.installed() {
-            Ok(true) => "installed",
-            Ok(false) => "missing",
-            Err(_) => "damaged",
+        let installation = match self.runtime.verify_dependencies() {
+            Ok(()) => "installed",
+            Err(AnalysisError::DependenciesMissing { .. }) => "missing",
+            Err(AnalysisError::DependenciesMismatch { .. }) => "incompatible",
+            Err(AnalysisError::DependenciesDamaged { .. }) => "damaged",
+            Err(error) => return Err(error.into()),
         };
         let root = self.runtime.dependency_directory()?;
         let stage = root.join(format!("{}.staging", self.runtime.package().version));

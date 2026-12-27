@@ -95,7 +95,7 @@ export function useJavaEditor(
       }
       failure.value = { cause: error, message: formatError(error) };
       recordQueuedLog({
-        level: 'error',
+        level: ['java_analysis.dependencies_missing', 'java_analysis.dependencies_mismatch'].includes(diagnostic.code) ? 'warning' : 'error',
         code: 'java_analysis.window_failed',
         message: diagnostic.message,
         path: diagnostic.location?.path ?? null,

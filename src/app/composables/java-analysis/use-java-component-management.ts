@@ -26,7 +26,13 @@ const PHASES: Record<string, string> = {
   failed: '操作失败',
   cancelled: '已取消',
 };
-const INSTALLATIONS = { unchecked: '尚未检查', missing: '尚未安装', installed: '已安装', damaged: '需要修复' };
+const INSTALLATIONS = {
+  unchecked: '尚未检查',
+  missing: '尚未安装',
+  incompatible: '组件清单与当前要求不一致',
+  installed: '已安装',
+  damaged: '需要修复',
+};
 
 export function useJavaComponentManagement(context: () => readonly [string | null, string | null]) {
   const settings = useSettingsStore();
@@ -141,7 +147,7 @@ export function useJavaComponentManagement(context: () => readonly [string | nul
       content:
         kind === 'stop'
           ? `当前 ${snapshot.value?.projects ?? 0} 个分析项目将停止，内存分析状态将释放。`
-          : '移除下载依赖与暂存文件，保留 Java 路径设置和诊断日志。',
+          : '移除当前版本的组件和暂存文件，保留其他版本、Java 路径设置和诊断日志。',
       actionText: kind === 'stop' ? '停止全部分析' : '移除组件',
       cancelText: '取消',
       onConfirm: () => run({ kind }),
@@ -154,6 +160,18 @@ export function useJavaComponentManagement(context: () => readonly [string | nul
     customPath: computed(() => settings.javaExecutable),
     phase: computed(() => (snapshot.value ? (PHASES[snapshot.value.phase] ?? snapshot.value.phase) : '读取中')),
     installation: computed(() => (snapshot.value ? INSTALLATIONS[snapshot.value.installation] : '读取中')),
+    installAction: computed(() => {
+      const state = snapshot.value?.installation;
+      if (state === 'incompatible') return '安装匹配版本';
+      return state === 'installed' || state === 'damaged' ? '检查并修复' : '下载安装';
+    }),
+    removable: computed(() => {
+      const state = snapshot.value;
+      return (
+        !!state &&
+        (state.installation === 'damaged' || state.installation === 'installed' || state.installedBytes > 0 || state.stagedBytes > 0)
+      );
+    }),
     busy: computed(() => submitting.value || !snapshot.value || snapshot.value.active || snapshot.value.queued > 0),
     inUse: computed(() => (snapshot.value?.instances ?? 0) > 0),
     pickInstallationDirectory,

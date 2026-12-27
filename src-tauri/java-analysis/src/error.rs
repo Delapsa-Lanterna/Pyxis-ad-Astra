@@ -13,6 +13,18 @@ pub enum Error {
         #[source]
         source: IoError,
     },
+    #[error("Java analysis dependencies are missing at {path}")]
+    DependenciesMissing { path: PathBuf },
+    #[error(
+        "Java analysis dependency inventory differs from the required set at {path} (found {found})"
+    )]
+    DependenciesMismatch { path: PathBuf, found: String },
+    #[error("Incomplete or damaged Java analysis dependencies at {path}: {source}")]
+    DependenciesDamaged {
+        path: PathBuf,
+        #[source]
+        source: Box<Error>,
+    },
     #[error("Java component operation cancelled")]
     Cancelled,
     #[error("{0}")]

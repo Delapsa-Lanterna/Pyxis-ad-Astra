@@ -1,6 +1,6 @@
 use crate::Error;
 use crate::dependencies::{compatible, inspect, matches_file};
-use crate::package::Builtin;
+use crate::package::{Builtin, Manifest};
 use crate::paths::{java_path, relative};
 use crate::protocol::AnalysisResult;
 use crate::protocol::{AnalysisRequest, AnalysisResponse};
@@ -38,10 +38,21 @@ impl Engine {
         log: &Path,
     ) -> Result<Self> {
         let manifest = inspect(package)?;
+        Self::start_verified(java, builtin, package, &manifest, workspace, log)
+    }
+
+    pub(crate) fn start_verified(
+        java: &Path,
+        builtin: &Path,
+        package: &Path,
+        manifest: &Manifest,
+        workspace: &Path,
+        log: &Path,
+    ) -> Result<Self> {
         let builtin = builtin.canonicalize()?;
         let host: Builtin = serde_json::from_reader(File::open(builtin.join("builtin.json"))?)?;
         compatible(&host.version, host.protocol, host.java)?;
-        if manifest != host.dependencies {
+        if manifest != &host.dependencies {
             return Err(invalid("Dependencies do not match the built-in host lock"));
         }
         for file in &host.files {

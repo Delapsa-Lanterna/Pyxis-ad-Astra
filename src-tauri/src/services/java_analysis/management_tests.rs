@@ -28,6 +28,214 @@ fn listener(values: &Arc<Mutex<Vec<Value>>>) -> Channel<ManagementSnapshot> {
     })
 }
 
+fn other_dependencies(root: &std::path::Path, package: &pyxis_java_analysis::Package) -> PathBuf {
+    use sha2::{Digest, Sha256};
+
+    let files = vec![pyxis_java_analysis::PackageFile {
+        path: "lib/old.jar".into(),
+        bytes: 3,
+        sha256: hex::encode(Sha256::digest(b"old")),
+    }];
+    let hash = hex::encode(Sha256::digest(serde_json::to_vec(&files).unwrap()));
+    let version = format!(
+        "jdt-{}-{}",
+        pyxis_java_analysis::versions::JDT_VERSION,
+        &hash[..16]
+    );
+    assert_ne!(version, package.version);
+    let directory = root.join(&version);
+    fs::create_dir_all(directory.join("lib")).unwrap();
+    fs::write(directory.join("lib/old.jar"), b"old").unwrap();
+    let manifest = pyxis_java_analysis::Manifest {
+        version,
+        protocol: package.protocol,
+        java: package.java,
+        bundles: vec!["lib/old.jar".into()],
+        files,
+    };
+    fs::write(
+        directory.join("engine.json"),
+        serde_json::to_vec(&manifest).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        pyxis_java_analysis::dependencies::inspect(&directory).unwrap(),
+        manifest
+    );
+    directory
+}
+
+fn check_dependency_failure(
+    runtime: &Arc<pyxis_java_analysis::AnalysisRuntime>,
+    state: &str,
+    code: &str,
+) {
+    let manager = ComponentManagement::new(Arc::clone(runtime));
+    let snapshot = manager
+        .begin(ManagementAction::Refresh, "inspect-fixture".into())
+        .unwrap()
+        .wait()
+        .unwrap();
+    manager.join_worker().unwrap();
+    assert_eq!(snapshot.phase, "succeeded");
+    assert_eq!(snapshot.installation, state);
+    let failed: crate::errors::AppError = runtime
+        .start(&runtime.paths().root.join("absent-java.exe"))
+        .unwrap_err()
+        .into();
+    let expected = runtime
+        .dependency_directory()
+        .unwrap()
+        .join(&runtime.package().version);
+    assert_eq!(failed.code(), code, "{failed}");
+    assert_eq!(
+        failed.location().and_then(|place| place.path.as_deref()),
+        Some(expected.to_string_lossy().as_ref())
+    );
+    assert!(failed.to_string().contains(&runtime.package().version));
+    assert_eq!(runtime.managed_counts().unwrap(), (0, 0));
+    assert!(!runtime.paths().workspaces.exists());
+    assert!(!runtime.paths().logs.exists());
+    manager.shutdown().unwrap();
+}
+
+#[test]
+fn dependency_state_records_one_warning_with_no_java_work_and_keeps_launch_errors_distinct() {
+    let work = TestWorkspace::new("java_dependency_events");
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&events);
+    let runtime = pyxis_java_analysis::AnalysisRuntime::new(
+        &work,
+        Arc::new(move |event| sink.lock().unwrap().push(event)),
+    )
+    .unwrap();
+    let java = work.join("java.exe");
+    assert!(runtime.start(&java).is_err());
+    let events = events.lock().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].code, "java_analysis.start_failed");
+    assert!(!events[0].fault);
+    assert_eq!(
+        events[0].context["dependencySet"],
+        runtime.package().version
+    );
+    let missing: crate::errors::AppError = AnalysisError::JavaStart {
+        java: java.clone(),
+        directory: work.to_path_buf(),
+        source: fs::File::open(&java).unwrap_err(),
+    }
+    .into();
+    assert_eq!(missing.code(), "java_analysis.java_start");
+    assert_eq!(
+        missing.location().and_then(|place| place.path.as_deref()),
+        Some(java.to_string_lossy().as_ref())
+    );
+    work.close().unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn dependency_state_ignores_a_linked_sibling_manifest() {
+    let (work, outside, link) = TestWorkspace::junction("java_dependency_link", "link");
+    let runtime = Arc::new(initialize_at(&work).unwrap());
+    let other = other_dependencies(&work.join("other"), runtime.package());
+    fs::copy(other.join("engine.json"), outside.join("engine.json")).unwrap();
+    let root = runtime.dependency_directory().unwrap();
+    fs::create_dir_all(&root).unwrap();
+    fs::rename(link, root.join(other.file_name().unwrap())).unwrap();
+    check_dependency_failure(&runtime, "missing", "java_analysis.dependencies_missing");
+    work.close().unwrap();
+}
+
+#[test]
+fn dependency_state_missing_ignores_staging_locks_and_unrelated_manifests() {
+    let work = TestWorkspace::new("java_dependency_absent");
+    let runtime = Arc::new(initialize_at(&work).unwrap());
+    let root = runtime.dependency_directory().unwrap();
+    let check =
+        || check_dependency_failure(&runtime, "missing", "java_analysis.dependencies_missing");
+    check();
+    assert!(!runtime.paths().root.exists());
+    let other = other_dependencies(&root, runtime.package());
+    fs::rename(
+        &other,
+        root.join(format!(
+            "{}.staging",
+            other.file_name().unwrap().to_string_lossy()
+        )),
+    )
+    .unwrap();
+    fs::write(
+        root.join(format!("{}.lock", runtime.package().version)),
+        b"",
+    )
+    .unwrap();
+    fs::create_dir_all(&other).unwrap();
+    fs::write(other.join("engine.json"), b"broken").unwrap();
+    fs::create_dir(root.join("jdt-unrelated")).unwrap();
+    fs::write(root.join("jdt-unrelated/engine.json"), b"{}").unwrap();
+    check();
+    work.close().unwrap();
+}
+
+#[test]
+fn dependency_state_detects_a_different_inventory_at_the_same_jdt_version() {
+    let work = TestWorkspace::new("java_dependency_mismatch");
+    let runtime = Arc::new(initialize_at(&work).unwrap());
+    let root = runtime.dependency_directory().unwrap();
+    let other = other_dependencies(&root, runtime.package());
+    let original = fs::read(other.join("engine.json")).unwrap();
+    check_dependency_failure(
+        &runtime,
+        "incompatible",
+        "java_analysis.dependencies_mismatch",
+    );
+    let manager = ComponentManagement::new(Arc::clone(&runtime));
+    assert_eq!(manager.inspect().unwrap(), ("incompatible".into(), 0, 0));
+    assert_eq!(fs::read(other.join("engine.json")).unwrap(), original);
+    assert_eq!(fs::read(other.join("lib/old.jar")).unwrap(), b"old");
+    assert!(!root.join(&runtime.package().version).exists());
+    fs::rename(&other, root.join(&runtime.package().version)).unwrap();
+    check_dependency_failure(
+        &runtime,
+        "incompatible",
+        "java_analysis.dependencies_mismatch",
+    );
+    work.close().unwrap();
+}
+
+#[test]
+fn dependency_state_partial_or_corrupt_current_installation_takes_precedence() {
+    let work = TestWorkspace::new("java_dependency_partial");
+    let runtime = Arc::new(initialize_at(&work).unwrap());
+    let root = runtime.dependency_directory().unwrap();
+    let other = other_dependencies(&root, runtime.package());
+    let current = root.join(&runtime.package().version);
+    fs::create_dir(&current).unwrap();
+    let check =
+        || check_dependency_failure(&runtime, "damaged", "java_analysis.dependencies_damaged");
+    check();
+    fs::write(current.join("engine.json"), b"{").unwrap();
+    check();
+    let builtin: pyxis_java_analysis::Builtin = serde_json::from_slice(include_bytes!(
+        "../../../java-analysis/resources/builtin.json"
+    ))
+    .unwrap();
+    fs::write(
+        current.join("engine.json"),
+        serde_json::to_vec(&builtin.dependencies).unwrap(),
+    )
+    .unwrap();
+    check();
+    let jar = current.join(&runtime.package().artifacts[0].path);
+    fs::create_dir_all(jar.parent().unwrap()).unwrap();
+    fs::write(&jar, b"corrupt").unwrap();
+    check();
+    assert_eq!(fs::read(jar).unwrap(), b"corrupt");
+    assert_eq!(fs::read(other.join("lib/old.jar")).unwrap(), b"old");
+    work.close().unwrap();
+}
+
 #[test]
 fn management_subscriptions_refresh_failure_and_closed_state() {
     let work = TestWorkspace::new("java_management");

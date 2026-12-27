@@ -2,7 +2,7 @@ use crate::package::{Artifact, Manifest, Package};
 use crate::paths::relative;
 use crate::transfer::{TransferControl, TransferProgress};
 use crate::versions::{PROTOCOL_VERSION, REQUIRED_JAVA};
-use crate::{Result, invalid};
+use crate::{Error, Result, invalid};
 use hex::encode;
 use reqwest::redirect::Policy;
 use reqwest::{Client, Url};
@@ -53,20 +53,27 @@ pub(crate) fn compatible(version: &str, protocol: u32, java: u32) -> Result<()> 
     Ok(())
 }
 
+fn read_manifest(directory: &Path) -> Result<Manifest> {
+    let directory_type = fs::symlink_metadata(directory)?.file_type();
+    if !directory_type.is_dir() || directory_type.is_symlink() {
+        return Err(invalid("Package root must be a regular directory"));
+    }
+    let path = directory.join("engine.json");
+    let kind = fs::symlink_metadata(&path)?.file_type();
+    if !kind.is_file() || kind.is_symlink() {
+        return Err(invalid("Package manifest must be a regular file"));
+    }
+    Ok(serde_json::from_reader(File::open(path)?)?)
+}
+
 /// Reads an installed package and verifies the complete declared file inventory.
 pub fn inspect(directory: &Path) -> Result<Manifest> {
-    let directory_type = fs::symlink_metadata(directory)?.file_type();
-    let manifest_type = fs::symlink_metadata(directory.join("engine.json"))?.file_type();
-    if !directory_type.is_dir()
-        || directory_type.is_symlink()
-        || !manifest_type.is_file()
-        || manifest_type.is_symlink()
-    {
-        return Err(invalid(
-            "Package root and manifest must be regular filesystem entries",
-        ));
-    }
-    let manifest: Manifest = serde_json::from_reader(File::open(directory.join("engine.json"))?)?;
+    let manifest = read_manifest(directory)?;
+    verify(directory, &manifest)?;
+    Ok(manifest)
+}
+
+fn verify(directory: &Path, manifest: &Manifest) -> Result<()> {
     compatible(&manifest.version, manifest.protocol, manifest.java)?;
     let mut listed = BTreeSet::new();
     for entry in &manifest.files {
@@ -75,7 +82,8 @@ pub fn inspect(directory: &Path) -> Result<Manifest> {
             return Err(invalid("Duplicate package file"));
         }
         let full = directory.join(path);
-        let metadata = fs::symlink_metadata(&full)?;
+        let metadata = fs::symlink_metadata(&full)
+            .map_err(|error| invalid(format!("Read {}: {error}", full.display())))?;
         if !metadata.is_file() || metadata.file_type().is_symlink() {
             return Err(invalid("Package entries must be regular files"));
         }
@@ -115,6 +123,62 @@ pub fn inspect(directory: &Path) -> Result<Manifest> {
     if actual != listed {
         return Err(invalid("Installed file inventory differs from manifest"));
     }
+    Ok(())
+}
+
+// Sibling manifests explain why the selected set is missing. Never load files
+// listed in those manifests, or treat a staging directory as an installation.
+fn other_inventory(root: &Path) -> Result<Option<String>> {
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(version) = name.to_str() else {
+            continue;
+        };
+        if !version.starts_with("jdt-")
+            || !version.rsplit_once('-').is_some_and(|(_, hash)| {
+                hash.len() == 16 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+        {
+            continue;
+        }
+        if let Ok(manifest) = read_manifest(&entry.path())
+            && manifest.version == version
+            && !manifest.files.is_empty()
+        {
+            return Ok(Some(manifest.version));
+        }
+    }
+    Ok(None)
+}
+
+pub(crate) fn required(root: &Path, package: &Package) -> Result<Manifest> {
+    let path = root.join(&package.version);
+    if let Err(error) = fs::symlink_metadata(&path)
+        && error.kind() == ErrorKind::NotFound
+    {
+        return Err(match other_inventory(root)? {
+            Some(found) => Error::DependenciesMismatch { path, found },
+            None => Error::DependenciesMissing { path },
+        });
+    }
+    let damaged = |source| Error::DependenciesDamaged {
+        path: path.clone(),
+        source: Box::new(source),
+    };
+    let manifest = read_manifest(&path).map_err(damaged)?;
+    if manifest != package.manifest() {
+        return Err(Error::DependenciesMismatch {
+            path,
+            found: manifest.version,
+        });
+    }
+    verify(&path, &manifest).map_err(damaged)?;
     Ok(manifest)
 }
 
@@ -122,7 +186,7 @@ pub fn inspect(directory: &Path) -> Result<Manifest> {
 pub fn status(root: &Path, version: &str) -> Result<Option<Manifest>> {
     compatible(version, PROTOCOL_VERSION, REQUIRED_JAVA)?;
     let directory = root.join(version);
-    if directory.join("engine.json").exists() {
+    if directory.try_exists()? {
         inspect(&directory).map(Some)
     } else {
         Ok(None)

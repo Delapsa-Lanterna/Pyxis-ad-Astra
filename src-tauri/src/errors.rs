@@ -131,11 +131,30 @@ pub enum AppError {
     #[error("{0}")]
     Tauri(#[from] TauriError),
     #[error("{0}")]
-    JavaAnalysis(#[from] JavaAnalysisError),
+    JavaAnalysis(#[source] JavaAnalysisError),
     #[error("实体目标已存在")]
     EntityTargetExists { target: Box<EntityEditTarget> },
     #[error("保存来源缺失，需要确认重建")]
     SaveSourcesMissing { paths: Vec<String> },
+}
+
+impl From<JavaAnalysisError> for AppError {
+    fn from(error: JavaAnalysisError) -> Self {
+        let (code, path) = match &error {
+            JavaAnalysisError::DependenciesMissing { path } => {
+                ("java_analysis.dependencies_missing", path)
+            }
+            JavaAnalysisError::DependenciesMismatch { path, .. } => {
+                ("java_analysis.dependencies_mismatch", path)
+            }
+            JavaAnalysisError::DependenciesDamaged { path, .. } => {
+                ("java_analysis.dependencies_damaged", path)
+            }
+            JavaAnalysisError::JavaStart { java, .. } => ("java_analysis.java_start", java),
+            _ => return Self::JavaAnalysis(error),
+        };
+        Self::message(code, error.to_string()).at_path(path)
+    }
 }
 
 impl AppError {

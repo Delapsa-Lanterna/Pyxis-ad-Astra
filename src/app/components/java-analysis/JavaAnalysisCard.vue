@@ -58,9 +58,7 @@
         :show-indicator="false"
     /></FieldRow>
     <div class="ui-field-actions action-group">
-      <n-button size="small" type="primary" :disabled="busy || inUse" @click="download">{{
-        snapshot?.installation === 'installed' || snapshot?.installation === 'damaged' ? '检查并修复' : '下载安装'
-      }}</n-button>
+      <n-button size="small" type="primary" :disabled="busy || inUse" @click="download">{{ installAction }}</n-button>
       <n-button size="small" :disabled="busy || !javaPath || snapshot?.installation !== 'installed'" @click="test">环境自检</n-button>
       <n-button size="small" :disabled="busy" @click="refresh">刷新状态</n-button>
       <n-button
@@ -75,14 +73,7 @@
     </div>
     <div class="ui-field-actions action-group">
       <n-button size="small" type="error" secondary :disabled="busy || !inUse" @click="dangerous('stop')">停止全部分析</n-button>
-      <n-button
-        size="small"
-        type="error"
-        secondary
-        :disabled="busy || inUse || (snapshot?.installation === 'missing' && !snapshot.stagedBytes)"
-        @click="dangerous('remove')"
-        >移除组件</n-button
-      >
+      <n-button size="small" type="error" secondary :disabled="busy || inUse || !removable" @click="dangerous('remove')">移除组件</n-button>
     </div>
     <FieldHints description="下载中断后保留已校验文件。使用中的组件须先停止分析，再进行修复或移除。" :warning="snapshot?.error ?? ''" />
     <FieldHints
@@ -103,6 +94,8 @@ const {
   customPath,
   phase,
   installation,
+  installAction,
+  removable,
   busy,
   inUse,
   pickInstallationDirectory,
