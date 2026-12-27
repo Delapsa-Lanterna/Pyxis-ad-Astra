@@ -75,7 +75,7 @@ export async function invoke({ exe, cwd, env }, args, { input, rawInput, invalid
   }
   const code = await closed;
   clearTimeout(timeout);
-  const stderr = Buffer.concat(diagnostics).toString('utf8');
+  const stderr = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.concat(diagnostics));
   const message = command + ' exited with ' + code + '\n' + stderr;
   if (failures.length) throw new AggregateError(failures, [message, ...failures.map(String)].join('\n'));
   if (invalid || expectedError !== undefined) {
@@ -83,7 +83,9 @@ export async function invoke({ exe, cwd, env }, args, { input, rawInput, invalid
     assert.equal(stdout, '', message);
     assert.ok(stderr.trim(), 'Missing diagnostic for ' + command);
     if (expectedError !== undefined) assert.equal(JSON.parse(stderr).code, expectedError, message);
-  } else assert.equal(code, 0, message);
+    return stderr;
+  }
+  assert.equal(code, 0, message);
   return stdout;
 }
 
