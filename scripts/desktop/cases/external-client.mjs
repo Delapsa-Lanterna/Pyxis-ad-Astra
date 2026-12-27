@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { invoke } from '../../external/process.mjs';
-import { until } from '../runtime.mjs';
-import { commodityText } from '../sample.mjs';
+import { delay, until } from '../runtime.mjs';
+import { commodityText, sampleInfo } from '../sample.mjs';
 
 const target = { kind: 'commodity', id: 'sample_0', field: 'name' };
 const read = { kind: target.kind, ids: [target.id], fields: [target.field] };
@@ -57,7 +58,7 @@ function holdWriteReply(page) {
       const url = new URL(input instanceof Request ? input.url : String(input));
       if (url.hostname === 'ipc.localhost' && url.pathname === '/reply_close') {
         const answer = JSON.parse(String(init?.body));
-        if (answer.phase === 'guardWrite' && answer.accepted && answer.decision?.kind === 'guarded') {
+        if (!gate.held && answer.phase === 'guardWrite' && answer.accepted && answer.decision?.kind === 'guarded') {
           gate.held = true;
           await wait;
           const response = await original.call(this, input, init);
@@ -72,7 +73,7 @@ function holdWriteReply(page) {
 }
 
 /** @param {import('../../external/process.mjs').Launch} launch @param {import('./registry.mjs').DesktopCase['fixture']} fixture */
-export function externalClient(launch, { table, mod, notes }) {
+export function externalClient(launch, { table, mod, notes, descriptor }) {
   const context = ['--context', 'desktop'];
   const project = ['--project', mod];
   /** @param {string} expected */
@@ -105,8 +106,8 @@ export function externalClient(launch, { table, mod, notes }) {
     assert.equal(JSON.parse(await invoke(launch, ['cli', 'change', 'verify', ...flags], { input: verify })).verified, true);
     await disk(value);
   }
-  /** @param {string} expected @param {string} value @param {boolean} blocked */
-  async function mcp(expected, value, blocked) {
+  /** @param {string} expected @param {string} value */
+  async function mcp(expected, value) {
     const changes = proposal(expected, value);
     /** @type {ReturnType<typeof review>[]} */
     const plans = [];
@@ -121,20 +122,14 @@ export function externalClient(launch, { table, mod, notes }) {
     assert.ok(reviewed);
     await disk(expected);
     await invoke(launch, ['mcp', ...project, ...context, '--access', 'apply'], {
-      async mcp({ call, request }) {
+      async mcp({ call }) {
         const input = { planId: reviewed.planId, ...changes };
-        if (blocked) {
-          const { result } = await request('dirty', 'tools/call', { name: 'change_apply', arguments: input });
-          assert.equal(result.isError, true);
-          assert.equal(result.structuredContent.code, 'bridge.unsaved');
-        } else {
-          const verify = receipt(await call('change_apply', input), reviewed);
-          assert.equal((await call('change_verify', verify)).verified, true);
-        }
-        assert.equal((await call('entity_get', read)).records[0].fields.name, blocked ? expected : value);
+        const verify = receipt(await call('change_apply', input), reviewed);
+        assert.equal((await call('change_verify', verify)).verified, true);
+        assert.equal((await call('entity_get', read)).records[0].fields.name, value);
       },
     });
-    await disk(blocked ? expected : value);
+    await disk(value);
   }
   /** @param {import('playwright').Page} page @param {'notifications/cancelled'|'EOF'} mode */
   async function interrupt(page, mode) {
@@ -171,8 +166,8 @@ export function externalClient(launch, { table, mod, notes }) {
     await disk('First');
     if (mode === 'EOF') await inspect(['mcp', ...project, ...context], 'First');
   }
-  /** @param {boolean} granted */
-  async function removeNotes(granted) {
+  /** @param {boolean} granted @param {boolean} [dirty] */
+  async function removeNotes(granted, dirty = false) {
     const version = createHash('sha256').update('Initial text').digest('hex');
     const input = { operations: [{ operation: 'file_delete', path: 'notes.txt', version, confirm: true }] };
     const flags = [...project, ...context, '--access', 'apply'];
@@ -190,19 +185,72 @@ export function externalClient(launch, { table, mod, notes }) {
         const reviewed = await call('change_plan', input);
         assert.deepEqual(reviewed, plan);
         const submitted = { planId: reviewed.planId };
-        if (!granted) {
-          const { result } = await request('no-delete', 'tools/call', { name: 'change_apply', arguments: submitted });
+        if (!granted || dirty) {
+          const { result } = await request('declined', 'tools/call', { name: 'change_apply', arguments: submitted });
           assert.equal(result.isError, true);
-          assert.equal(result.structuredContent.code, 'external.denied');
+          assert.equal(result.structuredContent.code, dirty ? 'bridge.unsaved' : 'external.denied');
           return;
         }
         const verify = receipt(await call('change_apply', submitted), reviewed);
         assert.equal((await call('change_verify', verify)).verified, true);
       },
     });
-    if (granted) await assert.rejects(readFile(notes), { code: 'ENOENT' });
+    if (granted && !dirty) await assert.rejects(readFile(notes), { code: 'ENOENT' });
     else assert.equal(await readFile(notes, 'utf8'), 'Initial text');
     await disk('From MCP');
   }
-  return { cli, mcp, inspect, disk, interrupt, removeNotes };
+  async function renameShip() {
+    await invoke(launch, ['mcp', ...project, ...context, '--access', 'apply', '--allow-delete', '--allow-replace'], {
+      async mcp({ call }) {
+        const operations = [{ operation: 'rename', kind: 'shipSpec', id: 'base', nextId: 'fresh' }];
+        const reviewed = await call('change_plan', { operations });
+        assert.equal(reviewed.changes[0].oldPath, 'data/hulls/base.ship');
+        assert.equal(reviewed.changes[0].path, 'data/hulls/fresh.ship');
+        const verify = receipt(await call('change_apply', { planId: reviewed.planId }), reviewed);
+        assert.equal((await call('change_verify', verify)).verified, true);
+      },
+    });
+  }
+  /** @param {import('playwright').Page} page @param {string} other */
+  async function concurrent(page, other) {
+    const flags = [...context, '--access', 'apply'];
+    await invoke(launch, ['mcp', ...project, ...flags], {
+      timeoutMs: 30000,
+      async mcp(first) {
+        const modId = async () => (await first.call('project_inspect', {})).modId;
+        const descriptorText = JSON.stringify({ ...sampleInfo, id: 'during_guard' });
+        assert.equal(await modId(), sampleInfo.id);
+        await invoke(launch, ['mcp', '--project', other, ...flags], {
+          async mcp(second) {
+            const a = await first.call('change_plan', proposal('Unrelated', 'Stale'));
+            const b = await second.call('change_plan', proposal('First', 'Second project'));
+            const gate = await holdWriteReply(page);
+            async function duringApproval() {
+              try {
+                await until(() => gate.evaluate((g) => g.held), 'first project approval', 3000);
+                assert.equal((await second.call('change_apply', { planId: b.planId })).verified, true);
+                assert.equal(await readFile(join(other, path), 'utf8'), commodityText(['Second project', 'Second']));
+                // Send a single unrelated source change while the reviewed write owns this root.
+                await writeFile(descriptor, descriptorText);
+                await delay(300);
+              } finally {
+                await gate.evaluate((g) => g.release());
+                await gate.dispose();
+              }
+            }
+            const [{ result }] = await Promise.all([
+              first.request('stale', 'tools/call', { name: 'change_apply', arguments: { planId: a.planId } }),
+              duringApproval(),
+            ]);
+            assert.equal(result.isError, true);
+            assert.equal(result.structuredContent.code, 'write.version_conflict');
+            await disk('Unrelated');
+          },
+        });
+        await until(async () => (await modId()) === 'during_guard', 'source refresh after write guard', 6000);
+        assert.equal((await first.call('file_read', { path: 'mod_info.json' })).text, descriptorText);
+      },
+    });
+  }
+  return { cli, mcp, inspect, disk, interrupt, removeNotes, renameShip, concurrent };
 }

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import { assertExternalExecutable, invoke, privateEnvironment } from '../../external/process.mjs';
 import { invoke as api, stores } from '../config.mjs';
 import { openMod, until, waitFor } from '../runtime.mjs';
-import { commodityText } from '../sample.mjs';
+import { commodityText, sampleInfo } from '../sample.mjs';
 import { externalClient } from './external-client.mjs';
 import { copyPrompt } from './external-prompt.mjs';
 
@@ -95,10 +95,69 @@ async function replay(main, table) {
   await main.locator('.mod-navigation-button').filter({ hasText: '贸易商品' }).click();
 }
 
+/** @param {Awaited<ReturnType<import('./registry.mjs').DesktopCase['launch']>>} app @param {{modRoot:string,sessionId:string}} manifest @param {string} path */
+async function openCode(app, { sessionId, modRoot }, path) {
+  const entries = await app.main.evaluate(
+    (input) => Reflect.get(globalThis, '__TAURI_INTERNALS__').invoke('open_code_editor', { key: crypto.randomUUID(), input }),
+    { sessionId, modRoot, files: [{ path }] },
+  );
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].diagnostic, null);
+  const pages = app.context.pages().filter((page) => page !== app.main);
+  for (const page of pages) if (await page.locator('.code-editor').count()) return page;
+  throw Error('Missing code editor after file delivery');
+}
+
+/** @param {import('playwright').Page} text @param {import('playwright').Page} code @param {string} path @param {string} content @param {boolean} [deleted] */
+async function editorState(text, code, path, content, deleted = false) {
+  for (const [page, kind] of /** @type {const} */ ([
+    [text, 'text'],
+    [code, 'code'],
+  ])) {
+    const status = page.locator('.' + kind + '-editor-status');
+    const title = page.locator('.' + kind + '-editor-path');
+    const lines = page.getByRole('textbox', { name: '文件内容', exact: true }).locator('.cm-line');
+    await until(
+      async () =>
+        (await title.getAttribute('title'))?.endsWith(basename(path)) &&
+        (await status.innerText()).includes(deleted ? '已删除' : '已保存') &&
+        (await lines.allTextContents()).join('\n') === content,
+      kind + ' editor reflects ' + path + (deleted ? ' deletion' : ' contents'),
+    );
+    if (deleted) assert.doesNotMatch(await status.innerText(), /已保存/);
+  }
+}
+
+/** @param {import('playwright').Page} main @param {(changed:boolean)=>Promise<void>} verify @param {RegExp} expected */
+async function checkHistory(main, verify, expected) {
+  await main.locator('.mod-navigation-button').filter({ hasText: '文件历史' }).click();
+  const panel = main.locator('.file-history-page');
+  const entries = panel.locator('.file-history-entry');
+  await entries.nth(2).waitFor();
+  assert.deepEqual(await panel.locator('.file-history-summary-value').allTextContents(), ['3', '0', '3']);
+  assert.match((await entries.first().locator('.file-history-change-list-key').allTextContents()).join('\n'), expected);
+  await verify(true);
+  for (const name of /** @type {const} */ (['撤销', '重做', '撤销'])) {
+    const changed = name === '重做';
+    await replayChange(main, name, changed ? ['3', '0', '3'] : ['2', '1', '3']);
+    await verify(changed);
+  }
+  await main.locator('.mod-navigation-button').filter({ hasText: '贸易商品' }).click();
+}
+
 /** @param {import('./registry.mjs').DesktopCase} context */
 export async function external({ launch, close, fixture, options, check }) {
   const { game, mod, table, notes } = fixture;
   await assertExternalExecutable(options.exe);
+  assert.equal(fixture.source, 'generated');
+  const ship = join(mod, 'data/hulls/base.ship');
+  const renamed = join(dirname(ship), 'fresh.ship');
+  const original = JSON.stringify({ hullId: 'base', hullName: 'Base', width: 4 });
+  await writeFile(ship, original, { flag: 'wx' });
+  const other = join(dirname(mod), 'other');
+  await mkdir(join(other, 'data/campaign'), { recursive: true });
+  await writeFile(join(other, 'mod_info.json'), JSON.stringify({ ...sampleInfo, id: 'other' }), { flag: 'wx' });
+  await writeFile(join(other, 'data/campaign/commodities.csv'), commodityText(), { flag: 'wx' });
   const cwd = dirname(game);
   const { env } = await privateEnvironment(cwd);
   const child = { exe: options.exe, cwd, env };
@@ -156,7 +215,7 @@ export async function external({ launch, close, fixture, options, check }) {
     await visible('From CLI');
   });
   await check('A new MCP process publishes the proposal from the previous process and the main window refreshes', async () => {
-    await client.mcp('From CLI', 'From MCP', false);
+    await client.mcp('From CLI', 'From MCP');
     await visible('From MCP');
   });
   await check('Desktop history shows both writes and replays the latest one', async () => {
@@ -169,35 +228,70 @@ export async function external({ launch, close, fixture, options, check }) {
     assert.deepEqual(await history(), previous);
     await visible('From MCP');
   });
-  await check('Authorized MCP deletion records one undoable desktop change', async () => {
-    await client.removeNotes(true);
-    await main.locator('.mod-navigation-button').filter({ hasText: '文件历史' }).click();
-    const panel = main.locator('.file-history-page');
-    const entries = panel.locator('.file-history-entry');
-    await entries.nth(2).waitFor();
-    assert.deepEqual(await panel.locator('.file-history-summary-value').allTextContents(), ['3', '0', '3']);
-    assert.match(await entries.first().locator('.file-history-change-list-key').innerText(), /[\\/]notes\.txt$/);
-    await replayChange(main, '撤销', ['2', '1', '3']);
-    assert.equal(await readFile(notes, 'utf8'), 'Initial text');
-    await main.locator('.mod-navigation-button').filter({ hasText: '贸易商品' }).click();
-    await visible('From MCP');
-  });
-  await check('A dirty child rejects MCP publication, keeps its selection and can still save', async () => {
-    const editor = await openNotes(app, manifest, notes);
+  const editor = await openNotes(app, manifest, notes);
+  const spec = await openNotes(app, manifest, ship);
+  for (const watch of [false, true]) {
+    if (watch) {
+      await main.evaluate(stores + '.get("settings").setWatchFileChanges(true)');
+      await waitFor(main, '(async()=> (await ' + api + '("read_settings")).value.watchFileChanges)()');
+    }
+    await check('Text and code editors follow authorized deletion, undo and redo with watching ' + watch, async () => {
+      const code = await openCode(app, manifest, notes);
+      await editorState(editor, code, notes, 'Initial text');
+      await client.removeNotes(true);
+      await checkHistory(
+        main,
+        async (deleted) => {
+          if (deleted) await assert.rejects(readFile(notes), { code: 'ENOENT' });
+          else assert.equal(await readFile(notes, 'utf8'), 'Initial text');
+          await editorState(editor, code, notes, 'Initial text', deleted);
+        },
+        /[\\/]notes\.txt$/,
+      );
+      await visible('From MCP');
+    });
+    await check('Both editors follow a structured ship rename and its history with watching ' + watch, async () => {
+      const code = await openCode(app, manifest, ship);
+      await editorState(spec, code, ship, original);
+      await client.renameShip();
+      await checkHistory(
+        main,
+        async (changed) => {
+          const selected = changed ? renamed : ship;
+          const content = changed ? original.replace('"base"', '"fresh"') : original;
+          await assert.rejects(readFile(changed ? ship : renamed), { code: 'ENOENT' });
+          assert.equal(await readFile(selected, 'utf8'), content);
+          await editorState(spec, code, selected, content);
+        },
+        /[\\/](?:base|fresh)\.ship/,
+      );
+      await visible('From MCP');
+    });
+  }
+  await check('A dirty child protects its own file and allows unrelated publication without disturbing focus', async () => {
+    await editor.bringToFront();
     const body = editor.getByRole('textbox', { name: '文件内容', exact: true });
     await protect(body, 'Child draft', async () => {
-      await client.mcp('From MCP', 'Blocked MCP', true);
+      await client.removeNotes(true, true);
+      await client.mcp('From MCP', 'Unrelated');
+      await visible('Unrelated');
       assert.equal(await readFile(notes, 'utf8'), 'Initial text');
     });
     await editor.getByRole('button', { name: '保存', exact: true }).click();
     await editor.locator('.text-editor-status').filter({ hasText: '已保存' }).waitFor();
     assert.equal(await readFile(notes, 'utf8'), 'Child drafX');
-    await client.disk('From MCP');
+    await client.disk('Unrelated');
+  });
+  await check('Two projects can commit independently and one watch event survives a paused approval', async () => {
+    await openMod(main, other, game, 'commodities');
+    await visible('First');
+    await client.concurrent(main, other);
+    await visible('Second project');
   });
   await check('Normal desktop shutdown releases the project for independent CLI and MCP processes', async () => {
     await close(app);
     assert.ok(app.environment.nativeDesktop.released);
-    await client.cli('From MCP', 'Independent', 'independent');
+    await client.cli('Unrelated', 'Independent', 'independent');
     await client.inspect(['mcp', '--project', mod], 'Independent');
     assert.equal(await readFile(notes, 'utf8'), 'Child drafX');
   });

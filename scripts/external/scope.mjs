@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -120,9 +120,75 @@ async function handoff(run, cwd) {
 }
 
 /** @param {Run} run @param {string} cwd */
+async function replacedProject(run, cwd) {
+  const root = join(cwd, 'identity');
+  const previous = join(cwd, 'previous');
+  const replacement = join(cwd, 'replacement');
+  await mod(root, 'initial');
+  await writeFile(join(root, 'notes.txt'), 'initial', { flag: 'wx' });
+  const command = ['mcp', '--project', root, '--access', 'apply'];
+  await run(command, {
+    async mcp({ call, request }) {
+      const operations = [{ operation: 'file_create', path: 'created.txt', text: 'test', confirm: true }];
+      const plan = await call('change_plan', { operations });
+      assert.equal((await call('project_inspect', {})).modId, 'initial');
+      await rename(root, previous);
+      await mod(root, 'replacement');
+      await writeFile(join(root, 'notes.txt'), 'replacement', { flag: 'wx' });
+      let attempt = 0;
+      /** @param {string} name @param {object} input */
+      const expired = async (name, input) => {
+        const { result } = await request('stale-' + ++attempt, 'tools/call', { name, arguments: input });
+        assert.equal(result.isError, true, name);
+        assert.equal(result.structuredContent.code, 'session.root_changed', name);
+      };
+      await expired('project_inspect', {});
+      await expired('entity_get', { kind: 'weapon', ids: ['old'], fields: ['name'] });
+      await expired('file_read', { path: 'notes.txt' });
+      await expired('change_plan', { operations });
+      await expired('change_apply', { planId: plan.planId });
+      await rename(root, replacement);
+      await rename(previous, root);
+      await expired('project_inspect', {});
+    },
+  });
+  for (const path of [root, replacement]) await assert.rejects(readFile(join(path, 'created.txt')), { code: 'ENOENT' });
+  await run(command, {
+    async mcp({ call }) {
+      assert.equal((await call('project_inspect', {})).modId, 'initial');
+      assert.equal((await call('file_read', { path: 'notes.txt' })).text, 'initial');
+    },
+  });
+}
+
+/** @param {Run} run @param {string} cwd */
+async function sequentialWrites(run, cwd) {
+  const root = join(cwd, 'sequential');
+  await mod(root, 'sequential');
+  const table = join(root, 'data/weapons/weapon_data.csv');
+  const tail = Array.from({ length: 4999 }, (_, index) => 'w' + index + ',Other,1\n').join('');
+  const prefix = 'id,name,OPs\nold,Old,';
+  await writeFile(table, prefix + '1\n' + tail);
+  await run(['mcp', '--project', root, '--access', 'apply'], {
+    timeoutMs: 120000,
+    async mcp({ call }) {
+      for (let expected = 1; expected <= 16; expected++) {
+        const value = expected + 1;
+        const operations = [{ operation: 'set_field', kind: 'weapon', id: 'old', field: 'OPs', expected, value }];
+        const { planId } = await call('change_plan', { operations });
+        const receipt = await call('change_apply', { planId });
+        assert.equal(receipt.committed, true);
+        assert.equal(receipt.verified, true);
+        assert.equal(await readFile(table, 'utf8'), prefix + value + '\n' + tail);
+      }
+    },
+  });
+}
+
+/** @param {Run} run @param {string} cwd */
 export async function scope(run, cwd) {
   const failures = [];
-  for (const scenario of [scopes, grants, refresh, handoff]) {
+  for (const scenario of [scopes, grants, refresh, handoff, replacedProject, sequentialWrites]) {
     try {
       await scenario(run, cwd);
     } catch (error) {
