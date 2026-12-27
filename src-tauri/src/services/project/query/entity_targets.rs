@@ -1,7 +1,10 @@
 use super::super::definitions::entity_definitions::entity_definition;
-use super::super::model::{MISSION_LIST_TABLE_KEY, ProjectSession, string_from_row};
+use super::super::model::{
+    MISSION_LIST_REL_PATH, MISSION_LIST_TABLE_KEY, ProjectSession, SessionCsvRow,
+};
 use super::super::session::{csv_tables, lock_ready_session, session_handle};
 use super::super::versions::version_for_path;
+use super::csv_validation::business_id;
 use super::entity_presentation;
 use crate::domain::{entity_definitions, entity_identity, variant_modules};
 use crate::errors::{AppError, AppResult};
@@ -13,6 +16,7 @@ use crate::models::{
 };
 #[cfg(test)]
 use crate::test_support::work_counts;
+use serde_json::Value;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -30,6 +34,44 @@ pub(crate) fn location(root: &str, relative: &str) -> EntityFileLocation {
             .into_owned(),
     }
 }
+pub(in crate::services::project) fn validate_mission_id(id: &str) -> AppResult<&str> {
+    let id = entity_identity::validate_entity_id(id, "无效战役 ID")?;
+    if io::invalid_windows_name(id) {
+        return Err(AppError::message("config.id_invalid", "无效战役目录名").at_field("mission"));
+    }
+    Ok(id)
+}
+
+/// Resolve one directory owner, retaining the raw CSV ID for exact request matching.
+pub(in crate::services::project) fn mission_row<'a>(
+    rows: &'a [SessionCsvRow],
+    id: &str,
+) -> AppResult<Option<(usize, &'a str)>> {
+    let directory = entity_identity::mission_directory_key(id);
+    let mut owner = None;
+    for (index, row) in rows.iter().enumerate().filter(|(_, row)| !row.is_comment) {
+        let Some(raw) = row.data.get("mission").and_then(Value::as_str) else {
+            continue;
+        };
+        if !entity_definitions::csv_id_active(EntityKind::Mission, raw)
+            || entity_identity::mission_directory_key(raw) != directory
+        {
+            continue;
+        }
+        if owner.is_some() {
+            return Err(AppError::message(
+                "entity.ambiguous_id",
+                format!("多条战役记录指向同一目录：{id}"),
+            )
+            .at_path(MISSION_LIST_REL_PATH)
+            .at_field("mission")
+            .at_row(&row.row_key));
+        }
+        owner = Some((index, raw));
+    }
+    Ok(owner)
+}
+
 pub(super) fn remember_edit_targets<'a>(
     session: &mut ProjectSession,
     targets: impl DoubleEndedIterator<Item = &'a EntityEditTarget>,
@@ -162,15 +204,14 @@ pub(in crate::services::project) fn prepare_entity_targets(
     let index = if let Some(table) = definition.and_then(|definition| definition.csv_table) {
         csv_tables::ensure_registered_table_rows(session, table)?;
         let state = csv_tables::registered_session_table(session, table)?;
-        for row in csv_tables::loaded_csv_rows(state, table.as_str())?
-            .iter()
-            .filter(|row| !row.is_comment)
-        {
-            if let Some(id) = string_from_row(&row.data, "id") {
-                linked.entry(id).or_insert_with(|| EntityLinkedRecord::Csv {
-                    table,
-                    row_key: row.row_key.clone(),
-                });
+        for row in csv_tables::loaded_csv_rows(state, table.as_str())? {
+            if let Some(id) = business_id(table, row.is_comment, &row.data) {
+                linked
+                    .entry(id.to_owned())
+                    .or_insert_with(|| EntityLinkedRecord::Csv {
+                        table,
+                        row_key: row.row_key.clone(),
+                    });
             }
         }
         Some(version_for_path(session, &state.path))
@@ -204,9 +245,12 @@ pub(in crate::services::project) fn prepare_entity_targets(
             .enumerate()
             .filter(|(_, row)| !row.is_comment)
         {
-            if let Some(id) = string_from_row(&row.data, "mission") {
+            if let Some(id) = row.data.get("mission").and_then(Value::as_str)
+                && entity_definitions::csv_id_active(EntityKind::Mission, id)
+                && !id.trim().is_empty()
+            {
                 linked
-                    .entry(id)
+                    .entry(id.trim().to_owned())
                     .or_insert_with(|| EntityLinkedRecord::Index {
                         path: state.path.clone(),
                         row_index: index,
@@ -441,12 +485,11 @@ pub(in crate::services::project) fn identity_intent_in(
         ));
     }
     let definition = entity_definitions::entity_spec_definition(source.kind);
-    let next = entity_identity::validate_entity_id(
-        next,
-        definition.map_or("无效战役 ID", |definition| {
-            definition.invalid_id_message
-        }),
-    )?;
+    let next = if let Some(definition) = definition {
+        entity_identity::validate_entity_id(next, definition.invalid_id_message)?
+    } else {
+        validate_mission_id(next)?
+    };
     let relative = if source.kind == EntityKind::Mission {
         format!("data/missions/{next}")
     } else if source.state == EntityTargetState::Create {

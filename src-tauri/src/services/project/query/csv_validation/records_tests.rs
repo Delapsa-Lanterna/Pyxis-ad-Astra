@@ -679,6 +679,34 @@ fn submitted_changes_reject_new_issues_and_replacement_of_invalid_text() {
 }
 
 #[test]
+fn literal_registration_reports_mission_directory_collisions_by_windows_name() {
+    let root = project_workspace("mission_directory_key");
+    fs::create_dir_all(root.join("data/missions")).unwrap();
+    fs::write(
+        root.join("data/missions/mission_list.csv"),
+        "mission,name\nprobe,First\nProbe,Second\n probe. ,Third\n#probe,Disabled\nNUL,Reserved\n",
+    )
+    .unwrap();
+    let session = open_project_session_traced(
+        &root,
+        None,
+        &mut PerformanceTrace::new("validation.directory"),
+    )
+    .unwrap()
+    .session_id;
+    let report = validate_records(&session, &json!({"kind":"mission"})).unwrap();
+    release_project_session(&session).unwrap();
+    root.close().unwrap();
+    let issues = report["issues"].as_array().unwrap();
+    assert_eq!(issues.len(), 4, "{report}");
+    for (row, id) in ["probe", "Probe", " probe. "].iter().enumerate() {
+        assert_eq!(issues[row]["id"], *id);
+        assert_eq!(issues[row]["conflictingRows"], json!([1, 2, 3]));
+    }
+    assert_eq!(issues[3]["code"], "mission.identity_invalid");
+}
+
+#[test]
 fn validation_uses_exact_mission_rows_and_exposes_descriptor_collisions() {
     let work = project_workspace("csv_raw_missions");
     fs::create_dir_all(work.join("data/missions/alone")).unwrap();

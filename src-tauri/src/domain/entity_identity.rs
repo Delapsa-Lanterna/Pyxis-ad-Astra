@@ -1,4 +1,5 @@
 use crate::errors::{AppError, AppResult};
+use crate::models::windows_path_key;
 use std::path::{Component, Path};
 
 pub fn validate_entity_id<'a>(id: &'a str, message: &str) -> AppResult<&'a str> {
@@ -7,6 +8,11 @@ pub fn validate_entity_id<'a>(id: &'a str, message: &str) -> AppResult<&'a str> 
         return Err(AppError::message("config.id_invalid", message));
     }
     Ok(clean)
+}
+
+/// Compare mission directory ownership without changing the literal registration.
+pub fn mission_directory_key(id: &str) -> String {
+    windows_path_key(id.trim().trim_end_matches([' ', '.']))
 }
 
 pub fn nexerelin_faction_path(id: &str) -> AppResult<String> {

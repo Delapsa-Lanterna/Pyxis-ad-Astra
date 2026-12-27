@@ -210,6 +210,190 @@ fn reference_project(root: &Path, reference: &Path) -> String {
 }
 
 #[test]
+fn literal_registration_allows_repair_without_redirecting_linked_file_operations() {
+    let work = project_workspace("raw_csv_repair");
+    write(
+        &work,
+        SYSTEMS,
+        "id,name\n old ,Spaced\nold,Exact\n  ,Blank\n",
+    );
+    write(&work, "data/shipsystems/old.system", "{id:'old'}");
+    let session = open_reader_session(&work, None).unwrap().session_id;
+    let mut builder = FileChangeSetBuilder::new(&work).unwrap();
+    let mut linked = remove("system", " old ");
+    linked["associated"] = json!("delete");
+    for operation in [
+        linked,
+        rename("system", "old", " fresh "),
+        create("system", " new ", json!({})),
+    ] {
+        assert!(stage(&session, &[operation], &mut builder).is_err());
+        assert!(builder.staged_changes().is_empty());
+    }
+    let changes = [rename("system", " old ", "fresh"), remove("system", "  ")];
+    stage(&session, &changes, &mut builder).unwrap();
+    assert_eq!(
+        after(&builder, SYSTEMS),
+        "id,name\nfresh,Spaced\nold,Exact\n"
+    );
+    assert_eq!(builder.staged_changes().len(), 1);
+    drop(builder);
+    work.close().unwrap();
+}
+
+#[test]
+fn literal_registration_rejects_nonportable_mission_directories() {
+    let work = project_workspace("windows_mission_names");
+    write(&work, MISSIONS, "mission,name\n");
+    let session = open_reader_session(&work, None).unwrap().session_id;
+    let mut accepted = Vec::new();
+    for id in ["probe.", "NUL", "lpt1.story"] {
+        let mut builder = FileChangeSetBuilder::new(&work).unwrap();
+        let op = create(
+            "mission",
+            id,
+            json!({"descriptor":{"title":"Probe"},"text":{"content":"Story"}}),
+        );
+        if stage(&session, &[op], &mut builder).is_ok() || !builder.staged_changes().is_empty() {
+            accepted.push(id);
+        }
+    }
+    work.close().unwrap();
+    assert!(accepted.is_empty(), "{accepted:?}");
+}
+
+#[test]
+fn linked_identity_moves_only_the_exact_registration_in_either_order() {
+    for (before, expected) in [
+        (
+            " old ,Spaced\nold,Exact\n",
+            Some(" old ,Spaced\nfresh,Exact\n"),
+        ),
+        (
+            "old,Exact\n old ,Spaced\n",
+            Some("fresh,Exact\n old ,Spaced\n"),
+        ),
+        (" old ,Spaced\n", None),
+    ] {
+        let work = project_workspace("exact_spec_registration");
+        write(&work, SYSTEMS, &format!("id,name\n{before}"));
+        write(&work, "data/shipsystems/old.system", "{id:'old'}");
+        let session = open_reader_session(&work, None).unwrap().session_id;
+        let mut builder = FileChangeSetBuilder::new(&work).unwrap();
+        stage(
+            &session,
+            &[rename("systemSpec", "old", "fresh")],
+            &mut builder,
+        )
+        .unwrap();
+        let registration = builder
+            .staged_changes()
+            .iter()
+            .find(|change| Path::new(&change.after_path).ends_with(SYSTEMS))
+            .and_then(|change| change.after_text.clone());
+        drop(builder);
+        work.close().unwrap();
+        assert_eq!(
+            registration,
+            expected.map(|rows| format!("id,name\n{rows}"))
+        );
+    }
+}
+
+#[test]
+fn linked_identity_rejects_shared_mission_directories_and_reserved_destinations() {
+    let mut failures = Vec::new();
+    for (alias, source) in [
+        (" old ", true),
+        ("OLD", true),
+        ("Old.", true),
+        (" fresh ", false),
+        ("FRESH", false),
+        ("Fresh.", false),
+    ] {
+        let work = project_workspace("mission_alias");
+        write(
+            &work,
+            MISSIONS,
+            &format!("mission,name\nold,Original\n{alias},Reserved\n"),
+        );
+        write(
+            &work,
+            "data/missions/old/descriptor.json",
+            "{title:'Before'}",
+        );
+        write(&work, "data/missions/old/mission_text.txt", "Text");
+        let session = open_reader_session(&work, None).unwrap().session_id;
+        let mut requests = vec![rename("mission", "old", "fresh")];
+        if source {
+            for target in [false, true] {
+                let mut delete = remove("mission", "old");
+                delete["deleteTarget"] = json!(target);
+                requests.push(delete);
+            }
+            requests.push(json!({"operation":"set_field","kind":"mission","id":"old",
+                "field":"/descriptor/title","expected":"Before","value":"After"}));
+        }
+        for request in requests {
+            let mut builder = FileChangeSetBuilder::new(&work).unwrap();
+            let result = stage(&session, slice::from_ref(&request), &mut builder);
+            let expected = if source {
+                "entity.ambiguous_id"
+            } else {
+                "config.entity_exists"
+            };
+            if result
+                .as_ref()
+                .err()
+                .is_none_or(|error| error.code() != expected)
+                || !builder.staged_changes().is_empty()
+            {
+                failures.push((alias, request, result.err()));
+            }
+        }
+        work.close().unwrap();
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
+fn linked_identity_reports_every_external_mission_directory_alias() {
+    if isolated_test() {
+        return;
+    }
+    let work = project_workspace("mission_reference_alias");
+    let local = work.join("local");
+    let reference = work.join("parent");
+    write(&local, MISSIONS, "mission,name\n");
+    write(
+        &reference,
+        MISSIONS,
+        "mission,name\nProbe,First\n probe. ,Second\n#probe,Disabled\n",
+    );
+    let session = reference_project(&local, &reference);
+    let mut op = create(
+        "mission",
+        "probe",
+        json!({"descriptor":{"title":"Probe"},"text":{"content":"Story"},"list":{"name":"Local"}}),
+    );
+    let mut builder = FileChangeSetBuilder::new(&local).unwrap();
+    let denied = stage(&session, slice::from_ref(&op), &mut builder).unwrap_err();
+    assert!(denied.to_string().contains("allowOverwrite"), "{denied}");
+    assert!(builder.staged_changes().is_empty());
+    op["allowOverwrite"] = json!(true);
+    let (review, _) = stage(&session, &[op], &mut builder).unwrap();
+    let ids = review[0]["overwrittenRecords"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(ids, ["Probe", " probe. "]);
+    drop(builder);
+    work.close().unwrap();
+}
+
+#[test]
 fn restoring_a_deleted_file_only_uses_active_preceding_layers() {
     if isolated_test() {
         return;

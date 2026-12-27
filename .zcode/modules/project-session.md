@@ -45,6 +45,7 @@
 - `src-tauri/src/models/project_identity.rs`：会话、实体、表、资源、目标及版本身份与 session 范围实现宏。
 - `src-tauri/src/models/project_session.rs`：会话请求、清单、摘要与正式失效结果。
 - `src-tauri/src/models/serde_fields.rs`：会话输入字段的空值转换与非空字符串归一化。
+- `src-tauri/src/models/window.rs`：战役目录占用比较使用的 Windows 路径键。
 - `src-tauri/src/parsers/alex_csv.rs`：game 公开入口所导出的 CSV 内容读取与简单写出实现。
 - `src-tauri/src/parsers/game/`：游戏 JSON/CSV 的正式读取入口、文档方法、数值及文本格式能力。
 - `src-tauri/src/parsers/tool_json.rs`：内嵌排除清单的标准 JSON 读取。

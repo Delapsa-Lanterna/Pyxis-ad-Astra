@@ -1,6 +1,7 @@
 use super::super::definitions::entity_definitions::entity_definition;
 use super::super::model::{self, MISSION_LIST_TABLE_KEY, ProjectSession};
 use super::super::session::{csv_tables, lock_ready_session, session_handle};
+use super::csv_validation::business_id;
 use super::entity_presentation::EntityPresentation;
 use super::entity_targets;
 use super::json_layers::JsonLayerBatch;
@@ -104,22 +105,11 @@ pub fn query_entity_locations(session_id: &str) -> AppResult<Vec<EntityLocationE
         }
         csv_tables::ensure_registered_table_rows(&mut session, table)?;
         for row in csv_tables::loaded_registered_csv_rows(&session, table)? {
-            if row.is_comment {
-                continue;
-            }
-            let Some(id) = model::string_from_row(&row.data, spec.entity_id_field) else {
+            let Some(id) = business_id(table, row.is_comment, &row.data) else {
                 continue;
             };
-            if table == CsvTableKey::Skills
-                && !entity_definitions::csv_id_active(
-                    EntityKind::Skill,
-                    row.data[spec.entity_id_field].as_str().expect("string ID"),
-                )
-            {
-                continue;
-            }
             entries.push(EntityLocationEntry {
-                id,
+                id: id.to_owned(),
                 name: model::string_from_row(&row.data, "name").unwrap_or_default(),
                 target: EntityLocationTarget::Table {
                     table,
@@ -445,6 +435,39 @@ mod tests {
     use std::collections::HashMap;
     #[cfg(test)]
     use std::fs;
+
+    #[test]
+    fn literal_registration_keeps_desktop_locations_details_and_rows_consistent() {
+        let root = project_workspace("weapon_exact_registration");
+        fs::create_dir_all(root.join("data/weapons")).unwrap();
+        fs::write(
+            root.join("data/weapons/weapon_data.csv"),
+            "id,name\n gun ,Spaced\ngun,Exact\n  ,Blank\n",
+        )
+        .unwrap();
+        fs::write(root.join("data/weapons/gun.wpn"), "{id:'gun'}").unwrap();
+        let session = open_project_session_traced(
+            &root,
+            None,
+            &mut PerformanceTrace::new("project.openSession"),
+        )
+        .unwrap()
+        .session_id;
+        let rows = query_entity_locations(&session).unwrap();
+        let list = query_entity_list(&session, EntityKind::Weapon).unwrap();
+        let entity = query_entity(&session, EntityKind::Weapon, "gun")
+            .unwrap()
+            .unwrap();
+        release_project_session(&session).unwrap();
+        root.close().unwrap();
+        for (index, id) in [" gun ", "gun", "  "].iter().enumerate() {
+            assert_eq!(&rows[index].id, id);
+            assert_eq!(&list[index].id, id);
+            assert_eq!(list[index].data["spec"]["id"] == "gun", *id == "gun");
+        }
+        assert_eq!(entity.data["csvRow"]["name"], "Exact");
+        assert_eq!(entity.target, list[1].target);
+    }
 
     #[test]
     fn location_catalog_resolves_only_local_business_identities() {

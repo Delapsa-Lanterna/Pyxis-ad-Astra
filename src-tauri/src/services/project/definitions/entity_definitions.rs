@@ -411,7 +411,11 @@ fn registered_entity_rows(
             if !csv_id_active(kind, id) {
                 return None;
             }
-            let id = id.trim();
+            let id = if kind == EntityKind::Mission {
+                id.trim()
+            } else {
+                id
+            };
             (!id.is_empty()).then_some(RegisteredCsvEntityRow {
                 id,
                 data: &row.data,

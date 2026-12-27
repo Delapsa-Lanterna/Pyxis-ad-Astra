@@ -70,7 +70,11 @@ impl Targets {
             _ => {
                 let kind = external_records::file_kind(name)
                     .ok_or_else(|| invalid(format!("Unknown JSON record kind: {name}")))?;
-                entity_identity::validate_entity_id(id, "Invalid entity ID")?;
+                if kind == EntityKind::Mission {
+                    entity_targets::validate_mission_id(id)?;
+                } else {
+                    entity_identity::validate_entity_id(id, "Invalid entity ID")?;
+                }
                 let snapshot = entity_targets::batch_target(&mut self.indexes, session, kind, id)?;
                 let target = snapshot.target;
                 if target.state != EntityTargetState::Existing {
@@ -84,24 +88,14 @@ impl Targets {
                     }
                     let table = csv_tables::session_table(session, MISSION_LIST_TABLE_KEY)?;
                     let rows = csv_tables::loaded_csv_rows(table, MISSION_LIST_TABLE_KEY)?;
-                    let matches = rows
-                        .iter()
-                        .filter(|row| {
-                            !row.is_comment
-                                && row.data.get("mission").and_then(Value::as_str) == Some(id)
-                        })
-                        .count();
-                    match matches {
-                        0 => return Err(missing(name, id)),
-                        1 => {
-                            return Ok(Target {
-                                kind: Kind::Entity(kind),
-                                path: relative,
-                                composition: JsonComposition::default(),
-                            });
-                        }
-                        _ => return Err(ambiguous(name, id)),
+                    if entity_targets::mission_row(rows, id)?.is_none_or(|(_, raw)| raw != id) {
+                        return Err(missing(name, id));
                     }
+                    return Ok(Target {
+                        kind: Kind::Entity(kind),
+                        path: relative,
+                        composition: JsonComposition::default(),
+                    });
                 }
                 let definition =
                     entity_definitions::entity_spec_definition(kind).expect("file target");

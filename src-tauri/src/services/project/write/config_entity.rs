@@ -1,4 +1,4 @@
-use crate::domain::{entity_identity, save_edits, schema};
+use crate::domain::{save_edits, schema};
 use crate::errors::{AppError, AppResult};
 use crate::io::{self, FileChangeSetBuilder};
 use crate::models::JsonDocumentOrigin;
@@ -135,7 +135,7 @@ pub fn create_indexed_request(input: IndexedConfigSave) -> AppResult<WriteResult
     write_indexed_request(input)
 }
 fn save_mission(input: IndexedConfigSave) -> AppResult<WriteResult<Value>> {
-    let next = entity_identity::validate_entity_id(&input.next_id, "无效战役 ID")?;
+    let next = entity_targets::validate_mission_id(&input.next_id)?;
     let before = entity_targets::query_entity_edit_target(
         &input.session_id,
         EntityKind::Mission,
@@ -164,20 +164,24 @@ pub(super) fn stage_mission(
     };
     let next = input.next_id.trim();
     let previous = input.previous_id.as_deref().unwrap_or(next);
-    let position = index.rows.iter().position(|row| {
-        !row.is_comment && row.data.get("mission").and_then(Value::as_str) == Some(previous)
-    });
+    let owner = entity_targets::mission_row(&index.rows, previous)?;
+    if owner.is_some_and(|(_, raw)| input.previous_id.is_none() || raw.trim() != previous) {
+        return Err(AppError::message(
+            "config.entity_exists",
+            format!("战役目录已登记：{previous}"),
+        ));
+    }
+    let position = owner.map(|(index, _)| index);
     if input.previous_id.is_some() && before.source.is_none() && position.is_none() {
         return Err(AppError::message(
             "config.index_row_missing",
             format!("战役索引不存在: {previous}"),
         ));
     }
-    if index.rows.iter().enumerate().any(|(i, row)| {
-        Some(i) != position
-            && !row.is_comment
-            && row.data.get("mission").and_then(Value::as_str) == Some(next)
-    }) {
+    if previous != next
+        && entity_targets::mission_row(&index.rows, next)?
+            .is_some_and(|(index, _)| Some(index) != position)
+    {
         return Err(AppError::message(
             "config.entity_exists",
             format!("战役已存在：{next}"),
@@ -187,7 +191,10 @@ pub(super) fn stage_mission(
         .map(|index_position| index.rows[index_position].data.as_ref().clone())
         .unwrap_or_default();
     row.extend(input.index_row);
-    row.insert("mission".into(), Value::String(next.into()));
+    let registration = owner
+        .filter(|_| previous == next)
+        .map_or(next, |(_, raw)| raw);
+    row.insert("mission".into(), Value::String(registration.into()));
     for key in row.keys() {
         if !index.header.contains(key) {
             index.header.push(key.clone());
@@ -318,16 +325,16 @@ pub(super) fn stage_mission_delete(
     input: &IndexedConfigDelete,
     mut index: CsvTableDraft,
 ) -> AppResult<PreparedCsvTable> {
-    let before = index.rows.len();
-    index.rows.retain(|row| {
-        row.is_comment || row.data.get("mission").and_then(Value::as_str) != Some(&input.id)
-    });
-    if before == index.rows.len() {
+    let id = entity_targets::validate_mission_id(&input.id)?;
+    let Some((position, _)) =
+        entity_targets::mission_row(&index.rows, id)?.filter(|(_, raw)| raw.trim() == input.id)
+    else {
         return Err(AppError::message(
             "config.index_missing",
             format!("战役索引不存在: {}", input.id),
         ));
-    }
+    };
+    index.rows.remove(position);
     let actual = index.output(SaveLayout::PreserveStructure)?;
     builder.text_file(
         "data/missions/mission_list.csv",
@@ -530,6 +537,63 @@ mod tests {
                 },
             ))
         })
+    }
+
+    #[test]
+    fn literal_registration_preserves_a_single_legacy_mission_id_during_desktop_save() {
+        let root = project_workspace("mission_one_alias");
+        let index = root.join(MISSION_INDEX);
+        let descriptor = root.join("data/missions/old/descriptor.json");
+        let rows = "mission,name\n old ,Original\n";
+        fs::create_dir_all(descriptor.parent().unwrap()).unwrap();
+        write_utf8_no_bom(&index, rows).unwrap();
+        write_utf8_no_bom(&descriptor, "{title:'Old'}").unwrap();
+        write_utf8_no_bom(&root.join("data/missions/old/mission_text.txt"), "Old").unwrap();
+        save_indexed_config_entity(
+            &root.to_string_lossy(),
+            IndexedConfigKind::Mission,
+            Some("old"),
+            "old",
+            Map::new(),
+            serde_json::json!({"descriptor":{"title":"Next"},"text":"Next"}),
+            false,
+        )
+        .unwrap();
+        assert_eq!(read_utf8_no_bom(&index).unwrap(), rows);
+        assert!(read_utf8_no_bom(&descriptor).unwrap().contains("Next"));
+        root.close().unwrap();
+    }
+
+    #[test]
+    fn linked_identity_protects_a_shared_mission_directory_on_desktop() {
+        let root = project_workspace("mission_shared_directory");
+        let index = root.join(MISSION_INDEX);
+        let descriptor = root.join("data/missions/old/descriptor.json");
+        let rows = "mission,name\nold,Original\n old ,Reserved\n";
+        fs::create_dir_all(descriptor.parent().unwrap()).unwrap();
+        write_utf8_no_bom(&index, rows).unwrap();
+        write_utf8_no_bom(&descriptor, "{title:'Old'}").unwrap();
+        write_utf8_no_bom(&root.join("data/missions/old/mission_text.txt"), "Old").unwrap();
+        let path = root.to_string_lossy();
+        let save = save_indexed_config_entity(
+            &path,
+            IndexedConfigKind::Mission,
+            Some("old"),
+            "old",
+            Map::new(),
+            serde_json::json!({"descriptor":{"title":"Next"},"text":"Next"}),
+            false,
+        );
+        let delete = delete_indexed_config_entity(&path, IndexedConfigKind::Mission, "old", true);
+        for result in [save, delete] {
+            assert_eq!(
+                result.err().map(|error| error.code().to_owned()).as_deref(),
+                Some("entity.ambiguous_id")
+            );
+        }
+        assert_eq!(read_utf8_no_bom(&index).unwrap(), rows);
+        assert_eq!(read_utf8_no_bom(&descriptor).unwrap(), "{title:'Old'}");
+        root.close().unwrap();
     }
 
     #[test]

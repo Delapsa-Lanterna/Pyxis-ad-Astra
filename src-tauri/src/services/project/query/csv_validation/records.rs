@@ -18,7 +18,7 @@ use crate::services::project::query::entity_records::{self, Collection};
 use crate::services::project::query::external_records::page::{self, Page};
 use crate::services::project::query::external_records::{self, KINDS, Kind};
 use crate::services::project::query::json_layers::JsonLayerBatch;
-use crate::services::project::query::{entities, skin_engines};
+use crate::services::project::query::{entities, entity_targets, skin_engines};
 use crate::services::project::session::{csv_tables, lock_ready_session, session_handle};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -117,7 +117,7 @@ impl Report<'_> {
                 continue;
             };
             directories
-                .entry(id.trim().to_owned())
+                .entry(entity_identity::mission_directory_key(id))
                 .or_default()
                 .push(index + 1);
             if ids.is_none_or(|ids| ids.contains(id)) {
@@ -126,9 +126,8 @@ impl Report<'_> {
         }
         for (row, key, id) in selected {
             let directory = id.trim();
-            let conflicts = &directories[directory];
-            let issue = if entity_identity::validate_entity_id(directory, "无效战役 ID").is_err()
-            {
+            let conflicts = &directories[&entity_identity::mission_directory_key(directory)];
+            let issue = if entity_targets::validate_mission_id(directory).is_err() {
                 Some((
                     "error",
                     "mission.identity_invalid",

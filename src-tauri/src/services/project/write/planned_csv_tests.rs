@@ -148,6 +148,26 @@ fn stages_one_preserved_document_per_table_and_reports_in_request_order() {
 }
 
 #[test]
+fn linked_identity_updates_an_all_space_csv_id_by_exact_text() {
+    let root = project_workspace("space_csv_id");
+    let file = root.join(SHIP);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let text = "id,mass\n ,1\n  ,2\n";
+    fs::write(&file, text).unwrap();
+    let session = open_reader_session(&root, None).unwrap().session_id;
+    let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+    let request = edit("ship", "  ", "mass", json!(2), json!(7));
+    let review = stage(&session, &[request], &mut builder).unwrap();
+    assert_eq!(review[0]["id"], "  ");
+    assert_eq!(
+        builder.staged_changes()[0].after_text.as_deref(),
+        Some("id,mass\n ,1\n  ,7\n")
+    );
+    drop(builder);
+    root.close().unwrap();
+}
+
+#[test]
 fn numeric_preconditions_reject_an_adjacent_integer_even_when_double_precision_rounds_it() {
     let root = project_workspace("exact_csv_expectation");
     let file = root.join(SHIP);

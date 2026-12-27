@@ -86,7 +86,7 @@ fn parse(input: &Value) -> AppResult<(CsvTableKey, Edit<'_>)> {
         return Err(invalid("Expected a named CSV field edit"));
     }
     let edit = Edit::deserialize(input).map_err(|error| invalid(error.to_string()))?;
-    if edit.operation != "set_field" || edit.id.trim().is_empty() {
+    if edit.operation != "set_field" || edit.id.is_empty() {
         return Err(invalid("Expected set_field with a non-empty record ID"));
     }
     let key =

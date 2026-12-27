@@ -1,7 +1,7 @@
 use super::super::model::{self, ProjectSession};
 use super::super::session::{lock_ready_session, session_handle};
 use super::entity_records::{Collection, PhysicalRecord, RecordSource};
-use crate::domain::entity_definitions;
+use crate::domain::{entity_definitions, entity_identity};
 use crate::errors::{AppError, AppResult};
 use crate::models::{CsvTableKey, EntityKind};
 use numeric::{Stats, number};
@@ -316,10 +316,15 @@ pub(in crate::services::project) fn overwritten_sources(
         return Ok(Vec::new());
     }
     let collection = Kind::try_from(name.to_owned()).map_err(invalid)?.0;
+    let directory =
+        (collection == Collection::Missions).then(|| entity_identity::mission_directory_key(id));
     let mut hits = Vec::new();
     visit(session, collection, "all", None, |origin, row| {
         if origin.index == 0
-            || row.id != id && !(name == "mission" && row.id.trim() == id)
+            || row.id != id
+                && directory
+                    .as_ref()
+                    .is_none_or(|key| entity_identity::mission_directory_key(row.id) != *key)
             || description_type
                 .is_some_and(|kind| row.data.get("type").and_then(Value::as_str) != Some(kind))
         {

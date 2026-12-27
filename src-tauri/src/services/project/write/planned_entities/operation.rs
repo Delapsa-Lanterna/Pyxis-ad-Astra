@@ -50,7 +50,6 @@ impl<'a> Operation<'a> {
                 .transpose()
         };
         let kind = text("kind")?;
-        let id = text("id")?;
         let table = external_records::csv_kind(kind);
         let file = external_records::file_kind(kind);
         if table.is_none() && file.is_none() && kind != "config" {
@@ -62,6 +61,16 @@ impl<'a> Operation<'a> {
             "delete" if flag("confirmed")? == Some(true) => Action::Delete,
             "delete" => return Err(invalid("Deletion requires confirmed: true")),
             _ => return Err(invalid("Unsupported entity operation")),
+        };
+        // Existing, unlinked CSV registrations use their exact physical ID. New
+        // identities and file operations must still be portable identifiers.
+        let id = if table.is_some() && action != Action::Create && !map.contains_key("associated") {
+            map.get("id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| invalid("Expected a non-empty id"))?
+        } else {
+            text("id")?
         };
         let indexed = matches!(file, Some(EntityKind::Mission | EntityKind::Faction));
         let can_associate = table
