@@ -167,7 +167,7 @@ const symbols = computed(() => {
   const entries =
     (analysis.supports(target) ? analysis.current.value?.outline : null) ?? sourceSymbols(content, target.document.syntax.value);
   return entries.map((entry) => {
-    // 名称即可筛选。原始 UTF-16 范围仅在展示或定位这一项时换算。
+    // Filtering needs only names. Convert UTF-16 source offsets when a result is displayed or opened.
     const read = () => {
       const offset = displayOffset(content, entry.range.start);
       const line = content.text.lineAt(offset);

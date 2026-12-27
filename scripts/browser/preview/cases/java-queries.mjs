@@ -306,7 +306,7 @@ export async function verifyJavaQueries(page, output) {
   await api.getByText('TargetingFeedStats', { exact: true }).click();
   const uses = api.getByRole('region', { name: '配置引用' });
   await uses.getByRole('button', { name: /targetingfeed .*statsScript.*targetingfeed\.system/ }).waitFor();
-  // 按文字的实际行盒核对窄栏中的类名与配置文件名。
+  // Measure the rendered text fragments because a narrow pane can split a name inside a correctly sized row.
   for (const word of ['TargetingFeedStats', 'PLSC_halo_field.system']) {
     const lines = await api.evaluate((root, word) => {
       const doc = root.ownerDocument;

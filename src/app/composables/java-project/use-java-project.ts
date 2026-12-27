@@ -72,7 +72,7 @@ export function useJavaProject(host: JavaProjectHost) {
     reading = work;
     return work;
   }
-  // 文件变化或重开窗口也可能读到正在执行的任务。进度跟随后端，取消权仍属于发起者。
+  // A reopened window may discover a running task. It can follow progress, but only the initiating window may cancel it.
   watch(
     () => polling.value || snapshot.value?.active,
     (needed, _, onCleanup) => {
@@ -278,7 +278,7 @@ export function useJavaProject(host: JavaProjectHost) {
             choices: [{ label: restoring ? '恢复上一版' : '部署', value: 'deploy', type: 'primary' }],
             cancelText: '返回',
           });
-          // 部署经正式保存队列接纳，工程描述和分析输入由同一份路径变化触发。
+          // Deploy through the save queue so the project and its analysis inputs see the same path change.
           if (choice && !cancelled) await host.deploy(preview.request);
         } catch (error) {
           if (alive) feedback.error(error, typeof artifact === 'string' ? '部署 Java 产物失败' : '恢复上一版 Java 产物失败');

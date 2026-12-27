@@ -49,7 +49,7 @@ export function scanInputs(host: ScanHost, include?: (path: string) => boolean) 
   });
 }
 
-// 与原生读取的 DOCUMENT_BYTES 一致。已打开的正文按写回时的换行与 UTF-8 字节计算。
+// Match the native DOCUMENT_BYTES limit by counting UTF-8 bytes with the line endings that will be saved.
 const documentBytes = 4 * 1024 * 1024;
 const encoder = new TextEncoder();
 

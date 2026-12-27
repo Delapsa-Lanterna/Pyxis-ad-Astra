@@ -25,7 +25,7 @@ export function acceptLogChunk(previous: GameLogTail | undefined, chunk: GameLog
     return previous;
   const added = Uint8Array.from(atob(chunk.bytesBase64), (char) => char.charCodeAt(0));
   if (!chunk.append) return { path, cursor, start, clippedLine, bytes: added };
-  // 先按文件字节截断再解码，避免把分批写入的多字节字符拆开。
+  // Join the retained and appended bytes before decoding because a multibyte character can span writes.
   const kept = previous!.bytes.subarray(start - previous!.start);
   const bytes = new Uint8Array(kept.length + added.length);
   bytes.set(kept);
@@ -38,7 +38,7 @@ export function decodeLog(tail: GameLogTail, encoding: string) {
   if (tail.clippedLine && !start) return { text: '', problem: '保留范围内仅有被截断的长行，等待下一行。' };
   try {
     const decoder = new TextDecoder(encoding, { fatal: true });
-    // 写入者仍在运行，末尾未写完的字符会随下一批增量一起解码。
+    // The next read can complete a trailing character while the writer is still active.
     return { text: decoder.decode(tail.bytes.subarray(start), { stream: true }), problem: '' };
   } catch (error) {
     return { text: '', problem: '无法按所选编码显示，请切换日志编码。' + String(error) };
@@ -58,7 +58,7 @@ export function stackFrame(text: string) {
   const binary = qualified.slice(0, dot);
   if (!/^[$_\p{ID_Start}][$\p{ID_Continue}]*(?:\.[$_\p{ID_Start}][$\p{ID_Continue}]*)*$/u.test(binary)) return;
   const top = binary.slice(0, binary.lastIndexOf('.') + 1) + sourceName.slice(0, -5);
-  // 匿名类没有独立源码，保留类名本身含 $ 的顶层类型。
+  // Use the source filename to resolve anonymous classes without splitting a top-level name that contains $.
   const name = binary.startsWith(top + '$') ? top : binary;
   const from = match.index + match[0].indexOf('(') - method.length;
   return { name, sourceName, line, from, to: match.index + match[0].length };
@@ -78,7 +78,7 @@ function belongs(record: string, scope: LogScope, index: LogClasses) {
     for (const type of [token, owner]) {
       if (index.types.has(type)) return true;
       const last = type.lastIndexOf('.');
-      // 类名也可能合法地包含 $，逐层核对二进制类名。
+      // A dollar sign is also legal in a class name, so check each possible boundary in the binary name.
       for (let nested = type.indexOf('$', last + 2); nested > 0 && nested <= index.longest; nested = type.indexOf('$', nested + 1)) {
         if (index.types.has(type.slice(0, nested))) return true;
       }
@@ -88,7 +88,7 @@ function belongs(record: string, scope: LogScope, index: LogClasses) {
   return false;
 }
 
-// 原版 Log4j 前缀只出现在每条记录的首行。保留命中项的原因链、堆栈和续行。
+// The game prefixes only the first line of a Log4j record. Keep causes, stack frames and continuations together.
 export function filterGameLog(text: string, query: string, scope: LogScope, index: LogClasses, errors: boolean) {
   const term = query.trim().toLowerCase();
   if (!term && scope === 'all' && !errors) return text;

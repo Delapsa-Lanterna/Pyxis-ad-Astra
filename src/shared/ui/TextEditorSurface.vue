@@ -40,7 +40,7 @@ function position() {
 function retire(previous: TextDocument) {
   const editor = view!;
   if (editor.state.facet(textCompletionSource)) {
-    // 重交当前选区会同时撤销排队及在途补全。单独关闭候选框不会取消已发出的查询。
+    // Closing the popup leaves requests in flight. Reapplying the selection cancels both queued and running completions.
     const reset = editor.state.update({ selection: editor.state.selection, annotations: Transaction.addToHistory.of(false) });
     editor.update([reset]);
     if (previous.state.value === reset.startState) previous.dispatch(reset);
@@ -56,8 +56,8 @@ function sync(previous: TextDocument | undefined) {
   if (view) {
     const incremental = previous === bound && transaction?.startState === view.state;
     const source = view.state.facet(textCompletionSource);
-    // CodeMirror 的补全插件有延迟的接纳、失焦和输入法回调，回调持有 EditorView。
-    // 换文件或卸载补全源时隔离旧视图。诊断、字号等同文档更新继续复用视图。
+    // Delayed completion, blur and IME callbacks retain the EditorView.
+    // Retire it on file or completion source changes and reuse it for updates such as diagnostics and font size.
     if (source && (!incremental || source !== state.facet(textCompletionSource))) {
       focus = view.hasFocus;
       retire(previous!);
@@ -96,7 +96,7 @@ function restoreScroll(current: EditorView, document: TextDocument, resized = fa
     },
     write(top, editor) {
       if (top === undefined) return;
-      // CodeMirror 在 write 回调后还会按旧视口补偿新增高度。等本轮测量完成再提交一次阅读位置。
+      // CodeMirror adjusts the old viewport after the write callback. Restore the reading position once measurement ends.
       queueMicrotask(() => {
         if (view !== current || bound !== document || document.scroll !== saved) return;
         editor.scrollDOM.scrollTop = top;
@@ -123,7 +123,7 @@ function directInput(state: EditorState, text: string) {
 function insertText(editor: EditorView, text: string) {
   const { state } = editor;
   const { from, to } = state.selection.main;
-  // 直接输入也要先交给 CodeMirror 的输入处理器，保留括号配对和已有选区行为。
+  // Let CodeMirror handle direct input first to preserve bracket pairing and selection behavior.
   let change: Transaction | undefined;
   const insert = () => (change ??= state.update({ ...state.replaceSelection(text), userEvent: 'input.type', scrollIntoView: true }));
   if (!state.facet(EditorView.inputHandler).some((handle) => handle(editor, from, to, text, insert))) editor.dispatch(insert());
@@ -149,9 +149,9 @@ function bind() {
     // Native composition mutations settle before the application's input finalizer captures text.
     EditorView.domEventHandlers({
       beforeinput(event, editor) {
-        // 浏览器逐行改写会生成大量临时节点。长行的局部文字节点还会让浏览器撤销栈持有整条旧行。
-        // 这两类输入直接交给正文事务，复用编辑器的历史。
-        // 指定其他替换范围的输入与输入法组词仍交给原生处理。
+        // Multiline DOM edits create transient nodes, and browser undo can retain a full long line for a small edit.
+        // Route these insertions through editor transactions to keep a single undo history.
+        // Leave IME composition and replacements outside the selection to the browser.
         if (
           event.inputType === 'insertText' &&
           event.data &&
@@ -172,8 +172,8 @@ function bind() {
           )
             return false;
           event.preventDefault();
-          // 同一事件内先选中再输入时，selectionchange 可能尚未交给 CodeMirror。
-          // 原生选区只描述一个范围，多光标仍以编辑器的完整选区为准。
+          // Input can arrive before CodeMirror receives selectionchange for a range selected in the same event.
+          // The DOM exposes only one range here. Preserve all editor ranges when multiple cursors are active.
           if (!target && editor.state.selection.ranges.length === 1) {
             const native = editor.dom.ownerDocument.getSelection();
             if (
@@ -229,7 +229,7 @@ function bind() {
   const previousView = view;
   const previousHeight = view?.contentHeight;
   const current = sync(previous);
-  // 同一份正文也会在异步结果到达时插入或移除块级提示。沿用首行锚点而非旧像素距离。
+  // Async block hints can move unchanged text. Anchor the viewport to the first visible line across height changes.
   if (sameDocument && previousView === current && previousHeight !== current.contentHeight && bound.scroll?.topLine)
     restoreScroll(current, bound, true);
   else if (!sameDocument || previousView !== current) {

@@ -13,7 +13,7 @@ export interface CodeSymbol {
   range: { start: number; end: number };
 }
 
-// 本地语法树和 JDT 都按源码顺序提供声明。光标移动只需找到不晚于它的最后一项。
+// Both parsers return declarations in source order, so a binary search can find the last start at or before the caret.
 export function symbolIndex(entries: readonly CodeSymbol[], offset: number) {
   let low = 0,
     high = entries.length;
@@ -41,7 +41,7 @@ export const outlineNames: Record<TextSyntax, string> = {
 const javaScope = /^(?:Class|Method|(?:Compact)?Constructor|Interface|Enum|Record|AnnotationType(?:Element)?)Declaration$/;
 const declarationTag = (owner: string) => (owner.startsWith('AnnotationType') ? 'Identifier' : 'Definition');
 
-// 只沿当前增量树向上找。声明名的定位范围不包含方法体，按上一条大纲推断会跨越右花括号。
+// Name ranges omit method bodies. Walk the current syntax tree to avoid carrying a scope past its closing brace.
 export function javaBreadcrumb(state: EditorState) {
   const names: string[] = [];
   const current = syntaxTree(state).resolveInner(state.selection.main.head, 1);
@@ -111,7 +111,7 @@ export function sourceSymbols(content: TextContent, mode: TextSyntax): CodeSymbo
         }
         if (tag === 'angleBracket') depth = Math.max(0, depth - 1);
         if (tag === 'comment') return;
-        // Gradle 的 register<任务类型>(名称) 和 create(name: 名称) 都在实参中提供任务名。
+        // Gradle passes the task name as an argument in both register<Task>(name) and create(name: value).
         const taskName = taskArgument && tag === 'string';
         if (word !== 'name') taskArgument = false;
         if (

@@ -789,7 +789,7 @@ function run(action: () => Promise<unknown>) {
 watch(
   [active, location, surface],
   ([file, request, view], [previous, previousRequest, previousView]) => {
-    // 分栏可能在文件接纳后才挂载正文。等待真实视图，期间用户已转入其他控件时尊重当前焦点。
+    // A split may mount after the file opens. Preserve any focus the user moved elsewhere in the meantime.
     if (view && !previousView && file === previous && request === previousRequest && document.activeElement !== document.body) return;
     javaTools.value = false;
     viewShown.value = false;
@@ -816,7 +816,7 @@ function secondaryFocus() {
   return document.activeElement?.closest('.code-reading-pane');
 }
 let cycle: TextFile[] = [];
-// 一次 Ctrl+Tab 会话固定访问顺序，成员变动立即释放旧文件。拖动只改变标签顺序。
+// Hold the visit order for each Ctrl+Tab cycle. Reset on open or close so a drag only reorders the tab strip.
 watch(
   () => documents.length,
   () => {

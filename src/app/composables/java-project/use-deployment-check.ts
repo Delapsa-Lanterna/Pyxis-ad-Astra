@@ -15,7 +15,7 @@ export function useDeploymentCheck(project: Pick<JavaProjectModel, 'runner' | 's
   function refresh() {
     reads.revoke();
     const selected = target.value;
-    // 同一路径核对期间保留上次展示的行高，防止总览重新显示时浏览器截短滚动位置。
+    // Keep the row height while rechecking the same target so the browser preserves the scroll position on return.
     if (selected !== displayed) state.value = null;
     displayed = selected;
     problem.value = '';

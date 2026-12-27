@@ -132,7 +132,7 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
         document.dispose();
         return null;
       }
-      // 读取过程中已有标签可能跟随外部改名，正式读取也可能返回同一文件的规范路径。
+      // A tab may have followed a rename during the read, or the resolved path may identify an already open file.
       const current = find(document.path.value);
       if (current) {
         document.dispose();

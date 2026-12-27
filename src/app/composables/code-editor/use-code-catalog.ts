@@ -25,7 +25,7 @@ export function useCodeCatalog(sources: ShallowRef<CodeEditorSources | null>) {
   const pending = shallowReactive(new Map<CodeFileRoot, Promise<void>>());
   const loaded = new Map<CodeFileRoot, CodeFile[]>();
   const errors = shallowReactive(new Map<CodeFileRoot, string>());
-  // Core 可能已经是可编辑工程或已发布会话。来源按实际根匹配，读取仍走该会话。
+  // Core may already be open for editing or as a reference. Match its root to reuse that session for reads.
   const core = computed(() => {
     const path = sources.value?.coreRoot;
     if (!path) return;

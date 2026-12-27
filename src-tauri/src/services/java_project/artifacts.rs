@@ -34,7 +34,7 @@ pub(super) fn resolve_jar(root: &FsRootBoundary, value: &str) -> AppResult<PathB
         return Err(invalid());
     }
     let path = root.resolve_relative(value, "Deploy target")?;
-    // 短名称的扩展名可能只包含长名称扩展名的前三个字符。
+    // An 8.3 alias can truncate a longer extension to .jar. Check the resolved name as well.
     if !is_jar(&path) {
         return Err(invalid());
     }

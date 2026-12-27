@@ -41,7 +41,7 @@ export function createTextFile(
     );
     const { session, document } = fileState;
     const visiblePath = computed(() => pendingPath.value ?? session.currentTarget.value?.path ?? path);
-    // 跟随磁盘改名和待写回路径一起失效。比较时复用 Windows 文件身份，展示保留原拼写。
+    // Disk and pending renames both affect the Windows path key. Keep the display spelling separate.
     const pathKey = computed(() => normalizeFsPath(visiblePath.value));
     function acceptSnapshot(text: string) {
       session.loadBaseForTarget({

@@ -28,7 +28,7 @@ export {
   sourceSlice,
   type TextContent,
 } from './text-content';
-// 正文由 CodeMirror 的逆向修改还原。行尾历史只保留分隔符，避免每次换行都引用整份旧正文。
+// CodeMirror inverts text edits. Store only separators in undo effects to avoid retaining a full document per newline.
 const restoreEndings = StateEffect.define<Omit<TextContent, 'text'>>();
 function lineEndingEffect({ endings, newline, uniform }: TextContent) {
   return restoreEndings.of({ endings, newline, uniform });
@@ -177,8 +177,8 @@ export function createTextDocument(
     if (next.docChanged && scroll?.applied !== undefined) scroll = undefined;
     state.value = next.state;
     const content = next.state.field(contentField);
-    // 原样替换也能生成新的 CodeMirror Text。草稿只在正文或行尾变化时更新，
-    // 比较视图正文与草稿快照时使用 Text.eq，避免丢失后续增量和辅助操作。
+    // Replacing text with itself can produce a new CodeMirror Text. Only content or line ending changes update the draft.
+    // Use Text.eq across snapshots so incremental edits and editor actions still apply after an equal replacement.
     if (!sameTextContent(value.value, content)) {
       value.value = content;
       changed?.();
@@ -275,17 +275,17 @@ export function createTextDocument(
       scroll = value;
     },
     captureScroll(view: EditorView) {
-      // 隐藏中的视图没有可读尺寸，首次测量前保留待恢复的位置。
+      // A hidden view has no measurable height. Preserve the pending position until the first layout.
       if ((scroll && !scroll.effect && scroll.applied === undefined) || !view.scrollDOM.clientHeight) return;
       const top = view.scrollDOM.scrollTop;
       const left = Math.max(0, Math.round(view.scrollDOM.scrollLeft));
-      // 分栏的行高和可滚动范围可能更小。用户未滚动前，交换回来仍按原来的源码位置。
+      // A shorter split can clamp the scroll offset. Retain the source position across swaps until the user scrolls.
       if (scroll?.applied === top) {
         scroll = { ...scroll, left, effect: view.scrollSnapshot() };
         return;
       }
       let block = view.lineBlockAtHeight(top);
-      // 可见行缓存对上下边界都取等号。恰在两行交界时记录下一行的起点。
+      // Cached blocks include both edges. At a shared boundary the next line starts at the top of the viewport.
       if (top === block.bottom && block.to < view.state.doc.length) block = view.lineBlockAt(block.to + 1);
       scroll = {
         topLine: view.state.doc.lineAt(block.from).number,
@@ -350,7 +350,7 @@ export function createTextDocument(
 }
 export type TextDocument = ReturnType<typeof createTextDocument>;
 
-// 对照栏仅同步内容事务。它有独立的选区、查找与折叠，不接管原文件的编辑历史。
+// Mirror content edits only. The reader owns its selection, search and folds while the source owns undo history.
 export function createTextReader(source: TextDocument, path: Readonly<Ref<string>>, inputs: FieldInputs) {
   const value = shallowRef(source.content.value);
   const document = createTextDocument(value, shallowRef(null), shallowRef(0), inputs, undefined, path);

@@ -95,7 +95,7 @@ watch(
 );
 function first(event: KeyboardEvent) {
   if (event.isComposing || props.stale || !filtered.value[0]) return;
-  // 定位会把焦点交还正文，先消费本次回车，避免在目标处插入换行。
+  // Consume Enter before navigation returns focus to the editor so it cannot insert a newline at the target.
   event.preventDefault();
   emit('locate', filtered.value[0].range);
 }

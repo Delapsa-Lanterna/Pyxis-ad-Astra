@@ -66,7 +66,7 @@
 .code-method-links {
   padding-inline: 12px;
   white-space: pre;
-  /* 块高与编辑器对未挂载行的估计相同，缩放时一起变化。 */
+  /* Match the estimated height of an unmounted editor row at every zoom level. */
   height: 1lh;
   user-select: none;
 }
@@ -222,7 +222,7 @@
   background: var(--color-panel);
   border-top: 1px solid var(--color-border);
 }
-/* 矮面板为原文和修改后各留出一行，操作随正文滚动。 */
+/* In short panels the actions scroll with the content to leave one line each for the original and edited text. */
 @container code-changes (min-height: 200px) and (min-width: 240px) {
   .code-results-actions {
     position: sticky;

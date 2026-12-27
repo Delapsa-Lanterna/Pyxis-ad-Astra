@@ -27,7 +27,7 @@ export function useGameLog(visible: () => boolean) {
             'log',
             {},
             async (signal) => {
-              // 原生读取发出后无法中止。快速隐藏和重新显示也只允许一个在途请求。
+              // A native read cannot be cancelled. Wait for it even if the user quickly hides and reopens the log.
               if (pending) await Promise.allSettled([pending]);
               signal.throwIfAborted();
               pending = readGameLog(tail.value?.cursor ?? null);

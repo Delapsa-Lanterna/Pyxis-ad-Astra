@@ -43,7 +43,7 @@ it('preserves live plugins when the current document receives new extensions', a
 });
 
 function completionTimers() {
-  // JSDOM 没有 Range.getClientRects。只推进补全时钟，矩形布局在真实浏览器中核对。
+  // JSDOM lacks Range.getClientRects. Advance only completion timers here and verify layout in the browser.
   const frames = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(0);
   onTestFinished(() => frames.mockRestore());
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

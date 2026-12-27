@@ -21,7 +21,7 @@ import type { JavaBrowseRequest, JavaInspection, JavaLocation, JavaQueryPurpose,
 import type { JavaEditorFile, JavaEditorFiles } from './java-editor-files';
 import { debugLog, recordQueuedLog } from '@/shared/runtime/app-log-queue';
 
-// Java 路径适配会去掉 Windows 长路径前缀。归档项仍以协议提供的标识区分。
+// The Java adapter strips the Windows long path prefix. Archive identifiers require an exact match.
 function sameSource(path: string, source: string) {
   return path === source || (!path.startsWith('jar:') && normalizeFsPath(path) === normalizeFsPath(source));
 }
@@ -75,7 +75,7 @@ export function useJavaEditor(
   }
   function accept(document: JavaEditorFile, result: JavaInspection) {
     const path = document.path.value;
-    // 单文件投影使用标签的路径，避免切换标签时丢失有效诊断。项目报告和跨文件位置保留来源。
+    // Use the tab path for local diagnostics so they survive tab switches. Keep original paths for other files and reports.
     if (path !== result.file && sameSource(path, result.file)) {
       const diagnostics = result.diagnostics.map((issue) => (issue.file === result.file ? { ...issue, file: path } : issue));
       result = { ...result, file: path, diagnostics };
@@ -545,7 +545,7 @@ export function useJavaEditor(
       if (target) {
         const stack = location.stack;
         if (stack) {
-          // 堆栈行号属于编译时的源码。反编译、源文件名不符或行已消失时保留绑定声明的位置。
+          // Stack lines refer to compiled sources. Keep the declaration for decompiled text, mismatched names or missing lines.
           if (archives.get(target)?.decompiled) feedback.info('已定位类型声明。反编译文本的行号与原始源码可能不同。');
           else if (pathBasename(location.file) !== stack.sourceName || stack.line > target.document.state.value.doc.lines)
             feedback.info('已定位类型声明。请核对构建时的源码版本，堆栈位置为 ' + stack.sourceName + ' 第 ' + stack.line + ' 行。');

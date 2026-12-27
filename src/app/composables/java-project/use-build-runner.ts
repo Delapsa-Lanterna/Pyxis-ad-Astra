@@ -39,7 +39,7 @@ export function useBuildRunner(
       online: false,
     });
   }
-  // 待选操作和额外参数只在当前窗口复用。历史不携带下载授权。
+  // Build history is local to this window. Recalling tasks and arguments must never grant permission to download.
   const recent = shallowRef<Selection[]>([]);
   function remember(action: BuildAction) {
     const selection = { tasks: action.tasks, arguments: action.arguments };

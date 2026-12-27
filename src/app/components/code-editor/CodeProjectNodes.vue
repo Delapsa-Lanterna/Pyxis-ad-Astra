@@ -39,7 +39,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ expand: [keys: (string | number)[]] }>();
 const stage = useTemplateRef<HTMLElement>('stage');
-// 所有来源共用项目树滚动条。只在本来源内换算 Naive UI 树行的位置，目录展开和键盘导航始终使用完整的浏览状态。
+// All roots share a scrollbar. Use local offsets for rendering so expansion and keyboard navigation see the full tree.
 const height = 30,
   indent = 24;
 const rows = computed(() => props.entry.browser.view.rows);
@@ -71,7 +71,7 @@ const nodes = computed(() => {
     const depth = row.key.split('/').length - 1 - base + Number(row.kind === 'status');
     const gap = (item.index - previous - 1) * height;
     previous = item.index;
-    // 已展开的子项拥有自己的行，目录仅保留开关。选中、拖动或正在重试的节点滚出视口后仍保留原位置。
+    // Children render as separate rows. Gaps keep selected, dragged and focused rows in place offscreen.
     return [{ ...row, children: row.children ? [] : undefined, depth, gap }];
   });
 });

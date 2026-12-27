@@ -119,7 +119,7 @@ export function useCodeProject(openFile: (path: string, readOnly: boolean, tempo
     const requested = new Set(saved.expanded);
     const valid: string[] = [];
     let selection: string | null = null;
-    // 只使用当前父目录实际发布的子项，保存的相对路径不直接发给目录读取命令。
+    // A saved path may be stale. Restore a branch only through children listed by the current parent.
     const parents = [source.directory];
     for (const parent of parents) {
       for (const child of browser.view.directories.get(parent)?.entries ?? []) {

@@ -72,7 +72,7 @@ export function textLanguageFeatures(path: string | null | undefined, text: Text
 }
 export const textSearchFeatures = [
   EditorState.allowMultipleSelections.of(true),
-  // 以当前正文为边界。窗口还包含工具栏、相邻分栏和独立的结果面板。
+  // Constrain tooltips to this editor so they stay clear of the toolbar, other panes and the results panel.
   tooltips({ position: 'absolute', tooltipSpace: (view) => view.scrollDOM.getBoundingClientRect() }),
   drawSelection(),
   rectangularSelection(),
@@ -122,7 +122,7 @@ export function textCompletions(delay: number, source: CompletionSource) {
   const automatic: Extension = [];
   const request: CompletionSource = async (context) => {
     const result = await source(context);
-    // 主动请求候选后，首个按键就应操作列表。自动弹出时保留 CodeMirror 的防误触时间。
+    // Explicit completion should respond to the first key. Keep the delay that guards against accidental automatic acceptance.
     if (result && context.view && !context.aborted) {
       const next = context.explicit ? manual : automatic;
       const current = timing.get(context.view.state);

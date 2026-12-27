@@ -40,7 +40,7 @@ export function gameLogLinks(live: boolean, open: (target: NonNullable<ReturnTyp
       frame = stackFrame(line.text);
     if (!frame || view.composing || (mouse && (pos < line.from + frame.from || pos > line.from + frame.to))) return false;
     const instance = view.plugin(links)!;
-    // 追踪中的日志可以在解析类名期间追加。普通正文切换文件或发生编辑时取消旧定位。
+    // A live log can grow while a class resolves. Switching or editing a regular file invalidates the pending jump.
     open(frame, () => instance.active && (live || view.state.doc === doc));
     return true;
   }

@@ -150,7 +150,7 @@ function newScript() {
       !owner ||
       owner.sessionId !== sessionId ||
       owner.modRoot !== modRoot ||
-      // 同一目标在新建 Java 文件的内容通知中可能重读并换用新文档，写回时使用当前文档。
+      // Creating the Java file can reload the same target. Apply the link to its current document.
       owner.sourceContextKey !== sourceContextKey ||
       (!sourceContextKey && kind !== 'modPlugin' && owner.document !== document) ||
       props.inputKey !== inputKey ||

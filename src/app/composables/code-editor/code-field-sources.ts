@@ -73,7 +73,7 @@ export function codeSlotIssues(entries: JsonPoint[], layout?: SlotLayout) {
   return messages;
 }
 
-// 物理文件可能只覆盖了部分配置。仅对当前文件中能定位的内容给出提示。
+// A file can override just part of a configuration. Report only issues with a location in this file.
 export function codeSchemaIssues(fields: JsonFields) {
   const { data, schema, positions } = fields;
   if (!schema) return [];

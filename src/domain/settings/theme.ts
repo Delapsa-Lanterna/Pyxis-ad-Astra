@@ -155,7 +155,7 @@ export function createThemeColors(hex: string, themeValue: AppTheme): ThemeColor
   };
 }
 
-// 按强调色区分编辑器的前景和底色。按钮、标签与弹层共享同一套颜色，保留用户设置的原值。
+// Derive shared foreground and background colors for editor buttons, tabs and popovers without changing the saved palette.
 export function editorThemeColors(colors: ThemeColorTokens): ThemeColorTokens {
   const { editorAccent, editorSelection, panel, text } = colors;
   return {

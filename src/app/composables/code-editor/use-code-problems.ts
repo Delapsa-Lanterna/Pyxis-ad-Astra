@@ -52,7 +52,7 @@ export function useCodeProblems(
     const file = active.value;
     return directory.value && !!file && analysis.registered(file) && !analysis.archives.has(file);
   });
-  // 已核实的工程报告包含未打开源码。报告过期时切回实时诊断，保持当前标签可操作。
+  // A current project report includes unopened files. Fall back to live diagnostics when it expires so open tabs stay usable.
   const directoryReport = computed(() => (scanDirectory.value && !analysis.projectStale.value ? analysis.projectReport.value : undefined));
   const stale = (issue: CodeProblem) =>
     project.value ? analysis.projectStale.value : !directoryReport.value && analysis.staleFiles.value.has(issue.file);

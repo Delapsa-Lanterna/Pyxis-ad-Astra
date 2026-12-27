@@ -42,7 +42,7 @@ describe('child window titlebar', () => {
       expect(actions.maximize).toHaveBeenCalledOnce();
       expect(wrapper.get('button[title="还原"]').attributes('title')).toBe('还原');
       expect(wrapper.get('button[title="还原"]').attributes('aria-label')).toBe('还原');
-      // 悬停期间公共说明框暂时清空 title，操作名称仍须可用。
+      // The action needs an accessible name while the shared tooltip suppresses the native title.
       wrapper.get('button[title="关闭"]').element.setAttribute('title', '');
       await wrapper.get('button[aria-label="关闭"]').trigger('click');
       expect(actions.close).toHaveBeenCalledOnce();

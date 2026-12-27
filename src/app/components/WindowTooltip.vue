@@ -58,7 +58,7 @@ function open(event: MouseEvent) {
   anchor = target;
   anchorTitle = target.getAttribute('title')!;
   suppressTitle();
-  // 旧提示淡出期间保留原来的位置和文字，等新目标真正显示时再一起切换。
+  // Keep the outgoing tooltip at its original anchor until the new text and position are ready together.
   const position = { x: event.clientX, y: event.clientY + 16 };
   timer = setTimeout(() => {
     if (!anchor!.isConnected) return close();

@@ -102,7 +102,7 @@ export async function verifyTextFeatures(editor) {
 
 /** @param {import('playwright').Locator} input @param {import('playwright').Locator} menu */
 async function verifyClipboard(input, menu) {
-  // 仅替换样本窗口自己的浏览器剪贴板，右键菜单与正文事务走实际路径。
+  // Stub only this window's clipboard so the context menu and the editor still handle the paste.
   await input.evaluate(() => {
     const clipboard = {
       writes: /** @type {string[]} */ ([]),
@@ -112,7 +112,7 @@ async function verifyClipboard(input, menu) {
       },
       async readText() {
         clipboard.reads++;
-        // 模拟菜单已收起、系统读取尚未返回的那一帧。
+        // Keep the read pending after the menu closes to reproduce the gap before the system clipboard responds.
         return new Promise((resolve) => {
           Object.assign(clipboard, { finishRead: () => resolve(clipboard.writes.at(-1) ?? '') });
         });

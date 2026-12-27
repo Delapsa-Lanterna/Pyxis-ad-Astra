@@ -75,7 +75,7 @@ export function useProjectSearch(host: Pick<ReturnType<typeof useCodeEditorWindo
   const groups = shallowRef<HitGroup[]>([]);
   const omitted = shallowReactive(new Set<CodeHit>());
   const count = computed(() => groups.value.reduce((sum, group) => sum + group.hits.length, 0));
-  // 每组命中由一次工作线程回复发布。翻动结果、勾选及预览共享同一组可写变化，确认时才生成编辑事务。
+  // Selection and preview share the writable matches from each worker reply. Build the edit transaction on confirmation.
   const changes = computed(
     () => new Map(groups.value.map((group) => [group, new Set(group.hits.filter((hit) => changedHit(group, hit)))])),
   );

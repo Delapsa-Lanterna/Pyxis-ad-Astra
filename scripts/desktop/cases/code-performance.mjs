@@ -18,7 +18,7 @@ async function measure(page, target, trigger) {
     const current = () =>
       [...area.querySelectorAll(selector)].find((node) => node.textContent?.includes(text) && (!focus || node.contains(doc.activeElement)));
     if (current()) throw Error('Already visible before input ' + selector + ' ' + text);
-    // 时间取自同一个 WebView 时钟。首帧和随后一帧均在匹配的正文或候选挂载之后。
+    // Use one WebView clock for input and both frames. Start counting frames once the matching text or suggestion is mounted.
     const result = new Promise((resolve) => {
       let start = 0;
       const observer = new globalThis.MutationObserver(() => {

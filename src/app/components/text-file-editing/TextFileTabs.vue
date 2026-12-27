@@ -144,7 +144,7 @@ function status(file: TextFile) {
   return fileTabStatus(file.dirty.value, Boolean(file.problem.value), file.session.savingStatus.value, file.readOnly);
 }
 const { reveal: revealTab, wheel } = useTabStrip(list, '.mod-tab.active');
-// 文件仍逐一进入保存和同步集合。批量追加只合并标签名称和挂载，切换、改名与关闭立即交付。
+// Batch tab labels and mounts on append. Save, sync, switching, renaming and closing must still take effect immediately.
 const shown = shallowRef<{ document: TextFile; name: string }[]>([]);
 let renderFrame = 0;
 function publish() {

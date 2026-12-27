@@ -134,7 +134,7 @@ useContextMenuScope({
 });
 const tree = useTemplateRef<HTMLElement>('tree');
 const nodes = useTemplateRef<InstanceType<typeof CodeProjectNodes>[]>('nodes');
-// 用户在滚动区底端展开时，首行可能还没挂载。只跟随这次手动展开，目录异步返回时尊重用户后续的滚动。
+// At the bottom the first child may mount late. Follow a manual expansion only until the user scrolls again.
 let opening: { entry: CodeProjectBranch; path?: string; top: number } | undefined;
 function changeTree(entry: CodeProjectBranch, action: () => void) {
   props.project.cancelReveal();

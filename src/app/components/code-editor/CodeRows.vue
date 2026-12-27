@@ -20,7 +20,7 @@ const viewport = useCodeRows(
   props.height,
   () => (props.anchor === undefined ? held.value : [...held.value, String(props.anchor)]),
 );
-// 从总览恢复时分栏可能尚未显示，保留最后一次定位直到滚动容器有尺寸。
+// A pane restored from the overview can still be hidden. Keep the last request until the scroller has a height.
 let pending: ((pane: HTMLElement) => void) | undefined;
 function measure() {
   const pane = list.value;

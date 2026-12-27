@@ -60,7 +60,7 @@ class MethodRow extends WidgetType {
   }
 }
 
-// 块级提示影响文档高度，交给状态字段随事务映射。失效时只禁用在屏控件，滚入的新控件从当前状态取值。
+// Block hints affect layout, so a state field maps them through edits. Only mounted controls need an explicit state update.
 const interactivity = EditorView.updateListener.of(({ view, startState, state }) => {
   if (startState.facet(source).length === state.facet(source).length) return;
   for (const button of view.contentDOM.querySelectorAll<HTMLButtonElement>('.code-method-links button'))

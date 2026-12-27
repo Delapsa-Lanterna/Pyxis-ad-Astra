@@ -179,7 +179,7 @@ export function affectedFileDirectories(
   const folders = new Map<string | null, Set<string>>();
   for (const [key, directory] of loaded) if (key !== null && inFileBranch(changed, key)) affected.add(directory);
   for (const path of changed) {
-    // 写入可能一次创建多层目录，回执只带最终文件路径。最近已读层仅在缺少该分支时刷新。
+    // A write can create several directories but report only the file. Refresh the nearest loaded ancestor for a missing branch.
     let child = path;
     while (true) {
       const slash = child.lastIndexOf('/');

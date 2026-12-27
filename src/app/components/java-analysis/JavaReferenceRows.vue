@@ -23,7 +23,7 @@ import { computed, nextTick, ref, shallowReactive, useTemplateRef, watch } from 
 const props = defineProps<{ items: readonly T[] }>();
 const list = useTemplateRef<HTMLElement>('list');
 const held = ref(-1);
-// 文件标题、配置来源和代码片段都会换行。沿用面板的原生滚动区，按小段实测离屏高度。
+// Headings, paths and snippets wrap. Measure small blocks to reserve space offscreen in the native scroller.
 const size = 16;
 const blocks = computed(() => {
   const count = props.items.length;
@@ -65,7 +65,7 @@ function blockOf(event: FocusEvent) {
   return Number((event.target as HTMLElement).closest<HTMLElement>('[data-block]')!.dataset.block);
 }
 function release(event: FocusEvent) {
-  // 跨段导航会先挂载目标段。旧段卸载触发的失焦只能释放它自己。
+  // Navigation mounts the destination first. A late blur from the old block must release only that block.
   if (held.value === blockOf(event)) held.value = -1;
 }
 async function navigate(event: KeyboardEvent) {

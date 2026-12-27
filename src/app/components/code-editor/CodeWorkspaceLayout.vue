@@ -125,7 +125,7 @@ const props = defineProps<{
   vertical?: boolean;
 }>();
 const ratio = defineModel<number>('ratio', { default: 0.5 });
-// 两栏各保留 200px，放不下对照标题、行号和正文时暂时上下排列。放宽窗口后恢复用户比例和方向。
+// Each pane needs 200px for its header, gutter and code. Stack temporarily to preserve the requested split and ratio.
 const room = computed(() => mainWidth.value - (outline.value ? outlineSize.value + 6 : 0) - 6);
 const wide = computed(() => room.value >= 400);
 const stacked = computed(() => props.vertical || !wide.value);
@@ -201,7 +201,7 @@ function scrolled(event: Event) {
     pending.delete(key);
   }
 }
-// 大纲在分栏和首批声明就绪后自行接纳一次记录，随后由光标导航接管。
+// Restore the outline once its pane and first declarations are ready. Subsequent navigation follows the caret.
 function restoreOutlineTop() {
   return pending.delete('outlineTop') ? offsets.outlineTop : undefined;
 }
@@ -218,7 +218,7 @@ function restore(layout: CodeLayout) {
   treeWidth.value = layout.treeWidth;
   outlineWidth.value = layout.outlineWidth;
   panelHeight.value = layout.panelHeight;
-  // 窄窗沿用现有互斥规则。实际渲染尺寸由窗口约束，保留用户设置的宽屏尺寸。
+  // Apply panel visibility and size constraints locally so a narrow window preserves the saved wide layout.
   tree.value = layout.tree && (width.value >= 640 || layout.side !== 'files');
   outline.value = layout.outline && width.value >= 640 && (width.value >= 800 || !tree.value);
   for (const key of keys) {

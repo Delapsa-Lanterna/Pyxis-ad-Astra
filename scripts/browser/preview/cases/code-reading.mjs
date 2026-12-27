@@ -330,7 +330,7 @@ async function verifyMethodRows(page, frame, reopen) {
   assert.equal(await visible(main.body), 'void fire1051() {}');
   await main.swap();
   assert.deepEqual(await main.positions(), positions);
-  // 只读栏省略提示行，总高度只有主栏的一半。到达底部后交换回来仍按原文位置。
+  // Omitting hint rows halves the height of the read-only pane. Swapping back must restore the source line even at the bottom.
   await main.scroll.first().evaluate((el) => (el.scrollTop = el.scrollHeight - el.clientHeight - 7));
   const nearEnd = await main.positions();
   await main.swap();
