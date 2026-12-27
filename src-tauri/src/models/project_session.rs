@@ -1,4 +1,5 @@
 use super::collections::push_unique_all;
+use super::project_identity;
 use super::serde_fields::deserialize_non_empty_string;
 use super::{
     CsvTableKey, EntityKind, FileChangeRecord, FileVersion, GameScanWarning, ProjectSessionId,
@@ -23,6 +24,7 @@ pub struct ProjectManifest {
     pub entity_summaries: EntitySummaries,
     pub warnings: Vec<GameScanWarning>,
 }
+project_identity::impl_session_mod_scope_required!(ProjectManifest);
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectInvalidation {

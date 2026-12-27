@@ -1,5 +1,6 @@
-use super::super::model::{self, ProjectSession};
+use super::super::model::ProjectSession;
 use super::super::sources::SourceReader;
+use super::super::versions::{MISSIONS, project_paths};
 use crate::errors::AppResult;
 use crate::io;
 use crate::models::CsvTableKey;
@@ -83,26 +84,21 @@ pub(in crate::services::project) fn retain_session_sources(
         retain(relative, source.clone());
     }
 }
+
 pub(in crate::services::project) fn capture_project_versions(
     reader: &mut SourceReader,
 ) -> AppResult<()> {
-    let mut paths = vec![
-        "mod_info.json",
-        "data/world/factions/factions.csv",
-        "data/missions/mission_list.csv",
-    ];
-    paths.extend(model::csv_table_specs().iter().map(|spec| spec.rel_path));
-    for relative in paths {
+    for relative in project_paths() {
         if !reader.versions.contains_key(relative) {
             reader.stage_version(&reader.path(relative)?)?;
         }
     }
-    for path in reader.files("data/missions")? {
+    for path in reader.files(MISSIONS)? {
         if !reader.versions.contains_key(&reader.key(&path)) {
             reader.stage_version(&path)?;
         }
     }
-    let missions = reader.path("data/missions")?;
+    let missions = reader.path(MISSIONS)?;
     if missions.is_dir() {
         for entry in fs::read_dir(&missions)? {
             let entry = entry?;
@@ -125,11 +121,12 @@ pub(in crate::services::project) fn capture_changed_versions(
     reader.capture_changed_versions(paths)?;
     for relative in paths {
         if let Some(mission) = relative
-            .strip_prefix("data/missions/")
+            .strip_prefix(MISSIONS)
+            .and_then(|path| path.strip_prefix('/'))
             .and_then(|path| path.split('/').next())
             .filter(|name| *name != "mission_list.csv")
         {
-            let directory = format!("data/missions/{mission}");
+            let directory = format!("{MISSIONS}/{mission}");
             let path = reader.path(&directory)?;
             if path.is_dir() {
                 reader.capture_changed_versions(&[&directory])?;

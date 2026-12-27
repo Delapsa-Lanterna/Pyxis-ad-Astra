@@ -15,13 +15,14 @@ mod versions;
 pub(in crate::services) mod write;
 
 pub(crate) use performance::PerformanceTrace;
-pub(crate) use session::open_project_session_traced;
 pub(crate) use session::references::reference_updates;
 pub(crate) use session::references::{
     reference_revision, reference_sources, reference_sources_changed, set_reference_order,
     set_reference_sources,
 };
 pub(crate) use session::registered_manifests;
+#[cfg(windows)]
+pub(crate) use session::registry::bind_project_bridge;
 pub(crate) use session::registry::registered_mod_session;
 pub(crate) use session::registry::unregister_project_session;
 pub(crate) use session::source_refresh::refresh_core_session;
@@ -34,6 +35,7 @@ pub use session::{
     ensure_project_session_mod_root, hold_session_openings, invalidate_core_cache,
     invalidate_project_session, registered_session_ids,
 };
+pub(crate) use session::{open_project_session_traced, open_reader_session};
 pub(crate) use sources::SourceReadBatch;
 pub(crate) use sources::configure_persistent_index_cache;
 pub(crate) use sources::core::core_dir;

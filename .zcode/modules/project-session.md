@@ -20,7 +20,7 @@
 - `src-tauri/src/services/project/session.rs`：会话打开、关闭、内容更新与内部登记及就绪访问能力交付。
 - `src-tauri/src/services/project/session/`：会话授权、就绪访问、CSV 正式内容、引用及来源版本管理。
 - `src-tauri/src/services/project/test_support.rs`：项目测试工作区的会话、历史及 Core 缓存释放与异常退出验证。
-- `src-tauri/src/services/project/versions.rs`：会话已接纳来源的路径凭据投影。
+- `src-tauri/src/services/project/versions.rs`：正式来源路径、已接纳版本投影、跨进程来源复核和摘要范围。
 - `src-tauri/src/services/project/write/mod.rs`：写入业务实现登记及内部暂存入口。
 - `src-tauri/src/services/project_session.rs`：游戏根与 Mod 根授权、来源输入准备及会话范围核对。
 - `src/domain/project/entity-versions.ts`：保存目标版本捕获与关联表凭据交接。
@@ -36,6 +36,8 @@
 - `src-tauri/src/domain/csv_column_order.rs`：从唯一 CSV schema 提取标准列并维护补列顺序。
 - `src-tauri/src/domain/json_composition.rs`：正式来源组合消费的游戏 JSON 纯规则。
 - `src-tauri/src/io/mod.rs`：底层文件、路径及 changeset 能力导出。
+- `src-tauri/src/io/project_bridge.rs`：向授权项目的桌面进程发送一次经过约束的本地请求。
+- `src-tauri/src/io/project_ownership.rs`：跨进程物理目录占用和进程内共享凭据。
 - `src-tauri/src/models/collections.rs`：内容更新和失效范围的稳定去重追加。
 - `src-tauri/src/models/file_content.rs`：精确文档、原始格式、物理 CSV 行格及完整写入请求。
 - `src-tauri/src/models/file_value.rs`：64 位整数、浮点与 UTF-16 文字的精确值。
@@ -128,6 +130,8 @@
 
 ## 规范
 
+- 桌面打开须在读取前取得物理项目根的跨进程占用，同进程同根会话共享到最后释放。项目目录被替换后须拒绝旧会话的范围核对。
+- 外部读取会话显式授权项目和游戏根，独立读取不占用桌面写入权，来源及引用使用正式会话模型。
 - 保存接纳必须只刷新实际受影响表格的数量，规格数量消费受影响实体结果；同根会话共享本次字节及解析成果并分别保留稳定 CSV 行身份。
 - 同根最后一次注销必须先捕获最新会话来源快照，登记锁外写入工具缓存；缓存错误交付正式诊断，项目文件与历史维持实际提交状态。
 - 会话注册表必须在同一锁内移除登记并核对同根剩余 session，历史释放由项目同步消费注销结果。
@@ -150,6 +154,7 @@
 - 写后失效对无法解析的实体只发出该实体种类的 `id: null` scope，严禁阻断其它实体或扩大失效范围。
 - 初始化、缓存恢复和失效重建必须消费同一所属来源构造；每次内容更新中的受影响族去重且各构造一次。查询失效按实体种类与 ID、资源来源与相对路径去重，保持首次出现顺序，候选来源和关联范围按种类共享。船体与涂装变化同时刷新装配候选的名称和贴图，装配身份仍归装配文件枚举。
 - 多文件版本必须覆盖实际规格与所属 CSV、势力索引与授权规格、任务索引与任务目录；新建携带目标不存在凭据。
+- 外部计划须核对会话已接纳的所有版本。跨进程的来源摘要按重新打开时会加载的正式路径和有序引用计算，保留目录外的已登记势力、战役目录快照及配置来源。
 - 会话启动必须采集 `mod_info.json`、登记表格、实际装载业务文件及任务完整目录的版本；补扫范围必须由所属内容、目录发现规则及明确编辑目标交付，图片内容必须沿资源读取流程接纳。
 - 任务来源凭据必须共同覆盖目录、索引、描述文件和正文，明确确认的缺失文件参与目录内容核对。
 - 已读取编辑目标必须归当前会话登记，外部来源缺失保留正式路径，已执行删除及改名释放原目标登记。

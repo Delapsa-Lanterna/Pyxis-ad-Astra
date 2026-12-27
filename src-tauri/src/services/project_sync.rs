@@ -16,6 +16,9 @@ use crate::{diagnostics, io};
 use delivery::{DeliveryObserver, PreparedDelivery};
 use serde::Serialize;
 use serde_json::{Value, json};
+#[cfg(windows)]
+pub(crate) use source_changes::DesktopRequest;
+pub(crate) use source_changes::open_external_session;
 #[cfg(test)]
 use source_changes::{SOURCE_WATCHES, consume_core_batch, consume_source_batch};
 #[cfg(test)]
@@ -50,6 +53,7 @@ pub struct SaveTask {
     owner: String,
     root: String,
     submitted_root: String,
+    interactive: bool,
     session_id: Option<String>,
 }
 struct QueuedSave {
@@ -336,7 +340,28 @@ pub fn enqueue_save(
             "所属窗口或项目正在关闭",
         ));
     }
+    register_task(label, request_id, root, session_id, true)
+}
+
+/// A non-interactive owner cannot answer a desktop recovery or a missing-source prompt.
+/// Desktop callers already reserve and validate the windows before this admission.
+pub(crate) fn enqueue_reviewed(
+    request_id: String,
+    root: &str,
+    session_id: &str,
+) -> AppResult<Arc<SaveTask>> {
+    register_task("external", request_id, root, Some(session_id), false)
+}
+
+fn register_task(
+    label: &str,
+    request_id: String,
+    root: &str,
+    session_id: Option<&str>,
+    interactive: bool,
+) -> AppResult<Arc<SaveTask>> {
     let task = Arc::new(SaveTask {
+        interactive,
         id: request_id,
         owner: label.to_string(),
         root: root_key(root)?,
@@ -347,6 +372,12 @@ pub fn enqueue_save(
     let queue = saves.roots.entry(task.root.clone()).or_default();
     let progress = Progress::default();
     let first = queue.is_empty();
+    if !interactive && !first {
+        return Err(AppError::message(
+            "project.busy",
+            "There is already a queued save or source refresh for this project",
+        ));
+    }
     queue.push_back(QueuedSave {
         task: task.clone(),
         progress,
@@ -388,54 +419,59 @@ pub fn execute_queued<T: Serialize>(
         )
     };
     let started = Instant::now();
-    let recovery = task.clone();
-    let result = io::with_write_retry(
-        Path::new(event_root),
-        move |error| wait_retry(&recovery, error),
-        || {
-            let mut written = loop {
-                match action(&identities, &versions) {
-                    Err(AppError::SaveSourcesMissing { paths }) => {
-                        confirm_sources(task, paths.clone())?;
-                        io::accept_source_recreation(&task.root, paths)?;
-                    }
-                    result => break result?,
+    let mut run = || {
+        let mut written = loop {
+            match action(&identities, &versions) {
+                Err(AppError::SaveSourcesMissing { paths }) if task.interactive => {
+                    confirm_sources(task, paths.clone())?;
+                    io::accept_source_recreation(&task.root, paths)?;
                 }
-            };
-            match java_project::invalidate(event_root, &written.invalidation.paths) {
-                Ok(change) => written.java_project_change = change,
-                Err(error) => diagnostics::failure(
-                    "java_project.invalidation_failed",
-                    error,
-                    json!({"modRoot": event_root}),
-                ),
+                result => break result?,
             }
-            // A watcher may observe our own write. Keep its queue position and versions, but there is no window event.
-            if reason == "refresh" && written.session_updates.is_empty() {
-                return Ok((written, None));
-            }
-            // Serializing a receipt can block. Keep the root lease, never the shared queue lock.
-            let serialize = || {
-                delivery::prepare_frames(
-                    &task.id,
-                    CommittedWriteEvent {
-                        origin_window_label: &task.owner,
-                        mod_root: event_root,
-                        session_id,
-                        reason,
-                        result: &written,
-                    },
-                    observer.is_some(),
-                )
-            };
-            let event = if reason == "refresh" {
-                io::retry_write(&task.root, serialize)?
-            } else {
-                io::retry_committed(&task.root, CommittedStage::Delivery, serialize)?
-            };
-            Ok((written, Some(event)))
-        },
-    );
+        };
+        match java_project::invalidate(event_root, &written.invalidation.paths) {
+            Ok(change) => written.java_project_change = change,
+            Err(error) => diagnostics::failure(
+                "java_project.invalidation_failed",
+                error,
+                json!({"modRoot": event_root}),
+            ),
+        }
+        // A watcher may observe our own write. Keep its queue position and versions, but there is no window event.
+        if reason == "refresh" && written.session_updates.is_empty() {
+            return Ok((written, None));
+        }
+        // Serializing a receipt can block. Keep the root lease, never the shared queue lock.
+        let serialize = || {
+            delivery::prepare_frames(
+                &task.id,
+                CommittedWriteEvent {
+                    origin_window_label: &task.owner,
+                    mod_root: event_root,
+                    session_id,
+                    reason,
+                    result: &written,
+                },
+                observer.is_some(),
+            )
+        };
+        let event = if reason == "refresh" {
+            io::retry_write(&task.root, serialize)?
+        } else {
+            io::retry_committed(&task.root, CommittedStage::Delivery, serialize)?
+        };
+        Ok((written, Some(event)))
+    };
+    let result = if task.interactive {
+        let recovery = task.clone();
+        io::with_write_retry(
+            Path::new(event_root),
+            move |error| wait_retry(&recovery, error),
+            run,
+        )
+    } else {
+        io::acquire_root_write_lock(Path::new(event_root)).and_then(|_lease| run())
+    };
     diagnostics::debug("project.queue_read", || {
         format!(
             "requestId={} waitMs={} runMs={}",
@@ -811,6 +847,29 @@ mod tests {
     use std::{slice, thread};
     use tauri::Error;
     use tauri::ipc::InvokeResponseBody;
+
+    #[test]
+    fn reviewed_write_must_never_wait_behind_a_save_that_needs_user_input() {
+        let root = project_workspace("plan_must_decline_queue");
+        let path = root.to_string_lossy();
+        let first = enqueue("main", "active".into(), &path, None).unwrap();
+        let external = enqueue_reviewed("reviewed".into(), &path, "external-session");
+        execute_queued(&first, &path, None, "refresh", |_, _| {
+            Ok(WriteResult::from_changes(Vec::new()))
+        })
+        .unwrap();
+        if let Ok(task) = &external {
+            execute_queued(task, &path, None, "refresh", |_, _| {
+                Ok(WriteResult::from_changes(Vec::new()))
+            })
+            .unwrap();
+        }
+        root.close().unwrap();
+        assert_eq!(
+            external.err().map(|error| error.code()),
+            Some("project.busy")
+        );
+    }
 
     #[test]
     fn source_watch_status_publishes_changes_and_replays_the_current_snapshot() {

@@ -1,9 +1,14 @@
 use super::super::model::ProjectSession;
 use super::source_versions;
 use crate::errors::{AppError, AppResult};
+use crate::io::ProjectOwnership;
+#[cfg(windows)]
+use crate::io::{self, ConfirmPublish, ProjectBridge};
 use crate::models::ProjectSessionId;
 use crate::models::windows_path_key;
 use crate::services::project::model::ReferenceSnapshot;
+#[cfg(windows)]
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
@@ -14,6 +19,9 @@ pub(in crate::services::project) struct RegisteredSession {
     pub core_root: Option<String>,
     pub handle: Arc<Mutex<ProjectSession>>,
     pub reference: Option<Arc<ReferenceSnapshot>>,
+    pub ownership: Option<Arc<ProjectOwnership>>,
+    #[cfg(windows)]
+    pub(super) bridge: Option<Arc<ProjectBridge>>,
 }
 
 static PROJECT_SESSIONS: LazyLock<Mutex<BTreeMap<ProjectSessionId, RegisteredSession>>> =
@@ -44,6 +52,39 @@ pub(crate) fn session_handle(session_id: &str) -> AppResult<RegisteredSession> {
         )
     })
 }
+/// Share one listener over the lifetime of all desktop sessions on the same physical root.
+#[cfg(windows)]
+pub(crate) fn bind_project_bridge(
+    session_id: &str,
+    handler: impl Fn(u32, Value, ConfirmPublish) -> Value + Send + Sync + 'static,
+) -> AppResult<()> {
+    let mut entries = lock_registry()?;
+    let owner = entries
+        .get(session_id)
+        .and_then(|entry| entry.ownership.as_ref())
+        .ok_or_else(|| AppError::message("bridge.not_open", "No active desktop project"))?;
+    let existing = entries
+        .values()
+        .find(|entry| {
+            entry.bridge.is_some()
+                && entry
+                    .ownership
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, owner))
+        })
+        .and_then(|entry| entry.bridge.clone());
+    let bridge = if let Some(existing) = existing {
+        existing
+    } else {
+        Arc::new(io::start_project_bridge(owner, handler)?)
+    };
+    entries
+        .get_mut(session_id)
+        .expect("registered while locked")
+        .bridge = Some(bridge);
+    Ok(())
+}
+
 pub(crate) fn registered_mod_session(root: &str) -> AppResult<Option<String>> {
     let root = windows_path_key(root);
     Ok(lock_registry()?

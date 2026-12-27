@@ -1,6 +1,79 @@
-use super::model::ProjectSession;
+use super::model::{self, MISSION_LIST_REL_PATH, ProjectSession};
+use super::session::csv_tables;
+use crate::domain::entity_definitions::{ENTITY_SPEC_DEFINITIONS, FACTION_SPEC_DEFINITION};
+use crate::errors::AppResult;
+use crate::io::{self, FsRootBoundary};
 use crate::models::FileVersion;
+use std::collections::BTreeSet;
 use std::path::Path;
+
+const FACTION_INDEX: &str = "data/world/factions/factions.csv";
+pub(super) const MISSIONS: &str = "data/missions";
+
+pub(super) fn project_paths() -> impl Iterator<Item = &'static str> {
+    ["mod_info.json", FACTION_INDEX, MISSION_LIST_REL_PATH]
+        .into_iter()
+        .chain(model::csv_table_specs().iter().map(|spec| spec.rel_path))
+}
+
+// A removed index row may leave its file on disk and in the watch list.
+// Only resolve the retained index for projects with out-of-directory factions.
+fn indexed_factions(
+    session: &ProjectSession,
+    boundary: &FsRootBoundary,
+) -> AppResult<BTreeSet<String>> {
+    if session
+        .source_versions
+        .get(FACTION_INDEX)
+        .is_some_and(|version| version.fingerprint.is_none())
+        || !session.documents.keys().any(|relative| {
+            Path::new(relative).extension().is_some_and(|extension| {
+                extension.eq_ignore_ascii_case(FACTION_SPEC_DEFINITION.extension_without_dot())
+            }) && !FACTION_SPEC_DEFINITION.path_matches(relative)
+        })
+    {
+        return Ok(BTreeSet::new());
+    }
+    let table = csv_tables::read_retained_csv(session, FACTION_INDEX)?;
+    Ok(io::faction_index_entries(boundary, &table)?
+        .into_iter()
+        .map(|entry| io::forward_slash_relative_path(boundary.root(), &entry.path))
+        .collect())
+}
+
+/// Check every accepted version, including saved text and deleted files. For
+/// cross-process identity, retain only the sources loaded on project open.
+pub(super) fn verified_project_versions(
+    session: &ProjectSession,
+    boundary: &FsRootBoundary,
+) -> AppResult<Vec<FileVersion>> {
+    let versions = session
+        .source_versions
+        .values()
+        .cloned()
+        .collect::<Vec<_>>();
+    io::verify_versions(&session.manifest.mod_root, &versions)?;
+    let indexed = indexed_factions(session, boundary)?;
+    let loaded = |path: &str| {
+        // Each immediate mission directory version includes its complete tree.
+        path.rsplit_once('/')
+            .is_some_and(|(parent, _)| parent.eq_ignore_ascii_case(MISSIONS))
+            || indexed.contains(path)
+            || session.documents.contains_key(path)
+                && ENTITY_SPEC_DEFINITIONS.iter().any(|spec| {
+                    path.ends_with(spec.extension) && spec.path_matches(&path.to_ascii_lowercase())
+                })
+            || project_paths().any(|registered| path.eq_ignore_ascii_case(registered))
+    };
+    Ok(session
+        .source_versions
+        .keys()
+        .zip(versions)
+        .filter_map(|(path, version)| {
+            (version.fingerprint.is_some() && loaded(path)).then_some(version)
+        })
+        .collect())
+}
 
 pub(super) fn version_for_path(session: &ProjectSession, path: &str) -> FileVersion {
     session

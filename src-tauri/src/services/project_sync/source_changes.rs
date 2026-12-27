@@ -1,5 +1,7 @@
 use super::{SaveTask, enqueue, execute_queued, publish_reference_changes, saves};
 use crate::errors::{AppError, AppResult, ErrorDiagnostic};
+#[cfg(windows)]
+use crate::io::ConfirmPublish;
 use crate::io::FsRootBoundary;
 use crate::models::{
     CommittedSessionUpdate, EntityIdentityChange, ProjectManifest, ProjectSyncDelivery,
@@ -9,6 +11,8 @@ use crate::services::project::{PerformanceTrace, SourceReadBatch};
 use crate::services::source_watch::{self, SourceChangeBatch, SourceSubscription};
 use crate::services::{project, project_session, windows};
 use crate::{diagnostics, io, services};
+#[cfg(windows)]
+use serde_json::Value;
 use serde_json::json;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,6 +22,12 @@ use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::thread;
 use std::time::Instant;
 use tauri::AppHandle;
+#[cfg(windows)]
+use tauri::Manager;
+
+/// Application assembly supplies the local request handler; session services own only its lifetime.
+#[cfg(windows)]
+pub(crate) struct DesktopRequest(pub fn(&AppHandle, &str, u32, Value, ConfirmPublish) -> Value);
 
 #[cfg(test)]
 #[path = "source_rename_tests.rs"]
@@ -147,15 +157,54 @@ pub fn open_project_session(
     core: Option<&str>,
 ) -> AppResult<ProjectManifest> {
     let (root, core) = project_session::resolve_project_session_roots(app, mod_root, core)?;
-    let subscription = begin_source_watch(&root);
-    let core_subscription = core.as_deref().map(|root| {
+    let manifest = open_session(&root, core.as_deref(), false)?;
+    #[cfg(windows)]
+    if let Some(handler) = app.try_state::<DesktopRequest>() {
+        let execute = handler.0;
+        let application = app.clone();
+        let root = manifest.mod_root.clone();
+        if let Err(error) =
+            project::bind_project_bridge(&manifest.session_id, move |pid, request, confirm| {
+                execute(&application, &root, pid, request, confirm)
+            })
+        {
+            diagnostics::failure(
+                "bridge.start_failed",
+                error,
+                json!({"project":manifest.mod_root}),
+            );
+        }
+    }
+    Ok(manifest)
+}
+
+/// A persistent external reader observes the same invalidations as the desktop.
+pub(crate) fn open_external_session(
+    root: &Path,
+    game: Option<&Path>,
+    watch: bool,
+) -> AppResult<ProjectManifest> {
+    if watch {
+        open_session(root, game, true)
+    } else {
+        project::open_reader_session(root, game)
+    }
+}
+
+fn open_session(root: &Path, core: Option<&Path>, reader: bool) -> AppResult<ProjectManifest> {
+    let subscription = begin_source_watch(root);
+    let core_subscription = core.map(|root| {
         project::core_dir(&root.to_string_lossy()).and_then(|root| begin_source_watch(&root))
     });
-    let manifest = project::open_project_session_traced(
-        &root,
-        core.as_deref(),
-        &mut PerformanceTrace::new("project.openSession"),
-    )?;
+    let manifest = if reader {
+        project::open_reader_session(root, core)?
+    } else {
+        project::open_project_session_traced(
+            root,
+            core,
+            &mut PerformanceTrace::new("project.openSession"),
+        )?
+    };
     if let Err(error) = subscription.and_then(|subscription| {
         retain_source_watch(
             manifest.session_id.clone(),

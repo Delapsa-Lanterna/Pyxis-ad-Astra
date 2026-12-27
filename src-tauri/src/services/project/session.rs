@@ -10,7 +10,7 @@ use crate::domain::entity_definitions::{
     WEAPON_SPEC_DEFINITION, csv_id_active,
 };
 use crate::errors::{AppError, AppResult};
-use crate::io::{self, FsRootBoundary};
+use crate::io::{self, FsRootBoundary, ProjectOwnership};
 use crate::models::{
     self, EntityKind, EntitySummaries, FileChangeRecord, ProjectManifest, ResourceSource,
     SessionContentUpdate, TableSummary,
@@ -61,7 +61,19 @@ pub fn ensure_project_session_mod_root(id: &str, root: &str) -> AppResult<()> {
     let registered = session_handle(id)?;
     let expected = FsRootBoundary::new(Path::new(&registered.root), "registered root")?;
     let actual = FsRootBoundary::new(Path::new(root), "requested root")?;
-    if expected.root() != actual.root() {
+    // The original directory can have been renamed and replaced under the same path.
+    let current = if registered.ownership.is_some() {
+        io::try_claim_project(actual.root())?
+    } else {
+        None
+    };
+    if expected.root() != actual.root()
+        || registered.ownership.as_ref().is_some_and(|owned| {
+            !current
+                .as_ref()
+                .is_some_and(|claim| Arc::ptr_eq(claim, owned))
+        })
+    {
         return Err(AppError::message(
             "session.mod_root_mismatch",
             format!("session {id} does not own mod root: {root}"),
@@ -135,6 +147,28 @@ pub(crate) fn open_project_session_traced(
     game: Option<&Path>,
     trace: &mut PerformanceTrace,
 ) -> AppResult<ProjectManifest> {
+    let authorized = FsRootBoundary::new(root, "mod root")?;
+    let ownership = io::try_claim_project(authorized.root())?
+        .ok_or_else(|| AppError::message("project.busy", "其他进程正在使用该项目").at_path(root))?;
+    register_session(authorized.root(), game, trace, Some(ownership))
+}
+
+/// External readers share the same project model without taking the desktop writer's lease.
+pub(crate) fn open_reader_session(root: &Path, game: Option<&Path>) -> AppResult<ProjectManifest> {
+    register_session(
+        root,
+        game,
+        &mut PerformanceTrace::new("project.openReader"),
+        None,
+    )
+}
+
+fn register_session(
+    root: &Path,
+    game: Option<&Path>,
+    trace: &mut PerformanceTrace,
+    ownership: Option<Arc<ProjectOwnership>>,
+) -> AppResult<ProjectManifest> {
     if CLOSING.load(Ordering::Acquire) {
         return Err(AppError::message(
             "session.application_closing",
@@ -165,6 +199,9 @@ pub(crate) fn open_project_session_traced(
             }),
             handle: Arc::new(Mutex::new(session)),
             reference: None,
+            ownership,
+            #[cfg(windows)]
+            bridge: None,
         },
     );
     Ok(manifest)
