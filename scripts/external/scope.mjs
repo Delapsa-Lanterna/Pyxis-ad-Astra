@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -246,9 +246,41 @@ async function inspection(run, cwd) {
 }
 
 /** @param {Run} run @param {string} cwd */
+async function rollback(run, cwd) {
+  if (process.platform !== 'win32') return;
+  const root = join(cwd, 'rollback');
+  await mod(root, 'rollback');
+  const file = join(root, 'blocked.txt');
+  await writeFile(file, 'x', { flag: 'wx' });
+  const before = (await readdir(root)).sort();
+  const permissions = (await stat(file)).mode;
+  const base = ['--project', root, '--stdin', '--json'];
+  const { version } = JSON.parse(await run(['cli', 'file', 'read', ...base], { input: { path: 'blocked.txt' } }));
+  const operations = [
+    { operation: 'file_create', path: 'made/inside/a.txt', text: 'new', confirm: true },
+    { operation: 'text_edit', path: 'blocked.txt', version, edits: [{ start: 0, end: 1, expected: 'x', text: 'y' }] },
+  ];
+  try {
+    await chmod(file, 0o444);
+    const plan = JSON.parse(await run(['cli', 'change', 'plan', ...base], { input: { operations } }));
+    assert.equal(plan.files[0].path, 'made/inside/a.txt');
+    await run(['cli', 'change', 'apply', ...base, '--access', 'apply'], {
+      input: { operations, planId: plan.planId },
+      expectedError: 'io.unexpected',
+    });
+  } finally {
+    await chmod(file, permissions);
+  }
+  assert.equal(await readFile(file, 'utf8'), 'x');
+  assert.deepEqual((await readdir(root)).sort(), before);
+  const list = JSON.parse(await run(['cli', 'file', 'list', ...base], { input: { recursive: true } }));
+  assert.ok(list.entries.every((/** @type {{path:string}} */ item) => item.path !== 'made' && !item.path.startsWith('made/')));
+}
+
+/** @param {Run} run @param {string} cwd */
 export async function scope(run, cwd) {
   const failures = [];
-  for (const scenario of [scopes, grants, refresh, handoff, replacedProject, sequentialWrites, inspection]) {
+  for (const scenario of [scopes, grants, refresh, handoff, replacedProject, sequentialWrites, inspection, rollback]) {
     try {
       await scenario(run, cwd);
     } catch (error) {

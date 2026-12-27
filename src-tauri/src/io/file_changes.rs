@@ -34,7 +34,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 mod directory;
-use directory::DirectoryPublication;
+use directory::{CreatedParents, DirectoryPublication};
 
 static ROOT_WRITE_COORDINATORS: LazyLock<Mutex<BTreeMap<String, Weak<RootWriteCoordinator>>>> =
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
@@ -701,19 +701,21 @@ fn apply_transaction_changes(
     };
     let changes = &directed;
     let mut directories = BTreeMap::new();
+    let mut parents = CreatedParents::default();
     let mut result = (|| {
         // Stage all trees before changing a mission list or any other public path.
         for (index, change) in changes.iter().enumerate() {
             if matches!(change.kind, FileChangeKind::Directory) {
                 lease.paths.clear();
                 validate_change_boundary(&lease.root, change)?;
+                parents.prepare(lease, &change.after_path)?;
                 directories
                     .entry(index)
                     .or_insert(DirectoryPublication::reserve(change)?)
                     .prepare(change)?;
             }
         }
-        apply_steps(changes, lease, &mut directories)
+        apply_steps(changes, lease, &mut directories, &mut parents)
     })();
     let committed = result.is_ok();
     for (index, mut directory) in directories {
@@ -721,6 +723,7 @@ fn apply_transaction_changes(
             lease.files.lock().expect("owned source capture").clear();
             lease.paths.clear();
             let boundary = validate_change_root(&lease.root)?;
+            parents.verify(&changes[index].after_path)?;
             directory.release(&boundary, &changes[index], committed)
         };
         let cleanup = if committed {
@@ -735,6 +738,14 @@ fn apply_transaction_changes(
             });
         }
     }
+    // Temporary trees may still occupy a new parent until their release above.
+    let result = result.map_err(|error| {
+        if committed {
+            error
+        } else {
+            parents.rollback(lease, error)
+        }
+    });
     lease.files.lock().expect("owned source capture").clear();
     lease.paths.clear();
     result
@@ -744,6 +755,7 @@ fn apply_steps(
     changes: &[FileChangeRecord],
     lease: &RootWriteLease,
     directories: &mut BTreeMap<usize, DirectoryPublication>,
+    parents: &mut CreatedParents,
 ) -> AppResult<()> {
     let rollback = changes
         .iter()
@@ -804,7 +816,11 @@ fn apply_steps(
             // A conflict observed before applying a step belongs to the external writer.
             lease.paths.clear();
             validate_change_boundary(&lease.root, change)?;
+            if matches!(change.kind, FileChangeKind::File) && change.after_exists {
+                parents.prepare(lease, &change.after_path)?;
+            }
             apply_one(change, directories.get_mut(&index), &mut started, || {
+                parents.verify(&change.after_path)?;
                 verify_step(lease, change, change)
             })
         })();
@@ -828,9 +844,11 @@ fn apply_steps(
                         if let Some(directory) = directories.get_mut(&applied_index) {
                             let change = &changes[applied_index];
                             validate_change_boundary(&lease.root, change)?;
+                            parents.verify(&change.after_path)?;
                             return directory.restore(change);
                         }
                         validate_change_boundary(&lease.root, original)?;
+                        parents.verify(&original.after_path)?;
                         let current = build_current_state(Path::new(&original.after_path))?;
                         if matches_output(&current, original)
                             && original.before_path == original.after_path
@@ -1189,9 +1207,6 @@ fn apply_file_change(
             "changeset missing file content",
         ));
     };
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
     publish_bytes(path, &bytes, || {
         let exists = verify()?;
         if source != path && exists {
@@ -2024,6 +2039,9 @@ mod tests {
         fs::set_permissions(&target, locked).unwrap();
         let mut builder = FileChangeSetBuilder::new(&root).unwrap();
         builder
+            .text_file("made/inside/a.txt", Some("created".into()))
+            .unwrap();
+        builder
             .text_file("original.txt", Some("after".into()))
             .unwrap();
         let result = builder.apply();
@@ -2125,6 +2143,179 @@ mod tests {
         assert!(held.is_dir());
         fs::rename(&held, &root).unwrap();
         assert!(!root.join("created.txt").exists());
+        root.close().unwrap();
+    }
+
+    #[test]
+    fn failed_publication_removes_new_parents_but_keeps_existing_and_populated_directories() {
+        let root = project_workspace("rollback_created_parents");
+        fs::create_dir(root.join("existing")).unwrap();
+        fs::write(root.join("original.txt"), "before").unwrap();
+        let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+        for name in [
+            "existing/made/inside/a.txt",
+            "existing/made/inside/b.txt",
+            "shared/inside/own.txt",
+        ] {
+            builder.text_file(name, Some("created".into())).unwrap();
+        }
+        builder
+            .rename_text_file("original.txt", "moved/nested/next.txt", "after".into())
+            .unwrap();
+        builder.text_file("last.txt", Some("last".into())).unwrap();
+        let shared = root.join("shared/inside/external.txt");
+        FILE_STEP.with(|step| {
+            *step.borrow_mut() = Some(Box::new(move |index, change| {
+                if index == 4 {
+                    fs::write(&shared, "external")?;
+                    fs::write(&change.after_path, "conflict")?;
+                }
+                Ok(())
+            }))
+        });
+        let error = builder.apply().unwrap_err();
+        FILE_STEP.with(|step| *step.borrow_mut() = None);
+        assert_eq!(error.code(), "write.version_conflict");
+        assert_eq!(fs::read(root.join("original.txt")).unwrap(), b"before");
+        assert_eq!(fs::read(root.join("last.txt")).unwrap(), b"conflict");
+        assert_eq!(
+            fs::read(root.join("shared/inside/external.txt")).unwrap(),
+            b"external"
+        );
+        assert!(!root.join("shared/inside/own.txt").exists());
+        assert!(root.join("existing").is_dir());
+        assert!(!root.join("existing/made").exists());
+        assert!(!root.join("moved").exists());
+        root.close().unwrap();
+    }
+
+    #[test]
+    fn failed_publication_reclaims_parents_before_the_first_handoff() {
+        let root = project_workspace("rollback_before_handoff");
+        fs::write(root.join("original.txt"), "before").unwrap();
+        let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+        builder
+            .rename_text_file("original.txt", "made/nested/next.txt", "after".into())
+            .unwrap();
+        fs::remove_file(root.join("original.txt")).unwrap();
+        assert_eq!(
+            builder.apply().unwrap_err().code(),
+            "write.version_conflict"
+        );
+        assert!(!root.join("made").exists());
+        root.close().unwrap();
+    }
+
+    #[test]
+    fn failed_publication_leaves_replacement_directories_and_their_new_identical_files_intact() {
+        for replacement in [false, true] {
+            let root = project_workspace("rollback_replaced_parent");
+            let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+            builder
+                .text_file("made/nested/file.txt", Some("same".into()))
+                .unwrap();
+            builder.text_file("last.txt", Some("last".into())).unwrap();
+            let nested = root.join("made/nested");
+            let original = root.join("held");
+            FILE_STEP.with(|step| {
+                *step.borrow_mut() = Some(Box::new(move |index, change| {
+                    if index == 1 {
+                        fs::rename(&nested, &original)?;
+                        fs::create_dir(&nested)?;
+                        if replacement {
+                            fs::write(nested.join("file.txt"), "same")?;
+                        }
+                        fs::write(&change.after_path, "conflict")?;
+                    }
+                    Ok(())
+                }))
+            });
+            let error = builder.apply().unwrap_err();
+            FILE_STEP.with(|step| *step.borrow_mut() = None);
+            assert_eq!(error.code(), "write.version_conflict");
+            assert_eq!(fs::read(root.join("held/file.txt")).unwrap(), b"same");
+            assert!(root.join("made/nested").is_dir());
+            assert_eq!(root.join("made/nested/file.txt").exists(), replacement);
+            root.close().unwrap();
+        }
+    }
+
+    #[test]
+    fn failed_publication_reclaims_parents_of_staged_and_published_trees() {
+        for stage in [Step::Member(0), Step::Prepared, Step::Published] {
+            let root = project_workspace("rollback_staged_parents");
+            fs::create_dir(root.join("old")).unwrap();
+            fs::write(root.join("old/member"), "original").unwrap();
+            let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+            let files = builder.directory_files("old").unwrap();
+            builder
+                .rename_directory("old", "made/inside/new", files)
+                .unwrap();
+            DIRECTORY_STEP.with(|hook| {
+                *hook.borrow_mut() = Some(Box::new(move |_, at| {
+                    if at == stage {
+                        return Err(AppError::message(
+                            "fixture.directory_failure",
+                            "staged failure",
+                        ));
+                    }
+                    Ok(())
+                }));
+            });
+            let error = builder.apply().unwrap_err();
+            DIRECTORY_STEP.with(|hook| *hook.borrow_mut() = None);
+            assert_eq!(error.code(), "fixture.directory_failure");
+            assert_eq!(fs::read(root.join("old/member")).unwrap(), b"original");
+            assert!(!root.join("made").exists(), "{stage:?}");
+            root.close().unwrap();
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_publication_retries_parent_cleanup_after_the_file_was_restored() {
+        let root = project_workspace("rollback_locked_parent");
+        let parent = root.join("made/inside");
+        let locked = Arc::new(Mutex::new(None));
+        let lock = locked.clone();
+        let path = parent.clone();
+        FILE_STEP.with(|step| {
+            *step.borrow_mut() = Some(Box::new(move |index, change| {
+                if index == 1 {
+                    let file = File::options()
+                        .read(true)
+                        .share_mode(1)
+                        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+                        .open(&path)?;
+                    *lock.lock().unwrap() = Some(file);
+                    fs::write(&change.after_path, "external")?;
+                }
+                Ok(())
+            }))
+        });
+        let retries = Arc::new(AtomicUsize::new(0));
+        let count = retries.clone();
+        let result = with_write_retry(
+            &root,
+            move |error| {
+                assert_eq!(count.fetch_add(1, Ordering::SeqCst), 0, "{error}");
+                assert!(error.committed_stage().is_none());
+                assert_eq!(fs::read_dir(&parent)?.count(), 0);
+                drop(locked.lock().unwrap().take().unwrap());
+                Ok(())
+            },
+            || {
+                let mut builder = FileChangeSetBuilder::new(&root)?;
+                builder.text_file("made/inside/first.txt", Some("created".into()))?;
+                builder.text_file("last.txt", Some("last".into()))?;
+                builder.apply()
+            },
+        );
+        FILE_STEP.with(|step| *step.borrow_mut() = None);
+        assert_eq!(result.unwrap_err().code(), "write.version_conflict");
+        assert_eq!(retries.load(Ordering::SeqCst), 1);
+        assert!(!root.join("made").exists());
+        assert_eq!(fs::read(root.join("last.txt")).unwrap(), b"external");
         root.close().unwrap();
     }
 
