@@ -33,24 +33,8 @@ const restoreEndings = StateEffect.define<Omit<TextContent, 'text'>>();
 function lineEndingEffect({ endings, newline, uniform }: TextContent) {
   return restoreEndings.of({ endings, newline, uniform });
 }
-const restorePosition = StateEffect.define<object>();
-const capturedPositions = new WeakSet<object>();
-const historyPosition = StateField.define<object>({
-  create: () => ({}),
-  update(position, transaction) {
-    // Group inverses are ordered from the latest edit back to the earliest.
-    for (let i = transaction.effects.length - 1; i >= 0; i--) {
-      const effect = transaction.effects[i]!;
-      if (effect.is(restorePosition)) return effect.value;
-    }
-    return transaction.docChanged || transaction.isUserEvent('input.refactor') ? {} : position;
-  },
-});
-export function textHistoryPosition(state: EditorState) {
-  const position = state.field(historyPosition);
-  capturedPositions.add(position);
-  return position;
-}
+// A link belongs to one isolated native undo event, including a move with no text edits.
+const historyLink = StateEffect.define<object>();
 export function newlineLabel(value: TextContent) {
   if (!value.uniform) {
     const first = value.endings.sliceString(0, 1);
@@ -82,7 +66,7 @@ const contentField = StateField.define<TextContent>({
   },
 });
 // Reviewed source edits carry exact UTF-16 offsets and separators. Keep them in one undo event.
-export function textSourceTransaction(state: EditorState, edits: readonly { from: number; to: number; text: string }[]) {
+export function textSourceTransaction(state: EditorState, edits: readonly { from: number; to: number; text: string }[], link?: object) {
   const original = state.field(contentField);
   let endings = original.endings,
     shift = 0,
@@ -103,10 +87,13 @@ export function textSourceTransaction(state: EditorState, edits: readonly { from
     if (inserted.endings.length && (!inserted.uniform || inserted.newline !== original.newline)) uniform = false;
     return { from, to, insert: inserted.text };
   });
+  const effects: StateEffect<unknown>[] = [];
+  if (endings !== original.endings)
+    effects.push(restoreEndings.of({ endings, uniform, newline: separators[endings.sliceString(0, 1)] ?? '\n' }));
+  if (link) effects.push(historyLink.of(link));
   return state.update({
     changes,
-    effects:
-      endings === original.endings ? [] : restoreEndings.of({ endings, uniform, newline: separators[endings.sliceString(0, 1)] ?? '\n' }),
+    effects,
     annotations: [isolateHistory.of('full'), Transaction.userEvent.of('input.refactor')],
   });
 }
@@ -149,7 +136,6 @@ export function createTextDocument(
       doc: value.value.text,
       extensions: [
         contentField.init(() => value.value),
-        historyPosition,
         retained,
         textSearchFeatures,
         language.of(languageAttached ? textLanguageFeatures(path?.value, value.value.text) : []),
@@ -168,10 +154,7 @@ export function createTextDocument(
         invertedEffects.of((transaction) => {
           const before = transaction.startState.field(contentField),
             after = transaction.state.field(contentField);
-          const effects: StateEffect<unknown>[] = [];
-          const position = transaction.startState.field(historyPosition);
-          if (capturedPositions.has(position) && position !== transaction.state.field(historyPosition))
-            effects.push(restorePosition.of(position));
+          const effects: StateEffect<unknown>[] = transaction.effects.filter((effect) => effect.is(historyLink));
           if (before.endings !== after.endings || before.newline !== after.newline) effects.push(lineEndingEffect(before));
           return effects;
         }),
@@ -200,6 +183,24 @@ export function createTextDocument(
       value.value = content;
       changed?.();
     }
+  }
+  function prepareHistory(backwards: boolean) {
+    if (!state.value.field(retained, false)?.[backwards ? 'undo' : 'redo']) return;
+    let next: Transaction | undefined;
+    (backwards ? undo : redo)({
+      state: state.value,
+      dispatch: (tr) => {
+        next = tr;
+      },
+    });
+    if (!next) return;
+    return { transaction: next, link: next.effects.find((effect) => effect.is(historyLink))?.value };
+  }
+  function replay(backwards: boolean) {
+    const step = prepareHistory(backwards);
+    if (!step || step.link) return false;
+    dispatch(step.transaction);
+    return true;
   }
   const stopValue = watch(
     value,
@@ -295,8 +296,9 @@ export function createTextDocument(
     },
     canUndo: computed(() => (state.value.field(retained, false)?.undo ?? 0) > 0),
     canRedo: computed(() => (state.value.field(retained, false)?.redo ?? 0) > 0),
-    undo: () => !!state.value.field(retained, false)?.undo && undo({ state: state.value, dispatch }),
-    redo: () => !!state.value.field(retained, false)?.redo && redo({ state: state.value, dispatch }),
+    prepareHistory,
+    undo: () => replay(true),
+    redo: () => replay(false),
     separateHistory() {
       dispatch(state.value.update({ annotations: isolateHistory.of('full') }));
     },

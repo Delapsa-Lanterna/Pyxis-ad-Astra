@@ -99,8 +99,8 @@ export function createTextFile(
       setText: (text: string) => {
         if (!readOnly) document.replaceSource(text);
       },
-      undo: () => !readOnly && (group.value?.undo() || document.undo()),
-      redo: () => !readOnly && (group.value?.redo() || document.redo()),
+      undo: () => !readOnly && (group.value ? group.value.undo() : document.undo()),
+      redo: () => !readOnly && (group.value ? group.value.redo() : document.redo()),
       dispose() {
         if (released) return;
         released = true;

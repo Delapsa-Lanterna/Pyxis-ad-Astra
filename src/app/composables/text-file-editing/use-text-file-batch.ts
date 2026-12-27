@@ -1,4 +1,4 @@
-import { onScopeDispose, watch } from 'vue';
+import { onScopeDispose } from 'vue';
 import type { SaveGroup } from '@/stores/save-command.store';
 import type { TextFile } from './use-text-file';
 import type { TextFiles } from './text-files';
@@ -6,18 +6,11 @@ import type { TextFileEdits, FileVersion } from '@/shared/types';
 import { beginSavedWrite, settleSavedContent } from '@/orchestrators/project-sync.orchestrator';
 import { saveTextBatch } from '@/services/text-file-editing.service';
 import { withFileTargets } from '@/orchestrators/window-identity.orchestrator';
-import {
-  textSourceTransaction,
-  readTextContent,
-  sameTextContent,
-  textHistoryPosition,
-  writeTextContent,
-} from '@/shared/runtime/text-document';
+import { textSourceTransaction, readTextContent, sameTextContent, writeTextContent } from '@/shared/runtime/text-document';
 import { normalizeFsPath, pathBelongsToRoot } from '@/shared/lib/paths';
 import { AppError } from '@/shared/lib/errors';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import type { DocumentSaveResult } from '@/shared/runtime/document-editor';
-import { useSettingsStore } from '@/stores/settings.store';
 
 // Native writes can finish together while their ordered deliveries are still queued in this window.
 export async function textFilesAccepted(files: TextFile[], root: string) {
@@ -26,19 +19,13 @@ export async function textFilesAccepted(files: TextFile[], root: string) {
 }
 
 export function useTextFileBatch(host: TextFiles, owner: { sessionId: string; modRoot: string }) {
-  const settings = useSettingsStore();
-  const closedUndo = new WeakSet<object>(),
-    closedRedo = new WeakSet<object>();
-  type Snapshot = Map<TextFile, { position: object; path: string }>;
-  const undoStack: { before: Snapshot; after: Snapshot }[] = [],
-    redoStack: typeof undoStack = [];
+  // The native history owns each operation. Remaining tabs must never keep a closed file alive.
+  const batches = new WeakMap<object, { file: WeakRef<TextFile>; before: string; after: string | null }[]>();
   let revision = 0;
   const groups = new Map<TextFile, SaveGroup & { files: Set<TextFile> }>();
   let pending: Promise<DocumentSaveResult> | undefined;
   let saving = new Set<TextFile>();
   const error = (message: string) => new AppError(message, { action: 'text-file-batch' });
-  const capture = (files: Iterable<TextFile>): Snapshot =>
-    new Map([...files].map((file) => [file, { position: textHistoryPosition(file.document.state.value), path: file.path.value }]));
   function related(file: TextFile) {
     return new Set([file, ...(groups.get(file)?.files ?? [])]);
   }
@@ -53,40 +40,47 @@ export function useTextFileBatch(host: TextFiles, owner: { sessionId: string; mo
   function separate(files: Iterable<TextFile>) {
     for (const file of files) groups.delete(file);
   }
-  function history(file: TextFile, backwards: boolean) {
-    const available = (member: TextFile) => (backwards ? member.document.canUndo.value : member.document.canRedo.value);
-    if (!available(file)) return false;
-    if ((backwards ? closedUndo : closedRedo).has(textHistoryPosition(file.document.state.value)))
-      throw error('整批操作的关联文件已关闭，请重新打开文件后生成修改');
-    const stack = backwards ? undoStack : redoStack;
-    const index = stack.findLastIndex((entry) => entry.before.has(file)),
-      entry = stack[index];
-    if (!entry) return false;
-    const expected = backwards ? entry.after : entry.before;
-    if (expected.get(file)!.position !== textHistoryPosition(file.document.state.value)) return false;
-    if (
-      pending ||
-      [...expected].some(
-        ([member, saved]) =>
-          !host.documents.includes(member) || !available(member) || saved.position !== textHistoryPosition(member.document.state.value),
-      )
-    )
-      throw error('关联文件已继续编辑，请先撤销后续修改再撤销整批操作');
-    stack.splice(index, 1);
-    const destination = backwards ? entry.before : entry.after;
-    for (const [member, saved] of destination) {
-      if (backwards) member.document.undo();
-      else member.document.redo();
-      member.pendingPath.value = saved.path === member.session.currentTarget.value?.path ? null : saved.path;
+  function checkTargets(selected: { document: TextFile; target: string | null }[]) {
+    if (selected.some(({ target }) => target)) {
+      const occupied = new Map<string, TextFile>();
+      for (const file of host.documents) {
+        occupied.set(file.pathKey.value, file);
+        const source = file.session.currentTarget.value?.path;
+        if (source) occupied.set(normalizeFsPath(source), file);
+      }
+      for (const { document, target } of selected)
+        if (target) {
+          const key = normalizeFsPath(target);
+          if (occupied.has(key) && occupied.get(key) !== document) throw error('目标路径已被其他文件占用 ' + target);
+          occupied.set(key, document);
+        }
     }
-    associate(destination.keys());
-    (backwards ? redoStack : undoStack).push(entry);
-    return true;
   }
-  function removeHistory(files: Set<TextFile>) {
-    for (const stack of [undoStack, redoStack])
-      for (let index = stack.length - 1; index >= 0; index--)
-        if ([...stack[index]!.before.keys()].some((file) => files.has(file))) stack.splice(index, 1);
+  function history(file: TextFile, backwards: boolean) {
+    const step = file.document.prepareHistory(backwards);
+    if (!step) return false;
+    const { link } = step;
+    if (!link) {
+      file.document.dispatch(step.transaction);
+      return true;
+    }
+    const members = batches.get(link);
+    if (!members) throw error('整批操作的关联文件已关闭，请重新打开文件后生成修改');
+    const open = new Set(host.documents);
+    const prepared = members.map(({ file: ref, before, after }) => {
+      const document = ref.deref();
+      if (!document || !open.has(document)) throw error('整批操作的关联文件已关闭，请重新打开文件后生成修改');
+      const next = document === file ? step : document.document.prepareHistory(backwards);
+      if (pending || next?.link !== link) throw error('关联文件已继续编辑，请先撤销后续修改再撤销整批操作');
+      return { document, transaction: next.transaction, target: backwards && after ? before : after };
+    });
+    checkTargets(prepared);
+    for (const { document, transaction, target } of prepared) {
+      document.document.dispatch(transaction);
+      if (target) document.pendingPath.value = target === document.session.currentTarget.value?.path ? null : target;
+    }
+    associate(prepared.map(({ document }) => document));
+    return true;
   }
   function discard(file: TextFile) {
     const files = related(file);
@@ -96,7 +90,6 @@ export function useTextFileBatch(host: TextFiles, owner: { sessionId: string; mo
       member.group.value = null;
     }
     separate(files);
-    removeHistory(files);
   }
   function save(file: TextFile): Promise<DocumentSaveResult> {
     if (pending) return saving.has(file) ? pending : pending.then(() => save(file));
@@ -221,31 +214,19 @@ export function useTextFileBatch(host: TextFiles, owner: { sessionId: string; mo
         !sameTextContent(document.document.content.value, readTextContent(change.source))
       )
         throw error('草稿已变化，请重新生成修改');
-    if (selected.some(({ change }) => change.target)) {
-      const occupied = new Map<string, TextFile>();
-      for (const file of host.documents) {
-        occupied.set(file.pathKey.value, file);
-        const source = file.session.currentTarget.value?.path;
-        if (source) occupied.set(normalizeFsPath(source), file);
-      }
-      for (const { document, change } of selected)
-        if (change.target) {
-          const key = normalizeFsPath(change.target);
-          if (occupied.has(key) && occupied.get(key) !== document) throw error('目标路径已被其他文件占用 ' + change.target);
-          occupied.set(key, document);
-        }
-    }
-    const files = new Set(selected.map(({ document }) => document)),
-      before = capture(files);
-    const prepared = selected.map(({ document, change }) => textSourceTransaction(document.document.state.value, change.edits));
+    checkTargets(selected.map(({ document, change }) => ({ document, target: change.target })));
+    const files = new Set(selected.map(({ document }) => document));
+    const link = {};
+    const prepared = selected.map(({ document, change }) => textSourceTransaction(document.document.state.value, change.edits, link));
+    batches.set(
+      link,
+      selected.map(({ document, path, change }) => ({ file: new WeakRef(document), before: path, after: change.target })),
+    );
     for (const [index, { document, change }] of selected.entries()) {
       document.document.dispatch(prepared[index]!);
       if (change.target) document.pendingPath.value = change.target;
     }
     associate(files);
-    undoStack.push({ before, after: capture(files) });
-    undoStack.splice(0, Math.max(0, undoStack.length - settings.editHistoryLimit));
-    redoStack.length = 0;
     for (const file of files)
       file.group.value = {
         saveGroup: () => groups.get(file),
@@ -255,24 +236,19 @@ export function useTextFileBatch(host: TextFiles, owner: { sessionId: string; mo
             member.pendingPath.value ? member.session.currentTarget.value!.path + ' → ' + member.pendingPath.value : member.path.value,
           ),
         release() {
-          for (const [stack, positions, boundary] of [
-            [undoStack, 'after', closedUndo],
-            [redoStack, 'before', closedRedo],
-          ] as const)
-            for (const entry of stack)
-              if (entry.before.has(file)) for (const [member, saved] of entry[positions]) if (member !== file) boundary.add(saved.position);
-          removeHistory(new Set([file]));
           separate(related(file));
           file.group.value = null;
         },
         capture() {
-          const snapshot = capture(related(file));
+          const snapshot = [...related(file)].map((member) => ({
+            member,
+            path: member.path.value,
+            draft: member.session.draftValue.value,
+          }));
           return () =>
-            [...snapshot].every(
-              ([member, saved]) =>
-                host.documents.includes(member) &&
-                saved.path === member.path.value &&
-                saved.position === textHistoryPosition(member.document.state.value),
+            snapshot.every(
+              ({ member, path, draft }) =>
+                host.documents.includes(member) && path === member.path.value && draft === member.session.draftValue.value,
             );
         },
         save: () => save(file),
@@ -288,17 +264,6 @@ export function useTextFileBatch(host: TextFiles, owner: { sessionId: string; mo
         discard: () => discard(file),
       };
   }
-  watch(
-    () => settings.editHistoryLimit,
-    (limit) => {
-      for (const stack of [undoStack, redoStack]) stack.splice(0, Math.max(0, stack.length - limit));
-    },
-    { flush: 'sync' },
-  );
-  onScopeDispose(() => {
-    groups.clear();
-    undoStack.length = 0;
-    redoStack.length = 0;
-  });
+  onScopeDispose(() => groups.clear());
   return { apply };
 }

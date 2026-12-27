@@ -481,3 +481,128 @@ it.each([0, 1])('groups package, call site and path after undo and redo when sav
   expect(mocks.write.mock.calls[0]![0].files).toEqual([entries[index], entries[1 - index]]);
   expect(host.dirty.value).toBe(false);
 });
+
+it.each(['A', 'B'])('redoes the complete rename from %s after an unrelated batch and saves exactly those two files', async (name) => {
+  const other = 'M:/sample/Notes.txt';
+  sources.set(other, 'unchanged');
+  try {
+    const { host, batch } = await setup();
+    const a = host.documents[0]!,
+      b = host.documents[1]!,
+      notes = host.documents[2]!;
+    await batch.apply(plan(), async () => {});
+    expect(b.undo()).toBe(true);
+    await batch.apply(
+      { files: [{ file: other, target: null, source: 'unchanged', edits: [{ from: 0, to: 9, text: 'changed' }] }] },
+      async () => {},
+    );
+    const selected = name === 'A' ? a : b;
+    expect(selected.redo()).toBe(true);
+    await selected.save();
+    expect(mocks.write).toHaveBeenCalledOnce();
+    expect(mocks.write.mock.calls[0]![0].files).toHaveLength(2);
+    expect(mocks.write.mock.calls[0]![0].files).toEqual(
+      expect.arrayContaining([
+        { path: 'M:/sample/A.java', target: 'M:/sample/Beacon.java', text: 'class Beacon {}\r\n' },
+        { path: 'M:/sample/B.java', target: null, text: 'class B {Beacon a;}\r\n' },
+      ]),
+    );
+    expect(a.path.value).toBe('M:/sample/Beacon.java');
+    expect(notes.dirty.value).toBe(true);
+    expect(writeTextContent(notes.document.content.value)).toBe('changed');
+  } finally {
+    sources.delete(other);
+  }
+});
+
+it('keeps the last joint undo available per file when a different file reaches the history limit', async () => {
+  const csv = 'M:/sample/data/weapons/weapon_data.csv',
+    variant = 'M:/sample/data/variants/Sentry.variant';
+  sources.set(csv, 'id,name\r\nold,Spark\r\n');
+  sources.set(variant, '{"weapons":{"WS01":"old"}}');
+  try {
+    const { host, batch } = await setup();
+    useSettingsStore().setEditHistoryLimit(1);
+    const table = host.documents[2]!,
+      loadout = host.documents[3]!;
+    await batch.apply(
+      {
+        files: [
+          { file: csv, target: null, source: sources.get(csv)!, edits: [{ from: 9, to: 12, text: 'new' }] },
+          { file: variant, target: null, source: sources.get(variant)!, edits: [{ from: 20, to: 23, text: 'new' }] },
+        ],
+      },
+      async () => {},
+    );
+    await batch.apply(plan(), async () => {});
+    expect(loadout.undo()).toBe(true);
+    expect(writeTextContent(table.document.content.value)).toBe('id,name\r\nold,Spark\r\n');
+    expect(writeTextContent(loadout.document.content.value)).toBe('{"weapons":{"WS01":"old"}}');
+    expect(table.dirty.value || loadout.dirty.value).toBe(false);
+    expect(host.documents[0]!.path.value).toBe('M:/sample/Beacon.java');
+    expect(table.redo()).toBe(true);
+    await table.save();
+    expect(mocks.write).toHaveBeenCalledOnce();
+    expect(mocks.write.mock.calls[0]![0].files).toEqual([
+      { path: csv, target: null, text: 'id,name\r\nnew,Spark\r\n' },
+      { path: variant, target: null, text: '{"weapons":{"WS01":"new"}}' },
+    ]);
+  } finally {
+    sources.delete(csv);
+    sources.delete(variant);
+  }
+});
+
+it('distinguishes a new local redo from an abandoned rename at the same cursor in history', async () => {
+  const { host, batch } = await setup();
+  const a = host.documents[0]!,
+    b = host.documents[1]!;
+  await batch.apply(plan(), async () => {});
+  a.undo();
+  a.setText('class A { int x; }\r\n');
+  expect(a.undo()).toBe(true);
+  expect(a.redo()).toBe(true);
+  expect(writeTextContent(a.document.content.value)).toBe('class A { int x; }\r\n');
+  expect(a.path.value).toBe('M:/sample/A.java');
+  expect(writeTextContent(b.document.content.value)).toBe('class B {A a;}\r\n');
+  expect(() => b.redo()).toThrow('关联文件已继续编辑');
+  expect(writeTextContent(b.document.content.value)).toBe('class B {A a;}\r\n');
+});
+
+it('keeps both documents unchanged when the rename destination is opened before redo', async () => {
+  const { host, batch } = await setup();
+  const [a, b] = host.documents;
+  await batch.apply(plan(), async () => {});
+  expect(a!.undo()).toBe(true);
+  const target = 'M:/sample/Beacon.java';
+  await host.openSnapshot(target, 'class Other {}');
+  expect(() => b!.redo()).toThrow('目标路径已被其他文件占用');
+  expect(host.documents.map((d) => [d.path.value, writeTextContent(d.document.content.value)])).toEqual([
+    ...sources.entries(),
+    [target, 'class Other {}'],
+  ]);
+  expect(mocks.write).not.toHaveBeenCalled();
+  await host.closeSnapshot(target);
+  expect(b!.redo()).toBe(true);
+  expect(a!.path.value).toBe(target);
+  expect(writeTextContent(b!.document.content.value)).toBe('class B {Beacon a;}\r\n');
+});
+
+it('restores a path-only member together with an edited file even after saving the move', async () => {
+  const { host, batch } = await setup();
+  const [a, b] = host.documents;
+  const move = plan();
+  move.files[0]!.edits = [];
+  move.files[0]!.target = 'M:/sample/other/A.java';
+  move.files[1]!.edits = [{ from: 0, to: 0, text: '// Path: other/A.java\r\n' }];
+  await batch.apply(move, async () => {});
+  await b!.save();
+  expect(a!.undo()).toBe(true);
+  expect(a!.path.value).toBe('M:/sample/A.java');
+  expect(writeTextContent(b!.document.content.value)).toBe('class B {A a;}\r\n');
+  await a!.save();
+  expect(mocks.write.mock.calls[1]![0].files).toEqual([
+    { path: 'M:/sample/other/A.java', target: 'M:/sample/A.java', text: 'class A {}\r\n' },
+    { path: 'M:/sample/B.java', target: null, text: 'class B {A a;}\r\n' },
+  ]);
+});
