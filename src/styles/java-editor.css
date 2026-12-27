@@ -112,7 +112,13 @@
   overflow-wrap: anywhere;
 }
 .code-api .code-region-title {
-  margin-block: 10px 2px;
+  margin-block: 0;
+}
+.code-api section[aria-label],
+.code-api section > .code-region-title {
+  border-top: 1px solid var(--color-border);
+  margin-top: 10px;
+  padding-top: 6px;
 }
 .code-api .code-location {
   margin-block: 2px;
@@ -197,7 +203,53 @@
 .code-results-content {
   padding: 8px;
 }
+.code-change-list {
+  padding: 0;
+  container: code-changes / size;
+  scroll-padding-block-end: min(40px, 25%);
+}
+.code-change-list > .code-review,
+.code-change-list > p {
+  padding: 8px;
+}
+.code-change-list > .code-java-review {
+  padding-bottom: 4px;
+}
+.code-java-review > .code-java-edit:last-child {
+  margin-bottom: 0;
+}
+.code-results-actions {
+  background: var(--color-panel);
+  border-top: 1px solid var(--color-border);
+}
+/* 矮面板为原文和修改后各留出一行，操作随正文滚动。 */
+@container code-changes (min-height: 200px) and (min-width: 240px) {
+  .code-results-actions {
+    position: sticky;
+    bottom: 0;
+  }
+}
+.code-java-review > .action-group:first-child {
+  row-gap: 2px;
+  margin-bottom: 4px;
+}
+.code-java-review .code-region-title,
+.code-java-edit .code-result-file {
+  margin: 0;
+}
+.code-java-edit > .ui-control-row {
+  gap: 8px;
+  margin-block: 2px;
+}
+.code-java-line {
+  grid-template-columns: 52px minmax(0, 1fr);
+}
+.code-java-line span {
+  text-align: center;
+  line-height: 20px;
+}
 .code-java-edit pre {
+  padding-block: 1px;
   max-height: 360px;
   overflow: auto;
 }

@@ -235,8 +235,43 @@ export async function verifySourceActions(page, output) {
   assert.match(await editor.getByRole('region', { name: '修改预览' }).innerText(), /手动更新/);
   assert.equal(await editor.getByLabel('原文', { exact: true }).innerText(), 'class Orbit { static class Effect {} }');
   assert.equal(await editor.getByLabel('修改后', { exact: true }).innerText(), 'class Beacon { static class Effect {} }');
+  const preview = await editor.getByRole('region', { name: '修改预览' }).evaluate((node) => {
+    const bounds = node.getBoundingClientRect();
+    const before = node.querySelector('[aria-label="原文"]')?.getBoundingClientRect();
+    const after = node.querySelector('[aria-label="修改后"]')?.getBoundingClientRect();
+    if (!before || !after) throw new Error('应同时展示原文与修改后正文');
+    const controls = node.querySelector('footer')?.getBoundingClientRect().top ?? bounds.bottom;
+    return { height: bounds.height, top: before.top - bounds.top, bottom: Math.min(controls, bounds.bottom) - after.bottom };
+  });
+  assert.ok(preview.top >= 0 && preview.bottom >= 0, JSON.stringify(preview));
   assert.match(await surface.innerText(), /class Orbit/);
   await editor.locator('.code-editor').screenshot({ path: join(output, 'java-preview.png') });
+  const separator = editor.getByRole('separator', { name: '调整结果面板高度' });
+  const height = Number(await separator.getAttribute('aria-valuenow'));
+  const minimum = Number(await separator.getAttribute('aria-valuemin'));
+  for (let i = 0; i < height - minimum; i += 16) await separator.press('ArrowDown');
+  assert.equal(Number(await separator.getAttribute('aria-valuenow')), minimum);
+  const change = editor.getByLabel('修改后', { exact: true });
+  await change.evaluate((el) => el.scrollIntoView({ block: 'end' }));
+  const visible = await change.evaluate((node) => {
+    const pane = node.closest('[aria-label="修改预览"]');
+    const viewport = pane?.getBoundingClientRect(),
+      before = pane?.querySelector('[aria-label="原文"]');
+    return (
+      viewport &&
+      before &&
+      [before, node].every((line) => {
+        const box = line.getBoundingClientRect();
+        return (
+          box.top >= viewport.top &&
+          box.bottom <= viewport.bottom &&
+          [box.top + 1, box.bottom - 1].every((y) => line.contains(node.ownerDocument.elementFromPoint(box.left + 2, y)))
+        );
+      })
+    );
+  });
+  assert.ok(visible, '最矮面板内应能同时看清原文与修改后正文');
+  for (let i = 0; i < height - minimum; i += 16) await separator.press('ArrowUp');
   await apply.click();
   await surface.filter({ hasText: 'class Beacon' }).waitFor();
   await surface.focus();

@@ -1,10 +1,10 @@
 <template>
-  <div class="code-review">
+  <div class="code-review code-java-review">
     <div class="action-group">
       <strong>{{ actions.title.value }}</strong>
+      <span>{{ plan.files.length }} 个文件 · {{ items.length }} 处修改</span>
       <span v-if="plan.affectedTypes?.length" class="ui-text-muted">本次只修改 Java 源码，配置和字符串中的类名需手动更新</span>
       <span v-if="plan.purpose === 'implement'" class="ui-text-muted">生成方法骨架，请按插件逻辑填写方法体</span>
-      <span>{{ plan.files.length }} 个文件 · {{ items.length }} 处修改</span>
       <span v-if="actions.stale.value" class="ui-notice" role="status">来源已变化，请重新生成预览</span>
     </div>
     <slot v-if="plan.affectedTypes?.length" name="configuration" :type-name="plan.affectedTypes" />
@@ -60,19 +60,27 @@
       <n-button size="tiny" :disabled="(page + 1) * size >= items.length" @click="page++">下一页</n-button>
     </div>
     <template v-for="(row, index) of rows" :key="index">
-      <template v-if="rows[index - 1]?.file !== row.file">
-        <h3 class="code-result-file ui-text-path ui-text-wrap">{{ row.file.file }}</h3>
-        <p v-if="row.file.target" class="ui-text-path ui-text-wrap">目标路径：{{ row.file.target }}</p>
-      </template>
       <div class="code-java-edit">
-        <n-button
-          size="tiny"
-          :disabled="actions.stale.value"
-          @click="run(() => analysis.visit({ file: row.file.file, range: { start: row.edit.from, end: row.edit.to } }))"
-          >行 {{ row.line }}，列 {{ row.column }}</n-button
-        >
-        <pre class="code-review-before ui-text-path" aria-label="原文">{{row.prefix}}<strong>{{row.original}}</strong>{{row.suffix}}</pre>
-        <pre class="code-review-after ui-text-path" aria-label="修改后">{{row.prefix}}<strong>{{row.edit.text}}</strong>{{row.suffix}}</pre>
+        <div class="ui-control-row">
+          <h3 v-if="rows[index - 1]?.file !== row.file" class="code-result-file ui-text-path ui-text-wrap">{{ row.file.file }}</h3>
+          <n-button
+            size="tiny"
+            :disabled="actions.stale.value"
+            @click="run(() => analysis.visit({ file: row.file.file, range: { start: row.edit.from, end: row.edit.to } }))"
+            >行 {{ row.line }}，列 {{ row.column }}</n-button
+          >
+        </div>
+        <p v-if="rows[index - 1]?.file !== row.file && row.file.target" class="ui-text-path ui-text-wrap">
+          目标路径：{{ row.file.target }}
+        </p>
+        <div class="code-java-line code-review-before ui-layout-grid">
+          <span class="ui-text-muted" aria-hidden="true">原文</span>
+          <pre class="ui-text-path" aria-label="原文">{{row.prefix}}<strong>{{row.original}}</strong>{{row.suffix}}</pre>
+        </div>
+        <div class="code-java-line code-review-after ui-layout-grid">
+          <span class="ui-text-muted" aria-hidden="true">修改后</span>
+          <pre class="ui-text-path" aria-label="修改后">{{row.prefix}}<strong>{{row.edit.text}}</strong>{{row.suffix}}</pre>
+        </div>
       </div>
     </template>
   </div>

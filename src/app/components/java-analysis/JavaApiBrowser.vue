@@ -27,7 +27,7 @@
         class="ui-button ui-control-button code-result-entry code-doc-link"
         @click="search(scope, term, '')"
       >
-        {{ folder.slice(0, -1) }} ×
+        <JavaQualifiedName :name="folder.slice(0, -1)" /> ×
       </button>
       <n-input
         ref="input"
@@ -43,12 +43,12 @@
     <span v-else-if="problem" class="ui-notice ui-text-wrap" role="alert">{{ problem }}</span>
     <section v-if="ready || retained" :inert="!ready" class="ui-content-fill ui-content-scroll ui-text-small">
       <template v-if="selected && details">
-        <p v-if="!details.total">当前项目找不到 {{ selected.name }} 的声明</p>
+        <p v-if="!details.total">当前项目找不到 <JavaQualifiedName :name="selected.name" /> 的声明</p>
         <template v-else>
           <button v-if="selected.member" class="code-result-entry code-doc-link ui-button ui-control-button" @click="follow(selected.name)">
-            {{ selected.name }}
+            <JavaQualifiedName :name="selected.name" />
           </button>
-          <strong class="code-location">{{ selected.member?.signature ?? selected.name }}</strong>
+          <strong class="code-location"><JavaQualifiedName :name="selected.member?.signature ?? selected.name" /></strong>
           <div class="ui-text-muted ui-text-wrap" :title="details.entries[0]!.origin">
             {{ kinds[details.entries[0]!.kind] }} · {{ pathBasename(details.entries[0]!.origin) }}
           </div>
@@ -66,7 +66,7 @@
               class="code-result-entry code-doc-link ui-button ui-control-button"
               @click="follow(parent)"
             >
-              {{ parent }}
+              <JavaQualifiedName :name="parent" />
             </button>
           </template>
           <slot v-if="visible && !selected.member && details.binaryName" name="configuration" :type-name="details.binaryName" />
@@ -101,12 +101,13 @@
           @click="choose(item)"
         >
           <span class="code-location">
-            <span>{{
-              item.kind === 'package' ? item.typeName : item.kind === 'method' || item.kind === 'field' ? item.signature : item.name
-            }}</span>
+            <JavaQualifiedName
+              :name="item.kind === 'package' ? item.typeName : item.kind === 'method' || item.kind === 'field' ? item.signature : item.name"
+            />
             <span v-if="!selected && item.kind !== 'package'" class="ui-text-muted"
-              >{{ kinds[item.kind] }} · {{ item.kind === 'method' ? item.typeName : item.typeName.slice(0, -item.name.length - 1) }}</span
-            >
+              >{{ kinds[item.kind] }} ·
+              <JavaQualifiedName :name="item.kind === 'method' ? item.typeName : item.typeName.slice(0, -item.name.length - 1)"
+            /></span>
           </span>
         </button>
       </template>
@@ -116,6 +117,7 @@
 <script setup lang="ts">
 import { computed, useTemplateRef, watch } from 'vue';
 import JavaReferenceRows from './JavaReferenceRows.vue';
+import JavaQualifiedName from './JavaQualifiedName.vue';
 import type { InputInst } from 'naive-ui';
 import { useApiBrowser } from '@/app/composables/java-analysis/use-api-browser';
 import type { useJavaEditor } from '@/app/composables/java-analysis/use-java-editor';

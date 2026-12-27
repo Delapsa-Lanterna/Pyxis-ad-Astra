@@ -61,7 +61,11 @@
         </button>
       </JavaReferenceRows>
     </section>
-    <section v-else-if="selected === 'changes'" class="code-results-content ui-content-fill ui-content-scroll" aria-label="修改预览">
+    <section
+      v-else-if="selected === 'changes'"
+      class="code-results-content code-change-list ui-content-fill ui-content-scroll"
+      aria-label="修改预览"
+    >
       <div v-if="actions.prompt.value" class="code-review" data-java-refactor>
         <label class="ui-control-row"
           >{{ actions.prompt.value.label }}
@@ -94,21 +98,22 @@
       <JavaEditPreview v-else :analysis="analysis" :plan="actions.plan.value" :actions="actions">
         <template #configuration="{ typeName }"><slot name="configuration" :type-name="typeName" /></template>
       </JavaEditPreview>
+      <footer v-if="actions.plan.value && !actions.prompt.value" class="code-results-actions action-group">
+        <n-button
+          v-if="!actions.plan.value.parameters?.length"
+          type="primary"
+          :disabled="!actions.canApply.value"
+          :loading="actions.applying.value"
+          @click="run(actions.apply)"
+          >接纳整批修改</n-button
+        >
+        <n-button :disabled="actions.applying.value" @click="actions.cancel">取消</n-button>
+      </footer>
     </section>
     <slot v-else-if="selected === 'log'" name="log" />
     <section v-else :key="selected" class="code-results-content ui-content-fill ui-content-scroll">
       <slot name="project" :view="selected" />
     </section>
-    <footer v-if="selected === 'changes' && actions.plan.value && !actions.prompt.value" class="code-results-actions action-group">
-      <n-button
-        v-if="!actions.plan.value.parameters?.length"
-        :disabled="!actions.canApply.value"
-        :loading="actions.applying.value"
-        @click="run(actions.apply)"
-        >接纳整批修改</n-button
-      >
-      <n-button :disabled="actions.applying.value" @click="actions.cancel">取消</n-button>
-    </footer>
   </section>
 </template>
 <script setup lang="ts">

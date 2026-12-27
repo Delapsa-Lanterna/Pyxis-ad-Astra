@@ -25,8 +25,12 @@
             ><strong>{{ label(item) }}</strong> · {{ item.field }}<template v-if="names.length > 1"> · {{ item.type }}</template></span
           >
           <span class="ui-text-muted"
-            >{{ item.record.source.label }} · {{ item.record.relative }} · {{ item.record.draft ? '本窗草稿 · ' : ''
-            }}{{ states[item.state] }}</span
+            >{{ item.record.source.label }} · {{ item.record.draft ? '本窗草稿 · ' : '' }}{{ states[item.state] }}</span
+          >
+          <span class="ui-text-path ui-text-muted"
+            ><template v-for="(part, position) in item.record.relative.split(/(?<=[/\\])/)" :key="position"
+              ><wbr v-if="position" />{{ part }}</template
+            ></span
           >
         </span>
       </button>

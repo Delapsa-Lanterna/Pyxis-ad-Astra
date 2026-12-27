@@ -306,6 +306,23 @@ export async function verifyJavaQueries(page, output) {
   await api.getByText('TargetingFeedStats', { exact: true }).click();
   const uses = api.getByRole('region', { name: '配置引用' });
   await uses.getByRole('button', { name: /targetingfeed .*statsScript.*targetingfeed\.system/ }).waitFor();
+  // 按文字的实际行盒核对窄栏中的类名与配置文件名。
+  for (const word of ['TargetingFeedStats', 'PLSC_halo_field.system']) {
+    const lines = await api.evaluate((root, word) => {
+      const doc = root.ownerDocument;
+      const walker = doc.createTreeWalker(root, 4);
+      for (let text; (text = walker.nextNode());) {
+        const from = text.textContent?.indexOf(word) ?? -1;
+        if (from < 0) continue;
+        const range = doc.createRange();
+        range.setStart(text, from);
+        range.setEnd(text, from + word.length);
+        return new Set(Array.from(range.getClientRects(), (r) => r.top)).size;
+      }
+      return 0;
+    }, word);
+    assert.equal(lines, 1, word);
+  }
   await api.getByRole('button', { name: '返回' }).click();
   await input.press('Escape');
   assert.equal(await input.inputValue(), '');
