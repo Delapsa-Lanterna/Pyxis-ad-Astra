@@ -12,8 +12,9 @@ import type {
   FieldProblem,
 } from '@/shared/types';
 import { jointObject } from '@/domain/joint-edit';
+import { variantOrder } from '@/domain/joint-variant';
 import { hullDataIndex, hullFieldValue, hullNumberSource, hullNumberNote } from '../hull-fields';
-import { isRowData } from '@/shared/lib/row-data';
+import { isRowData, orderedEntries } from '@/shared/lib/row-data';
 import { sortVariantSlots } from '@/shared/lib/starsector/variant-modules';
 import { schemaStringValue } from '@/domain/schema/schema-values';
 import { gameInt32, readGameDouble, readGameInt32, floatValue } from '@/domain/schema/game-number';
@@ -448,7 +449,8 @@ export function projectVariantPanel(
         ),
       );
       const groups = list('weaponGroups');
-      const assignments = variantWeaponAssignments(groups);
+      const order = variantOrder(record, 'weaponGroups', groups);
+      const assignments = variantWeaponAssignments(groups, order);
       const mounts = new Map(weapons.map((weapon) => [schemaStringValue(weapon.slot.id), weapon]));
       // Float addition follows the game's weapon map, including keys with free built-ins.
       const costs = new Map<string, number | undefined>();
@@ -460,7 +462,7 @@ export function projectVariantPanel(
           invalid(`weaponGroups[${index}].weapons`);
           continue;
         }
-        for (const [slot, weapon] of Object.entries(group.weapons)) {
+        for (const [slot, weapon] of orderedEntries(group.weapons, order[index])) {
           const path = `weaponGroups[${index}].weapons[${JSON.stringify(slot)}]`;
           if (typeof weapon !== 'string') {
             invalid(path);
@@ -574,11 +576,12 @@ export function projectVariantPanel(
   const byKey = new Map(variants.map((variant) => [variant.key, variant]));
   for (const variant of variants) {
     const modules = data.get(variant.key)!.modules;
+    const order = variantOrder(records.get(variant.key), 'modules', modules);
     const positions = new Map<string, number>();
     if (Array.isArray(modules))
       modules.forEach((item, index) => {
         if (!isRowData(item)) return;
-        const [selected, ...ignored] = sortVariantSlots(Object.entries(item));
+        const [selected, ...ignored] = sortVariantSlots(orderedEntries(item, order[index]));
         if (!selected) return;
         positions.set(selected[0], index);
         for (const [slot] of ignored)

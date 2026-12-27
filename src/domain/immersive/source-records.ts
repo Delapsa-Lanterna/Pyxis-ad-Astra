@@ -4,6 +4,7 @@ import { isRowData } from '@/shared/lib/row-data';
 import { createFsPathNormalizer } from '@/shared/lib/paths';
 import { variantModuleSlots } from '@/shared/lib/starsector/variant-modules';
 import { jointObject, jointRecordData } from '@/domain/joint-edit';
+import { variantOrder } from '@/domain/joint-variant';
 
 /** Compose accepted associations and local inputs for display without extending the editable draft. */
 export function immersiveDisplayValues(snapshot: JointEditSnapshot, draft: Readonly<Record<string, JointValue>> = {}) {
@@ -76,7 +77,7 @@ export function variantRecordRoles(
     const record = records.get(key);
     const value = draft?.[key] ?? record?.value;
     const data = record ? jointRecordData(record, value) : jointObject(value);
-    for (const [slot, id] of variantModuleSlots(data.modules)) {
+    for (const [slot, id] of variantModuleSlots(data.modules, variantOrder(record, 'modules', data.modules))) {
       const target = targets.get(id);
       if (target && !roles.has(target) && (!draft || draft[target]?.state === 'present')) roles.set(target, role + '/' + slot);
     }

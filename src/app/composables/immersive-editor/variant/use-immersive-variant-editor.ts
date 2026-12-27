@@ -9,6 +9,7 @@ import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import { AppError } from '@/shared/lib/errors';
 import { isRowData } from '@/shared/lib/row-data';
 import { jointEffectiveObject, transformJointRecord } from '@/domain/joint-edit';
+import { variantOrder } from '@/domain/joint-variant';
 import {
   variantBranchKeys,
   stripVariant,
@@ -195,12 +196,17 @@ export function useImmersiveVariantEditor(runtime: ImmersiveEditorRuntime) {
           snapshot.value === captured &&
           stableDeepEqual(before, joint.draftValue.value) &&
           !joint.inputs.dirty.value;
+        const currentVariant = jointEffectiveObject(captured!, before, key);
+        const moduleOrder = variantOrder(
+          captured!.records.find((r) => r.key === key),
+          'modules',
+          currentVariant.modules,
+        );
         if (manual && id) {
           const candidate = await readModuleCandidateIssue(target, id, signal);
           if (!current()) return false;
           if (candidate.reason) {
-            const currentVariant = jointEffectiveObject(captured!, before, key);
-            const currentId = variantModuleEntries(currentVariant.modules).find(([slot]) => slot === slotId)?.[1];
+            const currentId = variantModuleEntries(currentVariant.modules, moduleOrder).find(([slot]) => slot === slotId)?.[1];
             const choice = await feedback.choose({
               title: '仍然采用此模块？',
               content: () =>
@@ -224,6 +230,7 @@ export function useImmersiveVariantEditor(runtime: ImmersiveEditorRuntime) {
                 id: key + '/module/' + slotId,
                 recordKey: key,
                 moduleSlot: slotId,
+                moduleOrder,
                 handoff: true,
                 schema: { key: 'modules', label: '模块装配', type: 'string' },
               },
@@ -236,7 +243,7 @@ export function useImmersiveVariantEditor(runtime: ImmersiveEditorRuntime) {
           switched === true &&
           runtime.isActive() &&
           joint.currentTargetKey.value === targetKey &&
-          (variantModuleEntries(jointEffectiveObject(snapshot.value!, joint.draftValue.value, key).modules).find(
+          (variantModuleEntries(jointEffectiveObject(snapshot.value!, joint.draftValue.value, key).modules, moduleOrder).find(
             ([slot]) => slot === slotId,
           )?.[1] ?? '') === id
         );

@@ -16,6 +16,7 @@ import { loadedEquipmentOp, readGameDouble, readGameInt32 } from '@/domain/schem
 import { applySchemaFieldUpdate, getNestedValue, schemaStringValue } from '@/domain/schema/schema-values';
 import { entityContentIdField } from '@/domain/project/entity-definitions';
 import { jointObject, jointReplacement, jointEditValue } from '@/domain/joint-edit';
+import { variantOrder } from '@/domain/joint-variant';
 import type { TextRun } from '@/domain/fonts/font.types';
 import type { ImmersiveFontRole } from './font-roles';
 import { parseInputNumber } from '@/shared/lib/input-number';
@@ -47,6 +48,7 @@ export interface ImmersiveField {
   inheritOnEmpty?: boolean;
   handoff?: boolean;
   moduleSlot?: string;
+  moduleOrder?: string[][];
 }
 export interface ImmersiveFieldChange {
   field: ImmersiveField;
@@ -68,7 +70,11 @@ export interface ImmersiveStat {
 
 export function immersiveFieldValue(values: DeepReadonly<Record<string, JointValue>>, field: ImmersiveField): unknown {
   if (field.moduleSlot)
-    return variantModuleEntries(jointObject(values[field.recordKey]).modules).find(([slot]) => slot === field.moduleSlot)?.[1] ?? '';
+    return (
+      variantModuleEntries(jointObject(values[field.recordKey]).modules, field.moduleOrder).find(
+        ([slot]) => slot === field.moduleSlot,
+      )?.[1] ?? ''
+    );
   return getNestedValue(jointObject(values[field.recordKey]), field.schema.key);
 }
 
@@ -97,7 +103,9 @@ export function updateImmersiveField(
   const before = composeJson(data, compositionForDraft(record.composition, replacement));
   const slot = field.moduleSlot;
   const id = slot && update.kind === 'set' ? schemaStringValue(update.value) : '';
-  const after = slot ? setVariantModule(before, slot, id) : applySchemaFieldUpdate(before, field.schema.key, converted);
+  const after = slot
+    ? setVariantModule(before, slot, id, variantOrder(record, 'modules', before.modules))
+    : applySchemaFieldUpdate(before, field.schema.key, converted);
   let edit = editComposedJson(data, before, after, record.composition, { replacement });
   // Removing a local object key can uncover an inherited module. Uninstall must leave the slot empty.
   if (

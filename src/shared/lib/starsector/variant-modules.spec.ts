@@ -16,6 +16,12 @@ describe('variant module identity', () => {
       expect(renameVariantModules({ modules: [item] }, 'left', 'new').modules).toEqual([{ port: 'new', starboard: 'right' }]);
     }
   });
+  it('edits only the active key of each array item', () => {
+    const source = { modules: [{ port: 'hidden', starboard: 'active' }] };
+    expect(setVariantModule(source, 'port', 'new').modules).toEqual([...source.modules, { port: 'new' }]);
+    expect(setVariantModule(source, 'port', '').modules).toEqual(source.modules);
+    expect(setVariantModule(source, 'starboard', 'new').modules).toEqual([{ port: 'hidden', starboard: 'new' }]);
+  });
   it('follows the JDK tree bucket root and insertion order for colliding names', () => {
     const keys = Array.from({ length: 16 }, (_, i) => i.toString(2).padStart(4, '0').replaceAll('0', 'Aa').replaceAll('1', 'BB'));
     const map = Object.fromEntries(keys.map((key, i) => [key, String(i)]));

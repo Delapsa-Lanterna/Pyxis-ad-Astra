@@ -14,7 +14,7 @@ import { shipJointFixture } from '@/test/fixtures/joint-edit/ship-joint-edit';
 import { jointFixtureValues, fixtureSpecRecord } from '@/test/fixtures/joint-edit/joint-record';
 import { savedWriteFixture } from '@/test/fixtures/write-result';
 import { appLogQueue } from '@/shared/runtime/app-log-queue';
-import type { AppLogEntry, AppFeedback, JointEditDraft } from '@/shared/types';
+import type { AppLogEntry, AppFeedback, FileValue, JointEditDraft } from '@/shared/types';
 const mocks = vi.hoisted(() => ({
   prepare: vi.fn<typeof JointEditServiceModule.prepareJointEdit>(),
   save: vi.fn<typeof JointEditServiceModule.saveJointEdit>(),
@@ -52,6 +52,78 @@ beforeEach(async () => {
   };
 });
 describe('joint declared editing scope confirmation', () => {
+  it.each(['local', 'inherited'])('preserves %s slot order and exact allocation types on save', async (kind) => {
+    const snapshot = variantJointFixture();
+    const record = snapshot.records.find((item) => item.key === 'variant')!;
+    const fluxVents = { kind: 'float' as const, value: '41e0000000000000' };
+    const fluxCapacitors = { kind: 'integer' as const, value: '9223372036854775807' };
+    const identity = { variantId: 'aurora_refit', hullId: 'aurora' };
+    const base = {
+      ...identity,
+      fluxVents: 2147483648,
+      fluxCapacitors: Number(fluxCapacitors.value),
+      weaponGroups: [{ mode: 'LINKED', weapons: { '23': 'first', '12': 'middle', '1': 'last' } }],
+    };
+    const exact = (middle: string): [string, FileValue][] => {
+      const slots: FileValue = {
+        kind: 'object',
+        value: [
+          ['23', { kind: 'text', value: 'first' }],
+          ['12', { kind: 'text', value: middle }],
+          ['1', { kind: 'text', value: 'last' }],
+        ],
+      };
+      const group: FileValue = {
+        kind: 'object',
+        value: [
+          ['mode', { kind: 'text', value: 'LINKED' }],
+          ['weapons', slots],
+        ],
+      };
+      return [
+        ['fluxVents', fluxVents],
+        ['fluxCapacitors', fluxCapacitors],
+        ['weaponGroups', { kind: 'array', value: [group] }],
+      ];
+    };
+    const ids: [string, FileValue][] = [
+      ['variantId', { kind: 'text', value: identity.variantId }],
+      ['hullId', { kind: 'text', value: identity.hullId }],
+    ];
+    record.value = { state: 'present', value: kind === 'local' ? base : identity };
+    record.document!.content = { kind: 'object', value: kind === 'local' ? [...ids, ...exact('middle')] : ids };
+    if (kind === 'inherited') {
+      record.composition = {
+        replace: false,
+        excluded: [],
+        layers: [
+          {
+            source: { ...record.source!, source: 'core' },
+            version: record.sourceVersion!,
+            replace: false,
+            data: base,
+          },
+        ],
+      };
+      record.variantLayers = { 0: { kind: 'object', value: exact('middle') } };
+    }
+    const values = jointFixtureValues(snapshot);
+    values.variant = transformJointRecord(snapshot, values, 'variant', (data) => ({
+      ...data,
+      weaponGroups: [{ mode: 'LINKED', weapons: { '1': 'last', '12': 'edited', '23': 'first' } }],
+    })).value;
+    mocks.prepare.mockImplementation(async (draft) => ({
+      snapshot,
+      values: { ...draft.values, variant: { state: 'present', value: jointObject(draft.values.variant) } },
+      conflicts: [],
+    }));
+    mocks.save.mockResolvedValue({ ...savedWriteFixture(), content: { target: { kind: 'joint', root: snapshot.root }, value: snapshot } });
+    await submitJointEdit({ baseline: snapshot, values }, feedback, async () => []);
+    const [payload, edits] = mocks.save.mock.calls[0]!;
+    expect(payload.documents.variant!.content).toEqual({ kind: 'object', value: [...ids, ...exact('edited')] });
+    if (kind === 'inherited') expect(payload.jsonWrite.replacePaths).toEqual([record.source!.relPath]);
+    else expect(edits).toMatchObject([{ kind: 'replace', path: ['variant', 'value', 'weaponGroups', '0', 'weapons', '12'] }]);
+  });
   it.each(['save', null])('reviews and validates the actual whole-file module replacement: %s', async (choice) => {
     const snapshot = variantJointFixture();
     const record = snapshot.records.find((item) => item.key === 'variant')!;

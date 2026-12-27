@@ -162,6 +162,50 @@ describe('joint file validation', () => {
     await validateJointFiles(snapshot, {});
     expect(reads.context).toHaveBeenCalledTimes(3);
   });
+  it.each(['local', 'inherited', 'replacement'])('validates a retained %s Long without allowing new unsafe input', async (kind) => {
+    const snapshot = variantJointFixture();
+    const record = snapshot.records.find((item) => item.key === 'variant')!;
+    const exact = { kind: 'integer' as const, value: '9223372036854775807' };
+    const value = Number(exact.value);
+    const local = { ...jointObject(record.value) };
+    delete local.fluxCapacitors;
+    if (kind === 'local') {
+      local.fluxCapacitors = value;
+      record.document!.content = { kind: 'object', value: [['fluxCapacitors', exact]] };
+    } else {
+      record.composition = {
+        replace: false,
+        excluded: [],
+        layers: [
+          {
+            data: { fluxCapacitors: value },
+            source: { ...record.source!, source: 'core', path: 'G:/core/probe.variant' },
+            version: record.sourceVersion!,
+            replace: false,
+          },
+        ],
+      };
+      record.variantLayers = { 0: { kind: 'object', value: [['fluxCapacitors', exact]] } };
+    }
+    record.value = { state: 'present', value: local };
+    const checked = async (next: typeof local) => {
+      const variant = {
+        state: 'present' as const,
+        value: { ...next, displayName: 'Edited' },
+        ...(kind === 'replacement' ? { replacement: local } : {}),
+      };
+      const issues = await validateJointFiles(snapshot, { variant }, undefined, [], snapshot);
+      return issues.filter((issue) => issue.severity === 'error' && issue.location?.field === 'fluxCapacitors');
+    };
+    expect(await checked(kind === 'replacement' ? { ...local, fluxCapacitors: value } : local)).toEqual([]);
+    const invalids = [-1, Number.MAX_SAFE_INTEGER + 1];
+    if (kind === 'inherited') invalids.push(value);
+    for (const invalid of invalids) {
+      const errors = await checked({ ...local, fluxCapacitors: invalid });
+      expect(errors).toHaveLength(1);
+      expect(errors[0]?.location?.path).toBe(record.source!.path);
+    }
+  });
   it.each(['local', 'reference'] as const)('blocks a built-in weapon conflict in the %s layer of the final variant', async (layer) => {
     const snapshot = variantJointFixture();
     const record = snapshot.records.find((item) => item.key === 'variant')!;

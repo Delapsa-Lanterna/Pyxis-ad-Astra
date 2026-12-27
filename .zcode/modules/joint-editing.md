@@ -9,7 +9,7 @@
 ### 拥有
 
 - `src-tauri/src/commands/joint_edit.rs`：联合读取、准备、提交 command。
-- `src-tauri/src/domain/joint_edit.rs`：三方业务值比较与冲突投影。
+- `src-tauri/src/domain/joint_edit.rs`：桌面草稿的数字与键序还原、三方业务值比较与冲突投影。
 - `src-tauri/src/domain/joint_hull.rs`：有效船体字段来源、Skin 继承与有效武器槽的纯投影。
 - `src-tauri/src/services/project/query/joint_edit.rs`：五类根、来源图、CSV 目录及版本装配。
 - `src-tauri/src/services/project/write/joint_edit.rs`：联合当前来源图准备、身份与修改接纳及实际保存。
@@ -18,6 +18,7 @@
 - `src/app/composables/use-joint-edit-actions.ts`：确认、冲突选择和领域动作装配。
 - `src/app/composables/use-joint-edit-session.ts`：消费编辑会话原语的联合目标适配器。
 - `src/domain/joint-edit.ts`：联合写入范围提取、身份映射、草稿重接与冲突选择投影。
+- `src/domain/joint-variant.ts`：按装配原文与组合层还原数字槽位的键序和整体取代时的幅能数值类型。
 - `src/orchestrators/joint-edit.orchestrator.ts`：联合读取、冲突确认与提交顺序。
 - `src/services/joint-edit.service.ts`：三个 command 的类型化协议装配。
 
@@ -31,7 +32,7 @@
 - `src-tauri/src/domain/entity_identity.rs`：跨编辑器实体 ID、路径与来源范围纯规则。
 - `src-tauri/src/domain/json_composition.rs`：游戏 JSON 合并、排除字段及整体覆盖组合。
 - `src-tauri/src/domain/save_edits.rs`：当前正式内容的字段修改应用。
-- `src-tauri/src/domain/schema.rs`：字段解释、业务校验及修改值的目标格式。
+- `src-tauri/src/domain/schema.rs`：字段解释、引擎槽索引、业务校验及修改值的目标格式。
 - `src-tauri/src/domain/variant_modules.rs`：装配模块格式的读取和引用替换。
 - `src-tauri/src/io/mod.rs`：授权路径、同次字节与版本读取以及变更集能力。
 - `src-tauri/src/models/file_content.rs`：精确文档、原始格式、物理 CSV 行格及完整写入请求。
@@ -152,6 +153,8 @@
 - `JointEditQuery` 分别承载正式根、可选 CSV `rowKey`、草稿值、`newSources` 与可选 catalog；`rowKey` 由后端解析已保存 ID，草稿关联投影消费独立捕获值。
 - `JointEditRoot` 完整表达 `sessionId`、`modRoot`、kind 和 id；五类根为 ship、skin、weapon、wing 与 variant。
 - `JointHull` 表达装配、基础船体、Skin 链、实际字段绑定、逐船体 CSV／描述／系统展示绑定、完整有效槽位、有效 hints、内置装备、模块定位与授权贴图。有效值按继承顺序投影。装配中的重复槽位按末项生效，超出有符号 32 位范围的幅能分配交付原始整数或浮点值。实际槽位的武器以最后一组指定的 ID 为准，船体与皮肤内置武器优先。装配记录保留全部原始分组与引用。字段提交消费所属 `recordKey` 与 path，展示绑定指向同一来源图中的实际记录键。
+- Skin 按原始引擎槽数组读取 `removeEngineSlots`，依据游戏整数规则合并有效下标后一次移除。`engineSlotChanges` 使用移除后的连续下标。船体根或被修改的引擎槽结构错误时交付实际文件位置与字段诊断。
+- 联合快照以原文档保留装配的物理键序和数值类型。`variantLayers` 按层携带继承来源中经过桌面传输会失真的幅能数值或数字槽位字段。草稿预览、冲突比较和保存回执按来源恢复同值数字及既有数字键的顺序，显式完整装配按请求本身计算。
 - `JointRecordTarget` 分别表达规格、CSV 与文本；CSV 具有 table、`rowKey`、业务 identity 和授权 write。
 - `JointValue` 区分 missing 与 present；`null`、删除、数组和文本原文保持各自语义。
 - Mod 写入版本必须保持所属根范围；Core 来源消费独立 `sourceVersion` 核对，授权 Mod 覆盖目标保留不存在凭据。
@@ -176,7 +179,7 @@
 - 联合提交必须只应用一次 changeset、登记一次文件历史；写后结果由实际 after 快照装配版本。
 - 联合保存必须在所属根租约内复核已确认图的全部凭据，凭据一致时修改应用、目标映射及写入直接消费该图；队列交接或装配改名影响准备共同消费当前来源图，实际写入前独立复核来源凭据。
 - 联合来源图必须在同次 Mod 读取中复用当前字节版本和匹配的解析成果；父装配按本次实际改名的装配身份在确认前及事务内准备，相关父记录才构造完整文档，反向关系只展开本图记录。
-- 联合来源图必须在派生规格目标前核对根与递归引用的业务 ID，排除路径分隔符和系统保留文件名，保留空武器 ID 供装配诊断定位。
+- 联合来源图必须在派生规格目标前核对根与递归引用的业务 ID，排除路径分隔符和系统保留文件名，保留空武器 ID 供装配诊断定位。合法引用按 ID 原文匹配，根记录由联合编辑入口确定。
 - 显式保存期间的完整检查由保存动作交付，后台检查在保存结束后接纳当前基线与后续草稿，保存失败位置保持所属会话交接。
 - 已读取规格及 CSV 缺失时必须保留当前完整内容，重建确认后共同应用捕获修改并保留其他记录。
 - 联合保存必须按实际来源读取必要原版内容，Mod 内容齐全时支持无原版保存。

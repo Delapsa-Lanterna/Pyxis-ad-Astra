@@ -8,6 +8,7 @@ import {
   popRedoEntry,
 } from '@/domain/edit-session';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
+import { orderedEntries } from '@/shared/lib/row-data';
 import { floatValue, prepareValue } from '@/domain/schema/game-number';
 import type { DeepReadonly, JsonValue, RowData } from '@/shared/types';
 import type {
@@ -406,7 +407,7 @@ export function createJsonDocument(initial: JsonFileContent | null, options: Jso
         ...node,
         content: {
           kind: 'object',
-          value: Object.entries(value).map(([key, item]) => {
+          value: orderedEntries(value, [...prior.keys()]).map(([key, item]) => {
             const old = prior.get(key),
               targetPath = [...path, key];
             return [old?.key ?? key, old ? merge(old.child, item, targetPath, prepare) : buildPrepared(prepare(item, targetPath))];

@@ -6,7 +6,7 @@ import { immersiveSnapshotScene } from '../hull-scene';
 import { variantEditableRecords, immersiveDisplayValues } from '../source-records';
 import { jointObject } from '@/domain/joint-edit';
 import { equipVariantWing, setVariantHullmod } from './variant-actions';
-import type { RowData } from '@/shared/types';
+import type { RowData, FileValue } from '@/shared/types';
 import { floatBits } from '@/domain/schema/game-number';
 
 describe('variant base configuration projection', () => {
@@ -100,6 +100,117 @@ describe('variant base configuration projection', () => {
       }),
     );
     expect(groups[0]!.weapons.WS2).toBe('');
+  });
+  it('charges colliding index keys in their physical order through a weapon edit', () => {
+    const snapshot = variantJointFixture(),
+      hull = snapshot.hull!,
+      record = snapshot.records.find((r) => r.key === 'variant')!;
+    const order = ['23', '12', '1'];
+    hull.builtInWeapons = {};
+    hull.slots = order.map((id) => ({ id, type: 'BALLISTIC', size: 'MEDIUM', mount: 'TURRET', locations: [0, 0] }));
+    hull.weapons = { '23': 'large', '12': 'chaingun', '1': 'chaingun' };
+    snapshot.records.push(
+      fixtureSpecRecord('large-spec', 'weapon', { id: 'large', type: 'BALLISTIC', size: 'MEDIUM' }),
+      fixtureCsvRecord('large-cost', 'weapons', { id: 'large' }, { id: 'large', OPs: '16777216' }),
+    );
+    record.value = { state: 'present', value: { variantId: 'aurora_refit', hullId: 'aurora', weaponGroups: [{ weapons: hull.weapons }] } };
+    record.document!.content = {
+      kind: 'object',
+      value: [
+        [
+          'weaponGroups',
+          {
+            kind: 'array',
+            value: [
+              {
+                kind: 'object',
+                value: [['weapons', { kind: 'object', value: order.map((slot) => [slot, { kind: 'text', value: hull.weapons[slot]! }]) }]],
+              },
+            ],
+          },
+        ],
+      ],
+    };
+    expect(Object.keys(hull.weapons)).toEqual(['1', '12', '23']);
+    const panel = () => projectVariantPanel(snapshot, { 'weapon-csv': { state: 'present', value: { OPs: '1' } } }).variants[0]!;
+    expect(panel().opUsed).toBe(16777216);
+    hull.weapons['12'] = 'large';
+    expect(panel().opUsed).toBe(33554432);
+  });
+
+  it.each(['inherited replacement', 'deleted predecessor'])('keeps numeric slot identity after %s', (scenario) => {
+    const snapshot = variantJointFixture();
+    const record = snapshot.records.find((item) => item.key === 'variant')!;
+    const modules = [{ '23': 'active', '1': 'shadow' }];
+    const file = {
+      kind: 'object' as const,
+      value: [
+        ['23', { kind: 'text', value: 'active' }],
+        ['1', { kind: 'text', value: 'shadow' }],
+      ],
+    } satisfies FileValue;
+    record.value = { state: 'present', value: { ...jointObject(record.value), modules } };
+    if (scenario === 'inherited replacement') {
+      record.document!.content = { kind: 'object', value: [] };
+      record.variantLayers = { 0: { kind: 'object', value: [['modules', { kind: 'array', value: [file] }]] } };
+      record.composition = {
+        replace: true,
+        excluded: [],
+        layers: [
+          {
+            data: { modules },
+            source: { ...record.source!, source: 'core' },
+            version: record.sourceVersion!,
+            replace: false,
+          },
+        ],
+      };
+    } else {
+      record.document!.content = {
+        kind: 'object',
+        value: [['modules', { kind: 'array', value: [{ kind: 'object', value: [['A', { kind: 'text', value: 'gone' }]] }, file] }]],
+      };
+    }
+    snapshot.records.push(fixtureSpecRecord('child', 'variant', { variantId: 'active', hullId: 'aurora' }));
+    expect(variantEditableRecords(snapshot)).toEqual(['variant', 'child']);
+  });
+
+  it('projects the active numeric module and marks only its shadowed sibling', () => {
+    const snapshot = variantJointFixture(),
+      record = snapshot.records.find((r) => r.key === 'variant')!;
+    const hull = snapshot.hull!;
+    hull.slots.push({ id: '23', type: 'STATION_MODULE' });
+    hull.modules.push({ slotId: '23', variantKey: 'child' });
+    snapshot.variants.child = { ...hull, modules: [], variantKey: 'child' };
+    snapshot.records.push(fixtureSpecRecord('child', 'variant', { variantId: 'a', hullId: 'aurora' }));
+    const modules = [{ '23': 'a', '1': 'b' }];
+    record.value = { state: 'present', value: { ...jointObject(record.value), modules } };
+    record.document!.content = {
+      kind: 'object',
+      value: [
+        [
+          'modules',
+          {
+            kind: 'array',
+            value: [
+              {
+                kind: 'object',
+                value: [
+                  ['23', { kind: 'text', value: 'a' }],
+                  ['1', { kind: 'text', value: 'b' }],
+                ],
+              },
+            ],
+          },
+        ],
+      ],
+    };
+    const panel = projectVariantPanel(snapshot, {});
+    expect(variantEditableRecords(snapshot)).toEqual(['variant', 'child']);
+    expect(panel.variants[0]!.modules[0]?.variant.id).toBe('a');
+    expect(panel.variants[0]!.diagnostics.filter((issue) => issue.code === 'variant.module_ignored')).toMatchObject([
+      { path: 'modules[0]["1"]' },
+    ]);
   });
   it.each([
     ['A', 16777216],

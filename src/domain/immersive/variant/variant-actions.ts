@@ -1,7 +1,8 @@
 import { variantRecordRoles } from '../source-records';
 import type { JsonValue, RowData, JointHull, JointEditSnapshot, JointValue } from '@/shared/types';
 import { deepClone } from '@/shared/lib/starsector';
-import { isRowData } from '@/shared/lib/row-data';
+import { isRowData, orderedEntries } from '@/shared/lib/row-data';
+import type { VariantOrder } from '@/shared/lib/starsector/variant-modules';
 import { gameInt32, readGameInt32 } from '@/domain/schema/game-number';
 import { schemaStringValue } from '@/domain/schema/schema-values';
 import { equipmentOpCost, equipmentOpIssue, immersiveNumber } from '../fields';
@@ -107,11 +108,12 @@ export function variantWeaponGroups(data: Readonly<RowData>): RowData[] {
   return Array.isArray(data.weaponGroups) ? data.weaponGroups.filter(isRowData) : [];
 }
 // A repeated slot keeps its first position in the game's weapon map and takes its last assignment.
-export function variantWeaponAssignments(groups: readonly JsonValue[]) {
+export function variantWeaponAssignments(groups: readonly JsonValue[], order?: VariantOrder) {
   const assignments = new Map<string, { group: number; id: string }>();
   for (const [index, group] of groups.entries()) {
     if (!isRowData(group) || !isRowData(group.weapons)) continue;
-    for (const [slot, id] of Object.entries(group.weapons)) if (typeof id === 'string') assignments.set(slot, { group: index, id });
+    for (const [slot, id] of orderedEntries(group.weapons, order?.[index]))
+      if (typeof id === 'string') assignments.set(slot, { group: index, id });
   }
   return assignments;
 }

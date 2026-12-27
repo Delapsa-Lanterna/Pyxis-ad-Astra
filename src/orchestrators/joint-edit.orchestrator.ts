@@ -4,6 +4,7 @@ import { queryJointEdit, queryJointEditRow, queryJointEditPreview, prepareJointE
 import { useSettingsStore } from '@/stores/settings.store';
 import { compositionForDraft } from '@/domain/json-composition';
 import { createJsonDocument } from '@/domain/json-document';
+import { restoreVariantDocument } from '@/domain/joint-variant';
 import { prepareValue } from '@/domain/schema/game-number';
 import { prepareSchemaAtPath } from '@/domain/schema/schema-values';
 import { getSchema } from '@/domain/schema/config-schema-registry';
@@ -208,6 +209,7 @@ export async function submitJointEdit(
         value: prepareValue(record.value.state === 'present' ? record.value.value : next.value).value,
       });
       owner.update(next.value, (value, path) => (schema ? prepareSchemaAtPath(value, path, schema) : prepareValue(value)));
+      if (record.target.target.kind === 'variant') restoreVariantDocument(owner, record, jointObject(next), replaced.has(record));
       const captured = owner.capture(layout);
       documents[record.key] = captured.request;
       for (const edit of captured.edits) edits.push({ ...edit, path: [record.key, 'value', ...edit.path] });

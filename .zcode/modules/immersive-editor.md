@@ -61,6 +61,7 @@
 - `src/domain/field-editor/`：字段上下文、候选选项及 CSV 来源的纯投影。
 - `src/domain/fonts/font.types.ts`：字体身份、文本片段、位图对象与排布结果的纯类型。
 - `src/domain/joint-edit.ts`：联合写入范围提取、身份映射、草稿重接与冲突选择投影。
+- `src/domain/joint-variant.ts`：按装配原文与组合层还原数字槽位的键序和整体取代时的幅能数值类型。
 - `src/domain/json-composition.ts`：前端内容组合、来源定位、稀疏编辑及覆盖撤销。
 - `src/domain/project/entity-definitions.ts`：实体内容 ID 字段及字符串 ID 提取。
 - `src/domain/resources/hull-references.ts`：选项及内置槽位的纯投影。

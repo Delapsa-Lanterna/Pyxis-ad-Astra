@@ -201,6 +201,7 @@ import { variantSourceOptions } from '@/domain/immersive/variant/variant-picker'
 import { isRowData } from '@/shared/lib/row-data';
 import { jointObject } from '@/domain/joint-edit';
 import { variantModuleEntries } from '@/shared/lib/starsector/variant-modules';
+import { variantOrder } from '@/domain/joint-variant';
 import type { useImmersiveVariantEditor } from '@/app/composables/immersive-editor/variant/use-immersive-variant-editor';
 import { schemaStringValue } from '@/domain/schema/schema-values';
 import ImmersiveText from '../ImmersiveText.vue';
@@ -295,15 +296,19 @@ const installed = (id: string) => {
   const mod = current.value?.mods.find((item) => item.id === id);
   return mod ? categoryLabel(mod.category) : '';
 };
+const activeModules = computed(() => {
+  const key = current.value!.key;
+  const modules = jointObject(props.vm.displayValues.value[key]).modules;
+  const record = props.vm.displaySnapshot.value!.records.find((r) => r.key === key);
+  return variantModuleEntries(modules, variantOrder(record, 'modules', modules));
+});
 const currentId = computed(() =>
   !picker.value || !current.value
     ? ''
     : picker.value.kind === 'weapons'
       ? current.value.weapons[picker.value.index]!.id
       : picker.value.kind === 'variants'
-        ? (variantModuleEntries(jointObject(props.vm.displayValues.value[current.value.key]).modules).find(
-            ([slot]) => slot === current.value!.weapons[picker.value!.index]!.slot.id,
-          )?.[1] ?? '')
+        ? (activeModules.value.find(([slot]) => slot === current.value!.weapons[picker.value!.index]!.slot.id)?.[1] ?? '')
         : picker.value.kind === 'wings'
           ? variantWingAt(current.value, picker.value.index).id
           : '',

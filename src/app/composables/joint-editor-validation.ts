@@ -18,6 +18,7 @@ import { schemaDocumentIssues } from '@/domain/schema/schema-validation';
 import { composeJson } from '@/domain/json-composition';
 import { entityContentIdField } from '@/domain/project/entity-definitions';
 import { jointObject, jointRecordData } from '@/domain/joint-edit';
+import { retainedVariantInteger } from '@/domain/joint-variant';
 import { csvTableProblems } from '@/domain/csv-editor/csv-validation';
 import { csvValidationRequest, hasCsvValidationInvalidation } from '@/domain/csv-editor/csv-rule-context';
 import { cell, CSV_SPEC_KINDS } from '@/shared/lib/starsector';
@@ -123,13 +124,16 @@ export async function validateJointFiles(
     const schema = getSchema(kind === 'faction' || kind === 'skin' || kind === 'variant' ? kind : `spec-${kind}`);
     const content = kind === 'faction' ? { file: checked } : checked;
     const problems = specChecks[kind]?.(checked, partial) ?? (schema ? schemaDocumentIssues(schema, content, partial) : []);
-    for (const issue of locate(record, problems)) issues.push(issue);
-    for (const layer of record.composition?.layers ?? []) {
+    const source = kind === 'variant' ? (baseline.records.find((entry) => entry.key === record.key) ?? record) : null;
+    const isProblem = (data: Readonly<RowData>, layer?: number) => (issue: FieldProblem) =>
+      !source || !retainedVariantInteger(source, current[record.key], data, issue, layer);
+    for (const issue of locate(record, problems.filter(isProblem(checked)))) issues.push(issue);
+    for (const [index, layer] of (record.composition?.layers ?? []).entries()) {
       const layerContent = kind === 'faction' ? { file: layer.data } : layer.data;
       const layerPartial = !layer.data[entityContentIdField(kind)];
       const layerIssues =
         specChecks[kind]?.(layer.data, layerPartial) ?? (schema ? schemaDocumentIssues(schema, layerContent, layerPartial) : []);
-      for (const issue of locate(record, layerIssues))
+      for (const issue of locate(record, layerIssues.filter(isProblem(layer.data, index))))
         issues.push({
           ...issue,
           location: { ...issue.location, path: layer.source.path },

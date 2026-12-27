@@ -300,6 +300,66 @@ fn rounded_desktop_snapshot() -> (TestWorkspace, JointEditRoot, JointEditSnapsho
 }
 
 #[test]
+fn joint_desktop_save_replays_one_slot_without_rewriting_adjacent_numbers() {
+    let (dir, mut root) = fixture();
+    root.kind = JointEditKind::Variant;
+    root.id = "var".into();
+    let path = dir.join("data/variants/var.variant");
+    fs::write(&path, r#"{
+        "variantId":"var","hullId":"a","fluxVents":2147483648.0,"fluxCapacitors":9223372036854775807,
+        "weaponGroups":[{"mode":"LINKED","weapons":{"23":"weapon","12":"old","1":"weapon"}}]
+    }"#).unwrap();
+    let mut snapshot = query_joint_edit(&root).unwrap();
+    let key = snapshot.bindings["variant"].clone();
+    let initial = snapshot.hull.as_ref().unwrap().flux_numbers.clone();
+    let record = snapshot
+        .records
+        .iter_mut()
+        .find(|item| item.key == key)
+        .unwrap();
+    let JointValue::Present(data) = &mut record.value else {
+        panic!("missing variant")
+    };
+    data["fluxVents"] = json!(2147483648_i64);
+    data["fluxCapacitors"] = json!(9223372036854776000_u64);
+    data["weaponGroups"][0]["weapons"] = json!({"1":"weapon","12":"old","23":"weapon"});
+    let mut input = payload(snapshot);
+    input.values.retain(|id, _| id == &key);
+    let Some(JointValue::Present(data)) = input.values.get_mut(&key) else {
+        panic!("missing variant")
+    };
+    data["weaponGroups"][0]["weapons"]["12"] = json!("weapon");
+    let edit = file_formats::replace_edit(
+        vec![
+            key,
+            "value".into(),
+            "weaponGroups".into(),
+            "0".into(),
+            "weapons".into(),
+            "12".into(),
+        ],
+        &json!("weapon"),
+    );
+    services::prepare_joint_save(&mut input, &[edit], &[]).unwrap();
+    let receipt = submit(&input).unwrap().content.unwrap().value;
+    let written = file_formats::read_json_value(&path).unwrap();
+    let weapons = &written["weaponGroups"][0]["weapons"];
+    assert_eq!(weapons["12"], "weapon");
+    assert_eq!(
+        weapons.as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["23", "12", "1"]
+    );
+    assert_eq!(written["fluxVents"], json!(2147483648.0));
+    assert_eq!(written["fluxCapacitors"], json!(i64::MAX));
+    assert_eq!(receipt.hull.unwrap().flux_numbers, initial);
+    assert_eq!(
+        query_joint_edit(&root).unwrap().hull.unwrap().flux_numbers,
+        initial
+    );
+    cleanup(dir, &root);
+}
+
+#[test]
 fn joint_desktop_save_retains_types_in_an_unedited_variants_receipt() {
     let (dir, root, snapshot) = rounded_desktop_snapshot();
     let path = dir.join("data/variants/var.variant");
