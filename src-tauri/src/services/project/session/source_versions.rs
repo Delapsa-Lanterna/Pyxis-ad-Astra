@@ -12,6 +12,7 @@ pub(in crate::services::project) fn source_reader_for_session(
     session: &ProjectSession,
 ) -> AppResult<SourceReader> {
     let mut reader = SourceReader::for_session(Path::new(&session.manifest.mod_root))?;
+    reader.register_paths(project_paths());
     reader.versions = (*session.source_versions).clone();
     reader.scopes = (*session.source_scopes).clone();
     reader.stamps = (*session.source_stamps).clone();

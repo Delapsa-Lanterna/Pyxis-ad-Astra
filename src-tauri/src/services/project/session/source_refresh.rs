@@ -9,7 +9,7 @@ use crate::models::{
     ResourceSource, SessionContentUpdate, WriteResult,
 };
 use crate::services::project::invalidation;
-use crate::services::project::sources::{SourceReadBatch, core};
+use crate::services::project::sources::{SourceReadBatch, core, source_in_scope};
 use crate::{io, models};
 use std::collections::BTreeMap;
 use std::fs;
@@ -172,13 +172,11 @@ fn refresh_candidates(
     let boundary = FsRootBoundary::new(Path::new(root), "source root")?;
     for path in required {
         if let Some(relative) = boundary.resolve_changed_path_to_relative(path, "source target")? {
-            reader
-                .versions
-                .entry(relative)
-                .or_insert_with(|| FileVersion {
-                    path: path.clone(),
-                    fingerprint: None,
-                });
+            let key = reader.relative_key(relative);
+            reader.versions.entry(key).or_insert_with(|| FileVersion {
+                path: path.clone(),
+                fingerprint: None,
+            });
         }
     }
     let mut requested = paths.to_vec();
@@ -198,6 +196,7 @@ fn refresh_candidates(
         .collect::<AppResult<Vec<_>>>()?
         .into_iter()
         .flatten()
+        .map(|path| reader.relative_key(path))
         .collect::<Vec<_>>();
     relative.sort_by_cached_key(|path| Path::new(&models::windows_path_key(path)).to_path_buf());
     relative.dedup_by(|left, right| {
@@ -249,9 +248,7 @@ fn refresh_candidates(
                 versions
                     .iter()
                     .flat_map(|versions| versions.iter())
-                    .filter(|(known, _)| {
-                        **known != relative && io::relative_path_contains(&relative, known)
-                    })
+                    .filter(|(known, _)| **known != relative && source_in_scope(&relative, known))
                     .map(|(_, version)| Path::new(&version.path).to_path_buf()),
             );
         }

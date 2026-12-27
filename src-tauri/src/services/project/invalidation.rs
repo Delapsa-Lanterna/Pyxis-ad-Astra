@@ -24,7 +24,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 fn overlap(left: &str, right: &str) -> bool {
-    io::relative_path_contains(left, right) || io::relative_path_contains(right, left)
+    sources::source_in_scope(left, right) || sources::source_in_scope(right, left)
 }
 pub(crate) fn invalidate_session_changes(
     session: &mut ProjectSession,
@@ -40,12 +40,14 @@ fn apply_session_changes(
     changes: &[FileChangeRecord],
 ) -> AppResult<ProjectInvalidation> {
     let boundary = FsRootBoundary::new(Path::new(&session.manifest.mod_root), "changed sources")?;
+    let mut reader = source_versions::source_reader_for_session(session)?;
     let mut resources = Vec::new();
     let mut paths = BTreeSet::new();
     for change in changes {
         for path in [&change.before_path, &change.after_path] {
-            if let Some(relative) =
-                boundary.resolve_changed_path_to_relative(path, "changed source")?
+            if let Some(relative) = boundary
+                .resolve_changed_path_to_relative(path, "changed source")?
+                .map(|path| reader.relative_key(path))
                 && paths.insert(relative.clone())
             {
                 resources.push(InvalidatedResourceScope {
@@ -55,7 +57,6 @@ fn apply_session_changes(
             }
         }
     }
-    let mut reader = source_versions::source_reader_for_session(session)?;
     let previous = reader.csv_sources.clone();
     reader.accept_changes(changes)?;
     let mut result = refresh_sources_from(session, &resources, &mut reader)?;
@@ -81,7 +82,7 @@ fn apply_session_changes(
                         &Path::new(path).join(&file.rel_path).to_string_lossy(),
                         "changed file",
                     )? {
-                        let pair = files.entry(relative).or_default();
+                        let pair = files.entry(reader.relative_key(relative)).or_default();
                         if after {
                             pair.1 = file.text.as_deref();
                         } else {
@@ -92,7 +93,7 @@ fn apply_session_changes(
             } else if let Some(relative) =
                 boundary.resolve_changed_path_to_relative(path, "changed file")?
             {
-                let pair = files.entry(relative).or_default();
+                let pair = files.entry(reader.relative_key(relative)).or_default();
                 if after {
                     pair.1 = text.as_deref();
                 } else {

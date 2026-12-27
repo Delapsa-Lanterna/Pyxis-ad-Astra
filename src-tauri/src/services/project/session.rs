@@ -272,6 +272,7 @@ fn build_bound_session(
         .transpose()?;
     let roots = SessionRoots::capture(root, game.as_deref(), owner)?;
     let mut sources = SourceReader::new(root)?;
+    sources.register_paths(versions::project_paths());
     let timer = trace.timer();
     let info = sources.path("mod_info.json")?;
     let mod_info = info.exists().then(|| sources.json(&info)).transpose()?;
@@ -771,6 +772,53 @@ mod tests {
         assert!(error.contains("bad.variant"));
         assert!(error.contains("hullId"));
         root.close().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn registered_file_spelling_keeps_manifest_and_table_versions_across_refresh() {
+        let work = project_workspace("register_physical_names");
+        let root = work.join("Mod");
+        let descriptor = root.join("Mod_Info.JSON");
+        let table = root.join("Data/Weapons/Weapon_Data.CSV");
+        fs::create_dir_all(table.parent().unwrap()).unwrap();
+        fs::write(&descriptor, r#"{"id":"sample","name":"one"}"#).unwrap();
+        fs::write(&table, "id,name,OPs\nlaser,One,6\n").unwrap();
+        let manifest = open_reader_session(&root, None).unwrap();
+        let id = &manifest.session_id;
+        let current = || {
+            let window = query_csv_table_window(
+                id,
+                CsvTableKey::Weapons,
+                0,
+                10,
+                None,
+                CsvSearchField::IdName,
+            )
+            .unwrap();
+            let current = current_project_manifest(id).unwrap();
+            assert!(window.base_versions[0].fingerprint.is_some());
+            assert!(current.base_versions[0].fingerprint.is_some());
+            (
+                current.mod_info.unwrap()["name"].clone(),
+                window.rows[0].data["OPs"].clone(),
+            )
+        };
+        assert_eq!(current(), (json!("one"), json!("6")));
+        fs::write(&descriptor, r#"{"id":"sample","name":"two"}"#).unwrap();
+        fs::write(&table, "id,name,OPs\nlaser,Two,7\n").unwrap();
+        let paths = [&descriptor, &table].map(|path| path.to_string_lossy().into_owned());
+        let refreshed =
+            refresh_mod_root_sources(&manifest.mod_root, slice::from_ref(id), &paths, false)
+                .unwrap();
+        assert_eq!(refreshed.session_updates.len(), 1);
+        assert_eq!(current(), (json!("two"), json!("7")));
+        let repeated =
+            refresh_mod_root_sources(&manifest.mod_root, slice::from_ref(id), &paths, false)
+                .unwrap();
+        assert!(repeated.session_updates.is_empty());
+        release_project_session(id).unwrap();
+        work.close().unwrap();
     }
 
     #[test]

@@ -81,6 +81,7 @@ pub(super) struct SourceScope {
 
 pub(super) struct SourceReader {
     boundary: FsRootBoundary,
+    registered: Vec<&'static str>,
     records: BTreeMap<String, SourceRecord>,
     loaded: BTreeSet<String>,
     paths: BTreeMap<String, Vec<PathBuf>>,
@@ -120,7 +121,7 @@ fn extension(path: &str) -> Option<&str> {
 
 // Registered directories use game spelling. Discovered entries retain the
 // physical spelling returned by the filesystem.
-fn source_in_scope(scope: &str, path: &str) -> bool {
+pub(super) fn source_in_scope(scope: &str, path: &str) -> bool {
     io::relative_path_contains(scope, path)
         || cfg!(windows)
             && io::relative_path_contains(
@@ -155,6 +156,7 @@ impl SourceReader {
     pub fn for_session(root: &Path) -> AppResult<Self> {
         Ok(Self {
             boundary: FsRootBoundary::new(root, "source root")?,
+            registered: Vec::new(),
             records: BTreeMap::new(),
             loaded: BTreeSet::new(),
             paths: BTreeMap::new(),
@@ -182,8 +184,29 @@ impl SourceReader {
             })
             .collect()
     }
+    pub fn register_paths(&mut self, paths: impl Iterator<Item = &'static str>) {
+        if cfg!(windows) {
+            self.registered.extend(paths);
+        }
+    }
+
+    // Only fixed paths are logical keys. Discovered documents and physical
+    // FileVersion paths retain the spelling returned by the filesystem.
+    pub fn relative_key(&self, path: String) -> String {
+        if !self.registered.is_empty()
+            && path.bytes().any(|c| c.is_ascii_uppercase())
+            && let Some(key) = self
+                .registered
+                .iter()
+                .find(|key| key.eq_ignore_ascii_case(&path))
+        {
+            return (*key).to_owned();
+        }
+        path
+    }
+
     pub fn key(&self, path: &Path) -> String {
-        io::forward_slash_relative_path(self.root(), path)
+        self.relative_key(io::forward_slash_relative_path(self.root(), path))
     }
     pub fn path(&self, relative: &str) -> AppResult<PathBuf> {
         self.bytes
@@ -194,6 +217,7 @@ impl SourceReader {
     pub fn fork_loaded(&self) -> Self {
         Self {
             boundary: self.boundary.clone(),
+            registered: self.registered.clone(),
             records: self.records.clone(),
             loaded: self.loaded.clone(),
             paths: self.paths.clone(),
@@ -651,7 +675,7 @@ impl SourceReader {
             || self
                 .versions
                 .keys()
-                .any(|known| io::relative_path_contains(relative, known))
+                .any(|known| source_in_scope(relative, known))
     }
     /// A new document has no previous file version. Reuse the same discovery
     /// rules that determine which physical documents are loaded at open time.
@@ -704,11 +728,7 @@ impl SourceReader {
     pub fn invalidate_paths(&mut self, scopes: &[&str]) {
         self.changed
             .extend(scopes.iter().map(|path| (*path).to_owned()));
-        let affected = |path: &str| {
-            scopes
-                .iter()
-                .any(|scope| io::relative_path_contains(scope, path))
-        };
+        let affected = |path: &str| scopes.iter().any(|scope| source_in_scope(scope, path));
         self.loaded.retain(|path| !affected(path));
         self.tables.retain(|path, _| !affected(path));
         self.csv_sources.retain(|path, _| !affected(path));
@@ -838,11 +858,10 @@ impl SourceReader {
                         continue;
                     };
                     self.records
-                        .retain(|key, _| !io::relative_path_contains(&relative, key));
-                    self.loaded
-                        .retain(|key| !io::relative_path_contains(&relative, key));
+                        .retain(|key, _| !source_in_scope(&relative, key));
+                    self.loaded.retain(|key| !source_in_scope(&relative, key));
                     self.versions
-                        .retain(|key, _| !io::relative_path_contains(&relative, key));
+                        .retain(|key, _| !source_in_scope(&relative, key));
                     let absolute = self.root().join(&relative);
                     for paths in self.paths.values_mut() {
                         paths.retain(|known| !known.starts_with(&absolute));
@@ -884,6 +903,7 @@ impl SourceReader {
             else {
                 return Ok(());
             };
+            let key = self.relative_key(key);
             self.records.remove(&key);
             self.loaded.remove(&key);
             self.versions.remove(&key);
@@ -902,6 +922,7 @@ impl SourceReader {
             .map(|path| self.root().join(path));
         let after = self.root().join(&relative);
         version.path = after.to_string_lossy().into_owned();
+        let relative = self.relative_key(relative);
         self.changed.insert(relative.clone());
         for (directory, paths) in &mut self.paths {
             paths.retain(|path| Some(path) != before.as_ref() && path != &after);
