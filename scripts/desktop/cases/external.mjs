@@ -146,6 +146,13 @@ async function checkHistory(main, verify, expected) {
   await main.locator('.mod-navigation-button').filter({ hasText: '贸易商品' }).click();
 }
 
+/** @param {string} root @param {string} id */
+async function prepareMod(root, id) {
+  await mkdir(join(root, 'data/campaign'), { recursive: true });
+  await writeFile(join(root, 'mod_info.json'), JSON.stringify({ ...sampleInfo, id }), { flag: 'wx' });
+  await writeFile(join(root, 'data/campaign/commodities.csv'), commodityText(), { flag: 'wx' });
+}
+
 /** @param {import('./registry.mjs').DesktopCase} context */
 export async function external({ launch, close, fixture, options, check }) {
   const { game, mod, table, notes } = fixture;
@@ -156,9 +163,7 @@ export async function external({ launch, close, fixture, options, check }) {
   const original = JSON.stringify({ hullId: 'base', hullName: 'Base', width: 4 });
   await writeFile(ship, original, { flag: 'wx' });
   const other = join(dirname(mod), 'other');
-  await mkdir(join(other, 'data/campaign'), { recursive: true });
-  await writeFile(join(other, 'mod_info.json'), JSON.stringify({ ...sampleInfo, id: 'other' }), { flag: 'wx' });
-  await writeFile(join(other, 'data/campaign/commodities.csv'), commodityText(), { flag: 'wx' });
+  await prepareMod(other, 'other');
   const cwd = dirname(game);
   const { env } = await privateEnvironment(cwd);
   const child = { exe: options.exe, cwd, env };
@@ -183,11 +188,11 @@ export async function external({ launch, close, fixture, options, check }) {
     args[2] = mod;
     await externalClient(copied, fixture).inspect([...args, '--context', 'desktop'], 'First');
   });
-  const history = () =>
+  const history = (target = manifest) =>
     main.evaluate(
       ({ sessionId, modRoot }) =>
         Reflect.get(globalThis, '__TAURI_INTERNALS__').invoke('query_file_history', { payload: { sessionId, modRoot } }),
-      { sessionId: manifest.sessionId, modRoot: manifest.modRoot },
+      { sessionId: target.sessionId, modRoot: target.modRoot },
     );
   for (const mode of /** @type {const} */ (['notifications/cancelled', 'EOF'])) {
     await check('MCP ' + mode + ' during desktop approval leaves the file, history and editable table intact', async () => {
@@ -292,6 +297,45 @@ export async function external({ launch, close, fixture, options, check }) {
   await check('A full-size CLI plan can be inspected and applied by MCP in a live desktop project', async () => {
     await transfer((args, options) => invoke(child, args, options), other, true);
     await visible('Second project');
+  });
+  await main.evaluate(stores + '.get("settings").setWatchFileChanges(false)');
+  await waitFor(main, '(async()=>!(await ' + api + '("read_settings")).value.watchFileChanges)()');
+  const nested = join(mod, 'nested');
+  const nestedNotes = join(nested, 'notes.txt');
+  const saved = 'Nested saved';
+  const published = 'From nested MCP';
+  await prepareMod(nested, 'nested');
+  await writeFile(nestedNotes, saved, { flag: 'wx' });
+  const nestedManifest = await openMod(main, nested, game, 'commodities');
+  await visible('First');
+  const parentText = await openNotes(app, manifest, nestedNotes);
+  const parentCode = await openCode(app, manifest, nestedNotes);
+  await editorState(parentText, parentCode, nestedNotes, saved);
+  const parentHistory = await history();
+  const nestedHistory = await history(nestedManifest);
+  const body = parentCode.getByRole('textbox', { name: '文件内容', exact: true });
+  await check('A parent code draft blocks the nested project from writing the same file through MCP', async () => {
+    await parentCode.bringToFront();
+    await protect(body, 'Parent draft', async () => {
+      await parentCode.locator('.code-editor-status').filter({ hasText: '未保存' }).waitFor();
+      await client.editNestedNotes(nested, saved, published, true);
+      assert.deepEqual(await history(), parentHistory);
+      assert.deepEqual(await history(nestedManifest), nestedHistory);
+    });
+  });
+  await check('Both clean parent editors receive the nested MCP write with file watching off', async () => {
+    await body.fill(saved);
+    await editorState(parentText, parentCode, nestedNotes, saved);
+    await client.editNestedNotes(nested, saved, published, false);
+    await editorState(parentText, parentCode, nestedNotes, published);
+    assert.deepEqual(await history(), parentHistory);
+    const updated = await history(nestedManifest);
+    assert.equal(updated.revision, nestedHistory.revision + 1);
+    assert.equal(updated.undoStack.length, 1);
+    assert.equal(updated.redoStack.length, 0);
+    assert.equal(updated.undoStack[0].paths.length, 1);
+    assert.match(updated.undoStack[0].paths[0], /[\\/]nested[\\/]notes\.txt$/);
+    assert.equal(await readFile(notes, 'utf8'), 'Child drafX');
   });
   await check('Normal desktop shutdown releases the project for independent CLI and MCP processes', async () => {
     await close(app);

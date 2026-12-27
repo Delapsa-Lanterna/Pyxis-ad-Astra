@@ -199,6 +199,34 @@ export function externalClient(launch, { table, mod, notes, descriptor }) {
     else assert.equal(await readFile(notes, 'utf8'), 'Initial text');
     await disk('From MCP');
   }
+  /** @param {string} root @param {string} expected @param {string} value @param {boolean} dirty */
+  async function editNestedNotes(root, expected, value, dirty) {
+    const file = 'notes.txt';
+    const version = createHash('sha256').update(expected).digest('hex');
+    const afterHash = createHash('sha256').update(value).digest('hex');
+    const edits = [{ start: 0, end: expected.length, expected, text: value }];
+    const operations = [{ operation: 'text_edit', path: file, version, edits }];
+    await invoke(launch, ['mcp', '--project', root, ...context, '--access', 'apply'], {
+      async mcp({ call, request }) {
+        const saved = await call('file_read', { path: file });
+        assert.equal(saved.text, expected);
+        assert.equal(saved.version, version);
+        const reviewed = await call('change_plan', { operations });
+        assert.deepEqual(reviewed.files, [{ path: file, beforeHash: version, afterHash }]);
+        const input = { planId: reviewed.planId };
+        if (dirty) {
+          const { result } = await request('dirty-parent', 'tools/call', { name: 'change_apply', arguments: input });
+          assert.equal(result.isError, true);
+          assert.equal(result.structuredContent.code, 'bridge.unsaved');
+        } else {
+          const verify = receipt(await call('change_apply', input), reviewed);
+          assert.equal((await call('change_verify', verify)).verified, true);
+        }
+        assert.equal((await call('file_read', { path: file })).text, dirty ? expected : value);
+      },
+    });
+    assert.equal(await readFile(join(root, file), 'utf8'), dirty ? expected : value);
+  }
   async function renameShip() {
     await invoke(launch, ['mcp', ...project, ...context, '--access', 'apply', '--allow-delete', '--allow-replace'], {
       async mcp({ call }) {
@@ -252,5 +280,5 @@ export function externalClient(launch, { table, mod, notes, descriptor }) {
       },
     });
   }
-  return { cli, mcp, inspect, disk, interrupt, removeNotes, renameShip, concurrent };
+  return { cli, mcp, inspect, disk, interrupt, removeNotes, editNestedNotes, renameShip, concurrent };
 }
