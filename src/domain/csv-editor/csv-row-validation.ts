@@ -1,6 +1,7 @@
 import type { CsvDraftRow, CsvTableKey, CsvValidationContext, DeepReadonly, FieldProblem } from '@/shared/types';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { createCsvColumnValidator } from '@/domain/schema/csv-value-validation';
+import { readGameNumber } from '@/domain/schema/game-number';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import { cell, CSV_SPEC_KINDS, DESCRIPTION_KINDS, isCsvBusinessRow } from '@/shared/lib/starsector';
 import { isRowData } from '@/shared/lib/row-data';
@@ -13,6 +14,13 @@ interface CheckedRows {
   rows: readonly CsvDraftRow[];
   byRow: FieldProblem[][];
   issues: FieldProblem[];
+}
+
+function unavailable(context: DeepReadonly<CsvValidationContext>, key: string, message: string) {
+  const sources = context.excludedSpecs?.[key];
+  return sources?.length
+    ? `规格 ${JSON.stringify(key.slice(key.indexOf(':') + 1))} 仅在后置引用 ${sources.join('、')} 中找到，未参与当前项目的组合。`
+    : message;
 }
 
 export function csvRowProblems(
@@ -102,7 +110,7 @@ export function checkCsvRows(
         )
       : noHints;
     const text = (key: string) => cell(data[key]),
-      num = (key: string) => Number(text(key).replace(/[fFdD]$/, '')),
+      num = (key: string) => (text(key).trim() ? (readGameNumber(text(key)) ?? NaN) : 0),
       yes = (key: string) => text(key).toLowerCase() === 'true';
     const problem = (key: string, message: string, severity: FieldProblem['severity'] = 'warning', code = 'relation') =>
       add(severity, code, `${row.rowKey}/${key}`, `第 ${index + 1} 行 / ${key} = ${JSON.stringify(text(key))}：${message}`);
@@ -169,7 +177,11 @@ export function checkCsvRows(
     if (id && context && ownKind && !spec)
       problem(
         'id',
-        `规格 ${JSON.stringify(id)} 在当前来源中未找到。${table === 'skills' ? '请在关联规格保存中创建、导入或确认来源。' : '游戏会警告并跳过此行；如需启用，请补充规格。'}`,
+        unavailable(
+          context,
+          `${ownKind}:${id}`,
+          `规格 ${JSON.stringify(id)} 在当前来源中未找到。${table === 'skills' ? '请在关联规格保存中创建、导入或确认来源。' : '游戏会警告并跳过此行；如需启用，请补充规格。'}`,
+        ),
         table === 'skills' && context.complete && !deferredSpecs.has(id) ? 'error' : 'warning',
         'spec_missing',
       );
@@ -183,7 +195,12 @@ export function checkCsvRows(
       if (text('shield type') === 'PHASE' && !text('defense id') && text('system id') && text('system id') !== 'phasecloak')
         problem('system id', '当前相位防御配置会将系统 ID 设置为 phasecloak。', 'warning', 'phase_system');
       if (context && text('codex variant id') && !context.entities[`variant:${text('codex variant id')}`])
-        problem('codex variant id', '数据百科装配引用尚未找到。', 'warning', 'codex_variant');
+        problem(
+          'codex variant id',
+          unavailable(context, `variant:${text('codex variant id')}`, '数据百科装配引用尚未找到。'),
+          'warning',
+          'codex_variant',
+        );
       if (spec) {
         const slots = Array.isArray(spec.weaponSlots) ? spec.weaponSlots.filter(isRowData) : [];
         if (hints.has('PLAY_FIGHTER_OVERLOAD_SOUNDS') && spec.hullSize !== 'FIGHTER')
@@ -194,7 +211,7 @@ export function checkCsvRows(
             (slot) =>
               slot.mount === 'HARDPOINT' &&
               ['MISSILE', 'COMPOSITE', 'SYNERGY', 'UNIVERSAL'].includes(cell(slot.type)) &&
-              Math.abs(Number(slot.angle)) < 90,
+              Math.abs(readGameNumber(cell(slot.angle)) ?? NaN) < 90,
           )
         )
           hintProblem('MISSILE_HARDPOINTS_ROTATE', '当前船体缺少符合转动条件的导弹固定槽。');
@@ -254,12 +271,27 @@ export function checkCsvRows(
           if (num(key) > 0)
             problem(key, `当前 ${beam ? '光束' : '实弹'} 读取分支使用另一组字段，请确认该值的用途。`, 'warning', 'branch_field');
         if (!beam && spec.projectileSpecId && context && !context.entities[`projectile:${cell(spec.projectileSpecId)}`])
-          problem('id', '武器引用的弹体规格未找到。', context.complete ? 'error' : 'warning', 'projectile_missing');
+          problem(
+            'id',
+            unavailable(
+              context,
+              `projectile:${cell(spec.projectileSpecId)}`,
+              `武器引用的弹体规格 ${JSON.stringify(spec.projectileSpecId)} 未找到。`,
+            ),
+            context.complete ? 'error' : 'warning',
+            'projectile_missing',
+          );
       }
     }
     if (table === 'wings' && context && text('variant')) {
       const variant = context.entities[`variant:${text('variant')}`];
-      if (!variant) problem('variant', '联队装配未找到。', context.complete ? 'error' : 'warning', 'variant_missing');
+      if (!variant)
+        problem(
+          'variant',
+          unavailable(context, `variant:${text('variant')}`, '联队装配未找到。'),
+          context.complete ? 'error' : 'warning',
+          'variant_missing',
+        );
       else {
         const skin = context.entities[`skin:${cell(variant.hullId)}`];
         const hull =
@@ -319,7 +351,12 @@ export function checkCsvRows(
       const value = text('variant id');
       if (value.endsWith('_wing')) reference('variant id', 'csv:wings.id', 'error');
       else if (!context.entities[`variant:${value}`])
-        problem('variant id', '按当前后缀查找的舰船装配未找到。', context.complete ? 'error' : 'warning', 'variant_missing');
+        problem(
+          'variant id',
+          unavailable(context, `variant:${value}`, '按当前后缀查找的舰船装配未找到。'),
+          context.complete ? 'error' : 'warning',
+          'variant_missing',
+        );
     }
     if (table === 'descriptions') {
       if ((!id || !text('type')) && ['text1', 'text2', 'text3', 'text4', 'text5'].some((key) => text(key)))

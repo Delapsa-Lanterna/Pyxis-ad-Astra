@@ -40,6 +40,24 @@ function context(table: CsvTableKey, values: RowData): CsvValidationContext {
   };
 }
 describe('CSV declared types and complete row rules', () => {
+  it('compares full field literals when producing numerical advice', () => {
+    const issues = check('weapons', { 'min spread': '0x1.8p1D', 'max spread': ' 2f ' });
+    expect(issues.map((i) => i.code)).toContain('csv.spread_order');
+    expect(issues.map((i) => i.code)).not.toContain('csv.value_invalid');
+  });
+
+  it('identifies definitions outside the current composition separately from absent files', () => {
+    const ctx = context('weapons', {});
+    ctx.entities = {};
+    ctx.excludedSpecs = { 'weapon:entry': ['peer'], 'projectile:later': ['second'] };
+    const missing = (code: string) => check('weapons', {}, ctx).find((i) => i.code === code)?.message;
+    expect(missing('csv.spec_missing')).toContain('后置引用 peer');
+    ctx.entities['weapon:entry'] = { projectileSpecId: 'later' };
+    expect(missing('csv.projectile_missing')).toContain('后置引用 second');
+    ctx.entities['weapon:entry'] = { projectileSpecId: 'gone' };
+    expect(missing('csv.projectile_missing')).toContain('"gone"');
+    expect(missing('csv.projectile_missing')).not.toContain('后置引用');
+  });
   it('keeps disabled skill records outside checks and dependency requests', () => {
     const row = { rowKey: 'archived', isComment: false, data: { id: '#archived', order: '' } };
     expect(csvRowProblems('skills', [row], ['id', 'order'], context('skills', {}))).toEqual([]);

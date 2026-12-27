@@ -1,6 +1,6 @@
 //! Validation reads saved and staged rows through the same physical column projection.
 use super::context::{References, description_kinds};
-use super::{business_id, relations};
+use super::{business_id, entity_key, relations};
 use crate::domain::entity_definitions;
 use crate::domain::schema::csv::{self, Column};
 use crate::errors::AppResult;
@@ -187,6 +187,7 @@ impl<'a> Table<'a> {
                         "{label} {id} 重复，共 {} 行，行号：{positions}。",
                         group.len()
                     ),
+                    excluded_sources: Vec::new(),
                     related_id: None,
                     count: group.len(),
                 });
@@ -204,6 +205,7 @@ impl<'a> Table<'a> {
                     message: format!("缺少必读列 {}。", column.key),
                     related_id: None,
                     count: 1,
+                    excluded_sources: Vec::new(),
                 });
             }
         }
@@ -237,17 +239,21 @@ impl<'a> Table<'a> {
                 checks.warning("name", "name_empty", message);
             }
             let spec = self.own.and_then(|kind| references.entity(kind, row.id()));
-            if self.own.is_some() && spec.is_none() {
+            if let Some(kind) = self.own
+                && spec.is_none()
+            {
                 let skill = self.key == CsvTableKey::Skills;
                 let explanation = if skill {
                     "请在关联规格保存中创建、导入或确认来源。"
                 } else {
                     "游戏会警告并跳过此行；如需启用，请补充规格。"
                 };
-                checks.problem(
+                checks.missing_entity(
                     "id",
                     "spec_missing",
                     skill && context.complete,
+                    kind,
+                    row.id(),
                     &format!("规格 {} 在当前来源中未找到。{explanation}", json!(row.id())),
                 );
             }
@@ -279,6 +285,7 @@ pub(super) struct Problem {
     pub message: String,
     pub count: usize,
     pub related_id: Option<Box<str>>,
+    pub excluded_sources: Vec<String>,
 }
 
 pub(super) struct Checks<'a, 'b> {
@@ -307,7 +314,33 @@ impl Checks<'_, '_> {
             ),
             count: 1,
             related_id: None,
+            excluded_sources: Vec::new(),
         })
+    }
+
+    pub fn missing_entity(
+        &mut self,
+        field: &'static str,
+        code: &str,
+        error: bool,
+        kind: EntityKind,
+        id: &str,
+        message: &str,
+    ) {
+        let context = self.references.data;
+        let excluded = context.excluded_specs.get(&entity_key(kind, id));
+        let detail = excluded.map(|sources| {
+            format!(
+                "规格 {} 仅在后置引用 {} 中找到，未参与当前项目的组合。",
+                json!(id),
+                sources.join("、")
+            )
+        });
+        let problem = self.problem(field, code, error, detail.as_deref().unwrap_or(message));
+        if let Some(sources) = excluded {
+            problem.excluded_sources.clone_from(sources);
+        }
+        problem.related_id = Some(id.into());
     }
 
     pub fn warning(&mut self, field: &'static str, code: &str, message: &str) {

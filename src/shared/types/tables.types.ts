@@ -83,6 +83,7 @@ export interface CsvValidationRequest {
 export interface CsvValidationContext {
   complete: boolean;
   entities: Record<string, RowData>;
+  excludedSpecs?: Record<string, string[]>;
   sources: Record<string, string[]>;
   files: Record<string, boolean>;
   classes: Record<string, boolean>;

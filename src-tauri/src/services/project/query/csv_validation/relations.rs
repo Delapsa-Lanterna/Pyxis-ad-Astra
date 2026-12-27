@@ -1,18 +1,17 @@
 //! Table-specific warnings and errors are independent of scalar parsing.
 use super::context::{BLUEPRINT_PLUGIN, BLUEPRINT_TAGS, INDUSTRY_PLUGIN};
 use super::table::Checks;
-use crate::domain::schema::csv;
+use crate::domain::schema::{self, csv};
 use crate::models::{CsvTableKey, EntityKind};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
 fn number(raw: &str) -> f64 {
     // Empty cells compare as zero in the editor's advisory comparisons.
-    let text = raw.trim_suffix(['f', 'F', 'd', 'D']).trim();
-    if text.is_empty() {
+    if raw.trim().is_empty() {
         0.0
     } else {
-        text.parse().unwrap_or(f64::NAN)
+        schema::field_number(raw).map_or(f64::NAN, |(_, value)| value)
     }
 }
 
@@ -36,10 +35,12 @@ pub(super) fn check(table: CsvTableKey, checks: &mut Checks<'_, '_>, spec: Optio
                 return;
             }
             let Some(data) = refs.entity(EntityKind::Variant, variant) else {
-                checks.problem(
+                checks.missing_entity(
                     "variant",
                     "variant_missing",
                     refs.data.complete,
+                    EntityKind::Variant,
+                    variant,
                     "联队装配未找到。",
                 );
                 return;
@@ -164,10 +165,12 @@ pub(super) fn check(table: CsvTableKey, checks: &mut Checks<'_, '_>, spec: Optio
             if row.id().ends_with("_wing") {
                 checks.reference("variant id", "csv:wings.id");
             } else if refs.entity(EntityKind::Variant, row.id()).is_none() {
-                checks.problem(
+                checks.missing_entity(
                     "variant id",
                     "variant_missing",
                     refs.data.complete,
+                    EntityKind::Variant,
+                    row.id(),
                     "按当前后缀查找的舰船装配未找到。",
                 );
             }
@@ -234,9 +237,12 @@ fn ships(checks: &mut Checks<'_, '_>, spec: Option<&Value>) {
             .entity(EntityKind::Variant, variant)
             .is_none()
     {
-        checks.warning(
+        checks.missing_entity(
             "codex variant id",
             "codex_variant",
+            false,
+            EntityKind::Variant,
+            variant,
             "数据百科装配引用尚未找到。",
         );
     }
@@ -263,7 +269,9 @@ fn ships(checks: &mut Checks<'_, '_>, spec: Option<&Value>) {
                 )
                 && slot["angle"]
                     .as_f64()
-                    .or_else(|| slot["angle"].as_str()?.parse().ok())
+                    .or_else(|| {
+                        schema::field_number(slot["angle"].as_str()?).map(|(_, value)| value)
+                    })
                     .is_some_and(|angle| angle.abs() < 90.0)
         })
     {
@@ -433,14 +441,14 @@ fn weapons(checks: &mut Checks<'_, '_>, spec: Option<&Value>) {
             .entity(EntityKind::Projectile, projectile)
             .is_none()
     {
-        checks
-            .problem(
-                "id",
-                "projectile_missing",
-                checks.references.data.complete,
-                &format!("武器引用的弹体规格 {} 未找到。", json!(projectile)),
-            )
-            .related_id = Some(projectile.into());
+        checks.missing_entity(
+            "id",
+            "projectile_missing",
+            checks.references.data.complete,
+            EntityKind::Projectile,
+            projectile,
+            &format!("武器引用的弹体规格 {} 未找到。", json!(projectile)),
+        );
     }
 }
 

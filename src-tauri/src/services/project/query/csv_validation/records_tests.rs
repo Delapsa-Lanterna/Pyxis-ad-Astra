@@ -4,13 +4,14 @@ use super::*;
 use crate::domain::csv_column_order;
 use crate::models::file_content::{CsvContent, CsvDocument, Record, RecordKind};
 use crate::parsers::game;
-use crate::services::project::query::external_records;
+use crate::services::project::query::{external_records, relations as relations_query};
 use crate::services::project::test_support::project_workspace;
-use crate::services::project::{PerformanceTrace, open_project_session_traced};
+use crate::services::project::{self, PerformanceTrace, open_project_session_traced};
 use crate::services::project_sync::release_project_session;
-use crate::test_support::work_counts;
+use crate::test_support::{self, work_counts};
 use serde_json::{Map, json};
 use std::fs;
+use std::slice;
 
 fn document(raw: &str) -> CsvDocument {
     game::read_csv(raw.as_bytes()).unwrap().document
@@ -312,7 +313,7 @@ fn record_validation_filters_local_ids_and_preserves_actual_cells() {
         json!({"kind":null}),
         json!({"kind":"weapon","ids":null}),
         json!({"kind":"weapon","ids":[]}),
-        json!({"kind":"weapon","ids":[" "]}),
+        json!({"kind":"weapon","ids":[""]}),
         json!({"kind":"weapon","ids":["a","a"]}),
         json!({"kind":"weapon","extra":true}),
         json!(["weapon"]),
@@ -470,4 +471,203 @@ fn submitted_changes_reject_new_issues_and_replacement_of_invalid_text() {
     assert_eq!(error.field_problems()[0].code, "csv.variant_missing");
     release_project_session(session).unwrap();
     work.close().unwrap();
+}
+
+#[test]
+fn validation_uses_exact_mission_rows_and_exposes_descriptor_collisions() {
+    let work = project_workspace("csv_raw_missions");
+    fs::create_dir_all(work.join("data/missions/alone")).unwrap();
+    fs::create_dir_all(work.join("data/weapons")).unwrap();
+    fs::write(
+        work.join("data/missions/alone/descriptor.json"),
+        "{title:7}",
+    )
+    .unwrap();
+    fs::write(
+        work.join("data/missions/mission_list.csv"),
+        "mission,name\n alone ,Only\n probe ,Spaced\nprobe,Plain\n   ,Blank\n",
+    )
+    .unwrap();
+    fs::write(
+        work.join("data/weapons/weapon_data.csv"),
+        "name,id\nBlank,   \n",
+    )
+    .unwrap();
+    let session =
+        open_project_session_traced(&work, None, &mut PerformanceTrace::new("validation.raw"))
+            .unwrap()
+            .session_id;
+    let validate =
+        |id: &str| validate_records(&session, &json!({"kind":"mission","ids":[id]})).unwrap();
+    let report = validate(" alone ");
+    assert_eq!(report["checkedCount"], 1);
+    assert_eq!(report["missingIds"], json!([]));
+    assert!(
+        report["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["id"] == " alone "
+                && i["path"] == "descriptor.title"
+                && i["location"]["path"] == "data/missions/alone/descriptor.json")
+    );
+    assert_eq!(validate("alone")["missingIds"], json!(["alone"]));
+    for (id, row) in [(" probe ", 2), ("probe", 3)] {
+        let report = validate(id);
+        assert_eq!(report["checkedCount"], 1);
+        let issue = &report["issues"][0];
+        assert_eq!(issue["code"], "mission.identity_duplicate");
+        assert_eq!(issue["id"], id);
+        assert_eq!(issue["row"], row);
+        assert_eq!(issue["directoryId"], "probe");
+        assert_eq!(issue["conflictingRows"], json!([2, 3]));
+        assert!(issue["location"]["rowKey"].is_string());
+    }
+    let blank = validate("   ");
+    assert_eq!(blank["issues"][0]["code"], "mission.identity_invalid");
+    let csv = validate_records(&session, &json!({"kind":"weapon","ids":["   "]})).unwrap();
+    assert_eq!(csv["checkedCount"], 1);
+    assert!(
+        csv["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["code"] == "csv.identity_whitespace")
+    );
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn validation_advice_uses_the_scalar_parser_for_hex_and_suffixes() {
+    let saved = document("id,min spread,max spread\nw,0x1.8p1D, 2f \n");
+    let issues = Table::staged(CsvTableKey::Weapons, &saved)
+        .problems(&CsvValidationContext::default(), None);
+    assert!(issues.iter().any(|i| i.code == "csv.spread_order"));
+    assert!(
+        !issues.iter().any(
+            |i| i.code == "csv.value_invalid" && matches!(i.field, "min spread" | "max spread")
+        )
+    );
+}
+
+#[test]
+fn validation_distinguishes_later_specs_from_missing_projectiles() {
+    if test_support::isolated_test() {
+        return;
+    }
+    let work = project_workspace("csv_layer_visibility");
+    let local = work.join("mods/local");
+    let reference = work.join("mods/upstream");
+    fs::create_dir_all(work.join("starsector-core/data/weapons")).unwrap();
+    fs::create_dir_all(local.join("data/weapons")).unwrap();
+    fs::create_dir_all(reference.join("data/weapons/proj")).unwrap();
+    fs::write(local.join("mod_info.json"), r#"{id:"local"}"#).unwrap();
+    fs::write(reference.join("mod_info.json"), r#"{id:"peer"}"#).unwrap();
+    fs::write(
+        local.join("data/weapons/weapon_data.csv"),
+        "id,name\nother,Other\nown,Own\nbase,Base\n",
+    )
+    .unwrap();
+    fs::write(
+        local.join("data/weapons/own.wpn"),
+        r#"{id:"own",projectileSpecId:"later"}"#,
+    )
+    .unwrap();
+    fs::write(
+        reference.join("data/weapons/other.wpn"),
+        r#"{id:"other",projectileSpecId:"gone"}"#,
+    )
+    .unwrap();
+    fs::write(
+        reference.join("data/weapons/proj/later.proj"),
+        r#"{id:"later"}"#,
+    )
+    .unwrap();
+    fs::write(
+        reference.join("data/weapons/alt.wpn"),
+        r#"{id:"base",projectileSpecId:"alt"}"#,
+    )
+    .unwrap();
+    fs::write(
+        work.join("starsector-core/data/weapons/base.wpn"),
+        r#"{id:"base",projectileSpecId:"base_shot"}"#,
+    )
+    .unwrap();
+    let open = |path: &Path| {
+        open_project_session_traced(
+            path,
+            Some(&work),
+            &mut PerformanceTrace::new("validation.layers"),
+        )
+        .unwrap()
+        .session_id
+    };
+    let session = open(&local);
+    let upstream = open(&reference);
+    let mut results = Vec::new();
+    for order in [
+        vec![session.clone(), upstream.clone()],
+        vec![upstream.clone(), session.clone()],
+    ] {
+        project::set_reference_order(order).unwrap();
+        project::set_reference_sources(slice::from_ref(&upstream)).unwrap();
+        let get = external_records::get_records(
+            &session,
+            &json!({"kind":"weaponSpec","ids":["other"],"fields":["projectileSpecId"]}),
+        )
+        .unwrap();
+        let explain = relations_query::explain_source(
+            &session,
+            &json!({"kind":"weaponSpec","id":"other","field":"projectileSpecId"}),
+        )
+        .unwrap();
+        let report = validate_records(&session, &json!({"kind":"weapon"})).unwrap();
+        results.push((get, explain, report));
+    }
+    project::set_reference_sources(&[]).unwrap();
+    project::set_reference_order(vec![]).unwrap();
+    for id in [upstream, session] {
+        release_project_session(&id).unwrap();
+    }
+    work.close().unwrap();
+    for ((get, source, report), scope) in results.iter().zip(["following", "preceding"]) {
+        assert_eq!(get["records"][0]["source"]["compositionScope"], scope);
+        assert_eq!(source["source"]["compositionScope"], scope);
+        assert_eq!(source["value"], "gone");
+        assert_eq!(report["sourceScope"][scope], json!(["peer"]));
+        let issues = report["issues"].as_array().unwrap();
+        let issue = |id: &str| {
+            issues
+                .iter()
+                .find(|i| {
+                    i["id"] == id
+                        && (i["code"] == "csv.projectile_missing"
+                            || i["code"] == "csv.spec_missing")
+                })
+                .unwrap()
+        };
+        let other = issue("other");
+        if scope == "following" {
+            assert_eq!(other["code"], "csv.spec_missing");
+            assert_eq!(other["excludedSources"], json!(["peer"]));
+            assert_eq!(issue("own")["excludedSources"], json!(["peer"]));
+            assert!(
+                issue("base")["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("base_shot")
+            );
+        } else {
+            assert_eq!(other["code"], "csv.projectile_missing");
+            assert!(other["message"].as_str().unwrap().contains("gone"));
+            assert!(other.get("excludedSources").is_none());
+            assert!(
+                issues
+                    .iter()
+                    .all(|i| i["id"] != "own" || i["code"] != "csv.projectile_missing")
+            );
+            assert!(issue("base")["message"].as_str().unwrap().contains("alt"));
+        }
+    }
 }

@@ -26,6 +26,8 @@ pub struct CsvValidationPayload {
 pub struct CsvValidationContext {
     pub complete: bool,
     pub entities: BTreeMap<String, Value>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub excluded_specs: BTreeMap<String, Vec<String>>,
     pub sources: BTreeMap<String, Vec<String>>,
     pub files: BTreeMap<String, bool>,
     pub classes: BTreeMap<String, bool>,

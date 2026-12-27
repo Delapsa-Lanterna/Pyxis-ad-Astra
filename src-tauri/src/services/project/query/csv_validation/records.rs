@@ -1,15 +1,19 @@
 //! Schema inspection and validation expose physical records, without preparing editor targets.
 use super::context::Request;
-use super::entity_key;
 use super::table::{Problem, Table};
-use crate::domain::{csv_column_order, entity_definitions, json_composition, schema};
+use super::{entity_key, reference_scopes};
+use crate::domain::{
+    csv_column_order, entity_definitions, entity_identity, json_composition, schema,
+};
 use crate::errors::{AppError, AppResult, ErrorLocation, FieldProblem};
 use crate::models::file_content::CsvDocument;
 use crate::models::file_value::text_position;
 use crate::models::{CsvTableKey, EntityKind};
 use crate::parsers;
 use crate::services::project::definitions::entity_definitions as definitions;
-use crate::services::project::model::{self, MISSION_LIST_REL_PATH};
+use crate::services::project::model::{
+    self, MISSION_LIST_REL_PATH, MISSION_LIST_TABLE_KEY, ProjectSession,
+};
 use crate::services::project::query::entity_records::{self, Collection};
 use crate::services::project::query::external_records::{self, KINDS, Kind};
 use crate::services::project::query::json_layers::JsonLayerBatch;
@@ -76,7 +80,10 @@ impl Report<'_> {
         self.record(id);
         for mut problem in schema::document_issues(file_schema(kind), data, complete) {
             let file = if kind == EntityKind::Mission && problem.path.starts_with("descriptor.") {
-                format!("data/missions/{id}/descriptor.json")
+                format!(
+                    "{}/descriptor.json",
+                    data["relPath"].as_str().expect("mission directory")
+                )
             } else {
                 path.to_owned()
             };
@@ -85,6 +92,85 @@ impl Report<'_> {
             issue["kind"] = name.into();
             issue["id"] = id.into();
             self.issues.push(issue);
+        }
+        Ok(())
+    }
+
+    fn missions(&mut self, session: &ProjectSession, ids: Option<&HashSet<&str>>) -> AppResult<()> {
+        let definition = definitions::entity_definition(EntityKind::Mission)?;
+        // Mission details capture descriptor versions. Keep them on a private snapshot.
+        let mut local = session.clone();
+        (definition.prepare)(&mut local)?;
+        let table = csv_tables::session_table(&local, MISSION_LIST_TABLE_KEY)?;
+        let rows = csv_tables::loaded_csv_rows(table, MISSION_LIST_TABLE_KEY)?;
+        // Preserve exact CSV identities. Only the descriptor directory uses a normalized ID.
+        let mut directories = BTreeMap::<_, Vec<_>>::new();
+        let mut selected = Vec::new();
+        for (index, row) in rows.iter().enumerate().filter(|(_, row)| !row.is_comment) {
+            let Some(id) = row
+                .data
+                .get("mission")
+                .and_then(Value::as_str)
+                .filter(|id| entity_definitions::csv_id_active(EntityKind::Mission, id))
+            else {
+                continue;
+            };
+            directories
+                .entry(id.trim().to_owned())
+                .or_default()
+                .push(index + 1);
+            if ids.is_none_or(|ids| ids.contains(id)) {
+                selected.push((index + 1, row.row_key.clone(), id.to_owned()));
+            }
+        }
+        for (row, key, id) in selected {
+            let directory = id.trim();
+            let conflicts = &directories[directory];
+            let issue = if entity_identity::validate_entity_id(directory, "无效战役 ID").is_err()
+            {
+                Some((
+                    "error",
+                    "mission.identity_invalid",
+                    "战役 ID 无法定位有效目录。",
+                ))
+            } else if conflicts.len() > 1 {
+                Some((
+                    "error",
+                    "mission.identity_duplicate",
+                    "多条战役记录指向同一目录，无法唯一定位描述文件。",
+                ))
+            } else if directory != id {
+                Some((
+                    "warning",
+                    "mission.identity_whitespace",
+                    "战役记录保留原始 ID，描述文件按去除首尾空白后的目录定位。",
+                ))
+            } else {
+                None
+            };
+            if let Some((severity, code, message)) = issue {
+                let mut problem = json!({"kind":"mission","id":id,"directoryId":directory,"row":row,
+                    "severity":severity,"code":code,"message":message,"path":"list.mission",
+                    "location":{"path":MISSION_LIST_REL_PATH,"field":"mission","rowKey":key}});
+                if conflicts.len() > 1 {
+                    problem["conflictingRows"] = json!(conflicts);
+                }
+                self.issues.push(problem);
+                if severity == "error" {
+                    self.record(&id);
+                    continue;
+                }
+            }
+            let data =
+                (definition.detail)(&mut local, directory)?.expect("unique registered mission");
+            self.file(
+                "mission",
+                EntityKind::Mission,
+                &id,
+                MISSION_LIST_REL_PATH,
+                &data,
+                true,
+            )?;
         }
         Ok(())
     }
@@ -199,31 +285,7 @@ pub(crate) fn validate_records(session_id: &str, input: &Value) -> AppResult<Val
                 });
                 outcome?;
             }
-            Collection::Missions if snapshot.manifest.entity_summaries.missions > 0 => {
-                let definition = definitions::entity_definition(EntityKind::Mission)?;
-                // Mission details capture descriptor versions. Keep them on a private snapshot.
-                let mut local = snapshot.clone();
-                (definition.prepare)(&mut local)?;
-                for entry in (definition.list)(&mut local)? {
-                    if ids
-                        .as_ref()
-                        .is_some_and(|ids| !ids.contains(entry.id.as_str()))
-                    {
-                        continue;
-                    }
-                    let data = (definition.detail)(&mut local, &entry.id)?
-                        .expect("registered mission in the same snapshot");
-                    report.file(
-                        name,
-                        EntityKind::Mission,
-                        &entry.id,
-                        MISSION_LIST_REL_PATH,
-                        &data,
-                        true,
-                    )?;
-                }
-            }
-            Collection::Missions => {}
+            Collection::Missions => report.missions(&snapshot, ids.as_ref())?,
         }
     }
     if !tables.is_empty() {
@@ -242,6 +304,9 @@ pub(crate) fn validate_records(session_id: &str, input: &Value) -> AppResult<Val
                 value["kind"] = Value::from(*name);
                 value["column"] = Value::from(issue.field);
                 value["raw"] = json!(issue.raw);
+                if !issue.excluded_sources.is_empty() {
+                    value["excludedSources"] = json!(issue.excluded_sources);
+                }
                 if let Some(index) = issue.index {
                     let row = &table.rows[index];
                     value["row"] = (index + 1).into();
@@ -266,7 +331,20 @@ pub(crate) fn validate_records(session_id: &str, input: &Value) -> AppResult<Val
         ));
     }
     drop(current);
-    Ok(report.finish(request.ids.as_deref()))
+    let mut result = report.finish(request.ids.as_deref());
+    if !snapshot.references.is_empty() {
+        let mut preceding = Vec::new();
+        let mut following = Vec::new();
+        for (label, included) in reference_scopes(&snapshot)? {
+            if included {
+                preceding.push(label);
+            } else {
+                following.push(label);
+            }
+        }
+        result["sourceScope"] = json!({"core":snapshot.manifest.core_available,"preceding":preceding,"following":following});
+    }
+    Ok(result)
 }
 
 struct Located<'a> {
@@ -274,6 +352,7 @@ struct Located<'a> {
     index: Option<usize>,
     field: &'static str,
     raw: Option<&'a str>,
+    excluded_sources: Vec<String>,
 }
 
 fn cell(table: &Table<'_>, issue: &Problem) -> Option<Range<usize>> {
@@ -341,6 +420,7 @@ fn locate<'a>(table: &Table<'a>, issues: Vec<Problem>) -> Vec<Located<'a>> {
             Located {
                 problem,
                 index: issue.index,
+                excluded_sources: issue.excluded_sources,
                 field: issue.field,
                 raw,
             }

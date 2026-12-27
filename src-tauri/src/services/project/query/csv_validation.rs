@@ -1,10 +1,10 @@
-use super::entities;
 use super::source_catalog::values;
+use super::{entities, external_records};
 use crate::domain::entity_definitions;
 use crate::errors::{AppError, AppResult};
 use crate::io::{self, FsRootBoundary};
 use crate::models::{CsvTableKey, CsvValidationContext, CsvValidationEntity, EntityKind};
-use crate::services::project::model;
+use crate::services::project::model::{self, ProjectSession};
 use crate::services::project::session::{lock_ready_session, session_handle};
 use crate::services::project::sources::core;
 use crate::services::project::sources::project_csv;
@@ -69,6 +69,23 @@ fn dependent_specs<'a>(
     }
 }
 
+fn reference_scopes(session: &ProjectSession) -> AppResult<Vec<(String, bool)>> {
+    let preceding = session
+        .preceding_references()?
+        .map(|source| &source.identity.session_id)
+        .collect::<BTreeSet<_>>();
+    Ok(session
+        .references
+        .iter()
+        .enumerate()
+        .map(|(index, source)| {
+            let label = external_records::mod_id(&source.session)
+                .unwrap_or_else(|| format!("#{}", index + 1));
+            (label, preceding.contains(&source.identity.session_id))
+        })
+        .collect())
+}
+
 pub fn query_csv_validation(
     session_id: &str,
     requested_entities: Vec<CsvValidationEntity>,
@@ -77,7 +94,7 @@ pub fn query_csv_validation(
     classes: Vec<String>,
 ) -> AppResult<CsvValidationContext> {
     let handle = session_handle(session_id)?;
-    let (mut roots, core_root) = {
+    let (mut roots, core_root, following) = {
         let session = lock_ready_session(&handle)?;
         let mut roots = vec![(
             session.manifest.mod_root.clone(),
@@ -95,7 +112,13 @@ pub fn query_csv_validation(
             .as_ref()
             .map(|root| core::core_dir(root))
             .transpose()?;
-        (roots, core_path)
+        let following = reference_scopes(&session)?
+            .into_iter()
+            .zip(&session.references)
+            .filter(|((_, preceding), _)| !preceding)
+            .map(|((name, _), source)| (name, source.clone()))
+            .collect::<Vec<_>>();
+        (roots, core_path, following)
     };
     let mut result = CsvValidationContext {
         complete: core_root.is_some(),
@@ -121,6 +144,26 @@ pub fn query_csv_validation(
         }
         for (kind, ids) in batches {
             let records = entities::query_entity_specs(session_id, kind, &ids)?;
+            if !following.is_empty() {
+                let missing = ids
+                    .iter()
+                    .zip(&records)
+                    .filter_map(|(id, data)| data.is_none().then_some(id.as_str()))
+                    .collect::<BTreeSet<_>>();
+                if !missing.is_empty() {
+                    for (name, source) in &following {
+                        entities::visit_local_specs(&source.session, kind, |id, _, _| {
+                            if missing.contains(id) {
+                                result
+                                    .excluded_specs
+                                    .entry(entity_key(kind, id))
+                                    .or_default()
+                                    .push(name.clone());
+                            }
+                        });
+                    }
+                }
+            }
             for (id, entity) in ids.into_iter().zip(records) {
                 if let Some(data) = entity {
                     dependent_specs(kind, &data, |dependency, id| {

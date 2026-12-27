@@ -275,18 +275,51 @@ pub(in crate::services::project) fn entity_spec_paths(
     kind: EntityKind,
 ) -> AppResult<BTreeMap<String, String>> {
     let mut available = inherited_spec_paths(session, kind)?;
+    add_local_paths(session, kind, &mut available);
+    Ok(available)
+}
+
+fn add_local_paths(
+    session: &ProjectSession,
+    kind: EntityKind,
+    available: &mut BTreeMap<String, String>,
+) {
     visit_local_specs(session, kind, |id, path, _| {
         if entity_definitions::csv_id_active(kind, id) {
             available.insert(id.to_owned(), path.to_owned());
         }
     });
-    Ok(available)
 }
 
 /// Lower-priority identities remain visible when a local document moves or disappears.
 pub(in crate::services::project) fn inherited_spec_paths(
     session: &ProjectSession,
     kind: EntityKind,
+) -> AppResult<BTreeMap<String, String>> {
+    inherited_paths(
+        session,
+        kind,
+        session.references.iter().map(|source| &source.session),
+    )
+}
+
+/// Composed validation and a deleted file's fallback must select an eligible path
+/// before reading layers. A later Mod may have the same ID at an unrelated path.
+pub(in crate::services::project) fn inherited_composable_paths(
+    session: &ProjectSession,
+    kind: EntityKind,
+) -> AppResult<BTreeMap<String, String>> {
+    let references = session
+        .preceding_references()?
+        .map(|source| &source.session)
+        .collect::<Vec<_>>();
+    inherited_paths(session, kind, references.into_iter())
+}
+
+fn inherited_paths<'a>(
+    session: &ProjectSession,
+    kind: EntityKind,
+    references: impl DoubleEndedIterator<Item = &'a ProjectSession>,
 ) -> AppResult<BTreeMap<String, String>> {
     let mut available = BTreeMap::new();
     let mut remember = |id: &str, path: &str, _: &Value| {
@@ -295,8 +328,8 @@ pub(in crate::services::project) fn inherited_spec_paths(
     if let Some(root) = &session.manifest.starsector_root {
         visit_core_specs(root, kind, &mut remember)?;
     }
-    for view in session.references.iter().rev() {
-        visit_local_specs(&view.session, kind, &mut remember);
+    for reference in references.rev() {
+        visit_local_specs(reference, kind, &mut remember);
     }
     available.retain(|id, _| entity_definitions::csv_id_active(kind, id));
     Ok(available)
@@ -327,10 +360,12 @@ impl<'a> EffectiveSpecs<'a> {
                 .collect(),
             _ => BTreeMap::new(),
         };
+        let mut paths = inherited_composable_paths(session, kind)?;
+        add_local_paths(session, kind, &mut paths);
         Ok(Self {
             session,
             kind,
-            paths: entity_spec_paths(session, kind)?,
+            paths,
             indexed,
             layers: JsonLayerBatch::new(session)?,
         })
