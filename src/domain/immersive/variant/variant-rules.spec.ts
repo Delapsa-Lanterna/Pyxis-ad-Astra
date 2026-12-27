@@ -22,7 +22,16 @@ describe('shared external and editor variant rules', () => {
     expect(result.mods[0]!.cost).toBe(modCost);
   });
   it.each(cases.mounts)('checks mount compatibility %#', ({ slot, weapon, hints, compatible }) => {
-    expect(weaponEquipIncompatibility(slot, { hints }, requireRowData(weapon, 'Expected a weapon')) === '').toBe(compatible);
+    const spec = requireRowData(weapon, 'Expected a weapon');
+    expect(weaponEquipIncompatibility(slot, { hints }, spec) === '').toBe(compatible);
+    const snapshot = variantJointFixture();
+    snapshot.hull!.slots[1] = { ...slot, id: 'WS2' };
+    const result = projectVariantPanel(snapshot, {
+      'weapon-csv': { state: 'present', value: { hints, OPs: '10' } },
+      'weapon-spec': { state: 'present', value: spec },
+    }).variants[0]!;
+    const issues = result.diagnostics.filter((issue) => issue.code === 'variant.weapon_compatibility');
+    expect(issues.map((issue) => issue.path)).toEqual(compatible ? [] : ['weaponSlots["WS2"]']);
   });
   it.each(['WS1', 'WS2'])('preserves an empty assignment on %s even after fitting the weapon', (slot) => {
     const snapshot = variantJointFixture();

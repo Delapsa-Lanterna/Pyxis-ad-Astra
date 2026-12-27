@@ -26,7 +26,7 @@ import {
   variantHullmodCost,
   variantWeaponGroups,
   variantWeaponAssignments,
-  weaponSlotCompatibility,
+  weaponEquipIncompatibility,
   type HullmodCategory,
 } from './variant-actions';
 import { getSchema } from '@/domain/schema/config-schema-registry';
@@ -245,7 +245,7 @@ export function projectVariantPanel(
             ? '武器来源缺失：' + id
             : builtin
               ? ''
-              : weaponSlotCompatibility(slot, weapon)
+              : weaponEquipIncompatibility(slot, weaponCsv, weapon)
           : '';
         const invalidOp = id && !builtin && cost !== undefined ? equipmentOpIssue('weapons', weaponCsv, cost) : '';
         const path = `weaponSlots[${JSON.stringify(slotId)}]`;
