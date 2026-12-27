@@ -4,7 +4,7 @@ import { textFilesAccepted } from './use-text-file-batch';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import { useFieldInputActions } from '@/app/composables/use-field-input-actions';
 import { useSaveCommandStore } from '@/stores/save-command.store';
-import { committedFileText } from '@/domain/project-sync/committed-text';
+import { committedFileText, committedTextVersions, deletedTextFile } from '@/domain/project-sync/committed-text';
 import { listenSavedContent, refreshProjectSourcePaths, sessionContentUpdate } from '@/orchestrators/project-sync.orchestrator';
 import { loadTextFile } from '@/services/text-file-editing.service';
 import { errorDiagnosticOf } from '@/shared/lib/errors';
@@ -238,11 +238,16 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
   async function changed(event: CommittedWriteEvent) {
     const update = sessionContentUpdate(event, owner.sessionId);
     if (!update || disposed) return;
+    const moves: [string, string][] = [...(update.invalidation.renames ?? [])];
+    for (const { before, after } of event.result.identityChanges) {
+      if (before.write.path !== after.write.path && pathBelongsToRoot(after.write.path, owner.modRoot))
+        moves.push([before.write.path, after.write.path]);
+    }
     for (const document of [...documents]) {
       if (document.readOnly) continue;
       try {
         const target = document.session.currentTarget.value!;
-        const path = renamedPath(target.path, update.invalidation.renames);
+        const path = renamedPath(target.path, moves);
         if (path) {
           if (document.session.dirty.value) {
             const choice = await feedback.choose({
@@ -271,17 +276,21 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
         }
         if (event.reason !== 'refresh' && !document.session.acceptsSaveDelivery(target, event.result.requestId)) continue;
         const text = event.reason === 'refresh' ? undefined : committedFileText(event.result, target.path);
-        if (
-          text !== undefined &&
-          event.result.baseVersions.some((version) => normalizeFsPath(version.path) === normalizeFsPath(target.path))
-        ) {
+        if (text === null) {
+          document.session.cancelRead();
+          document.problem.value = deletedTextFile(target.path);
+          continue;
+        }
+        const baseline = document.session.baselineSnapshot.value!;
+        const versions = text === undefined ? undefined : committedTextVersions(event.result, target.path, baseline.baseVersions);
+        if (text !== undefined && versions) {
           document.session.applyExternalForTarget(
             {
               target,
               value: readTextContent(text),
-              baseVersions: event.result.baseVersions,
+              baseVersions: versions,
               requestId: event.result.requestId,
-              meta: { entity: document.session.baselineSnapshot.value!.meta.entity, receipt: null },
+              meta: { entity: baseline.meta.entity, receipt: null },
             },
             true,
           );

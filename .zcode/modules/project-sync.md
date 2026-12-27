@@ -15,7 +15,7 @@
 - `src-tauri/src/services/project_sync/source_changes.rs`：根订阅角色与寿命、来源状态、合并批次、后台排队及 Core 分发。
 - `src/app/components/ProjectSyncNotice.vue`：所属未完成交接的显示。
 - `src/app/composables/use-project-sync-view-model.ts`：失败交接重试与用户反馈。
-- `src/domain/project-sync/`：正式保存回执和变更集的文件文本投影。
+- `src/domain/project-sync/`：正式保存回执和变更集的文件文本、删除状态与所属版本投影。
 - `src/orchestrators/project-sync.orchestrator.ts`：窗口内保存消费过程和内容维护者交接。
 - `src/services/project-sync.service.ts`：所属同步命令与有序通道交付。
 - `src/stores/project-sync.store.ts`：当前待办、错误和项目等待状态。

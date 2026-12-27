@@ -374,6 +374,26 @@ describe('useTextEditorViewModel editing', () => {
 });
 
 describe('useTextEditorViewModel external text', () => {
+  it('reports deletion without replacing the text and clears the notice when the file returns', async () => {
+    const path = 'C:/mods/alpha/notes.txt';
+    mocks.loadTextFile.mockClear().mockResolvedValueOnce(textFileFixture('baseline', { path }));
+    const vm = await initializeViewModel(paramsFixture({ filePath: path }));
+    try {
+      for (const reason of ['save', 'undo', 'redo'] as const) {
+        const absent = reason !== 'undo';
+        const result = savedTextFixture(path, 'restored');
+        Object.assign(result.changes[0]!, { afterExists: !absent, beforeExists: absent, afterText: absent ? null : 'restored' });
+        result.baseVersions = [{ path, fingerprint: absent ? null : 'restored' }];
+        result.invalidation.paths = [path];
+        await dispatchProjectChangeFixture({ ...committedChangeFixture(result, 's1', 'C:/mods/alpha'), reason });
+        expect(vm.contextMessage.value.includes('已删除')).toBe(absent);
+        expect(vm.text.value).toBe(reason === 'save' ? 'baseline' : 'restored');
+      }
+      expect(mocks.loadTextFile).toHaveBeenCalledTimes(1);
+    } finally {
+      vm.dispose();
+    }
+  });
   it('accepts a repaired source after the initial read failed', async () => {
     mocks.loadTextFile.mockRejectedValueOnce(new Error('source unavailable'));
     const { value: vm } = mountSetup(() => useTextEditorViewModel(paramsFixture()));
@@ -579,6 +599,14 @@ it('renders reading, encoding failure, and a successful retry with line navigati
   expect(wrapper.getComponent(TextEditorSurface).props('document').state.value.doc.toString()).toBe('first\nsecond');
   expect(wrapper.getComponent(TextEditorSurface).props('document').state.value.selection.main.head).toBe(6);
   expect(wrapper.getComponent(TextEditorSurface).props('line')).toBe(2);
+  const path = 'C:/mods/alpha/data/hulls/test.file';
+  const result = savedTextFixture(path, '');
+  Object.assign(result.changes[0]!, { afterExists: false, afterText: null });
+  result.baseVersions = [{ path, fingerprint: null }];
+  await dispatchProjectChangeFixture(committedChangeFixture(result, 's1', 'C:/mods/alpha'));
+  await flushPromises();
+  expect(wrapper.get('.text-editor-status').text()).toBe('已删除');
+  expect(wrapper.getComponent(TextEditorSurface).props('document').state.value.doc.toString()).toBe('first\nsecond');
 });
 
 vi.mock('@/services/text-editor.service', () => ({ followTextIdentity: mocks.followIdentity }));

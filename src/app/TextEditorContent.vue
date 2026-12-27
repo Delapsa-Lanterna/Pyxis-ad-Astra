@@ -93,6 +93,7 @@ const {
   contentReady,
   contextLabel,
   contextMessage,
+  missing,
   targetLine,
   targetColumn,
   loading,
@@ -138,6 +139,7 @@ const closeParticipant = useWindowCloseParticipant({
 const fileStatusText = computed(() => {
   if (loading.value || (!contentReady.value && !contextMessage.value)) return '正在读取文件…';
   if (saving.value) return '保存中';
+  if (missing.value) return dirty.value ? '已删除 · 未保存' : '已删除';
   if (isErrorContext.value && !contentReady.value) return '读取失败';
   if (hasPendingExternalText.value) return '外部文本已更新';
   return dirty.value ? '未保存' : '已保存';

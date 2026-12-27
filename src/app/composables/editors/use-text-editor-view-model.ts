@@ -10,7 +10,7 @@ import { computed, ref, watch } from 'vue';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import { loadTextFile } from '@/services/text-file-editing.service';
 import { followTextIdentity } from '@/services/text-editor.service';
-import { committedFileText } from '@/domain/project-sync/committed-text';
+import { committedFileText, committedTextVersions, deletedTextFile } from '@/domain/project-sync/committed-text';
 import { isAbsoluteFsPath, joinRootRelativePath, normalizeFsPath, pathBelongsToRoot, renamedPath } from '@/shared/lib/paths';
 import { useTextFileState, type TextFileState } from '@/app/composables/text-file-editing/use-text-file-state';
 import { readTextContent, writeTextContent } from '@/shared/runtime/text-document';
@@ -56,14 +56,18 @@ export function useTextEditorViewModel(params: TextEditorViewModelParams) {
   const contextLabel = ref('错误');
   const contextSeverity = ref('error');
   const contextMessage = ref('');
+  const missing = ref(false);
+  function clearReadProblem() {
+    missing.value = false;
+    contextMessage.value = '';
+  }
   const targetLine = ref(normalizeEventLine(params.line));
   const targetColumn = ref(normalizeEventLine(params.column));
   const fileState: TextFileState<TextEditorTarget> = useTextFileState<TextEditorTarget>(
     {
-      readCompleted: () => {
-        contextMessage.value = '';
-      },
+      readCompleted: clearReadProblem,
       readFailed: (error) => {
+        missing.value = errorCodeOf(error) === 'text.missing';
         contextMessage.value =
           errorCodeOf(error) === 'text.invalid_utf8'
             ? '无法读取文件：请选择文件当前使用的编码，将其转换为 UTF-8 后重试。'
@@ -89,7 +93,7 @@ export function useTextEditorViewModel(params: TextEditorViewModelParams) {
     (snapshot) => {
       if (snapshot) {
         currentPath.value = snapshot.target.path;
-        contextMessage.value = '';
+        clearReadProblem();
       }
     },
     { flush: 'sync' },
@@ -368,21 +372,28 @@ export function useTextEditorViewModel(params: TextEditorViewModelParams) {
       )
     )
       return undefined;
-    const entity = draftSession.baselineSnapshot.value?.meta.entity ?? null;
+    const baseline = draftSession.baselineSnapshot.value;
+    const entity = baseline?.meta.entity ?? null;
     const identity = receipt?.identityChanges.find((entry) => normalizeFsPath(entry.after.write.path) === normalizeFsPath(target.path));
     const content = receipt ? committedFileText(receipt, target.path) : undefined;
-    if (
-      content !== undefined &&
-      (!entity || identity) &&
-      receipt!.baseVersions.some((version) => normalizeFsPath(version.path) === normalizeFsPath(target.path))
-    ) {
+    if (content === null) {
+      draftSession.cancelRead();
+      missing.value = true;
+      contextMessage.value = deletedTextFile(target.path).message;
+      contextSeverity.value = 'error';
+      return undefined;
+    }
+    const versions =
+      receipt && content !== undefined ? committedTextVersions(receipt, target.path, baseline?.baseVersions ?? []) : undefined;
+    if (receipt && content !== undefined && (!entity || identity) && versions) {
+      if (missing.value) clearReadProblem();
       draftSession.applyExternalForTarget(
         {
           target,
           value: readTextContent(content),
-          baseVersions: receipt!.baseVersions,
-          requestId: receipt!.requestId,
-          meta: { entity: identity ? { target: identity.after, baseVersions: receipt!.baseVersions } : null, receipt: null },
+          baseVersions: versions,
+          requestId: receipt.requestId,
+          meta: { entity: identity ? { target: identity.after, baseVersions: versions } : null, receipt: null },
         },
         true,
       );
@@ -408,6 +419,7 @@ export function useTextEditorViewModel(params: TextEditorViewModelParams) {
     contextLabel,
     contextSeverity,
     contextMessage,
+    missing,
     targetLine,
     targetColumn,
     text,

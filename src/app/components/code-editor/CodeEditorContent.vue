@@ -388,8 +388,8 @@
       />
       <span
         >{{ documents.length }} 个文件<template v-if="active && !showOverview">
-          · {{ active.readOnly ? '只读' : active.session.savingStatus.value ? '保存中' : active.dirty.value ? '未保存' : '已保存' }} · 行
-          {{ position.line }}，列 {{ position.column }}<template v-if="selectionInfo"> · {{ selectionInfo }}</template></template
+          · {{ documentStatus }} · 行 {{ position.line }}，列 {{ position.column
+          }}<template v-if="selectionInfo"> · {{ selectionInfo }}</template></template
         ></span
       >
     </footer>
@@ -662,6 +662,14 @@ const extensions = computed(() => [
   ...(semantic.value ? [analysis.extensions.value] : []),
   ...(analysis.canEdit.value ? [actions.extensions.value] : []),
 ]);
+const documentStatus = computed(() => {
+  const file = active.value;
+  if (!file || file.readOnly) return '只读';
+  if (file.session.savingStatus.value) return '保存中';
+  if (file.problem.value?.code === 'text.missing') return file.dirty.value ? '已删除 · 未保存' : '已删除';
+  if (file.problem.value) return '读取异常';
+  return file.dirty.value ? '未保存' : '已保存';
+});
 const fileStatus = computed(() => {
   const file = active.value;
   if (!file || showOverview.value) return analysis.status.value;

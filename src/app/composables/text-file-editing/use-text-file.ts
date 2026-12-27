@@ -1,4 +1,4 @@
-import { computed, effectScope, shallowRef } from 'vue';
+import { computed, effectScope, shallowRef, watch } from 'vue';
 import { useTextFileState, type TextFileState } from './use-text-file-state';
 import { readTextContent } from '@/shared/runtime/text-document';
 import { useSaveCommandStore, type SaveGroup } from '@/stores/save-command.store';
@@ -40,6 +40,15 @@ export function createTextFile(
       (target) => target?.path ?? path,
     );
     const { session, document } = fileState;
+    const problem = shallowRef<ErrorDiagnostic | null>(null);
+    // An accepted single or grouped save can recreate a deleted file before its delivery is skipped.
+    watch(
+      session.baselineSnapshot,
+      (baseline) => {
+        if (baseline) problem.value = null;
+      },
+      { flush: 'sync' },
+    );
     const visiblePath = computed(() => pendingPath.value ?? session.currentTarget.value?.path ?? path);
     // Disk and pending renames both affect the Windows path key. Keep the display spelling separate.
     const pathKey = computed(() => normalizeFsPath(visiblePath.value));
@@ -87,7 +96,7 @@ export function createTextFile(
       document,
       participant,
       dirty: participant.editing.dirty,
-      problem: shallowRef<ErrorDiagnostic | null>(null),
+      problem,
       path: visiblePath,
       pathKey,
       acceptSnapshot,

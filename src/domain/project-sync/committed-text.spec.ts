@@ -23,7 +23,7 @@ describe('saved text results', () => {
       ],
     };
     receipt.changes = [directory];
-    expect(committedFileText(receipt, 'M:/mod/next/gone.txt')).toBe('');
+    expect(committedFileText(receipt, 'M:/mod/next/gone.txt')).toBeNull();
     expect(committedFileText(receipt, 'M:/mod/next/new.txt')).toBe('after');
     expect(committedFileText(receipt, 'M:/mod/next/image.png')).toBeUndefined();
     receipt.fileTextOmitted = true;

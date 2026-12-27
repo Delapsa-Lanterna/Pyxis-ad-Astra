@@ -11,6 +11,7 @@ import { initializeSettingsStore } from '@/stores/settings.store';
 import { useSaveCommandStore } from '@/stores/save-command.store';
 import { createSettingsFixture } from '@/test/fixtures/settings';
 import { savedTextFixture } from '@/test/fixtures/write-result';
+import { entityTargetFixture } from '@/test/fixtures/entity-target';
 import {
   projectChangeFixture,
   projectChangeListeners,
@@ -96,6 +97,63 @@ beforeEach(() => {
   mocks.feedback.choose.mockResolvedValue(null);
 });
 describe('code editor document host', () => {
+  it('keeps the last text and marks a deleted tab until undo restores it, including redo', async () => {
+    const { value: host } = mountSetup(() => createHost());
+    const path = 'M:/sample/active.txt';
+    await host.ready;
+    await host.openFiles([{ path }]);
+    const file = host.active.value!;
+    for (const reason of ['save', 'undo', 'redo'] as const) {
+      const absent = reason !== 'undo';
+      const result = savedTextFixture(path, 'restored');
+      Object.assign(result.changes[0]!, { afterExists: !absent, beforeExists: absent, afterText: absent ? null : 'restored' });
+      result.baseVersions = [{ path, fingerprint: absent ? null : 'restored' }];
+      result.invalidation.paths = [path];
+      await dispatchProjectChangeFixture({ ...committedChangeFixture(result, owner.sessionId, owner.modRoot), reason });
+      expect(file.problem.value?.code).toBe(absent ? 'text.missing' : undefined);
+      expect(writeTextContent(file.session.draftValue.value)).toBe(reason === 'save' ? 'class Sample {}\r\n' : 'restored');
+    }
+    expect(mocks.load).toHaveBeenCalledTimes(1);
+    file.setText('recreated');
+    await host.save(file);
+    expect(mocks.write).toHaveBeenCalledTimes(1);
+    expect(file.problem.value).toBeNull();
+    expect(file.dirty.value).toBe(false);
+  });
+  it('follows a structured file handoff and its history without opening the old path', async () => {
+    const { value: host } = mountSetup(() => createHost());
+    const first = entityTargetFixture('ship', 'first', 'existing', owner.modRoot);
+    const second = entityTargetFixture('ship', 'next', 'existing', owner.modRoot);
+    await host.ready;
+    await host.openFiles([{ path: first.write.path }]);
+    const file = host.active.value!;
+    for (const reason of ['save', 'undo', 'redo'] as const) {
+      const [before, after] = reason === 'undo' ? [second, first] : [first, second];
+      const result = savedTextFixture(after.write.path, after.id);
+      result.changes[0]!.beforePath = before.write.path;
+      result.identityChanges = [{ before, after }];
+      result.invalidation.paths = [before.write.path, after.write.path];
+      mocks.load.mockClear().mockImplementation(async (_id, _root, path) => loaded(path, after.id));
+      await dispatchProjectChangeFixture({ ...committedChangeFixture(result, owner.sessionId, owner.modRoot), reason });
+      expect(file.path.value).toBe(after.write.path);
+      expect(mocks.load).toHaveBeenCalledExactlyOnceWith(owner.sessionId, owner.modRoot, after.write.path);
+      expect(file.problem.value).toBeNull();
+    }
+  });
+  it('keeps a multi-file receipt scoped to the actual paths of each open document', async () => {
+    const { value: host } = mountSetup(() => createHost());
+    await host.ready;
+    const paths = ['M:/sample/one.txt', 'M:/sample/two.txt'];
+    await host.openFiles(paths.map((path) => ({ path })));
+    const result = savedTextFixture(paths[0]!, 'one');
+    result.changes.push(savedTextFixture(paths[1]!, 'two').changes[0]!);
+    result.baseVersions = paths.map((path) => ({ path, fingerprint: path }));
+    result.invalidation.paths = paths;
+    await dispatchProjectChangeFixture(committedChangeFixture(result, owner.sessionId, owner.modRoot));
+    for (const file of host.documents) {
+      expect(file.participant.editing.targets.value.map((item) => item.path)).toEqual([file.path.value]);
+    }
+  });
   it('accepts one changed file without rereading the other 49 documents or changing their histories', async () => {
     const { value: host } = mountSetup(() => createHost());
     await host.ready;
@@ -247,6 +305,16 @@ describe('code editor document host', () => {
     expect(surface.props('document').state.value).toBe(state);
     expect(state.selection.main.head).toBe(1);
     expect(mocks.load).toHaveBeenCalledTimes(2);
+    await wrapper.findAll('[role="tab"]')[1]!.trigger('click');
+    const path = 'M:/sample/B.java';
+    const result = savedTextFixture(path, '');
+    Object.assign(result.changes[0]!, { afterExists: false, afterText: null });
+    result.baseVersions = [{ path, fingerprint: null }];
+    await dispatchProjectChangeFixture(committedChangeFixture(result, owner.sessionId, owner.modRoot));
+    await flushPromises();
+    expect(wrapper.get('.code-editor-status').text()).toContain('已删除');
+    expect(wrapper.get('.code-editor-status').text()).not.toContain('已保存');
+    expect(surface.props('document').state.value.doc.toString()).toBe('class Sample {}\n');
   });
   it('reopens the same file after discarding and replaces its released text state', async () => {
     const { value: host } = mountSetup(() => createHost());
