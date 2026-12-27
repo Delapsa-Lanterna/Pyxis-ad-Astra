@@ -49,7 +49,7 @@ fn describe(tool: &Capability) -> Value {
 }
 
 pub(super) fn run(runtime: &mut Runtime) -> Result<(), Failure> {
-    let tools = capabilities(&runtime.options);
+    let tools = capabilities(&runtime.options, runtime.persistent);
     let route = runtime.options.words.join(" ");
     let mut out = io::stdout().lock();
     if route.is_empty() && runtime.options.help {

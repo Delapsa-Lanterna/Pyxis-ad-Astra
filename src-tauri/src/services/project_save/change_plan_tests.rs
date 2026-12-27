@@ -310,6 +310,8 @@ fn verification_requires_both_explicit_hashes_even_for_absent_files() {
         json!({"path":"absent","beforeHash":null}),
         json!({"path":"absent","afterHash":null}),
         json!({"path":"absent","beforeHash":"x","afterHash":null}),
+        json!(["absent", null, false, null, null]),
+        json!({"path":"absent","beforeHash":null,"afterHash":null,"oldPath":null}),
     ] {
         let result = verify(&session, &json!({"files":[item]}));
         assert_eq!(result.unwrap_err().code(), "plan.invalid");

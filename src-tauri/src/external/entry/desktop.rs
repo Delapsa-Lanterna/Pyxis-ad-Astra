@@ -69,7 +69,7 @@ fn handle(
         return Err(argument("Desktop version mismatch"));
     }
     let (mut runtime, ids) = context(root, request.access)?;
-    let tool = capabilities(&runtime.options)
+    let tool = capabilities(&runtime.options, runtime.persistent)
         .into_iter()
         .find(|item| item.name == request.name)
         .ok_or_else(|| AppError::message("external.denied", "Unavailable desktop operation"))?;

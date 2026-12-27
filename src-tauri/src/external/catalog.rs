@@ -28,7 +28,7 @@ fn filters() -> Value {
             &["field", "operator", "value"],
         )
     };
-    let number = json!({"type":["number","string"],"pattern":r"^\s*[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\s*$"});
+    let number = json!({"type":["number","string"],"pattern":r"^\s*[+-]?(?:(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|0[xX](?:[a-fA-F0-9]+(?:\.[a-fA-F0-9]*)?|\.[a-fA-F0-9]+)[pP][+-]?[0-9]+)[fFdD]?\s*$"});
     json!({"oneOf":[
         filter(&["eq","ne"],json!({})),
         filter(&["contains"],json!({"type":"string"})),
@@ -41,7 +41,7 @@ fn variant_input() -> Value {
     let group = json!({"type":"object","properties":{"weapons":map},"required":["weapons"]});
     let mut fields = json!({
         "variantId":nonblank(),"hullId":nonblank(),
-        "modules":{"oneOf":[map,{"type":"array","items":map}]},
+        "modules":{"oneOf":[map,{"type":"array","items":{"type":"object","minProperties":1,"maxProperties":1,"additionalProperties":{"type":"string"}}}]},
         "weaponGroups":{"type":"array","items":group}
     });
     for key in ["wings", "hullMods", "permaMods", "sMods", "sModdedBuiltIns"] {
@@ -49,6 +49,10 @@ fn variant_input() -> Value {
     }
     let variant = json!({"type":"object","properties":fields,"required":["variantId","hullId"]});
     object(json!({"id":trimmed(),"variant":variant}), &["id"])
+}
+
+fn pointer() -> Value {
+    json!({"type":"string","pattern":r"^(?:/(?:[^~/]|~[01])*)+$","description":"Non-root JSON Pointer"})
 }
 
 fn field_operations(config: &Value, scalar: &Value) -> Vec<Value> {
@@ -77,7 +81,7 @@ fn field_operations(config: &Value, scalar: &Value) -> Vec<Value> {
         ]);
         edit
     };
-    let pointer = json!({"type":"string","pattern":r"^(?:/(?:[^~/]|~[01])*)+$","description":"Non-root JSON Pointer"});
+    let pointer = pointer();
     let mission =
         json!({"type":"string","pattern":r"^/(?:descriptor(?:/(?:[^~/]|~[01])*)+|text/content)$"});
     let mut info = pointer.clone();
@@ -181,7 +185,7 @@ fn entity_operations() -> Vec<Value> {
     operations
 }
 
-pub(super) fn entries() -> Vec<Capability> {
+pub(super) fn entries(persistent: bool) -> Vec<Capability> {
     let text = json!({"type":"string","minLength":1});
     let names = json!({"type":"array","items":nonblank(),"uniqueItems":true,"minItems":1});
     let source = json!({"type":"string","minLength":1,"description":"effective (default), local, core, all, or reference:<Mod ID>"});
@@ -197,10 +201,11 @@ pub(super) fn entries() -> Vec<Capability> {
     search["cursor"] = json!({"type":"string","pattern":"^[1-9][0-9]*[.][a-f0-9]{64}$"});
     search["stats"] = names.clone();
     let mut get = base.clone();
-    get["ids"] = names.clone();
+    let ids = json!({"type":"array","items":text,"uniqueItems":true,"minItems":1});
+    get["ids"] = ids.clone();
     get["ids"]["maxItems"] = json!(500);
     let mut compare = base;
-    let side = object(json!({"id":nonblank(),"source":source}), &["id"]);
+    let side = object(json!({"id":text,"source":source}), &["id"]);
     compare["left"] = side.clone();
     compare["right"] = side;
     let read = |name, description, operation, schema| Capability {
@@ -214,7 +219,7 @@ pub(super) fn entries() -> Vec<Capability> {
     let location = json!({"type":"string","minLength":1,"not":{"const":"all"},"description":"effective (default), local, core, or reference:<Mod ID>"});
     let kind = json!({"type":"string","enum":kinds});
     let variant = variant_input();
-    let mut validation = object(json!({"kind":kind,"ids":names}), &[]);
+    let mut validation = object(json!({"kind":kind,"ids":ids}), &[]);
     validation["if"] = json!({"required":["ids"]});
     validation["then"] = json!({"required":["kind"]});
     let digest = json!({"type":"string","pattern":"^[0-9a-f]{64}$"});
@@ -239,6 +244,28 @@ pub(super) fn entries() -> Vec<Capability> {
         object(json!({"operation":{"const":"file_delete"},"path":text,"version":digest,"confirm":confirm}),&["operation","path","version","confirm"]),
     ]);
     let operations = json!({"type":"array","minItems":1,"maxItems":5000,"items":{"oneOf":types}});
+    let mut config_kinds = json!(misc_config::configuration_kinds());
+    config_kinds
+        .as_array_mut()
+        .expect("registered configuration kinds")
+        .push(json!("modInfo"));
+    let mut configuration = object(
+        json!({"kind":{"type":"string","enum":config_kinds},"pointer":pointer()}),
+        &[],
+    );
+    configuration["if"] = json!({"required":["pointer"]});
+    configuration["then"] = json!({"required":["kind"]});
+    let proposal = |fields: Value, required: &[&str]| {
+        let mut schema = object(fields, required);
+        schema["properties"]["operations"] = operations.clone();
+        if !persistent {
+            schema["required"]
+                .as_array_mut()
+                .expect("required names")
+                .push(json!("operations"));
+        }
+        schema
+    };
     let hash = json!({"type":["string","null"],"pattern":"^[a-fA-F0-9]{64}$"});
     let files = json!({"type":"array","minItems":1,"maxItems":40000,"items":object(json!({
         "path":text,"oldPath":text,"directory":flag,"beforeHash":hash,"afterHash":hash
@@ -281,14 +308,24 @@ pub(super) fn entries() -> Vec<Capability> {
             schema: object(json!({"operations":operations}), &["operations"]),
         },
         Capability {
+            name: "change_inspect",
+            description: "Read a reviewed file before or after publication without writing. Use files[].path and the original operations outside the same MCP session. For directories, list entries first, then select a member. Continue at nextOffset.",
+            operation: Operation::PlanDetail,
+            access: Access::Propose,
+            schema: proposal(
+                json!({"planId":digest,"path":text,"side":{"enum":["before","after"]},"member":text,
+                    "offset":{"type":"integer","minimum":0,"description":"Byte offset, or a directory entry index."},
+                    "limit":{"type":"integer","minimum":4,"maximum":65536,"description":"Bytes per file page or entries per directory page (capped at 100)."}
+                }),
+                &["planId", "path", "side"],
+            ),
+        },
+        Capability {
             name: "change_apply",
             description: "Recheck and publish a reviewed plan once. Include the original operations for plans from another process.",
             operation: Operation::Apply,
             access: Access::Apply,
-            schema: object(
-                json!({"operations":operations,"planId":digest}),
-                &["planId"],
-            ),
+            schema: proposal(json!({"planId":digest}), &["planId"]),
         },
         read(
             "change_verify",
@@ -325,7 +362,7 @@ pub(super) fn entries() -> Vec<Capability> {
             "Explain each source of a physical CSV column or composed JSON field.",
             Operation::Source,
             object(
-                json!({"kind":kind,"id":nonblank(),"field":nonblank()}),
+                json!({"kind":kind,"id":text,"field":nonblank()}),
                 &["kind", "id", "field"],
             ),
         ),
@@ -334,7 +371,7 @@ pub(super) fn entries() -> Vec<Capability> {
             "Find physical uses and dependencies. Dynamic script references are outside this scan.",
             Operation::References,
             object(
-                json!({"kind":kind,"id":nonblank(),"source":location,"direction":{"enum":["incoming","outgoing","both"]},"limit":limit}),
+                json!({"kind":kind,"id":text,"source":location,"direction":{"enum":["incoming","outgoing","both"]},"limit":limit}),
                 &["kind", "id"],
             ),
         ),
@@ -343,15 +380,24 @@ pub(super) fn entries() -> Vec<Capability> {
             "Trace reverse dependencies by shortest distance.",
             Operation::Impact,
             object(
-                json!({"kind":kind,"id":nonblank(),"source":location,"depth":{"type":"integer","minimum":1,"maximum":8},"limit":limit}),
+                json!({"kind":kind,"id":text,"source":location,"depth":{"type":"integer","minimum":1,"maximum":8},"limit":limit}),
                 &["kind", "id"],
             ),
         ),
         read(
+            "config_inspect",
+            "List registered configuration files or inspect the local and effective values, layers, schema and diagnostics. Use a non-root JSON Pointer to select a field.",
+            Operation::Config,
+            configuration,
+        ),
+        read(
             "asset_inspect",
-            "Inspect a project-relative image and the source that resolves it.",
+            "Inspect a project-relative image and its source. Set includeContent to request original bytes as base64 (up to 1 MiB).",
             Operation::Asset,
-            object(json!({"path":text,"source":location}), &["path"]),
+            object(
+                json!({"path":text,"source":location,"includeContent":flag}),
+                &["path"],
+            ),
         ),
         read(
             "asset_references",

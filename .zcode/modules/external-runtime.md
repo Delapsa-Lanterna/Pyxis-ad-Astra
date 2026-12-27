@@ -21,11 +21,11 @@
 - `src-tauri/src/services/code_editor/headless.rs`：本地文件列表、文本读取和检索。
 - `src-tauri/src/services/java_analysis/headless.rs`：实际分析组件状态和源码绑定查询。
 - `src-tauri/src/services/java_project/headless.rs`：独立工程配置、构建和部署准备。
-- `src-tauri/src/services/misc_config.rs`：配置文件的正式类别清单。
+- `src-tauri/src/services/misc_config.rs`：配置文件的正式类别清单、字段生效值及来源。
 - `src-tauri/src/services/project/mod.rs`：正式会话及有序引用能力的交付。
 - `src-tauri/src/services/project/query/csv_validation/records.rs`：表和文档的字段说明与正式校验。
 - `src-tauri/src/services/project/query/external_records.rs`：授权记录的筛选、读取和比较。
-- `src-tauri/src/services/project/query/relations.rs`：字段来源、引用关系、影响和图片元数据。
+- `src-tauri/src/services/project/query/relations.rs`：字段来源、引用关系、影响与有上限的图片原文读取。
 - `src-tauri/src/services/project/query/variant_evaluation.rs`：装配费用评估和比较。
 - `src-tauri/src/services/project/session.rs`：项目的实际内容摘要。
 - `src-tauri/src/services/project/session/references.rs`：有序引用及其位置。
@@ -76,7 +76,7 @@
 - 项目打开部分失败时必须释放全部已取得的会话。
 - 单次命令和常驻会话按同一授权工作。当前项目、显式引用与 Core 的物理目录须互不覆盖。
 - 读取和审阅只使用已保存内容。查询引用身份时必须取得当前清单。
-- 提案交接时须携带计划标识和原操作数组。具备写入权限的常驻进程仅在内存中保留最近八份计划的操作，允许在同一进程用计划标识提交一次。
+- 提案交接时须携带计划标识和原操作数组。可审阅的常驻进程仅在内存中保留最近八份计划的操作，允许在同一进程用标识查看多页。提交时消费该标识的快捷调用资格，提交本身须有写入权限。单次命令与桌面转交请求均须携带原操作数组。
 - 默认的 `propose` 仅允许查询和审阅，`read` 仅允许查询。写入需要在进程启动时选择 `apply`，额外授予删除、覆盖、构建和部署的权限由具体业务独立复核。
 - 启动参数中的路径只表示本机目录或文件。外部诊断保留错误代码、字段与相对位置，将已识别的启动路径标作所属来源。
 - 桌面协作只连接当前项目的已打开会话，失联或拒绝后必须把结果交给外部调用方处理。

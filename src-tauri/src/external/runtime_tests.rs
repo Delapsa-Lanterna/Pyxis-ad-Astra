@@ -18,12 +18,15 @@ fn proposed_access_is_fixed_by_the_launcher() {
 
 #[test]
 fn every_tool_has_one_cli_route_and_a_closed_argument_object() {
-    let all = capabilities(&Options {
-        access: Access::Apply,
-        build: true,
-        deploy: true,
-        ..Options::default()
-    });
+    let all = capabilities(
+        &Options {
+            access: Access::Apply,
+            build: true,
+            deploy: true,
+            ..Options::default()
+        },
+        false,
+    );
     let mut names = HashSet::new();
     for tool in &all {
         assert!(names.insert(tool.name));
@@ -43,10 +46,13 @@ fn every_tool_has_one_cli_route_and_a_closed_argument_object() {
             tool.name
         );
     }
-    let read = capabilities(&Options {
-        access: Access::Read,
-        ..Options::default()
-    });
+    let read = capabilities(
+        &Options {
+            access: Access::Read,
+            ..Options::default()
+        },
+        false,
+    );
     assert!(read.iter().any(|tool| tool.name == "entity_search"));
     assert!(read.iter().all(|tool| tool.access == Access::Read));
     assert!(read.iter().all(|tool| tool.name != "change_apply"));

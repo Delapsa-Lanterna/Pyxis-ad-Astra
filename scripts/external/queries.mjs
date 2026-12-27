@@ -124,6 +124,23 @@ async function checkProjectQueries(run, modRoot) {
     return value;
   }
 
+  const configs = await query('config_inspect', {}, { pointer: '/name' }, 'config.invalid_request');
+  assert.deepEqual(
+    configs.files.map((/** @type {{kind:string}} */ record) => record.kind).sort(),
+    ['modInfo', 'strings', 'engineStyles', 'hullStyles', 'sounds', 'settings', 'customEntities', 'planets', 'defaultShipRoles'].sort(),
+  );
+  assert.partialDeepStrictEqual(await query('config_inspect', { kind: 'modInfo', pointer: '/name' }), {
+    local: { present: true, value: '查询测试' },
+    effective: { present: true, value: '查询测试' },
+  });
+  assert.partialDeepStrictEqual(await query('config_inspect', { kind: 'settings', pointer: '/fluxPerCapacitor' }), {
+    local: { present: true, value: 250 },
+    effective: { present: true, value: 250 },
+  });
+  assert.partialDeepStrictEqual(await query('config_inspect', { kind: 'settings', pointer: '/missing' }), {
+    local: { present: false },
+    effective: { present: false },
+  });
   const schema = await query('schema_describe', { kind: 'weapon' }, { kind: 'weapons' });
   const declared = JSON.parse(await readFile(new URL('../../schemas/csv/weapons.schema.json', import.meta.url), 'utf8'));
   assert.partialDeepStrictEqual(schema, { kind: 'weapon', schema: declared });
@@ -221,6 +238,9 @@ async function checkProjectQueries(run, modRoot) {
     bytes: 68,
     source: { kind: 'local', modId: localId, path: sprite },
   });
+  assert.equal(image.contentBase64, undefined);
+  const pixels = await query('asset_inspect', { path: sprite, includeContent: true });
+  assert.deepEqual(Buffer.from(pixels.contentBase64, 'base64'), await readFile(join(project(modRoot), sprite)));
   const uses = await query('asset_references', { path: sprite }, { path: sprite, source: 'reference:absent' }, 'entity.source_unavailable');
   const author = { kind: 'weaponSpec', id: 'atlas' };
   assert.partialDeepStrictEqual(uses, { source: image.source, total: 1, references: [{ author, field: 'turretSprite', missing: false }] });
@@ -287,11 +307,11 @@ async function checkProjectQueries(run, modRoot) {
     async mcp({ names, call, request }) {
       assert.ok(!names.includes('change_plan'));
       assert.ok(!names.includes('change_apply'));
-      for (const { name, input, value, invalid, code } of examples) {
+      for (const [index, { name, input, value, invalid, code }] of examples.entries()) {
         assert.ok(names.includes(name), name);
         assert.deepEqual(await call(name, input), value, name);
         if (invalid) {
-          const failure = await request('invalid-' + name, 'tools/call', { name, arguments: invalid });
+          const failure = await request('invalid-' + index + '-' + name, 'tools/call', { name, arguments: invalid });
           assert.equal(failure.result.isError, true, name);
           assert.equal(failure.result.structuredContent.code, code, name);
         }

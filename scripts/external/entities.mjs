@@ -181,6 +181,49 @@ async function checkPublished({ before, project, game, sources }, review, receip
   assert.equal(after.get(moved + '/MissionDefinition.java')?.toString(), 'package data.missions.opening;\n// data.missions.intro\n');
 }
 
+/** @param {(input:object)=>Promise<any>} inspect @param {Fixture} sample */
+async function inspectMission(inspect, sample) {
+  const target = { path: moved, side: 'after' };
+  const directory = await inspect(target);
+  assert.equal(directory.file.oldPath, mission);
+  assert.deepEqual(directory.operationIndexes, [4]);
+  assert.equal(directory.exists, true);
+  assert.equal(directory.nextOffset, null);
+  assert.deepEqual(directory.entries.map((/** @type {{path:string}} */ v) => v.path).sort(), [
+    'MissionDefinition.java',
+    'descriptor.json',
+    'empty',
+    'image.png',
+    'mission_text.txt',
+  ]);
+  assert.equal(directory.entries.find((/** @type {{path:string}} */ v) => v.path === 'empty').directory, true);
+  const member = 'MissionDefinition.java';
+  const prior = await inspect({ ...target, side: 'before', member });
+  assert.equal(prior.text, sample.before.get(mission + '/' + member)?.toString());
+  const candidate = await inspect({ ...target, member });
+  assert.equal(candidate.text, 'package data.missions.opening;\n// data.missions.intro\n');
+  const image = await inspect({ ...target, member: 'image.png' });
+  assert.deepEqual(Buffer.from(image.contentBase64, 'base64'), sample.before.get(mission + '/image.png'));
+  assert.equal(image.sha256, digest(sample.before.get(mission + '/image.png')));
+  const text = await inspect({ ...target, member: 'mission_text.txt', limit: 9 });
+  assert.equal(text.text, '章节 ');
+  assert.equal(text.nextOffset, 7);
+  const tail = await inspect({ ...target, member: 'mission_text.txt', offset: text.nextOffset });
+  assert.equal(text.text + tail.text, sample.before.get(mission + '/mission_text.txt')?.toString());
+  const deleted = await inspect({ path: projectile, side: 'after' });
+  assert.deepEqual(deleted.operationIndexes, [3]);
+  assert.equal(deleted.exists, false);
+  assert.equal(deleted.file.afterHash, null);
+  const linked = await inspect({ path: weapons, side: 'after' });
+  assert.deepEqual(linked.operationIndexes, [1, 6]);
+  assert.equal(linked.sha256, digest(Buffer.from(linked.text)));
+  const description = await inspect({ path: descriptions, side: 'after' });
+  assert.deepEqual(description.operationIndexes, [0]);
+  assert.equal(description.text, 'id,type,text1\nnext,SHIP,文字\nunit,WEAPON,Other\n');
+  assert.deepEqual(await snapshot(sample.project), sample.before);
+  assert.deepEqual(await snapshot(sample.game), sample.sources);
+}
+
 /** @param {Run} run @param {Fixture} sample */
 async function cli(run, sample) {
   const flags = ['--project', sample.project, '--game', sample.game, '--json', '--stdin'];
@@ -202,6 +245,11 @@ async function cli(run, sample) {
   const review = JSON.parse(await run(plan, { input: { operations } }));
   await checkPreview(sample, review);
   const input = { operations, planId: review.planId };
+  const inspect = ['cli', 'change', 'inspect', ...flags];
+  await inspectMission(async (options) => JSON.parse(await run(inspect, { input: { ...input, ...options } })), sample);
+  for (const options of [{ member: '../mod_info.json' }, { member: 'missing' }, { member: 'mission_text.txt', offset: 8 }]) {
+    await run(inspect, { input: { ...input, path: moved, side: 'after', ...options }, expectedError: 'plan.invalid' });
+  }
   for (const permissions of [access, [...access, '--allow-delete'], [...access, '--allow-replace']]) {
     await run([...apply, ...permissions], { input, invalid: true });
   }
@@ -235,6 +283,7 @@ async function mcp(run, sample) {
       assert.equal(rejected.result.isError, true);
       const review = await call('change_plan', { operations });
       await checkPreview(sample, review);
+      await inspectMission((options) => call('change_inspect', { planId: review.planId, ...options }), sample);
       const receipt = await call('change_apply', { planId: review.planId });
       await checkPublished(sample, review, receipt);
       assert.equal((await call('change_verify', { files: receipt.files })).verified, true);

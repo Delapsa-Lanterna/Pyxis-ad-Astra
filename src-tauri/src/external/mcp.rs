@@ -406,7 +406,7 @@ pub(super) fn run(runtime: &mut Runtime) -> AppResult<()> {
             "Expected mcp [stdio] --project DIR. See mcp --help",
         ));
     }
-    let tools: Arc<[Capability]> = capabilities(options).into();
+    let tools: Arc<[Capability]> = capabilities(options, runtime.persistent).into();
     let registry = Arc::clone(&tools);
     let mut protocol = Protocol::default();
     let pending = Arc::clone(&protocol.pending);

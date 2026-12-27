@@ -23,8 +23,8 @@ const createFile = { operation: 'file_create', path, text: '', confirm: true };
 const moveFile = { operation: 'file_move', path, target: 'src/Next.java', version: digest, confirm: true };
 const deleteFile = { operation: 'file_delete', path, version: digest, confirm: true };
 
-/** @param {McpTool[]} tools */
-function checkInputs(tools) {
+/** @param {Tool[]} tools @param {boolean} persistent */
+function checkInputs(tools, persistent) {
   const ajv = new Ajv({ strictKeywords: true });
   const validators = new Map(tools.map(({ name, inputSchema }) => [name, ajv.compile(inputSchema)]));
   const exercised = new Set();
@@ -54,6 +54,7 @@ function checkInputs(tools) {
     const operations = [operation];
     check('change_plan', { operations }, valid);
     check('change_apply', { planId: digest, operations }, valid);
+    check('change_inspect', { planId: digest, operations, path, side: 'before' }, valid);
   }
 
   const missing = { operation: 'set_field', kind: 'config', id: 'settings', field: '/graphics', expectedMissing: true, value: false };
@@ -167,7 +168,16 @@ function checkInputs(tools) {
   }
   const file = { path, beforeHash: null, afterHash: digest };
   example('change_plan', { operations: [field, config, json] }, {}, { operations: [] });
-  example('change_apply', { planId: digest }, {}, { planId: 'not a digest' });
+  example('change_apply', { planId: digest, operations: [field] }, {}, { planId: 'not a digest' });
+  check('change_apply', { planId: digest }, persistent);
+  const inspection = { planId: digest, path, side: 'after' };
+  check('change_inspect', inspection, persistent);
+  example(
+    'change_inspect',
+    { ...inspection, operations: [field], offset: 0, limit: 4 },
+    { ...inspection, operations: [field], limit: 3 },
+    { ...inspection, operations: [field], side: 'wrong' },
+  );
   example('change_verify', { files: [file] }, { files: [{ ...file, beforeHash: 'broken' }] }, { files: [{ path }] });
 
   const ids = Array.from({ length: 501 }, (_, i) => 'id' + i);
@@ -178,6 +188,16 @@ function checkInputs(tools) {
   const kind = { kind: target.kind };
   const fields = { ...kind, fields: ['OPs'] };
   example('project_inspect', {});
+  example(
+    'config_inspect',
+    {},
+    { pointer: '/name' },
+    { kind: 'typo' },
+    { kind: 'modInfo', pointer: 'bad' },
+    { kind: 'strings', pointer: '/wrong~2' },
+  );
+  example('config_inspect', { kind: 'modInfo', pointer: '/name' });
+  example('config_inspect', { kind: 'sounds', pointer: '/a~0b~1c/0' });
   example('schema_describe', kind, { kind: 'config' });
   example('validate', { ...kind, ids }, { ids: ['atlas'] }, { ...kind, ids: ['atlas', 'atlas'] });
   example('validate', {});
@@ -185,7 +205,15 @@ function checkInputs(tools) {
   example('references_find', { ...target, source: 'reference:example', direction: 'both' }, { ...target, source: 'all' });
   example('references_impact', { ...target, depth: 8 }, { ...target, depth: 9 });
   const image = { path: 'graphics/ship.png' };
-  example('asset_inspect', image, { ...image, source: 'all' });
+  example('asset_inspect', image, { ...image, source: 'all' }, { ...image, includeContent: 'true' });
+  example('asset_inspect', { ...image, includeContent: true });
+  for (const id of [' foo ', '  ']) {
+    example('entity_get', { ...fields, ids: [id] });
+    example('validate', { ...kind, ids: [id] });
+    example('entity_compare', { ...fields, left: { id }, right: { id } });
+    example('source_explain', { ...kind, id, field: 'OPs' });
+    for (const name of ['references_find', 'references_impact']) example(name, { ...kind, id }, { ...kind, id: '' });
+  }
   example('asset_references', { ...image, limit: 1 }, { ...image, limit: 0 });
   const filter = { field: 'OPs', operator: 'gte', value: '6.5' };
   example(
@@ -196,12 +224,18 @@ function checkInputs(tools) {
     { ...fields, cursor: 'invalid' },
     { ...fields, fields: ['  '] },
   );
+  for (const value of ['-.5D', '1.e+2f', '-0x1.Fp-2', ' +0X.8P1D ']) example('entity_search', { ...fields, filter: { ...filter, value } });
+  for (const value of ['-.f', '0x1', '0x.p1', 'xx', '7ff', '1e', 'NaN', 'Infinity'])
+    check('entity_search', { ...fields, filter: { ...filter, value } }, false);
   example('entity_search', { ...fields, filter: { ...filter, operator: 'eq', value: null } });
   example('entity_search', { ...fields, filter: { ...filter, operator: 'contains', value: '1' }, cursor: '5.' + digest });
   example('entity_get', { ...fields, ids: ['atlas'] }, { ...fields, ids });
   example('entity_compare', { ...fields, left: { id: 'one' }, right: { id: 'two' } }, { ...fields, left: {} });
   const side = { id: 'child', variant: { variantId: 'child', hullId: 'base', weaponGroups: [{ weapons: { S: 'atlas' } }] } };
   example('variant_evaluate', side, { id: 'child', variant: {} }, { ...side, variant: { ...side.variant, modules: [0] } });
+  for (const modules of [[{}], [{ L: 'child', R: 'other' }]])
+    check('variant_evaluate', { ...side, variant: { ...side.variant, modules } }, false);
+  example('variant_evaluate', { ...side, variant: { ...side.variant, modules: [{ L: 'child' }, { L: 'other' }] } });
   example('variant_compare', { left: side, right: { id: 'other' } }, { left: side, right: { variant: {} } });
 
   const cursor = { path, offset: 0 };
@@ -256,7 +290,10 @@ export async function catalog(run, modRoot) {
     assert.ok(entry);
     assert.equal(tool.command, tool.name.replaceAll('_', ' '));
     assert.equal(tool.description, entry.description);
-    assert.deepEqual(tool.inputSchema, entry.inputSchema, tool.name);
+    if (['change_inspect', 'change_apply'].includes(tool.name)) {
+      const schema = /** @type {{required:string[]}} */ (entry.inputSchema);
+      assert.deepEqual(tool.inputSchema, { ...schema, required: [...schema.required, 'operations'] }, tool.name);
+    } else assert.deepEqual(tool.inputSchema, entry.inputSchema, tool.name);
     assert.equal(entry.annotations.readOnlyHint, tool.access !== 'apply');
     assert.equal(entry.annotations.destructiveHint, tool.access === 'apply');
   }
@@ -265,5 +302,6 @@ export async function catalog(run, modRoot) {
     selected,
     commands.find(({ name }) => name === 'change_plan'),
   );
-  checkInputs(tools);
+  checkInputs(tools, true);
+  checkInputs(commands, false);
 }

@@ -12,7 +12,7 @@ fn call(id: &Value, name: &str) -> Value {
 
 #[test]
 fn duplicate_ids_cannot_displace_the_original_cancellation_target() {
-    let tools = capabilities(&Options::default());
+    let tools = capabilities(&Options::default(), true);
     let mut protocol = Protocol::default();
     let Frame::Message(original) = protocol
         .accept(&mut call(&json!(1), "project_inspect"), &tools)
@@ -42,12 +42,15 @@ fn duplicate_ids_cannot_displace_the_original_cancellation_target() {
 
 #[test]
 fn an_unterminated_final_call_cannot_write_on_a_closed_pipe() {
-    let tools = capabilities(&Options {
-        access: Access::Apply,
-        build: true,
-        deploy: true,
-        ..Options::default()
-    });
+    let tools = capabilities(
+        &Options {
+            access: Access::Apply,
+            build: true,
+            deploy: true,
+            ..Options::default()
+        },
+        true,
+    );
     for tool in &tools {
         let bytes = serde_json::to_vec(&call(&json!(9), tool.name)).unwrap();
         let (tx, rx) = mpsc::sync_channel(1);

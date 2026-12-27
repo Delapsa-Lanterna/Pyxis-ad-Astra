@@ -3,7 +3,7 @@ use crate::errors::{AppError, AppResult};
 use crate::models::{FileChangeRecord, ProjectManifest};
 use crate::services;
 use crate::services::code_editor::headless;
-use crate::services::{change_plan, project, project_session, project_sync};
+use crate::services::{change_plan, misc_config, project, project_session, project_sync};
 use java::JavaTool;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -213,30 +213,40 @@ impl Runtime {
         }
     }
 
-    fn submitted(&mut self, input: &Value) -> AppResult<Value> {
+    fn submitted(&mut self, input: &Value, consume: bool) -> AppResult<Value> {
         let id = input["planId"]
             .as_str()
-            .filter(|id| id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+            .filter(|id| {
+                id.len() == 64
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            })
             .ok_or_else(|| argument("Expected a planId from change_plan"))?;
-        let cached = self
-            .reviews
-            .iter()
-            .position(|(key, _)| key == id)
-            .and_then(|index| self.reviews.remove(index));
-        if input.get("operations").is_some() {
-            return Ok(input.clone());
+        let index = self.reviews.iter().position(|(key, _)| key == id);
+        let mut request = input.clone();
+        if !request
+            .as_object()
+            .expect("checked object")
+            .contains_key("operations")
+        {
+            let index = index.ok_or_else(|| {
+                AppError::message(
+                    "plan.unknown",
+                    "Plan unavailable. Supply the reviewed operations or request a fresh plan.",
+                )
+            })?;
+            request["operations"] = Value::Array(self.reviews[index].1.clone());
         }
-        let (_, edits) = cached.ok_or_else(|| {
-            AppError::message(
-                "plan.unknown",
-                "Plan unavailable. Supply the reviewed operations or request a fresh plan.",
-            )
-        })?;
-        Ok(json!({"planId":id,"operations":edits}))
+        // Reading successive review pages must not consume the one-use publication.
+        if consume && let Some(index) = index {
+            self.reviews.remove(index);
+        }
+        Ok(request)
     }
 
     fn remember(&mut self, input: &Value, report: &Value) {
-        if self.persistent && self.options.access >= Access::Apply {
+        if self.persistent {
             let id = report["planId"].as_str().expect("review digest");
             self.reviews.retain(|(key, _)| key != id);
             if self.reviews.len() == 8 {
@@ -345,6 +355,7 @@ impl Runtime {
 enum Operation {
     Java(JavaTool),
     Plan,
+    PlanDetail,
     Apply,
     Verify,
     List,
@@ -359,6 +370,7 @@ enum Operation {
     Impact,
     Asset,
     AssetReferences,
+    Config,
     Inspect,
     Search,
     Get,
@@ -379,8 +391,8 @@ impl Capability {
     }
 }
 
-fn capabilities(options: &Options) -> Vec<Capability> {
-    catalog::entries()
+fn capabilities(options: &Options, persistent: bool) -> Vec<Capability> {
+    catalog::entries(persistent)
         .into_iter()
         .chain(java::entries(options))
         .filter(|c| {
@@ -485,8 +497,8 @@ fn dispatch_request(
 ) -> Result<Value, Failure> {
     check(runtime, tool, input)?;
     let request;
-    let input = if matches!(tool.operation, Operation::Apply) {
-        request = runtime.submitted(input)?;
+    let input = if matches!(tool.operation, Operation::PlanDetail | Operation::Apply) {
+        request = runtime.submitted(input, matches!(tool.operation, Operation::Apply))?;
         &request
     } else {
         input
@@ -604,12 +616,14 @@ fn execute_local(
         Operation::TextSearch => headless::search(&session()?, input)?,
         Operation::Schema => services::describe_schema(input)?,
         Operation::Verify => change_plan::verify(&session()?, input)?,
-        Operation::Plan | Operation::Apply => {
+        Operation::Plan | Operation::PlanDetail | Operation::Apply => {
             let operations = input["operations"]
                 .as_array()
                 .ok_or_else(|| argument("Expected operations array"))?;
             if matches!(tool.operation, Operation::Plan) {
                 change_plan::review(&session()?, operations)?
+            } else if matches!(tool.operation, Operation::PlanDetail) {
+                change_plan::inspect(&session()?, operations, input)?
             } else {
                 let id = input["planId"]
                     .as_str()
@@ -630,6 +644,7 @@ fn execute_local(
         Operation::Source => services::explain_source(&session()?, input)?,
         Operation::References => services::find_references(&session()?, input)?,
         Operation::Impact => services::reference_impact(&session()?, input)?,
+        Operation::Config => misc_config::inspect_configuration(&session()?, input)?,
         Operation::Asset => services::inspect_asset(&session()?, input)?,
         Operation::AssetReferences => services::asset_references(&session()?, input)?,
         Operation::Inspect => {

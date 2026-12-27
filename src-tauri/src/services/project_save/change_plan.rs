@@ -17,6 +17,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod inspection;
+
 #[cfg(test)]
 #[path = "change_plan_tests.rs"]
 mod tests;
@@ -196,6 +198,28 @@ pub(crate) fn review(session: &str, operations: &[Value]) -> AppResult<Value> {
     Ok(stage(&manifest, operations)?.review)
 }
 
+fn reviewed(manifest: &ProjectManifest, operations: &[Value], id: &str) -> AppResult<Staged> {
+    let staged = stage(manifest, operations)?;
+    if staged.review["planId"] != id {
+        return Err(AppError::message(
+            "plan.stale",
+            "The project, sources or operations have changed. Review a fresh plan.",
+        ));
+    }
+    Ok(staged)
+}
+
+/// Restage the original operations without applying them. Never expose content
+/// from a changed source or a different proposal under a previously reviewed ID.
+pub(crate) fn inspect(session: &str, operations: &[Value], input: &Value) -> AppResult<Value> {
+    let manifest = project::current_project_manifest(session)?;
+    let id = input["planId"]
+        .as_str()
+        .ok_or_else(|| invalid("Expected a review ID"))?;
+    let staged = reviewed(&manifest, operations, id)?;
+    inspection::page(&staged, input)
+}
+
 pub(crate) fn apply(
     session: &str,
     operations: &[Value],
@@ -213,15 +237,9 @@ pub(crate) fn apply(
         let Staged {
             builder,
             files,
-            review,
             identities,
-        } = stage(&manifest, operations)?;
-        if review["planId"] != id {
-            return Err(AppError::message(
-                "plan.stale",
-                "The project, sources or operations have changed. Review a fresh plan.",
-            ));
-        }
+            ..
+        } = reviewed(&manifest, operations, id)?;
         // An associated-spec rename can reuse a file and remove its predecessor.
         if !allow_delete
             && builder
@@ -328,8 +346,26 @@ pub(crate) fn deploy(input: &JavaDeploy, cancelled: &AtomicBool) -> AppResult<Va
 
 pub(crate) fn verify(session: &str, input: &Value) -> AppResult<Value> {
     let manifest = project::current_project_manifest(session)?;
-    let files: Vec<File> =
-        serde_json::from_value(input["files"].clone()).map_err(|err| invalid(err.to_string()))?;
+    // Serde also accepts positional sequences for structs, and Option treats
+    // explicit null like an omitted key. Receipts allow only named file fields.
+    let items = input["files"]
+        .as_array()
+        .ok_or_else(|| invalid("Expected files array"))?;
+    let files = items
+        .iter()
+        .map(|item| {
+            if !item.is_object()
+                || item
+                    .get("oldPath")
+                    .is_some_and(|path| path.as_str().is_none_or(str::is_empty))
+            {
+                return Err(invalid(
+                    "Each file must be an object; omit oldPath unless it is a nonempty string",
+                ));
+            }
+            serde_json::from_value::<File>(item.clone()).map_err(|err| invalid(err.to_string()))
+        })
+        .collect::<AppResult<Vec<_>>>()?;
     verify_files(&manifest.mod_root, &files)
 }
 
