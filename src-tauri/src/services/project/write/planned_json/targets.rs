@@ -13,6 +13,7 @@ use crate::services::project::query::{
     json_layers::JsonLayerBatch,
 };
 use crate::services::project::session::csv_tables;
+use crate::services::project::write::entity_write::content;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -142,22 +143,7 @@ impl Targets {
         session: &ProjectSession,
         path: &str,
     ) -> AppResult<JsonComposition> {
-        let layers = match &mut self.layers {
-            Some(layers) => layers,
-            None => self.layers.insert(JsonLayerBatch::new(session)?),
-        };
-        let composition = layers.read(path)?;
-        for layer in &composition.layers {
-            // A cached Core or reference layer can outlive the bytes used to compose it.
-            io::verify_versions(&layer.source.root, slice::from_ref(&layer.version))?;
-            if !layer.data.is_object() {
-                return Err(
-                    AppError::message("json.merge_type", "Expected object layer sources")
-                        .at_path(path),
-                );
-            }
-        }
-        Ok(composition)
+        content::checked_composition(&mut self.layers, session, path)
     }
 }
 

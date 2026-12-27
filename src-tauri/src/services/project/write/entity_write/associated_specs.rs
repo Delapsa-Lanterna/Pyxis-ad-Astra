@@ -1,4 +1,5 @@
 use super::associated_spec_preparation::verify_associated_spec_file;
+use super::content::{self, SpecOrigin};
 use super::descriptions::{self, DescriptionRename};
 use crate::domain::document_edit::JsonDraft;
 use crate::domain::schema::ScalarKind;
@@ -11,8 +12,8 @@ use crate::models::file_content::{JsonSource, JsonWrite, SaveLayout};
 use crate::models::file_value::Value as FileValue;
 use crate::models::{
     AssociatedSpecChange, AssociatedSpecMode, AssociatedSpecResolution, CsvTableKey,
-    EntityEditTarget, EntityIdentityChange, EntityKind, EntityTargetState, JsonWriteOptions,
-    ResourceSource,
+    EntityEditTarget, EntityIdentityChange, EntityKind, EntityTargetState, JsonComposition,
+    JsonWriteOptions, ResourceSource,
 };
 use crate::parsers;
 use crate::services::project::model::ProjectSession;
@@ -23,8 +24,49 @@ use std::path::Path;
 use std::sync::Arc;
 
 pub(in crate::services::project) struct AssociatedDocument {
-    pub previous: Option<Arc<JsonSource>>,
-    pub current: Arc<JsonSource>,
+    previous: Option<Arc<JsonSource>>,
+    current: Arc<JsonSource>,
+    replacing: bool,
+}
+
+impl AssociatedDocument {
+    pub(in crate::services::project::write) fn checked_value(
+        &self,
+        target: &EntityEditTarget,
+        resolution: &AssociatedSpecResolution,
+        mut layers: impl FnMut(&str) -> AppResult<JsonComposition>,
+        validate_template: bool,
+        invalid: impl FnOnce(String) -> AppError,
+    ) -> AppResult<Value> {
+        let relative = &target.write.rel_path;
+        let mut composition = layers(relative)?;
+        composition.replace |= self.replacing;
+        let previous;
+        let origin = if resolution.mode == AssociatedSpecMode::Read {
+            SpecOrigin::Read(Path::new(relative))
+        } else if let Some(source) = self.previous.as_deref() {
+            let location = &resolution
+                .original
+                .as_ref()
+                .expect("rename origin")
+                .location;
+            previous = layers(&location.rel_path)?;
+            SpecOrigin::Rename(source, &previous, location)
+        } else if validate_template {
+            SpecOrigin::Create
+        } else {
+            SpecOrigin::Draft
+        };
+        content::checked_spec(
+            target.kind,
+            &target.id,
+            &composition,
+            &self.current.content.to_json()?,
+            origin,
+            invalid,
+        )
+        .map_err(|error| error.at_path(&target.write.path))
+    }
 }
 
 pub(in crate::services::project) struct StagedAssociatedSpec {
@@ -165,6 +207,7 @@ pub(in crate::services::project) fn stage_associated_spec(
                 document = Some(AssociatedDocument {
                     previous: None,
                     current: source.clone(),
+                    replacing: options.replaces(&relative),
                 });
                 read_record = Some(LoadedSpecRecord {
                     id: next.into(),
@@ -238,6 +281,7 @@ pub(in crate::services::project) fn stage_associated_spec(
                 document = Some(AssociatedDocument {
                     previous,
                     current: source,
+                    replacing: options.replaces(&relative),
                 });
             }
             if !moved

@@ -1,5 +1,6 @@
 use super::entity_write::{
     associated_specs::{self, AssociatedDocument},
+    content,
     descriptions::{self, DescriptionRename},
     replace_paths,
 };
@@ -197,7 +198,19 @@ pub fn save_csv_patch_snapshot(
         options,
         order,
     )?;
-    drop(documents);
+    let mut layers = None;
+    for ((identity, document), spec) in identities.iter().zip(documents).zip(associated) {
+        let Some(document) = document else {
+            continue;
+        };
+        document.checked_value(
+            &identity.after,
+            spec.resolution.as_ref().expect("associated document"),
+            |path| content::checked_composition(&mut layers, &session, path),
+            false,
+            |_| AppError::message("spec.path_id_mismatch", "关联目标生效的 ID 不匹配"),
+        )?;
+    }
     let changes = builder.apply()?;
     for (kind, record, version) in read {
         Arc::make_mut(&mut session.source_versions)

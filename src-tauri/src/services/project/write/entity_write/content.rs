@@ -8,14 +8,15 @@ use crate::io::{self, FileChangeSetBuilder};
 use crate::models::file_content::{JsonFileContent, JsonSource, JsonWrite, SaveLayout};
 use crate::models::file_value::Value as FileValue;
 use crate::models::{
-    CsvTableKey, EntityEditTarget, EntityIdentityChange, EntityKind, EntityLinkedRecord,
-    EntityTargetState, JsonComposition, JsonWriteOptions, ResourceSource, SaveEdit, SpecSave,
-    WriteContentTarget, WriteResult, file_content_id,
+    CsvTableKey, EntityEditTarget, EntityFileLocation, EntityIdentityChange, EntityKind,
+    EntityLinkedRecord, EntityTargetState, JsonComposition, JsonWriteOptions, ResourceSource,
+    SaveEdit, SpecSave, WriteContentTarget, WriteResult, file_content_id,
 };
 use crate::parsers;
 use crate::services::project::model::{self, ProjectSession};
 use crate::services::project::query::{
-    entity_targets, json_layers,
+    entity_targets,
+    json_layers::{self, JsonLayerBatch},
     skin_engines::{self, CandidateSpecs},
 };
 use crate::services::project::session::{
@@ -26,6 +27,7 @@ use crate::services::project::session::{
 use crate::services::project::write::entity_write::replace_paths;
 use serde_json::Value;
 use std::path::Path;
+use std::slice;
 use std::sync::Arc;
 
 fn content_schema(kind: EntityKind) -> Option<&'static Value> {
@@ -39,6 +41,93 @@ pub(in crate::services::project) fn has_local_id(kind: EntityKind, data: &Value)
         .expect("file kind")
         .id_field;
     data[id].as_str().is_some_and(|value| !value.is_empty())
+}
+
+pub(in crate::services::project::write) fn checked_composition(
+    batch: &mut Option<JsonLayerBatch>,
+    session: &ProjectSession,
+    path: &str,
+) -> AppResult<JsonComposition> {
+    let layers = match batch {
+        Some(layers) => layers,
+        None => batch.insert(JsonLayerBatch::new(session)?),
+    };
+    let composition = layers.read(path)?;
+    for layer in &composition.layers {
+        // A cached Core or reference layer can outlive the bytes used to compose it.
+        io::verify_versions(&layer.source.root, slice::from_ref(&layer.version))?;
+        if !layer.data.is_object() {
+            return Err(
+                AppError::message("json.merge_type", "Expected object layer sources").at_path(path),
+            );
+        }
+    }
+    Ok(composition)
+}
+
+pub(in crate::services::project::write) enum SpecOrigin<'a> {
+    Read(&'a Path),
+    Draft,
+    Create,
+    Rename(&'a JsonSource, &'a JsonComposition, &'a EntityFileLocation),
+}
+
+/// The destination's effective identity and required fields must match whether a file
+/// was requested by its own ID or as part of editing its registration.
+pub(in crate::services::project::write) fn checked_spec(
+    kind: EntityKind,
+    next: &str,
+    composition: &JsonComposition,
+    local: &Value,
+    origin: SpecOrigin<'_>,
+    invalid: impl FnOnce(String) -> AppError,
+) -> AppResult<Value> {
+    let field = entity_definitions::entity_spec_definition(kind)
+        .expect("file kind")
+        .id_field;
+    let effective = json_composition::compose_game_json(composition, local)?;
+    let matched = match origin {
+        SpecOrigin::Read(path) => file_content_id(effective[field].as_str(), path) == next,
+        _ => effective[field] == next,
+    };
+    if !matched {
+        return Err(invalid(format!(
+            "The effective identity in {field} is hidden by another source (expected {next})"
+        )));
+    }
+    if matches!(origin, SpecOrigin::Read(_) | SpecOrigin::Draft) {
+        return Ok(effective);
+    }
+    // Indexed documents have dedicated validation in their save path.
+    if !matches!(
+        kind,
+        EntityKind::Variant | EntityKind::Skin | EntityKind::Faction
+    ) {
+        let definition = parsers::bundled_schema(schema::entity_schema_id(kind));
+        let baseline;
+        let prior = if let SpecOrigin::Rename(source, previous, location) = origin {
+            let data = source.content.to_json()?;
+            let complete = has_local_id(kind, &data);
+            // A selected Core or reference file can already be part of the old path.
+            // Appending its arrays again would change the baseline for unchanged issues.
+            let included = location.source != ResourceSource::Mod
+                && !previous.replace
+                && previous.layers.iter().any(|layer| {
+                    io::same_physical_path(Path::new(&layer.source.path), Path::new(&location.path))
+                });
+            let supplement = if included {
+                Value::Object(Default::default())
+            } else {
+                data
+            };
+            baseline = json_composition::compose_game_json(previous, &supplement)?;
+            Some((&baseline, complete))
+        } else {
+            None
+        };
+        schema::validate_document_change(definition, prior, &effective, true)?;
+    }
+    Ok(effective)
 }
 
 pub(in crate::services::project) fn validate_entity_content_in(

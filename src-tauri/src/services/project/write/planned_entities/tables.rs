@@ -1,10 +1,10 @@
-use super::{Action, Batch, Operation, associations, files, invalid};
-use crate::domain::{entity_definitions, json_composition, schema::csv};
+use super::{Action, Batch, Operation, associations, invalid};
+use crate::domain::{entity_definitions, schema::csv};
 use crate::errors::{AppError, AppResult};
 use crate::io;
 use crate::models::{
-    AssociatedSpecMode, CsvRowPatch, CsvRowPatchAction, CsvTableKey, EntityEditTarget,
-    EntityLinkedRecord, JsonWriteOptions, file_content_id,
+    CsvRowPatch, CsvRowPatchAction, CsvTableKey, EntityEditTarget, EntityLinkedRecord,
+    JsonWriteOptions,
 };
 use crate::services::project::model::{self, SessionCsvRow};
 use crate::services::project::query::{csv_validation::business_id, entities, external_records};
@@ -18,7 +18,6 @@ use crate::services::project::write::{
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 fn row_patch(
     table: CsvTableKey,
@@ -284,39 +283,13 @@ impl Batch {
                 continue;
             };
             let target = &identity.after;
-            let relative = &target.write.rel_path;
-            let composition = self.targets.composition(&self.session, relative)?;
-            let local = document.current.content.to_json()?;
-            let resolution = spec.resolution.as_ref().expect("associated document");
-            let value = if resolution.mode == AssociatedSpecMode::Read {
-                let value = json_composition::compose_game_json(&composition, &local)?;
-                let field = entity_definitions::entity_spec_definition(target.kind)
-                    .expect("file kind")
-                    .id_field;
-                if file_content_id(value[field].as_str(), Path::new(relative)) != target.id {
-                    return Err(invalid(
-                        "The effective identity of the associated file is hidden by another source",
-                    ));
-                }
-                value
-            } else {
-                let previous;
-                let prior = if let Some(source) = document.previous.as_deref() {
-                    let location = &resolution
-                        .original
-                        .as_ref()
-                        .expect("rename origin")
-                        .location;
-                    previous = self
-                        .targets
-                        .composition(&self.session, &location.rel_path)?;
-                    Some((source, &previous))
-                } else {
-                    None
-                };
-                files::checked_spec(target.kind, &target.id, &composition, &local, prior)
-                    .map_err(|e| e.at_path(&target.write.path))?
-            };
+            let value = document.checked_value(
+                target,
+                spec.resolution.as_ref().expect("associated document"),
+                |path| self.targets.composition(&self.session, path),
+                true,
+                invalid,
+            )?;
             self.specs
                 .insert((target.kind, target.id.clone()), Some(value));
         }

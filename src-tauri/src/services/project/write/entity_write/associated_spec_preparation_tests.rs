@@ -538,6 +538,173 @@ fn confirmed_versions_reject_replaced_and_deleted_files_before_any_csv_write() {
     }
 }
 
+fn open_with_reference(local: &Path, reference: &Path) -> ProjectManifest {
+    let parent = open(reference);
+    let manifest = open(local);
+    project::set_reference_order(vec![parent.session_id.clone(), manifest.session_id.clone()])
+        .unwrap();
+    project::set_reference_sources(&[parent.session_id]).unwrap();
+    manifest
+}
+
+#[test]
+fn desktop_csv_rename_checks_both_paths_before_publishing_the_batch() {
+    if test_support::isolated_test() {
+        return;
+    }
+    for (original, inherits_next, replace_next) in [
+        ("{hullName:'Patch'}", false, false),
+        ("{hullId:'old',hullName:'Patch'}", false, false),
+        ("{hullName:'Patch'}", true, false),
+        ("{hullName:'Patch'}", true, true),
+    ] {
+        let work = project_workspace("csv_rename_layers");
+        let local = work.join("local");
+        let reference = work.join("parent");
+        let directory = reference.join("data/hulls");
+        let old = "data/hulls/old.ship";
+        let next = "data/hulls/next.ship";
+        let csv = local.join("data/hulls/ship_data.csv");
+        let descriptions = local.join("data/strings/descriptions.csv");
+        let row = "id,name,mass,shield type\nold,CSV name,3,NONE\n";
+        let text = "id,type,text1\nold,SHIP,Original\n";
+        for path in [
+            directory.as_path(),
+            csv.parent().unwrap(),
+            descriptions.parent().unwrap(),
+        ] {
+            fs::create_dir_all(path).unwrap();
+        }
+        write_utf8_no_bom(&csv, row).unwrap();
+        write_utf8_no_bom(&descriptions, text).unwrap();
+        write_utf8_no_bom(&local.join(old), original).unwrap();
+        let info = local.join("mod_info.json");
+        let previous_info = "{id:'local',name:'Local',version:'1'}";
+        write_utf8_no_bom(&info, previous_info).unwrap();
+        let mut base = entity_construction::create_associated_spec(&cases().remove(0));
+        base["spriteName"] = json!("graphics/parent.png");
+        if inherits_next {
+            write_utf8_no_bom(&reference.join(next), &base.to_string()).unwrap();
+        }
+        base["hullId"] = json!("old");
+        write_utf8_no_bom(&reference.join(old), &base.to_string()).unwrap();
+        let manifest = open_with_reference(&local, &reference);
+        let mut input = request(
+            &manifest,
+            AssociatedSpecChange::Rename {
+                previous_id: "old".into(),
+                create: cases().remove(0),
+            },
+            AssociatedSpecMode::Overwrite,
+        );
+        input.patches[0].columns = vec!["id".into()];
+        input.patches[0].comment_changed = false;
+        if replace_next {
+            input.base_versions.push(io::file_version(&info).unwrap());
+            input.json_write.replace_paths.push(next.into());
+        }
+        let lookups = || work_counts::count("layer-directory", &directory);
+        let before = lookups();
+        let result = project_save::execute_save_action(SaveAction::SaveCsvPatch(input));
+        if inherits_next && !replace_next {
+            let saved = result.unwrap();
+            assert_eq!(saved.history.undo_stack.len(), 1);
+            assert_eq!(saved.changes.len(), 3);
+            assert_eq!(
+                file_formats::read_json_value(&local.join(next)).unwrap(),
+                json!({"hullName":"Patch","hullId":"next"})
+            );
+            write_transactions::replay(
+                &manifest.session_id,
+                &manifest.mod_root,
+                FileChangeReplayDirection::Undo,
+                saved.history.undo_stack[0].id,
+                saved.history.revision,
+            )
+            .unwrap();
+        } else {
+            assert!(
+                result.is_err(),
+                "Published {:?}",
+                fs::read_to_string(local.join(next))
+            );
+            let error = result.unwrap_err();
+            assert_eq!(error.code(), "config.shape_invalid");
+            assert!(Path::new(error.location().unwrap().path.as_deref().unwrap()).ends_with(next));
+            let fields = error.field_problems();
+            for key in ["spriteName", "width", "center[0]", "shieldRadius"] {
+                assert!(fields.iter().any(|field| field.path == key), "{fields:?}");
+            }
+            assert_eq!(lookups() - before, 1);
+        }
+        assert!(
+            file_history::snapshot_for_root(&manifest.mod_root)
+                .unwrap()
+                .undo_stack
+                .is_empty()
+        );
+        assert_eq!(read_utf8_no_bom(&csv).unwrap(), row);
+        assert_eq!(read_utf8_no_bom(&descriptions).unwrap(), text);
+        assert_eq!(read_utf8_no_bom(&info).unwrap(), previous_info);
+        assert_eq!(read_utf8_no_bom(&local.join(old)).unwrap(), original);
+        assert_eq!(
+            read_utf8_no_bom(&reference.join(old)).unwrap(),
+            base.to_string()
+        );
+        assert!(!local.join(next).exists());
+        project::set_reference_sources(&[]).unwrap();
+        work.close().unwrap();
+    }
+}
+
+#[test]
+fn desktop_csv_association_rejects_a_hidden_destination_identity() {
+    if test_support::isolated_test() {
+        return;
+    }
+    for mode in [AssociatedSpecMode::Read, AssociatedSpecMode::Overwrite] {
+        let work = project_workspace("csv_hidden_id");
+        let local = work.join("local");
+        let reference = work.join("parent");
+        let csv = local.join("data/hulls/ship_data.csv");
+        let next = "data/hulls/next.ship";
+        for root in [&local, &reference] {
+            fs::create_dir_all(root.join("data/hulls")).unwrap();
+        }
+        let header = "id,name,mass,shield type\n";
+        write_utf8_no_bom(&csv, header).unwrap();
+        let existing = "{hullId:'next',hullName:'Existing'}";
+        write_utf8_no_bom(&local.join(next), existing).unwrap();
+        write_utf8_no_bom(&reference.join(next), "{hullId:'other'}").unwrap();
+        write_utf8_no_bom(
+            &reference.join("mod_info.json"),
+            &json!({"id":"parent","name":"Parent","version":"1","replace":[next]}).to_string(),
+        )
+        .unwrap();
+        let manifest = open_with_reference(&local, &reference);
+        let mut input = request(
+            &manifest,
+            AssociatedSpecChange::Create {
+                create: cases().remove(0),
+            },
+            mode,
+        );
+        input.patches[0].row.insert("mass".into(), json!("3"));
+        input.patches[0]
+            .row
+            .insert("shield type".into(), json!("NONE"));
+        input.patches[0].columns = input.patches[0].row.keys().cloned().collect();
+        let result = project_save::execute_save_action(SaveAction::SaveCsvPatch(input));
+        assert!(result.is_err(), "Published for {mode:?}");
+        let error = result.unwrap_err();
+        assert_eq!(error.code(), "spec.path_id_mismatch");
+        assert_eq!(read_utf8_no_bom(&local.join(next)).unwrap(), existing);
+        assert_eq!(read_utf8_no_bom(&csv).unwrap(), header);
+        project::set_reference_sources(&[]).unwrap();
+        work.close().unwrap();
+    }
+}
+
 #[test]
 fn inherited_originals_supply_all_formats_without_changing_their_sources() {
     if test_support::isolated_test() {
@@ -564,6 +731,10 @@ fn inherited_originals_supply_all_formats_without_changing_their_sources() {
             let mut data = entity_construction::create_associated_spec(&params);
             data[definition.id_field] = json!("old");
             data["custom"] = json!({"inherited":true});
+            if params.table() == CsvTableKey::Ships {
+                // Merging the selected layer twice would turn an existing incomplete point into a valid pair.
+                data["center"] = json!([7]);
+            }
             let text = data.to_string();
             write_utf8_no_bom(&source, &text).unwrap();
             let mut trace = PerformanceTrace::new("inherited.fixture");

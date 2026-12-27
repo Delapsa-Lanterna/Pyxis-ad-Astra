@@ -2,13 +2,17 @@ use super::{Action, Batch, Operation, invalid};
 use crate::domain::{entity_definitions, json_composition, misc_config, schema};
 use crate::errors::{AppError, AppResult};
 use crate::io;
-use crate::models::file_content::{JsonSource, JsonWrite, SaveLayout};
+use crate::models::file_content::{JsonWrite, SaveLayout};
 use crate::models::{
     EntityEditTarget, EntityKind, EntityTargetState, JsonComposition, JsonWriteOptions,
 };
 use crate::parsers;
 use crate::services::project::query::entity_targets;
-use crate::services::project::write::entity_write::{associated_specs, content, single_files};
+use crate::services::project::write::entity_write::{
+    associated_specs,
+    content::{self, SpecOrigin},
+    single_files,
+};
 use crate::services::project::write::planned_json::{self, targets::Kind};
 use serde_json::{Value, json};
 
@@ -19,43 +23,6 @@ pub(super) fn create_document(value: &Value) -> AppResult<JsonWrite> {
         target: prepared.target,
         layout: SaveLayout::Expanded,
     })
-}
-
-/// The destination's effective identity and required fields must match whether a file
-/// was requested by its own ID or as part of editing its registration.
-pub(super) fn checked_spec(
-    kind: EntityKind,
-    next: &str,
-    composition: &JsonComposition,
-    local: &Value,
-    original: Option<(&JsonSource, &JsonComposition)>,
-) -> AppResult<Value> {
-    let field = entity_definitions::entity_spec_definition(kind)
-        .expect("file kind")
-        .id_field;
-    let effective = json_composition::compose_game_json(composition, local)?;
-    if effective[field] != next {
-        return Err(invalid(format!(
-            "The effective identity in {field} is hidden by another source (expected {next})"
-        )));
-    }
-    // Indexed documents have dedicated validation in their save path.
-    if !matches!(
-        kind,
-        EntityKind::Variant | EntityKind::Skin | EntityKind::Faction
-    ) {
-        let definition = parsers::bundled_schema(schema::entity_schema_id(kind));
-        let baseline;
-        let prior = if let Some((source, previous)) = original {
-            let data = source.content.to_json()?;
-            baseline = json_composition::compose_game_json(previous, &data)?;
-            Some((&baseline, content::has_local_id(kind, &data)))
-        } else {
-            None
-        };
-        schema::validate_document_change(definition, prior, &effective, true)?;
-    }
-    Ok(effective)
 }
 
 impl Batch {
@@ -114,13 +81,17 @@ impl Batch {
             let draft = associated_specs::rename_document(&source, field, op.next)?;
             (draft.request(SaveLayout::PreserveStructure), Some(source))
         };
-        let prior = original.as_deref().zip(previous);
-        let effective = checked_spec(
+        let origin = match original.as_deref().zip(previous) {
+            Some((source, layers)) => SpecOrigin::Rename(source, layers, &before.write),
+            None => SpecOrigin::Create,
+        };
+        let effective = content::checked_spec(
             kind,
             op.next,
             composition,
             &request.content.to_json()?,
-            prior,
+            origin,
+            invalid,
         )?;
         Ok((request, effective))
     }
