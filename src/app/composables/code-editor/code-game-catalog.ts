@@ -57,15 +57,6 @@ export function gameLabel(target: GameTarget) {
   if (target === 'variant' || target === 'faction' || target === 'projectile') return independent[target][0];
   return MODULE_LABELS[tableFor(target)!];
 }
-// Both SettingsAPI lookups share the .proj index, but each accepts only its own spec class.
-export function gameChoiceProblem(method: string | undefined, item: GameChoice) {
-  if (method === 'getProjectileSpec' && item.record?.data.specClass === 'missile')
-    return item.id + ' 是导弹，getProjectileSpec 会返回 null';
-  if (method === 'getMissileSpec' && item.record?.data.specClass === 'projectile')
-    return item.id + ' 是普通弹体，getMissileSpec 会返回 null';
-  return null;
-}
-
 export function gameSource(target: EntityReferenceKind) {
   if (target === 'variant' || target === 'projectile' || target === 'faction') return independent[target][1];
   const table = target === 'skin' ? 'ships' : tableFor(target)!;

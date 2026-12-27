@@ -23,7 +23,7 @@ import type {
 } from '@/services/java-analysis.service';
 import type { JavaInspection, JavaAssistance } from '@/shared/types';
 import { showTooltip } from '@codemirror/view';
-import { startCompletion } from '@codemirror/autocomplete';
+import { completionStatus, startCompletion } from '@codemirror/autocomplete';
 import { EditorView } from '@codemirror/view';
 import { onTestFinished } from 'vitest';
 import type * as AppLogQueueModule from '@/shared/runtime/app-log-queue';
@@ -97,10 +97,10 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
 });
-async function open(game?: Parameters<typeof useJavaEditor>[6]) {
+async function open() {
   const mounted = mountSetup(() => {
     const host = useTextFiles({ sessionId: 'sample', modRoot: 'M:/sample' });
-    const analysis = useJavaEditor(host, 'M:/sample', undefined, undefined, undefined, undefined, game);
+    const analysis = useJavaEditor(host, 'M:/sample');
     useCodeAnalysisSync(
       { sessionId: 'sample', modRoot: 'M:/sample' },
       () => ['M:/sample/src'],
@@ -822,24 +822,15 @@ it('separates a peek from navigation, using the CRLF range as the authority for 
   expect(analysis.back.value).toHaveLength(1);
 });
 
-it('keeps the same Windows document associated with Java diagnostics, game links and project navigation', async () => {
-  let current: (() => boolean) | undefined;
-  const { host, analysis, document } = await open({
-    complete: async () => null,
-    preview: async () => null,
-    open: async (_, live) => {
-      current = live;
-    },
-  });
+it('keeps the same Windows document associated with Java diagnostics and project navigation', async () => {
+  const { host, analysis, document } = await open();
   const path = '\\\\?\\m:\\SAMPLE\\src\\Orbit.java';
   const file = document.path.value;
-  const argument = { target: 'weapon' as const, method: 'getWeaponSpec', value: 'sample', range: { start: 14, end: 19 } };
   const issue = { file: path, start: 14, end: 19, version: 2, line: 2, column: 7, message: 'First', severity: 'error' };
   const inspect = mocks.inspect.getMockImplementation()!;
   mocks.inspect.mockImplementation(async (name, offset, purpose) => ({
     ...(await inspect(name, offset, purpose)),
     file: name === file ? path : name,
-    gameArguments: [argument],
     diagnostics:
       purpose === 'diagnostics'
         ? [issue, { ...issue, message: 'Second' }, { ...issue, file: 'M:/sample/src/Before.java', message: 'Other' }]
@@ -856,8 +847,8 @@ it('keeps the same Windows document associated with Java diagnostics, game links
   await host.openFiles([{ path: 'M:/sample/notes.txt' }]);
   host.activate(file);
   expect(analysis.current.value?.diagnostics[0]?.message).toBe('First');
-  await analysis.navigate('declaration', 0);
-  expect(current?.()).toBe(true);
+  await analysis.navigate('references', 14);
+  expect(mocks.inspect.mock.calls.at(-1)?.[0]).toBe(file);
   await problems.setScope('project');
   expect(problems.matches.value.map((entry) => entry.message)).toEqual(['Other', 'First', 'Second']);
   await problems.locate(issue);
@@ -867,7 +858,6 @@ it('keeps the same Windows document associated with Java diagnostics, game links
   await problems.step(true);
   expect(problems.selected.value?.message).toBe('First');
   document.setText('new draft');
-  expect(current?.()).toBe(false);
   await problems.setScope('current');
   expect(problems.stale(problems.matches.value[0]!)).toBe(true);
   expect(problems.counts.value.size).toBe(0);
@@ -1323,41 +1313,40 @@ it('navigates loose game scripts by the exact binary type without registering th
   expect(host.documents).toHaveLength(1);
 });
 
-it('uses only verified game arguments for completion, declaration and reference actions across CRLF', async () => {
+it('keeps completion inside a literal local and asks Java for the adjacent method after a CRLF', async () => {
   const frames = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(0);
   onTestFinished(() => frames.mockRestore());
-  const game = { complete: vi.fn(async () => null), preview: vi.fn(async () => null), open: vi.fn(async () => {}) };
-  const { analysis, actions, document } = await open(game);
-  const source = '// 星🪐\r\nclass Orbit { Object x=s.getWeaponSpec("amp"); String y="amp"; }';
-  const start = source.indexOf('amp');
-  const argument = { target: 'weapon' as const, method: 'getWeaponSpec', value: 'amp', range: { start, end: start + 3 } };
-  const inspect = mocks.inspect.getMockImplementation()!;
-  mocks.inspect.mockImplementation(async (file, offset, purpose) => ({
-    ...(await inspect(file, offset, purpose)),
-    gameArguments: purpose === 'document' || offset === start + 1 ? [argument] : [],
-  }));
+  const { analysis, actions, document } = await open();
+  const source = '// 星🪐\r\nclass Orbit { void call(){ api.getWeaponSpec("amp"); } }';
   document.setText(source);
   await analysis.start();
-  await analysis.navigate('references', start);
-  expect(analysis.gameReference.value).toEqual(argument);
-  expect(analysis.detail.value).toBe('getWeaponSpec("amp")');
-  await analysis.navigate('references', source.lastIndexOf('amp'));
-  expect(analysis.gameReference.value).toBeUndefined();
-  await analysis.navigate('declaration', start);
-  expect(game.open).toHaveBeenCalledWith(argument, expect.any(Function));
   document.document.configureSurface(actions.extensions.value);
   const view = new EditorView({ state: document.document.state.value });
   onTestFinished(() => view.destroy());
-  view.dispatch({ selection: { anchor: start } });
-  startCompletion(view);
-  await vi.waitFor(() => expect(game.complete).toHaveBeenCalledTimes(1));
-  expect(game.complete).toHaveBeenCalledWith(expect.objectContaining({ pos: start }), argument, start - 1, start + 2);
+  mocks.assist.mockResolvedValueOnce({
+    assistance: true,
+    purpose: 'complete',
+    file: document.path.value,
+    project: 'session:sample',
+    revision: 2,
+    version: 2,
+    argument: 0,
+    files: [],
+    candidates: [],
+    choices: [],
+    conflicts: [],
+  });
+  const text = view.state.doc.toString();
+  view.dispatch({ selection: { anchor: text.indexOf('amp') + 1 } });
+  expect(startCompletion(view)).toBe(true);
+  expect(completionStatus(view.state)).toBe('pending');
+  await vi.waitFor(() => expect(completionStatus(view.state)).toBeNull());
   expect(mocks.assist).not.toHaveBeenCalled();
-  expect(mocks.inspect.mock.calls.map((args) => args[2])).not.toContain('game');
-  const calls = mocks.inspect.mock.calls.length;
-  const pending = analysis.inspect('game', start, () => false);
-  expect(await pending).toBeNull();
-  expect(mocks.inspect).toHaveBeenCalledTimes(calls);
+  view.dispatch({ selection: { anchor: text.indexOf('getWeaponSpec') + 3 } });
+  expect(startCompletion(view)).toBe(true);
+  await vi.waitFor(() => expect(mocks.assist).toHaveBeenCalledOnce());
+  expect(mocks.assist.mock.calls[0]!.slice(0, 3)).toEqual([document.path.value, source.indexOf('getWeaponSpec') + 3, 'complete']);
+  expect(view.state.doc.toString()).toBe(text);
 });
 
 it('refreshes game catalogs on a table-only update without invalidating the JVM', async () => {

@@ -255,8 +255,6 @@ pub struct Inspection {
     pub origin: Option<String>,
     pub archive_kind: Option<String>,
     pub binary_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub game_arguments: Vec<GameArgument>,
     #[serde(default)]
     pub diagnostics: Vec<Diagnostic>,
     #[serde(default)]
@@ -266,13 +264,6 @@ pub struct Inspection {
     pub documentation: Option<String>,
     pub reference_count: Option<u32>,
     pub inspected_files: Option<u32>,
-}
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct GameArgument {
-    pub target: String,
-    pub method: String,
-    pub value: String,
-    pub range: SourceRange,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct OutlineEntry {

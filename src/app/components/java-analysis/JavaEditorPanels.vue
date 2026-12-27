@@ -31,9 +31,8 @@
         }}</span>
       </h3>
       <p v-if="analysis.referencesStale.value" class="ui-text-muted" role="status">源码已变化，请重新查找引用</p>
-      <template v-else-if="analysis.referenceType.value || analysis.gameReference.value">
-        <slot v-if="analysis.gameReference.value" name="game" :argument="analysis.gameReference.value" />
-        <slot v-else name="configuration" :type-name="analysis.referenceType.value!" />
+      <template v-else-if="analysis.referenceType.value">
+        <slot name="configuration" :type-name="analysis.referenceType.value" />
         <h3 class="code-region-title">Java 引用 · {{ analysis.locations.value.length }}</h3>
       </template>
       <p v-else-if="!groupedResults.length" class="ui-text-muted">当前分析范围内没有匹配位置</p>
@@ -142,7 +141,7 @@ const tabs = computed<{ key: CodePanel; label: string }[]>(() => [
   { key: 'diagnostics' as const, label: `诊断 (${issueCount})` },
   {
     key: 'references' as const,
-    label: analysis.referenceType.value || analysis.gameReference.value ? '引用' : `引用 (${analysis.locations.value.length})`,
+    label: analysis.referenceType.value ? '引用' : `引用 (${analysis.locations.value.length})`,
   },
   { key: 'changes' as const, label: `修改预览 (${actions.plan.value?.files.length ?? 0})` },
   ...(projectTools

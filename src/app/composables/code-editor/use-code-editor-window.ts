@@ -42,7 +42,6 @@ export function useCodeEditorWindow(view: () => EditorView | undefined, layout: 
     view,
     project.catalog.readReference,
     project.catalog.scripts,
-    game,
   );
   const fileActions = useCodeFileActions(
     host,

@@ -1,6 +1,6 @@
 import { computed, shallowRef, watch } from 'vue';
-import { textCompletions, displayOffset, sourceOffset } from '@/shared/runtime/text-document';
-import { javaCodeAt, javaContextAt, javaOptions, parameterHint } from './java-completion';
+import { textCompletions } from '@/shared/runtime/text-document';
+import { javaCodeAt, javaOptions, parameterHint } from './java-completion';
 import { EditorView, keymap, showTooltip } from '@codemirror/view';
 import type { JavaEditorFiles } from './java-editor-files';
 import type { TextFileEdits } from '@/shared/types';
@@ -58,24 +58,7 @@ export function useJavaActions(
     textCompletions(75, async (context) => {
       const document = host.active.value;
       if (!document || !analysis.canEdit.value || !analysis.isReady() || document.document.lightweight.value) return null;
-      const content = document.document.content.value;
-      const live = () =>
-        !context.aborted &&
-        host.active.value === document &&
-        document.document.content.value === content &&
-        context.state.doc.eq(content.text);
-      const location = javaContextAt(context.state.doc, context.pos);
-      if (location.mode === '"' && analysis.game && live()) {
-        const offset = sourceOffset(content, context.pos);
-        const result = analysis.current.value ?? (await analysis.inspect('game', context.pos, live));
-        const argument = result?.gameArguments?.find(({ range }) => range.start <= offset && offset <= range.end);
-        if (!argument || !live()) return null;
-        const from = displayOffset(content, argument.range.start);
-        if (from !== location.quote + 1) return null;
-        const completion = await analysis.game.complete(context, argument, from, displayOffset(content, argument.range.end));
-        return live() ? completion : null;
-      }
-      if (!javaCodeAt(context, location)) return null;
+      if (!javaCodeAt(context)) return null;
       const result = await analysis.assist('complete', context.pos, null, {}, 0, () => !context.aborted);
       if (!result || context.aborted) return null;
       return javaOptions(context, document.document.content.value, result.candidates);

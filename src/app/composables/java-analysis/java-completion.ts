@@ -88,7 +88,6 @@ type Mode = '' | '/*' | '"""';
 const ends = new WeakMap<Text, Map<Mode, Mode>>();
 function scan(line: string, start: Mode) {
   let mode: string = start;
-  let quote = -1;
   for (let index = 0; index < line.length; index++) {
     const c = line[index]!;
     if (mode === '/*') {
@@ -101,9 +100,8 @@ function scan(line: string, start: Mode) {
       else if (line.startsWith(mode, index)) {
         index += mode.length - 1;
         mode = '';
-        quote = -1;
       }
-    } else if (c === '/' && line[index + 1] === '/') return { mode: '//', quote: -1 };
+    } else if (c === '/' && line[index + 1] === '/') return '//';
     else if (c === '/' && line[index + 1] === '*') {
       mode = '/*';
       index++;
@@ -112,10 +110,9 @@ function scan(line: string, start: Mode) {
       index += 2;
     } else if (c === '"' || c === "'") {
       mode = c;
-      if (c === '"') quote = index;
     }
   }
-  return { mode, quote };
+  return mode;
 }
 function endMode(text: Text, initial: Mode): Mode {
   const cache = ends.get(text) ?? new Map<Mode, Mode>();
@@ -125,7 +122,7 @@ function endMode(text: Text, initial: Mode): Mode {
   if (text.children) for (const child of text.children) state = endMode(child, state);
   else
     for (const line of text.iterLines()) {
-      const { mode } = scan(line, state);
+      const mode = scan(line, state);
       state = mode === '/*' || mode === '"""' ? mode : '';
     }
   cache.set(initial, state);
@@ -135,11 +132,10 @@ function endMode(text: Text, initial: Mode): Mode {
 export function javaContextAt(doc: Text, position: number) {
   const line = doc.lineAt(position);
   const start = line.from ? endMode(doc.slice(0, line.from - 1), '') : '';
-  const { mode, quote } = scan(line.text.slice(0, position - line.from), start);
-  return { mode, quote: quote < 0 ? -1 : line.from + quote };
+  return { mode: scan(line.text.slice(0, position - line.from), start) };
 }
-export function javaCodeAt(context: CompletionContext, location = javaContextAt(context.state.doc, context.pos)) {
-  return (context.explicit || !!context.matchBefore(/[\p{ID_Continue}$.]+$/u)) && !location.mode;
+export function javaCodeAt(context: CompletionContext) {
+  return (context.explicit || !!context.matchBefore(/[\p{ID_Continue}$.]+$/u)) && !javaContextAt(context.state.doc, context.pos).mode;
 }
 
 export function parameterHint(result: Pick<JavaAssistance, 'argument' | 'candidates'>) {

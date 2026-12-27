@@ -7,7 +7,7 @@ import {
 } from '@codemirror/autocomplete';
 import { isolateHistory } from '@codemirror/commands';
 import { normalizeRelPath } from '@/shared/lib/paths';
-import { gameChoiceProblem, gameLabel, type GameCatalog, type GameChoice, type GameTarget } from './code-game-catalog';
+import { gameLabel, type GameCatalog, type GameChoice, type GameTarget } from './code-game-catalog';
 
 export interface CompletionEdit {
   insert: string;
@@ -35,16 +35,14 @@ export function completionAction(
 export interface GameValue {
   target: GameTarget;
   value: string;
-  method?: string;
 }
 
-export function describeChoice(target: GameTarget, item: GameChoice, method?: string) {
+export function describeChoice(target: GameTarget, item: GameChoice) {
   const record = item.record;
   const label = item.label === item.id ? item.id : item.label + ' · ' + item.id;
   return [
     gameLabel(target) + ' · ' + label,
     item.summary,
-    gameChoiceProblem(method, item),
     '来源 · ' + item.owner.label,
     record ? (item.owner === record.source ? '' : record.source.label + ' · ') + record.relative + (record.draft ? ' · 本窗草稿' : '') : '',
     item.covered.length ? '覆盖 · ' + item.covered.join('、') : '',
@@ -53,15 +51,10 @@ export function describeChoice(target: GameTarget, item: GameChoice, method?: st
     .join('\n');
 }
 
-// A cursor inside the literal filters by the prefix but replaces the entire value.
-export function gamePrefix(context: CompletionContext, value: string, from: number, to: number) {
-  return context.pos === to ? value : context.state.sliceDoc(from, context.pos).replace(/\\(["\\])/g, '$1');
-}
-
 export function gameOptions(
   context: CompletionContext,
   catalog: GameCatalog,
-  { target, method }: Pick<GameValue, 'target' | 'method'>,
+  target: GameTarget,
   prefix: string,
   from: number,
   to: number,
@@ -74,7 +67,7 @@ export function gameOptions(
   const needle = (texture ? normalizeRelPath(prefix).split('/').at(-1)! : prefix).toLowerCase();
   const ranked: GameChoice[][] = [[], [], [], []];
   for (const item of catalog.choices.values()) {
-    if (omit?.has(item.id) || gameChoiceProblem(method, item)) continue;
+    if (omit?.has(item.id)) continue;
     const label = texture ? item.id.replace(/\/$/, '').split('/').at(-1)! : item.id;
     const id = label.toLowerCase();
     const name = item.label.toLowerCase();

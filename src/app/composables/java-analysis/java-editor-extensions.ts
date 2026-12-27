@@ -1,16 +1,8 @@
 import { Decoration, EditorView, keymap, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
-import type { CompletionContext, CompletionResult } from '@codemirror/autocomplete';
-import { javaContextAt } from './java-completion';
 import { StateEffect } from '@codemirror/state';
 import { displayOffset, textHover } from '@/shared/runtime/text-document';
 import type { JavaEditorFile } from './java-editor-files';
-import type { JavaGameArgument, JavaInspection, JavaQueryPurpose, JavaNavigation } from '@/shared/types';
-
-export interface JavaGameLinks {
-  complete: (context: CompletionContext, argument: JavaGameArgument, from: number, to: number) => Promise<CompletionResult | null>;
-  preview: (argument: JavaGameArgument) => Promise<(() => { dom: HTMLElement; destroy?: () => void }) | null>;
-  open: (argument: JavaGameArgument, current: () => boolean) => Promise<void>;
-}
+import type { JavaInspection, JavaQueryPurpose, JavaNavigation } from '@/shared/types';
 
 export const javaNavigation: { purpose: JavaNavigation; label: string; key: string }[] = [
   { purpose: 'declaration', label: '跳转声明', key: 'F12' },
@@ -79,25 +71,20 @@ export function javaEditorExtensions({
   inspect,
   navigate,
   signature,
-  game,
   fail,
 }: {
   inspect: (purpose: JavaQueryPurpose, position?: number) => Promise<JavaInspection | null>;
   active: () => JavaEditorFile | null;
   navigate: (purpose: JavaNavigation, position?: number) => Promise<void>;
   signature: (result: JavaInspection) => string;
-  game?: JavaGameLinks;
   fail: (error: unknown) => void;
 }) {
-  function stringAt(view: EditorView, position: number) {
-    return !!game && javaContextAt(view.state.doc, position).mode === '"';
-  }
   return [
     EditorView.domEventHandlers({
       mousedown(event, view) {
         if (event.button !== 0 || !(event.ctrlKey || event.metaKey) || view.composing) return false;
         const position = view.posAtCoords({ x: event.clientX, y: event.clientY });
-        if (position === null || (!view.state.wordAt(position) && !stringAt(view, position))) return false;
+        if (position === null || !view.state.wordAt(position)) return false;
         void navigate('declaration', position).catch(fail);
         return true;
       },
@@ -117,46 +104,36 @@ export function javaEditorExtensions({
     symbolOccurrences(active, inspect),
     textHover(async (view, position) => {
       const word = view.state.wordAt(position);
-      const string = stringAt(view, position);
-      if (!word && !string) return null;
-      const anchor = string ? position : word!.from;
+      if (!word) return null;
       const file = active();
       const content = file?.document.content.value;
       if (!file || !content || !view.state.doc.eq(content.text)) return null;
-      const result = await inspect('hover', anchor);
-      if (!result) return null;
-      const argument = result.gameArguments?.[0];
-      if (!argument && (!result.binding || !word)) return null;
-      const preview = argument ? await game?.preview(argument) : null;
-      if ((argument && !preview) || active() !== file || file.document.content.value !== content || !view.state.doc.eq(content.text))
-        return null;
+      const result = await inspect('hover', word.from);
+      if (!result?.binding || active() !== file || file.document.content.value !== content || !view.state.doc.eq(content.text)) return null;
       return {
-        pos: argument ? displayOffset(content, argument.range.start) : word!.from,
-        end: argument ? displayOffset(content, argument.range.end) : word!.to,
+        pos: word.from,
+        end: word.to,
         above: true,
         create() {
-          const tip = preview?.();
-          const dom = tip?.dom ?? window.document.createElement('div');
+          const dom = document.createElement('div');
           dom.classList.add('code-signature', 'code-symbol-help');
-          if (!tip) dom.textContent = signature(result);
+          dom.textContent = signature(result);
           const links = document.createElement('div');
           links.className = 'action-group';
           for (const item of javaNavigation.slice(0, 3)) {
-            if (argument && item.purpose === 'peek') continue;
             const button = document.createElement('button');
             button.type = 'button';
             button.className = 'ui-button ui-control-button code-doc-link';
             button.textContent =
-              (argument && item.purpose === 'declaration' ? (argument.target === 'texture' ? '定位文件' : '打开配置') : item.label) +
-              (item.purpose === 'references' && result.referenceCount != null ? ' (' + result.referenceCount + ')' : '');
+              item.label + (item.purpose === 'references' && result.referenceCount != null ? ' (' + result.referenceCount + ')' : '');
             button.addEventListener('mousedown', (event) => event.preventDefault());
             button.addEventListener('click', () => {
-              if (active() === file && file.document.content.value === content) void navigate(item.purpose, anchor).catch(fail);
+              if (active() === file && file.document.content.value === content) void navigate(item.purpose, word.from).catch(fail);
             });
             links.append(button);
           }
           dom.append(links);
-          return { dom, destroy: tip?.destroy };
+          return { dom };
         },
       };
     }),

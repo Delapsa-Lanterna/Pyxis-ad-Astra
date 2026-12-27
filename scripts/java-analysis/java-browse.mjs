@@ -121,3 +121,72 @@ export async function javaBrowse(session, directory, javaHome, core) {
     await close();
   }
 }
+
+/** @param {import('./session.mjs').Session} session @param {string} directory @param {string} javaHome @param {string} core */
+export async function literalNavigation(session, directory, javaHome, core) {
+  const entryText = [
+    'import com.fs.starfarer.api.Global;',
+    'class Entry {',
+    '  static void getWeaponSpec(String weaponId) {}',
+    '  static void forward(String unrelatedName) { Global.getSettings().getWeaponSpec(unrelatedName); }',
+    '  void fire() {',
+    '    Global.getSettings().getWeaponSpec("pulse");',
+    '    getWeaponSpec("pulse"); forward("pulse");',
+    '    String label = "pulse"; forward(label);',
+    '  }',
+    '}',
+  ].join('\r\n');
+  const other = 'class Other { void use() { Entry.forward("pulse"); com.fs.starfarer.api.Global.getSettings().getWeaponSpec("pulse"); }}';
+  const { entry, inspect, update, close } = await sourceScenarios(
+    session,
+    directory,
+    javaHome,
+    'literal-navigation',
+    ['starfarer.api.jar', 'lwjgl.jar', 'lwjgl_util.jar'].map((name) => join(core, name)),
+    { 'Entry.java': entryText, 'Other.java': other },
+  );
+  try {
+    const otherFile = join(directory, 'Other.java');
+    for (const file of [entry, otherFile]) {
+      const errors = (await inspect(file)).diagnostics.filter(/** @param {{severity:string}} item */ (item) => item.severity === 'error');
+      assert.deepEqual(errors, []);
+    }
+    const method = entryText.indexOf('getWeaponSpec("');
+    const api = (await inspect(entry, 'references', method)).locations;
+    assert.deepEqual(
+      api.map(/** @param {{file:string,range:{start:number}}} row */ (row) => [row.file, row.range.start]),
+      [
+        [entry, entryText.indexOf('getWeaponSpec(unrelatedName)')],
+        [entry, method],
+        [otherFile, other.indexOf('getWeaponSpec')],
+      ],
+    );
+    const shadow = await inspect(entry, 'declaration', entryText.lastIndexOf('getWeaponSpec'));
+    assert.equal(shadow.locations[0].range.start, entryText.indexOf('getWeaponSpec'));
+    const calls = await inspect(entry, 'references', entryText.indexOf('forward'));
+    assert.deepEqual(
+      calls.locations.map(/** @param {{file:string,range:{start:number}}} row */ (row) => [row.file, row.range.start]),
+      [
+        [entry, entryText.indexOf('forward("')],
+        [entry, entryText.indexOf('forward(label)')],
+        [otherFile, other.indexOf('forward')],
+      ],
+    );
+
+    const points = [...entryText.matchAll(/"pulse"/g)].map((match) => match.index + 2);
+    assert.equal(points.length, 4);
+    for (const offset of points)
+      for (const purpose of ['references', 'occurrences', 'declaration', 'peek']) {
+        const result = await inspect(entry, purpose, offset);
+        assert.deepEqual(result.locations, [], purpose + ' inside ' + entryText.slice(offset - 17, offset + 5));
+        assert.equal(result.binaryName, null);
+      }
+    await update(other.replace('Entry.forward("pulse");', 'Entry.getWeaponSpec("pulse");'), otherFile);
+    assert.equal((await inspect(entry, 'references', entryText.indexOf('forward'))).locations.length, 2);
+    const loose = join(directory, '..', 'data', 'Other.java');
+    assert.deepEqual((await inspect(loose, 'references', other.lastIndexOf('pulse'), other)).locations, []);
+    return { literalPositions: points.length, apiCalls: api.length, wrapperCalls: calls.locations.length };
+  } finally {
+    await close();
+  }
+}

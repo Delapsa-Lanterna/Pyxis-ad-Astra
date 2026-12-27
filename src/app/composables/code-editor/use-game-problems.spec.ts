@@ -9,14 +9,14 @@ function input(...checks: Omit<GameCheck, 'range'>[]) {
     raw += '\r\n  "' + item.value + '"';
     return { ...item, range: { start: raw.length - item.value.length - 1, end: raw.length - 1 } };
   });
-  return { file: 'M:/mod/src/Test.java', version: 2, content: readTextContent(raw), references };
+  return { file: 'M:/mod/data/variants/Test.variant', version: 2, content: readTextContent(raw), references };
 }
 const empty: GameCatalog = { choices: new Map(), problems: [], sessionId: 'mod', complete: true };
-it('groups lookups by category and folder, reports exact ranges and skips optional or unsupported checks', async () => {
+it('groups lookups by category and folder, reports exact ranges and skips empty or unsupported checks', async () => {
   const doc = input(
     { target: 'weapon', value: 'unknown' },
     { target: 'weapon', value: 'ok' },
-    { target: 'variant', value: 'potential', method: 'doesVariantExist' },
+    { target: 'variant', value: 'missing' },
     { target: 'texture', value: 'graphics/a.png' },
     { target: 'texture', value: 'graphics/b.jpg' },
     { target: 'texture', value: 'graphics/c.other' },
@@ -25,14 +25,16 @@ it('groups lookups by category and folder, reports exact ranges and skips option
   );
   const read = vi.fn(async () => ({ ...empty, unlisted: new Set(['ok']) }));
   const issues = await checkGameReferences(doc, read, () => true);
-  expect(read).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenCalledTimes(3);
   expect(issues.map((i) => [i.line, i.column, i.severity])).toEqual([
     [2, 4, 'warning'],
+    [4, 4, 'warning'],
     [5, 4, 'warning'],
     [6, 4, 'warning'],
   ]);
   expect(issues[0]).toMatchObject({ ...doc.references[0]!.range, message: '当前来源中找不到武器 · unknown' });
-  expect(issues[1]!.message).toContain('graphics/a.png');
+  expect(issues[1]!.message).toContain('找不到装配 · missing');
+  expect(issues[2]!.message).toContain('graphics/a.png');
 });
 it('keeps unverified, incomplete, and failed lookups distinct from confirmed misses', async () => {
   const doc = input({ target: 'system', value: 's' });
@@ -78,7 +80,7 @@ it('starts at most two groups and drops results and queued reads after input', a
   expect(read).toHaveBeenCalledTimes(2);
 });
 
-it('checks both kinds of Java lookup in a single directory read and warns only about confirmed mismatches', async () => {
+it('checks projectile references in one directory read and reports only missing configuration IDs', async () => {
   const owner = { sessionId: 'mod', modRoot: 'M:/mod', label: 'Mod', readOnly: false };
   const choices: GameCatalog['choices'] = new Map();
   for (const [id, specClass] of [
@@ -104,19 +106,16 @@ it('checks both kinds of Java lookup in a single directory read and warns only a
     });
   }
   const doc = input(
-    { target: 'projectile', value: 'shot', method: 'getMissileSpec' },
-    { target: 'projectile', value: 'shot', method: 'getProjectileSpec' },
-    { target: 'projectile', value: 'missile', method: 'getProjectileSpec' },
-    { target: 'projectile', value: 'missile', method: 'getMissileSpec' },
-    { target: 'projectile', value: 'unknown', method: 'getProjectileSpec' },
+    { target: 'projectile', value: 'missile' },
+    { target: 'projectile', value: 'unknown' },
+    { target: 'projectile', value: 'missing' },
     { target: 'projectile', value: 'shot' },
   );
   const read = vi.fn(async () => ({ ...empty, choices }));
   const issues = await checkGameReferences(doc, read, () => true);
   expect(read).toHaveBeenCalledTimes(1);
   expect(issues).toMatchObject([
-    { ...doc.references[0]!.range, severity: 'warning', line: 2, column: 4, message: 'shot 是普通弹体，getMissileSpec 会返回 null' },
-    { ...doc.references[2]!.range, severity: 'warning', line: 4, column: 4, message: 'missile 是导弹，getProjectileSpec 会返回 null' },
+    { ...doc.references[2]!.range, severity: 'warning', line: 4, column: 4, message: '当前来源中找不到弹体 · missing' },
   ]);
   expect(
     await checkGameReferences(

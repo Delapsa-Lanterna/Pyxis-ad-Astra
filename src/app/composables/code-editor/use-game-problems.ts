@@ -4,7 +4,7 @@ import { displayOffset, type TextContent } from '@/shared/runtime/text-document'
 import type { CodeProblem } from './use-code-problems';
 import type { useGameCatalog } from './use-game-catalog';
 import type { GameValue } from './code-game-completion';
-import { catalogKey, gameChoiceProblem, gameKey, gameLabel } from './code-game-catalog';
+import { catalogKey, gameKey, gameLabel } from './code-game-catalog';
 
 type Catalog = ReturnType<typeof useGameCatalog>;
 export interface GameCheck extends GameValue {
@@ -32,7 +32,7 @@ export async function checkGameReferences(source: GameCheckSource, read: Catalog
   const groups = new Map<string, GameCheck[]>();
   const issues: CodeProblem[] = [];
   for (const item of source.references) {
-    if (!item.value || item.method === 'doesVariantExist') continue;
+    if (!item.value) continue;
     // The image directory is authoritative only for its supported file formats.
     if (item.target === 'texture' && !/\.(?:png|jpg|jpeg|gif)$/.test(item.value)) continue;
     const key = catalogKey(item.target, item.value);
@@ -59,11 +59,7 @@ export async function checkGameReferences(source: GameCheckSource, read: Catalog
         }
         for (const item of list) {
           const id = gameKey(target, item.value);
-          const choice = data.choices.get(id);
-          if (choice) {
-            const problem = gameChoiceProblem(item.method, choice);
-            if (problem) issues.push(sourceIssue(source, item.range, 'warning', problem));
-          } else if (!data.unlisted?.has(id)) {
+          if (!data.choices.has(id) && !data.unlisted?.has(id)) {
             issues.push(sourceIssue(source, item.range, 'warning', '当前来源中找不到' + label + ' · ' + item.value));
           }
         }

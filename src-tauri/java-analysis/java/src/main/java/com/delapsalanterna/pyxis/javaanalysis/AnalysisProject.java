@@ -422,7 +422,6 @@ final class AnalysisProject implements AutoCloseable {
             } catch (JavaModelException error) {
               throw new IllegalStateException(error);
             }
-            JsonArray gameArguments = new JsonArray();
             ast.accept(
                 new ASTVisitor() {
                   @Override
@@ -437,15 +436,12 @@ final class AnalysisProject implements AutoCloseable {
                             || node instanceof VariableDeclaration
                             || AstFacts.callGroup(node) != null)) {
                       nodes.put(node, snapshot.node(node, text));
-                      if (node instanceof StringLiteral literal)
-                        GameArguments.add(gameArguments, literal);
                     }
                   }
                 });
             semanticNodes.put(file, nodes);
             JsonObject summary = AstFacts.summarize(Map.of(file, ast));
             summary.add("outline", EditorQueries.outline(ast));
-            summary.add("gameArguments", gameArguments);
             summaries.put(file, summary);
           }
         },

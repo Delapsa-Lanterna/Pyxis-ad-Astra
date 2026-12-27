@@ -37,9 +37,9 @@ export function codeFieldExtensions(
       const current = () => live(doc);
       const next = await fieldTarget(doc, pos);
       if (!next || !current() || context.aborted) return null;
-      const { field, prefix, from, to } = next;
+      const { field } = next;
       const target = fieldGameTarget(field);
-      if (target) return await game.complete(context, { target, value: prefix }, from, to, next, current);
+      if (target) return await game.complete(context, target, next, current);
       const source = optionSource(field);
       const layout = field?.source?.startsWith('hull:') ? await language.slots(doc, next.recovered) : undefined;
       const values = source ? await language.options(doc, source) : undefined;

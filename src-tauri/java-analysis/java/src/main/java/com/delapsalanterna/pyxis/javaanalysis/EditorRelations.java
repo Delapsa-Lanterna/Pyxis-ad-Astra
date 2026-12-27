@@ -237,49 +237,6 @@ final class EditorRelations {
       result.addProperty("documentation", doc.substring(0, Math.min(doc.length(), 2400)));
   }
 
-  void game(
-      JsonObject result,
-      String file,
-      BinarySources.Document binary,
-      CompilationUnit unit,
-      JsonObject item)
-      throws Exception {
-    JsonArray current = new JsonArray();
-    current.add(item);
-    result.add("gameArguments", current);
-    if (!purpose.equals("references") && !purpose.equals("occurrences")
-        || item.get("value").getAsString().isEmpty()) return;
-    if (binary != null) {
-      snapshot = binary;
-      sources.put(file, binary.text());
-      gameLocations(item, file, 1L, GameArguments.collect(unit));
-    }
-    var paths =
-        purpose.equals("occurrences")
-            ? (binary == null ? List.of(file) : List.<String>of())
-            : new TreeSet<>(project.asts.keySet());
-    for (String path : paths)
-      gameLocations(
-          item,
-          path,
-          project.versions.get(path),
-          project.summaries.get(path).getAsJsonArray("gameArguments"));
-    result.add("locations", locations);
-  }
-
-  private void gameLocations(JsonObject selected, String path, long version, JsonArray arguments)
-      throws Exception {
-    for (var entry : arguments) {
-      JsonObject other = entry.getAsJsonObject();
-      if (selected.get("target").equals(other.get("target"))
-          && selected.get("value").equals(other.get("value")))
-        add(
-            AstFacts.object("file", path, "version", version, "range", other.get("range")),
-            "read",
-            null);
-    }
-  }
-
   void populate(
       JsonObject result,
       String file,

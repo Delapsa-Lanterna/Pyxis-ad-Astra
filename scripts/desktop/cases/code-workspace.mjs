@@ -48,6 +48,10 @@ export async function codeWorkspace({ launch, fixture, options, check, artifacts
   }
   await mkdir(join(fixture.mod, 'graphics'));
   await writeFile(join(fixture.mod, 'graphics/sample.png'), Buffer.from(samplePng, 'base64'));
+  const loadout = JSON.stringify({ weaponGroups: [{ weapons: { LEFT: weapon, RIGHT: missing } }] });
+  const faction = JSON.stringify({ illegalCommodities: ['sample_1'] });
+  await writeFile(join(fixture.mod, 'Loadout.variant'), loadout);
+  await writeFile(join(fixture.mod, 'Supply.faction'), faction);
   const source = [
     'class Orbit {',
     '  int value() {return 1;}',
@@ -197,16 +201,36 @@ export async function codeWorkspace({ launch, fixture, options, check, artifacts
     await find.press('Escape');
     await surface.press('F12');
   }
+  await check('Java strings remain ordinary text while method references use the active source', async () => {
+    await surface.press('Control+Home');
+    await surface.press('Control+f');
+    const find = page.getByRole('textbox', { name: '查找', exact: true });
+    await find.fill(weapon);
+    await find.press('Enter');
+    await find.press('Escape');
+    await surface.press('ArrowLeft');
+    await surface.press('ArrowRight');
+    await surface.press('Shift+F12');
+    const refs = page.getByRole('region', { name: '诊断与引用' });
+    await refs.getByRole('heading', { name: /查找引用/ }).waitFor();
+    await refs.getByText('当前分析范围内没有匹配位置', { exact: true }).waitFor();
+    assert.equal(await refs.getByRole('region', { name: '配置引用' }).count(), 0);
+    await page.getByRole('button', { name: '关闭结果面板', exact: true }).click();
+    assert.equal(app.context.pages().length, 2);
+  });
   await check('a CSV row without a weapon spec is reported without opening a target', async () => {
+    await tree.getByText('Loadout.variant', { exact: true }).dblclick();
+    await surface.filter({ hasText: missing }).waitFor();
     await navigate(missing);
-    await page
-      .locator('.n-message')
-      .filter({ hasText: /weapon_8.*未列入可用候选/s })
-      .waitFor();
+    const warning = page.locator('.n-message').filter({ hasText: /weapon_8.*未列入可用候选/s });
+    await warning.locator('.n-message__close').click();
+    await warning.waitFor({ state: 'detached' });
     assert.equal(app.context.pages().length, 2);
     assert.equal(await main.locator('.csv-cell-selected').count(), 0);
   });
-  await check('F12 on a commodity argument focuses the matching ID cell in the main window', async () => {
+  await check('F12 on a faction commodity field focuses the matching ID cell in the main window', async () => {
+    await tree.getByText('Supply.faction', { exact: true }).dblclick();
+    await surface.filter({ hasText: 'illegalCommodities' }).waitFor();
     await navigate('sample_1');
     const cell = main.locator('.csv-cell-selected[data-column-key="id"]');
     await cell.locator('textarea:focus').waitFor({ state: 'attached' });
@@ -216,7 +240,8 @@ export async function codeWorkspace({ launch, fixture, options, check, artifacts
     await entry.click();
     assert.equal(app.context.pages().length, 2);
   });
-  await check('F12 opens a bound weapon argument at its read-only identity and preserves the source', async () => {
+  await check('F12 opens a weapon in a variant slot at its read-only identity and preserves the source', async () => {
+    await page.getByRole('tab').filter({ hasText: 'Loadout.variant' }).click();
     await navigate(weapon);
     const opened = () => app.context.pages().find((candidate) => candidate !== page && candidate !== main);
     await until(opened, 'weapon spec window');
@@ -234,6 +259,10 @@ export async function codeWorkspace({ launch, fixture, options, check, artifacts
     assert.equal(await readFile(join(fixture.mod, 'src/Orbit.java'), 'utf8'), source);
     assert.equal(await readFile(join(fixture.mod, 'data/weapons/weapon_7.wpn'), 'utf8'), files.get('data/weapons/weapon_7.wpn'));
     assert.equal(await readFile(fixture.table, 'utf8'), commodityText());
+    assert.equal(await readFile(join(fixture.mod, 'Loadout.variant'), 'utf8'), loadout);
+    assert.equal(await readFile(join(fixture.mod, 'Supply.faction'), 'utf8'), faction);
+    await page.getByRole('tab').filter({ hasText: 'Orbit.java' }).click();
+    await surface.filter({ hasText: 'getWeaponSpec' }).waitFor();
   });
   await check('source watcher refreshes the tree and preserves the edited document on rename', async () => {
     const moved = join(fixture.mod, 'src/Moved.java');

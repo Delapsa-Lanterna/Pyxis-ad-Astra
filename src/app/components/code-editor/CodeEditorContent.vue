@@ -346,15 +346,6 @@
           ><template #configuration="{ typeName }"
             ><CodeConfigurationUses :name="typeName" :analysis="analysis" :catalog="configuration"
           /></template>
-          <template #game="{ argument }">
-            <CodeConfigurationUses
-              :key="argument.target + ':' + argument.value"
-              :name="argument.value"
-              :argument="argument"
-              :analysis="analysis"
-              :catalog="configuration"
-            />
-          </template>
           <template #log><CodeGameLog :host="host" :visible="!showOverview" :links="liveLogLinks" /></template>
           <template #project="{ view }">
             <JavaProjectTasks v-if="view === 'output'" :project="host.engineering" compact />
@@ -458,16 +449,7 @@ const { reading, ratio, vertical } = split;
 const panel = ref(false);
 const results = useTemplateRef<InstanceType<typeof JavaEditorPanels>>('results');
 const language = host.language;
-const gameChecks = useGameProblems(
-  host.game.catalog,
-  computed(() => {
-    const file = active.value;
-    if (language.input.value) return language.checks.value;
-    const report = analysis.current.value;
-    if (!file || file.readOnly || !report?.gameArguments?.length) return;
-    return { file: report.file, version: report.version, content: file.document.content.value, references: report.gameArguments };
-  }),
-);
+const gameChecks = useGameProblems(host.game.catalog, language.checks);
 const problems = useCodeProblems(active, analysis, {
   issues: computed(() => [...language.issues.value, ...gameChecks.issues.value]),
   pending: computed(() => language.pending.value || gameChecks.pending.value),

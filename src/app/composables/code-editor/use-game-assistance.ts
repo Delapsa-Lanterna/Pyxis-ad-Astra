@@ -7,7 +7,7 @@ import { revealCodePath } from '@/services/code-editor.service';
 import { AppError, errorDiagnosticOf } from '@/shared/lib/errors';
 import { gameKey, gameLabel, recordIdentity, type GameChoice, type GameCatalog, type GameTarget } from './code-game-catalog';
 import type { FieldTarget } from './code-field-target';
-import { describeChoice, gameOptions, gamePrefix, type GameValue } from './code-game-completion';
+import { describeChoice, gameOptions, type GameValue } from './code-game-completion';
 import { useGameCatalog } from './use-game-catalog';
 import { locateConfiguration } from './use-code-configuration';
 import type { ScanHost } from './use-code-scan';
@@ -21,10 +21,10 @@ export function useGameAssistance(host: ScanHost, visit: ReturnType<typeof useJa
       feedback.error(new AppError('图片不可用：' + items.map((item) => item.relPath).join('、')), '候选预览', context),
   });
   let sequence = 0;
-  function card(session: string, target: GameTarget, item: GameChoice, method?: string) {
+  function card(session: string, target: GameTarget, item: GameChoice) {
     const dom = document.createElement('div');
     dom.className = 'code-game-info';
-    dom.textContent = describeChoice(target, item, method);
+    dom.textContent = describeChoice(target, item);
     const resource = item.resource;
     if (!resource) return { dom };
     const image = document.createElement('img');
@@ -83,9 +83,7 @@ export function useGameAssistance(host: ScanHost, visit: ReturnType<typeof useJa
       const data = await catalog.read(target, value);
       if (!data) return null;
       const choice = data.choices.get(gameKey(target, value));
-      return choice
-        ? () => card(data.sessionId, target, choice, data.complete ? item.method : undefined)
-        : () => message(missing(data, item));
+      return choice ? () => card(data.sessionId, target, choice) : () => message(missing(data, item));
     } catch (error) {
       return () => message(errorDiagnosticOf(error).message);
     }
@@ -107,16 +105,8 @@ export function useGameAssistance(host: ScanHost, visit: ReturnType<typeof useJa
     await locateConfiguration(choice.record, recordIdentity(choice.record), visit);
   }
 
-  async function complete(
-    context: CompletionContext,
-    game: GameValue,
-    from: number,
-    to: number,
-    field?: FieldTarget,
-    live: () => boolean = () => true,
-  ) {
-    const { target, value } = game;
-    const prefix = field?.prefix ?? gamePrefix(context, value, from, to);
+  async function complete(context: CompletionContext, target: GameTarget, field: FieldTarget, live: () => boolean) {
+    const { prefix, from, to } = field;
     const inputs = catalog.inputs.value;
     const current = () => catalog.inputs.value === inputs && live();
     try {
@@ -125,14 +115,14 @@ export function useGameAssistance(host: ScanHost, visit: ReturnType<typeof useJa
       return gameOptions(
         context,
         data,
-        game,
+        target,
         prefix,
         from,
         to,
         (item) => card(data.sessionId, target, item),
         current,
-        field?.encode ?? ((id) => JSON.stringify(id).slice(1, -1)),
-        field?.omit,
+        field.encode,
+        field.omit,
       );
     } catch (error) {
       if (!context.aborted && current()) feedback.error(error, '读取' + gameLabel(target) + '候选失败');

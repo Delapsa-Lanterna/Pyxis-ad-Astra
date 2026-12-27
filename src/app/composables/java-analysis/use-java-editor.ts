@@ -4,7 +4,7 @@ import { ChangeSet } from '@codemirror/state';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import { javaMethodLinks } from './java-method-links';
 import { createJavaQueue } from './java-editor-queue';
-import { javaEditorExtensions, javaNavigation, type JavaGameLinks } from './java-editor-extensions';
+import { javaEditorExtensions, javaNavigation } from './java-editor-extensions';
 import { startJavaEditor, closeJavaEditor, syncJavaEditor, inspectJavaEditor, configureJavaEditor } from '@/services/java-analysis.service';
 import { browseJavaEditor, assistJavaEditor, refreshJavaSources } from '@/services/java-analysis.service';
 import {
@@ -17,15 +17,7 @@ import {
 } from '@/shared/runtime/text-document';
 import { AppError, errorCodeOf, errorDiagnosticOf } from '@/shared/lib/errors';
 import { normalizeFsPath, pathBelongsToRoot, pathBasename } from '@/shared/lib/paths';
-import type {
-  JavaGameArgument,
-  JavaBrowseRequest,
-  JavaInspection,
-  JavaLocation,
-  JavaQueryPurpose,
-  JavaAssistPurpose,
-  JavaNavigation,
-} from '@/shared/types';
+import type { JavaBrowseRequest, JavaInspection, JavaLocation, JavaQueryPurpose, JavaAssistPurpose, JavaNavigation } from '@/shared/types';
 import type { JavaEditorFile, JavaEditorFiles } from './java-editor-files';
 import { debugLog, recordQueuedLog } from '@/shared/runtime/app-log-queue';
 
@@ -49,14 +41,12 @@ export function useJavaEditor(
     accepts: (path: string) => boolean;
     lookup: (name: string, live: (path: string) => string | undefined) => Promise<{ file: string; source: string } | null>;
   },
-  game?: JavaGameLinks,
 ) {
   const status = shallowRef('打开 Java 文件后启动分析'),
     problem = shallowRef(''),
     results = shallowReactive(new Map<JavaEditorFile, JavaInspection>()),
     verified = shallowReactive(new Set<JavaEditorFile>()),
     referencesStale = shallowRef(false);
-  const gameReference = shallowRef<JavaGameArgument>();
   const referenceType = shallowRef<string>();
   const relation = shallowRef<JavaNavigation>('references');
   const locations = shallowRef<JavaLocation[]>([]),
@@ -405,7 +395,7 @@ export function useJavaEditor(
     if (disposed || !scripts!.accepts(file)) throw new AppError('脚本来源已变化，请重新定位');
     await visit({ file, range: target.range, source, stack });
   }
-  function inspect(purpose: JavaQueryPurpose, position?: number, live: () => boolean = () => true) {
+  function inspect(purpose: JavaQueryPurpose, position?: number) {
     const document = host.active.value;
     if (!document || !java(document)) return Promise.resolve(null);
     const file = document.path.value;
@@ -416,7 +406,6 @@ export function useJavaEditor(
       async () => {
         if (
           !available.value ||
-          !live() ||
           disposed ||
           host.active.value !== document ||
           captured !== document.document.content.value ||
@@ -424,13 +413,12 @@ export function useJavaEditor(
         )
           return null;
         await flush();
-        if (!live() || document.path.value !== file) return null;
+        if (document.path.value !== file) return null;
         const source = document.document.content.value;
         if (captured !== source || !host.documents.includes(document)) return null;
         const offset = sourceOffset(source, selected);
         const result = await inspectFile(document, offset, purpose);
-        return live() &&
-          !disposed &&
+        return !disposed &&
           host.active.value === document &&
           document.path.value === file &&
           source === document.document.content.value &&
@@ -438,7 +426,7 @@ export function useJavaEditor(
           ? result
           : null;
       },
-      purpose === 'game' ? 3 : purpose === 'hover' || purpose === 'occurrences' ? 1 : 2,
+      purpose === 'hover' || purpose === 'occurrences' ? 1 : 2,
     ).catch((error) => {
       if (host.active.value === document && captured === document.document.content.value && file === document.path.value) fail(error);
       return null;
@@ -553,27 +541,15 @@ export function useJavaEditor(
   function navigate(purpose: JavaNavigation, position?: number) {
     return inspect(purpose, position).then(async (result) => {
       if (!result) return;
-      const argument = result.gameArguments?.[0];
-      if (purpose === 'declaration' && argument && game) {
-        const file = host.active.value!;
-        const content = file.document.content.value;
-        await game.open(
-          argument,
-          () =>
-            !disposed && host.active.value === file && content === file.document.content.value && sameSource(file.path.value, result.file),
-        );
-        return;
-      }
       if (purpose === 'declaration' && result.locations[0]) {
         await locate(result.locations[0], position);
         return;
       }
-      gameReference.value = purpose === 'references' ? argument : undefined;
       referenceType.value = purpose === 'references' ? (result.binaryName ?? undefined) : undefined;
       relation.value = purpose;
       referencesStale.value = false;
       locations.value = result.locations;
-      detail.value = argument ? argument.method + '(' + JSON.stringify(argument.value) + ')' : signature(result);
+      detail.value = signature(result);
     });
   }
   function signature(result: JavaInspection) {
@@ -655,7 +631,6 @@ export function useJavaEditor(
     inspect,
     navigate,
     signature,
-    game,
     fail(error) {
       if (!disposed) feedback.error(error, 'Java 导航失败');
     },
@@ -698,8 +673,6 @@ export function useJavaEditor(
     staleFiles,
     referencesStale,
     referenceType,
-    gameReference,
-    game,
     relation,
     navigationActions: javaNavigation,
     diagnostics,

@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest';
-import { referenceKind } from '@/domain/schema/entity-uses';
+import { referenceKind, type EntityReferenceKind } from '@/domain/schema/entity-uses';
 import { catalogKey, gameSelection, gameKey, gameSource, projectGameCatalog, recordIdentity, textureFolder } from './code-game-catalog';
 import type { CodeRecord } from './code-script-uses';
-import type { CodeEditorSources, CodeFileRoot, JavaGameArgument, SourceOptionGroup } from '@/shared/types';
+import type { CodeEditorSources, CodeFileRoot, SourceOptionGroup } from '@/shared/types';
 
 function root(id: string, readOnly = true): CodeFileRoot {
   return { sessionId: id, label: id, modRoot: 'M:/' + id, readOnly };
@@ -37,8 +37,8 @@ function spec(source: CodeFileRoot): CodeRecord {
   };
 }
 
-it('binds Java targets to the same candidate IDs used in configuration fields', () => {
-  const targets: JavaGameArgument['target'][] = [
+it('resolves the candidate source for each kind of configuration field', () => {
+  const targets: EntityReferenceKind[] = [
     'weapon',
     'ship',
     'skill',
@@ -54,7 +54,7 @@ it('binds Java targets to the same candidate IDs used in configuration fields', 
     'hullmods',
     'wings',
   ];
-  for (const kind of targets) if (kind !== 'texture') expect(referenceKind(gameSource(kind)), kind).toBe(kind);
+  for (const kind of targets) expect(referenceKind(gameSource(kind)), kind).toBe(kind);
   expect(gameSelection('weapon', true)).toEqual({ core: true, tables: { weapons: [] }, files: { weapon: ['type', 'size'] } });
   expect(gameSelection('projectile', true).files).toEqual({ projectile: ['specClass'] });
   expect(gameSelection('ship', false).files).toHaveProperty('skin');
