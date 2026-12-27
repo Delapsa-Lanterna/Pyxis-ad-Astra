@@ -6,27 +6,50 @@ use crate::errors::{AppError, AppResult};
 use crate::io::{self, FileChangeSetBuilder};
 use crate::models::file_content::{JsonFileContent, JsonSource};
 use crate::models::{
-    EntityIdentityChange, EntityKind, EntityLinkedRecord, EntityTargetState, IndexedConfigContent,
-    IndexedConfigDelete, IndexedConfigEntityRefresh, IndexedConfigSave, WriteContentTarget,
-    WriteResult,
+    EntityEditTarget, EntityIdentityChange, EntityIdentityIntent, EntityKind, EntityLinkedRecord,
+    EntityTargetState, IndexedConfigContent, IndexedConfigDelete, IndexedConfigEntityRefresh,
+    IndexedConfigSave, WriteContentTarget, WriteResult,
 };
+use crate::services::project::model::ProjectSession;
 use crate::services::project::query::{entity_targets, json_layers};
 use crate::services::project::session::{
-    csv_tables, csv_writes::CsvTableDraft, lock_session, session_handle,
+    csv_tables,
+    csv_writes::{CsvTableDraft, PreparedCsvTable},
+    lock_session, session_handle,
 };
 use crate::services::project::sources::project_csv;
 use crate::services::project::write::entity_write::replace_paths;
 use serde_json::{Value, json};
 use std::path::Path;
 
+pub(super) struct PreparedIndexed {
+    pub identity: EntityIdentityChange,
+    pub table: Option<PreparedCsvTable>,
+    pub content: Value,
+}
+
+impl PreparedIndexed {
+    pub fn apply(
+        self,
+        builder: FileChangeSetBuilder,
+        session: &mut ProjectSession,
+    ) -> AppResult<WriteResult<Value>> {
+        let mut result = WriteResult::from_content(
+            builder.apply()?,
+            WriteContentTarget::Json {
+                origin: (&self.identity.after).into(),
+            },
+            self.content,
+        );
+        if let Some(table) = self.table {
+            table.accept(session);
+        }
+        result.identity_changes.push(self.identity);
+        Ok(result)
+    }
+}
+
 pub fn save_faction_entity(input: IndexedConfigSave) -> AppResult<WriteResult<Value>> {
-    let IndexedConfigContent::Faction {
-        document,
-        nexerelin,
-    } = input.content
-    else {
-        unreachable!("faction content")
-    };
     let next = entity_identity::validate_entity_id(&input.next_id, "无效势力 ID")?;
     let before = entity_targets::query_entity_edit_target(
         &input.session_id,
@@ -34,6 +57,31 @@ pub fn save_faction_entity(input: IndexedConfigSave) -> AppResult<WriteResult<Va
         input.previous_id.as_deref().unwrap_or(next),
     )?
     .target;
+    let intent = entity_targets::query_entity_identity_intent(&input.session_id, &before, next)?;
+    let handle = session_handle(&input.session_id)?;
+    let mut builder = FileChangeSetBuilder::new(Path::new(&input.mod_root))?;
+    // The companion source reader can lock the session while checking inherited registrations.
+    let mut snapshot = lock_session(&handle)?.clone();
+    let prepared = stage_faction(&mut snapshot, &mut builder, input, before, intent)?;
+    let mut session = lock_session(&handle)?;
+    prepared.apply(builder, &mut session)
+}
+
+pub(super) fn stage_faction(
+    session: &mut ProjectSession,
+    builder: &mut FileChangeSetBuilder,
+    input: IndexedConfigSave,
+    before: EntityEditTarget,
+    intent: EntityIdentityIntent,
+) -> AppResult<PreparedIndexed> {
+    let IndexedConfigContent::Faction {
+        document,
+        nexerelin,
+    } = input.content
+    else {
+        unreachable!("faction content")
+    };
+    let next = input.next_id.trim();
     if input.previous_id.is_none() && before.state == EntityTargetState::Existing {
         return Err(AppError::EntityTargetExists {
             target: Box::new(before),
@@ -45,7 +93,6 @@ pub fn save_faction_entity(input: IndexedConfigSave) -> AppResult<WriteResult<Va
             format!("势力索引不存在: {}", before.id),
         ));
     }
-    let intent = entity_targets::query_entity_identity_intent(&input.session_id, &before, next)?;
     let mut after = before.clone();
     after.id = next.into();
     after.state = EntityTargetState::Existing;
@@ -72,13 +119,11 @@ pub fn save_faction_entity(input: IndexedConfigSave) -> AppResult<WriteResult<Va
         None => JsonSource::create(&document)?,
     };
     let value = actual.content.to_json()?;
-    let handle = session_handle(&input.session_id)?;
     let index = {
-        let mut session = lock_session(&handle)?;
         if !companion_only {
-            let composition = json_layers::json_composition(&session, &after.write.rel_path)?;
+            let composition = json_layers::json_composition(session, &after.write.rel_path)?;
             content::validate_entity_content_in(
-                &session,
+                session,
                 EntityKind::Faction,
                 &before.write.rel_path,
                 &value,
@@ -87,14 +132,13 @@ pub fn save_faction_entity(input: IndexedConfigSave) -> AppResult<WriteResult<Va
             )?;
         }
         faction_index::prepare(
-            &mut session,
+            session,
             &before,
             next,
             &after.write.rel_path,
             &input.index_row,
         )?
     };
-    let mut builder = FileChangeSetBuilder::new(Path::new(&input.mod_root))?;
     if before.state == EntityTargetState::Existing && before.write.rel_path != after.write.rel_path
     {
         builder.rename_text_file(
@@ -106,18 +150,18 @@ pub fn save_faction_entity(input: IndexedConfigSave) -> AppResult<WriteResult<Va
         builder.text_file(&after.write.rel_path, Some(actual.text.to_string()))?;
     }
     let csv = if index.row_index.is_some() {
-        faction_index::stage(&index.table, &mut builder)?
+        faction_index::stage(&index.table, builder)?
     } else {
         index.table.source.clone()
     };
     let companion = nexerelin::stage(
-        &mut builder,
+        builder,
         &input.session_id,
         &before.id,
         next,
         nexerelin.as_ref(),
     )?;
-    replace_paths::stage_replace_paths(&mut builder, &input.json_write)?;
+    replace_paths::stage_replace_paths(builder, &input.json_write)?;
     after.source = Some(after.write.clone());
     after.linked_record = index.row_index.map(|row_index| EntityLinkedRecord::Index {
         path: "data/world/factions/factions.csv".into(),
@@ -135,22 +179,13 @@ pub fn save_faction_entity(input: IndexedConfigSave) -> AppResult<WriteResult<Va
         content["nexerelin"] = serde_json::to_value(companion)?;
     }
     let prepared = index.row_index.is_some().then(|| index.table.prepare(csv));
-    let mut session = lock_session(&handle)?;
-    let mut result = WriteResult::from_content(
-        builder.apply()?,
-        WriteContentTarget::Json {
-            origin: (&after).into(),
-        },
+    Ok(PreparedIndexed {
+        identity: EntityIdentityChange { before, after },
+        table: prepared,
         content,
-    );
-    if let Some(prepared) = prepared {
-        prepared.accept(&mut session);
-    }
-    result
-        .identity_changes
-        .push(EntityIdentityChange { before, after });
-    Ok(result)
+    })
 }
+
 pub fn delete_faction(input: &IndexedConfigDelete) -> AppResult<WriteResult<Value>> {
     let target = entity_targets::query_entity_edit_target(
         &input.session_id,
@@ -158,29 +193,10 @@ pub fn delete_faction(input: &IndexedConfigDelete) -> AppResult<WriteResult<Valu
         &input.id,
     )?
     .target;
-    if target.linked_record.is_none() {
-        return Err(AppError::message(
-            "config.index_row_missing",
-            format!("势力索引不存在: {}", target.id),
-        ));
-    }
     let handle = session_handle(&input.session_id)?;
-    let mut session = lock_session(&handle)?;
-    csv_tables::ensure_session_table_rows(&mut session, "faction-index")?;
-    let mut index = CsvTableDraft::read_named(&session, "faction-index")?;
-    drop(session);
     let mut builder = FileChangeSetBuilder::new(Path::new(&input.mod_root))?;
-    let actual = if let Some(EntityLinkedRecord::Index { row_index, .. }) = target.linked_record {
-        index.rows.remove(row_index);
-        Some(faction_index::stage(&index, &mut builder)?)
-    } else {
-        None
-    };
-    if input.delete_target || actual.is_none() {
-        builder.text_file(&target.write.rel_path, None)?;
-        nexerelin::remove(&mut builder, &input.session_id, &target.id)?;
-    }
-    let prepared = actual.map(|source| index.prepare(source));
+    let mut snapshot = lock_session(&handle)?.clone();
+    let prepared = stage_faction_delete(&mut snapshot, &mut builder, input, &target)?;
     let mut session = lock_session(&handle)?;
     let result = WriteResult::from_changes(builder.apply()?).with_content(
         WriteContentTarget::Json {
@@ -192,6 +208,33 @@ pub fn delete_faction(input: &IndexedConfigDelete) -> AppResult<WriteResult<Valu
         prepared.accept(&mut session);
     }
     Ok(result)
+}
+
+pub(super) fn stage_faction_delete(
+    session: &mut ProjectSession,
+    builder: &mut FileChangeSetBuilder,
+    input: &IndexedConfigDelete,
+    target: &EntityEditTarget,
+) -> AppResult<Option<PreparedCsvTable>> {
+    if target.linked_record.is_none() {
+        return Err(AppError::message(
+            "config.index_row_missing",
+            format!("势力索引不存在: {}", target.id),
+        ));
+    }
+    csv_tables::ensure_session_table_rows(session, "faction-index")?;
+    let mut index = CsvTableDraft::read_named(session, "faction-index")?;
+    let actual = if let Some(EntityLinkedRecord::Index { row_index, .. }) = target.linked_record {
+        index.rows.remove(row_index);
+        Some(faction_index::stage(&index, builder)?)
+    } else {
+        None
+    };
+    if input.delete_target || actual.is_none() {
+        builder.text_file(&target.write.rel_path, None)?;
+        nexerelin::remove(builder, &input.session_id, &target.id)?;
+    }
+    Ok(actual.map(|source| index.prepare(source)))
 }
 
 #[cfg(test)]

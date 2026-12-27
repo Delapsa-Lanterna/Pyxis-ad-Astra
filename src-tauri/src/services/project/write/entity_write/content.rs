@@ -16,7 +16,9 @@ use crate::parsers;
 use crate::services::project::model::{self, ProjectSession};
 use crate::services::project::query::{entity_targets, json_layers};
 use crate::services::project::session::{
-    csv_tables, csv_writes::CsvTableDraft, lock_session, session_handle,
+    csv_tables,
+    csv_writes::{CsvTableDraft, PreparedCsvTable},
+    lock_session, session_handle,
 };
 use crate::services::project::write::entity_write::replace_paths;
 use serde_json::Value;
@@ -323,27 +325,60 @@ pub(super) fn write_entity_file<T>(
     let handle = session_handle(session_id)?;
     let mut session = lock_session(&handle)?;
     let composition = json_layers::json_composition(&session, &target.write.rel_path)?;
-    let staged = stage_entity_content(
+    let staged = stage_entity_files(
         &mut session,
         &mut builder,
         target,
         next,
         request,
         options,
-        Some(&composition),
+        &composition,
+    )?;
+    let (target, content) = prepare(&staged.identity.after, &staged.document)?;
+    let mut result = WriteResult::from_content(builder.apply()?, target, content);
+    for output in staged.outputs {
+        output.accept(&mut session);
+    }
+    result.identity_changes.push(staged.identity);
+    Ok(result)
+}
+
+pub(in crate::services::project) struct PreparedEntity {
+    pub identity: EntityIdentityChange,
+    pub outputs: Vec<PreparedCsvTable>,
+    document: JsonSource,
+}
+
+pub(in crate::services::project) fn stage_entity_files(
+    session: &mut ProjectSession,
+    builder: &mut FileChangeSetBuilder,
+    target: &EntityEditTarget,
+    next: &str,
+    request: &JsonWrite,
+    options: &JsonWriteOptions,
+    composition: &JsonComposition,
+) -> AppResult<PreparedEntity> {
+    let staged = stage_entity_content(
+        session,
+        builder,
+        target,
+        next,
+        request,
+        options,
+        Some(composition),
     )?;
     let mut tables = staged.linked_csv.into_iter().collect::<Vec<_>>();
     if let Some(rename) = staged.description_rename {
-        csv_tables::ensure_registered_table_rows(&mut session, CsvTableKey::Descriptions)?;
-        if let Some(table) = descriptions::prepare_description_renames(&session, &[rename])? {
+        csv_tables::ensure_registered_table_rows(session, CsvTableKey::Descriptions)?;
+        if let Some(table) = descriptions::prepare_description_renames(session, &[rename])? {
             tables.push((CsvTableKey::Descriptions, table));
         }
     }
     variant_references::stage_variant_parents(
-        &session,
+        session,
         &staged.identity.before,
         &staged.identity.after,
-        &mut builder,
+        builder,
     )?;
     let mut outputs = Vec::new();
     for (key, table) in tables {
@@ -354,12 +389,10 @@ pub(super) fn write_entity_file<T>(
         )?;
         outputs.push(table.prepare(output));
     }
-    replace_paths::stage_replace_paths(&mut builder, options)?;
-    let (target, content) = prepare(&staged.identity.after, &staged.document)?;
-    let mut result = WriteResult::from_content(builder.apply()?, target, content);
-    for output in outputs {
-        output.accept(&mut session);
-    }
-    result.identity_changes.push(staged.identity);
-    Ok(result)
+    replace_paths::stage_replace_paths(builder, options)?;
+    Ok(PreparedEntity {
+        document: staged.document,
+        identity: staged.identity,
+        outputs,
+    })
 }

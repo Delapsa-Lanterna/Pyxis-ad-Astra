@@ -5,19 +5,21 @@ use crate::models::JsonDocumentOrigin;
 use crate::models::JsonSourceIdentity;
 use crate::models::file_content::{JsonFileContent, JsonSource, SaveLayout};
 use crate::models::{
-    EntityIdentityChange, EntityKind, EntityLinkedRecord, EntityTargetState, FileSnapshot,
-    IndexedConfigContent, IndexedConfigDelete, IndexedConfigEntityRefresh, IndexedConfigKind,
-    IndexedConfigSave, ModInfoSave, SaveEdit, WriteContentTarget, WriteResult,
+    EntityEditTarget, EntityIdentityChange, EntityKind, EntityLinkedRecord, EntityTargetState,
+    FileSnapshot, IndexedConfigContent, IndexedConfigDelete, IndexedConfigEntityRefresh,
+    IndexedConfigKind, IndexedConfigSave, ModInfoSave, SaveEdit, WriteContentTarget, WriteResult,
 };
 use crate::parsers;
 use crate::services::project::model::SessionCsvRow;
 use crate::services::project::query::entity_targets;
 use crate::services::project::session::{
-    csv_tables, csv_writes::CsvTableDraft, lock_session, session_handle,
+    csv_tables,
+    csv_writes::{CsvTableDraft, PreparedCsvTable},
+    lock_session, session_handle,
 };
 use crate::services::project::sources::project_csv;
 use crate::services::project::write::entity_write::replace_paths;
-use crate::services::project::write::faction_identity;
+use crate::services::project::write::faction_identity::{self, PreparedIndexed};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
@@ -131,9 +133,6 @@ pub fn create_indexed_request(input: IndexedConfigSave) -> AppResult<WriteResult
     write_indexed_request(input)
 }
 fn save_mission(input: IndexedConfigSave) -> AppResult<WriteResult<Value>> {
-    let IndexedConfigContent::Mission { document, text } = input.content else {
-        unreachable!("mission save content")
-    };
     let next = entity_identity::validate_entity_id(&input.next_id, "无效战役 ID")?;
     let before = entity_targets::query_entity_edit_target(
         &input.session_id,
@@ -144,8 +143,24 @@ fn save_mission(input: IndexedConfigSave) -> AppResult<WriteResult<Value>> {
     let handle = session_handle(&input.session_id)?;
     let mut session = lock_session(&handle)?;
     csv_tables::ensure_session_table_rows(&mut session, "missions")?;
-    let mut index = CsvTableDraft::read_named(&session, "missions")?;
+    let index = CsvTableDraft::read_named(&session, "missions")?;
     drop(session);
+    let mut builder = FileChangeSetBuilder::new(Path::new(&input.mod_root))?;
+    let prepared = stage_mission(&mut builder, input, before, index)?;
+    let mut session = lock_session(&handle)?;
+    prepared.apply(builder, &mut session)
+}
+
+pub(super) fn stage_mission(
+    builder: &mut FileChangeSetBuilder,
+    input: IndexedConfigSave,
+    before: EntityEditTarget,
+    mut index: CsvTableDraft,
+) -> AppResult<PreparedIndexed> {
+    let IndexedConfigContent::Mission { document, text } = input.content else {
+        unreachable!("mission save content")
+    };
+    let next = input.next_id.trim();
     let previous = input.previous_id.as_deref().unwrap_or(next);
     let position = index.rows.iter().position(|row| {
         !row.is_comment && row.data.get("mission").and_then(Value::as_str) == Some(previous)
@@ -202,7 +217,6 @@ fn save_mission(input: IndexedConfigSave) -> AppResult<WriteResult<Value>> {
         None => JsonSource::create(&document)?,
     };
     let csv = index.output(SaveLayout::PreserveStructure)?;
-    let mut builder = FileChangeSetBuilder::new(Path::new(&input.mod_root))?;
     builder.text_file(
         "data/missions/mission_list.csv",
         Some(csv.document.source.to_string()),
@@ -241,7 +255,7 @@ fn save_mission(input: IndexedConfigSave) -> AppResult<WriteResult<Value>> {
             Some(text.clone()),
         )?;
     }
-    replace_paths::stage_replace_paths(&mut builder, &input.json_write)?;
+    replace_paths::stage_replace_paths(builder, &input.json_write)?;
     let mut after = before.clone();
     after.id = next.into();
     after.write = entity_targets::location(&input.mod_root, &after_relative);
@@ -259,21 +273,13 @@ fn save_mission(input: IndexedConfigSave) -> AppResult<WriteResult<Value>> {
         entity_data: json!({"descriptor":actual.content.to_json()?,"text":text}),
         document: Some(JsonFileContent::from(&actual)),
     })?;
-    let prepared = index.prepare(csv);
-    let mut session = lock_session(&handle)?;
-    let mut result = WriteResult::from_content(
-        builder.apply()?,
-        WriteContentTarget::Json {
-            origin: (&after).into(),
-        },
-        value,
-    );
-    prepared.accept(&mut session);
-    result
-        .identity_changes
-        .push(EntityIdentityChange { before, after });
-    Ok(result)
+    Ok(PreparedIndexed {
+        identity: EntityIdentityChange { before, after },
+        table: Some(index.prepare(csv)),
+        content: value,
+    })
 }
+
 fn rename_mission_package(source: &mut String, previous: &str, next: &str) -> AppResult<()> {
     let tokens = ["data", ".", "missions", ".", previous];
     let mut matched = 0;
@@ -361,28 +367,10 @@ pub fn delete_indexed_request(input: IndexedConfigDelete) -> AppResult<WriteResu
     let handle = session_handle(&input.session_id)?;
     let mut session = lock_session(&handle)?;
     csv_tables::ensure_session_table_rows(&mut session, "missions")?;
-    let mut index = CsvTableDraft::read_named(&session, "missions")?;
+    let index = CsvTableDraft::read_named(&session, "missions")?;
     drop(session);
-    let before = index.rows.len();
-    index.rows.retain(|row| {
-        row.is_comment || row.data.get("mission").and_then(Value::as_str) != Some(&input.id)
-    });
-    if before == index.rows.len() {
-        return Err(AppError::message(
-            "config.index_missing",
-            format!("战役索引不存在: {}", input.id),
-        ));
-    }
-    let actual = index.output(SaveLayout::PreserveStructure)?;
     let mut builder = FileChangeSetBuilder::new(Path::new(&input.mod_root))?;
-    builder.text_file(
-        "data/missions/mission_list.csv",
-        Some(actual.document.source.to_string()),
-    )?;
-    if input.delete_target {
-        builder.delete_directory(format!("data/missions/{}", input.id))?;
-    }
-    let prepared = index.prepare(actual);
+    let prepared = stage_mission_delete(&mut builder, &input, index)?;
     let mut session = lock_session(&handle)?;
     let result = WriteResult::from_changes(builder.apply()?).with_content(
         WriteContentTarget::Json {
@@ -398,6 +386,32 @@ pub fn delete_indexed_request(input: IndexedConfigDelete) -> AppResult<WriteResu
     );
     prepared.accept(&mut session);
     Ok(result)
+}
+
+pub(super) fn stage_mission_delete(
+    builder: &mut FileChangeSetBuilder,
+    input: &IndexedConfigDelete,
+    mut index: CsvTableDraft,
+) -> AppResult<PreparedCsvTable> {
+    let before = index.rows.len();
+    index.rows.retain(|row| {
+        row.is_comment || row.data.get("mission").and_then(Value::as_str) != Some(&input.id)
+    });
+    if before == index.rows.len() {
+        return Err(AppError::message(
+            "config.index_missing",
+            format!("战役索引不存在: {}", input.id),
+        ));
+    }
+    let actual = index.output(SaveLayout::PreserveStructure)?;
+    builder.text_file(
+        "data/missions/mission_list.csv",
+        Some(actual.document.source.to_string()),
+    )?;
+    if input.delete_target {
+        builder.delete_directory(format!("data/missions/{}", input.id))?;
+    }
+    Ok(index.prepare(actual))
 }
 
 #[cfg(test)]

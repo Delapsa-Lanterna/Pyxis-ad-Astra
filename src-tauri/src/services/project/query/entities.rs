@@ -274,6 +274,20 @@ pub(in crate::services::project) fn entity_spec_paths(
     session: &ProjectSession,
     kind: EntityKind,
 ) -> AppResult<BTreeMap<String, String>> {
+    let mut available = inherited_spec_paths(session, kind)?;
+    visit_local_specs(session, kind, |id, path, _| {
+        if entity_definitions::csv_id_active(kind, id) {
+            available.insert(id.to_owned(), path.to_owned());
+        }
+    });
+    Ok(available)
+}
+
+/// Lower-priority identities remain visible when a local document moves or disappears.
+pub(in crate::services::project) fn inherited_spec_paths(
+    session: &ProjectSession,
+    kind: EntityKind,
+) -> AppResult<BTreeMap<String, String>> {
     let mut available = BTreeMap::new();
     let mut remember = |id: &str, path: &str, _: &Value| {
         available.insert(id.to_owned(), path.to_owned());
@@ -284,7 +298,6 @@ pub(in crate::services::project) fn entity_spec_paths(
     for view in session.references.iter().rev() {
         visit_local_specs(&view.session, kind, &mut remember);
     }
-    visit_local_specs(session, kind, remember);
     available.retain(|id, _| entity_definitions::csv_id_active(kind, id));
     Ok(available)
 }

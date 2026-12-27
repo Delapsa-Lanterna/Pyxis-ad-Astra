@@ -51,9 +51,23 @@ pub(in crate::services::project) fn rename_description_row(
             && data.get("id").and_then(Value::as_str) == Some(id)
             && data.get("type").and_then(Value::as_str) == Some(typ)
     };
-    let source = rows
+    let mut originals = rows
         .iter()
-        .position(|row| matches(&row.data, row.is_comment, previous));
+        .enumerate()
+        .filter(|(_, row)| matches(&row.data, row.is_comment, previous));
+    let source = originals.next().map(|(index, _)| index);
+    if let Some((_, row)) = originals.next() {
+        return Err(AppError::message(
+            "entity.ambiguous_id",
+            format!("描述身份不唯一: {previous} / {typ}"),
+        )
+        .at_field("id")
+        .at_row(&row.row_key)
+        .at_path(
+            Path::new(&session.manifest.mod_root)
+                .join(model::csv_table_spec(CsvTableKey::Descriptions).rel_path),
+        ));
+    }
     let core = if source.is_none() {
         session
             .manifest

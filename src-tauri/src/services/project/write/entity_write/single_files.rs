@@ -5,7 +5,8 @@ use crate::errors::{AppError, AppResult};
 use crate::io::FileChangeSetBuilder;
 use crate::models::file_value::Value as FileValue;
 use crate::models::{
-    EntityKind, EntityTargetState, JsonFileDelete, JsonFileSave, WriteContentTarget, WriteResult,
+    EntityEditTarget, EntityKind, EntityTargetState, JsonFileDelete, JsonFileSave,
+    WriteContentTarget, WriteResult,
 };
 use crate::services::project::model::ProjectSession;
 use crate::services::project::query::entity_targets;
@@ -113,8 +114,15 @@ pub fn delete_json_entity_file(input: &JsonFileDelete, kind: EntityKind) -> AppR
         ));
     }
     let mut builder = FileChangeSetBuilder::new(Path::new(&input.mod_root))?;
-    builder.text_file(&target.write.rel_path, None)?;
+    stage_delete_file(&mut builder, &target)?;
     Ok(WriteResult::from_changes(builder.apply()?))
+}
+pub(in crate::services::project) fn stage_delete_file(
+    builder: &mut FileChangeSetBuilder,
+    target: &EntityEditTarget,
+) -> AppResult<()> {
+    builder.text_file(&target.write.rel_path, None)?;
+    Ok(())
 }
 pub(in crate::services::project) fn validate_skin_engine_changes_in(
     session: &ProjectSession,

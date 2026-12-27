@@ -8,6 +8,7 @@ use crate::models::{
     EntityFileLocation, FileVersion, ResourceSource, windows_path_key,
 };
 use crate::parsers::game;
+use crate::services::project::model::ProjectSession;
 use crate::services::project::query::entity_targets;
 use crate::services::project::session::{lock_ready_session, session_handle};
 use crate::services::project::sources::{SourceReader, core, documents};
@@ -102,10 +103,18 @@ pub fn prepare_csv_associated_specs(
     table: CsvTableKey,
     changes: &[AssociatedSpecChange],
 ) -> AppResult<Vec<AssociatedSpecPreparation>> {
-    let definition = entity_definitions::associated_spec_definition(table)
-        .ok_or_else(|| AppError::message("table.no_associated_spec", "该表没有关联规格"))?;
     let handle = session_handle(session_id)?;
     let mut session = lock_ready_session(&handle)?;
+    prepare_csv_associated_specs_in(&mut session, table, changes)
+}
+
+pub(in crate::services::project) fn prepare_csv_associated_specs_in(
+    session: &mut ProjectSession,
+    table: CsvTableKey,
+    changes: &[AssociatedSpecChange],
+) -> AppResult<Vec<AssociatedSpecPreparation>> {
+    let definition = entity_definitions::associated_spec_definition(table)
+        .ok_or_else(|| AppError::message("table.no_associated_spec", "该表没有关联规格"))?;
     if changes.is_empty() {
         return Ok(Vec::new());
     }
@@ -173,7 +182,7 @@ pub fn prepare_csv_associated_specs(
             );
         }
     }
-    let targets = entity_targets::prepare_entity_targets(&mut session, definition.entity_kind)?;
+    let targets = entity_targets::prepare_entity_targets(session, definition.entity_kind)?;
     changes
         .iter()
         .map(|change| {
@@ -181,7 +190,7 @@ pub fn prepare_csv_associated_specs(
                 AssociatedSpecChange::Rename { previous_id, .. } => previous_id,
                 _ => change.id(),
             };
-            let info = targets.describe(&session, id);
+            let info = targets.describe(session, id);
             let original = if matches!(change, AssociatedSpecChange::Rename { .. }) {
                 let original = local
                     .get(id)

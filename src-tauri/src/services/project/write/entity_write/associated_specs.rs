@@ -26,6 +26,7 @@ pub(in crate::services::project) struct StagedAssociatedSpec {
     pub identity: EntityIdentityChange,
     pub description_rename: Option<DescriptionRename>,
     pub read_record: Option<LoadedSpecRecord>,
+    pub document: Option<Arc<JsonSource>>,
 }
 fn id(source: &JsonSource, field: &str, path: &str) -> String {
     source
@@ -76,6 +77,7 @@ pub(in crate::services::project) fn stage_associated_spec(
         .unwrap_or_else(|| target.write.rel_path.clone());
     let mut description_rename = None;
     let mut read_record = None;
+    let mut document = None;
     match change {
         AssociatedSpecChange::Delete { .. } => {
             builder.text_file(&target.write.rel_path, None)?;
@@ -155,6 +157,7 @@ pub(in crate::services::project) fn stage_associated_spec(
                         "关联目标 ID 不匹配",
                     ));
                 }
+                document = Some(source.clone());
                 read_record = Some(LoadedSpecRecord {
                     id: next.into(),
                     location: resolution.destination.location.clone(),
@@ -176,26 +179,7 @@ pub(in crate::services::project) fn stage_associated_spec(
                         next,
                         &source.content.to_json()?,
                     );
-                    let mut draft = JsonDraft::open(source.clone());
-                    let value = ScalarRule {
-                        kind: ScalarKind::Text,
-                        minimum: None,
-                        maximum: None,
-                    }
-                    .prepare(next)?;
-                    if source.content.get(definition.id_field).is_some() {
-                        draft.replace(&[definition.id_field.into()], value)?;
-                    } else {
-                        let FileValue::Object(fields) = &source.content else {
-                            unreachable!("JSON root")
-                        };
-                        draft.edit(&DraftEdit::ObjectSplice {
-                            path: Vec::new(),
-                            index: fields.len(),
-                            delete: 0,
-                            insert: vec![(definition.id_field.into(), value)],
-                        })?;
-                    }
+                    let draft = rename_document(&source, definition.id_field, next)?;
                     draft.save(if options.preserve_structure {
                         SaveLayout::PreserveStructure
                     } else {
@@ -241,6 +225,7 @@ pub(in crate::services::project) fn stage_associated_spec(
                 } else {
                     builder.text_file(&relative, Some(source.text.to_string()))?;
                 }
+                document = Some(source);
             }
             if !moved
                 && let Some(original) = resolution.original.as_ref().filter(|file| {
@@ -277,6 +262,7 @@ pub(in crate::services::project) fn stage_associated_spec(
         },
         description_rename,
         read_record,
+        document,
     })
 }
 pub(in crate::services::project) fn accept_read_record(
@@ -305,4 +291,31 @@ pub(in crate::services::project) fn accept_read_record(
         EntityKind::Skill => session.manifest.entity_summaries.skills = session.skill_files.len(),
         _ => unreachable!("associated kind"),
     }
+}
+pub(in crate::services::project) fn rename_document(
+    source: &Arc<JsonSource>,
+    field: &str,
+    next: &str,
+) -> AppResult<JsonDraft> {
+    let mut draft = JsonDraft::open(source.clone());
+    let value = ScalarRule {
+        kind: ScalarKind::Text,
+        minimum: None,
+        maximum: None,
+    }
+    .prepare(next)?;
+    if source.content.get(field).is_some() {
+        draft.replace(&[field.into()], value)?;
+    } else {
+        let FileValue::Object(fields) = &source.content else {
+            unreachable!("JSON root")
+        };
+        draft.edit(&DraftEdit::ObjectSplice {
+            path: Vec::new(),
+            index: fields.len(),
+            delete: 0,
+            insert: vec![(field.into(), value)],
+        })?;
+    }
+    Ok(draft)
 }

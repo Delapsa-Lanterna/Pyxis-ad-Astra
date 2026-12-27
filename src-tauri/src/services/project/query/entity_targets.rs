@@ -425,7 +425,16 @@ pub fn query_entity_identity_intent(
     let mut session = lock_ready_session(&handle)?;
     (entity_definition(source.kind)?.prepare)(&mut session)?;
     let targets = prepare_entity_targets(&mut session, source.kind)?;
-    if targets.describe(&session, &source.id).target != *source {
+    identity_intent_in(&session, &targets, source, next)
+}
+
+pub(in crate::services::project) fn identity_intent_in(
+    session: &ProjectSession,
+    targets: &EntityTargetIndex,
+    source: &EntityEditTarget,
+    next: &str,
+) -> AppResult<EntityIdentityIntent> {
+    if targets.describe(session, &source.id).target != *source {
         return Err(AppError::message(
             "spec.target_changed",
             "实体目标已变化，请载入外部版本",
@@ -453,7 +462,7 @@ pub fn query_entity_identity_intent(
     let boundary = FsRootBoundary::new(Path::new(&session.manifest.mod_root), "identity root")?;
     let destination = boundary.resolve_relative_target(&relative, "identity destination")?;
     let same = io::same_physical_path(Path::new(&source.write.path), &destination);
-    let next_target = targets.describe(&session, next).target;
+    let next_target = targets.describe(session, next).target;
     let filename_taken = destination.exists()
         && !same
         && source.state == EntityTargetState::Existing
@@ -468,7 +477,7 @@ pub fn query_entity_identity_intent(
         });
     }
     let inherits = next != source.id
-        && entity_presentation::entity_composition(&session, source, &mut None)?
+        && entity_presentation::entity_composition(session, source, &mut None)?
             .is_some_and(|composition| !composition.layers.is_empty() && !composition.replace);
     let mut next_write = source.write.clone();
     next_write.rel_path = relative;

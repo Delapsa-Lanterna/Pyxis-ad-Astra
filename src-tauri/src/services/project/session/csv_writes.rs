@@ -225,11 +225,11 @@ impl CsvTableDraft {
 }
 
 pub(in crate::services::project) struct PreparedCsvTable {
-    key: String,
+    pub key: String,
     path: String,
     pub rows: Vec<SessionCsvRow>,
     next_row_seq: u64,
-    source: Arc<CsvSource>,
+    pub source: Arc<CsvSource>,
 }
 impl PreparedCsvTable {
     pub fn accept(self, session: &mut ProjectSession) {

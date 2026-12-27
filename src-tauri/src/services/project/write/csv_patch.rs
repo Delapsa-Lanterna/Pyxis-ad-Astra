@@ -2,22 +2,25 @@ use super::entity_write::{associated_specs, descriptions, replace_paths};
 use crate::domain::csv_column_order;
 use crate::errors::{AppError, AppResult};
 use crate::io::{self, FileChangeSetBuilder, FsRootBoundary};
-use crate::models::file_content::SaveLayout;
+use crate::models::file_content::{JsonSource, SaveLayout};
 use crate::models::{
     AssociatedSpecWrite, CsvRowKeyMapping, CsvRowOrderEntry, CsvRowPatch, CsvRowPatchAction,
     CsvRowRecord, CsvSave, CsvSavedRows, CsvTableCreate, CsvTableKey, CsvTableRowsRead,
-    EntityLinkedRecord, FileVersion, JsonWriteOptions, SaveEdit, WriteContentTarget, WriteResult,
-    windows_path_key,
+    EntityIdentityChange, EntityKind, EntityLinkedRecord, FileVersion, JsonWriteOptions, SaveEdit,
+    WriteContentTarget, WriteResult, windows_path_key,
 };
 #[cfg(test)]
 use crate::parsers;
 #[cfg(test)]
 use crate::parsers::game;
-use crate::services::project::model::{self, SessionCsvRow};
+use crate::services::project::model::{self, ProjectSession, SessionCsvRow};
 use crate::services::project::query::entity_targets;
 use crate::services::project::session::{
-    csv_tables, csv_writes::CsvTableDraft, lock_session, session_handle,
+    csv_tables,
+    csv_writes::{CsvTableDraft, PreparedCsvTable},
+    lock_session, session_handle,
 };
+use crate::services::project::sources::documents::LoadedSpecRecord;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::mem;
@@ -170,8 +173,60 @@ pub fn save_csv_patch_snapshot(
     let root = lock_session(&handle)?.manifest.mod_root.clone();
     let _lease = io::acquire_root_write_lock(Path::new(&root))?;
     let mut session = lock_session(&handle)?;
+    let mut builder = FileChangeSetBuilder::new(Path::new(&root))?;
     csv_tables::ensure_registered_table_rows(&mut session, table)?;
-    let mut draft = CsvTableDraft::read(&session, table)?;
+    let draft = CsvTableDraft::read(&session, table)?;
+    let PreparedPatch {
+        mapping,
+        identities,
+        read,
+        description,
+        prepared,
+        documents,
+    } = stage_csv_patch(
+        &mut session,
+        &mut builder,
+        draft,
+        patches,
+        associated,
+        options,
+        order,
+    )?;
+    drop(documents);
+    let changes = builder.apply()?;
+    for (kind, record, version) in read {
+        Arc::make_mut(&mut session.source_versions)
+            .insert(record.location.rel_path.clone(), version);
+        associated_specs::accept_read_record(&mut session, kind, record);
+    }
+    if let Some(description) = description {
+        description.accept(&mut session);
+    }
+    prepared.accept(&mut session);
+    let mut result = WriteResult::new(changes, mapping, None);
+    result.identity_changes = identities;
+    Ok(result)
+}
+
+pub(super) struct PreparedPatch {
+    mapping: Vec<CsvRowKeyMapping>,
+    pub identities: Vec<EntityIdentityChange>,
+    pub documents: Vec<Option<Arc<JsonSource>>>,
+    read: Vec<(EntityKind, LoadedSpecRecord, FileVersion)>,
+    pub description: Option<PreparedCsvTable>,
+    pub prepared: PreparedCsvTable,
+}
+
+pub(super) fn stage_csv_patch(
+    session: &mut ProjectSession,
+    builder: &mut FileChangeSetBuilder,
+    mut draft: CsvTableDraft,
+    patches: Vec<CsvRowPatch>,
+    associated: &[AssociatedSpecWrite],
+    options: &JsonWriteOptions,
+    order: Option<Vec<CsvRowOrderEntry>>,
+) -> AppResult<PreparedPatch> {
+    let table = CsvTableKey::from_key(&draft.key).expect("registered CSV table");
     let mut mapping = apply_rows(table, &mut draft, patches)?;
     if let Some(order) = order {
         order_rows(&mut draft.rows, &mapping, &order)?;
@@ -187,23 +242,19 @@ pub fn save_csv_patch_snapshot(
             entry.row_index = positions[entry.next_key.as_str()];
         }
     }
-    let mut builder = FileChangeSetBuilder::new(Path::new(&root))?;
     let actual = draft.output(SaveLayout::PreserveStructure)?;
     builder.text_file(
         model::csv_table_spec(table).rel_path,
         Some(actual.document.source.to_string()),
     )?;
     let mut identities = Vec::new();
+    let mut documents = Vec::new();
     let mut renames = Vec::new();
     let mut read = Vec::new();
     let mut targets = BTreeMap::new();
     for spec in associated {
-        let current = entity_targets::batch_target(
-            &mut targets,
-            &mut session,
-            spec.target.kind,
-            &spec.target.id,
-        )?;
+        let current =
+            entity_targets::batch_target(&mut targets, session, spec.target.kind, &spec.target.id)?;
         if current.target != spec.target {
             return Err(AppError::message(
                 "spec.target_changed",
@@ -211,8 +262,8 @@ pub fn save_csv_patch_snapshot(
             ));
         }
         let staged = associated_specs::stage_associated_spec(
-            &session,
-            &mut builder,
+            session,
+            builder,
             table,
             &spec.change,
             &spec.target,
@@ -234,13 +285,14 @@ pub fn save_csv_patch_snapshot(
                     .clone(),
             ));
         }
+        documents.push(staged.document);
         identities.push(staged.identity);
     }
     let description = if renames.is_empty() {
         None
     } else {
-        csv_tables::ensure_registered_table_rows(&mut session, CsvTableKey::Descriptions)?;
-        descriptions::prepare_description_renames(&session, &renames)?
+        csv_tables::ensure_registered_table_rows(session, CsvTableKey::Descriptions)?;
+        descriptions::prepare_description_renames(session, &renames)?
     };
     let description = description
         .map(|draft| {
@@ -252,7 +304,7 @@ pub fn save_csv_patch_snapshot(
             Ok::<_, AppError>(draft.prepare(actual))
         })
         .transpose()?;
-    replace_paths::stage_replace_paths(&mut builder, options)?;
+    replace_paths::stage_replace_paths(builder, options)?;
     let prepared = draft.prepare(actual);
     if !identities.is_empty() {
         let mut linked = HashMap::new();
@@ -273,20 +325,16 @@ pub fn save_csv_patch_snapshot(
                     });
         }
     }
-    let changes = builder.apply()?;
-    for (kind, record, version) in read {
-        Arc::make_mut(&mut session.source_versions)
-            .insert(record.location.rel_path.clone(), version);
-        associated_specs::accept_read_record(&mut session, kind, record);
-    }
-    if let Some(description) = description {
-        description.accept(&mut session);
-    }
-    prepared.accept(&mut session);
-    let mut result = WriteResult::new(changes, mapping, None);
-    result.identity_changes = identities;
-    Ok(result)
+    Ok(PreparedPatch {
+        mapping,
+        identities,
+        read,
+        description,
+        prepared,
+        documents,
+    })
 }
+
 pub fn create_table_file(input: &CsvTableCreate) -> AppResult<WriteResult> {
     let relative = model::csv_table_spec(input.table).rel_path;
     let root = Path::new(&input.mod_root);
