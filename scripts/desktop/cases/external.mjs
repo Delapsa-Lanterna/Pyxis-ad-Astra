@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { assertExternalExecutable, invoke, privateEnvironment } from '../../external/process.mjs';
+import { transfer } from '../../external/transport.mjs';
 import { invoke as api, stores } from '../config.mjs';
 import { openMod, until, waitFor } from '../runtime.mjs';
 import { commodityText, sampleInfo } from '../sample.mjs';
@@ -286,6 +287,10 @@ export async function external({ launch, close, fixture, options, check }) {
     await openMod(main, other, game, 'commodities');
     await visible('First');
     await client.concurrent(main, other);
+    await visible('Second project');
+  });
+  await check('A full-size CLI plan can be inspected and applied by MCP in a live desktop project', async () => {
+    await transfer((args, options) => invoke(child, args, options), other, true);
     await visible('Second project');
   });
   await check('Normal desktop shutdown releases the project for independent CLI and MCP processes', async () => {

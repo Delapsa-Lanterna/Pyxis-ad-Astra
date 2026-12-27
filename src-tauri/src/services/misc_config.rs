@@ -9,7 +9,9 @@ use crate::models::{
     WriteContentTarget, WriteResult,
 };
 use crate::parsers;
-use crate::services::{project, query_json_composition, stage_replace_paths};
+use crate::services::{
+    document_page, page_session_scope, project, query_json_composition, stage_replace_paths,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -274,13 +276,19 @@ pub(crate) fn inspect_configuration(session: &str, input: &Value) -> AppResult<V
         .as_object()
         .filter(|args| {
             args.keys()
-                .all(|key| matches!(key.as_str(), "kind" | "pointer"))
+                .all(|key| matches!(key.as_str(), "kind" | "pointer" | "cursor"))
         })
-        .ok_or_else(|| invalid_request("仅可指定配置种类和字段指针"))?;
+        .ok_or_else(|| invalid_request("仅可指定配置种类、字段指针和翻页游标"))?;
     let manifest = project::current_project_manifest(session)?;
     let _lease = io::acquire_root_write_lock(Path::new(&manifest.mod_root))?;
-    if args.is_empty() {
-        return config_catalog(&manifest.mod_root, manifest.mod_info.as_ref());
+    if args.keys().all(|key| key == "cursor") {
+        let catalog = config_catalog(&manifest.mod_root, manifest.mod_info.as_ref())?;
+        return document_page(
+            "config_inspect",
+            input,
+            || page_session_scope(session),
+            catalog,
+        );
     }
     let kind = input["kind"]
         .as_str()
@@ -304,17 +312,24 @@ pub(crate) fn inspect_configuration(session: &str, input: &Value) -> AppResult<V
         .mod_info
         .as_ref()
         .and_then(|info| info["id"].as_str());
-    let (local, mut composition, field_schema) = match kind {
+    let (local, versions, mut composition, field_schema) = match kind {
         Configuration::ModInfo => (
             manifest.mod_info.clone(),
+            manifest.base_versions,
             JsonComposition::default(),
             parsers::bundled_schema("mod-info"),
         ),
-        Configuration::Config(config) => (
-            query_misc_config_file(&manifest.mod_root, config)?.map(|file| file.data),
-            query_json_composition(session, path)?,
-            parsers::bundled_schema(definition::misc_config_schema_id(config)),
-        ),
+        Configuration::Config(config) => {
+            let (data, versions) = query_misc_config_file(&manifest.mod_root, config)?
+                .map(|file| (Some(file.data), file.base_versions))
+                .unwrap_or_default();
+            (
+                data,
+                versions,
+                query_json_composition(session, path)?,
+                parsers::bundled_schema(definition::misc_config_schema_id(config)),
+            )
+        }
     };
     // An absent local document contributes no keys and cannot replace inherited data.
     composition.replace &= local.is_some();
@@ -363,7 +378,17 @@ pub(crate) fn inspect_configuration(session: &str, input: &Value) -> AppResult<V
     report["local"] = json!({"present":local_value.is_some(),"value":local_value});
     report["effective"] = json!({"present":value.is_some(),"value":value,"source":source,"physicalPath":origin.map(|(_,path)|path)});
     report["layers"] = Value::Array(layers);
-    Ok(report)
+    let inherited = composition
+        .layers
+        .iter()
+        .map(|layer| &layer.version)
+        .collect::<Vec<_>>();
+    document_page(
+        "config_inspect",
+        input,
+        || Ok((page_session_scope(session)?, versions, inherited)),
+        report,
+    )
 }
 
 #[cfg(test)]
@@ -375,6 +400,53 @@ mod inspection_tests {
     use crate::test_support::work_counts;
     use std::fs;
     use std::slice;
+
+    #[test]
+    fn inspection_reassembles_large_fields_and_rejects_changed_source_pages() {
+        let work = project_workspace("config_continuation");
+        fs::create_dir_all(work.join("data/strings")).unwrap();
+        fs::write(work.join("mod_info.json"), r#"{"id":"paginated"}"#).unwrap();
+        let path = work.join("data/strings/strings.json");
+        let large = "汉字🌠\\\"".repeat(55_000);
+        let original = json!({"pages":{"message":large}});
+        fs::write(&path, original.to_string()).unwrap();
+        let id = project::open_reader_session(&work, None)
+            .unwrap()
+            .session_id;
+        let mut query = json!({"kind":"strings","pointer":"/pages/message"});
+        let mut text = String::new();
+        let mut pages = 0;
+        loop {
+            let page = inspect_configuration(&id, &query).unwrap();
+            assert!(page["chunk"].is_object());
+            assert!(serde_json::to_vec(&page).unwrap().len() <= 256 * 1024);
+            assert_eq!(page["chunk"]["offsetBytes"], text.len());
+            text.push_str(page["chunk"]["text"].as_str().unwrap());
+            pages += 1;
+            if page["nextCursor"].is_null() {
+                break;
+            }
+            query["cursor"] = page["nextCursor"].clone();
+        }
+        assert!(pages >= 3);
+        let decoded = serde_json::from_str::<Value>(&text).unwrap();
+        assert_eq!(decoded["effective"]["value"], large);
+        assert_eq!(decoded["local"]["value"], large);
+        query["pointer"] = json!("/pages");
+        assert_eq!(
+            inspect_configuration(&id, &query).unwrap_err().code(),
+            "entity.stale_cursor"
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), original.to_string());
+        query["pointer"] = json!("/pages/message");
+        fs::write(&path, format!("{}\n", original)).unwrap();
+        assert_eq!(
+            inspect_configuration(&id, &query).unwrap_err().code(),
+            "entity.stale_cursor"
+        );
+        project_sync::release_project_session(&id).unwrap();
+        work.close().unwrap();
+    }
 
     #[test]
     fn configuration_shape_issues_keep_the_physical_field_for_inspection() {

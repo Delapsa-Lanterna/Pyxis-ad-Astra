@@ -12,10 +12,12 @@ import { entities } from './entities.mjs';
 import { files } from './files.mjs';
 import { java } from './java.mjs';
 import { assertExternalExecutable, invoke, privateEnvironment } from './process.mjs';
+import { pagination } from './pagination.mjs';
 import { protocol } from './protocol.mjs';
 import { prepareWeapons, queries } from './queries.mjs';
 import { scope } from './scope.mjs';
 import { startup } from './startup.mjs';
+import { transport } from './transport.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
 const { values } = parseArgs({
@@ -28,7 +30,22 @@ const { values } = parseArgs({
 const { suite } = values;
 const exe = resolve(values.exe);
 if (
-  !['startup', 'catalog', 'queries', 'changes', 'protocol', 'java', 'files', 'entities', 'scope', 'clients', 'hosts', 'all'].includes(suite)
+  ![
+    'startup',
+    'catalog',
+    'queries',
+    'changes',
+    'protocol',
+    'java',
+    'files',
+    'entities',
+    'scope',
+    'clients',
+    'hosts',
+    'transport',
+    'pagination',
+    'all',
+  ].includes(suite)
 )
   throw Error('Unknown external suite: ' + suite);
 
@@ -88,6 +105,8 @@ async function run(work) {
     if (suite === 'changes' || suite === 'all') await changes(edit, execute, modRoot);
   }
   if (suite === 'scope' || suite === 'all') await scope(edit, cwd);
+  if (suite === 'transport' || suite === 'all') await transport(edit, cwd);
+  if (suite === 'pagination' || suite === 'all') await pagination(edit, cwd);
   if (suite === 'entities' || suite === 'all') await entities(edit, cwd);
   if (suite === 'files' || suite === 'all') await files(edit, cwd);
   const javaChecks = suite === 'java' || suite === 'all' ? await java(edit, cwd) : undefined;

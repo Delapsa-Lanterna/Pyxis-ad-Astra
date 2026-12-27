@@ -38,6 +38,7 @@
 - `src-tauri/src/models/project_session.rs`：已授权根和本地 Mod 描述文件。
 - `src-tauri/src/parsers/field_schema.rs`：内嵌字段资产读取。
 - `src-tauri/src/parsers/game/`：游戏 JSON/CSV 的正式读取入口、文档方法、数值及文本格式能力。
+- `src-tauri/src/services/project/query/external_records/page.rs`：配置检查结果的字节分段与会话来源绑定。
 - `src-tauri/src/services/project/query/json_layers.rs`：会话所属的正式有序 JSON 来源组合与版本。
 - `src-tauri/src/services/project/session.rs`：会话打开、关闭、内容更新与内部登记及就绪访问能力交付。
 - `src-tauri/src/services/project/sources/core.rs`：按根共享 Core 产品、只读 CSV、单飞读取及缓存释放。
@@ -75,6 +76,7 @@
 1. `config_inspect` 无参数时列出 Mod 描述文件和全部登记的 JSON 配置，提供本地存在状态、相对路径、写入目标及字段读取示例。
 2. 指定 `kind` 后返回字段定义、本地值、生效值、来源层与整份生效内容的校验结果。Mod 描述文件仅取本地内容，配置按游戏规则合并原版、前置引用和本地文件。本地缺失时仍可检查继承内容，全部缺失时校验状态为空。
 3. 可选 `pointer` 使用与字段计划共用的非根 JSON Pointer。查询区分字段缺失与显式空值，生效字段标出获选来源与物理路径，组合数组的下标跟随所属文件。读取保留可定位的字段问题，来源仅交付相对路径和 Mod ID。
+4. 超过单页字节预算的结果按 [实体查询](entity-query.md) 的分段规则交付。继续读取时保留原参数，来源或内容变化后重新查询。
 
 ### 写入与回放
 

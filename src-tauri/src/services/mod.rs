@@ -45,6 +45,9 @@ pub(crate) use project::query::entity_targets::{
     query_entity_edit_target, query_entity_identity_intent, query_file_entity_target,
     query_identity_versions,
 };
+pub(crate) use project::query::external_records::page::{
+    document as document_page, session_scope as page_session_scope,
+};
 pub(crate) use project::query::external_records::{
     RecordStorage, compare_records, get_records, record_kinds, records_in, search_records,
 };

@@ -88,8 +88,10 @@ MCP 客户端以本地子进程运行程序，通过标准输入输出 (stdio) �
 }
 ```
 
-- 独立运行时可用 `--game` 指定游戏目录、重复使用 `--reference` 指定引用 Mod。若项目已在桌面打开，从第一次读取起加 `--context desktop`，沿用桌面的已保存内容和来源顺序。存在未保存的输入时，桌面会保护草稿并拒绝写入。
+- 独立运行时可用 `--game` 指定游戏目录、重复使用 `--reference` 指定引用 Mod。若项目已在桌面打开，从第一次读取起加 `--context desktop`，沿用桌面的已保存内容和来源顺序。桌面会保护与本次写入冲突的未保存输入。
 - `read` 用于查询，默认的 `propose` 还可用 `change_plan` 生成改动清单。由调用方展示差异、确认授权。受信任务在同一范围以 `--access apply` 启动，将 `planId` 和原来的 `operations` 交给 `change_apply`。删除、批量替换或覆盖、Java 构建和部署需要各自的额外授权。
+- 单次请求上限为 8 MiB。提案的 `operations` 用紧凑 UTF-8 JSON 编码，最多 8,384,512 字节，其余空间留给 `planId` 等交接信息。用提案的 `budget` 核对余量。收到 `external.plan_too_large` 时，缩小本次修改范围，保持有关联的操作在同一份提案内。
+- 记录、装配、校验与配置查询按紧凑 JSON 计算，每页业务结果上限为 256 KiB。MCP 另外封装协议字段、文本和结构化内容。返回 `nextCursor` 时，保留原参数，带上 `cursor` 继续读取。遇到 `chunk` 时按顺序拼接 `chunk.text`，凑齐 `totalBytes` 个 UTF-8 字节再解析该页 JSON。来源变化时重新读取第一页。
 - 等待写入回复，再用 `change_verify` 核对提案中的 `files` 并回读目标。收到冲突、连接中断或提交阶段错误时先确认磁盘状态，避免重复执行。可用工具及其参数以当前程序的 `cli --help --json` 或 MCP 的 `tools/list` 为准。
 
 ### 在 Codex 中接入

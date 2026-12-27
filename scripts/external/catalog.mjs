@@ -238,6 +238,21 @@ function checkInputs(tools, persistent) {
   example('variant_evaluate', { ...side, variant: { ...side.variant, modules: [{ L: 'child' }, { L: 'other' }] } });
   example('variant_compare', { left: side, right: { id: 'other' } }, { left: side, right: { variant: {} } });
 
+  const continuation = '7.' + digest;
+  for (const [tool, args] of /** @type {[string,object][]} */ ([
+    ['config_inspect', { kind: 'settings' }],
+    ['references_find', target],
+    ['references_impact', target],
+    ['asset_references', image],
+    ['source_explain', { ...target, field: 'OPs' }],
+    ['entity_get', { ...fields, ids: ['atlas'] }],
+    ['entity_compare', { ...fields, left: { id: 'one' }, right: { id: 'two' } }],
+    ['variant_evaluate', side],
+    ['variant_compare', { left: side, right: side }],
+    ['validate', {}],
+  ]))
+    example(tool, { ...args, cursor: continuation }, { ...args, cursor: 'bad' });
+  check('variant_compare', { left: { ...side, cursor: continuation }, right: side }, false);
   const cursor = { path, offset: 0 };
   example('java_status', {});
   example('java_symbols', { path }, cursor);

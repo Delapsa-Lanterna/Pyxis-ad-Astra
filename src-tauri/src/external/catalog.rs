@@ -1,4 +1,4 @@
-use super::{Access, Capability, Operation};
+use super::{Access, Capability, Operation, PLAN_BYTES};
 use crate::services;
 use crate::services::{RecordStorage, misc_config};
 use serde_json::{Value, json};
@@ -190,7 +190,8 @@ pub(super) fn entries(persistent: bool) -> Vec<Capability> {
     let names = json!({"type":"array","items":nonblank(),"uniqueItems":true,"minItems":1});
     let source = json!({"type":"string","minLength":1,"description":"effective (default), local, core, all, or reference:<Mod ID>"});
     let kinds = services::record_kinds().collect::<Vec<_>>();
-    let base = json!({"kind":{"type":"string","enum":kinds},"fields":names,"source":source});
+    let cursor = json!({"type":"string","pattern":"^[1-9][0-9]*[.][a-f0-9]{64}$","description":"Pass nextCursor with the same query. If a page returns chunk, concatenate chunk.text up to totalBytes before parsing it as JSON."});
+    let base = json!({"kind":{"type":"string","enum":kinds},"fields":names,"source":source,"cursor":cursor});
     let mut search = base.clone();
     search["filter"] = filters();
     search["sort"] = object(
@@ -198,7 +199,6 @@ pub(super) fn entries(persistent: bool) -> Vec<Capability> {
         &["field", "direction"],
     );
     search["limit"] = json!({"type":"integer","minimum":1,"maximum":500,"default":50});
-    search["cursor"] = json!({"type":"string","pattern":"^[1-9][0-9]*[.][a-f0-9]{64}$"});
     search["stats"] = names.clone();
     let mut get = base.clone();
     let ids = json!({"type":"array","items":text,"uniqueItems":true,"minItems":1});
@@ -219,7 +219,9 @@ pub(super) fn entries(persistent: bool) -> Vec<Capability> {
     let location = json!({"type":"string","minLength":1,"not":{"const":"all"},"description":"effective (default), local, core, or reference:<Mod ID>"});
     let kind = json!({"type":"string","enum":kinds});
     let variant = variant_input();
-    let mut validation = object(json!({"kind":kind,"ids":ids}), &[]);
+    let mut evaluate = variant.clone();
+    evaluate["properties"]["cursor"] = cursor.clone();
+    let mut validation = object(json!({"kind":kind,"ids":ids,"cursor":cursor}), &[]);
     validation["if"] = json!({"required":["ids"]});
     validation["then"] = json!({"required":["kind"]});
     let digest = json!({"type":"string","pattern":"^[0-9a-f]{64}$"});
@@ -243,14 +245,18 @@ pub(super) fn entries(persistent: bool) -> Vec<Capability> {
         object(json!({"operation":{"const":"file_move"},"path":text,"target":text,"version":digest,"confirm":confirm}),&["operation","path","target","version","confirm"]),
         object(json!({"operation":{"const":"file_delete"},"path":text,"version":digest,"confirm":confirm}),&["operation","path","version","confirm"]),
     ]);
-    let operations = json!({"type":"array","minItems":1,"maxItems":5000,"items":{"oneOf":types}});
+    let mut operations =
+        json!({"type":"array","minItems":1,"maxItems":5000,"items":{"oneOf":types}});
+    operations["description"] = json!(format!(
+        "At most {PLAN_BYTES} compact UTF-8 bytes including array delimiters. Reserve the rest of the request for handoff parameters."
+    ));
     let mut config_kinds = json!(misc_config::configuration_kinds());
     config_kinds
         .as_array_mut()
         .expect("registered configuration kinds")
         .push(json!("modInfo"));
     let mut configuration = object(
-        json!({"kind":{"type":"string","enum":config_kinds},"pointer":pointer()}),
+        json!({"kind":{"type":"string","enum":config_kinds},"pointer":pointer(),"cursor":cursor}),
         &[],
     );
     configuration["if"] = json!({"required":["pointer"]});
@@ -309,7 +315,7 @@ pub(super) fn entries(persistent: bool) -> Vec<Capability> {
         },
         Capability {
             name: "change_inspect",
-            description: "Read a reviewed file before or after publication without writing. Use files[].path and the original operations outside the same MCP session. For directories, list entries first, then select a member. Continue at nextOffset.",
+            description: "Read the original or proposed bytes of a reviewed file before committing. Use files[].path and the original operations outside the same MCP session. For directories, list entries first, then select a member. Continue at nextOffset.",
             operation: Operation::PlanDetail,
             access: Access::Propose,
             schema: proposal(
@@ -337,13 +343,16 @@ pub(super) fn entries(persistent: bool) -> Vec<Capability> {
             "variant_evaluate",
             "Inspect a saved variant or complete preview using static costs. Hull mod scripts can change the in-game cost.",
             Operation::Evaluate,
-            variant.clone(),
+            evaluate,
         ),
         read(
             "variant_compare",
             "Compare two static loadouts using the same sources. Script effects and combat simulation are excluded.",
             Operation::CompareVariants,
-            object(json!({"left":variant,"right":variant}), &["left", "right"]),
+            object(
+                json!({"left":variant,"right":variant,"cursor":cursor}),
+                &["left", "right"],
+            ),
         ),
         read(
             "schema_describe",
@@ -362,7 +371,7 @@ pub(super) fn entries(persistent: bool) -> Vec<Capability> {
             "Explain each source of a physical CSV column or composed JSON field.",
             Operation::Source,
             object(
-                json!({"kind":kind,"id":text,"field":nonblank()}),
+                json!({"kind":kind,"id":text,"field":nonblank(),"cursor":cursor}),
                 &["kind", "id", "field"],
             ),
         ),
@@ -371,7 +380,7 @@ pub(super) fn entries(persistent: bool) -> Vec<Capability> {
             "Find physical uses and dependencies. Dynamic script references are outside this scan.",
             Operation::References,
             object(
-                json!({"kind":kind,"id":text,"source":location,"direction":{"enum":["incoming","outgoing","both"]},"limit":limit}),
+                json!({"kind":kind,"id":text,"source":location,"direction":{"enum":["incoming","outgoing","both"]},"limit":limit,"cursor":cursor}),
                 &["kind", "id"],
             ),
         ),
@@ -380,7 +389,7 @@ pub(super) fn entries(persistent: bool) -> Vec<Capability> {
             "Trace reverse dependencies by shortest distance.",
             Operation::Impact,
             object(
-                json!({"kind":kind,"id":text,"source":location,"depth":{"type":"integer","minimum":1,"maximum":8},"limit":limit}),
+                json!({"kind":kind,"id":text,"source":location,"depth":{"type":"integer","minimum":1,"maximum":8},"limit":limit,"cursor":cursor}),
                 &["kind", "id"],
             ),
         ),
@@ -404,7 +413,7 @@ pub(super) fn entries(persistent: bool) -> Vec<Capability> {
             "List authored image references within the granted sources.",
             Operation::AssetReferences,
             object(
-                json!({"path":text,"source":location,"limit":limit}),
+                json!({"path":text,"source":location,"limit":limit,"cursor":cursor}),
                 &["path"],
             ),
         ),
