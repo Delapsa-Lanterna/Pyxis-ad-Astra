@@ -12,9 +12,9 @@ pub(super) fn number(value: &Value) -> Option<Numeric> {
     Some(Numeric::field(raw, parsed))
 }
 
-fn json_number(num: Numeric) -> AppResult<Value> {
+fn json_number(num: &Numeric) -> AppResult<Value> {
     let value = match num {
-        Numeric::Integer(n) if n.unsigned_abs() >= 1 << 53 => Number::from_i128(n),
+        Numeric::Integer(n) if n.unsigned_abs() >= 1 << 53 => Number::from_i128(*n),
         Numeric::Large(_) => None,
         _ => Number::from_f64(num.double()),
     };
@@ -59,14 +59,14 @@ impl Stats {
         }
     }
 
-    pub(super) fn finish(self) -> AppResult<Value> {
-        let sum = match self.sum {
+    pub(super) fn finish(&self) -> AppResult<Value> {
+        let sum = match &self.sum {
             Some(sum) => json_number(sum)?,
             None if self.count == 0 => json!(0.0),
             None => return Err(invalid("Numeric aggregate overflow")),
         };
-        let min = self.min.map(json_number).transpose()?;
-        let max = self.max.map(json_number).transpose()?;
+        let min = self.min.as_ref().map(json_number).transpose()?;
+        let max = self.max.as_ref().map(json_number).transpose()?;
         Ok(json!({"count":self.count,"sum":sum,"min":min,"max":max}))
     }
 }

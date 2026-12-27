@@ -298,11 +298,13 @@ pub(in crate::services::project) fn inherited_composable_paths(
     session: &ProjectSession,
     kind: EntityKind,
 ) -> AppResult<BTreeMap<String, String>> {
-    let references = session
-        .preceding_references()?
-        .map(|source| &source.session)
-        .collect::<Vec<_>>();
-    inherited_paths(session, kind, references.into_iter())
+    inherited_paths(
+        session,
+        kind,
+        session
+            .preceding_references()?
+            .map(|source| &source.session),
+    )
 }
 
 fn inherited_paths<'a>(

@@ -553,7 +553,7 @@ pub(crate) fn retain_changed_issues(
     issues: &mut Vec<FieldProblem>,
     before: &Value,
     after: &Value,
-    previous: Vec<FieldProblem>,
+    previous: &[FieldProblem],
 ) {
     let keys = previous
         .iter()
@@ -647,7 +647,7 @@ pub(crate) fn validate_document_change(
             &mut issues,
             before,
             after,
-            document_issues(schema, before, was_complete),
+            &document_issues(schema, before, was_complete),
         );
     }
     if schema["id"] == "spec-ship"

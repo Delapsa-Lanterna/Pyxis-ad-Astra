@@ -301,7 +301,7 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
         match content::prepare_candidate(
             &session,
             target,
-            data,
+            &data,
             &effective,
             record.composition.as_ref(),
         ) {
@@ -403,7 +403,7 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
                     &request,
                     &input.json_write,
                     prepared_contents
-                        .remove(&record.key)
+                        .get(&record.key)
                         .expect("document has been validated"),
                 )?;
                 if let Some((table, draft)) = staged.linked_csv {

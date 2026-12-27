@@ -116,7 +116,7 @@ fn run(
     session_id: &str,
     left: &Evaluation,
     right: Option<&Evaluation>,
-    page: Page<'_>,
+    page: &Page<'_>,
     input: &Value,
 ) -> AppResult<Value> {
     let handle = session_handle(session_id)?;
@@ -226,7 +226,7 @@ pub(crate) fn evaluate_variant(session_id: &str, input: &Value) -> AppResult<Val
     let request =
         Evaluation::deserialize(input.as_ref()).map_err(|error| invalid(error.to_string()))?;
     request.validate()?;
-    run(session_id, &request, None, page, &input)
+    run(session_id, &request, None, &page, &input)
 }
 
 /// Evaluates both sides within one project grant and returns deltas and equipment
@@ -243,7 +243,7 @@ pub(crate) fn compare_variants(session_id: &str, input: &Value) -> AppResult<Val
         session_id,
         &request.left,
         Some(&request.right),
-        page,
+        &page,
         &input,
     )
 }

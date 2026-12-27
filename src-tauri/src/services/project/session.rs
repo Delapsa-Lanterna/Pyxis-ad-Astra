@@ -55,7 +55,7 @@ pub fn hold_session_openings() -> AppResult<SessionOpeningPause> {
 pub fn registered_session_ids() -> AppResult<Vec<String>> {
     Ok(lock_registry()?.keys().cloned().collect())
 }
-fn opening_error<T>(error: TryLockError<T>) -> AppError {
+fn opening_error<T>(error: &TryLockError<T>) -> AppError {
     match error {
         TryLockError::WouldBlock => {
             AppError::message("bridge.busy", "项目正在打开或写入，请稍后再试")
@@ -74,7 +74,10 @@ pub(crate) fn with_project_openings_held<T>(
         .ownership
         .as_ref()
         .ok_or_else(|| AppError::message("bridge.not_open", "桌面项目已关闭"))?;
-    let _held = owner.openings.try_write().map_err(opening_error)?;
+    let _held = owner
+        .openings
+        .try_write()
+        .map_err(|error| opening_error(&error))?;
     action()
 }
 pub(super) fn new_session_id() -> String {
@@ -222,7 +225,10 @@ pub(crate) fn open_project_session_traced(
     let authorized = FsRootBoundary::new(root, "mod root")?;
     let ownership = io::try_claim_project(authorized.root())?
         .ok_or_else(|| AppError::message("project.busy", "其他进程正在使用该项目").at_path(root))?;
-    let _opening = ownership.openings.try_read().map_err(opening_error)?;
+    let _opening = ownership
+        .openings
+        .try_read()
+        .map_err(|error| opening_error(&error))?;
     register_session(authorized.root(), game, trace, Some(Arc::clone(&ownership)))
 }
 
@@ -292,7 +298,12 @@ fn register_bound_session(entry: RegisteredSession) -> AppResult<()> {
                 && io::relative_paths_overlap(&root, &other)
                 && let Some(owner) = &current.ownership
             {
-                drop(owner.openings.try_read().map_err(opening_error)?);
+                drop(
+                    owner
+                        .openings
+                        .try_read()
+                        .map_err(|error| opening_error(&error))?,
+                );
             }
         }
     }

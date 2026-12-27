@@ -4,7 +4,7 @@ use super::Failure;
 use serde_json::{Value, json};
 use std::io::{Error, Write};
 
-fn failed(error: Error, value: &Value) -> Failure {
+fn failed(error: &Error, value: &Value) -> Failure {
     let payload = value
         .get("result")
         .and_then(|result| result.get("structuredContent"))
@@ -54,12 +54,12 @@ pub(super) fn send_frame(
             out.write_all(b"\n")
         })
         .and_then(|()| out.flush())
-        .map_err(|error| failed(error, value))
+        .map_err(|error| failed(&error, value))
 }
 
 /// Keep diagnostics for human-readable help on the same channel as other output failures.
 pub(super) fn text(out: &mut impl Write, value: &str) -> Result<(), Failure> {
     writeln!(out, "{value}")
         .and_then(|()| out.flush())
-        .map_err(|error| failed(error, &Value::Null))
+        .map_err(|error| failed(&error, &Value::Null))
 }

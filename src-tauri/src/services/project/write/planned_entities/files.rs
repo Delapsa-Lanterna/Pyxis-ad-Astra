@@ -195,7 +195,7 @@ impl Batch {
             let validated = content::prepare_candidate(
                 &self.session,
                 &before,
-                request.content.to_json()?,
+                &request.content.to_json()?,
                 &effective,
                 previous.as_ref(),
             )?;
@@ -206,7 +206,7 @@ impl Batch {
                 op.next,
                 &request,
                 &options,
-                validated,
+                &validated,
             )?;
             let staged = content::stage_associations(
                 &mut self.session,

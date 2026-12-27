@@ -294,7 +294,9 @@ impl ProjectSession {
         };
         Ok((version, data))
     }
-    pub fn preceding_references(&self) -> AppResult<impl Iterator<Item = &Arc<ReferenceSnapshot>>> {
+    pub fn preceding_references(
+        &self,
+    ) -> AppResult<impl DoubleEndedIterator<Item = &Arc<ReferenceSnapshot>>> {
         let precedes = state()?.preceding_filter(&self.manifest.session_id);
         Ok(self
             .references

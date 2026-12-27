@@ -103,6 +103,7 @@ impl SpecBaseline {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(in crate::services::project::write) enum SpecOrigin<'a> {
     Read(&'a Path),
     Draft,
@@ -254,11 +255,10 @@ pub(in crate::services::project) fn validate_fields(
         let original = saved.document.content.to_json()?;
         let before = effective_data(&original, false, previous)?;
         if keep_previous {
-            let old = schema::document_issues(definition, &before, has_local_id(kind, &original))
-                .into_iter()
-                .filter(|issue| tracked(&issue.code))
-                .collect();
-            schema::retain_changed_issues(&mut issues, &before, effective, old);
+            let mut old =
+                schema::document_issues(definition, &before, has_local_id(kind, &original));
+            old.retain(|issue| tracked(&issue.code));
+            schema::retain_changed_issues(&mut issues, &before, effective, &old);
         }
         if check_slots {
             schema::check_builtin_renames(definition, &before, effective, &mut issues);
@@ -342,7 +342,7 @@ pub(in crate::services::project) struct ValidatedEntityContent<'a> {
 pub(in crate::services::project) fn prepare_candidate<'a>(
     session: &ProjectSession,
     target: &EntityEditTarget,
-    data: Value,
+    data: &Value,
     effective: &Value,
     previous: Option<&'a JsonComposition>,
 ) -> AppResult<ValidatedEntityContent<'a>> {
@@ -350,7 +350,7 @@ pub(in crate::services::project) fn prepare_candidate<'a>(
         session,
         target.kind,
         &target.write.rel_path,
-        &data,
+        data,
         effective,
         previous,
     )
@@ -393,7 +393,7 @@ pub(in crate::services::project) fn stage_entity_content(
     composition: Option<&JsonComposition>,
 ) -> AppResult<StagedEntityWrite> {
     let validated = prepare_entity_content(session, target, request, options, composition)?;
-    stage_validated_entity(session, builder, target, next, request, options, validated)
+    stage_validated_entity(session, builder, target, next, request, options, &validated)
 }
 pub(in crate::services::project) fn stage_validated_entity(
     session: &mut ProjectSession,
@@ -402,7 +402,7 @@ pub(in crate::services::project) fn stage_validated_entity(
     next: &str,
     request: &JsonWrite,
     options: &JsonWriteOptions,
-    validated: ValidatedEntityContent<'_>,
+    validated: &ValidatedEntityContent<'_>,
 ) -> AppResult<StagedEntityWrite> {
     let definition =
         entity_definitions::entity_spec_definition(target.kind).expect("file entity definition");

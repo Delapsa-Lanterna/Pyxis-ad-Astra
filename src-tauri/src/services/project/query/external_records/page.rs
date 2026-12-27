@@ -388,7 +388,7 @@ impl<'a> Page<'a> {
         response["nextCursor"] = if more {
             Value::from(token(version, self.offset, self.byte + bytes))
         } else {
-            json!(next)
+            next.map_or(Value::Null, Value::String)
         };
         Ok(response)
     }
