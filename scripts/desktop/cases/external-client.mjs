@@ -1,0 +1,208 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { invoke } from '../../external/process.mjs';
+import { until } from '../runtime.mjs';
+import { commodityText } from '../sample.mjs';
+
+const target = { kind: 'commodity', id: 'sample_0', field: 'name' };
+const read = { kind: target.kind, ids: [target.id], fields: [target.field] };
+const path = 'data/campaign/commodities.csv';
+
+/** @param {string} expected @param {string} value */
+function proposal(expected, value) {
+  return { operations: [{ operation: 'set_field', ...target, expected, value }] };
+}
+
+/** @param {object} plan @param {string} expected @param {string} value */
+function review(plan, expected, value) {
+  const { planId, files, changes } = /** @type {{planId:string,files:{path:string}[],changes:object[]}} */ (plan);
+  assert.match(planId, /^[a-f0-9]{64}$/);
+  assert.deepEqual(
+    files.map((file) => file.path),
+    [path],
+  );
+  assert.deepEqual(changes, [{ operation: 'set_field', ...target, before: expected, after: value, path }]);
+  return { planId, files };
+}
+
+/** @param {{committed:boolean,verified:boolean,files:object[],planId:string}} result @param {ReturnType<typeof review>} reviewed */
+function receipt(result, reviewed) {
+  assert.equal(result.committed, true);
+  assert.equal(result.verified, true);
+  assert.equal(result.planId, reviewed.planId);
+  assert.deepEqual(result.files, reviewed.files);
+  return { files: result.files };
+}
+
+/** @param {import('playwright').Page} page */
+function holdWriteReply(page) {
+  // Delay just the existing editor's affirmative answer. Native code still receives
+  // and validates the complete original payload when this gate opens.
+  return page.evaluateHandle(() => {
+    const original = globalThis.window.fetch;
+    let resume = () => {};
+    const wait = new Promise((resolve) => {
+      resume = () => resolve(undefined);
+    });
+    const gate = {
+      held: false,
+      delivered: false,
+      release() {
+        globalThis.window.fetch = original;
+        resume();
+      },
+    };
+    globalThis.window.fetch = async function (input, init) {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.hostname === 'ipc.localhost' && url.pathname === '/reply_close') {
+        const answer = JSON.parse(String(init?.body));
+        if (answer.phase === 'guardWrite' && answer.accepted && answer.decision?.kind === 'guarded') {
+          gate.held = true;
+          await wait;
+          const response = await original.call(this, input, init);
+          gate.delivered = response.headers.get('Tauri-Response') === 'ok';
+          return response;
+        }
+      }
+      return original.call(this, input, init);
+    };
+    return gate;
+  });
+}
+
+/** @param {import('../../external/process.mjs').Launch} launch @param {import('./registry.mjs').DesktopCase['fixture']} fixture */
+export function externalClient(launch, { table, mod, notes }) {
+  const context = ['--context', 'desktop'];
+  const project = ['--project', mod];
+  /** @param {string} expected */
+  async function disk(expected) {
+    assert.equal(await readFile(table, 'utf8'), commodityText([expected, 'Second']));
+  }
+  /** @param {string[]} args @param {string} expected */
+  async function inspect(args, expected) {
+    await invoke(launch, args, {
+      async mcp({ names, call }) {
+        assert.ok(!names.includes('change_apply'));
+        assert.equal((await call('entity_get', read)).records[0].fields.name, expected);
+      },
+    });
+  }
+  /** @param {string} expected @param {string} value @param {'desktop'|'dirty'|'independent'} mode */
+  async function cli(expected, value, mode) {
+    const flags = [...project, ...(mode === 'independent' ? [] : context), '--json', '--stdin'];
+    const observed = await invoke(launch, ['cli', 'entity', 'get', ...flags], { input: read });
+    assert.equal(JSON.parse(observed).records[0].fields.name, expected);
+    const input = proposal(expected, value);
+    const reviewed = review(JSON.parse(await invoke(launch, ['cli', 'change', 'plan', ...flags], { input })), expected, value);
+    await disk(expected);
+    const output = await invoke(launch, ['cli', 'change', 'apply', ...flags, '--access', 'apply'], {
+      input: { ...input, planId: reviewed.planId },
+      ...(mode === 'dirty' ? { invalid: true, expectedError: 'bridge.unsaved' } : {}),
+    });
+    if (mode === 'dirty') return disk(expected);
+    const verify = receipt(JSON.parse(output), reviewed);
+    assert.equal(JSON.parse(await invoke(launch, ['cli', 'change', 'verify', ...flags], { input: verify })).verified, true);
+    await disk(value);
+  }
+  /** @param {string} expected @param {string} value @param {boolean} blocked */
+  async function mcp(expected, value, blocked) {
+    const changes = proposal(expected, value);
+    /** @type {ReturnType<typeof review>[]} */
+    const plans = [];
+    await invoke(launch, ['mcp', ...project, ...context, '--access', 'propose'], {
+      async mcp({ names, call }) {
+        assert.ok(!names.includes('change_apply'));
+        assert.equal((await call('entity_get', read)).records[0].fields.name, expected);
+        plans.push(review(await call('change_plan', changes), expected, value));
+      },
+    });
+    const [reviewed] = plans;
+    assert.ok(reviewed);
+    await disk(expected);
+    await invoke(launch, ['mcp', ...project, ...context, '--access', 'apply'], {
+      async mcp({ call, request }) {
+        const input = { planId: reviewed.planId, ...changes };
+        if (blocked) {
+          const { result } = await request('dirty', 'tools/call', { name: 'change_apply', arguments: input });
+          assert.equal(result.isError, true);
+          assert.equal(result.structuredContent.code, 'bridge.unsaved');
+        } else {
+          const verify = receipt(await call('change_apply', input), reviewed);
+          assert.equal((await call('change_verify', verify)).verified, true);
+        }
+        assert.equal((await call('entity_get', read)).records[0].fields.name, blocked ? expected : value);
+      },
+    });
+    await disk(blocked ? expected : value);
+  }
+  /** @param {import('playwright').Page} page @param {'notifications/cancelled'|'EOF'} mode */
+  async function interrupt(page, mode) {
+    await invoke(launch, ['mcp', ...project, ...context, '--access', 'apply'], {
+      async mcp({ call, send, request, flush, endInput }) {
+        // The next successful CLI check submits these same reviewed edits.
+        const plan = review(await call('change_plan', proposal('First', 'From CLI')), 'First', 'From CLI');
+        const gate = await holdWriteReply(page);
+        const id = 'in-flight-write';
+        try {
+          const start = performance.now();
+          send({ id, method: 'tools/call', params: { name: 'change_apply', arguments: { planId: plan.planId } } });
+          await until(() => gate.evaluate((g) => g.held), 'desktop editor approval before ' + mode, 3000);
+          if (mode === 'EOF') await endInput();
+          else {
+            send({ method: mode, params: { requestId: id } });
+            await flush();
+          }
+          await gate.evaluate((g) => g.release());
+          await until(() => gate.evaluate((g) => g.delivered), 'real editor approval accepted', 1500);
+          assert.ok(performance.now() - start < 5000, 'Editor approval must precede the native guard timeout');
+        } finally {
+          await gate.evaluate((g) => g.release());
+          await gate.dispose();
+        }
+        if (mode !== 'EOF') {
+          // MCP replies are ordered. A cancelled write must have no reply of its own.
+          assert.deepEqual((await request('after-cancel', 'ping', {})).result, {});
+          assert.equal((await call('entity_get', read)).records[0].fields.name, 'First');
+        }
+      },
+    });
+    // invoke awaits EOF, a clean exit and the absence of a late change_apply reply.
+    await disk('First');
+    if (mode === 'EOF') await inspect(['mcp', ...project, ...context], 'First');
+  }
+  /** @param {boolean} granted */
+  async function removeNotes(granted) {
+    const version = createHash('sha256').update('Initial text').digest('hex');
+    const input = { operations: [{ operation: 'file_delete', path: 'notes.txt', version, confirm: true }] };
+    const flags = [...project, ...context, '--access', 'apply'];
+    const plan = JSON.parse(await invoke(launch, ['cli', 'change', 'plan', ...flags, '--stdin', '--json'], { input }));
+    assert.deepEqual(plan.files, [{ path: 'notes.txt', beforeHash: version, afterHash: null }]);
+    if (!granted) {
+      await invoke(launch, ['cli', 'change', 'apply', ...flags, '--stdin', '--json'], {
+        input: { ...input, planId: plan.planId },
+        expectedError: 'external.denied',
+      });
+      assert.equal(await readFile(notes, 'utf8'), 'Initial text');
+    }
+    await invoke(launch, ['mcp', ...flags, ...(granted ? ['--allow-delete'] : [])], {
+      async mcp({ call, request }) {
+        const reviewed = await call('change_plan', input);
+        assert.deepEqual(reviewed, plan);
+        const submitted = { planId: reviewed.planId };
+        if (!granted) {
+          const { result } = await request('no-delete', 'tools/call', { name: 'change_apply', arguments: submitted });
+          assert.equal(result.isError, true);
+          assert.equal(result.structuredContent.code, 'external.denied');
+          return;
+        }
+        const verify = receipt(await call('change_apply', submitted), reviewed);
+        assert.equal((await call('change_verify', verify)).verified, true);
+      },
+    });
+    if (granted) await assert.rejects(readFile(notes), { code: 'ENOENT' });
+    else assert.equal(await readFile(notes, 'utf8'), 'Initial text');
+    await disk('From MCP');
+  }
+  return { cli, mcp, inspect, disk, interrupt, removeNotes };
+}

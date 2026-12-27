@@ -94,6 +94,7 @@ export const fullConfig = [
           './tsconfig.scripts.json',
           './tsconfig.browser-scripts.json',
           './tsconfig.desktop-scripts.json',
+          './tsconfig.external-scripts.json',
           './.audit-tools/tsconfig.json',
           './.audit-tools/tsconfig.client.json',
         ],

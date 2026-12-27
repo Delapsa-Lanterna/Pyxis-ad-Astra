@@ -51,18 +51,23 @@ test('browser facilities have one test owner while formal sources and shared hel
   );
 });
 
-test('desktop facilities own their native drivers, probes, build configuration and type environment', async () => {
+test('desktop testing owns native and external drivers, probes, build configuration and type environments', async () => {
   const context = await collectArchitectureContext(process.cwd());
   const document = context.byPath.get('.zcode/modules/desktop-testing.md');
   assert.ok(document);
   const owned = document.document.references.filter(({ group }) => group === '拥有').map(({ path }) => path);
   assert.deepEqual(owned, [
     'scripts/desktop/',
+    'scripts/external/',
     'src-tauri/tauri.desktop-testing.conf.json',
     'src/test/desktop/',
     'tsconfig.desktop-scripts.json',
+    'tsconfig.external-scripts.json',
   ]);
-  for (const path of ['scripts/desktop/run.mjs', 'scripts/desktop/runtime.mjs', 'src/test/desktop/csv-audit.ts']) {
+  const drivers = [...context.paths].filter((path) => path.startsWith('scripts/external/') && path.endsWith('.mjs'));
+  assert.ok(drivers.includes('scripts/external/run.mjs'));
+  assert.ok(drivers.includes('scripts/external/process.mjs'));
+  for (const path of ['scripts/desktop/run.mjs', 'scripts/desktop/runtime.mjs', 'src/test/desktop/csv-audit.ts', ...drivers]) {
     assert.equal(context.moduleMap.shared.has(path), false);
     assert.equal(context.moduleMap.owners.get(path), '.zcode/modules/desktop-testing.md');
   }

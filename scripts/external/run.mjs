@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { lstat, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { TestWorkspace } from '../shared/test-workspace.mjs';
+import { catalog } from './catalog.mjs';
+import { changes } from './changes.mjs';
+import { entities } from './entities.mjs';
+import { files } from './files.mjs';
+import { java } from './java.mjs';
+import { assertExternalExecutable, invoke, privateEnvironment } from './process.mjs';
+import { protocol } from './protocol.mjs';
+import { prepareWeapons, queries } from './queries.mjs';
+import { scope } from './scope.mjs';
+import { startup } from './startup.mjs';
+
+const root = resolve(import.meta.dirname, '../..');
+const { values } = parseArgs({
+  options: {
+    suite: { type: 'string', default: 'startup' },
+    exe: { type: 'string', default: join(root, 'src-tauri/target/release/pyxis-ad-astra.exe') },
+    'dry-run': { type: 'boolean' },
+  },
+});
+const { suite } = values;
+const exe = resolve(values.exe);
+if (!['startup', 'catalog', 'queries', 'changes', 'protocol', 'java', 'files', 'entities', 'scope', 'all'].includes(suite))
+  throw Error('Unknown external suite: ' + suite);
+
+/** @param {TestWorkspace} work */
+async function run(work) {
+  const cwd = await realpath(work.root);
+  const modRoot = join(cwd, '中文 测试 Mod');
+  const modId = 'external_' + randomUUID();
+  const descriptor = join(modRoot, 'mod_info.json');
+  const { env, directories } = await privateEnvironment(cwd);
+  await mkdir(modRoot);
+  const mod = { id: modId, name: '外部测试', version: '1.0.0', gameVersion: '0.98a' };
+  await writeFile(descriptor, JSON.stringify(mod) + '\r\n', { flag: 'wx' });
+  const paths = [cwd, ...directories, modRoot, descriptor];
+  async function snapshot() {
+    const entries = [];
+    for (const path of paths) {
+      const stats = await lstat(path, { bigint: true });
+      assert.ok(stats.isFile() || stats.isDirectory(), path);
+      const data = stats.isFile() ? await readFile(path) : (await readdir(path)).sort();
+      entries.push({ path, ino: stats.ino, mtime: stats.mtimeNs, ctime: stats.ctimeNs, data });
+    }
+    return entries;
+  }
+  /** @type {string[]} */
+  const checks = [];
+  let before = await snapshot();
+  /** @type {import('./process.mjs').Run} */
+  const execute = async (args, options) => {
+    const result = await invoke({ exe, cwd, env }, args, options);
+    assert.deepEqual(await snapshot(), before, 'External inspection modified the project or private directories');
+    checks.push(args.join(' '));
+    return result;
+  };
+  if (suite === 'catalog' || suite === 'all') await catalog(execute, modRoot);
+  if (suite === 'startup' || suite === 'all') {
+    const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+    await startup(execute, { modRoot, modId }, version);
+  }
+  /** @type {import('./process.mjs').Run} */
+  const edit = async (args, options) => {
+    const result = await invoke({ exe, cwd, env }, args, options);
+    checks.push(args.join(' '));
+    return result;
+  };
+  if (['queries', 'changes', 'protocol', 'all'].includes(suite)) {
+    paths.push(...(await prepareWeapons(modRoot, suite === 'queries' || suite === 'all')));
+    before = await snapshot();
+    if (suite === 'queries' || suite === 'all') await queries(execute, modRoot);
+    if (suite === 'protocol' || suite === 'all') await protocol(execute, modRoot);
+    if (suite === 'changes' || suite === 'all') await changes(edit, execute, modRoot);
+  }
+  if (suite === 'scope' || suite === 'all') await scope(edit, cwd);
+  if (suite === 'entities' || suite === 'all') await entities(edit, cwd);
+  if (suite === 'files' || suite === 'all') await files(edit, cwd);
+  const javaChecks = suite === 'java' || suite === 'all' ? await java(edit, cwd) : undefined;
+  return { checks, java: javaChecks };
+}
+
+if (values['dry-run']) console.log(JSON.stringify({ suite, exe, workspaceParent: tmpdir() }));
+else {
+  await assertExternalExecutable(exe);
+  const work = await TestWorkspace.create(tmpdir(), 'pyxis-external');
+  /** @type {unknown[]} */
+  const errors = [];
+  let results;
+  try {
+    results = await run(work);
+  } catch (error) {
+    errors.push(error);
+  }
+  try {
+    await work.close();
+  } catch (error) {
+    errors.push(error);
+  }
+  if (errors.length) throw new AggregateError(errors, 'External suite failed: ' + work.root);
+  console.log(JSON.stringify({ suite, exe, ...results, resourcesReleased: true, pass: true }));
+}

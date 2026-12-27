@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { isAbsolute, relative, toNamespacedPath } from 'node:path';
+import { basename, isAbsolute, relative, toNamespacedPath } from 'node:path';
 
 /** @typedef {{modRoot:string,modId:string}} Project */
 
@@ -19,12 +19,34 @@ export async function startup(run, project, version) {
       cli,
     );
   }
+  const catalog = JSON.parse(await run(['cli', '--help', '--json']));
+  assert.equal(catalog.version, version);
+  assert.equal(catalog.access, 'propose');
+  assert.ok(catalog.tools.some((/** @type {{name:string}} */ tool) => tool.name === 'change_plan'));
+  assert.ok(!catalog.tools.some((/** @type {{name:string}} */ tool) => tool.name === 'change_apply'));
+  const tool = JSON.parse(await run(['cli', 'entity', 'get', '--help', '--json']));
+  assert.equal(tool.name, 'entity_get');
+  assert.equal(tool.command, 'entity get');
+  assert.deepEqual(tool.inputSchema.required.slice().sort(), ['fields', 'ids', 'kind']);
+  assert.ok(tool.inputSchema.properties.kind.enum.includes('weapon'));
+  assert.ok(tool.inputSchema.properties.kind.enum.includes('variant'));
+  assert.deepEqual(
+    tool,
+    catalog.tools.find((/** @type {{name:string}} */ item) => item.name === tool.name),
+  );
+  const limited = JSON.parse(await run(['cli', '--help', '--access', 'read', '--json']));
+  assert.ok(limited.tools.every((/** @type {{access:string}} */ item) => item.access === 'read'));
+  const desktop = JSON.parse(await run(['cli', '--help', '--context', 'desktop', '--access', 'apply', '--json']));
+  assert.ok(!desktop.tools.some((/** @type {{name:string}} */ item) => item.name.startsWith('java_')));
+  assert.ok(desktop.tools.some((/** @type {{name:string}} */ item) => item.name === 'change_apply'));
   const mcp = await run(['mcp', '--help']);
   assert.match(mcp, /--project\b/);
   assert.match(mcp, /--access\b/);
   const reported = await run(['cli', '--version']);
   assert.ok(reported.trim().split(/\s+/).includes(version), reported);
   await run(['cli', 'invalid-command'], { invalid: true });
+  await run(['cli', 'project', 'inspect', '--project', '.'], { expectedError: 'project.descriptor_missing' });
+  verifyProject(JSON.parse(await run(['cli', 'project', 'inspect', '--project', basename(project.modRoot)])), project);
   const inspection = await run(['cli', 'project', 'inspect', '--project', project.modRoot, '--json']);
   verifyProject(JSON.parse(inspection), project);
   await run(['cli', 'project', 'inspect', '--project', project.modRoot, '--context', 'desktop'], { expectedError: 'bridge.not_open' });

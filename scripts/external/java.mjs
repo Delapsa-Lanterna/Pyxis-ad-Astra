@@ -130,7 +130,7 @@ async function jar(sample, java, args, cwd) {
 async function analysis(run, sample, executable, catalog) {
   const archive = join(root, 'target/java-analysis/jdt-dependencies.zip');
   const zip = await stat(archive, { throwIfNoEntry: false });
-  if (!zip) return;
+  if (!zip) return 'missing-archive';
   // Only a complete, pinned offline archive may be expanded in this private fixture.
   assert.equal(zip.size, catalog.bytes);
   assert.equal(
@@ -178,6 +178,7 @@ async function analysis(run, sample, executable, catalog) {
     },
   });
   assert.deepEqual(await readdir(join(sample.config, 'java-analysis/workspaces')), []);
+  return 'passed';
 }
 
 /** @param {Preview} preview */
@@ -363,8 +364,9 @@ export async function java(run, cwd) {
   assert.match(catalog.version, /^jdt-[\d.]+-[a-f0-9]{16}$/);
   await denied(run, sample, catalog.version);
   const executable = process.env.JAVA_PROJECT_TEST_JAVA ?? process.env.JAVA_ANALYSIS_TEST_JAVA;
-  if (!executable) return;
+  if (!executable) return { access: 'passed', analysis: 'missing-jdk', buildAndDeploy: 'missing-jdk' };
   assert.ok(isAbsolute(executable) && basename(executable).toLowerCase() === 'java.exe');
-  await analysis(run, sample, executable, catalog);
+  const bindings = await analysis(run, sample, executable, catalog);
   await builds(run, sample, executable);
+  return { access: 'passed', analysis: bindings, buildAndDeploy: 'passed' };
 }

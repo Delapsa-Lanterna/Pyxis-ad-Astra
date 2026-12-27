@@ -32,6 +32,7 @@ const { values } = parseArgs({
   },
 });
 if (values['user-desktop'] && values['isolated-desktop']) throw Error('Select only one desktop mode');
+if (values.suite === 'external' && (values.mod || values.game)) throw Error('External desktop suite requires a generated project');
 const options = {
   suite: values.suite,
   exe: resolve(values.exe ?? executable),
@@ -124,7 +125,11 @@ else {
       platform: process.platform,
       node: process.version,
       scriptSha256: await fileHash(resolve(root, 'scripts/desktop/run.mjs')),
-      scripts: await scriptFingerprints(['scripts/desktop', 'scripts/shared']),
+      scripts: await scriptFingerprints([
+        'scripts/desktop',
+        'scripts/shared',
+        ...(options.suite === 'external' ? ['scripts/external'] : []),
+      ]),
     };
     work = await TestWorkspace.create(join(cacheDirectory, 'workspaces'), 'run');
     const fixture = await prepareSample(work, options.suite === 'workspace-opening' ? undefined : options.mod, options.count);

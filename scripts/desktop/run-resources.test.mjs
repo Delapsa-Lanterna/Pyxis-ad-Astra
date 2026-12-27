@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { test } from 'node:test';
+import { invoke } from '../external/process.mjs';
 import { TestWorkspace } from '../shared/test-workspace.mjs';
 import { desktopConfiguration } from './config.mjs';
 import { reserveReport } from '../shared/test-output.mjs';
@@ -186,6 +187,32 @@ test('prepared Java dry run identifies only the build cache and creates no outpu
   } finally {
     await work.close();
   }
+});
+
+test('external desktop suite only targets a generated project and the selected executable', async () => {
+  const args = [runner, '--suite', 'external', '--exe', process.execPath, '--dry-run'];
+  const config = JSON.parse((await execute(process.execPath, args)).stdout);
+  assert.equal(config.exe, process.execPath);
+  assert.equal(config.suite, 'external');
+  assert.equal(config.isolatedDesktop, true);
+  for (const option of ['--game', '--mod']) {
+    await assert.rejects(execute(process.execPath, [...args, option, 'real-project']), {
+      code: 1,
+      stderr: /External desktop suite requires a generated project/,
+    });
+  }
+});
+
+test('external process checks the specific rejection code and enforces its deadline', async () => {
+  const child = { exe: process.execPath, env: process.env, cwd: process.cwd() };
+  const args = ['-e', 'console.error(JSON.stringify({ code: "bridge.busy" })); process.exitCode = 2'];
+  await invoke(child, args, { invalid: true, expectedError: 'bridge.busy' });
+  await assert.rejects(invoke(child, args, { invalid: true, expectedError: 'bridge.unsaved' }), {
+    code: 'ERR_ASSERTION',
+    actual: 'bridge.busy',
+    expected: 'bridge.unsaved',
+  });
+  await assert.rejects(invoke(child, ['-e', 'setTimeout(() => {}, 3000)'], { timeoutMs: 100 }), /Timed out after 100 ms/);
 });
 
 test('desktop selection rejects conflicting modes before startup', async () => {

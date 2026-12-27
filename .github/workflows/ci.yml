@@ -48,6 +48,19 @@ jobs:
         run: |
           $env:JAVA_ANALYSIS_TEST_JAVA = Join-Path $env:JAVA_HOME 'bin/java.exe'
           cargo test --manifest-path src-tauri/Cargo.toml -p pyxis-ad-astra services::java_analysis::tests::live_adapter_routes_configuration_diagnostics_and_shutdown -- --exact --ignored
+      - name: Test Java bindings and build publication in independent processes
+        shell: pwsh
+        run: |
+          $env:JAVA_ANALYSIS_TEST_JAVA = Join-Path $env:JAVA_HOME 'bin/java.exe'
+          $env:JAVA_PROJECT_TEST_JAVA = $env:JAVA_ANALYSIS_TEST_JAVA
+          foreach ($case in @(
+            'services::java_analysis::headless::tests::live_headless_queries_use_jdt_bindings_utf16_and_fresh_source_versions',
+            'services::java_project::headless::tests::live_headless_build_uses_the_selected_jdk_and_preserves_the_last_successful_jar',
+            'services::java_project::headless::tests::a_failure_after_publication_keeps_the_recorded_build_and_its_jar_together'
+          )) {
+            cargo test --locked --manifest-path src-tauri/Cargo.toml -p pyxis-ad-astra --lib $case -- --exact --ignored
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
   check:
     runs-on: windows-latest
     steps:
@@ -116,3 +129,6 @@ jobs:
 
       - name: Tauri build and version alignment
         run: npm run tauri -- build --no-bundle
+
+      - name: Exercise CLI and MCP through the release executable
+        run: npm run test:external
