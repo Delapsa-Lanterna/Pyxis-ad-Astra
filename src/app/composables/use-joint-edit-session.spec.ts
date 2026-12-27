@@ -8,6 +8,7 @@ import type { JointEditSnapshot, JointEditWriteResult, JointValue, FieldProblem 
 import { AppError } from '@/shared/lib/errors';
 import { shipJointFixture } from '@/test/fixtures/joint-edit/ship-joint-edit';
 import { fixtureCsvRecord } from '@/test/fixtures/joint-edit/joint-record';
+import { prepareJointRebase } from '@/domain/joint-edit';
 
 const mocks = vi.hoisted(() => ({
   open: vi.fn(),
@@ -396,10 +397,16 @@ describe('joint snapshot session acceptance', () => {
     next.records.push(selected);
     next.bindings.description = selected.key;
     mocks.open.mockResolvedValueOnce(graph);
+    let replay!: ReturnType<typeof prepareJointRebase>;
     let session!: ReturnType<typeof useJointEditSession>;
     const wrapper = mount({
       setup() {
-        session = useJointEditSession({ editableRecords: (snapshot) => [snapshot.bindings.spec!, snapshot.bindings.description!] });
+        session = useJointEditSession({
+          editableRecords: (snapshot) => [snapshot.bindings.spec!, snapshot.bindings.description!],
+          afterBaseline: async (snapshot, receipt, previous) => {
+            replay = prepareJointRebase(previous, snapshot, receipt.identityChanges, receipt.keyMap);
+          },
+        });
         return () => null;
       },
     });
@@ -426,6 +433,18 @@ describe('joint snapshot session acceptance', () => {
       expect(mocks.save.mock.calls[1]![0].values).toEqual({ spec, other: selected.value, description });
       expect(session.draftValue.value).toEqual({ spec, other: selected.value });
       expect(session.dirty.value).toBe(false);
+      const updated: JointValue = { state: 'present', value: { hullId: 'lasher', descriptionId: 'other', hullName: 'Later' } };
+      session.setDraft({ ...session.draftValue.value, spec: updated });
+      const subsequent = structuredClone(actual);
+      subsequent.records.find((record) => record.key === 'spec')!.value = updated;
+      mocks.save.mockResolvedValueOnce({
+        ...savedWriteFixture(),
+        content: { target: { kind: 'joint', root: next.root }, value: subsequent },
+      });
+      await session.saveDraft();
+      const undo = { description: graph.records.find((record) => record.key === 'description')!.value };
+      expect(replay(undo)).toEqual(undo);
+      expect(replay({ description })).toEqual({ description });
     } finally {
       wrapper.unmount();
     }

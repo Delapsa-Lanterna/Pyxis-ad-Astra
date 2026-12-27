@@ -138,9 +138,10 @@ export function useJointEditSession(
           receipt: result,
           previous: {
             bindings: baseline.meta.snapshot.bindings,
+            // A description can leave the editable set while a prior undo entry still owns that row.
             records: baseline.meta.snapshot.records
-              .filter(({ key }) => Object.hasOwn(values, key))
-              .map(({ key, target, composition }) => ({ key, target, composition, value: values[key]! })),
+              .filter(({ key, target }) => Object.hasOwn(values, key) || (target.kind === 'csv' && target.table === 'descriptions'))
+              .map(({ key, target, composition, value }) => ({ key, target, composition, value: values[key] ?? value })),
           },
         },
         requestId: result.requestId,
