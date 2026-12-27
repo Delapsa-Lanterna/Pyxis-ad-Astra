@@ -267,6 +267,16 @@ async function builds(run, sample, executable) {
   assert.equal(JSON.parse(await run(verify, { input: { files: receipt.files } })).verified, true);
   const installed = await readFile(dest);
   assert.equal(installed.length, artifact.bytes);
+  const modified = (await stat(dest)).mtimeMs;
+  const identical = JSON.parse(await run(command(saved, 'deploy preview'), { input: inspect }));
+  const unchanged = JSON.parse(await run(command(saved, 'deploy', deploy), { input: approval(identical) }));
+  assert.equal(unchanged.unchanged, true);
+  assert.equal(unchanged.committed, false);
+  assert.equal(unchanged.verified, true);
+  assert.deepEqual(unchanged.files, [{ path: target, beforeHash: receipt.files[0].afterHash, afterHash: receipt.files[0].afterHash }]);
+  assert.equal(JSON.parse(await run(verify, { input: { files: unchanged.files } })).verified, true);
+  assert.equal((await stat(dest)).mtimeMs, modified);
+  assert.deepEqual(await readFile(dest), installed);
   const original = await readFile(join(sample.config, 'java-project', 'build-' + result.build.id, artifact.name));
   assert.deepEqual(installed, original);
   const files = (await jar(sample, executable, ['--list', '--file', dest], sample.work)).stdout.split(/\r?\n/);
@@ -330,6 +340,12 @@ async function builds(run, sample, executable) {
       assert.equal(result.committed, true);
       assert.equal(result.verified, true);
       assert.equal((await call('change_verify', { files: result.files })).verified, true);
+      const same = await call('java_deploy_preview', { artifactId: next.build.artifacts[0].id, target });
+      const repeated = await call('java_deploy', approval(same));
+      assert.equal(repeated.committed, false);
+      assert.equal(repeated.unchanged, true);
+      assert.equal(repeated.verified, true);
+      assert.deepEqual(await call('change_verify', { files: repeated.files }), { verified: true, checked: 1, mismatches: [] });
       const deployed = await readFile(dest);
       assert.notDeepEqual(deployed, installed);
       // A failed compiler run reports the current error and leaves both successful JARs intact.

@@ -9,7 +9,7 @@ use crate::services::java_project::inputs;
 use crate::services::java_project::{artifacts, deployment, entry, persist};
 use crate::services::project::test_support::project_workspace;
 use crate::services::project_sync::release_project_session;
-use crate::services::{project, project_save};
+use crate::services::{change_plan, file_history, project, project_save};
 use crate::test_support;
 #[cfg(windows)]
 use crate::test_support::TestWorkspace;
@@ -500,6 +500,27 @@ fn deploy_checks_exact_source_and_target_after_reopening_and_at_transaction_time
     assert_eq!(saved.history.undo_stack.len(), 1);
     assert_eq!(fs::read(&target).unwrap(), bytes);
     assert_eq!(fs::read(root.join("mod_info.json")).unwrap(), before);
+    let modified = fs::metadata(&target).unwrap().modified().unwrap();
+    let fresh = approve(&preview_deploy(&session, &query).unwrap());
+    let unchanged = prepare_deploy(&session, &fresh).unwrap();
+    let receipt = change_plan::deploy(&unchanged, &AtomicBool::new(false)).unwrap();
+    assert_eq!(receipt["unchanged"], true);
+    assert_eq!(receipt["committed"], false);
+    assert_eq!(receipt["verified"], true);
+    assert_eq!(receipt["files"][0]["path"], "jars/result.jar");
+    assert_eq!(receipt["files"][0]["beforeHash"], io::sha256_digest(&bytes));
+    assert_eq!(receipt["files"][0]["afterHash"], io::sha256_digest(&bytes));
+    let history =
+        file_history::query_file_history(&session, &io::forward_slash_path(&root)).unwrap();
+    assert_eq!(history.undo_stack.len(), 1);
+    assert_eq!(json!(history), json!(saved.history));
+    let verified = change_plan::verify(&session, &json!({"files":receipt["files"]})).unwrap();
+    assert_eq!(
+        verified,
+        json!({"verified":true,"checked":1,"mismatches":[]})
+    );
+    assert_eq!(fs::metadata(&target).unwrap().modified().unwrap(), modified);
+    assert_eq!(fs::read(&target).unwrap(), bytes);
     {
         let project = entry(&session).unwrap();
         let mut state = project.state.lock().unwrap();
