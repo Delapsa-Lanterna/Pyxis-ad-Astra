@@ -123,14 +123,19 @@ impl<'a> Table<'a> {
                 .enumerate()
                 .filter_map(|(i, (a, b))| (a != b).then_some(i))
                 .collect::<Vec<_>>();
-            let left = Self::staged_rows(key, before, changed.iter().copied());
-            let right = Self::staged_rows(key, after, changed.into_iter());
+            let mut left = Self::staged_rows(key, before, changed.iter().copied());
+            let mut right = Self::staged_rows(key, after, changed.into_iter());
             let stable = left.rows.iter().zip(&right.rows).all(|(a, b)| {
                 a.active == b.active
                     && a.id() == b.id()
                     && (key != CsvTableKey::Descriptions || a.text("type") == b.text("type"))
             });
             if stable {
+                // Only CSV fields changed. Own-spec errors depend on the ID and
+                // immutable document alone, so both sides would cancel. Keep
+                // column and relation lookups (e.g. a new wing variant) intact.
+                left.own = None;
+                right.own = None;
                 return (left, right);
             }
         }

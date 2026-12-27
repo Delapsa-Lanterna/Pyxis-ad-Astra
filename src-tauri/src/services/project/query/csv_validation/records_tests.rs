@@ -18,6 +18,85 @@ fn document(raw: &str) -> CsvDocument {
 }
 
 #[test]
+fn a_plain_edit_avoids_unrelated_core_catalogs_but_spec_edits_and_validation_read_them() {
+    let work = project_workspace("validation_shared_ids");
+    let local = work.join("local");
+    let core = work.join("starsector-core");
+    fs::create_dir_all(local.join("data/weapons")).unwrap();
+    fs::create_dir_all(core.join("data/weapons/proj")).unwrap();
+    let raw = "id,name,OPs\ngun,Cannon,3\n";
+    fs::write(local.join("data/weapons/weapon_data.csv"), raw).unwrap();
+    fs::write(
+        core.join("data/weapons/gun.wpn"),
+        r#"{id:"gun",projectileSpecId:"old_missing"}"#,
+    )
+    .unwrap();
+    let session = project::open_reader_session(&local, Some(&work))
+        .unwrap()
+        .session_id;
+    let products = || {
+        ["ships", "weapons", "systems", "skills", "projectiles"]
+            .map(|name| work_counts::count("core-product", &work.join(name)))
+    };
+    let before = products();
+    for key in [
+        CsvTableKey::Ships,
+        CsvTableKey::Weapons,
+        CsvTableKey::ShipSystems,
+        CsvTableKey::Skills,
+    ] {
+        validate_csv_change(
+            &session,
+            key,
+            &document(raw),
+            &document(&raw.replace("Cannon", "Laser")),
+        )
+        .unwrap();
+    }
+    let error = validate_csv_change(
+        &session,
+        CsvTableKey::Weapons,
+        &document(raw),
+        &document(&raw.replace(",3", ",4.5")),
+    )
+    .unwrap_err();
+    assert_eq!(error.field_problems()[0].code, "csv.value_invalid");
+    let after_plain = products();
+    let staged = BTreeMap::from([(
+        (EntityKind::Weapon, "gun".to_owned()),
+        Some(json!({"id":"gun","projectileSpecId":"different"})),
+    )]);
+    let error = records::validate_csv_with_specs(
+        &session,
+        CsvTableKey::Weapons,
+        &document(raw),
+        &document(&raw.replace(",3", ",4")),
+        &staged,
+        None,
+    )
+    .unwrap_err();
+    assert_eq!(error.field_problems()[0].code, "csv.projectile_missing");
+    assert!(error.field_problems()[0].message.contains("different"));
+    let report = validate_records(&session, &json!({"kind":"weapon","ids":["gun"]})).unwrap();
+    assert!(
+        report["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|issue| issue["code"] == "csv.projectile_missing"
+                && issue["message"].as_str().unwrap().contains("old_missing"))
+    );
+    let after_full = products();
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+    assert_eq!(after_plain, before, "only the CSV values changed");
+    assert_eq!(after_full[1], before[1] + 1);
+    // Session initialization already needs the Core projectile catalog.
+    assert_eq!(before[4], 1);
+    assert_eq!(after_full[4], before[4]);
+}
+
+#[test]
 fn native_validation_accepts_and_rejects_the_same_cells_as_the_editor() {
     let cases: BTreeMap<CsvTableKey, Value> = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
