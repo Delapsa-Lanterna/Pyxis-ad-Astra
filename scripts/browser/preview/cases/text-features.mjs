@@ -112,7 +112,10 @@ async function verifyClipboard(input, menu) {
       },
       async readText() {
         clipboard.reads++;
-        return clipboard.writes.at(-1) ?? '';
+        // 模拟菜单已收起、系统读取尚未返回的那一帧。
+        return new Promise((resolve) => {
+          Object.assign(clipboard, { finishRead: () => resolve(clipboard.writes.at(-1) ?? '') });
+        });
       },
     };
     Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: clipboard });
@@ -133,6 +136,9 @@ async function verifyClipboard(input, menu) {
     await input.press('End');
     await input.press('Enter');
     await apply('粘贴');
+    assert.equal(await content(), 'class Orbit {}\n');
+    await input.evaluate(() => Reflect.get(globalThis.navigator.clipboard, 'finishRead')());
+    await lines.nth(1).filter({ hasText: /./ }).waitFor();
     assert.equal(await content(), 'class Orbit {}\nclass Orbit {}');
     await input.press('Control+z');
     assert.equal(await content(), 'class Orbit {}\n');

@@ -163,6 +163,8 @@ export async function sourceActions(context) {
         .last()
         .click({ button: 'right', position: { x: 20, y: 8 } });
       await page.getByText('粘贴', { exact: true }).click();
+      // WebView2 菜单先关闭，系统剪贴板回执随后才触发正文事务。只点击一次，等第二行实际收到内容再逐字核对。
+      await surface.locator('.cm-line').nth(1).filter({ hasText: /./ }).waitFor();
       assert.equal((await surface.locator('.cm-line').allTextContents()).join('\n'), 'class Orbit {}\nclass Orbit {}');
       await surface.press('Control+z');
       assert.equal((await surface.locator('.cm-line').allTextContents()).join('\n'), 'class Orbit {}\n');
