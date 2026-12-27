@@ -70,7 +70,7 @@ pub(in crate::services) fn stage(
     session: &str,
     operations: &[Value],
     builder: &mut FileChangeSetBuilder,
-) -> AppResult<(Vec<Value>, String, Vec<EntityIdentityChange>)> {
+) -> AppResult<(Vec<Value>, Vec<EntityIdentityChange>)> {
     let mut tables = false;
     let mut files = false;
     let mut structural = false;
@@ -94,18 +94,17 @@ pub(in crate::services) fn stage(
             ));
         }
     }
-    let (changes, identities) = if structural || files {
+    if structural || files {
         // Share a single candidate snapshot across JSON edits, registrations and CSV fields.
-        planned_entities::stage(session, operations, builder)?
+        planned_entities::stage(session, operations, builder)
     } else if tables {
-        (
+        Ok((
             planned_csv::stage(session, operations, builder)?,
             Vec::new(),
-        )
+        ))
     } else {
-        (Vec::new(), Vec::new())
-    };
-    Ok((changes, revision(session)?, identities))
+        Ok((Vec::new(), Vec::new()))
+    }
 }
 
 #[cfg(test)]

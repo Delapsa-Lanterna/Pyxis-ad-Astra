@@ -1586,7 +1586,7 @@ fn validates_the_final_json_reference_before_delivering_mixed_changes() {
         );
         assert!(builder.staged_changes().is_empty());
     }
-    let (review, _, _) = plan_sources::stage(
+    let (review, _) = plan_sources::stage(
         &session,
         &[edit("new"), remove("projectile", "old"), cost],
         &mut builder,

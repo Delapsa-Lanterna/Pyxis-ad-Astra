@@ -21,6 +21,8 @@ use serde::Serialize;
 #[cfg(test)]
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+#[cfg(test)]
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::async_runtime;
 
@@ -34,6 +36,11 @@ fn verify_plan_sources(session: &str, expected: &str) -> AppResult<()> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    static AFTER_TEXT_STAGE: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
 }
 
 fn stage_plan(
@@ -53,12 +60,17 @@ fn stage_plan(
             model.push(entry.clone())
         }
     }
-    let (edits, revision, identities) = plan_sources::stage(session, &model, builder)?;
+    let (edits, identities) = plan_sources::stage(session, &model, builder)?;
     let mut business = edits.into_iter();
     let mut documents = if files.is_empty() {
         Vec::new()
     } else {
-        headless::stage(session, &files, builder)?
+        let staged = headless::stage(session, &files, builder)?;
+        #[cfg(test)]
+        if let Some(action) = AFTER_TEXT_STAGE.take() {
+            action();
+        }
+        staged
     }
     .into_iter();
     let changes = order
@@ -72,7 +84,9 @@ fn stage_plan(
             .expect("each operation has a review")
         })
         .collect();
-    Ok((changes, revision, identities))
+    // The text stage may wait for another writer. Bind the review to all
+    // sources only after every operation has supplied its candidate bytes.
+    Ok((changes, plan_sources::revision(session)?, identities))
 }
 
 /// A reviewed write must not advance its baseline to an edit queued after the review.

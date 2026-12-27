@@ -1,3 +1,4 @@
+use super::super::AFTER_TEXT_STAGE;
 use super::{File, apply, digest, review, verify};
 use crate::errors::{AppError, AppResult, CommittedStage};
 use crate::io::{BLOCK_COMMIT, FileChangeSetBuilder};
@@ -49,6 +50,41 @@ fn independent_apply_checks_the_full_core_once_and_rejects_stale_reviews() {
         checked, 1,
         "every Core file is still checked at publication"
     );
+}
+
+#[test]
+fn mixed_plan_rejects_sources_changed_during_text_staging() {
+    let work = project_workspace("mixed_sources");
+    let root = work.join("local");
+    let source = work.join("starsector-core/data/strings/unrelated.txt");
+    fs::create_dir_all(root.join("data/weapons")).unwrap();
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    fs::write(root.join(CSV), TABLE).unwrap();
+    fs::write(&source, "first").unwrap();
+    let session = project::open_reader_session(&root, Some(&work))
+        .unwrap()
+        .session_id;
+    let ops = [
+        json!({"operation":"file_create","confirm":true,"path":"notes.txt","text":"draft"}),
+        json!({"operation":"set_field","kind":"weapon","id":"alpha","field":"OPs","expected":"6","value":9}),
+    ];
+    let plan = review(&session, &ops).unwrap();
+    let changed = source.clone();
+    AFTER_TEXT_STAGE.set(Some(Box::new(move || fs::write(changed, "other").unwrap())));
+    let result = apply_without_delete(
+        &session,
+        &ops,
+        plan["planId"].as_str().unwrap(),
+        &AtomicBool::new(false),
+    );
+    let saved = fs::read_to_string(root.join(CSV)).unwrap();
+    let created = root.join("notes.txt").exists();
+    assert_eq!(fs::read_to_string(&source).unwrap(), "other");
+    project_sync::release_project_session(&session).unwrap();
+    work.close().unwrap();
+    assert_eq!(result.unwrap_err().code(), "plan.stale");
+    assert_eq!(saved, TABLE);
+    assert!(!created);
 }
 
 #[test]
