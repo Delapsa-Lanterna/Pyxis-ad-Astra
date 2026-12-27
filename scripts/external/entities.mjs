@@ -74,6 +74,7 @@ async function fixture(cwd, label) {
   await mkdir(project);
   const game = join(cwd, '游戏 ' + label);
   await mkdir(dirname(join(game, replacement)), { recursive: true });
+  await mkdir(join(game, 'mods'));
   await writeFile(join(game, replacement), '{"id":"fresh","width":2}', { flag: 'wx' });
   /** @type {Record<string,string|Buffer>} */
   const files = {
