@@ -147,15 +147,46 @@ async function analysis(run, sample, executable, catalog) {
     await copyFile(join(home, path), join(sample.game, 'jre', path), constants.COPYFILE_EXCL);
   }
   const base = flags(sample, sample.config, executable);
+  const invalid = Buffer.concat([Buffer.from('class Entry {} // invalid:'), Buffer.of(255)]);
+  await writeFile(join(sample.project, entry), invalid);
+  await run(['mcp', ...base], {
+    timeoutMs,
+    async mcp({ call, request }) {
+      for (const [index, args] of [{}, {}, { path: entry }].entries()) {
+        const result = await request('invalid-source-' + index, 'tools/call', { name: 'java_diagnostics', arguments: args });
+        assert.equal(result.result.isError, true);
+        const failure = result.result.structuredContent;
+        assert.equal(failure.code, 'java_analysis.operation_failed');
+        assert.equal(failure.details.code, 'engine.invalid_encoding');
+        assert.equal(failure.location.path, entry);
+        assert.ok(!JSON.stringify(result).includes(basename(sample.work)));
+        assert.equal((await call('java_status', {})).analysis.instances, 0);
+      }
+    },
+  });
+  await writeFile(join(sample.project, entry), source);
   const summary = JSON.parse(await run(command(base, 'diagnostics'), { input: {}, timeoutMs }));
   assert.equal(summary.inspectedFiles, 2);
   assert.equal(summary.errors, 0);
+  assert.equal(summary.unresolved, 0);
+  assert.equal(summary.recovered, 0);
+  assert.deepEqual(summary.bindingFailures, []);
+  const invalidOffset = await run(command(base, 'definition'), {
+    input: { path: entry, offset: 123 },
+    expectedError: 'java_analysis.operation_failed',
+    timeoutMs,
+  });
+  assert.ok(!invalidOffset.includes(basename(sample.work)));
+  const cliFailure = JSON.parse(invalidOffset);
+  assert.equal(cliFailure.location.path, entry);
+  assert.equal(cliFailure.details.code, 'engine.invalid_offset');
+  assert.equal(cliFailure.details.offset, 123);
   const declaration = JSON.parse(await run(command(base, 'definition'), { input: position, timeoutMs }));
   assert.equal(declaration.locations[0].path, 'src/Library.java');
   assert.equal(declaration.locations[0].range.start, library.indexOf('answer'));
   await run(['mcp', ...base], {
     timeoutMs,
-    async mcp({ names, call }) {
+    async mcp({ names, call, request }) {
       for (const name of ['java_diagnostics', 'java_symbols', 'java_definition', 'java_references']) assert.ok(names.includes(name));
       const before = await call('java_status', {});
       assert.equal(before.analysis.installation, 'installed');
@@ -168,6 +199,30 @@ async function analysis(run, sample, executable, catalog) {
       assert.equal(references.locations[0].path, entry);
       assert.equal(references.locations[0].range.start, position.offset);
       assert.equal((await call('java_status', {})).analysis.instances, 1);
+      for (const name of ['java_definition', 'java_references']) {
+        const result = await request('invalid-' + name, 'tools/call', { name, arguments: { path: entry, offset: 123 } });
+        const failure = result.result.structuredContent;
+        assert.equal(failure.code, 'java_analysis.operation_failed');
+        assert.equal(failure.details.code, 'engine.invalid_offset');
+        assert.equal(failure.details.offset, 123);
+        assert.equal(failure.location.path, entry);
+        assert.ok(!JSON.stringify(result).includes(basename(sample.work)));
+      }
+      const example =
+        'public class Entry { Entry(int n) {} static Entry make() { return new Entry(1); } public static void run() { make(); } }';
+      await writeFile(join(sample.project, entry), example);
+      const uses = await call('java_references', { path: entry, offset: 22 });
+      assert.equal(uses.referenceCount, 1);
+      assert.equal(uses.locations[0].range.start, 70);
+      assert.equal(uses.locations[0].role, 'call');
+      const constructor = await call('java_definition', { path: entry, offset: 71 });
+      assert.equal(constructor.locations[0].range.start, 21);
+      assert.equal(constructor.binding.key, uses.binding.key);
+      await writeFile(join(sample.project, entry), invalid);
+      const damaged = await request('bad-refresh', 'tools/call', { name: 'java_diagnostics', arguments: { path: entry } });
+      assert.equal(damaged.result.structuredContent.details.code, 'engine.invalid_encoding');
+      assert.equal(damaged.result.structuredContent.location.path, entry);
+      assert.ok(!JSON.stringify(damaged).includes(basename(sample.work)));
       await writeFile(join(sample.project, entry), 'public class Entry { Missing type; }');
       const changed = await call('java_diagnostics', { path: entry });
       assert.ok(changed.errors > 0);

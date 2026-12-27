@@ -134,9 +134,23 @@ fn live_headless_queries_use_jdt_bindings_utf16_and_fresh_source_versions() {
     headless::initialize(&config, Some(&java)).unwrap();
     initialize(&config).unwrap();
     assert_eq!(dependency_status().unwrap()["installation"], "installed");
+    let entry = work.join("Mod 中文/src/Entry.java");
+    fs::write(&entry, b"class Entry {} // invalid:\xff").unwrap();
+    for args in [json!({}), json!({}), json!({"path":"src/Entry.java"})] {
+        let failure = json!(diagnostics(&session, &args).unwrap_err());
+        assert_eq!(failure["code"], "java_analysis.operation_failed");
+        assert_eq!(failure["details"]["code"], "engine.invalid_encoding");
+        assert_eq!(failure["location"]["path"], "src/Entry.java");
+        assert!(!failure.to_string().contains("java_headless_jdt"));
+        assert_eq!(dependency_status().unwrap()["instances"], 0);
+    }
+    fs::write(&entry, SOURCE).unwrap();
     let summary = diagnostics(&session, &json!({})).unwrap();
     assert_eq!(summary["inspectedFiles"], 2, "{summary}");
     assert_eq!(summary["errors"], 0, "{summary}");
+    assert_eq!(summary["unresolved"], 0);
+    assert_eq!(summary["recovered"], 0);
+    assert_eq!(summary["bindingFailures"], json!([]));
     let file = json!({"path":"src/Entry.java"});
     let outline = symbols(&session, &file).unwrap();
     assert!(
@@ -169,6 +183,35 @@ fn live_headless_queries_use_jdt_bindings_utf16_and_fresh_source_versions() {
     assert_eq!(calls["revision"], summary["revision"]);
     assert!(!calls.to_string().contains("java_headless_jdt"));
     assert_eq!(dependency_status().unwrap()["instances"], 1);
+    for query in [definition, references] {
+        let position = json!({"path":"src/Entry.java","offset":123});
+        let failure = json!(query(&session, &position).unwrap_err());
+        assert_eq!(failure["details"]["code"], "engine.invalid_offset");
+        assert_eq!(failure["details"]["offset"], 123);
+        assert_eq!(failure["location"]["path"], "src/Entry.java");
+        assert!(!failure.to_string().contains("java_headless_jdt"));
+    }
+    let constructor = "public class Entry { Entry(int n) {} static Entry make() { return new Entry(1); } public static void run() { make(); } }";
+    fs::write(&entry, constructor).unwrap();
+    let calls = references(&session, &json!({"path":"src/Entry.java","offset":22})).unwrap();
+    assert_eq!(calls["locations"][0]["range"]["start"], 70);
+    assert_eq!(calls["locations"][0]["role"], "call");
+    let declaration = definition(&session, &json!({"path":"src/Entry.java","offset":71})).unwrap();
+    assert_eq!(declaration["locations"][0]["range"]["start"], 21);
+    assert_eq!(calls["binding"]["key"], declaration["binding"]["key"]);
+    fs::write(&entry, b"class Entry {} // invalid:\xff").unwrap();
+    let failure = json!(diagnostics(&session, &file).unwrap_err());
+    assert_eq!(failure["details"]["code"], "engine.invalid_encoding");
+    assert_eq!(failure["location"]["path"], "src/Entry.java");
+    fs::write(&entry, "class Entry { void run(){ unknown(); } }").unwrap();
+    let unknown = diagnostics(&session, &json!({})).unwrap();
+    assert_eq!(
+        unknown["unresolved"].as_u64().unwrap() + unknown["recovered"].as_u64().unwrap(),
+        1
+    );
+    assert_eq!(unknown["bindingFailures"][0]["path"], "src/Entry.java");
+    assert_eq!(unknown["bindingFailures"][0]["kind"], "MethodInvocation");
+    assert!(!unknown.to_string().contains("java_headless_jdt"));
     fs::write(
         work.join("Mod 中文/src/Entry.java"),
         "class Entry { Missing value; }",

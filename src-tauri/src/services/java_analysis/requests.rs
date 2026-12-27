@@ -104,15 +104,11 @@ pub fn request<R: Runtime>(
 }
 
 pub(super) fn checked_response(response: AnalysisResponse) -> AppResult<AnalysisResponse> {
-    if let Some(error) = &response.error {
-        let code = if error.code == "engine.source_unavailable" {
-            "engine.source_unavailable"
-        } else {
-            "java_analysis.operation_failed"
-        };
-        let failure = AppError::message(code, serde_json::to_string(error)?);
-        return Err(if let Some(path) = &error.file {
-            failure.at_path(Path::new(path))
+    if let Some(mut error) = response.error {
+        let path = error.file.take();
+        let failure = AppError::JavaRequest(Box::new(error));
+        return Err(if let Some(path) = path {
+            failure.at_path(path)
         } else {
             failure
         });

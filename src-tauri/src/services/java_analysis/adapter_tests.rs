@@ -46,11 +46,16 @@ fn engine_failure_retains_original_type_project_and_source_offset() {
         error.location().unwrap().path.as_deref(),
         Some("M:/fixture/Entry.java")
     );
-    let message = error.to_string();
-    assert!(message.contains("engine.stale_document"));
-    assert!(message.contains("java.lang.IllegalArgumentException"));
-    assert!(message.contains("\"project\":\"fixture\""));
-    assert!(message.contains("\"offset\":12"));
+    let failure = json!(error);
+    assert_eq!(failure["message"], "Document version must increase");
+    assert_eq!(failure["details"]["code"], "engine.stale_document");
+    assert_eq!(
+        failure["details"]["type"],
+        "java.lang.IllegalArgumentException"
+    );
+    assert_eq!(failure["details"]["project"], "fixture");
+    assert_eq!(failure["details"]["offset"], 12);
+    assert!(failure["details"].get("file").is_none());
 }
 
 #[test]

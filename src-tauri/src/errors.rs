@@ -3,7 +3,7 @@ use crate::models::file_content::ReadFailure;
 use crate::models::file_value::Error as GameError;
 use base64::DecodeError;
 use csv::Error as CsvError;
-use pyxis_java_analysis::Error as JavaAnalysisError;
+use pyxis_java_analysis::{AnalysisError, Error as JavaAnalysisError};
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Error as SerdeJsonError;
@@ -132,6 +132,8 @@ pub enum AppError {
     Tauri(#[from] TauriError),
     #[error("{0}")]
     JavaAnalysis(#[source] JavaAnalysisError),
+    #[error("{}", .0.message)]
+    JavaRequest(Box<AnalysisError>),
     #[error("实体目标已存在")]
     EntityTargetExists { target: Box<EntityEditTarget> },
     #[error("保存来源缺失，需要确认重建")]
@@ -187,7 +189,10 @@ impl AppError {
             Self::Json(_) => "parse.json",
             Self::Base64(_) => "data.base64",
             Self::Tauri(_) => "window.native",
-            Self::JavaAnalysis(_) => "java_analysis.operation_failed",
+            Self::JavaRequest(error) if error.code == "engine.source_unavailable" => {
+                "engine.source_unavailable"
+            }
+            Self::JavaAnalysis(_) | Self::JavaRequest(_) => "java_analysis.operation_failed",
             Self::EntityTargetExists { .. } => "spec.target_exists",
             Self::SaveSourcesMissing { .. } => "write.sources_missing",
         }
@@ -309,6 +314,17 @@ impl AppError {
         issues
     }
 
+    pub(crate) fn java_request(&self) -> Option<&AnalysisError> {
+        match self {
+            Self::JavaRequest(error) => Some(error),
+            Self::Committed { source, .. }
+            | Self::Context { source, .. }
+            | Self::Located { source, .. }
+            | Self::FormatSource { source, .. } => source.java_request(),
+            _ => None,
+        }
+    }
+
     fn conflicting_target(&self) -> Option<&EntityEditTarget> {
         match self {
             Self::EntityTargetExists { target } => Some(target),
@@ -349,6 +365,12 @@ impl Serialize for AppError {
         }
         if let Some(target) = self.conflicting_target() {
             state.serialize_field("target", target)?;
+        }
+        if let Some(error) = self.java_request() {
+            // The source path belongs to the caller's location scope, never to the message.
+            state.serialize_field("details", &serde_json::json!({
+                "code":error.code, "type":error.error_type, "project":error.project, "offset":error.offset
+            }))?;
         }
         if let Self::SaveSourcesMissing { paths } = self {
             state.serialize_field("paths", paths)?;

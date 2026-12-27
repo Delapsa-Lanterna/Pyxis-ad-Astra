@@ -195,6 +195,22 @@ fn locate(roots: &[SourceRoot], file: &str, mut record: Value) -> AppResult<Valu
     ))
 }
 
+fn scoped_failure(roots: &[SourceRoot], error: AppError) -> AppError {
+    if error.java_request().is_none() {
+        return error;
+    }
+    let Some(path) = error
+        .location()
+        .and_then(|location| location.path.as_deref())
+    else {
+        return error;
+    };
+    match locate(roots, path, json!({})) {
+        Ok(location) => error.at_path(location["path"].as_str().expect("located Java source")),
+        Err(scope) => scope,
+    }
+}
+
 fn source_path(inputs: &JavaInputs, relative: &str) -> AppResult<String> {
     if !relative.ends_with(".java") || relative.split(['/', '\\']).any(io::invalid_windows_name) {
         return Err(invalid("Expected a project-relative .java file"));
@@ -245,13 +261,15 @@ fn inspect(session: &str, input: &Value, query: Query) -> AppResult<Value> {
         session,
         &java,
         Launch::External(inputs),
-    )?;
+    )
+    .map_err(|error| scoped_failure(&roots, error))?;
     let call = |request| {
         checked_response(sessions::request_project(
             &current.engine,
             session,
             request,
         )?)
+        .map_err(|error| scoped_failure(&roots, error))
     };
     let project = format!("session:{session}");
     // A persistent client has no editor file list or working copies. JDT reuses the
@@ -274,8 +292,20 @@ fn inspect(session: &str, input: &Value, query: Query) -> AppResult<Value> {
         let Some(AnalysisResult::Analysis(summary)) = result.result else {
             unreachable!("analyze is checked by the Java protocol");
         };
+        let failures = summary
+            .binding_failures
+            .iter()
+            .map(|failure| {
+                locate(
+                    &roots,
+                    &failure.file,
+                    json!({"kind":failure.kind, "range":failure.range}),
+                )
+            })
+            .collect::<AppResult<Vec<_>>>()?;
         return Ok(
             json!({"revision":summary.revision,"inspectedFiles":summary.files,"errors":summary.errors,
+            "unresolved":summary.unresolved,"recovered":summary.recovered,"bindingFailures":failures,
             "diagnostics":problems(&roots,&summary.diagnostics)?}),
         );
     };
