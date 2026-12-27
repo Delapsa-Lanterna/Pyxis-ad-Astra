@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { copyFile, mkdir, readFile, readdir, stat, unlink, watch, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, readdir, realpath, stat, unlink, watch, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -454,6 +454,53 @@ async function builds(run, sample, executable) {
   assert.equal(await readFile(metadata, 'utf8'), '{');
 }
 
+/** @param {Run} run @param {Fixture} sample @param {string} executable */
+async function savedGradle(run, sample, executable) {
+  // Exercise existing desktop and wire fingerprints without invoking Gradle or changing the real build record.
+  const records = join(sample.config, 'java-project');
+  const names = (await readdir(records)).filter((name) => /^[a-f0-9]{64}\.json$/.test(name));
+  const [filename] = names;
+  assert.ok(filename && names.length === 1);
+  const previous = JSON.parse(await readFile(join(records, filename), 'utf8'));
+  const settings = { ...previous.settings, buildMode: 'gradle' };
+  const native = await realpath(executable);
+  const wire = native.replaceAll('\\', '/');
+  const project = { path: ':', sources: ['src'], resources: [], libraries: [], artifacts: [], target: '17', buildFile: '' };
+  const model = { tasks: [], outputs: [], javaHome: dirname(dirname(native)), projects: [project], inputsChanged: false, inputFiles: [] };
+  let current;
+  for (const [index, path] of [native, wire, sample.placeholder].entries()) {
+    const fingerprint = createHash('sha256')
+      .update(JSON.stringify([path, settings, JSON.parse(sample.descriptor)]))
+      .digest('hex');
+    const config = join(sample.work, 'Gradle ' + index);
+    await mkdir(join(config, 'java-project'), { recursive: true });
+    const file = join(config, 'java-project', filename);
+    const record = JSON.stringify({
+      settings,
+      model,
+      fingerprint,
+      build: null,
+      build_versions: [],
+      build_configuration: '',
+      last_task: null,
+    });
+    await writeFile(file, record, { flag: 'wx' });
+    const result = JSON.parse(await run(command(flags(sample, config, native), 'status'), { input: {} }));
+    assert.equal(result.mode, 'gradle');
+    assert.equal(result.selectedProject, ':');
+    assert.equal(result.sourceCount, 2);
+    assert.equal(result.stale, path === sample.placeholder);
+    current ??= result.configuration;
+    assert.equal(result.configuration, current);
+    await run(['mcp', ...flags(sample, config, wire)], {
+      async mcp({ call }) {
+        assert.deepEqual(await call('java_status', {}), result);
+      },
+    });
+    assert.equal(await readFile(file, 'utf8'), record);
+  }
+}
+
 /** @param {Run} run @param {string} cwd */
 export async function java(run, cwd) {
   const sample = await fixture(cwd);
@@ -465,5 +512,6 @@ export async function java(run, cwd) {
   assert.ok(isAbsolute(executable) && basename(executable).toLowerCase() === 'java.exe');
   const bindings = await analysis(run, sample, executable, catalog);
   await builds(run, sample, executable);
+  await savedGradle(run, sample, executable);
   return { access: 'passed', analysis: bindings, buildAndDeploy: 'passed' };
 }
