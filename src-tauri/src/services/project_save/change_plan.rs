@@ -283,6 +283,25 @@ pub(crate) fn deploy(input: &JavaDeploy, cancelled: &AtomicBool) -> AppResult<Va
             .resolve_relative(&input.target, "deployment target")?;
         ensure_owner(root, &target)?;
         let written = deployment::write(input)?;
+        if written.changes.is_empty() {
+            // The transaction captured the reviewed target. Verify against a fresh handle
+            // without recording another deployment or marking a receipt failure as committed.
+            let (_, bytes) = io::read_authorized_bytes(&target)?;
+            let hash = digest(&bytes);
+            let files = [File {
+                path: io::forward_slash_relative_path(root, &target),
+                old_path: None,
+                directory: false,
+                before_hash: Some(hash.clone()),
+                after_hash: Some(hash),
+            }];
+            let report = verify_files(&manifest.mod_root, &files)?;
+            let receipt = json!({
+                "target":input.target, "files":files, "unchanged":true, "committed":false,
+                "verified":report["verified"], "mismatches":report["mismatches"]
+            });
+            return Ok((written, Ok(receipt)));
+        }
         let committed = transaction.commit(written, DEPLOY_LABEL)?;
         let receipt = io::retry_committed(&manifest.mod_root, CommittedStage::Receipt, || {
             let files = committed
@@ -292,7 +311,7 @@ pub(crate) fn deploy(input: &JavaDeploy, cancelled: &AtomicBool) -> AppResult<Va
                 .collect::<AppResult<Vec<_>>>()?;
             let report = verify_files(&manifest.mod_root, &files)?;
             Ok(
-                json!({"target":input.target,"files":files,"committed":true,"verified":report["verified"],"mismatches":report["mismatches"]}),
+                json!({"target":input.target,"files":files,"unchanged":false,"committed":true,"verified":report["verified"],"mismatches":report["mismatches"]}),
             )
         });
         Ok((committed, receipt))
