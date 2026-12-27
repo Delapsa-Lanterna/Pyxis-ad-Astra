@@ -4,9 +4,9 @@ import { join } from 'node:path';
 
 const limit = 8 * 1024 * 1024 - 4096;
 
-/** @param {number} bytes */
-function boundary(bytes) {
-  const operations = ['a.txt', 'b.txt'].map((path) => ({ operation: 'file_create', confirm: true, path, text: '舰🌠"\\\n' }));
+/** @param {number} bytes @param {string} [first] */
+function boundary(bytes, first = 'a.txt') {
+  const operations = [first, 'b.txt'].map((path) => ({ operation: 'file_create', confirm: true, path, text: '舰🌠"\\\n' }));
   const remaining = bytes - Buffer.byteLength(JSON.stringify(operations));
   const part = Math.floor(remaining / 2);
   for (const [i, op] of operations.entries()) op.text += 'x'.repeat(i ? remaining - part : part);
@@ -21,6 +21,23 @@ export async function transfer(run, root, desktop = false) {
   const cli = ['cli', 'change'];
   const plan = [...cli, 'plan', ...args, '--json', '--stdin'];
   const before = await readdir(root);
+  const path = ('航'.repeat(230) + '/').repeat(6) + 'a.txt';
+  await run(plan, { input: boundary(limit, path), expectedError: 'external.plan_too_large', expectedExit: 2, timeoutMs: 30000 });
+  const reduced = boundary(limit - 5000, path);
+  const long = JSON.parse(await run(plan, { input: reduced, timeoutMs: 30000 }));
+  assert.ok(long.budget.maxOperationsBytes < limit);
+  assert.equal(long.budget.remainingBytes, long.budget.maxOperationsBytes - limit + 5000);
+  const exact = boundary(long.budget.maxOperationsBytes, path);
+  const full = JSON.parse(await run(plan, { input: exact, timeoutMs: 30000 }));
+  assert.equal(full.budget.remainingBytes, 0);
+  const part = JSON.parse(
+    await run([...cli, 'inspect', ...args, '--stdin', '--json'], {
+      input: { ...exact, planId: full.planId, path, side: 'after', offset: 0, limit: 7 },
+      timeoutMs: 30000,
+    }),
+  );
+  assert.equal(part.text, '舰🌠');
+  assert.equal(part.nextOffset, 7);
   const input = boundary(limit);
   const large = boundary(limit + 1);
   const size = await run(plan, { input: large, expectedError: 'external.plan_too_large', expectedExit: 2 });

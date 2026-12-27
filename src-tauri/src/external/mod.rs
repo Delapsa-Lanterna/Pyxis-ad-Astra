@@ -2,13 +2,16 @@
 use crate::errors::{AppError, AppResult};
 use crate::models::ProjectManifest;
 use crate::services;
+use crate::services::change_plan::Confirmation;
 use crate::services::code_editor::headless;
+#[cfg(windows)]
+use crate::services::project_session::DesktopProject;
 use crate::services::{change_plan, misc_config, project, project_session, project_sync};
 use java::JavaTool;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::cmp::Reverse;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::env;
 use std::fmt::{Display, Error, Formatter};
 use std::iter;
@@ -30,9 +33,10 @@ mod output;
 mod tests;
 
 const MAX_REQUEST: u64 = 8 * 1024 * 1024;
-// A reviewed operations array must leave room for the ID, RPC metadata, and the
-// desktop forwarder. The same compact UTF-8 budget applies to every launch mode.
-const PLAN_BYTES: usize = MAX_REQUEST as usize - 4096;
+// Keep room for a continuation, RPC metadata and the desktop forwarder. A
+// reviewed path and member may need more space than an ordinary cursor.
+const CONTINUATION_BYTES: usize = MAX_REQUEST as usize - 4096;
+const INSPECTION_OVERHEAD: usize = 1024;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const ENVIRONMENT: &str = "  --project DIR       Authorized Mod directory (contains mod_info.json)
   --context MODE      standalone (default) | desktop (open editors' saved state and sources)
@@ -199,7 +203,7 @@ impl Options {
 struct Runtime {
     options: Options,
     #[cfg(windows)]
-    desktop_project: project_session::DesktopProject,
+    desktop_project: DesktopProject,
     persistent: bool,
     java_ready: bool,
     sessions: Vec<ProjectManifest>,
@@ -212,7 +216,7 @@ impl Runtime {
         Self {
             options,
             #[cfg(windows)]
-            desktop_project: project_session::DesktopProject::default(),
+            desktop_project: DesktopProject::default(),
             persistent,
             java_ready: false,
             sessions: Vec::new(),
@@ -549,7 +553,14 @@ fn dispatch_request(
         })));
     }
     if matches!(tool.operation, Operation::Plan) {
-        result["budget"] = json!({"maxRequestBytes":MAX_REQUEST,"maxOperationsBytes":PLAN_BYTES,"operationsBytes":bytes,"remainingBytes":PLAN_BYTES-bytes});
+        let paths = result["summary"]["inspectionPathBytes"]
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or_else(|| argument("Missing inspection budget. Use the same executable for the desktop and external commands."))?;
+        let limit = CONTINUATION_BYTES
+            .min((MAX_REQUEST as usize - INSPECTION_OVERHEAD).saturating_sub(paths));
+        check_plan_bytes(bytes, limit)?;
+        result["budget"] = json!({"maxRequestBytes":MAX_REQUEST,"maxOperationsBytes":limit,"operationsBytes":bytes,"remainingBytes":limit-bytes});
         runtime.remember(input, &result);
     }
     Ok(result)
@@ -614,23 +625,44 @@ fn check(runtime: &Runtime, tool: &Capability, input: &Value) -> AppResult<usize
     } else {
         0
     };
-    if bytes > PLAN_BYTES {
+    check_plan_bytes(bytes, CONTINUATION_BYTES)?;
+    if !matches!(tool.operation, Operation::PlanDetail)
+        && let Some(marker) = ["cursor", "offset"]
+            .into_iter()
+            .find(|key| tool.schema["properties"].get(*key).is_some())
+    {
+        let query = object
+            .iter()
+            .filter(|(key, _)| *key != marker)
+            .collect::<BTreeMap<_, _>>();
+        let size = serde_json::to_vec(&query)?.len();
+        if size > CONTINUATION_BYTES {
+            return Err(argument(format!(
+                "The query without {marker} requires {size} compact UTF-8 bytes. Reduce it to {CONTINUATION_BYTES} bytes to allow subsequent pages."
+            )));
+        }
+    }
+    Ok(bytes)
+}
+
+fn check_plan_bytes(bytes: usize, limit: usize) -> AppResult<()> {
+    if bytes > limit {
         return Err(AppError::message(
             "external.plan_too_large",
             format!(
-                "The operations require {bytes} compact UTF-8 bytes, exceeding the {PLAN_BYTES}-byte limit. Reduce the plan by at least {} bytes to allow an independent handoff.",
-                bytes - PLAN_BYTES
+                "The operations require {bytes} compact UTF-8 bytes, exceeding the {limit}-byte limit. Reduce the plan by at least {} bytes to allow an independent handoff.",
+                bytes - limit
             ),
         ));
     }
-    Ok(bytes)
+    Ok(())
 }
 
 fn execute_local(
     runtime: &mut Runtime,
     tool: &Capability,
     input: &Value,
-    confirm: change_plan::Confirmation<'_>,
+    confirm: Confirmation<'_>,
 ) -> AppResult<Value> {
     let mut session = || {
         runtime

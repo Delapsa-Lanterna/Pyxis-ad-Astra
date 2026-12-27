@@ -101,6 +101,17 @@ export async function pagination(run, cwd) {
   const flags = ['--project', root, '--access', 'read'];
   /** @type {Query} */
   const cli = async (name, input) => JSON.parse(await run(['cli', ...name.split('_'), ...flags, '--stdin', '--json'], { input }));
+  const maximum = 8 * 1024 * 1024 - 4096;
+  const huge = { kind: 'weapon', ids: [''], fields: ['OPs'] };
+  huge.ids[0] = 'x'.repeat(maximum - Buffer.byteLength(JSON.stringify(huge)));
+  const get = ['cli', 'entity', 'get', ...flags, '--stdin', '--json'];
+  await run(get, { input: { ...huge, ids: [huge.ids[0] + 'x'] }, expectedError: 'external.arguments', expectedExit: 2 });
+  const first = await cli('entity_get', huge);
+  assert.ok(first.nextCursor);
+  assert.equal(first.chunk.offsetBytes, 0);
+  const second = await cli('entity_get', { ...huge, cursor: first.nextCursor });
+  assert.equal(second.chunk.offsetBytes, Buffer.byteLength(first.chunk.text));
+  assert.equal(second.chunk.totalBytes, first.chunk.totalBytes);
   await checkReferences(cli);
   const start = await cli('references_find', incoming);
   const stale = ['cli', 'references', 'find', ...flags, '--stdin', '--json'];

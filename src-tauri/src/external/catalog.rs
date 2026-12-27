@@ -1,4 +1,4 @@
-use super::{Access, Capability, Operation, PLAN_BYTES};
+use super::{Access, CONTINUATION_BYTES, Capability, Operation};
 use crate::services;
 use crate::services::{RecordStorage, misc_config};
 use serde_json::{Value, json};
@@ -194,7 +194,7 @@ pub(super) fn entries(persistent: bool) -> Vec<Capability> {
     let names = json!({"type":"array","items":nonblank(),"uniqueItems":true,"minItems":1});
     let source = json!({"type":"string","minLength":1,"description":"effective (default), local, core, all, or reference:<Mod ID>"});
     let kinds = services::record_kinds().collect::<Vec<_>>();
-    let cursor = json!({"type":"string","pattern":"^[1-9][0-9]*[.][a-f0-9]{64}$","description":"Pass nextCursor with the same query. If a page returns chunk, concatenate chunk.text up to totalBytes before parsing it as JSON."});
+    let cursor = json!({"type":"string","pattern":"^[1-9][0-9]*[.][a-f0-9]{64}$","description":format!("Pass nextCursor with the same query (at most {CONTINUATION_BYTES} compact UTF-8 bytes without cursor). If a page returns chunk, concatenate chunk.text up to totalBytes before parsing it as JSON.")});
     let base = json!({"kind":{"type":"string","enum":kinds},"fields":names,"source":source,"cursor":cursor});
     let mut search = base.clone();
     search["filter"] = filters();
@@ -252,7 +252,7 @@ pub(super) fn entries(persistent: bool) -> Vec<Capability> {
     let mut operations =
         json!({"type":"array","minItems":1,"maxItems":5000,"items":{"oneOf":types}});
     operations["description"] = json!(format!(
-        "At most {PLAN_BYTES} compact UTF-8 bytes including array delimiters. Reserve the rest of the request for handoff parameters."
+        "At most {CONTINUATION_BYTES} compact UTF-8 bytes including array delimiters. Long file and member paths can reduce the limit. Check budget.maxOperationsBytes on the review."
     ));
     let mut config_kinds = json!(misc_config::configuration_kinds());
     config_kinds

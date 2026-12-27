@@ -11,6 +11,22 @@ use std::borrow::Cow;
 pub(super) const MAX_PAGE: usize = 65_536;
 const DIRECTORY_PAGE: usize = 100;
 
+/// Inspection reuses the original operations together with one reviewed path and
+/// optionally one file member. Reserve for the largest pair on either side.
+pub(super) fn path_bytes(staged: &Staged) -> AppResult<usize> {
+    let mut largest = 0;
+    for (file, record) in staged.files.iter().zip(staged.builder.staged_changes()) {
+        let mut member = 0;
+        for entry in record.before_files.iter().chain(&record.after_files) {
+            if !entry.is_directory() {
+                member = member.max(serde_json::to_vec(&entry.rel_path.replace('\\', "/"))?.len());
+            }
+        }
+        largest = largest.max(serde_json::to_vec(&file.path)?.len() + member);
+    }
+    Ok(largest)
+}
+
 fn number(input: &Value, key: &str, default: usize) -> AppResult<usize> {
     match input.get(key) {
         None => Ok(default),

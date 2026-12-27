@@ -197,7 +197,9 @@ fn stage(manifest: &ProjectManifest, operations: &[Value]) -> AppResult<Staged> 
 
 pub(crate) fn review(session: &str, operations: &[Value]) -> AppResult<Value> {
     let manifest = project::current_project_manifest(session)?;
-    Ok(stage(&manifest, operations)?.review)
+    let mut staged = stage(&manifest, operations)?;
+    staged.review["summary"]["inspectionPathBytes"] = json!(inspection::path_bytes(&staged)?);
+    Ok(staged.review)
 }
 
 fn reviewed(manifest: &ProjectManifest, operations: &[Value], id: &str) -> AppResult<Staged> {
