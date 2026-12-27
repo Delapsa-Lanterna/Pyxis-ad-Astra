@@ -60,7 +60,12 @@ describe('main window MCP prompt', () => {
     const prompt: string = mcp.copy.mock.calls[0]![0];
     expect(prompt).toMatch(/cli --help[\s\S]*mcp --help/);
     expect(prompt).toContain('stdio');
+    expect(prompt).toContain('--context desktop');
+    expect(prompt).toContain('已保存');
     expect(prompt).toContain('提案');
+    expect(prompt).toMatch(/planId.*operations/);
+    expect(prompt).toMatch(/--access apply.*change_apply/);
+    expect(prompt).toMatch(/change_verify.*files/);
     expect(prompt).toContain('确认');
     expect(JSON.parse(prompt.split('\n').find((line) => line.startsWith('{'))!)).toEqual({
       command: executable,

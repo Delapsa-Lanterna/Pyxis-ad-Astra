@@ -14,8 +14,10 @@ function mcpPrompt(command: string) {
     '先用该程序依次运行 cli --help 和 mcp --help，按本机帮助确认可用命令、参数和权限。',
     '请先向我确认目标 Mod 根目录，用我授权的绝对路径替换 --project 后的占位符。按客户端格式配置以下 MCP stdio 服务。',
     JSON.stringify(server),
-    '单次操作也可以用同一程序的 CLI 子命令。先只读检查，默认用 propose 生成提案，列出受影响的文件和具体差异。',
-    '等我明确确认提案并授权写入后，再通过工具应用并核对结果。遇到冲突请停止写入并说明原因。',
+    '若该 Mod 已在桌面打开，从第一次查询起就加 --context desktop，沿用已保存内容和引用顺序。单次任务也可使用 CLI。',
+    '先查询，再用 change_plan 生成提案。保留 planId 和原始 operations，列出受影响文件和具体差异。',
+    '经我确认并授权后，在相同项目和来源下用 --access apply 启动新进程，将两项一起交给 change_apply。额外权限须单独确认。',
+    '等到写入结果返回再关闭连接。用 change_verify 核对提案中的 files 并回读改动。遇到冲突或结果不明确时，先核对文件并报告，避免重复写入。',
   ].join('\n');
 }
 
