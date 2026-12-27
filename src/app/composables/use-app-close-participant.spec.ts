@@ -65,13 +65,19 @@ const intent = (phase: WindowCloseIntent['phase']): WindowCloseIntent => ({
   onlyIfClean: false,
   releasedSessions: [],
 });
-async function setup(dirty = ref(false), flushSettings = async () => {}, dirtyForScope?: () => boolean) {
+async function setup(
+  dirty = ref(false),
+  flushSettings = async () => {},
+  dirtyForScope?: () => boolean,
+  activeSessionId?: () => string | null,
+) {
   let guard!: ReturnType<typeof useAppCloseParticipant>;
   const Content = {
     setup() {
       guard = useAppCloseParticipant({
         dirty,
         dirtyForScope,
+        activeSessionId,
         title: 'fixture',
         content: 'fixture',
         acceptReleasedSessions: api.acceptReleased,
@@ -382,6 +388,82 @@ function editable(sessionId: string) {
   return { participant, inputs, dirty, saving, modRoot };
 }
 describe('desktop external writes', () => {
+  it('keeps unrelated projects editable and checks all group members even with its own queue notice', async () => {
+    const current = ref('other');
+    const { participant, modRoot } = editable('mine');
+    const linked = editable('mine');
+    linked.participant.editing.targets.value[0]!.path = modRoot + '/linked.txt';
+    Object.assign(participant.editing, { saveGroup: () => ({ revision: 1, members: [participant, linked.participant] }) });
+    linked.dirty.value = true;
+    const { guard, wrapper } = await setup(
+      ref(false),
+      undefined,
+      () => false,
+      () => current.value,
+    );
+    const request = (id: number) =>
+      api.listener({
+        ...intent('guardWrite'),
+        operationId: id,
+        scope: { kind: 'sessions', sessionIds: ['mine'] },
+        writePaths: [modRoot + '/data.json'],
+      });
+    const edit = () => document.body.dispatchEvent(new InputEvent('beforeinput', { data: 'x', bubbles: true, cancelable: true }));
+    try {
+      useProjectSyncStore().setWaiting(modRoot, true);
+      await request(71);
+      expect(api.reply).toHaveBeenLastCalledWith(71, 'guardWrite', false, expect.objectContaining({ code: 'bridge.unsaved' }));
+      linked.dirty.value = false;
+      document.body.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+      await request(72);
+      expect(api.reply).toHaveBeenLastCalledWith(72, 'guardWrite', true, null, { kind: 'guarded' });
+      expect(edit()).toBe(true);
+      document.body.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+      current.value = 'mine';
+      expect(edit()).toBe(false);
+      await bridge('releaseWrite', 72);
+      expect(edit()).toBe(true);
+    } finally {
+      guard.dispose();
+      wrapper.unmount();
+    }
+  });
+  it('isolates project guards and scopes drafts to every affected file or containing directory', async () => {
+    api.label = 'main';
+    const { participant, dirty, modRoot } = editable('mine');
+    dirty.value = true;
+    participant.editing.targets.value.push({ sessionId: 'mine', modRoot, path: modRoot + '/sub/linked.txt' });
+    editable('other');
+    const { guard, wrapper } = await setup(dirty, undefined, () => dirty.value);
+    const request = (operationId: number, session: string, writePaths: string[], phase: 'guardWrite' | 'releaseWrite' = 'guardWrite') =>
+      api.listener({ ...intent(phase), operationId, scope: { kind: 'sessions', sessionIds: [session] }, writePaths });
+    const edit = () => document.body.dispatchEvent(new InputEvent('beforeinput', { data: 'x', bubbles: true, cancelable: true }));
+    try {
+      await request(51, 'mine', ['M:/mine/data.json.bak']);
+      expect(api.reply).toHaveBeenLastCalledWith(51, 'guardWrite', true, null, { kind: 'guarded' });
+      await request(51, 'mine', [], 'releaseWrite');
+      for (const [id, path] of [
+        [52, 'm:\\MINE\\sub'],
+        [53, 'M:/mine/data.json'],
+      ] as const) {
+        await request(id, 'mine', [path]);
+        expect(api.reply).toHaveBeenLastCalledWith(id, 'guardWrite', false, expect.objectContaining({ code: 'bridge.unsaved' }));
+        await request(id, 'mine', [], 'releaseWrite');
+      }
+      expect(dirty.value).toBe(true);
+      dirty.value = false;
+      await request(55, 'other', ['M:/other/data.json']);
+      await request(54, 'mine', ['M:/mine/data.json']);
+      expect(api.reply).toHaveBeenLastCalledWith(54, 'guardWrite', true, null, { kind: 'guarded' });
+      await request(55, 'other', [], 'releaseWrite');
+      expect(edit()).toBe(false);
+      await request(54, 'mine', [], 'releaseWrite');
+      expect(edit()).toBe(true);
+    } finally {
+      guard.dispose();
+      wrapper.unmount();
+    }
+  });
   it('refuses raw text before blur or validation, preserving the caret, draft and focus', async () => {
     const { inputs, participant } = editable('mine');
     const { guard, wrapper } = await setup();

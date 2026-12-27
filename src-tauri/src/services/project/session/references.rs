@@ -132,15 +132,19 @@ pub(crate) fn reference_updates() -> AppResult<Vec<CommittedSessionUpdate>> {
 pub(super) fn prepare(receiver: &str) -> AppResult<(u64, Vec<Arc<ReferenceSnapshot>>)> {
     let snapshot = state()?.clone();
     let registered = registry::lock_registry()?;
-    Ok((
-        snapshot.revision_for(receiver),
-        snapshot
-            .sources
-            .iter()
-            .filter(|source| source.session_id != receiver)
-            .filter_map(|source| registered.get(&source.session_id)?.reference.clone())
-            .collect(),
-    ))
+    let sources = snapshot
+        .sources
+        .iter()
+        .filter(|source| source.session_id != receiver)
+        .filter_map(|source| registered.get(&source.session_id).cloned())
+        .collect::<Vec<_>>();
+    drop(registered);
+    let mut views = Vec::with_capacity(sources.len());
+    for source in sources {
+        source.ensure_current()?;
+        views.extend(source.reference);
+    }
+    Ok((snapshot.revision_for(receiver), views))
 }
 impl ReferenceSnapshot {
     fn capture(session: &ProjectSession) -> Self {

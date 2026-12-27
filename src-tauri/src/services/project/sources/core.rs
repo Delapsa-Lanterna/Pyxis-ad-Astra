@@ -69,6 +69,7 @@ pub(in crate::services::project) struct CoreSourceData {
 }
 
 struct CoreCacheEntry {
+    directory: [u8; 24],
     data: CoreCache,
     dirty: bool,
     sources: SourceReader,
@@ -170,17 +171,38 @@ pub(crate) fn flush_core_cache(starsector_root: &str) -> AppResult<()> {
     };
     let mut entry = lock_core_cache(&cache)?;
     if entry.dirty {
+        let directory = core_dir(starsector_root)?;
+        if !directory.try_exists()?
+            || io::project_directory_identity(&directory)? != entry.directory
+        {
+            return Ok(());
+        }
         entry.sources.flush();
         entry.dirty = false;
     }
     Ok(())
 }
 
+fn current_core_cache(
+    key: &str,
+    directory: [u8; 24],
+) -> AppResult<Option<Arc<Mutex<CoreCacheEntry>>>> {
+    let cache = lock_core_caches()?.get(key).cloned();
+    if let Some(cache) = &cache
+        && lock_core_cache(cache)?.directory != directory
+    {
+        return Ok(None);
+    }
+    Ok(cache)
+}
+
 fn core_cache_handle(starsector_root: &str) -> AppResult<Arc<Mutex<CoreCacheEntry>>> {
     let cache_key = core_cache_key(starsector_root)?;
+    let root = core_dir(starsector_root)?;
     let flight_key = format!("root:{cache_key}");
     loop {
-        if let Some(cache) = lock_core_caches()?.get(&cache_key).cloned() {
+        let directory = io::project_directory_identity(&root)?;
+        if let Some(cache) = current_core_cache(&cache_key, directory)? {
             return Ok(cache);
         }
         let (flight, leader) = begin_core_flight(flight_key.clone(), "root")?;
@@ -189,15 +211,16 @@ fn core_cache_handle(starsector_root: &str) -> AppResult<Arc<Mutex<CoreCacheEntr
             continue;
         }
         let result = (|| {
-            if let Some(cache) = lock_core_caches()?.get(&cache_key).cloned() {
+            if let Some(cache) = current_core_cache(&cache_key, directory)? {
                 return Ok(cache);
             }
             #[cfg(test)]
             work_counts::record("core-create", Path::new(starsector_root));
             let cache = Arc::new(Mutex::new(CoreCacheEntry {
+                directory,
                 data: CoreCache::empty(),
                 dirty: false,
-                sources: SourceReader::new(&core_dir(starsector_root)?)?,
+                sources: SourceReader::new(&root)?,
                 failed_products: BTreeSet::new(),
             }));
             lock_core_caches()?.insert(cache_key.clone(), cache.clone());
@@ -698,6 +721,7 @@ pub(in crate::services::project) fn invalidate_core_sources(
         return Ok(());
     };
     let entry = lock_core_cache(&handle)?;
+    let directory = entry.directory;
     let mut data = entry.data.clone();
     let mut reader = entry.sources.fork_loaded();
     let failed_products = entry.failed_products.clone();
@@ -769,15 +793,18 @@ pub(in crate::services::project) fn invalidate_core_sources(
             data.projectile_specs = None;
         }
     }
-    lock_core_caches()?.insert(
-        key,
-        Arc::new(Mutex::new(CoreCacheEntry {
+    let mut caches = lock_core_caches()?;
+    if let Some(current) = caches.get_mut(&key)
+        && Arc::ptr_eq(current, &handle)
+    {
+        *current = Arc::new(Mutex::new(CoreCacheEntry {
+            directory,
             data,
             dirty: true,
             sources: reader,
             failed_products,
-        })),
-    );
+        }));
+    }
     Ok(())
 }
 
@@ -1398,6 +1425,26 @@ mod tests {
         assert_eq!(work_counts::count("parse", &path), 1);
         invalidate_core_cache(&game).unwrap();
         root.close().unwrap();
+    }
+
+    #[test]
+    fn external_session_reopen_reads_the_replacement_core_directory() {
+        let root = project_workspace("replaced_core");
+        let core = root.join("starsector-core");
+        let game = root.to_string_lossy();
+        fs::create_dir_all(core.join("graphics")).unwrap();
+        fs::write(core.join("graphics/original.png"), [1]).unwrap();
+        assert_eq!(
+            load_core_graphics(&game).unwrap(),
+            ["graphics/original.png"]
+        );
+        fs::rename(&core, root.join("previous")).unwrap();
+        fs::create_dir_all(core.join("graphics")).unwrap();
+        fs::write(core.join("graphics/replacement.png"), [2]).unwrap();
+        let fresh = load_core_graphics(&game).unwrap();
+        invalidate_core_cache(&game).unwrap();
+        root.close().unwrap();
+        assert_eq!(fresh, ["graphics/replacement.png"]);
     }
 
     #[test]

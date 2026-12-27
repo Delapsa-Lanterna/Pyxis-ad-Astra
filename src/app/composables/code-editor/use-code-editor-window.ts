@@ -134,6 +134,7 @@ export function useCodeEditorWindow(view: () => EditorView | undefined, layout: 
     { immediate: true },
   );
   const participant = useWindowCloseParticipant({
+    activePath: () => host.active.value?.path.value,
     dirty: host.dirty,
     flush: reading.flush,
     settle: async () => {

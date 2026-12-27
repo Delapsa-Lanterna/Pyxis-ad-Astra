@@ -85,12 +85,14 @@ pub(crate) fn publish_reviewed<T>(
         report = Some(details);
         Ok(written)
     })?;
-    project_sync::publish_reference_changes(Some(session), &result).map_err(|source| {
-        AppError::Committed {
-            stage: CommittedStage::Delivery,
-            source: Box::new(source),
-        }
-    })?;
+    if !result.changes.is_empty() {
+        project_sync::publish_reference_changes(Some(session), &result).map_err(|source| {
+            AppError::Committed {
+                stage: CommittedStage::Delivery,
+                source: Box::new(source),
+            }
+        })?;
+    }
     Ok(report.expect("committed write has a report"))
 }
 

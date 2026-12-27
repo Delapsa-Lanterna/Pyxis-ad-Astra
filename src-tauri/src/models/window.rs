@@ -573,6 +573,8 @@ pub enum CloseDecision {
 pub struct CloseIntent {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub documents: Vec<CloseDocument>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub write_paths: Vec<String>,
     pub only_if_clean: bool,
     pub operation_id: u64,
     pub phase: ClosePhase,

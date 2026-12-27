@@ -45,12 +45,16 @@ function useExternalWriteGuard(options: WindowCloseParticipantOptions, unavailab
   const pointerIds = new Set<number>();
   const observe = { capture: true, signal: lifetime.signal };
   let composing = false;
-  let blocking = false;
-  let latest = 0;
-  let active: { id: number; controller: AbortController } | null = null;
+  // Independent projects share the main window. A late release belongs only to its own reservation.
+  type Guard = { id: number; blocks?: () => boolean };
+  const guards = new Map<string, Guard>();
+  function blocking() {
+    for (const guard of guards.values()) if (guard.blocks?.()) return true;
+    return false;
+  }
   useWindowShortcuts({
     priority: (event) => {
-      if (!blocking) return false;
+      if (!blocking()) return false;
       event.stopImmediatePropagation();
       return true;
     },
@@ -69,39 +73,73 @@ function useExternalWriteGuard(options: WindowCloseParticipantOptions, unavailab
     },
     observe,
   );
-  window.addEventListener(
-    'pointerdown',
-    (event) => {
-      pointerIds.add(event.pointerId);
-    },
-    observe,
-  );
+  window.addEventListener('pointerdown', (event) => pointerIds.add(event.pointerId), observe);
   for (const name of ['pointerup', 'pointercancel'] as const) {
     window.addEventListener(name, (event) => pointerIds.delete(event.pointerId), observe);
   }
   window.addEventListener('blur', () => pointerIds.clear(), { signal: lifetime.signal });
+  // Keep focus, selection and receipt handling intact while a relevant editor is reserved.
+  function block(event: Event) {
+    if (!blocking()) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+  for (const event of [
+    'beforeinput',
+    'pointerdown',
+    'mousedown',
+    'click',
+    'dblclick',
+    'auxclick',
+    'contextmenu',
+    'cut',
+    'paste',
+    'drop',
+    'submit',
+    'wheel',
+  ])
+    window.addEventListener(event, block, { ...observe, passive: false });
 
   function busy() {
     return new AppError('项目仍在处理编辑或保存，请稍后再试。', { code: 'bridge.busy' });
   }
-  function check(scope: WindowCloseIntent['scope']) {
+  function check(scope: WindowCloseIntent['scope'], paths?: string[]) {
     if (scope.kind !== 'sessions' || !scope.sessionIds.length || unavailable()) throw busy();
+    const sessions = new Set(scope.sessionIds);
     const participants = commands.participantsForClose(scope);
-    const dirty = options.dirtyForScope?.(scope) ?? options.dirty.value;
-    if (dirty || participants.some(({ participant: { editing } }) => editing!.dirty.value || editing!.draftSession.inputs.dirty.value)) {
+    function affected(path: string) {
+      if (!paths?.length) return true;
+      const key = normalizeFsPath(path);
+      return paths.some((candidate) => candidate === key || key.startsWith(candidate + '/') || candidate.startsWith(key + '/'));
+    }
+    const affectedEditors = participants.flatMap(({ participant }) => {
+      const editing = participant.editing!;
+      if (!editing.targets.value.some((target) => sessions.has(target.sessionId) && affected(target.path))) return [];
+      return editing.saveGroup?.()?.members ?? [participant];
+    });
+    const identity = managedWindowContext.value?.identity;
+    const file = identity?.type === 'text-editor' || identity?.type === 'recovery' ? identity.path : undefined;
+    const blocks = () => {
+      if (options.activeSessionId && !sessions.has(options.activeSessionId() ?? '')) return false;
+      const path = options.activePath?.() ?? file;
+      return path ? affected(path) : !paths?.length || !participants.length || affectedEditors.length > 0;
+    };
+    // Recovery documents have no registered project session. Use their own path and draft.
+    const checkAggregate = !paths?.length || (!participants.length && (!file || affected(file)));
+    if (
+      (checkAggregate && (options.dirtyForScope?.(scope) ?? options.dirty.value)) ||
+      affectedEditors.some(({ editing }) => editing?.dirty.value || editing?.draftSession.inputs.dirty.value)
+    ) {
       throw new AppError('桌面编辑器中有未保存的修改，请先处理后再写入。', { code: 'bridge.unsaved' });
     }
     if (
-      composing ||
-      pointerIds.size ||
-      participants.some(({ participant }) => participant.saving.value || commands.isSaveQueued(participant))
+      (blocks() && (composing || pointerIds.size > 0)) ||
+      affectedEditors.some((participant) => participant.saving.value || commands.isSaveQueued(participant))
     )
       throw busy();
 
-    const sessions = new Set(scope.sessionIds);
     const roots = new Set<string>();
-    const childRoot = managedWindowContext.value?.identity.modRoot;
-    if (childRoot) roots.add(childRoot);
+    if (identity?.modRoot) roots.add(identity.modRoot);
     for (const manifest of project.manifests.values()) {
       if (sessions.has(manifest.sessionId)) roots.add(manifest.modRoot);
     }
@@ -109,7 +147,8 @@ function useExternalWriteGuard(options: WindowCloseParticipantOptions, unavailab
       if (participant.modRoot.value) roots.add(participant.modRoot.value);
     }
     for (const root of roots) {
-      if (commands.hasPendingSave(root) || sync.isWaiting(root)) throw busy();
+      // The final file set arrives from the reviewed write already at the head of this queue.
+      if (commands.hasPendingSave(root) || (!paths?.length && sync.isWaiting(root))) throw busy();
     }
     if (!options.dirtyForScope && commands.hasPendingSave()) throw busy();
     const rootKeys = new Set([...roots].map(normalizeFsPath));
@@ -120,75 +159,47 @@ function useExternalWriteGuard(options: WindowCloseParticipantOptions, unavailab
           ((event.sessionId && sessions.has(event.sessionId)) ||
             event.result.sessionUpdates.some((update) => sessions.has(update.sessionId)) ||
             rootKeys.has(normalizeFsPath(event.modRoot))),
-      )
+      ) ||
+      sync.blocked.some((work) => rootKeys.has(normalizeFsPath(work.modRoot)))
     )
       throw busy();
+    return blocks;
   }
-  function block(event: Event) {
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  }
-  function release(id: number) {
-    latest = Math.max(latest, id);
-    if (!active || active.id > id) return;
-    blocking = false;
-    active.controller.abort();
-    active = null;
-  }
-  async function handle({ phase, scope, operationId: id }: WindowCloseIntent) {
+  async function handle({ phase, scope, operationId: id, writePaths }: WindowCloseIntent) {
+    const key = scope.kind === 'sessions' ? (scope.sessionIds[0] ?? '') : '';
+    const previous = guards.get(key);
+    if (lifetime.signal.aborted || (previous && previous.id > id)) return;
     if (phase === 'releaseWrite') {
-      release(id);
+      guards.set(key, { id });
       return;
     }
-    if (id <= latest || lifetime.signal.aborted) return;
-    latest = id;
-    // Native reservations are exclusive. A newer operation supersedes an undelivered release.
-    if (active) release(active.id);
-    const controller = new AbortController();
-    active = { id, controller };
+    if (previous?.id === id) return;
+    const guard: Guard = { id };
+    guards.set(key, guard);
+    const paths = writePaths?.map(normalizeFsPath);
     try {
-      check(scope);
+      check(scope, paths);
       await settleWindowRequests();
       await options.settle?.();
       await commands.settleCloseActions();
       await nextTick();
-      if (controller.signal.aborted) return;
-      check(scope);
-      // Keep focus, selection and the save delivery channel intact. Making the editor
-      // inert would blur the active control and could commit its pending input.
-      blocking = true;
-      for (const event of [
-        'beforeinput',
-        'pointerdown',
-        'mousedown',
-        'click',
-        'dblclick',
-        'auxclick',
-        'contextmenu',
-        'cut',
-        'paste',
-        'drop',
-        'submit',
-        'wheel',
-      ]) {
-        window.addEventListener(event, block, { capture: true, passive: false, signal: controller.signal });
-      }
+      if (guards.get(key) !== guard) return;
+      guard.blocks = check(scope, paths);
     } catch (error) {
-      if (controller.signal.aborted) return;
-      release(id);
+      if (guards.get(key) !== guard) return;
       await reply(id, phase, false, errorDiagnosticOf(error));
       return;
     }
     try {
       await reply(id, phase, true, null, { kind: 'guarded' });
     } catch (error) {
-      release(id);
+      delete guard.blocks;
       throw error;
     }
   }
   function dispose() {
     lifetime.abort();
-    if (active) release(active.id);
+    guards.clear();
   }
   return { handle, dispose };
 }

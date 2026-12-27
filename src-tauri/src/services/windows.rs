@@ -967,6 +967,20 @@ pub fn current_window_context(label: &str) -> AppResult<ManagedWindowContext> {
     registry()?.context(label, false)
 }
 
+pub(crate) fn accepts_source_refresh(session: &str) -> AppResult<bool> {
+    // Refreshes have no interactive owner. A write reservation orders them through
+    // the project queue, while an actual project or application close excludes them.
+    Ok(!registry()?.closing.values().any(|held| {
+        held.external_root.is_none()
+            && match &held.scope {
+                CloseScope::Application => true,
+                CloseScope::Sessions { session_ids } => session_ids.iter().any(|id| id == session),
+                CloseScope::Window => false,
+            }
+    }))
+}
+
+#[cfg(test)]
 pub(crate) fn accepts_save(label: &str, source_session: Option<&str>) -> AppResult<bool> {
     accepts_save_request(label, source_session, None)
 }
@@ -1339,9 +1353,15 @@ pub(crate) fn hold_close(
         held.labels.push(label.clone());
     }
     if let Some((blocking, _)) = state.closing.iter().find(|(id, other)| {
+        let independent_writes = matches!(
+            (&held.external_root, &other.external_root),
+            (Some(a), Some(b)) if a != b
+        );
         Some(**id) != parent
             && (scope.overlaps(&other.scope)
-                || held.labels.iter().any(|label| other.labels.contains(label)))
+                || held.labels.iter().any(|label| {
+                    (!independent_writes || label != "main") && other.labels.contains(label)
+                }))
     }) {
         return Ok(Err(*blocking));
     }

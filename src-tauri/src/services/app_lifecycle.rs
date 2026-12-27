@@ -281,6 +281,7 @@ fn phase(
                 "window-lifecycle-close-requested",
                 CloseIntent {
                     documents,
+                    write_paths: Vec::new(),
                     only_if_clean: operation.only_if_clean,
                     operation_id: id,
                     phase,

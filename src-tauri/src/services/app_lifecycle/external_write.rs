@@ -5,7 +5,9 @@ use super::{
 };
 use crate::diagnostics;
 use crate::errors::{AppError, AppResult};
+use crate::models::FileChangeRecord;
 use serde_json::json;
+use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
@@ -24,7 +26,7 @@ fn busy() -> AppError {
     AppError::message("bridge.busy", "项目正在编辑、保存或关闭，请稍后再试")
 }
 
-struct EditorHold<'a, R: Runtime> {
+pub(crate) struct EditorHold<'a, R: Runtime> {
     app: &'a AppHandle<R>,
     id: u64,
     operation: Arc<CloseTask>,
@@ -65,12 +67,13 @@ impl<'a, R: Runtime> EditorHold<'a, R> {
         })
     }
 
-    fn send(&self, label: &str, phase: ClosePhase) -> Result<(), Error> {
+    fn send(&self, label: &str, phase: ClosePhase, paths: &[String]) -> Result<(), Error> {
         self.app.emit_to(
             label,
             "window-lifecycle-close-requested",
             CloseIntent {
                 documents: Vec::new(),
+                write_paths: paths.to_vec(),
                 only_if_clean: true,
                 operation_id: self.id,
                 phase,
@@ -80,7 +83,28 @@ impl<'a, R: Runtime> EditorHold<'a, R> {
         )
     }
 
-    fn check_editors(&mut self) -> AppResult<()> {
+    pub(crate) fn confirm(
+        &mut self,
+        changes: &[FileChangeRecord],
+        approve: impl FnOnce() -> AppResult<()>,
+    ) -> AppResult<()> {
+        let paths = changes
+            .iter()
+            .flat_map(|change| [&change.before_path, &change.after_path])
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>();
+        self.check_editors(&paths)?;
+        approve()?;
+        // A participant can be reloaded or removed during client confirmation.
+        if self.operation.state()?.cancelled {
+            return Err(unavailable());
+        }
+        Ok(())
+    }
+
+    fn check_editors(&mut self, paths: &[String]) -> AppResult<()> {
         let operation = &self.operation;
         for label in &operation.labels {
             if self.app.get_webview_window(label).is_none()
@@ -91,14 +115,15 @@ impl<'a, R: Runtime> EditorHold<'a, R> {
         }
         for label in &operation.labels {
             self.notified += 1;
-            self.send(label, ClosePhase::GuardWrite).map_err(|error| {
-                diagnostics::failure(
-                    "bridge.window_delivery_failed",
-                    error,
-                    json!({"operationId":self.id,"window":label}),
-                );
-                unavailable()
-            })?;
+            self.send(label, ClosePhase::GuardWrite, paths)
+                .map_err(|error| {
+                    diagnostics::failure(
+                        "bridge.window_delivery_failed",
+                        error,
+                        json!({"operationId":self.id,"window":label}),
+                    );
+                    unavailable()
+                })?;
         }
         let (state, _) = operation
             .changed
@@ -132,7 +157,7 @@ impl<R: Runtime> Drop for EditorHold<'_, R> {
     fn drop(&mut self) {
         // Notify every participant, including the one that rejected or timed out.
         for label in self.operation.labels.iter().take(self.notified) {
-            if let Err(error) = self.send(label, ClosePhase::ReleaseWrite) {
+            if let Err(error) = self.send(label, ClosePhase::ReleaseWrite, &[]) {
                 diagnostics::failure(
                     "bridge.window_release_failed",
                     error,
@@ -160,18 +185,11 @@ impl<R: Runtime> Drop for EditorHold<'_, R> {
     }
 }
 
-pub(crate) fn with_external_write_guard<T>(
-    app: &AppHandle<impl Runtime>,
+pub(crate) fn with_external_write_guard<T, R: Runtime>(
+    app: &AppHandle<R>,
     session_ids: &[String],
-    action: impl FnOnce(&dyn Fn() -> AppResult<()>) -> AppResult<T>,
+    action: impl FnOnce(&mut EditorHold<'_, R>) -> AppResult<T>,
 ) -> AppResult<T> {
     let mut held = EditorHold::reserve(app, session_ids)?;
-    held.check_editors()?;
-    // A participant may reload or close while the approved candidate is being rebuilt.
-    action(&|| {
-        if held.operation.state()?.cancelled {
-            return Err(unavailable());
-        }
-        Ok(())
-    })
+    project::with_project_openings_held(&session_ids[0], || action(&mut held))
 }

@@ -19,7 +19,7 @@ use crate::services::project::model::SessionCsvRow;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, RwLock, RwLockWriteGuard, TryLockError};
 
 mod access;
 pub(in crate::services::project) mod csv_tables;
@@ -29,6 +29,7 @@ pub(super) mod registry;
 pub(in crate::services::project) mod source_refresh;
 pub(in crate::services::project) mod source_versions;
 pub(crate) use access::lock_ready_session;
+use registry::SessionRoots;
 pub(super) use registry::{RegisteredSession, lock_registry};
 pub(crate) use registry::{lock_session, session_handle};
 
@@ -54,26 +55,37 @@ pub fn hold_session_openings() -> AppResult<SessionOpeningPause> {
 pub fn registered_session_ids() -> AppResult<Vec<String>> {
     Ok(lock_registry()?.keys().cloned().collect())
 }
+fn opening_error<T>(error: TryLockError<T>) -> AppError {
+    match error {
+        TryLockError::WouldBlock => {
+            AppError::message("bridge.busy", "项目正在打开或写入，请稍后再试")
+        }
+        TryLockError::Poisoned(_) => {
+            AppError::message("session.opening_poisoned", "会话建立状态不可用")
+        }
+    }
+}
+pub(crate) fn with_project_openings_held<T>(
+    id: &str,
+    action: impl FnOnce() -> AppResult<T>,
+) -> AppResult<T> {
+    let handle = session_handle(id)?;
+    let owner = handle
+        .ownership
+        .as_ref()
+        .ok_or_else(|| AppError::message("bridge.not_open", "桌面项目已关闭"))?;
+    let _held = owner.openings.try_write().map_err(opening_error)?;
+    action()
+}
 pub(super) fn new_session_id() -> String {
     format!("session-{:020}", SEQUENCE.fetch_add(1, Ordering::Relaxed))
 }
 pub fn ensure_project_session_mod_root(id: &str, root: &str) -> AppResult<()> {
     let registered = session_handle(id)?;
+    registered.ensure_current()?;
     let expected = FsRootBoundary::new(Path::new(&registered.root), "registered root")?;
     let actual = FsRootBoundary::new(Path::new(root), "requested root")?;
-    // The original directory can have been renamed and replaced under the same path.
-    let current = if registered.ownership.is_some() {
-        io::try_claim_project(actual.root())?
-    } else {
-        None
-    };
-    if expected.root() != actual.root()
-        || registered.ownership.as_ref().is_some_and(|owned| {
-            !current
-                .as_ref()
-                .is_some_and(|claim| Arc::ptr_eq(claim, owned))
-        })
-    {
+    if expected.root() != actual.root() {
         return Err(AppError::message(
             "session.mod_root_mismatch",
             format!("session {id} does not own mod root: {root}"),
@@ -99,7 +111,10 @@ pub(crate) fn registered_manifests(
         .collect::<Vec<_>>();
     handles
         .iter()
-        .map(|entry| Ok(lock_session(entry)?.manifest.clone()))
+        .map(|entry| {
+            entry.ensure_current()?;
+            Ok(lock_session(entry)?.manifest.clone())
+        })
         .collect()
 }
 pub(crate) fn affected_session_ids(
@@ -134,6 +149,7 @@ pub fn invalidate_project_session(
 ) -> AppResult<SessionContentUpdate> {
     let handle = session_handle(id)?;
     let mut session = lock_session(&handle)?;
+    handle.ensure_current()?;
     let invalidation = invalidation::invalidate_session_changes(&mut session, changes)?;
     session.manifest.base_versions = vec![versions::version_for_path(&session, "mod_info.json")];
     session.content_pending = false;
@@ -150,7 +166,8 @@ pub(crate) fn open_project_session_traced(
     let authorized = FsRootBoundary::new(root, "mod root")?;
     let ownership = io::try_claim_project(authorized.root())?
         .ok_or_else(|| AppError::message("project.busy", "其他进程正在使用该项目").at_path(root))?;
-    register_session(authorized.root(), game, trace, Some(ownership))
+    let _opening = ownership.openings.try_read().map_err(opening_error)?;
+    register_session(authorized.root(), game, trace, Some(Arc::clone(&ownership)))
 }
 
 /// External readers share the same project model without taking the desktop writer's lease.
@@ -184,26 +201,26 @@ fn register_session(
             "应用正在关闭",
         ));
     }
-    let session = build_project_session(root, game, trace)?;
+    let (session, roots) = build_bound_session(root, game, trace, ownership.as_deref())?;
     let manifest = session.manifest.clone();
-    lock_registry()?.insert(
-        manifest.session_id.clone(),
-        RegisteredSession {
-            session_id: manifest.session_id.clone(),
-            root: manifest.mod_root.clone(),
-            core_root: manifest.starsector_root.as_ref().map(|root| {
-                Path::new(root)
-                    .join("starsector-core")
-                    .to_string_lossy()
-                    .into_owned()
-            }),
-            handle: Arc::new(Mutex::new(session)),
-            reference: None,
-            ownership,
-            #[cfg(windows)]
-            bridge: None,
-        },
-    );
+    let entry = RegisteredSession {
+        roots: Arc::new(roots),
+        session_id: manifest.session_id.clone(),
+        root: manifest.mod_root.clone(),
+        core_root: manifest.starsector_root.as_ref().map(|root| {
+            Path::new(root)
+                .join("starsector-core")
+                .to_string_lossy()
+                .into_owned()
+        }),
+        handle: Arc::new(Mutex::new(session)),
+        reference: None,
+        ownership,
+        #[cfg(windows)]
+        bridge: None,
+    };
+    entry.ensure_current()?;
+    lock_registry()?.insert(manifest.session_id.clone(), entry);
     Ok(manifest)
 }
 pub(super) fn build_registered_session_csv_tables() -> BTreeMap<String, SessionCsvTable> {
@@ -230,11 +247,20 @@ pub(super) fn build_registered_session_csv_tables() -> BTreeMap<String, SessionC
     );
     tables
 }
+#[cfg(test)]
 pub(super) fn build_project_session(
     root: &Path,
     game: Option<&Path>,
     trace: &mut PerformanceTrace,
 ) -> AppResult<ProjectSession> {
+    build_bound_session(root, game, trace, None).map(|(session, _)| session)
+}
+fn build_bound_session(
+    root: &Path,
+    game: Option<&Path>,
+    trace: &mut PerformanceTrace,
+    owner: Option<&ProjectOwnership>,
+) -> AppResult<(ProjectSession, SessionRoots)> {
     let boundary = FsRootBoundary::new(root, "mod root")?;
     let root = boundary.root();
     let _lease = io::acquire_root_write_lock(root)?;
@@ -244,6 +270,7 @@ pub(super) fn build_project_session(
                 .map(|boundary| boundary.root().to_path_buf())
         })
         .transpose()?;
+    let roots = SessionRoots::capture(root, game.as_deref(), owner)?;
     let mut sources = SourceReader::new(root)?;
     let timer = trace.timer();
     let info = sources.path("mod_info.json")?;
@@ -334,7 +361,7 @@ pub(super) fn build_project_session(
         )]
     });
     let documents = Arc::new(sources.documents());
-    Ok(ProjectSession {
+    let session = ProjectSession {
         documents,
         reference_revision: 0,
         references: Vec::new(),
@@ -359,7 +386,8 @@ pub(super) fn build_project_session(
         projectile_specs: Arc::new(bundle.projectile_specs),
         system_files: Arc::new(bundle.system_files),
         skill_files: Arc::new(bundle.skill_files),
-    })
+    };
+    Ok((session, roots))
 }
 pub(super) fn load_spec_bundle(
     sources: &mut SourceReader,
@@ -474,6 +502,117 @@ mod tests {
     use std::sync::{Arc, Barrier};
     #[cfg(test)]
     use std::{fs, thread};
+
+    #[test]
+    fn external_session_openings_are_exclusive_only_inside_the_same_project() {
+        if test_support::isolated_test() {
+            return;
+        }
+        let first = project_workspace("first_guard");
+        let second = project_workspace("second_guard");
+        let open = |root: &Path| {
+            open_project_session_traced(root, None, &mut PerformanceTrace::new("guard.open"))
+        };
+        let one = open(&first).unwrap().session_id;
+        let handle = session_handle(&one).unwrap();
+        let opening = handle.ownership.as_ref().unwrap().openings.read().unwrap();
+        assert_eq!(
+            with_project_openings_held(&one, || Ok(()))
+                .unwrap_err()
+                .code(),
+            "bridge.busy"
+        );
+        drop(opening);
+        with_project_openings_held(&one, || {
+            let other = thread::scope(|scope| {
+                let blocked = scope.spawn(|| open(&first));
+                let other = scope.spawn(|| open(&second));
+                assert_eq!(blocked.join().unwrap().unwrap_err().code(), "bridge.busy");
+                other.join().unwrap()
+            })?;
+            with_project_openings_held(&other.session_id, || {
+                assert_eq!(open(&second).unwrap_err().code(), "bridge.busy");
+                assert_eq!(open(&first).unwrap_err().code(), "bridge.busy");
+                Ok(())
+            })?;
+            release_project_session(&other.session_id)
+        })
+        .unwrap();
+        let reopened = open(&first).unwrap();
+        let closing = hold_session_openings().unwrap();
+        for root in [&first, &second] {
+            assert_eq!(
+                open(root).unwrap_err().code(),
+                "session.application_closing"
+            );
+        }
+        drop(closing);
+        drop(handle);
+        release_project_session(&reopened.session_id).unwrap();
+        release_project_session(&one).unwrap();
+        first.close().unwrap();
+        second.close().unwrap();
+    }
+
+    #[test]
+    fn external_session_expires_after_mod_core_or_reference_directory_replacement() {
+        if test_support::isolated_test() {
+            return;
+        }
+        for kind in ["mod", "core", "reference"] {
+            let work = project_workspace("session_roots");
+            let root = work.join("mod");
+            let game = work.join("game");
+            let core = game.join("starsector-core");
+            let reference = work.join("reference");
+            for path in [&root, &core, &reference] {
+                fs::create_dir_all(path).unwrap();
+                fs::write(path.join("mod_info.json"), r#"{"id":"original"}"#).unwrap();
+            }
+            let id = open_reader_session(&root, Some(&game)).unwrap().session_id;
+            let source = open_reader_session(&reference, None).unwrap().session_id;
+            references::set_reference_sources(slice::from_ref(&source)).unwrap();
+            current_project_manifest(&id).unwrap();
+            let replaced = match kind {
+                "mod" => &root,
+                "core" => &core,
+                _ => &reference,
+            };
+            fs::rename(replaced, work.join("previous")).unwrap();
+            fs::create_dir(replaced).unwrap();
+            fs::write(replaced.join("mod_info.json"), r#"{"id":"replacement"}"#).unwrap();
+            let query = current_project_manifest(&id);
+            let refresh = refresh_mod_root_sources(
+                &root.canonicalize().unwrap().to_string_lossy(),
+                slice::from_ref(&id),
+                &[],
+                true,
+            );
+            fs::rename(replaced, work.join("replacement")).unwrap();
+            fs::rename(work.join("previous"), replaced).unwrap();
+            let restored = current_project_manifest(&id);
+            release_project_session(&id).unwrap();
+            release_project_session(&source).unwrap();
+            let reopened = open_reader_session(&root, Some(&game)).unwrap();
+            release_project_session(&reopened.session_id).unwrap();
+            work.close().unwrap();
+            assert_eq!(
+                query.err().map(|e| e.code()),
+                Some("session.root_changed"),
+                "{kind}"
+            );
+            assert_eq!(
+                refresh.err().map(|e| e.code()),
+                Some("session.root_changed"),
+                "{kind}"
+            );
+            assert_eq!(
+                restored.err().map(|e| e.code()),
+                Some("session.root_changed"),
+                "{kind}"
+            );
+        }
+    }
 
     #[test]
     fn opened_sessions_remain_registered_until_explicit_close() {

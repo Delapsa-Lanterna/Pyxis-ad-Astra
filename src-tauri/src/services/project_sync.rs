@@ -48,12 +48,18 @@ struct SourceConfirmation {
     accepted: Option<bool>,
     responder: Option<String>,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TaskKind {
+    Save,
+    Source,
+    Reviewed,
+}
 pub struct SaveTask {
     id: String,
     owner: String,
     root: String,
     submitted_root: String,
-    interactive: bool,
+    kind: TaskKind,
     session_id: Option<String>,
 }
 struct QueuedSave {
@@ -317,7 +323,8 @@ pub fn register(
     }
     Ok(())
 }
-pub fn enqueue(
+#[cfg(test)]
+fn enqueue(
     label: &str,
     request_id: String,
     root: &str,
@@ -340,17 +347,23 @@ pub fn enqueue_save(
             "所属窗口或项目正在关闭",
         ));
     }
-    register_task(label, request_id, root, session_id, true)
+    register_task(label, request_id, root, session_id, TaskKind::Save)
 }
 
 /// A non-interactive owner cannot answer a desktop recovery or a missing-source prompt.
-/// Desktop callers already reserve and validate the windows before this admission.
+/// The desktop reserves the session scope before admission and checks editors at commit.
 pub(crate) fn enqueue_reviewed(
     request_id: String,
     root: &str,
     session_id: &str,
 ) -> AppResult<Arc<SaveTask>> {
-    register_task("external", request_id, root, Some(session_id), false)
+    register_task(
+        "external",
+        request_id,
+        root,
+        Some(session_id),
+        TaskKind::Reviewed,
+    )
 }
 
 fn register_task(
@@ -358,10 +371,10 @@ fn register_task(
     request_id: String,
     root: &str,
     session_id: Option<&str>,
-    interactive: bool,
+    kind: TaskKind,
 ) -> AppResult<Arc<SaveTask>> {
     let task = Arc::new(SaveTask {
-        interactive,
+        kind,
         id: request_id,
         owner: label.to_string(),
         root: root_key(root)?,
@@ -372,10 +385,16 @@ fn register_task(
     let queue = saves.roots.entry(task.root.clone()).or_default();
     let progress = Progress::default();
     let first = queue.is_empty();
-    if !interactive && !first {
+    // Source refreshes never wait for desktop input. A reviewed write can safely follow
+    // its own watcher notification, but must still rebuild the plan in queue order.
+    if kind == TaskKind::Reviewed
+        && queue
+            .iter()
+            .any(|entry| entry.task.kind != TaskKind::Source)
+    {
         return Err(AppError::message(
             "project.busy",
-            "There is already a queued save or source refresh for this project",
+            "项目已有写入任务，请稍后再试",
         ));
     }
     queue.push_back(QueuedSave {
@@ -422,13 +441,16 @@ pub fn execute_queued<T: Serialize>(
     let mut run = || {
         let mut written = loop {
             match action(&identities, &versions) {
-                Err(AppError::SaveSourcesMissing { paths }) if task.interactive => {
+                Err(AppError::SaveSourcesMissing { paths }) if task.kind == TaskKind::Save => {
                     confirm_sources(task, paths.clone())?;
                     io::accept_source_recreation(&task.root, paths)?;
                 }
                 result => break result?,
             }
         };
+        if task.kind == TaskKind::Reviewed && written.changes.is_empty() {
+            return Ok((written, None));
+        }
         match java_project::invalidate(event_root, &written.invalidation.paths) {
             Ok(change) => written.java_project_change = change,
             Err(error) => diagnostics::failure(
@@ -462,7 +484,7 @@ pub fn execute_queued<T: Serialize>(
         };
         Ok((written, Some(event)))
     };
-    let result = if task.interactive {
+    let result = if task.kind == TaskKind::Save {
         let recovery = task.clone();
         io::with_write_retry(
             Path::new(event_root),
@@ -847,6 +869,119 @@ mod tests {
     use std::{slice, thread};
     use tauri::Error;
     use tauri::ipc::InvokeResponseBody;
+
+    #[test]
+    fn external_session_unchanged_publication_preserves_reference_revision() {
+        if test_support::isolated_test() {
+            return;
+        }
+        let root = project_workspace("unchanged_reference");
+        let manifest = project::open_reader_session(&root, None).unwrap();
+        let id = &manifest.session_id;
+        project::set_reference_sources(slice::from_ref(id)).unwrap();
+        let before = project::reference_revision(None).unwrap();
+        let report = project_save::publish_reviewed(&manifest, || {
+            Ok((WriteResult::from_changes(Vec::new()), "unchanged"))
+        })
+        .unwrap();
+        let after = project::reference_revision(None).unwrap();
+        release_project_session(id).unwrap();
+        root.close().unwrap();
+        assert_eq!(report, "unchanged");
+        assert_eq!(after, before);
+    }
+
+    #[test]
+    fn external_session_unchanged_publication_has_no_saved_event() {
+        let root = project_workspace("unchanged_publication");
+        let path = root.to_string_lossy();
+        let label = "no-op-review";
+        let receiver = window(label);
+        let task = enqueue_reviewed(label.into(), &path, label).unwrap();
+        execute_queued(&task, &path, Some(label), "save", |_, _| {
+            Ok(WriteResult::<()>::from_changes(Vec::new()))
+        })
+        .unwrap();
+        let saved = receiver
+            .try_iter()
+            .any(|delivery| delivery["kind"] == "saved" && delivery["requestId"] == label);
+        release_window(label).unwrap();
+        root.close().unwrap();
+        assert!(!saved);
+    }
+
+    #[test]
+    fn external_session_queues_a_single_watch_event_during_a_desktop_publication() {
+        if test_support::isolated_test() {
+            return;
+        }
+        let root = project_workspace("watch_during_publication");
+        let path = root.join("mod_info.json");
+        fs::write(&path, r#"{"id":"initial"}"#).unwrap();
+        let manifest = project::open_project_session_traced(
+            &root,
+            None,
+            &mut PerformanceTrace::new("watch.publication"),
+        )
+        .unwrap();
+        let id = &manifest.session_id;
+        let scope = CloseScope::Sessions {
+            session_ids: vec![id.clone()],
+        };
+        windows::hold_close(71, "main", &scope, None, Some(&manifest.mod_root))
+            .unwrap()
+            .unwrap();
+        let task = enqueue_reviewed("publish".into(), &manifest.mod_root, id).unwrap();
+        execute_queued(&task, &manifest.mod_root, Some(id), "save", |_, _| {
+            fs::write(&path, r#"{"id":"updated"}"#)?;
+            source_changes::enqueue_source_batch(SourceChangeBatch {
+                root: manifest.mod_root.clone(),
+                paths: [path.clone()].into(),
+                ..Default::default()
+            });
+            Ok(WriteResult::<()>::from_changes(Vec::new()))
+        })
+        .unwrap();
+        windows::release_close(71).unwrap();
+        source_changes::wait_source_batches(&manifest.mod_root).unwrap();
+        let accepted = project::current_project_manifest(id)
+            .unwrap()
+            .mod_info
+            .unwrap();
+        release_project_session(id).unwrap();
+        root.close().unwrap();
+        assert_eq!(accepted["id"], "updated");
+    }
+
+    #[test]
+    fn external_session_orders_reviewed_writes_behind_a_source_refresh() {
+        let root = project_workspace("watch_before_publication");
+        let manifest = project::open_reader_session(&root, None).unwrap();
+        let id = &manifest.session_id;
+        let lease = io::acquire_root_write_lock(&root).unwrap();
+        let path = root.join("mod_info.json");
+        fs::write(&path, r#"{"id":"fresh"}"#).unwrap();
+        source_changes::enqueue_source_batch(SourceChangeBatch {
+            root: manifest.mod_root.clone(),
+            paths: [path].into(),
+            ..Default::default()
+        });
+        let queued = enqueue_reviewed("after-watch".into(), &manifest.mod_root, id);
+        drop(lease);
+        let mut accepted = None;
+        if let Ok(task) = &queued {
+            execute_queued(task, &manifest.mod_root, Some(id), "save", |_, _| {
+                accepted = project::current_project_manifest(id)?.mod_info;
+                Ok(WriteResult::<()>::from_changes(Vec::new()))
+            })
+            .unwrap();
+        }
+        source_changes::wait_source_batches(&manifest.mod_root).unwrap();
+        release_project_session(id).unwrap();
+        root.close().unwrap();
+        assert_eq!(queued.err().map(|e| e.code()), None);
+        assert_eq!(accepted.unwrap()["id"], "fresh");
+    }
 
     #[test]
     fn reviewed_write_must_never_wait_behind_a_save_that_needs_user_input() {

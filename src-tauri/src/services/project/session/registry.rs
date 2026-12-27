@@ -1,20 +1,57 @@
 use super::super::model::ProjectSession;
 use super::source_versions;
 use crate::errors::{AppError, AppResult};
-use crate::io::ProjectOwnership;
+use crate::io::{self, ProjectOwnership};
 #[cfg(windows)]
-use crate::io::{self, ConfirmPublish, ProjectBridge};
+use crate::io::{ConfirmPublish, ProjectBridge};
 use crate::models::ProjectSessionId;
 use crate::models::windows_path_key;
 use crate::services::project::model::ReferenceSnapshot;
 #[cfg(windows)]
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+
+pub(super) struct SessionRoots {
+    project: [u8; 24],
+    core: Option<[u8; 24]>,
+    expired: AtomicBool,
+}
+
+fn present_identity(path: &Path) -> AppResult<Option<[u8; 24]>> {
+    match io::project_directory_identity(path) {
+        Ok(identity) => Ok(Some(identity)),
+        Err(_) if !path.try_exists()? => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+impl SessionRoots {
+    pub(super) fn capture(
+        root: &Path,
+        game: Option<&Path>,
+        owner: Option<&ProjectOwnership>,
+    ) -> AppResult<Self> {
+        Ok(Self {
+            project: match owner {
+                Some(owner) => owner.identity(),
+                None => io::project_directory_identity(root)?,
+            },
+            core: game
+                .map(|path| present_identity(&path.join("starsector-core")))
+                .transpose()?
+                .flatten(),
+            expired: AtomicBool::new(false),
+        })
+    }
+}
 
 #[derive(Clone)]
 pub(in crate::services::project) struct RegisteredSession {
     pub session_id: String,
+    pub(super) roots: Arc<SessionRoots>,
     pub root: String,
     pub core_root: Option<String>,
     pub handle: Arc<Mutex<ProjectSession>>,
@@ -22,6 +59,34 @@ pub(in crate::services::project) struct RegisteredSession {
     pub ownership: Option<Arc<ProjectOwnership>>,
     #[cfg(windows)]
     pub(super) bridge: Option<Arc<ProjectBridge>>,
+}
+
+impl RegisteredSession {
+    pub(super) fn ensure_current(&self) -> AppResult<()> {
+        if !self.roots.expired.load(Ordering::Acquire) {
+            let project = present_identity(Path::new(&self.root))?;
+            let core = self
+                .core_root
+                .as_deref()
+                .map(|path| present_identity(Path::new(path)))
+                .transpose()?
+                .flatten();
+            // An offline game still permits a desktop save of an already captured Mod-only draft.
+            // Reattaching a different game must never redirect the captured session.
+            let offline = self.ownership.is_some() && core.is_none();
+            if project != Some(self.roots.project) || !offline && core != self.roots.core {
+                self.roots.expired.store(true, Ordering::Release);
+            }
+        }
+        if self.roots.expired.load(Ordering::Acquire) {
+            return Err(AppError::message(
+                "session.root_changed",
+                "项目或原版目录已更换，请关闭并重新打开项目",
+            )
+            .at_path(Path::new(&self.root)));
+        }
+        Ok(())
+    }
 }
 
 static PROJECT_SESSIONS: LazyLock<Mutex<BTreeMap<ProjectSessionId, RegisteredSession>>> =
@@ -107,6 +172,7 @@ pub(super) fn lock_content_ready_session(
     handle: &RegisteredSession,
 ) -> AppResult<MutexGuard<'_, ProjectSession>> {
     let session = lock_session(handle)?;
+    handle.ensure_current()?;
     if session.content_pending {
         return Err(AppError::message(
             "session.content_pending",
@@ -130,12 +196,16 @@ pub(crate) fn unregister_project_session(session_id: &str) -> AppResult<Option<S
         .is_some_and(|removed| !registered.values().any(|entry| entry.root == removed.root));
     drop(registered);
     if let Some(entry) = removed.filter(|_| last_for_root) {
-        // The final same-root session owns the latest accepted source snapshot.
-        source_versions::persist_session_sources(
-            snapshot
-                .as_ref()
-                .expect("removed session has a captured snapshot"),
-        )?;
+        // Never publish an old snapshot under a replacement directory's name.
+        match entry.ensure_current() {
+            Ok(()) => source_versions::persist_session_sources(
+                snapshot
+                    .as_ref()
+                    .expect("removed session has a captured snapshot"),
+            )?,
+            Err(error) if error.code() == "session.root_changed" => {}
+            Err(error) => return Err(error),
+        }
         Ok(Some(entry.root))
     } else {
         Ok(None)

@@ -35,7 +35,9 @@ pub use session::{
     ensure_project_session_mod_root, hold_session_openings, invalidate_core_cache,
     invalidate_project_session, registered_session_ids,
 };
-pub(crate) use session::{open_project_session_traced, open_reader_session};
+pub(crate) use session::{
+    open_project_session_traced, open_reader_session, with_project_openings_held,
+};
 pub(crate) use sources::SourceReadBatch;
 pub(crate) use sources::configure_persistent_index_cache;
 pub(crate) use sources::core::core_dir;

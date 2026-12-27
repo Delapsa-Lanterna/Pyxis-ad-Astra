@@ -15,7 +15,7 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
 use std::ptr;
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 #[cfg(windows)]
 use windows_sys::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, ERROR_SUCCESS, GetLastError, SetLastError,
@@ -38,6 +38,7 @@ struct DirectoryId {
 #[derive(Debug)]
 pub(crate) struct ProjectOwnership {
     id: DirectoryId,
+    pub(crate) openings: RwLock<()>,
 }
 
 struct Registration {
@@ -68,10 +69,22 @@ impl Drop for ProjectOwnership {
 /// Opaque input for binding a plan to the physical directory across short-lived CLI processes.
 pub(crate) fn project_directory_identity(root: &Path) -> AppResult<[u8; 24]> {
     let (_, id) = project_directory(root)?;
-    let mut key = [0u8; 24];
-    key[..8].copy_from_slice(&id.volume.to_le_bytes());
-    key[8..].copy_from_slice(&id.file.to_le_bytes());
-    Ok(key)
+    Ok(id.bytes())
+}
+
+impl DirectoryId {
+    fn bytes(self) -> [u8; 24] {
+        let mut key = [0u8; 24];
+        key[..8].copy_from_slice(&self.volume.to_le_bytes());
+        key[8..].copy_from_slice(&self.file.to_le_bytes());
+        key
+    }
+}
+
+impl ProjectOwnership {
+    pub(crate) fn identity(&self) -> [u8; 24] {
+        self.id.bytes()
+    }
 }
 
 fn project_directory(root: &Path) -> AppResult<(File, DirectoryId)> {
@@ -164,7 +177,10 @@ pub(crate) fn try_claim_project(root: &Path) -> AppResult<Option<Arc<ProjectOwne
     if let Some(owner) = registration.owner.upgrade() {
         return Ok(Some(owner));
     }
-    let owner = Arc::new(ProjectOwnership { id });
+    let owner = Arc::new(ProjectOwnership {
+        id,
+        openings: RwLock::new(()),
+    });
     registration.owner = Arc::downgrade(&owner);
     Ok(Some(owner))
 }

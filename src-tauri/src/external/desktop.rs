@@ -111,8 +111,7 @@ fn handle(
     if tool.access != Access::Apply {
         return execute_local(&mut runtime, &tool, &request.input, |_| confirm());
     }
-    app_lifecycle::with_external_write_guard(app, &ids, |verify_windows| {
-        let _pause = project::hold_session_openings()?;
+    app_lifecycle::with_external_write_guard(app, &ids, |guard| {
         let (mut desktop, registered) = context(root, request.access)?;
         if registered != ids {
             return Err(AppError::message(
@@ -122,9 +121,8 @@ fn handle(
         }
         desktop.options.delete = request.delete;
         desktop.options.replace = request.replace;
-        execute_local(&mut desktop, &tool, &request.input, |_| {
-            confirm()?;
-            verify_windows()
+        execute_local(&mut desktop, &tool, &request.input, |changes| {
+            guard.confirm(changes, confirm)
         })
     })
 }

@@ -7,6 +7,8 @@ export interface WindowCloseParticipantOptions {
   flush?: () => Promise<void>;
   dirty: Readonly<Ref<boolean>>;
   dirtyForScope?: (scope: CloseScope) => boolean;
+  activeSessionId?: () => string | null;
+  activePath?: () => string | undefined;
   title: string;
   content: string;
 }

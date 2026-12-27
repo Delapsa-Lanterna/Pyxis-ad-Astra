@@ -137,6 +137,7 @@ export interface CloseDocument {
 export type CloseDecision = { kind: 'changes'; documents: CloseDocument[] } | { kind: 'save' | 'discard' | 'guarded' };
 export interface WindowCloseIntent {
   documents?: CloseDocument[];
+  writePaths?: string[];
   onlyIfClean: boolean;
   operationId: number;
   phase: ClosePhase;

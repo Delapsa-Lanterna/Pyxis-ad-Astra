@@ -1,4 +1,4 @@
-use super::{SaveTask, enqueue, execute_queued, publish_reference_changes, saves};
+use super::{SaveTask, TaskKind, execute_queued, publish_reference_changes, register_task, saves};
 use crate::errors::{AppError, AppResult, ErrorDiagnostic};
 #[cfg(windows)]
 use crate::io::ConfirmPublish;
@@ -47,6 +47,16 @@ struct QueuedSource {
 type SourceBatches = (Mutex<BTreeMap<String, Option<QueuedSource>>>, Condvar);
 static SOURCE_BATCHES: LazyLock<SourceBatches> = LazyLock::new(Default::default);
 
+fn enqueue_source(root: &str, session_id: &str) -> AppResult<Arc<SaveTask>> {
+    register_task(
+        "source-watch",
+        format!("source:{}", SOURCE_REQUEST.fetch_add(1, Ordering::Relaxed)),
+        root,
+        Some(session_id),
+        TaskKind::Source,
+    )
+}
+
 pub(super) fn enqueue_source_batch(batch: SourceChangeBatch) {
     let root = batch.root.clone();
     let result = (|| -> AppResult<()> {
@@ -67,14 +77,7 @@ pub(super) fn enqueue_source_batch(batch: SourceChangeBatch) {
             return Ok(());
         }
         let task = project::registered_mod_session(&root)?
-            .map(|session_id| {
-                enqueue(
-                    "source-watch",
-                    format!("source:{}", SOURCE_REQUEST.fetch_add(1, Ordering::Relaxed)),
-                    &root,
-                    Some(&session_id),
-                )
-            })
+            .map(|session_id| enqueue_source(&root, &session_id))
             .transpose()?;
         let running = lanes
             .insert(key.clone(), Some(QueuedSource { batch, task }))
@@ -466,7 +469,7 @@ fn resolved_renames(
     results.sort_by_key(|(before, _)| Reverse(Path::new(before).components().count()));
     Ok(results)
 }
-fn consume_queued_source_batch(batch: &SourceChangeBatch, queued: Option<Arc<SaveTask>>) {
+fn consume_queued_source_batch(batch: &SourceChangeBatch, mut queued: Option<Arc<SaveTask>>) {
     let root = batch.root.clone();
     let started = Instant::now();
     let result = (|| -> AppResult<()> {
@@ -477,30 +480,16 @@ fn consume_queued_source_batch(batch: &SourceChangeBatch, queued: Option<Arc<Sav
         let core_result = consume_core_source(batch, &reads);
         let mut manifests = Vec::new();
         for manifest in project::registered_manifests(&root, ResourceSource::Mod)? {
-            if windows::accepts_save("source-watch", Some(&manifest.session_id))? {
+            if windows::accepts_source_refresh(&manifest.session_id)? {
                 manifests.push(manifest);
             }
         }
         let Some(first) = manifests.first() else {
-            if let Some(task) = &queued {
-                execute_queued(
-                    task,
-                    &root,
-                    task.session_id.as_deref(),
-                    "refresh",
-                    |_, _| Ok(WriteResult::<()>::from_changes(Vec::new())),
-                )?;
-            }
             return core_result;
         };
-        let task = match queued {
+        let task = match queued.take() {
             Some(task) => task,
-            None => enqueue(
-                "source-watch",
-                format!("source:{}", SOURCE_REQUEST.fetch_add(1, Ordering::Relaxed)),
-                &root,
-                Some(&first.session_id),
-            )?,
+            None => enqueue_source(&root, &first.session_id)?,
         };
         let paths = batch
             .paths
@@ -602,6 +591,18 @@ fn consume_queued_source_batch(batch: &SourceChangeBatch, queued: Option<Arc<Sav
             batch.diagnostic.clone(),
         )
     })();
+    // Retire a pre-registered slot even when the session closed or preparation failed.
+    if let Some(task) = queued
+        && let Err(error) = execute_queued(
+            &task,
+            &root,
+            task.session_id.as_deref(),
+            "refresh",
+            |_, _| Ok(WriteResult::<()>::from_changes(Vec::new())),
+        )
+    {
+        diagnostics::failure("source.queue_release_failed", error, json!({"root":root}));
+    }
     diagnostics::debug("source.batch", || {
         json!({"root":root,"paths":batch.paths,"renames":batch.renames,
             "rescan":batch.rescan,"elapsedMs":started.elapsed().as_millis(),
@@ -711,17 +712,10 @@ fn consume_core_source(batch: &SourceChangeBatch, reads: &SourceReadBatch) -> Ap
             .map(|manifest| {
                 let sources = &sources;
                 scope.spawn(move || -> AppResult<()> {
-                    if !windows::accepts_save("source-watch", Some(&manifest.session_id))? {
+                    if !windows::accepts_source_refresh(&manifest.session_id)? {
                         return Ok(());
                     }
-                    let request =
-                        format!("source:{}", SOURCE_REQUEST.fetch_add(1, Ordering::Relaxed));
-                    let task = enqueue(
-                        "source-watch",
-                        request,
-                        &manifest.mod_root,
-                        Some(&manifest.session_id),
-                    )?;
+                    let task = enqueue_source(&manifest.mod_root, &manifest.session_id)?;
                     execute_queued(
                         &task,
                         &manifest.mod_root,

@@ -184,6 +184,12 @@ useContextMenuScope({
   refresh: () => (workspace.currentView === 'overview' ? actions.refreshWorkspace() : actions.refreshModOverview(workspace.activeModRoot!)),
 });
 const closeParticipant = useWindowCloseParticipant({
+  activeSessionId: () => workspace.activeSessionId,
+  activePath: () => {
+    const target = csvHost.target.value;
+    if (!target) return;
+    return project.tableWriteTargets.find((file) => file.sessionId === target.sessionId && file.table === target.table)?.path;
+  },
   acceptReleasedSessions: actions.acceptReleasedSessions,
   settle: actions.settleWorkspaceOpenings,
   flush: flushWorkspace,
