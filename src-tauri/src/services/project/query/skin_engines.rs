@@ -1,5 +1,6 @@
 //! Validate engine indices in physical skin order against the final effective hull graph.
 use super::entities::EffectiveSpecs;
+use crate::domain::schema::{engine_index, removed_engines};
 use crate::errors::{AppError, AppResult};
 use crate::models::EntityKind;
 use crate::services::project::model::ProjectSession;
@@ -72,17 +73,10 @@ impl<'a> Engines<'a> {
             let Some(parent) = parent else {
                 let mut count = self.count(&id, proposed)?;
                 for layer in parents.iter().rev().chain(iter::once(data)) {
-                    let removed = layer["removeEngineSlots"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_u64)
-                        .filter(|index| *index < count as u64)
-                        .collect::<BTreeSet<_>>();
-                    count -= removed.len();
+                    count -= removed_engines(layer, count)?.len();
                     if let Some(changes) = layer["engineSlotChanges"].as_object() {
                         for key in changes.keys() {
-                            if !key.parse::<usize>().is_ok_and(|index| index < count) {
+                            if engine_index(key, count).is_none() {
                                 return Err(AppError::message(
                                     "config.shape_invalid",
                                     format!("引擎槽索引超出当前船体范围：{key}"),

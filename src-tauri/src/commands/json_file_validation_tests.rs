@@ -17,16 +17,25 @@ use std::fs;
 
 #[test]
 fn skin_engine_index_save() {
+    check_engine_count("[{},{},{}]", "[0]");
+}
+
+#[test]
+fn joint_engine_validation_uses_the_same_compaction_as_the_editor() {
+    check_engine_count("[{},{},{},{}]", r#"[0.0,"2",0]"#);
+}
+
+fn check_engine_count(slots: &str, removals: &str) {
     let root = project_workspace("skin_engine_validation");
     fs::create_dir_all(root.join("data/hulls/skins")).unwrap();
     fs::write(
         root.join("data/hulls/base.ship"),
-        r#"{"hullId":"base","engineSlots":[{},{},{}]}"#,
+        format!(r#"{{"hullId":"base","engineSlots":{slots}}}"#),
     )
     .unwrap();
     fs::write(
         root.join("data/hulls/skins/middle.skin"),
-        r#"{"skinHullId":"middle","baseHullId":"base","removeEngineSlots":[0]}"#,
+        format!(r#"{{"skinHullId":"middle","baseHullId":"base","removeEngineSlots":{removals}}}"#),
     )
     .unwrap();
     let manifest = project::open_project_session_traced(

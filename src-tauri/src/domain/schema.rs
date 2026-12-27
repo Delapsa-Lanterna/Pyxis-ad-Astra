@@ -12,6 +12,7 @@ use std::iter;
 pub(crate) mod csv;
 #[cfg(test)]
 mod csv_tests;
+pub(crate) mod game_number;
 
 /// Maps a file entity to its bundled definition for inspection and validation.
 pub(crate) fn entity_schema_id(kind: EntityKind) -> &'static str {
@@ -563,6 +564,31 @@ pub(crate) fn retain_changed_issues(
             || field_path(&issue.path)
                 .is_none_or(|keys| value_at(before, &keys) != value_at(after, &keys))
     });
+}
+
+// ShipHullSpecLoader selects from the original list, then removes all selected engines at once.
+pub(crate) fn removed_engines(skin: &Value, count: usize) -> AppResult<HashSet<usize>> {
+    let mut removed = HashSet::new();
+    if let Some(items) = skin["removeEngineSlots"].as_array() {
+        for (position, value) in items.iter().enumerate() {
+            let index = game_number::json_integer(value).ok_or_else(|| {
+                AppError::message("config.shape_invalid", "引擎槽移除索引无法读取")
+                    .at_field(format!("removeEngineSlots[{position}]"))
+            })?;
+            if let Ok(index) = usize::try_from(index)
+                && index < count
+            {
+                removed.insert(index);
+            }
+        }
+    }
+    Ok(removed)
+}
+
+pub(crate) fn engine_index(key: &str, count: usize) -> Option<usize> {
+    usize::try_from(key.parse::<i32>().ok()?)
+        .ok()
+        .filter(|index| *index < count)
 }
 
 /// A whole-document update can hide a rename by replacing both the slot array

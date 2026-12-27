@@ -1,4 +1,5 @@
-use crate::domain::{joint_hull, json_composition, variant_modules};
+use crate::domain::schema::{engine_index, removed_engines};
+use crate::domain::{joint_hull, json_composition, schema, variant_modules};
 use crate::errors::{AppError, AppResult};
 use crate::models::file_value::Value as FileValue;
 use crate::models::{
@@ -222,6 +223,16 @@ impl<'a> JointHullIndex<'a> {
             .value(&hull.key)
             .cloned()
             .unwrap_or_else(|| serde_json::json!({}));
+        if !effective_spec.is_object() {
+            let source = hull.source.as_ref().unwrap_or(hull.target.write());
+            return Err(
+                AppError::message("config.shape_invalid", "船体规格必须是对象")
+                    .at_path(&source.path),
+            );
+        }
+        if !skins.is_empty() {
+            self.apply_engines(hull, &mut effective_spec, &skins)?;
+        }
         for skin in skins.iter().rev() {
             let Some(data) = self.value(&skin.key) else {
                 continue;
@@ -238,32 +249,6 @@ impl<'a> JointHullIndex<'a> {
             for path in ["spriteName", "coversColor"] {
                 if let Some(next) = data.get(path) {
                     effective_spec[path] = next.clone();
-                }
-            }
-            if let Some(engines) = effective_spec
-                .get_mut("engineSlots")
-                .and_then(Value::as_array_mut)
-            {
-                if let Some(removed) = data.get("removeEngineSlots").and_then(Value::as_array) {
-                    let indices: BTreeSet<_> = removed.iter().filter_map(Value::as_u64).collect();
-                    let mut index = 0;
-                    engines.retain(|_| {
-                        let keep = !indices.contains(&index);
-                        index += 1;
-                        keep
-                    });
-                }
-                if let Some(changes) = data.get("engineSlotChanges").and_then(Value::as_object) {
-                    for (index, engine) in engines.iter_mut().enumerate() {
-                        if let Some(change) =
-                            changes.get(&index.to_string()).and_then(Value::as_object)
-                        {
-                            engine
-                                .as_object_mut()
-                                .expect("engine slot is an object")
-                                .extend(change.clone());
-                        }
-                    }
                 }
             }
             if let Some(resource) = skin.resource_refs.get("sprite") {
@@ -370,7 +355,6 @@ impl<'a> JointHullIndex<'a> {
         if let Some(id) = system
             .as_ref()
             .and_then(Value::as_str)
-            .map(str::trim)
             .filter(|id| !id.is_empty())
             && let Some(record) = self.spec(EntityKind::System, id)
         {
@@ -426,6 +410,72 @@ impl<'a> JointHullIndex<'a> {
         }))
     }
 
+    fn apply_engines(
+        &self,
+        hull: &JointEditRecord,
+        spec: &mut Value,
+        skins: &[&JointEditRecord],
+    ) -> AppResult<()> {
+        let Some(slots) = spec.get_mut("engineSlots").and_then(Value::as_array_mut) else {
+            return Ok(());
+        };
+        let mut engines = slots.drain(..).enumerate().collect::<Vec<_>>();
+        for skin in skins.iter().rev() {
+            let Some(data) = self.value(&skin.key) else {
+                continue;
+            };
+            let removed = removed_engines(data, engines.len())
+                .map_err(|error| self.slot_error(skin, error))?;
+            let mut index = 0;
+            engines.retain(|_| {
+                let keep = !removed.contains(&index);
+                index += 1;
+                keep
+            });
+            if let Some(changes) = data["engineSlotChanges"].as_object() {
+                for (key, change) in variant_modules::game_entries(changes) {
+                    if let Some(index) = engine_index(key, engines.len())
+                        && let Some(change) = change.as_object()
+                    {
+                        let (position, engine) = &mut engines[index];
+                        let engine = engine.as_object_mut().ok_or_else(|| {
+                            let error =
+                                AppError::message("config.shape_invalid", "引擎槽必须是对象")
+                                    .at_field(format!("engineSlots[{position}]"));
+                            self.slot_error(hull, error)
+                        })?;
+                        engine.extend(change.clone());
+                    }
+                }
+            }
+        }
+        slots.extend(engines.into_iter().map(|(_, engine)| engine));
+        Ok(())
+    }
+
+    fn slot_error(&self, record: &JointEditRecord, error: AppError) -> AppError {
+        let source = record.source.as_ref().unwrap_or(record.target.write());
+        if let (Some(layers), JointValue::Present(local)) = (&record.composition, &record.value)
+            && let Some(field) = error
+                .location()
+                .and_then(|location| location.field.as_deref())
+            && let Some(keys) = schema::field_path(field)
+            && let Some(effective) = self.value(&record.key)
+            && let Some((layer, path)) =
+                json_composition::physical_origin(layers, local, effective, &keys)
+            && let [field, position] = path.as_slice()
+        {
+            let file = layers
+                .layers
+                .get(layer)
+                .map_or(source, |layer| &layer.source);
+            return error
+                .at_field(format!("{field}[{position}]"))
+                .at_path(&file.path);
+        }
+        error.at_path(&source.path)
+    }
+
     pub fn field(&self, inputs: &[JointFieldBinding]) -> Option<Value> {
         let mut effective = None;
         for input in inputs {
@@ -469,7 +519,6 @@ pub fn description_id(kind: EntityKind, id: &str, data: Option<&Value>) -> Optio
         _ => data
             .and_then(|value| value.get("descriptionId"))
             .and_then(Value::as_str)
-            .map(str::trim)
             .filter(|value| !value.is_empty())
             .unwrap_or(id)
             .to_string(),

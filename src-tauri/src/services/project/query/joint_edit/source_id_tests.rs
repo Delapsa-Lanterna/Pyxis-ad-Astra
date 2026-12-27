@@ -1,6 +1,7 @@
-use super::query_joint_edit;
-use crate::models::{JointEditKind, JointEditRoot};
+use super::{query_joint_edit, query_variant_catalog};
+use crate::models::{JointEditKind, JointEditRoot, JointVariantCatalogKind};
 use crate::services::project;
+use crate::services::project::query::variant_evaluation;
 use crate::services::project::test_support::project_workspace;
 use crate::services::project_sync::release_project_session;
 use crate::test_support::work_counts;
@@ -16,6 +17,145 @@ fn open(root: &Path) -> JointEditRoot {
         kind: JointEditKind::Variant,
         id: "root".into(),
     }
+}
+
+#[test]
+fn joint_exact_ids_follow_hulls_systems_descriptions_and_wing_variants() {
+    let work = project_workspace("joint_exact_ids");
+    let files = [
+        (
+            "data/hulls/base.ship",
+            r#"{"hullId":"base","hullName":"Decoy"}"#,
+        ),
+        (
+            "data/hulls/actual.ship",
+            r#"{"hullId":" base","hullName":"Actual","descriptionId":" desc"}"#,
+        ),
+        (
+            "data/hulls/ship_data.csv",
+            "id,ordnance points,system id,shield type,defense id\nbase,90,sys,PHASE,cloak\n base,30, sys,PHASE, cloak\n",
+        ),
+        ("data/hulls/wing_data.csv", "id,variant\nwing, pilot\n"),
+        (
+            "data/hulls/skins/paint.skin",
+            r#"{"skinHullId":"paint","baseHullId":" base"}"#,
+        ),
+        (
+            "data/strings/descriptions.csv",
+            "id,type,text1\ndesc,SHIP,Decoy\n desc,SHIP,Actual\n",
+        ),
+        ("data/shipsystems/sys.system", r#"{"id":" sys"}"#),
+        ("data/shipsystems/cloak.system", r#"{"id":" cloak"}"#),
+        (
+            "data/variants/pilot.variant",
+            r#"{"variantId":" pilot","hullId":"paint"}"#,
+        ),
+        (
+            "data/variants/decoy.variant",
+            r#"{"variantId":"pilot","hullId":"base"}"#,
+        ),
+        (
+            "data/variants/root.variant",
+            r#"{"variantId":"root","hullId":" base","wings":["wing"]}"#,
+        ),
+    ];
+    for (name, contents) in files {
+        let path = work.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    }
+    let mut root = open(&work);
+    for (kind, id, expected_variant) in [
+        (JointEditKind::Wing, "wing", " pilot"),
+        (JointEditKind::Variant, "root", "root"),
+    ] {
+        root.kind = kind;
+        root.id = id.into();
+        let snapshot = query_joint_edit(&root).unwrap();
+        let hull = snapshot.hull.unwrap();
+        assert_eq!(hull.spec["hullName"], "Actual");
+        assert_eq!(
+            hull.variant_key,
+            json!(["spec", "variant", expected_variant]).to_string()
+        );
+        assert_eq!(
+            hull.display_bindings["system"],
+            json!(["spec", "system", " sys"]).to_string()
+        );
+        assert_eq!(
+            snapshot.bindings["defense"],
+            json!(["spec", "system", " cloak"]).to_string()
+        );
+        if kind == JointEditKind::Variant {
+            assert_eq!(snapshot.bindings["spec"], snapshot.bindings["variant"]);
+            let description = &hull.display_bindings["description"];
+            assert!(description.contains(" desc"));
+            assert!(
+                snapshot
+                    .variants
+                    .contains_key(&json!(["spec", "variant", " pilot"]).to_string())
+            );
+            let report =
+                variant_evaluation::evaluate_variant(&root.session_id, &json!({"id":"root"}))
+                    .unwrap();
+            assert_eq!(report["opTotal"], 30);
+        }
+    }
+    release_project_session(&root.session_id).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn joint_exact_projectile_id_is_shared_by_weapons_and_the_catalog() {
+    let work = project_workspace("joint_exact_projectile");
+    fs::create_dir_all(work.join("data/weapons/proj")).unwrap();
+    fs::write(
+        work.join("data/weapons/weapon_data.csv"),
+        "id,name\nweapon,Weapon\n",
+    )
+    .unwrap();
+    fs::write(
+        work.join("data/weapons/weapon.wpn"),
+        r#"{"id":"weapon","projectileSpecId":" shot","renderHints":["RENDER_LOADED_MISSILES"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        work.join("data/weapons/proj/actual.proj"),
+        r#"{"id":" shot"}"#,
+    )
+    .unwrap();
+    fs::write(
+        work.join("data/weapons/proj/decoy.proj"),
+        r#"{"id":"shot"}"#,
+    )
+    .unwrap();
+    let mut root = open(&work);
+    root.id = "weapon".into();
+    root.kind = JointEditKind::Weapon;
+    let snapshot = query_joint_edit(&root).unwrap();
+    let key = json!(["spec", "projectile", " shot"]).to_string();
+    assert_eq!(snapshot.bindings["projectile"], key);
+    let shot = snapshot
+        .records
+        .iter()
+        .find(|record| record.key == key)
+        .unwrap();
+    assert_eq!(
+        shot.source.as_ref().unwrap().rel_path,
+        "data/weapons/proj/actual.proj"
+    );
+    assert!(
+        shot.referenced_by
+            .iter()
+            .any(|owner| owner == "Weapon:weapon")
+    );
+    let catalog = query_variant_catalog(&root, JointVariantCatalogKind::Weapons, None).unwrap();
+    assert_eq!(
+        catalog.catalog.entries[0].projectile.as_ref().unwrap().id,
+        " shot"
+    );
+    release_project_session(&root.session_id).unwrap();
+    work.close().unwrap();
 }
 
 #[test]

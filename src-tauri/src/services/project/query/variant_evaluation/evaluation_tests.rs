@@ -88,6 +88,109 @@ fn setup(root: &Path) {
     );
 }
 
+fn invalid_hull(hull: &str, skin: &str, field: &str) {
+    let work = project_workspace("joint_invalid_hull");
+    let path = "data/hulls/base.ship";
+    write(&work, path, hull);
+    write(&work, "data/hulls/skins/skin.skin", skin);
+    write(&work, ROOT, r#"{"variantId":"fixture","hullId":"skin"}"#);
+    let manifest = project::open_reader_session(&work, None).unwrap();
+    let root = JointEditRoot {
+        session_id: manifest.session_id,
+        mod_root: manifest.mod_root,
+        kind: JointEditKind::Skin,
+        id: "skin".into(),
+    };
+    for error in [
+        joint_edit::query_joint_edit(&root).unwrap_err(),
+        evaluate_variant(&root.session_id, &json!({"id":"fixture"})).unwrap_err(),
+    ] {
+        assert_eq!(error.code(), "config.shape_invalid");
+        let location = error.diagnostic().location.unwrap();
+        assert_eq!(location.field.as_deref(), Some(field));
+        let expected = if field.starts_with("removeEngineSlots") {
+            "data/hulls/skins/skin.skin"
+        } else {
+            path
+        };
+        assert!(Path::new(location.path.as_ref().unwrap()).ends_with(expected));
+    }
+    release_project_session(&root.session_id).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn joint_invalid_engine_reports_slot_on_both_read_paths() {
+    invalid_hull(
+        r#"{"hullId":"base","engineSlots":[null]}"#,
+        r#"{"skinHullId":"skin","baseHullId":"base","engineSlotChanges":{"0":{"angle":10}}}"#,
+        "engineSlots[0]",
+    );
+}
+
+#[test]
+fn joint_invalid_root_reports_the_candidate_ship_file() {
+    let work = project_workspace("joint_invalid_root");
+    write(&work, "data/hulls/base.ship", r#"{"hullId":"base"}"#);
+    let manifest = project::open_reader_session(&work, None).unwrap();
+    for value in [json!([]), json!(1), json!(false), Value::Null] {
+        let candidate = json!({
+            "root":{"sessionId":manifest.session_id,"modRoot":manifest.mod_root,"kind":"ship","id":"base"},
+            "values":{(json!(["spec","ship","base"]).to_string()):{"state":"present","value":value}},
+            "newSources":[]
+        });
+        let error =
+            joint_edit::query_joint_edit_request(&serde_json::from_value(candidate).unwrap())
+                .unwrap_err();
+        assert_eq!(error.code(), "config.shape_invalid");
+        let location = error.diagnostic().location.unwrap();
+        assert!(Path::new(location.path.as_ref().unwrap()).ends_with("data/hulls/base.ship"));
+    }
+    release_project_session(&manifest.session_id).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn joint_invalid_engine_removal_identifies_the_physical_skin_item() {
+    for value in [json!(false), Value::Null] {
+        invalid_hull(
+            r#"{"hullId":"base","engineSlots":[{}]}"#,
+            &json!({"skinHullId":"skin","baseHullId":"base","removeEngineSlots":[value]})
+                .to_string(),
+            "removeEngineSlots[0]",
+        );
+    }
+}
+
+#[test]
+fn joint_engine_removal_uses_original_indices_and_changes_use_the_compacted_list() {
+    let work = project_workspace("joint_engine_indices");
+    write(
+        &work,
+        "data/hulls/base.ship",
+        r#"{"hullId":"base","engineSlots":[{"id":"A"},{"id":"B"},{"id":"C"},{"id":"D"}]}"#,
+    );
+    write(
+        &work,
+        "data/hulls/skins/skin.skin",
+        r#"{"skinHullId":"skin","baseHullId":"base","removeEngineSlots":[0.0,"2",0,"0.75",4294967296,2147483648,9],"engineSlotChanges":{"+01":{"angle":10}}}"#,
+    );
+    let manifest = project::open_reader_session(&work, None).unwrap();
+    let root = JointEditRoot {
+        session_id: manifest.session_id,
+        mod_root: manifest.mod_root,
+        kind: JointEditKind::Skin,
+        id: "skin".into(),
+    };
+    let hull = joint_edit::query_joint_edit(&root).unwrap().hull.unwrap();
+    assert_eq!(
+        hull.spec["engineSlots"],
+        json!([{"id":"B"},{"id":"D","angle":10}])
+    );
+    release_project_session(&root.session_id).unwrap();
+    work.close().unwrap();
+}
+
 #[test]
 fn evaluates_skin_equipment_and_shared_modules_without_changing_the_source() {
     let work = project_workspace("variant_evaluate");

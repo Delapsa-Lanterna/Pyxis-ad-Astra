@@ -1,38 +1,15 @@
 //! Loaded costs are game values. Editor validity is checked independently so a
 //! lossy conversion can be reported together with the charge that actually applies.
-use crate::domain::schema::{self, csv};
+pub(super) use crate::domain::schema::game_number::{double, number_value};
+use crate::domain::schema::{csv, game_number::json_integer};
 use crate::models::CsvTableKey;
 use serde_json::Value;
 
-pub(super) fn double(text: &str) -> Option<f64> {
-    // Java trims only code points through U+0020 and accepts exactly these special spellings.
-    let raw = text.trim_matches(|ch| ch <= '\u{20}');
-    match raw.trim_prefix(['+', '-']) {
-        "NaN" => return Some(f64::NAN),
-        "Infinity" => {
-            return Some(if raw.starts_with('-') {
-                f64::NEG_INFINITY
-            } else {
-                f64::INFINITY
-            });
-        }
-        _ => {}
-    }
-    schema::numeric_literal(raw.trim_suffix(['f', 'F', 'd', 'D']))
-}
-
-pub(super) fn number_value(value: &Value) -> Option<f64> {
-    value.as_f64().or_else(|| double(value.as_str()?))
-}
-
 pub(super) fn allocation(value: &Value) -> Option<i32> {
-    // JSONObject.getInt takes a Long's low bits. Double and text operands saturate.
     if value.is_null() {
         Some(0)
-    } else if let Some(raw) = value.as_i64() {
-        Some(raw as i32)
     } else {
-        number_value(value).map(|n| n as i32)
+        json_integer(value)
     }
 }
 

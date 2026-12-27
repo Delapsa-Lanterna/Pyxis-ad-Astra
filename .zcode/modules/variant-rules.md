@@ -17,7 +17,7 @@
 - `src-tauri/src/domain/joint_hull.rs`：有序合并的规格值、有效船体及皮肤字段来源。
 - `src-tauri/src/domain/json_composition.rs`：组合字段所属层与原始数组下标。
 - `src-tauri/src/domain/schema.rs`：十进制与十六进制数字字面值读取。
-- `src-tauri/src/domain/schema/`：表格列定义、输入有效性与标签列表读取。
+- `src-tauri/src/domain/schema/`：表格列定义、输入有效性、标签列表与游戏数字读取。
 - `src-tauri/src/domain/variant_modules.rs`：装配模块的物理引用及原版槽位枚举顺序。
 - `src-tauri/src/io/mod.rs`：同一授权根的同步操作租约和读取批次。
 - `src-tauri/src/models/joint_edit.rs`：联合读取快照、字段绑定、装备来源和引用设置。

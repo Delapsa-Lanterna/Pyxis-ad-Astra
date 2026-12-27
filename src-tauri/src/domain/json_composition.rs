@@ -18,8 +18,13 @@ fn resets_array(key: &str, length: usize) -> bool {
 /// Never stringify supplemental scalars to mimic LoadingUtils. The editor must preserve the written
 /// JSON types for validation, value controls and lossless saves, including false, zero and null.
 pub fn merge_game_json(target: &mut Value, incoming: &Value, excluded: &[String]) -> AppResult<()> {
-    let target = target.as_object_mut().expect("game JSON root is an object");
-    for (key, value) in incoming.as_object().expect("game JSON source is an object") {
+    let target = target
+        .as_object_mut()
+        .ok_or_else(|| merge_type_error("$", "object"))?;
+    let incoming = incoming
+        .as_object()
+        .ok_or_else(|| merge_type_error("$", "object"))?;
+    for (key, value) in incoming {
         if excluded.contains(key) {
             continue;
         }
@@ -231,6 +236,19 @@ fn apply_object(local: &mut Value, inherited: &Value, before: &Value, after: &Va
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn joint_invalid_composition_rejects_non_object_roots() {
+        for root in [serde_json::json!([]), Value::Bool(true), Value::Null] {
+            let object = serde_json::json!({"hullId":"base"});
+            for (mut base, layer) in [(root.clone(), object.clone()), (object, root)] {
+                let before = base.clone();
+                let error = merge_game_json(&mut base, &layer, &[]).unwrap_err();
+                assert_eq!(error.code(), "json.merge_type");
+                assert_eq!(base, before);
+            }
+        }
+    }
 
     #[test]
     fn shared_game_merge_cases() {
