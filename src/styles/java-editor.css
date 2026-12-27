@@ -71,7 +71,7 @@
   color: var(--color-primary);
 }
 .code-occurrence {
-  background: var(--color-primary-soft);
+  background-color: color-mix(in srgb, var(--color-editor-selection) 45%, transparent);
 }
 .code-occurrence-declaration {
   border-bottom: 2px solid var(--color-primary);

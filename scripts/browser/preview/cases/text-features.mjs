@@ -143,3 +143,64 @@ async function verifyClipboard(input, menu) {
     await input.evaluate(() => Reflect.deleteProperty(globalThis.navigator, 'clipboard'));
   }
 }
+
+/** @param {import('playwright').Locator} row */
+async function selectionPaint(row) {
+  // The selection sits behind the line. Its computed color alone cannot show whether it was painted over.
+  const shot = await row.screenshot({ scale: 'css', animations: 'disabled' });
+  return row.evaluate(async (element, png) => {
+    const image = await globalThis.createImageBitmap(new Blob([Uint8Array.from(globalThis.atob(png), (c) => c.charCodeAt(0))]));
+    const ctx = new globalThis.OffscreenCanvas(image.width, image.height).getContext('2d', { willReadFrequently: true });
+    const keyword = element.querySelector('.text-token-keyword');
+    if (!ctx || !keyword) throw Error('Expected highlighted Java source');
+    ctx.drawImage(image, 0, 0);
+    const bounds = keyword.getBoundingClientRect();
+    const x = Math.round(bounds.left - element.getBoundingClientRect().left);
+    // The space immediately after "class" and the empty tail of the line have no glyphs.
+    const y = Math.floor(image.height / 2);
+    const inside = ctx.getImageData(Math.round(x + bounds.width + 2), y, 1, 1).data;
+    const outside = ctx.getImageData(image.width - 16, y, 1, 1).data;
+    image.close();
+    /** @param {Uint8ClampedArray} pixel */
+    function luminance(pixel) {
+      const weights = [0.2126, 0.7152, 0.0722];
+      return pixel.reduce((sum, value, i) => {
+        const channel = value / 255;
+        const linear = channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+        return sum + linear * (weights[i] ?? 0);
+      }, 0.05);
+    }
+    /** @param {Uint8ClampedArray} pixel */
+    const contrast = (pixel) => Math.max(luminance(pixel), luminance(inside)) / Math.min(luminance(pixel), luminance(inside));
+    const text = [element, keyword].map((node) => {
+      ctx.fillStyle = globalThis.getComputedStyle(node).color;
+      ctx.fillRect(0, 0, 1, 1);
+      return contrast(ctx.getImageData(0, 0, 1, 1).data);
+    });
+    return { fill: [...inside].slice(0, 3), separation: contrast(outside), text };
+  }, shot.toString('base64'));
+}
+
+/** @param {import('playwright').Locator} input */
+export async function verifyTextSelection(input) {
+  const row = input.locator('.cm-line').first();
+  await input.press('Control+Home');
+  await input.press('Shift+End');
+  assert.equal(await input.evaluate((el) => el.ownerDocument.getSelection()?.toString()), 'class Sample {');
+  const single = await selectionPaint(row);
+  await input.blur();
+  const inactive = await selectionPaint(row);
+  await input.press('Control+Home');
+  await input.press('Control+Shift+End');
+  const multi = await selectionPaint(row);
+  await input.press('Control+Home');
+  const paints = { single, inactive, multi };
+  assert.deepEqual(single.fill, multi.fill, JSON.stringify(paints));
+  assert.notDeepEqual(single.fill, inactive.fill, JSON.stringify(paints));
+  assert.ok(single.separation >= 1.35 && inactive.separation >= 1.2, JSON.stringify(paints));
+  assert.ok(
+    Object.values(paints).every((sample) => Math.min(...sample.text) >= 4.5),
+    JSON.stringify(paints),
+  );
+  return paints;
+}

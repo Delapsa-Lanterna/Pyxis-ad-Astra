@@ -19,6 +19,9 @@ export interface ThemeColorTokens {
   dangerHighlightBorder: string;
   dangerHighlightSoft: string;
   dangerText: string;
+  editorAccent: string;
+  editorSelection: string;
+  editorValue: string;
   faint: string;
   muted: string;
   onPrimary: string;
@@ -60,6 +63,9 @@ export const THEME_TOKEN_MAP = {
   '--color-text-soft': 'textSoft',
   '--color-muted': 'muted',
   '--color-faint': 'faint',
+  '--color-editor-accent': 'editorAccent',
+  '--color-editor-selection': 'editorSelection',
+  '--color-editor-value': 'editorValue',
   '--color-primary': 'primary',
   '--color-primary-hover': 'primaryHover',
   '--color-primary-pressed': 'primaryPressed',
@@ -99,6 +105,7 @@ export const ACCENT_PRESETS: AccentTone[] = [
 export function createThemeColors(hex: string, themeValue: AppTheme): ThemeColorTokens {
   const isDarkTheme = themeValue === 'dark';
   const neutralColors = isDarkTheme ? darkThemeColors(hex) : lightThemeColors(hex);
+  const warning = isDarkTheme ? '#fbbf24' : '#b7791f';
   const primaryHover = mixHex(hex, isDarkTheme ? '#ffffff' : '#000000', isDarkTheme ? 0.18 : 0.12);
   const primaryPressed = mixHex(hex, '#000000', isDarkTheme ? 0.18 : 0.22);
   const primarySoft = mixHex(hex, isDarkTheme ? '#0f1115' : '#ffffff', isDarkTheme ? 0.78 : 0.88);
@@ -117,6 +124,9 @@ export function createThemeColors(hex: string, themeValue: AppTheme): ThemeColor
     dangerHighlightBorder: isDarkTheme ? 'rgba(248, 113, 113, 0.35)' : 'rgba(220, 38, 38, 0.35)',
     dangerHighlightSoft: isDarkTheme ? 'rgba(248, 113, 113, 0.12)' : 'rgba(220, 38, 38, 0.12)',
     dangerText: isDarkTheme ? '#fca5a5' : '#991b1b',
+    editorAccent: editorTint(hex, isDarkTheme ? 188 : 60, 0.5),
+    editorSelection: editorTint(hex, isDarkTheme ? 60 : 210, 0.3),
+    editorValue: isDarkTheme ? warning : '#7c4106',
     faint: neutralColors['--color-faint'],
     muted: neutralColors['--color-muted'],
     onPrimary: '#ffffff',
@@ -139,7 +149,7 @@ export function createThemeColors(hex: string, themeValue: AppTheme): ThemeColor
     surfaceHover: neutralColors['--color-surface-hover'],
     text: isDarkTheme ? '#e6e7eb' : '#1f2328',
     textSoft: neutralColors['--color-text-soft'],
-    warning: isDarkTheme ? '#fbbf24' : '#b7791f',
+    warning,
     warningBackground: isDarkTheme ? '#3b2d13' : '#fff7df',
     warningBorder: isDarkTheme ? '#6b4d16' : '#f4d58d',
   };
@@ -212,6 +222,15 @@ function darkThemeColors(hex: string): NeutralColors {
 function hexToRgba(hex: string, alpha: number): string {
   const rgb = hexToRgb(hex);
   return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${alpha})`;
+}
+
+// Selection is behind every syntax color. Keep the accent's channel differences
+// around separate text and fill levels, even for black or white custom accents.
+function editorTint(hex: string, level: number, strength: number) {
+  const { r, g, b } = hexToRgb(hex);
+  const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const tint = (channel: number) => Math.max(0, Math.min(255, Math.round(level + (channel - luma) * strength)));
+  return rgbToHex(tint(r), tint(g), tint(b));
 }
 
 function mixHex(hex: string, target: string, ratio: number): string {

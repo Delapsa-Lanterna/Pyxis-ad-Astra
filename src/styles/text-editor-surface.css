@@ -43,13 +43,20 @@
   border-color: var(--color-border);
 }
 .text-editor-surface :is(.cm-activeLine, .cm-activeLineGutter) {
-  background: var(--color-primary-soft);
+  background-color: color-mix(in srgb, var(--color-editor-selection) 40%, transparent);
+}
+/* CodeMirror paints the selection behind the line, including the row at the moving end. */
+.text-editor-surface .cm-scroller:has(.cm-selectionBackground) .cm-activeLine:not(.text-editor-error-line) {
+  background-color: transparent;
 }
 .text-editor-surface .cm-cursor {
   border-left-color: var(--color-text);
 }
-.text-editor-surface .cm-editor .cm-scroller .cm-selectionBackground {
-  background: var(--color-primary-soft);
+.text-editor-surface .cm-editor .cm-selectionBackground {
+  background: var(--color-surface-active);
+}
+.text-editor-surface .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+  background: var(--color-editor-selection);
 }
 .text-editor-surface .cm-focused {
   outline: none;
@@ -62,17 +69,16 @@
   background: var(--color-danger-highlight-soft);
 }
 .text-editor-surface .text-token-keyword {
-  color: var(--color-primary);
   font-weight: 600;
 }
 .text-editor-surface .text-token-string {
   color: var(--color-success);
 }
 .text-editor-surface .text-token-value {
-  color: var(--color-warning);
+  color: var(--color-editor-value);
 }
-.text-editor-surface .text-token-type {
-  color: var(--color-primary);
+.text-editor-surface :is(.text-token-type, .text-token-keyword) {
+  color: var(--color-editor-accent);
 }
 .text-editor-surface .text-token-comment {
   color: var(--color-text-soft);
@@ -159,16 +165,17 @@
   border-radius: 4px;
   font: inherit;
 }
-.text-editor-surface .cm-searchMatch {
-  background: var(--color-warning-bg);
+.text-editor-surface .cm-editor .cm-searchMatch {
+  background-color: color-mix(in srgb, var(--color-editor-value) 15%, transparent);
 }
-.text-editor-surface .cm-searchMatch-selected {
-  outline: 1px solid var(--color-primary);
+.text-editor-surface .cm-editor .cm-searchMatch-selected {
+  background-color: transparent;
+  outline: 1px solid var(--color-editor-accent);
 }
 .text-editor-surface .cm-editor:not(:has(.cm-search)) .cm-selectionMatch,
-.text-editor-surface .cm-matchingBracket {
-  background: var(--color-primary-soft);
-  outline: 1px solid var(--color-primary);
+.text-editor-surface .cm-editor .cm-matchingBracket {
+  background-color: color-mix(in srgb, var(--color-editor-selection) 35%, transparent);
+  outline: 1px solid var(--color-editor-accent);
 }
 .text-editor-surface .cm-nonmatchingBracket {
   outline: 1px solid var(--color-danger);

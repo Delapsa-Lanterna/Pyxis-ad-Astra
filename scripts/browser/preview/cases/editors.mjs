@@ -1,7 +1,7 @@
 import { appThemes } from '../../../shared/app-themes.mjs';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { verifyTextFeatures } from './text-features.mjs';
+import { verifyTextFeatures, verifyTextSelection } from './text-features.mjs';
 
 /** @param {import('playwright').Page} page */
 export async function openEditorSample(page) {
@@ -222,6 +222,7 @@ export async function verifyEditors(page, output) {
     for (const theme of appThemes) {
       await page.setViewportSize({ width, height: 900 });
       await page.evaluate((theme) => Reflect.get(globalThis, 'browserWorkspace').setAppearance({ theme }), theme);
+      if (width === 1602) await verifyTextSelection(surface);
       await editor.getByRole('button', { name: '查找与替换', exact: true }).click();
       await editor
         .locator('.code-editor')
@@ -388,6 +389,7 @@ async function verifyTextEditor(page, output) {
     for (const width of [1280, 800]) {
       await page.setViewportSize({ width, height: 900 });
       await page.evaluate((theme) => Reflect.get(globalThis, 'browserWorkspace').setAppearance({ theme }), theme);
+      if (width === 800) await verifyTextSelection(input);
       await frame.getByRole('button', { name: '查找与替换', exact: true }).click();
       await frame
         .locator('.text-editor-page')
