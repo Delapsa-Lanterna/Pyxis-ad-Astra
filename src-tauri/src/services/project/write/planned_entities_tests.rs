@@ -4,6 +4,7 @@ use crate::io::FileChangeSetBuilder;
 use crate::models::AssociatedSpecCreateParams;
 use crate::parsers::game;
 use crate::services::project::open_reader_session;
+use crate::services::project::query::csv_validation::records;
 use crate::services::project::test_support::project_workspace;
 use crate::services::project::write::plan_sources;
 use crate::test_support::TestWorkspace;
@@ -760,6 +761,144 @@ fn renders_one_candidate_for_direct_field_and_structural_edits_in_the_same_csv()
     work.close().unwrap();
 }
 
+const ENGINE: &str = r#"{"style":"LOW_TECH","angle":0,"length":3,"width":2,"location":[0,0]}"#;
+const SKIN: &str = "data/hulls/skins/paint.skin";
+const PAINT: &str =
+    "{skinHullId:'paint',baseHullId:'carrier',hullName:'Paint',engineSlotChanges:{'0':{angle:10}}}";
+
+fn change_engine() -> Value {
+    json!({
+        "operation":"set_field","kind":"skin","id":"paint","field":"/engineSlotChanges/0/angle",
+        "expected":10,"value":35
+    })
+}
+
+#[test]
+fn engine_dependencies_report_the_physical_skin_on_a_fresh_validation() {
+    let work = project_workspace("engine_stored");
+    write(&work, SHIP, "{hullId:'carrier',engineSlots:[]}");
+    write(&work, SKIN, PAINT);
+    let session = open_reader_session(&work, None).unwrap().session_id;
+    let report =
+        records::validate_records(&session, &json!({"kind":"skin","ids":["paint"]})).unwrap();
+    assert_eq!(report["valid"], false);
+    assert_eq!(report["errorCount"], 1);
+    let issue = &report["issues"][0];
+    assert_eq!(issue["path"], "engineSlotChanges[\"0\"]");
+    assert_eq!(issue["location"]["path"], SKIN);
+    assert_eq!(issue["id"], "paint");
+    work.close().unwrap();
+}
+
+#[test]
+fn engine_dependencies_see_the_final_ship_even_when_the_skin_is_not_edited() {
+    let work = project_workspace("engine_closure");
+    let ship = format!("{{hullId:'carrier',engineSlots:[{ENGINE}]}}");
+    write(&work, SHIP, &ship);
+    write(&work, SKIN, PAINT);
+    let session = open_reader_session(&work, None).unwrap().session_id;
+    let remove = json!({
+        "operation":"set_field","kind":"shipSpec","id":"carrier","field":"/engineSlots",
+        "expected":[serde_json::from_str::<Value>(ENGINE).unwrap()],"value":[]
+    });
+    for ops in [
+        vec![change_engine(), remove.clone()],
+        vec![remove.clone(), change_engine()],
+        vec![remove],
+    ] {
+        let mut builder = FileChangeSetBuilder::new(&work).unwrap();
+        let error = plan_sources::stage(&session, &ops, &mut builder).unwrap_err();
+        assert_eq!(error.code(), "config.shape_invalid");
+        assert!(
+            error
+                .field_problems()
+                .iter()
+                .any(|p| p.path == "engineSlotChanges[\"0\"]")
+        );
+        assert!(builder.staged_changes().is_empty());
+        assert_eq!(fs::read_to_string(work.join(SHIP)).unwrap(), ship);
+        assert_eq!(fs::read_to_string(work.join(SKIN)).unwrap(), PAINT);
+    }
+    work.close().unwrap();
+}
+
+#[test]
+fn engine_dependencies_accept_inserting_and_addressing_a_slot_in_one_review() {
+    let work = project_workspace("engine_insert");
+    write(&work, SHIP, "{hullId:'carrier',engineSlots:[]}");
+    write(
+        &work,
+        SKIN,
+        "{skinHullId:'paint',baseHullId:'carrier',hullName:'Paint'}",
+    );
+    let session = open_reader_session(&work, None).unwrap().session_id;
+    let insert = json!({
+        "operation":"set_field","kind":"shipSpec","id":"carrier","field":"/engineSlots",
+        "expected":[],"value":[serde_json::from_str::<Value>(ENGINE).unwrap()]
+    });
+    let set = json!({
+        "operation":"set_field","kind":"skin","id":"paint","field":"/engineSlotChanges",
+        "expectedMissing":true,"value":{"0":{"angle":16}}
+    });
+    for ops in [[insert.clone(), set.clone()], [set, insert]] {
+        let mut builder = FileChangeSetBuilder::new(&work).unwrap();
+        plan_sources::stage(&session, &ops, &mut builder).unwrap();
+        assert_eq!(
+            document(&builder, SKIN)["engineSlotChanges"]["0"]["angle"],
+            16
+        );
+        assert_eq!(document(&builder, SHIP)["engineSlots"][0]["width"], 2);
+    }
+    work.close().unwrap();
+}
+
+#[test]
+fn engine_dependencies_use_the_composed_parent_chain_and_report_its_broken_links() {
+    let work = project_workspace("engine_layers");
+    let root = work.join("mods/patch");
+    let core = work.join("starsector-core");
+    let parent = "data/hulls/skins/parent.skin";
+    write(
+        &core,
+        SHIP,
+        &format!("{{hullId:'carrier',engineSlots:[{ENGINE}]}}"),
+    );
+    write(
+        &core,
+        parent,
+        "{skinHullId:'parent',baseHullId:'carrier',hullName:'Parent'}",
+    );
+    write(&root, parent, "{hullName:'Local'}");
+    write(&root, SKIN, &PAINT.replace("carrier", "parent"));
+    let session = open_reader_session(&root, Some(&work)).unwrap().session_id;
+    let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+    plan_sources::stage(&session, &[change_engine()], &mut builder).unwrap();
+    assert_eq!(builder.staged_changes().len(), 1);
+    assert_eq!(
+        document(&builder, SKIN)["engineSlotChanges"]["0"]["angle"],
+        35
+    );
+    assert_eq!(
+        fs::read_to_string(root.join(parent)).unwrap(),
+        "{hullName:'Local'}"
+    );
+    drop(builder);
+    for (next, code) in [
+        ("paint", "skin.base_cycle"),
+        ("absent", "config.reference_missing"),
+    ] {
+        let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+        let change = json!({
+            "operation":"set_field","kind":"skin","id":"paint","field":"/baseHullId",
+            "expected":"parent","value":next
+        });
+        let error = plan_sources::stage(&session, &[change], &mut builder).unwrap_err();
+        assert_eq!(error.code(), code);
+        assert!(builder.staged_changes().is_empty());
+    }
+    work.close().unwrap();
+}
+
 #[test]
 fn validates_the_final_json_reference_before_delivering_mixed_changes() {
     let work = project_workspace("mixed_weapon_and_projectile");
@@ -781,10 +920,21 @@ fn validates_the_final_json_reference_before_delivering_mixed_changes() {
         "operation":"set_field","kind":"weapon","id":"unit","field":"OPs","expected":3,"value":4
     });
     let mut builder = FileChangeSetBuilder::new(&root).unwrap();
-    let failure =
-        plan_sources::stage(&session, &[cost.clone(), edit("missing")], &mut builder).unwrap_err();
-    assert_eq!(failure.code(), "csv.validation_failed");
-    assert!(builder.staged_changes().is_empty());
+    for ops in [
+        vec![cost.clone(), edit("missing")],
+        vec![edit("missing")],
+        vec![remove("projectile", "old")],
+    ] {
+        let failure = plan_sources::stage(&session, &ops, &mut builder).unwrap_err();
+        assert_eq!(failure.code(), "csv.validation_failed");
+        assert!(
+            failure
+                .field_problems()
+                .iter()
+                .any(|issue| issue.code == "csv.projectile_missing")
+        );
+        assert!(builder.staged_changes().is_empty());
+    }
     let (review, _, _) = plan_sources::stage(
         &session,
         &[edit("new"), remove("projectile", "old"), cost],

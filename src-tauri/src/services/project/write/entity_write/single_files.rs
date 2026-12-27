@@ -8,11 +8,9 @@ use crate::models::{
     EntityEditTarget, EntityKind, EntityTargetState, JsonFileDelete, JsonFileSave,
     WriteContentTarget, WriteResult,
 };
-use crate::services::project::model::ProjectSession;
 use crate::services::project::query::entity_targets;
-use crate::services::project::sources::{core, json_documents};
+use crate::services::project::sources::json_documents;
 use serde_json::Value;
-use std::collections::BTreeSet;
 use std::path::Path;
 
 pub fn spec_entity_definition(kind: EntityKind) -> AppResult<&'static EntitySpecDefinition> {
@@ -124,90 +122,6 @@ pub(in crate::services::project) fn stage_delete_file(
     builder.text_file(&target.write.rel_path, None)?;
     Ok(())
 }
-pub(in crate::services::project) fn validate_skin_engine_changes_in(
-    session: &ProjectSession,
-    data: &Value,
-) -> AppResult<()> {
-    if data
-        .get("engineSlotChanges")
-        .and_then(Value::as_object)
-        .is_none_or(|changes| changes.is_empty())
-    {
-        return Ok(());
-    }
-    let ships = session
-        .manifest
-        .starsector_root
-        .as_deref()
-        .map(core::load_core_ship_files)
-        .transpose()?;
-    let skins = session
-        .manifest
-        .starsector_root
-        .as_deref()
-        .map(core::load_core_skin_files)
-        .transpose()?;
-    let mut id = data["baseHullId"].as_str().ok_or_else(|| {
-        AppError::message("config.missing_field", "缺少 baseHullId").at_field("baseHullId")
-    })?;
-    let mut layers = vec![data];
-    let mut seen = BTreeSet::new();
-    loop {
-        if !seen.insert(id) {
-            return Err(
-                AppError::message("skin.base_cycle", "循环船体皮肤引用").at_field("baseHullId")
-            );
-        }
-        let skin = session
-            .skin_files
-            .iter()
-            .find(|skin| skin.skin_hull_id == id)
-            .or_else(|| {
-                skins
-                    .as_ref()
-                    .and_then(|skins| skins.iter().find(|skin| skin.skin_hull_id == id))
-            });
-        let Some(skin) = skin else {
-            break;
-        };
-        layers.push(&skin.data);
-        id = skin.data["baseHullId"]
-            .as_str()
-            .expect("loaded skin base ID");
-    }
-    let hull = session
-        .ship_files
-        .get(id)
-        .or_else(|| ships.as_ref().and_then(|ships| ships.get(id)))
-        .ok_or_else(|| {
-            AppError::message("config.reference_missing", format!("找不到基础船体：{id}"))
-                .at_field("baseHullId")
-        })?;
-    let mut count = hull.data["engineSlots"].as_array().map_or(0, Vec::len);
-    for layer in layers.into_iter().rev() {
-        let removed = layer["removeEngineSlots"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_u64)
-            .filter(|index| *index < count as u64)
-            .collect::<BTreeSet<_>>();
-        count -= removed.len();
-        if let Some(changes) = layer["engineSlotChanges"].as_object() {
-            for key in changes.keys() {
-                if !key.parse::<usize>().is_ok_and(|index| index < count) {
-                    return Err(AppError::message(
-                        "config.shape_invalid",
-                        format!("引擎槽索引超出当前船体范围：{key}"),
-                    )
-                    .at_field(format!("engineSlotChanges[{key:?}]")));
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
 pub fn json_file_save_context(
     session: &str,
     kind: EntityKind,

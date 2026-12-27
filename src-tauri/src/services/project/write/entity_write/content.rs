@@ -1,5 +1,5 @@
 use super::descriptions::DescriptionRename;
-use super::{descriptions, single_files, variant_references};
+use super::{descriptions, variant_references};
 use crate::domain::{
     entity_construction, entity_definitions, entity_identity, json_composition, save_edits, schema,
 };
@@ -10,11 +10,14 @@ use crate::models::file_value::Value as FileValue;
 use crate::models::{
     CsvTableKey, EntityEditTarget, EntityIdentityChange, EntityKind, EntityLinkedRecord,
     EntityTargetState, JsonComposition, JsonWriteOptions, SaveEdit, SpecSave, WriteContentTarget,
-    WriteResult,
+    WriteResult, file_content_id,
 };
 use crate::parsers;
 use crate::services::project::model::{self, ProjectSession};
-use crate::services::project::query::{entity_targets, json_layers};
+use crate::services::project::query::{
+    entity_targets, json_layers,
+    skin_engines::{self, CandidateSpecs},
+};
 use crate::services::project::session::{
     csv_tables,
     csv_writes::{CsvTableDraft, PreparedCsvTable},
@@ -46,12 +49,40 @@ pub(in crate::services::project) fn validate_entity_content_in(
     replacing: bool,
     composition: Option<&JsonComposition>,
 ) -> AppResult<()> {
+    let effective = effective_data(data, replacing, composition)?;
+    validate_fields(session, kind, relative, data, &effective)?;
+    if matches!(kind, EntityKind::Ship | EntityKind::Skin) {
+        let field = entity_definitions::entity_spec_definition(kind)
+            .expect("hull kind")
+            .id_field;
+        let id = file_content_id(data[field].as_str(), Path::new(relative));
+        let proposed = CandidateSpecs::from([((kind, id), Some(effective))]);
+        skin_engines::validate_candidates(session, &proposed)?;
+    }
+    Ok(())
+}
+
+pub(in crate::services::project) fn effective_data(
+    data: &Value,
+    replacing: bool,
+    composition: Option<&JsonComposition>,
+) -> AppResult<Value> {
+    let mut composition = composition.cloned().unwrap_or_default();
+    composition.replace |= replacing;
+    json_composition::compose_game_json(&composition, data)
+}
+
+/// Field checks run immediately. Cross-document constraints run once the entire batch is known.
+pub(in crate::services::project) fn validate_fields(
+    session: &ProjectSession,
+    kind: EntityKind,
+    relative: &str,
+    data: &Value,
+    effective: &Value,
+) -> AppResult<()> {
     let Some(definition) = content_schema(kind) else {
         return Ok(());
     };
-    let mut composition = composition.cloned().unwrap_or_default();
-    composition.replace |= replacing;
-    let effective = json_composition::compose_game_json(&composition, data)?;
     let mut issues = Vec::new();
     let mut code = "config.shape_invalid";
     let mut collect = |result: AppResult<()>| {
@@ -64,23 +95,18 @@ pub(in crate::services::project) fn validate_entity_content_in(
     };
     let complete = has_local_id(kind, data);
     if !complete {
-        collect(schema::validate_partial_document(definition, &effective));
+        collect(schema::validate_partial_document(definition, effective));
     } else if matches!(
         kind,
         EntityKind::Faction | EntityKind::Variant | EntityKind::Skin
     ) {
-        collect(schema::validate_document(definition, &effective));
+        collect(schema::validate_document(definition, effective));
     }
     if kind == EntityKind::Weapon && complete && effective.get("specClass").is_some() {
         collect(entity_construction::validate_weapon_editor_spec(
-            &effective,
+            effective,
             &Path::new(&session.manifest.mod_root).join(relative),
             definition,
-        ));
-    }
-    if kind == EntityKind::Skin && effective.get("baseHullId").is_some() {
-        collect(single_files::validate_skin_engine_changes_in(
-            session, &effective,
         ));
     }
     if kind == EntityKind::Ship
@@ -166,7 +192,24 @@ pub(in crate::services::project) struct StagedEntityWrite {
     pub description_rename: Option<DescriptionRename>,
 }
 pub(in crate::services::project) struct ValidatedEntityContent(Value);
-pub(in crate::services::project) fn prepare_entity_content(
+pub(in crate::services::project) fn prepare_candidate(
+    session: &ProjectSession,
+    target: &EntityEditTarget,
+    data: Value,
+    effective: &Value,
+) -> AppResult<ValidatedEntityContent> {
+    validate_fields(
+        session,
+        target.kind,
+        &target.write.rel_path,
+        &data,
+        effective,
+    )
+    .map_err(|error| error.at_path(&target.write.path))?;
+    Ok(ValidatedEntityContent(data))
+}
+
+fn prepare_entity_content(
     session: &ProjectSession,
     target: &EntityEditTarget,
     request: &JsonWrite,
@@ -321,15 +364,16 @@ pub(super) fn write_entity_file<T>(
     let handle = session_handle(session_id)?;
     let mut session = lock_session(&handle)?;
     let composition = json_layers::json_composition(&session, &target.write.rel_path)?;
-    let staged = stage_entity_files(
+    let staged = stage_entity_content(
         &mut session,
         &mut builder,
         target,
         next,
         request,
         options,
-        &composition,
+        Some(&composition),
     )?;
+    let staged = stage_associations(&mut session, &mut builder, staged, options)?;
     let (target, content) = prepare(&staged.identity.after, &staged.document)?;
     let mut result = WriteResult::from_content(builder.apply()?, target, content);
     for output in staged.outputs {
@@ -345,24 +389,12 @@ pub(in crate::services::project) struct PreparedEntity {
     document: JsonSource,
 }
 
-pub(in crate::services::project) fn stage_entity_files(
+pub(in crate::services::project) fn stage_associations(
     session: &mut ProjectSession,
     builder: &mut FileChangeSetBuilder,
-    target: &EntityEditTarget,
-    next: &str,
-    request: &JsonWrite,
+    staged: StagedEntityWrite,
     options: &JsonWriteOptions,
-    composition: &JsonComposition,
 ) -> AppResult<PreparedEntity> {
-    let staged = stage_entity_content(
-        session,
-        builder,
-        target,
-        next,
-        request,
-        options,
-        Some(composition),
-    )?;
     let mut tables = staged.linked_csv.into_iter().collect::<Vec<_>>();
     if let Some(rename) = staged.description_rename {
         csv_tables::ensure_registered_table_rows(session, CsvTableKey::Descriptions)?;

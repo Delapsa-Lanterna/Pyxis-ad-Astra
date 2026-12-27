@@ -47,6 +47,7 @@
 - `src-tauri/src/services/project/query/entities.rs`：本地、引用和原版规格的身份及路径。
 - `src-tauri/src/services/project/query/entity_targets.rs`：正式目标、版本与改名意图。
 - `src-tauri/src/services/project/query/external_records.rs`：对外记录名称和物理种类。
+- `src-tauri/src/services/project/query/skin_engines.rs`：按有效船体和皮肤父链解析引擎槽，并检查候选对现有皮肤的影响。
 - `src-tauri/src/services/project/session.rs`：会话打开、关闭、内容更新与内部登记及就绪访问能力交付。
 - `src-tauri/src/services/project/session/`：会话授权、就绪访问、CSV 正式内容、引用及来源版本管理。
 - `src-tauri/src/services/project/sources/`：原版表格与引用记录。
@@ -118,7 +119,7 @@
 1. 按记录种类和本地 ID 确定目标，创建时补齐身份字段，改名时核对新身份和目标文件名。配置文件按登记键选取固定路径。
 2. 同表的字段修改和行操作共用一份草稿，统一渲染。舰船、武器、战术系统和技能可选择读取或覆盖关联规格，删除行时可明确指定同时移除本地规格。
 3. 规格改名沿用原目录及桌面端的关联表、描述和父装配处理。战役交接清单、目录和 Java 包名，势力交接本地索引及势力争霸配置。
-4. 在独立会话快照上检查候选表格和对应规格，逐项列出变更前后身份、文件路径、关联来源及覆盖范围。移除本地规格时核对恢复生效的来源。全部操作通过后，将候选交给所属计划统一核对并提交。
+4. 在独立会话快照上检查整批候选表格、有效规格及依赖它们的既有记录，逐项列出变更前后身份、文件路径、关联来源及覆盖范围。移除本地规格时核对恢复生效的来源。全部操作通过后，将候选交给所属计划统一核对并提交。
 
 ## 规范
 

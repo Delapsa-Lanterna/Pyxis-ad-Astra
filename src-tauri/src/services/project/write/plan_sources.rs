@@ -1,5 +1,5 @@
 //! Stable source identity across CLI processes. Session IDs and lazy cache state are process-local.
-use super::{planned_csv, planned_entities, planned_json};
+use super::{planned_csv, planned_entities};
 use crate::domain::misc_config::{self, MISC_CONFIG_FILES};
 use crate::errors::{AppError, AppResult};
 use crate::io::{self, FileChangeSetBuilder, FsRootBoundary};
@@ -90,17 +90,12 @@ pub(in crate::services) fn stage(
             ));
         }
     }
-    let (changes, identities) = if structural || tables && files {
+    let (changes, identities) = if structural || files {
         // Share a single candidate snapshot across JSON edits, registrations and CSV fields.
         planned_entities::stage(session, operations, builder)?
     } else if tables {
         (
             planned_csv::stage(session, operations, builder)?,
-            Vec::new(),
-        )
-    } else if files {
-        (
-            planned_json::stage(session, operations, builder)?,
             Vec::new(),
         )
     } else {

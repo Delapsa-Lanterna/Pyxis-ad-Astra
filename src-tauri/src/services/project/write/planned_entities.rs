@@ -8,7 +8,9 @@ use crate::errors::{AppError, AppResult};
 use crate::io::{self, FileChangeSetBuilder, FsRootBoundary};
 use crate::models::{CsvTableKey, EntityIdentityChange, EntityKind};
 use crate::services::project::model::ProjectSession;
-use crate::services::project::query::{csv_validation::records, entities, external_records};
+use crate::services::project::query::{
+    csv_validation::records, entities, external_records, skin_engines,
+};
 use crate::services::project::session::{
     csv_tables, csv_writes::PreparedCsvTable, lock_ready_session, session_handle,
 };
@@ -91,8 +93,49 @@ impl Batch {
         Ok(())
     }
 
-    fn validate(&self, session_id: &str) -> AppResult<()> {
+    fn validate(&mut self, session_id: &str) -> AppResult<()> {
+        skin_engines::validate_candidates(&self.session, &self.specs)?;
+        let mut affected = BTreeSet::new();
+        // Changes to a spec can introduce errors in an otherwise untouched table.
+        // Follow the same registration and reference edges as the saved validation context.
+        for (kind, _) in self.specs.keys() {
+            let consumers: &[CsvTableKey] = match kind {
+                EntityKind::Projectile => &[CsvTableKey::Weapons],
+                EntityKind::Weapon => &[CsvTableKey::Weapons, CsvTableKey::Descriptions],
+                EntityKind::Ship | EntityKind::Skin => &[
+                    CsvTableKey::Ships,
+                    CsvTableKey::Wings,
+                    CsvTableKey::Descriptions,
+                ],
+                EntityKind::Variant => &[
+                    CsvTableKey::Ships,
+                    CsvTableKey::Wings,
+                    CsvTableKey::SimOpponents,
+                ],
+                EntityKind::System => &[
+                    CsvTableKey::ShipSystems,
+                    CsvTableKey::Ships,
+                    CsvTableKey::Descriptions,
+                ],
+                EntityKind::Skill => &[CsvTableKey::Skills],
+                EntityKind::Faction => &[CsvTableKey::Descriptions],
+                EntityKind::Mission => &[],
+            };
+            affected.extend(consumers.iter().copied());
+        }
+        for (key, _) in &self.tables {
+            match key {
+                CsvTableKey::ShipSystems => {
+                    affected.insert(CsvTableKey::Ships);
+                }
+                CsvTableKey::Wings => {
+                    affected.insert(CsvTableKey::SimOpponents);
+                }
+                _ => {}
+            }
+        }
         for (key, after) in &self.tables {
+            affected.remove(key);
             let current = csv_tables::registered_session_table(&self.session, *key)?;
             let before = match &current.source {
                 Some(source) => source.clone(),
@@ -106,6 +149,23 @@ impl Batch {
                 &self.specs,
                 self.proposed_options(*key)?,
             )?;
+        }
+        for key in affected {
+            if !self.session.manifest.table_summaries[&key].available {
+                continue;
+            }
+            csv_tables::ensure_registered_table_rows(&mut self.session, key)?;
+            let table = csv_tables::registered_session_table(&self.session, key)?;
+            if let Some(source) = &table.source {
+                records::validate_csv_with_specs(
+                    session_id,
+                    key,
+                    &source.document,
+                    &source.document,
+                    &self.specs,
+                    self.proposed_options(key)?,
+                )?;
+            }
         }
         Ok(())
     }

@@ -302,6 +302,62 @@ pub(in crate::services::project) fn inherited_spec_paths(
     Ok(available)
 }
 
+/// Resolves physical documents against the same ordered layers for queries and staged checks.
+/// The index belongs to this immutable snapshot and may be reused across a whole dependency walk.
+pub(in crate::services::project) struct EffectiveSpecs<'a> {
+    session: &'a ProjectSession,
+    kind: EntityKind,
+    pub paths: BTreeMap<String, String>,
+    indexed: BTreeMap<&'a str, &'a Value>,
+    layers: JsonLayerBatch,
+}
+
+impl<'a> EffectiveSpecs<'a> {
+    pub fn new(session: &'a ProjectSession, kind: EntityKind) -> AppResult<Self> {
+        let indexed = match kind {
+            EntityKind::Variant => session
+                .variant_files
+                .iter()
+                .map(|file| (file.variant_id.as_str(), &file.data))
+                .collect(),
+            EntityKind::Skin => session
+                .skin_files
+                .iter()
+                .map(|file| (file.skin_hull_id.as_str(), &file.data))
+                .collect(),
+            _ => BTreeMap::new(),
+        };
+        Ok(Self {
+            session,
+            kind,
+            paths: entity_spec_paths(session, kind)?,
+            indexed,
+            layers: JsonLayerBatch::new(session)?,
+        })
+    }
+
+    pub fn read(&mut self, id: &str) -> AppResult<Option<Value>> {
+        // Registration alone does not establish a physical document.
+        let Some(relative) = self.paths.get(id) else {
+            return Ok(None);
+        };
+        let local = self
+            .session
+            .spec_records(self.kind)
+            .and_then(|records| records.get(id))
+            .filter(|record| record.location.source == ResourceSource::Mod)
+            .map(|record| &record.data)
+            .or_else(|| self.indexed.get(id).copied());
+        let mut composition = self.layers.read(relative)?;
+        if local.is_none() && composition.layers.is_empty() {
+            return Ok(None);
+        }
+        composition.replace &= local.is_some();
+        let empty = Value::Object(Default::default());
+        json_composition::compose_game_json(&composition, local.unwrap_or(&empty)).map(Some)
+    }
+}
+
 pub(in crate::services::project) fn query_entity_specs(
     session_id: &str,
     kind: EntityKind,
@@ -310,39 +366,10 @@ pub(in crate::services::project) fn query_entity_specs(
     let handle = session_handle(session_id)?;
     // Project data and source records are shared immutable snapshots. Keep navigation free while composing a large table.
     let session = lock_ready_session(&handle)?.clone();
-    let available = entity_spec_paths(&session, kind)?;
-    let mut layers = JsonLayerBatch::new(&session)?;
-    let indexed = match kind {
-        EntityKind::Variant => session
-            .variant_files
-            .iter()
-            .map(|file| (&file.variant_id, &file.data))
-            .collect::<BTreeMap<_, _>>(),
-        EntityKind::Skin => session
-            .skin_files
-            .iter()
-            .map(|file| (&file.skin_hull_id, &file.data))
-            .collect(),
-        _ => BTreeMap::new(),
-    };
-    let empty = Value::Object(Default::default());
+    let mut specs = EffectiveSpecs::new(&session, kind)?;
     let result = ids
         .iter()
-        .map(|id| {
-            // Only physical records establish existence; CSV registration supplies no spec content.
-            let Some(relative) = available.get(id) else {
-                return Ok(None);
-            };
-            let local = session
-                .spec_records(kind)
-                .and_then(|records| records.get(id))
-                .filter(|record| record.location.source == ResourceSource::Mod)
-                .map(|record| &record.data)
-                .or_else(|| indexed.get(id).copied());
-            let mut composition = layers.read(relative)?;
-            composition.replace &= local.is_some();
-            json_composition::compose_game_json(&composition, local.unwrap_or(&empty)).map(Some)
-        })
+        .map(|id| specs.read(id))
         .collect::<AppResult<Vec<_>>>()?;
     let active = session_handle(session_id)?;
     let current = lock_ready_session(&active)?;

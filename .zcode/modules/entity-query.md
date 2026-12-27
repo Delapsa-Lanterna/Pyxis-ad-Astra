@@ -16,6 +16,7 @@
 - `src-tauri/src/services/project/query/external_records.rs`：外部实体类别、来源选择、过滤、排序、统计、分页、批量读取与字段比较。
 - `src-tauri/src/services/project/query/relations.rs`：字段来源、实体引用与影响、图片检查与使用位置的查询入口。
 - `src-tauri/src/services/project/query/relations/`：来源层定位、结构化引用提取、依赖遍历与图片元数据投影。
+- `src-tauri/src/services/project/query/skin_engines.rs`：按有效船体和皮肤父链解析引擎槽，并检查候选对现有皮肤的影响。
 - `src/services/entity-query.service.ts`：实体定位目录、实体字段投影、详情、列表、目标及身份意图的查询定义与失效选择。
 
 ### 消费
@@ -62,6 +63,7 @@
 - EntityListEntry 交付正式列表内容，查询按资源产品和批量目标共同装配 EntityData。
 - 实体查询拥有参数、返回和失效规则，会话缓存拥有共享请求和就绪结果。
 - 实际规格身份索引按当前 Mod、引用及原版优先级合并，候选筛选与 CSV 规格校验共用该索引，存在性与业务登记行分别表达。
+- 引擎槽检查沿组合后的皮肤父链回到基础船体，再依次移除槽位并核对变动索引。缺失父引用和循环引用交付字段问题。
 - 实际编辑目标与身份意图通过实时查询交付，详情与列表消费各自缓存。
 - 读取接纳归正式票据，资源引用按实体来源由所属资源能力构造。
 

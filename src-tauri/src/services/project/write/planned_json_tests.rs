@@ -1,9 +1,10 @@
-use super::stage;
+use crate::errors::AppResult;
 use crate::io::FileChangeSetBuilder;
 use crate::parsers::game;
 use crate::services::project::open_reader_session;
 use crate::services::project::session::{lock_ready_session, session_handle};
 use crate::services::project::test_support::project_workspace;
+use crate::services::project::write::planned_entities;
 use crate::test_support::TestWorkspace;
 use serde_json::{Value, json};
 use std::fs;
@@ -21,6 +22,14 @@ const STRINGS: &str = "data/strings/strings.json";
 const SETTINGS: &str = "data/config/settings.json";
 const MISSION: &str = "data/missions/unit/descriptor.json";
 const TEXT: &str = "data/missions/unit/mission_text.txt";
+
+fn stage(
+    session: &str,
+    operations: &[Value],
+    builder: &mut FileChangeSetBuilder,
+) -> AppResult<Vec<Value>> {
+    planned_entities::stage(session, operations, builder).map(|(review, _)| review)
+}
 
 fn write(root: &Path, relative: &str, text: &str) {
     let path = root.join(relative);

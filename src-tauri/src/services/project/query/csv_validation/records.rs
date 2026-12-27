@@ -10,10 +10,10 @@ use crate::models::{CsvTableKey, EntityKind};
 use crate::parsers;
 use crate::services::project::definitions::entity_definitions as definitions;
 use crate::services::project::model::{self, MISSION_LIST_REL_PATH};
-use crate::services::project::query::entities;
 use crate::services::project::query::entity_records::{self, Collection};
 use crate::services::project::query::external_records::{self, KINDS, Kind};
 use crate::services::project::query::json_layers::JsonLayerBatch;
+use crate::services::project::query::{entities, skin_engines};
 use crate::services::project::session::{csv_tables, lock_ready_session, session_handle};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -183,7 +183,18 @@ pub(crate) fn validate_records(session_id: &str, input: &Value) -> AppResult<Val
                     outcome = layers.read(path).and_then(|composition| {
                         let effective = json_composition::compose_game_json(&composition, data)?;
                         let complete = data[id_field].as_str().is_some_and(|id| !id.is_empty());
-                        report.file(name, kind, id, path, &effective, complete)
+                        report.file(name, kind, id, path, &effective, complete)?;
+                        if kind == EntityKind::Skin
+                            && let Err(error) = skin_engines::validate(&snapshot, &effective)
+                        {
+                            for problem in error.at_path(path).field_problems() {
+                                let mut issue = serde_json::to_value(problem)?;
+                                issue["kind"] = name.into();
+                                issue["id"] = id.into();
+                                report.issues.push(issue);
+                            }
+                        }
+                        Ok(())
                     });
                 });
                 outcome?;

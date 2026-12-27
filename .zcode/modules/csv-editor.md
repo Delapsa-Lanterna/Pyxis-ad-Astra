@@ -43,6 +43,7 @@ CSV 文档编辑模块管理整表文件的领域规则、运行态、展示、�
 - `src-tauri/src/services/project/query/entity_targets.rs`：实际编辑目标、身份意图及正式版本范围。
 - `src-tauri/src/services/project/query/external_records.rs`：外部记录种类及命名参数校验。
 - `src-tauri/src/services/project/query/json_layers.rs`：校验消费的正式有序内容组合来源。
+- `src-tauri/src/services/project/query/skin_engines.rs`：按有效船体和皮肤父链解析引擎槽，并检查候选对现有皮肤的影响。
 - `src-tauri/src/services/project/query/source_catalog/values.rs`：校验消费的完整引用候选。
 - `src-tauri/src/services/project/resources/table_references.rs`：行预览与来源选项的授权图片及显示名称。
 - `src-tauri/src/services/project/session/`：会话授权、就绪访问、CSV 正式内容、引用及来源版本管理。
@@ -151,7 +152,7 @@ CSV 文档编辑模块管理整表文件的领域规则、运行态、展示、�
 1. 字段说明按记录种类读取已注册列或展开引用后的文件字段。记录校验选择当前项目的全部种类、一个种类或该种类中的指定 ID。
 2. 表格读取正式行与同次原文，按实际身份请求所需的实体、候选、图片和脚本，再检查列、重复身份、单元格及字段关系。文件按有序来源组合内容，战役按清单读取描述和正文。
 3. 结果交付已查记录数、错误与提醒、未命中 ID 及具体位置。表格位置采用实际存在的最后一个同名格，分别交付单元格值与原始写法。
-4. 外部字段修改按表核对会话根、版本与唯一业务行，逐格比对期望值，和实体行补丁共用一次渲染。原表按原来源检查，输出按同批暂存的规格、战术系统和联队登记检查，新增阻断问题交付待提交内容的位置。
+4. 外部字段修改按表核对会话根、版本与唯一业务行，逐格比对期望值，和实体行补丁共用一次渲染。原表按原来源检查，输出及受影响的既有表格按同批暂存的规格、战术系统和联队登记检查，新增阻断问题交付待提交内容的位置。
 5. 全部表通过后，按请求顺序交付字段前后值与文件路径，将实际输出交给同一变更集，落盘与会话接纳由提交动作完成。
 
 ### 网格图片路径缩略图

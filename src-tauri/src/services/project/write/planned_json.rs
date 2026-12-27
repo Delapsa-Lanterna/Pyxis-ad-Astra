@@ -9,7 +9,6 @@ use crate::models::file_content::JsonSource;
 use crate::models::{EntityKind, MiscConfigKind, file_content_id};
 use crate::parsers;
 use crate::services::project::model::ProjectSession;
-use crate::services::project::session::{lock_ready_session, session_handle};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -48,7 +47,6 @@ fn validate(
     local: &Value,
     before: &Value,
     after: &Value,
-    replacing: bool,
 ) -> AppResult<()> {
     match target.kind {
         Kind::ModInfo => schema::validate_document_change(
@@ -64,14 +62,7 @@ fn validate(
             &target.composition,
         ),
         Kind::Entity(kind @ (EntityKind::Variant | EntityKind::Faction | EntityKind::Skin)) => {
-            content::validate_entity_content_in(
-                session,
-                kind,
-                &target.path,
-                local,
-                replacing,
-                Some(&target.composition),
-            )
+            content::validate_fields(session, kind, &target.path, local, after)
         }
         Kind::Entity(kind) => schema::validate_document_change(
             parsers::bundled_schema(schema::entity_schema_id(kind)),
@@ -152,9 +143,7 @@ fn prepare(
         }
     }
     let candidate = candidate.as_ref().unwrap_or(&after);
-    validate(
-        session, target, &local, candidate, &before, &after, replacing,
-    )?;
+    validate(session, target, &local, candidate, &before, &after)?;
     Ok((
         document::render(source, &local, candidate)?,
         replacing,
@@ -214,42 +203,6 @@ fn mission(
         output.push((text, value.into()));
     }
     Ok(())
-}
-
-/// Stage one result per physical file. Publication, version rechecks and session acceptance
-/// belong to the caller's transaction, so previews also work with an unowned reader session.
-pub(in crate::services) fn stage(
-    session_id: &str,
-    operations: &[Value],
-    builder: &mut FileChangeSetBuilder,
-) -> AppResult<Vec<Value>> {
-    if operations.is_empty() {
-        return Err(invalid("Expected at least one JSON field edit"));
-    }
-    let handle = session_handle(session_id)?;
-    let mut snapshot = lock_ready_session(&handle)?.clone();
-    if !io::same_physical_path(builder.root(), Path::new(&snapshot.manifest.mod_root)) {
-        return Err(AppError::message(
-            "session.mod_root_mismatch",
-            "JSON plan belongs to a different project",
-        ));
-    }
-    io::verify_versions(
-        &snapshot.manifest.mod_root,
-        &snapshot.manifest.base_versions,
-    )?;
-    let mut review = vec![Value::Null; operations.len()];
-    let mut staged = FileChangeSetBuilder::new(builder.root())?;
-    stage_documents(
-        &mut snapshot,
-        &mut Targets::default(),
-        operations.iter().enumerate(),
-        &mut staged,
-        &mut review,
-        &mut BTreeMap::new(),
-    )?;
-    builder.append_staged(staged)?;
-    Ok(review)
 }
 
 /// Record each document's final effective fields for same-plan CSV references.

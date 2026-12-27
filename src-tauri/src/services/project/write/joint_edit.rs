@@ -21,7 +21,10 @@ use crate::models::{
 };
 use crate::parsers;
 use crate::services::project::model::{self, SessionCsvRow};
-use crate::services::project::query::joint_edit;
+use crate::services::project::query::{
+    joint_edit,
+    skin_engines::{self, CandidateSpecs},
+};
 use crate::services::project::session::{
     csv_tables, csv_writes::CsvTableDraft, lock_ready_session, session_handle,
 };
@@ -262,6 +265,7 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
     let mut builder = FileChangeSetBuilder::new(Path::new(&snapshot.root.mod_root))?;
     let mut session = lock_ready_session(&handle)?;
     let mut prepared_contents = BTreeMap::new();
+    let mut hulls = CandidateSpecs::new();
     let mut issues = Vec::new();
     let mut failure_code = "config.shape_invalid";
     for (key, request) in &mut documents {
@@ -276,14 +280,28 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
         if matches!(record.value, JointValue::Missing) {
             *request = complete_new_spec(request, target.kind, &target.id)?;
         }
-        match content::prepare_entity_content(
-            &session,
-            target,
-            request,
-            &input.json_write,
+        let data = request.content.to_json()?;
+        let effective = content::effective_data(
+            &data,
+            input.json_write.replaces(&target.write.rel_path),
             record.composition.as_ref(),
-        ) {
+        )?;
+        // Field-only writes still work from a captured joint snapshot when a game
+        // directory goes offline. Re-open dependencies only for changed engine layouts.
+        let needs_engines = match (&record.value, target.kind) {
+            (JointValue::Present(previous), EntityKind::Ship) => {
+                let before = content::effective_data(previous, false, record.composition.as_ref())?;
+                before["engineSlots"] != effective["engineSlots"]
+                    || before["hullId"] != effective["hullId"]
+            }
+            (_, EntityKind::Ship | EntityKind::Skin) => true,
+            _ => false,
+        };
+        match content::prepare_candidate(&session, target, data, &effective) {
             Ok(content) => {
+                if needs_engines {
+                    hulls.insert((target.kind, target.id.clone()), Some(effective));
+                }
                 prepared_contents.insert(key.clone(), content);
             }
             Err(error) => {
@@ -300,6 +318,7 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
             issues,
         });
     }
+    skin_engines::validate_candidates(&session, &hulls)?;
     let mut saved = snapshot.clone();
     let mut tables = BTreeMap::<CsvTableKey, CsvTableDraft>::new();
     let mut identities = Vec::new();

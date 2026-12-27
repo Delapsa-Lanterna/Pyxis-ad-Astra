@@ -178,7 +178,7 @@ impl Batch {
         if op.action == Action::Rename {
             self.remove_spec(kind, op.id, &mut review)?;
         }
-        self.specs.insert((kind, op.next.into()), Some(effective));
+
         let options = JsonWriteOptions {
             preserve_structure: true,
             keep_filename: op.keep_filename,
@@ -188,20 +188,33 @@ impl Batch {
             self.save_faction(op, before, intent, request, options)?
         } else {
             self.check_linked_rows(&before, op, &mut review)?;
-            let staged = content::stage_entity_files(
+            let validated = content::prepare_candidate(
+                &self.session,
+                &before,
+                request.content.to_json()?,
+                &effective,
+            )?;
+            let staged = content::stage_validated_entity(
                 &mut self.session,
                 &mut self.builder,
                 &before,
                 op.next,
                 &request,
                 &options,
-                &composition,
+                validated,
+            )?;
+            let staged = content::stage_associations(
+                &mut self.session,
+                &mut self.builder,
+                staged,
+                &options,
             )?;
             for output in staged.outputs {
                 self.queue_table(output)?;
             }
             staged.identity
         };
+        self.specs.insert((kind, op.next.into()), Some(effective));
         self.identities.push(identity);
         Ok(review)
     }
