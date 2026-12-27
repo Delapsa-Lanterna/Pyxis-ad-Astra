@@ -3,6 +3,24 @@ import { renameVariantModules, setVariantModule, variantModuleEntries, variantMo
 import type { JsonValue } from '@/shared/types';
 
 describe('variant module identity', () => {
+  it('uses the first game key in multi-key array items regardless of physical order', () => {
+    for (const item of [
+      { port: 'left', starboard: 'right' },
+      { starboard: 'right', port: 'left' },
+    ]) {
+      expect(variantModuleEntries([item])).toEqual([['starboard', 'right']]);
+      expect(variantModuleSlots(item)).toEqual([
+        ['starboard', 'right'],
+        ['port', 'left'],
+      ]);
+      expect(renameVariantModules({ modules: [item] }, 'left', 'new').modules).toEqual([{ port: 'new', starboard: 'right' }]);
+    }
+  });
+  it('follows the JDK tree bucket root and insertion order for colliding names', () => {
+    const keys = Array.from({ length: 16 }, (_, i) => i.toString(2).padStart(4, '0').replaceAll('0', 'Aa').replaceAll('1', 'BB'));
+    const map = Object.fromEntries(keys.map((key, i) => [key, String(i)]));
+    expect(variantModuleSlots(map).map(([, id]) => Number(id))).toEqual([3, 0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+  });
   it.each([
     [4, [4, 2, 3, 1]],
     [6, [6, 4, 5, 2, 3, 1]],

@@ -1,7 +1,24 @@
-//! Java HashMap iteration is observable when JSONObject is converted into a key.
-use crate::models::file_value::{Text, Value};
+//! Java HashMap key iteration is observable in JSONObject names and refit charges.
+use super::Text;
 use std::cmp::Ordering;
 use std::mem;
+
+/// Java hashes and compares String keys by UTF-16 code unit.
+pub(crate) trait Key {
+    fn utf16(&self) -> impl Iterator<Item = u16> + '_;
+}
+
+impl Key for Text {
+    fn utf16(&self) -> impl Iterator<Item = u16> + '_ {
+        self.iter()
+    }
+}
+
+impl Key for &str {
+    fn utf16(&self) -> impl Iterator<Item = u16> + '_ {
+        self.encode_utf16()
+    }
+}
 
 #[derive(Default, Clone)]
 struct Link {
@@ -10,18 +27,18 @@ struct Link {
     right: Option<usize>,
     red: bool,
 }
-struct Map<'a> {
-    fields: &'a [(Text, Value)],
+struct Map<'a, K, V> {
+    fields: &'a [(K, V)],
     hashes: Vec<u32>,
     links: Vec<Link>,
     bins: Vec<Vec<usize>>,
     trees: Vec<bool>,
 }
-impl Map<'_> {
+impl<K: Key, V> Map<'_, K, V> {
     fn compare(&self, a: usize, b: usize) -> Ordering {
         (self.hashes[a] as i32)
             .cmp(&(self.hashes[b] as i32))
-            .then_with(|| self.fields[a].0.cmp(&self.fields[b].0))
+            .then_with(|| self.fields[a].0.utf16().cmp(self.fields[b].0.utf16()))
     }
     fn rotate(&mut self, root: usize, p: usize, left: bool) -> usize {
         let r = if left {
@@ -200,11 +217,14 @@ impl Map<'_> {
         }
     }
 }
-pub fn order(fields: &[(Text, Value)]) -> Vec<usize> {
+/// Returns the JDK iteration order of a unique list of keys in insertion order.
+pub(crate) fn order<K: Key, V>(fields: &[(K, V)]) -> Vec<usize> {
     let hashes = fields
         .iter()
         .map(|(k, _)| {
-            let h = k.java_hash();
+            let h = k
+                .utf16()
+                .fold(0u32, |h, n| h.wrapping_mul(31).wrapping_add(u32::from(n)));
             h ^ (h >> 16)
         })
         .collect();

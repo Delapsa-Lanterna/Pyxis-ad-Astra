@@ -1,4 +1,5 @@
-use serde_json::Value;
+use crate::models::file_value::java_map;
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 pub fn module_entries(value: Option<&Value>) -> Vec<(String, String)> {
@@ -17,43 +18,47 @@ pub fn module_entries(value: Option<&Value>) -> Vec<(String, String)> {
     }
 }
 
+/// JSONObject.getNames uses HashMap iteration, including early collision resizes.
+pub(crate) fn game_entries(items: &Map<String, Value>) -> Vec<(&str, &Value)> {
+    let entries = items
+        .iter()
+        .map(|(slot, id)| (slot.as_str(), id))
+        .collect::<Vec<_>>();
+    if entries.len() < 2 {
+        return entries;
+    }
+    java_map::order(&entries)
+        .into_iter()
+        .map(|index| entries[index])
+        .collect()
+}
+
 /// HullVariantSpec retains the first slot position and the last assignment.
 /// Physical references remain available to file rename and version tracking.
 pub fn active_modules(value: Option<&Value>) -> Vec<(String, String)> {
-    let Some(Value::Array(items)) = value else {
-        let mut slots = module_entries(value);
-        // JSONObject.getNames follows HashMap bucket order for objects. The stored document stays in file order.
-        if slots.len() > 1 {
-            let mut capacity = 16usize;
-            while slots.len() > capacity * 3 / 4 {
-                capacity *= 2;
+    match value {
+        Some(Value::Object(items)) => game_entries(items)
+            .into_iter()
+            .filter_map(|(slot, id)| Some((slot.to_owned(), id.as_str()?.to_owned())))
+            .collect(),
+        Some(Value::Array(items)) => {
+            let mut order = Vec::new();
+            let mut slots = BTreeMap::new();
+            for item in items.iter().filter_map(Value::as_object) {
+                if let Some((slot, id)) = game_entries(item).first().copied()
+                    && let Some(id) = id.as_str()
+                    && slots.insert(slot, id).is_none()
+                {
+                    order.push(slot);
+                }
             }
-            slots.sort_by_cached_key(|(slot, _)| {
-                let hash = slot.encode_utf16().fold(0u32, |hash, unit| {
-                    hash.wrapping_mul(31).wrapping_add(u32::from(unit))
-                });
-                (hash ^ (hash >> 16)) as usize & (capacity - 1)
-            });
+            order
+                .into_iter()
+                .map(|slot| (slot.to_owned(), slots[slot].to_owned()))
+                .collect()
         }
-        return slots;
-    };
-    let mut order = Vec::new();
-    let mut slots = BTreeMap::new();
-    for (slot, id) in items
-        .iter()
-        .filter_map(Value::as_object)
-        .filter_map(|item| item.iter().next())
-    {
-        if let Some(id) = id.as_str()
-            && slots.insert(slot, id).is_none()
-        {
-            order.push(slot);
-        }
+        _ => Vec::new(),
     }
-    order
-        .into_iter()
-        .map(|slot| (slot.clone(), slots[slot].to_owned()))
-        .collect()
 }
 
 #[cfg(test)]

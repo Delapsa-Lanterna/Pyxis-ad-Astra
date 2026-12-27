@@ -1,12 +1,14 @@
 import { isRowData } from '@/shared/lib/row-data';
 import type { JsonValue, RowData } from '@/shared/types';
+import { javaMapEntries } from './java-map';
 
 export function variantModuleEntries(value: JsonValue | undefined): Array<[string, string]> {
   const slots = new Map<string, string>();
   // HullVariantSpec keeps the first insertion position and the last ID for repeated slots.
   for (const item of Array.isArray(value) ? value : [value]) {
     if (!isRowData(item)) continue;
-    for (const [slot, id] of Object.entries(item)) {
+    const entries = Object.entries(item);
+    for (const [slot, id] of Array.isArray(value) ? javaMapEntries(entries) : entries) {
       if (typeof id === 'string') slots.set(slot, id);
       if (Array.isArray(value)) break;
     }
@@ -17,21 +19,10 @@ export function variantModuleEntries(value: JsonValue | undefined): Array<[strin
 /** Order displayed by the game. File operations keep the original entry order. */
 export function variantModuleSlots(value: JsonValue | undefined): Array<[string, string]> {
   const entries = variantModuleEntries(value);
-  return isRowData(value) ? sortVariantSlots(entries) : entries;
+  return isRowData(value) ? javaMapEntries(entries) : entries;
 }
 
-/** Sorts a fresh list of slot entries in place, in the game's HashMap iteration order. */
-export function sortVariantSlots<T>(entries: Array<[string, T]>): Array<[string, T]> {
-  // Java hashes UTF-16 units. A stable sort retains insertion order inside a bucket.
-  let capacity = 16;
-  while (entries.length > capacity * 0.75) capacity *= 2;
-  function bucket(slot: string) {
-    let hash = 0;
-    for (let i = 0; i < slot.length; i++) hash = (Math.imul(hash, 31) + slot.charCodeAt(i)) | 0;
-    return (hash ^ (hash >>> 16)) & (capacity - 1);
-  }
-  return entries.sort(([left], [right]) => bucket(left) - bucket(right));
-}
+export { javaMapEntries as sortVariantSlots };
 
 export function setVariantModule(data: Readonly<RowData>, slotId: string, id: string): RowData {
   const modules = data.modules;

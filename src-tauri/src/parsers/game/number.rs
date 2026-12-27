@@ -1,6 +1,5 @@
-use crate::models::file_value::{Text, Value};
+use crate::models::file_value::{Text, Value, java_map};
 use crate::parsers::game::java_float;
-use crate::parsers::game::java_map;
 
 pub fn digit(ch: char, radix: u32) -> Option<u32> {
     let n = ch as u32;

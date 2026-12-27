@@ -17,6 +17,7 @@
 
 - `src-tauri/src/models/file_content.rs`：精确文档、布局、完整写入请求及结构编辑协议。
 - `src-tauri/src/models/file_value.rs`：64 位整数、浮点与 UTF-16 文字的精确表示。
+- `src-tauri/src/models/file_value/java_map.rs`：JSON 对象键的 Java 映射遍历顺序。
 
 ### 关联
 

@@ -11,6 +11,9 @@ use std::ops::Range;
 use std::slice::Iter;
 use std::str::EncodeUtf16;
 use std::sync::Arc;
+
+pub(crate) mod java_map;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Error {
     pub code: &'static str,
@@ -116,10 +119,6 @@ impl Text {
         self.as_str()
             .map(str::to_owned)
             .ok_or_else(|| Error::output("UTF-16 text needs an exact caller representation"))
-    }
-    pub fn java_hash(&self) -> u32 {
-        self.iter()
-            .fold(0u32, |h, n| h.wrapping_mul(31).wrapping_add(n as u32))
     }
 }
 impl From<&str> for Text {

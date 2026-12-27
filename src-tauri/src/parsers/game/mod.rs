@@ -1,6 +1,5 @@
 mod document;
 mod java_float;
-mod java_map;
 pub mod number;
 pub mod text;
 
