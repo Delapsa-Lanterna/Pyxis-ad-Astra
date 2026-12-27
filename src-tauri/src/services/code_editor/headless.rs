@@ -8,7 +8,7 @@ use crate::models::file_value;
 use crate::models::{FileEntry, FileKind, windows_path_key};
 use crate::parsers::game::text;
 use crate::services::project;
-use crate::services::project::query::file_browser;
+use crate::services::{query_file_directory, query_file_search};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -173,7 +173,7 @@ fn entries(
         })
         .transpose()?;
     let mut entries = if recursive {
-        let result = file_browser::query_file_search(session, "", directory.as_deref())?;
+        let result = query_file_search(session, "", directory.as_deref())?;
         let matches: BTreeSet<_> = result.matched_paths.into_iter().collect();
         result
             .entries
@@ -181,7 +181,7 @@ fn entries(
             .filter(|entry| matches.contains(&entry.rel_path))
             .collect()
     } else {
-        file_browser::query_file_directory(session, directory.as_deref())?.entries
+        query_file_directory(session, directory.as_deref())?.entries
     };
     entries.retain(|item| visible(&item.rel_path));
     entries.sort_unstable_by(|left, right| left.rel_path.cmp(&right.rel_path));

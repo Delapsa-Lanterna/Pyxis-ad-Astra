@@ -189,7 +189,7 @@ impl SpriteReadBatch {
 
 /// The single source for the project's image type universe: core graphics
 /// scanning filters on it and sprite data URLs take their MIME from it.
-pub(super) fn image_mime_type(extension: &str) -> Option<&'static str> {
+pub(in crate::services::project) fn image_mime_type(extension: &str) -> Option<&'static str> {
     match extension.to_ascii_lowercase().as_str() {
         "png" => Some("image/png"),
         "jpg" | "jpeg" => Some("image/jpeg"),

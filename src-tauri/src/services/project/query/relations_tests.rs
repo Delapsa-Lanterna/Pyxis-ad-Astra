@@ -1,0 +1,560 @@
+use super::{asset_references, explain_source, find_references, inspect_asset, reference_impact};
+use crate::services::project::resources::sprites;
+use crate::services::project::session::{lock_ready_session, session_handle};
+use crate::services::project::test_support::project_workspace;
+#[cfg(windows)]
+use crate::services::project::test_support::release_workspace;
+use crate::services::project::{self, PerformanceTrace};
+use crate::services::project_sync::release_project_session;
+#[cfg(windows)]
+use crate::test_support::TestWorkspace;
+use crate::test_support::{self, work_counts};
+use image::ExtendedColorType;
+use image::codecs::jpeg::JpegEncoder;
+use serde_json::{Value, json};
+use std::fs;
+use std::path::Path;
+use std::slice;
+
+const WEAPONS: &str = "data/weapons/weapon_data.csv";
+
+fn write(root: &Path, relative: &str, text: &str) {
+    let path = root.join(relative);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+fn open(root: &Path, game: Option<&Path>) -> String {
+    project::open_project_session_traced(root, game, &mut PerformanceTrace::new("relations"))
+        .unwrap()
+        .session_id
+}
+
+#[test]
+fn explains_the_winning_row_even_when_its_field_is_missing() {
+    let work = project_workspace("source_explain");
+    let local = work.join("mods/local");
+    write(&local, WEAPONS, "id,range\ngun\n");
+    write(
+        &work.join("starsector-core"),
+        WEAPONS,
+        "id,range\ngun,800\n",
+    );
+    let session = open(&local, Some(&work));
+    let result = explain_source(
+        &session,
+        &json!({"kind":"weapon","id":"gun","field":"range"}),
+    )
+    .unwrap();
+    assert_eq!(result["source"]["kind"], "local");
+    assert_eq!(result["present"], false);
+    assert_eq!(result["layers"][1]["value"], "800");
+    assert!(!result.to_string().contains("source_explain"));
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn a_weapon_has_a_paired_spec_a_projectile_and_two_physical_users() {
+    let work = project_workspace("reference_lookup");
+    write(&work, WEAPONS, "id,name\ngun,Sample\n");
+    write(
+        &work,
+        "data/weapons/gun.wpn",
+        r#"{id:"gun",projectileSpecId:"shot"}"#,
+    );
+    write(&work, "data/weapons/proj/shot.proj", r#"{id:"shot"}"#);
+    write(
+        &work,
+        "data/variants/wing.variant",
+        r#"{variantId:"wing", hullId:"missing",
+        weaponGroups:[{weapons:{left:"gun","B.C":"gun"}}],tags:["gun"]}"#,
+    );
+    let session = open(&work, None);
+    let result = find_references(&session, &json!({"kind":"weapon","id":"gun"})).unwrap();
+    assert_eq!(result["pairs"][0]["kind"], "weaponSpec");
+    assert_eq!(result["outgoing"][0]["target"]["kind"], "projectile");
+    assert_eq!(result["incoming"].as_array().unwrap().len(), 2);
+    let fields = result["incoming"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|edge| edge["field"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert!(fields.contains(&r#"weaponGroups[0]["weapons"]["left"]"#));
+    assert!(fields.contains(&r#"weaponGroups[0]["weapons"]["B.C"]"#));
+    let outbound = find_references(
+        &session,
+        &json!({"kind":"variant","id":"wing","direction":"outgoing"}),
+    )
+    .unwrap();
+    assert_eq!(outbound["outgoing"][0]["missing"], true);
+    assert_eq!(outbound["outgoing"][0]["target"]["id"], "missing");
+    assert_eq!(outbound["incoming"], json!([]));
+    let impact = reference_impact(
+        &session,
+        &json!({"kind":"projectile","id":"shot","depth":2}),
+    )
+    .unwrap();
+    assert_eq!(impact["affected"][0]["record"]["id"], "gun");
+    assert_eq!(impact["affected"][0]["depth"], 1);
+    assert_eq!(impact["affected"][1]["record"]["id"], "wing");
+    assert_eq!(impact["affected"][1]["depth"], 2);
+    assert_eq!(impact["total"], 2);
+    assert_eq!(impact["coverage"]["java"], false);
+    let page = find_references(
+        &session,
+        &json!({"kind":"weapon","id":"gun","direction":"incoming","limit":1}),
+    )
+    .unwrap();
+    assert_eq!(page["total"], 2);
+    assert_eq!(page["truncated"], true);
+    assert_eq!(page["incoming"].as_array().unwrap().len(), 1);
+    let handle = session_handle(&session).unwrap();
+    assert!(
+        lock_ready_session(&handle)
+            .unwrap()
+            .loaded_edit_targets
+            .is_empty()
+    );
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn composition_maps_each_effective_slot_to_its_physical_index_and_owner() {
+    if test_support::isolated_test() {
+        return;
+    }
+    let work = project_workspace("relation_layers");
+    let path = "data/variants/v.variant";
+    for (directory, id, weapon) in [
+        ("starsector-core", "base", "c"),
+        ("first", "upstream", "r"),
+        ("local", "current", "l"),
+    ] {
+        let root = work.join(directory);
+        write(&root, "mod_info.json", &json!({"id":id}).to_string());
+        write(
+            &root,
+            path,
+            &json!({"variantId":"v","hullId":"h","weaponGroups":[{"weapons":{"A.B":weapon}}]})
+                .to_string(),
+        );
+    }
+    let first = open(&work.join("first"), None);
+    let session = open(&work.join("local"), Some(&work));
+    project::set_reference_order(vec![first.clone(), session.clone()]).unwrap();
+    project::set_reference_sources(slice::from_ref(&first)).unwrap();
+    for (index, owner, weapon) in [(0, "core", "c"), (1, "reference", "r"), (2, "local", "l")] {
+        let field = format!(r#"weaponGroups[{index}]["weapons"]["A.B"]"#);
+        let result =
+            explain_source(&session, &json!({"kind":"variant","id":"v","field":field})).unwrap();
+        assert_eq!(result["source"]["kind"], owner);
+        assert_eq!(result["source"]["path"], path);
+        assert_eq!(
+            result["physicalPath"],
+            json!(["weaponGroups", "0", "weapons", "A.B"])
+        );
+        assert_eq!(result["value"], weapon);
+        assert_eq!(result["layers"].as_array().unwrap().len(), 3);
+        assert!(!result.to_string().contains("relation_layers"));
+    }
+    assert_eq!(
+        work_counts::count("read", &work.join("starsector-core").join(path)),
+        1
+    );
+    let local = work.join("local");
+    write(
+        &local,
+        "mod_info.json",
+        &json!({"id":"current","replace":[path]}).to_string(),
+    );
+    release_project_session(&session).unwrap();
+    let session = open(&local, Some(&work));
+    let result = explain_source(
+        &session,
+        &json!({"kind":"variant","id":"v","field":r#"weaponGroups[0].weapons["A.B"]"#}),
+    )
+    .unwrap();
+    assert_eq!(result["value"], "l");
+    assert_eq!(result["source"]["kind"], "local");
+    assert_eq!(
+        result["layers"].as_array().unwrap().last().unwrap()["replace"],
+        true
+    );
+    project::set_reference_sources(&[]).unwrap();
+    for id in [first, session] {
+        release_project_session(&id).unwrap();
+    }
+    work.close().unwrap();
+}
+
+#[test]
+fn reference_priority_is_per_author_and_impact_terminates_cycles() {
+    if test_support::isolated_test() {
+        return;
+    }
+    let work = project_workspace("reference_priority");
+    let owner = work.join("owner");
+    let reference = work.join("upstream");
+    let base = work.join("starsector-core");
+    write(
+        &owner,
+        "data/variants/one.variant",
+        r#"{variantId:"one",hullId:"h",weaponGroups:[{weapons:{A:"gun"}}],modules:{self:"one"}}"#,
+    );
+    write(&reference, "mod_info.json", r#"{id:"upstream"}"#);
+    write(&reference, WEAPONS, "id,name\ngun,A\ngun,B\n");
+    write(
+        &reference,
+        "data/weapons/gun.wpn",
+        r#"{id:"gun",projectileSpecId:"shot"}"#,
+    );
+    write(&base, WEAPONS, "id,name\ngun,Core\n");
+    write(
+        &base,
+        "data/weapons/proj/shot.proj",
+        r#"{id:"shot",behaviorSpec:{projectileSpec:"shot"}}"#,
+    );
+    let session = open(&owner, Some(&work));
+    let upstream = open(&reference, None);
+    project::set_reference_sources(slice::from_ref(&upstream)).unwrap();
+    let query = json!({"kind":"weapon","id":"gun","source":"reference:upstream"});
+    let result = find_references(&session, &query).unwrap();
+    assert_eq!(result["records"].as_array().unwrap().len(), 2);
+    assert_eq!(result["incoming"][0]["author"]["id"], "one");
+    assert_eq!(result["incoming"][0]["duplicates"], 2);
+    assert_eq!(result["outgoing"][0]["target"]["source"]["kind"], "core");
+    let core = find_references(
+        &session,
+        &json!({"kind":"weapon","id":"gun","source":"core"}),
+    )
+    .unwrap();
+    assert_eq!(core["incoming"], json!([]));
+    let impact = reference_impact(
+        &session,
+        &json!({"kind":"projectile","id":"shot","depth":8}),
+    )
+    .unwrap();
+    assert_eq!(impact["total"], 2);
+    assert_eq!(impact["affected"][1]["record"]["id"], "one");
+    project::set_reference_sources(&[]).unwrap();
+    assert_eq!(
+        find_references(&session, &query).unwrap_err().code(),
+        "entity.source_unavailable"
+    );
+    for id in [upstream, session] {
+        release_project_session(&id).unwrap();
+    }
+    work.close().unwrap();
+}
+
+#[test]
+fn source_values_keep_empty_and_json_null_distinct_from_absence() {
+    let work = project_workspace("reference_values");
+    write(&work, WEAPONS, "id,range\ngun,\nrepeat,1\nrepeat,2\n");
+    write(
+        &work,
+        "data/weapons/gun.wpn",
+        r#"{id:"gun",foo:null,labels:{"0":false}}"#,
+    );
+    let session = open(&work, None);
+    for (kind, field, present, expected) in [
+        ("weapon", "range", true, json!("")),
+        ("weaponSpec", "foo", true, Value::Null),
+        ("weaponSpec", "labels[0]", true, json!(false)),
+        ("weaponSpec", "missing", false, Value::Null),
+    ] {
+        let result =
+            explain_source(&session, &json!({"kind":kind,"id":"gun","field":field})).unwrap();
+        assert_eq!(result["present"], present);
+        assert_eq!(result["value"], expected);
+    }
+    let repeated = explain_source(
+        &session,
+        &json!({"kind":"weapon","id":"repeat","field":"range"}),
+    )
+    .unwrap();
+    assert_eq!(repeated["ambiguous"], true);
+    assert!(repeated["source"].is_null());
+    assert_eq!(repeated["layers"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        find_references(&session, &json!({"kind":"weapon","id":"absent"}))
+            .unwrap_err()
+            .code(),
+        "entity.not_found"
+    );
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn schema_uses_keep_dictionary_keys_entry_arrays_and_special_table_rules() {
+    let work = project_workspace("relation_schema");
+    write(
+        &work,
+        "data/world/factions/a.faction",
+        r#"{id:"a",shipRoles:{combat:{includeDefault:true,fallback:"gone",v:1}},knownShips:{hulls:["s"],tags:["other"]}}"#,
+    );
+    write(
+        &work,
+        "data/variants/v.variant",
+        r#"{variantId:"v",hullId:"s",modules:[{L:"v"},{L:"v"}]}"#,
+    );
+    write(
+        &work,
+        "data/hulls/s.ship",
+        r#"{hullId:"s",builtInWeapons:{A:"gun"},builtInMods:["mod"],builtInWings:["wing"]}"#,
+    );
+    write(
+        &work,
+        "data/campaign/sim_opponents.csv",
+        "variant id\nsample_wing\n",
+    );
+    write(&work, "data/strings/descriptions.csv", "id,type\ns,SHIP\n");
+    write(
+        &work,
+        "data/campaign/special_items.csv",
+        "id,plugin,plugin params\npart,com.fs.starfarer.api.campaign.impl.items.GenericSpecialItemPlugin,\" a, b, \"\nignored,other,a\n",
+    );
+    let session = open(&work, None);
+    for (kind, id, expected) in [
+        ("faction", "a", vec!["s", "v"]),
+        ("variant", "v", vec!["s", "v", "v"]),
+        ("shipSpec", "s", vec!["mod", "wing", "gun"]),
+        ("simOpponent", "sample_wing", vec!["sample_wing"]),
+        ("description", "s", vec!["s"]),
+        ("specialItem", "part", vec!["a", "b"]),
+        ("specialItem", "ignored", vec![]),
+    ] {
+        let result = find_references(
+            &session,
+            &json!({"kind":kind,"id":id,"direction":"outgoing"}),
+        )
+        .unwrap();
+        let links = result["outgoing"].as_array().unwrap();
+        assert_eq!(
+            links
+                .iter()
+                .map(|link| link["target"]["id"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            expected,
+            "{kind}"
+        );
+        if kind == "simOpponent" {
+            assert_eq!(links[0]["target"]["kind"], "wing");
+        }
+        if id == "part" {
+            assert_eq!(links[1]["ordinal"], 2);
+        }
+    }
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn assets_resolve_authorized_physical_sources_and_preserve_missing_uses() {
+    let work = project_workspace("relation_media");
+    let local = work.join("mods/local");
+    let path = "graphics/weapons/img.gif";
+    write(
+        &local,
+        "data/weapons/a.wpn",
+        r#"{id:"a",turretSprite:"graphics/weapons/img.gif",hardpointSprite:"graphics/weapons/missing.png",script:"graphics/weapons/img.gif"}"#,
+    );
+    write(
+        &local,
+        "data/hullmods/hull_mods.csv",
+        "id,sprite\nmod,graphics/weapons/img.gif\n",
+    );
+    let gif = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0\x3b";
+    let image = work.join("starsector-core").join(path);
+    fs::create_dir_all(image.parent().unwrap()).unwrap();
+    fs::write(image, gif).unwrap();
+    let session = open(&local, Some(&work));
+    let query = json!({"path":path});
+    let result = inspect_asset(&session, &query).unwrap();
+    assert_eq!(result["source"]["kind"], "core");
+    assert_eq!(result["mimeType"], "image/gif");
+    assert_eq!(result["bytes"], gif.len());
+    assert_eq!(result["width"], 1);
+    assert_eq!(result["height"], 1);
+    assert!(!result.to_string().contains("relation_media"));
+    assert!(!result.to_string().contains("base64"));
+    let uses = asset_references(&session, &query).unwrap();
+    assert_eq!(uses["total"], 2);
+    let absent = json!({"path":"graphics/weapons/missing.png"});
+    assert_eq!(
+        inspect_asset(&session, &absent).unwrap()["diagnostic"]["code"],
+        "resource.missing"
+    );
+    assert_eq!(asset_references(&session, &absent).unwrap()["total"], 1);
+    assert_eq!(
+        inspect_asset(&session, &json!({"path":path,"source":"local"})).unwrap()["found"],
+        false
+    );
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn png_dimensions_follow_the_authorized_reference_and_bad_headers_are_explicit() {
+    if test_support::isolated_test() {
+        return;
+    }
+    let work = project_workspace("relation_png");
+    let owner = work.join("owner");
+    let reference = work.join("reference");
+    let path = "graphics/shared.png";
+    write(
+        &owner,
+        "data/weapons/gun.wpn",
+        r#"{id:"gun",turretSprite:"graphics/shared.png"}"#,
+    );
+    write(&reference, "mod_info.json", r#"{id:"upstream"}"#);
+    write(
+        &reference,
+        "data/weapons/other.wpn",
+        r#"{id:"other",hardpointSprite:"graphics/shared.png"}"#,
+    );
+    write(&reference, "graphics/bad.png", "truncated");
+    // Transparent three-by-two RGBA fixture with a complete compressed image stream.
+    let png: [u8; 68] = [
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 3, 0, 0, 0, 2, 8, 6,
+        0, 0, 0, 157, 116, 102, 26, 0, 0, 0, 11, 73, 68, 65, 84, 120, 156, 99, 96, 192, 5, 0, 0,
+        26, 0, 1, 188, 60, 224, 65, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ];
+    fs::write(reference.join(path), png).unwrap();
+    let session = open(&owner, None);
+    let upstream = open(&reference, None);
+    project::set_reference_sources(slice::from_ref(&upstream)).unwrap();
+    let query = json!({"path":path,"source":"reference:upstream"});
+    for _ in 0..2 {
+        let image = inspect_asset(&session, &query).unwrap();
+        assert_eq!(image["width"], 3);
+        assert_eq!(image["height"], 2);
+        assert_eq!(image["bytes"], png.len());
+        assert_eq!(image["source"]["modId"], "upstream");
+        assert!(image["diagnostic"].is_null());
+    }
+    assert_eq!(sprites::sprite_read_count(&reference.join(path)), 1);
+    assert_eq!(asset_references(&session, &query).unwrap()["total"], 2);
+    assert_eq!(
+        inspect_asset(&session, &json!({"path":"graphics/bad.png"})).unwrap()["diagnostic"]["code"],
+        "resource.invalid_image"
+    );
+    project::set_reference_sources(&[]).unwrap();
+    assert_eq!(
+        inspect_asset(&session, &query).unwrap_err().code(),
+        "entity.source_unavailable"
+    );
+    for id in [session, upstream] {
+        release_project_session(&id).unwrap();
+    }
+    work.close().unwrap();
+}
+
+#[test]
+fn inspection_reads_jpeg_headers_and_diagnoses_broken_or_mislabeled_images() {
+    let work = project_workspace("relation_image_headers");
+    let mut jpeg = Vec::new();
+    JpegEncoder::new(&mut jpeg)
+        .encode(&[64; 18], 2, 3, ExtendedColorType::Rgb8)
+        .unwrap();
+    for name in ["a.jpg", "b.JPEG", "mislabeled.png"] {
+        fs::write(work.join(name), &jpeg).unwrap();
+    }
+    fs::write(work.join("short.gif"), b"GIF89a\x01\0\x02\0").unwrap();
+    fs::write(work.join("empty.gif"), b"GIF87a\0\0\x02\0\0\0\0").unwrap();
+    let session = open(&work, None);
+    for name in ["a.jpg", "b.JPEG"] {
+        let result = inspect_asset(&session, &json!({"path":name})).unwrap();
+        assert_eq!(result["width"], 2);
+        assert_eq!(result["height"], 3);
+        assert_eq!(result["mimeType"], "image/jpeg");
+    }
+    for name in ["short.gif", "empty.gif", "mislabeled.png"] {
+        let result = inspect_asset(&session, &json!({"path":name})).unwrap();
+        assert_eq!(result["found"], true);
+        assert_eq!(result["diagnostic"]["code"], "resource.invalid_image");
+        assert!(result.get("width").is_none());
+        assert!(result.get("height").is_none());
+    }
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn inspection_and_reference_queries_reject_junctions_before_reading_media() {
+    let (work, outside, _) = TestWorkspace::junction("relation_junction", "linked");
+    let work = work.with_cleanup(release_workspace);
+    let image = outside.join("outside.png");
+    fs::write(&image, [137, 80, 78, 71]).unwrap();
+    let session = open(&work, None);
+    let request = json!({"path":"linked/outside.png"});
+    for result in [
+        inspect_asset(&session, &request),
+        asset_references(&session, &request),
+    ] {
+        assert_eq!(result.unwrap_err().code(), "path.link_rejected");
+    }
+    assert_eq!(sprites::sprite_read_count(&image), 0);
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn requests_reject_malformed_paths_limits_and_directions_before_opening_a_session() {
+    for request in [
+        json!({"kind":"variant","id":"v","field":"weapons["}),
+        json!({"kind":"weapon","id":" ","field":"range"}),
+        json!({"kind":"projectile","id":"test","field":" "}),
+    ] {
+        assert_eq!(
+            explain_source("invalid", &request).unwrap_err().code(),
+            "entity.invalid_request"
+        );
+    }
+    for request in [
+        json!({"kind":"weapon","id":"gun","limit":501}),
+        json!({"kind":"weapon","id":"gun","direction":"z"}),
+        json!({"kind":"weapon","id":"gun","direction":null}),
+    ] {
+        assert_eq!(
+            find_references("invalid", &request).unwrap_err().code(),
+            "entity.invalid_request"
+        );
+    }
+    for depth in [0, 9] {
+        assert_eq!(
+            reference_impact(
+                "invalid",
+                &json!({"kind":"weapon","id":"gun","depth":depth})
+            )
+            .unwrap_err()
+            .code(),
+            "entity.invalid_request"
+        );
+    }
+    for path in [
+        "../image.png",
+        "../outside",
+        "C:/image.png",
+        "graphics/../image.png",
+        "graphics/file.java",
+        "",
+    ] {
+        let input = json!({"path":path});
+        for result in [
+            inspect_asset("invalid", &input),
+            asset_references("invalid", &input),
+        ] {
+            assert!(matches!(
+                result.unwrap_err().code(),
+                "entity.invalid_request" | "path.invalid_relative"
+            ));
+        }
+    }
+}

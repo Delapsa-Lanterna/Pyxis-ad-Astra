@@ -2,7 +2,7 @@
 
 ## 定义
 
-实体查询模块交付实体详情、列表、实际编辑目标与身份意图。
+实体查询模块交付实体详情、列表、物理记录检索与比较、字段来源、引用关系、图片使用位置、实际编辑目标与身份意图。
 
 ## 参考
 
@@ -11,25 +11,33 @@
 - `src-tauri/src/commands/entity_query.rs`：实体、目标及身份意图查询 command。
 - `src-tauri/src/services/project/query/entities.rs`：按实际来源装配详情与列表。
 - `src-tauri/src/services/project/query/entity_presentation.rs`：实体是否参与组合的判定及对外内容、目标和资源呈现装配。
-- `src-tauri/src/services/project/query/entity_records.rs`：本地或原版的按列、字段和 ID 投影。
+- `src-tauri/src/services/project/query/entity_records.rs`：按业务身份遍历已授权的物理记录，交付编辑器字段投影与原文定位。
 - `src-tauri/src/services/project/query/entity_targets.rs`：实际编辑目标、身份意图及正式版本范围。
+- `src-tauri/src/services/project/query/external_records.rs`：外部实体类别、来源选择、过滤、排序、统计、分页、批量读取与字段比较。
+- `src-tauri/src/services/project/query/relations.rs`：字段来源、实体引用与影响、图片检查与使用位置的查询入口。
+- `src-tauri/src/services/project/query/relations/`：来源层定位、结构化引用提取、依赖遍历与图片元数据投影。
 - `src/services/entity-query.service.ts`：实体定位目录、实体字段投影、详情、列表、目标及身份意图的查询定义与失效选择。
 
 ### 消费
 
+- `src-tauri/src/domain/csv_column_order.rs`：各业务表的正式列定义与字段来源。
 - `src-tauri/src/domain/entity_definitions.rs`：八种实体的目录、后缀、ID 字段及规格、表格关联登记。
 - `src-tauri/src/domain/entity_identity.rs`：跨编辑器实体 ID、路径与来源范围纯规则。
 - `src-tauri/src/domain/json_composition.rs`：正式 JSON 来源的游戏合并规则。
+- `src-tauri/src/domain/schema.rs`：实体与文件字段定义的对应关系。
 - `src-tauri/src/io/mod.rs`：授权路径、同次字节与版本读取以及变更集能力。
 - `src-tauri/src/models/entity_query.rs`：实体详情、列表请求及返回记录。
 - `src-tauri/src/models/file_content.rs`：精确文档、原始格式、物理 CSV 行格及完整写入请求。
 - `src-tauri/src/models/file_value.rs`：文本物理位置及 UTF-16 列。
+- `src-tauri/src/parsers/field_schema.rs`：已解析嵌套引用的字段定义。
 - `src-tauri/src/parsers/game/`：游戏 JSON/CSV 的正式读取入口、文档方法、数值及文本格式能力。
 - `src-tauri/src/services/project/definitions/entity_definitions.rs`：实体来源、读取准备、刷新与摘要的登记规则。
 - `src-tauri/src/services/project/model.rs`：会话、引用视图、可编辑 CSV 行身份及表格业务元数据。
 - `src-tauri/src/services/project/query/json_layers.rs`：会话所属的正式有序 JSON 来源和版本。
 - `src-tauri/src/services/project/resources/entity_references.rs`：详情、列表资源映射及实际资源来源。
+- `src-tauri/src/services/project/resources/mod.rs`：授权图片引用构造与资源读取批次。
 - `src-tauri/src/services/project/resources/resource_identity.rs`：实体呈现按正式来源接纳资源集合的引用身份。
+- `src-tauri/src/services/project/resources/sprites.rs`：图片类型、授权来源选择与实际媒体读取。
 - `src-tauri/src/services/project/session/`：会话授权、就绪访问、CSV 正式内容、引用及来源版本管理。
 - `src-tauri/src/services/project/sources/`：各类原版规格与已授权来源文档。
 - `src-tauri/src/services/project/versions.rs`：会话已接纳来源的路径凭据投影。
@@ -48,6 +56,8 @@
 - 实体定位目录按会话交付本地业务表行、皮肤、装配、势力、战役和弹体的名称与身份；表行包含所属表和正式行键，按表格和实体变化失效。
 - 实体字段投影按需读取单个已就绪项目的本地或原版物理记录，仅交付身份、名称及选定字段，保留同 ID 的多条业务行和嵌套值。表行使用本地正式行键或原版来源序号，规格、装配、皮肤和势力使用文件身份及相对路径。此读取独立于编辑目标登记、图片解析和快速定位目录。
 - 显式请求本地行键和投影列的原文位置时，使用已接纳的物理记录与该行实际存在的最后一个同名格，交付原文字面量及文本行列。缺失格和未打开的原版来源只提供字段投影。
+- 外部查询消费正式会话的表格、规格与引用快照，业务表登记和对应规格分别投影。来源身份使用来源类别、Mod ID、授权根内的相对路径和适用的行键。
+- 引用查询覆盖已保存的结构化记录、字段声明和专用的游戏引用规则。交付范围标明 Java、自由文本和派生资源等未分析的内容。
 - 实体列表一次准备实际来源和关联记录，前端业务 mapper 交付所属可写快照。
 - EntityListEntry 交付正式列表内容，查询按资源产品和批量目标共同装配 EntityData。
 - 实体查询拥有参数、返回和失效规则，会话缓存拥有共享请求和就绪结果。
@@ -63,6 +73,19 @@
 2. 正式查询定义固定参数、返回、加载与失效规则。
 3. 会话读取捕获参数快照并经 command 调用对应 Rust query。
 4. 消费者按票据接纳只读记录或交接独立可写快照。
+
+### 外部实体查询
+
+1. 外部入口交付已授权会话和结构化参数，实体查询按请求类型校验类别、字段、来源选择和读取范围。
+2. 会话提供有序来源，物理记录读取按业务身份排除注释和无效标识，按选定来源投影请求字段。
+3. 检索按筛选结果统计、排序并截取当前页，批量读取按请求 ID 顺序交付记录与缺失清单，比较按请求字段顺序交付差异。
+
+### 字段来源与关系
+
+1. 查询从已授权会话读取表格、规格和当前可见的来源层。
+2. 字段解释按整行选择或同路径 JSON 组合定位生效值。关系查询按字段声明提取物理位置，按作者可见的来源顺序解析目标。
+3. 直接关系交付配套记录、引用和使用位置。影响查询按反向依赖的最短距离逐层展开。
+4. 图片检查按实际来源读取已授权媒体并返回元数据，图片引用查询按同一来源选择规则匹配声明的图片路径。
 
 ### 失效
 
@@ -81,3 +104,9 @@
 - 实体失效必须核对种类及 ID，空 ID scope 作用于所属种类。
 - 实体请求与返回必须在两端对应，实际目标、身份意图与版本由所属后端正式查询或准备入口交付；前端严禁通过扫描或拼接路径构造实体目标。
 - 来源内容与版本必须共同接纳，任务正文读取共同更新所属目录凭据。
+- 外部检索的有效来源必须按本地、有序引用、原版的优先级逐个 ID 选取，先确定来源再筛选，保留首个命中来源中的同 ID 业务行。全部来源模式按相同顺序保留各层物理记录，指定来源只允许使用该会话已授权的内容。
+- 外部查询必须保留 CSV 原始字段值和 JSON 值类型。批量读取省略缺失字段，比较必须区分字段缺失、显式空值和空字符串，每侧身份必须唯一。
+- 字段解释必须保留获选 CSV 行中的缺列与空字符串差异，同一来源重复命中时交付候选及歧义状态。JSON 数组中的生效下标必须映射到所属来源的物理下标。
+- 直接引用必须保留同一 ID 在不同数组项、字典键和物理行的全部位置，分别标明缺失和重复目标。反向影响按物理记录去重，配套规格与登记行共用依赖层级，交付数量与深度边界。
+- 图片检查仅消费授权根内的图片相对路径，通过正式资源批次取得内容。外部结果交付相对来源、媒体类型、字节数、指纹及从 PNG、JPEG 或 GIF 头部读取的画布尺寸。图片缺失与头部无效分别诊断，缺失图片保留已写入的引用位置。
+- 分页必须保持相同排序值的来源顺序，统计覆盖筛选命中的全部记录。游标必须核对请求、作用域、引用修订、内容版本和下一页位置，跨进程读取同一有效版本时可继续翻页。
