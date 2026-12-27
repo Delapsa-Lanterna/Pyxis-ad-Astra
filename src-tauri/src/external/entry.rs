@@ -1,6 +1,6 @@
 //! Select the process mode and bind adapters to the shared runtime.
 use super::{Failure, Options, Runtime, VERSION, argument, cli, mcp, output};
-use crate::errors::{AppError, AppResult};
+use crate::errors::AppResult;
 use serde_json::json;
 use std::env;
 use std::io::{self, Write};
@@ -39,10 +39,16 @@ fn start(protocol: &str) -> Result<(), Failure> {
     } else {
         cli::run(&mut runtime)
     };
-    let release = runtime.close();
-    if let Err(error) = outcome {
-        release
-            .map_err(|cleanup| AppError::context(format!("{error}; release failed"), cleanup))?;
+    finish(outcome, runtime.close())
+}
+
+pub(super) fn finish(outcome: Result<(), Failure>, release: AppResult<()>) -> Result<(), Failure> {
+    if let Err(mut error) = outcome {
+        if let Err(cleanup) = release {
+            // The request may already have committed. Keep its receipt and
+            // recovery instructions even if shutting down also fails.
+            error.0["releaseError"] = json!(cleanup);
+        }
         return Err(error);
     }
     release.map_err(Failure::from)

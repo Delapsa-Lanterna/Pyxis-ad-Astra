@@ -1,4 +1,5 @@
-use super::{Access, Options, capabilities, output, scope_error};
+use super::{Access, Options, capabilities, entry, output, scope_error};
+use crate::errors::AppError;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
@@ -45,6 +46,26 @@ fn a_failed_output_preserves_the_publication_state_without_replaying_it() {
     assert_eq!(result["committedStage"], "history");
     assert_eq!(result["committed"], true);
     assert!(result.get("verified").is_none());
+}
+
+#[test]
+fn cleanup_failure_cannot_replace_committed_delivery_details() {
+    let plan = json!({"planId":"4".repeat(64),"committed":true,"verified":true});
+    let write = output::send(&mut [].as_mut_slice(), &plan, false);
+    let cleanup = || Err(AppError::message("test.cleanup", "Session did not close"));
+    let failure = entry::finish(write, cleanup()).unwrap_err().0;
+    assert_eq!(failure["code"], "external.output_failed");
+    assert_eq!(failure["committed"], true);
+    assert_eq!(failure["verified"], true);
+    assert_eq!(failure["committedStage"], "delivery");
+    assert_eq!(failure["planId"], plan["planId"]);
+    assert_eq!(failure["recovery"], "change_verify");
+    assert_eq!(failure["releaseError"]["code"], "test.cleanup");
+    assert_eq!(failure["releaseError"]["message"], "Session did not close");
+    assert_eq!(
+        entry::finish(Ok(()), cleanup()).unwrap_err().0["code"],
+        "test.cleanup"
+    );
 }
 
 #[test]
