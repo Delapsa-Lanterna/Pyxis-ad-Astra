@@ -155,6 +155,23 @@ export function createThemeColors(hex: string, themeValue: AppTheme): ThemeColor
   };
 }
 
+// 按强调色区分编辑器的前景和底色。按钮、标签与弹层共享同一套颜色，保留用户设置的原值。
+export function editorThemeColors(colors: ThemeColorTokens): ThemeColorTokens {
+  const { editorAccent, editorSelection, panel, text } = colors;
+  return {
+    ...colors,
+    primary: editorAccent,
+    onPrimary: panel,
+    primarySoft: mixHex(editorSelection, panel, 0.35),
+    primaryBorder: mixHex(editorAccent, panel, 0.25),
+    primaryHover: mixHex(editorAccent, text, 0.22),
+    primaryPressed: mixHex(editorAccent, text, 0.42),
+    muted: mixHex(colors.muted, colors.textSoft, 0.42),
+    danger: mixHex(colors.danger, colors.dangerText, 0.55),
+    warning: colors.editorValue,
+  };
+}
+
 type NeutralColorName =
   | '--color-bg'
   | '--color-panel'

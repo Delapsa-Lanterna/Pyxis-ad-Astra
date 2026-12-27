@@ -4,7 +4,7 @@ import type { ThemeColorTokens } from '@/domain/settings/theme';
 export function buildThemeOverrides(
   colors: ThemeColorTokens,
   fontFamily: string,
-  appearance: 'application' | 'immersive' = 'application',
+  appearance: 'application' | 'editor' | 'immersive' = 'application',
 ): GlobalThemeOverrides {
   const {
     background,
@@ -162,7 +162,7 @@ export function buildThemeOverrides(
       boxShadowFocus: `inset 0 0 0 1px ${primaryBorder}`,
     },
   };
-  if (appearance === 'application') {
+  if (appearance !== 'immersive') {
     const sizes: GlobalThemeOverrides = {
       common: {
         heightSmall: '30px',

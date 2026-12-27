@@ -1,5 +1,5 @@
 <template>
-  <WindowShell title="文本编辑器">
+  <WindowShell appearance="editor" title="文本编辑器">
     <TextEditorContent />
   </WindowShell>
 </template>

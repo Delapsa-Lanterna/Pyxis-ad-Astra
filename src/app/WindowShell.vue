@@ -20,6 +20,7 @@ import WindowTooltip from '@/app/components/WindowTooltip.vue';
 import zhCN from 'naive-ui/es/locales/common/zhCN';
 import { darkTheme } from 'naive-ui/es/themes';
 import { IMMERSIVE_COLORS } from '@/domain/immersive/appearance';
+import { editorThemeColors } from '@/domain/settings/theme';
 import WindowRuntime from '@/app/WindowRuntime.vue';
 import TitleBar from '@/app/TitleBar.vue';
 import { managedWindowContext, windowModName } from '@/windows/window-context.window';
@@ -35,11 +36,14 @@ import { setRuntimeErrorContext } from '@/app/runtime-error-monitor';
 import { useDraftSessionsStore } from '@/stores/draft-sessions.store';
 import { useSaveCommandStore } from '@/stores/save-command.store';
 
-const props = withDefaults(defineProps<{ mode?: 'main' | 'child'; appearance?: 'application' | 'immersive'; title?: string }>(), {
-  mode: 'child',
-  appearance: 'application',
-  title: '',
-});
+const props = withDefaults(
+  defineProps<{ mode?: 'main' | 'child'; appearance?: 'application' | 'editor' | 'immersive'; title?: string }>(),
+  {
+    mode: 'child',
+    appearance: 'application',
+    title: '',
+  },
+);
 
 const settings = useSettingsStore();
 const workspace = useWorkspaceStore();
@@ -80,7 +84,10 @@ const coreContext = computed(() => {
 useWindowImageRuntimeLifetime();
 const coreSource = useCoreAssetsLifecycle(coreContext, () => settings.savedStarsectorRoot, props.mode);
 useAppSettings(props.mode);
-const colors = computed(() => (props.appearance === 'immersive' ? IMMERSIVE_COLORS : settings.themeColors));
+const colors = computed(() => {
+  if (props.appearance === 'immersive') return IMMERSIVE_COLORS;
+  return props.appearance === 'editor' ? editorThemeColors(settings.themeColors) : settings.themeColors;
+});
 const theme = computed(() => (props.appearance === 'immersive' ? ('dark' as const) : settings.theme));
 const naiveTheme = computed(() => (theme.value === 'dark' ? darkTheme : null));
 useThemeDomEffect(() => ({ colors: colors.value, theme: theme.value }));

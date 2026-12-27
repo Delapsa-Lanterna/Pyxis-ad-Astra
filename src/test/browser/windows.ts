@@ -23,20 +23,14 @@ export async function mountBrowserWindow() {
   await startApplicationLog(pinia);
   startPerformanceMonitor(pinia, settings.performanceMonitorActive);
   const bridge = workspaceClient();
-  const titles = {
-    'code-editor': '代码编辑器',
-    editor: 'Spec 编辑器',
-    'text-editor': '文本编辑器',
-    'immersive-editor': '沉浸式编辑器',
-    'weapon-fire-preview': '开火预览',
-  };
-  const shell =
-    bootstrap.kind === 'main'
-      ? { mode: 'main' as const }
-      : {
-          title: titles[bootstrap.context.kind],
-          appearance: bootstrap.context.kind === 'immersive-editor' ? ('immersive' as const) : ('application' as const),
-        };
+  const children = {
+    'code-editor': { title: '代码编辑器', appearance: 'editor' },
+    editor: { title: 'Spec 编辑器' },
+    'text-editor': { title: '文本编辑器', appearance: 'editor' },
+    'immersive-editor': { title: '沉浸式编辑器', appearance: 'immersive' },
+    'weapon-fire-preview': { title: '开火预览' },
+  } as const;
+  const shell = bootstrap.kind === 'main' ? { mode: 'main' as const } : children[bootstrap.context.kind];
   const app = createApp({
     render: () =>
       h(WindowShell, shell, {

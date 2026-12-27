@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { APP_THEMES } from '@/shared/types';
-import { ACCENT_PRESETS, createThemeColors } from './theme';
+import { ACCENT_PRESETS, createThemeColors, editorThemeColors } from './theme';
 
 function contrast(first: string, second: string) {
   function luminance(hex: string) {
@@ -34,5 +34,18 @@ it.each(APP_THEMES)('keeps source text readable on the page and both selections 
       for (const ink of [colors.text, colors.textSoft, colors.editorAccent, colors.editorValue, colors.success])
         expect(contrast(ink, background), [accent, ink, background].join(' ')).toBeGreaterThanOrEqual(4.5);
     }
+  }
+});
+
+it.each(APP_THEMES)('keeps active editor controls and supporting text legible in %s mode', (theme) => {
+  for (const accent of accents) {
+    const colors = editorThemeColors(createThemeColors(accent, theme));
+    const { primary, primarySoft, panel, panelMuted, onPrimary, muted, danger, warning } = colors;
+    for (const fill of [panel, panelMuted, primarySoft]) {
+      for (const ink of [primary, muted, warning, danger])
+        expect(contrast(ink, fill), [accent, ink, fill].join(' ')).toBeGreaterThanOrEqual(4.5);
+    }
+    for (const fill of [primary, colors.primaryHover, colors.primaryPressed])
+      expect(contrast(onPrimary, fill), [accent, onPrimary, fill].join(' ')).toBeGreaterThanOrEqual(4.5);
   }
 });
