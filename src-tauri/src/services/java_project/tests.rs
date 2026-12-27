@@ -1,6 +1,8 @@
 #![cfg(test)]
 use super::deployment::DEPLOY_LABEL;
 use super::process::JAVA_ENCODING;
+#[cfg(windows)]
+use super::tasks::Task;
 use super::*;
 use crate::models::java_project::GradleProject;
 use crate::models::java_project::{GradleModel, JavaBuildResult, JavaProjectSettings};
@@ -18,6 +20,8 @@ use crate::test_support::work_counts;
 use pyxis_java_analysis::versions::DEFAULT_LANGUAGE;
 use std::env;
 use std::fs;
+#[cfg(windows)]
+use std::fs::File;
 use std::process::Command;
 use std::thread;
 use std::time::Duration;
@@ -545,7 +549,7 @@ fn request_cancellation_waits_for_the_build_descendant_to_release_its_file() {
     let (ready, result) = thread::scope(|scope| {
         let child = scope.spawn(|| {
             tasks::run_process(
-                tasks::Task::external(&entry, &request),
+                Task::external(&entry, &request),
                 Command::new("powershell.exe")
                     .args(["-NoProfile", "-NonInteractive", "-Command", command])
                     .env("PYXIS_LOCK", &lock),
@@ -561,7 +565,7 @@ fn request_cancellation_waits_for_the_build_descendant_to_release_its_file() {
     });
     assert!(ready, "{:?}", fs::read_to_string(&log));
     assert_eq!(result.unwrap_err().code(), "java_project.cancelled");
-    assert!(fs::File::open(lock).is_ok());
+    assert!(File::open(lock).is_ok());
     work.close().unwrap();
 }
 

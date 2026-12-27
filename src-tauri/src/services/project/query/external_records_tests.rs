@@ -1,4 +1,4 @@
-use super::{compare_records, get_records, record_kinds, search_records};
+use super::{compare_records, csv_kind, file_kind, get_records, record_kinds, search_records};
 use crate::domain::entity_definitions::ENTITY_SPEC_DEFINITIONS;
 use crate::models::{InvalidatedResourceScope, ResourceSource};
 use crate::services::project::model::{self, MISSION_LIST_REL_PATH};
@@ -45,13 +45,13 @@ fn field_identity_is_the_original_csv_id() {
 fn advertised_kinds_distinguish_registrations_from_their_specs() {
     assert_eq!(
         record_kinds()
-            .filter(|name| super::file_kind(name).is_some())
+            .filter(|name| file_kind(name).is_some())
             .count(),
         9
     );
     assert_eq!(
         record_kinds()
-            .filter(|name| super::csv_kind(name).is_some())
+            .filter(|name| csv_kind(name).is_some())
             .count(),
         15
     );

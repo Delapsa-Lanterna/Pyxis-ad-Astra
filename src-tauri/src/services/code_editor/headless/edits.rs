@@ -1,3 +1,4 @@
+use super::files::MAX_BYTES;
 use super::{
     DOCUMENT_BYTES, boundary, bytes, decode, decode_text, editable, files, invalid, line_starts,
     resolve,
@@ -429,7 +430,7 @@ pub(crate) fn stage(
     }
     let mut candidate = FileChangeSetBuilder::new(root.root())?;
     let mut budget = ReviewBudget {
-        snapshot_bytes: files::MAX_BYTES,
+        snapshot_bytes: MAX_BYTES,
         characters: 16_384,
         positions: 512,
     };

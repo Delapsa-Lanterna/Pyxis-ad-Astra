@@ -2,7 +2,7 @@ use super::try_claim_project;
 use crate::io::{self, ProjectBridge};
 use crate::test_support::TestWorkspace;
 use serde_json::{Value, json};
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
@@ -430,7 +430,7 @@ fn cancellation_is_sampled_at_publication_and_cannot_revoke_a_committed_write() 
     work.close().unwrap();
 }
 
-fn request_publication(endpoint: &str) -> fs::File {
+fn request_publication(endpoint: &str) -> File {
     let mut pipe = OpenOptions::new()
         .access_mode(FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE)
         .open(endpoint)

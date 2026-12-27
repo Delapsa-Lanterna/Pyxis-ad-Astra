@@ -10,7 +10,7 @@ use std::mem::size_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
-use std::thread;
+use std::thread::Builder;
 
 #[cfg(test)]
 #[path = "mcp_tests.rs"]
@@ -49,6 +49,7 @@ impl Request {
     }
 }
 
+#[derive(Clone, Copy)]
 enum Interruption {
     Disconnect,
     Backpressure,
@@ -410,13 +411,11 @@ pub(super) fn run(runtime: &mut Runtime) -> AppResult<()> {
     let mut protocol = Protocol::default();
     let pending = Arc::clone(&protocol.pending);
     let (sender, receiver) = mpsc::sync_channel(16);
-    let reader = thread::Builder::new()
-        .name("mcp-stdin".into())
-        .spawn(move || {
-            let result = receive(io::stdin().lock(), &sender, &mut protocol, &registry);
-            protocol.interrupt_writes(&registry, Interruption::Disconnect);
-            result
-        })?;
+    let reader = Builder::new().name("mcp-stdin".into()).spawn(move || {
+        let result = receive(io::stdin().lock(), &sender, &mut protocol, &registry);
+        protocol.interrupt_writes(&registry, Interruption::Disconnect);
+        result
+    })?;
     let mut deliver = |value: &Value| -> AppResult<()> {
         serde_json::to_writer(&mut output, value)?;
         writeln!(output)?;
