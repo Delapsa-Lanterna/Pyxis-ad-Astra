@@ -1,5 +1,5 @@
 use super::records::{describe_schema, validate_csv_change, validate_records};
-use super::table::Table;
+use super::table::{Table, take_projected_rows};
 use super::*;
 use crate::domain::csv_column_order;
 use crate::models::file_content::{CsvContent, CsvDocument, Record, RecordKind};
@@ -428,6 +428,130 @@ fn a_changed_missing_projectile_is_a_new_error_on_the_same_weapon() {
     assert_eq!(error.field_problems()[0].code, "csv.projectile_missing");
     assert!(error.field_problems()[0].message.contains("new_missing"));
     release_project_session(&manifest.session_id).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn field_edits_check_only_changed_records_and_keep_physical_error_positions() {
+    let root = project_workspace("csv_change_footprint");
+    let id =
+        open_project_session_traced(&root, None, &mut PerformanceTrace::new("validation.rows"))
+            .unwrap()
+            .session_id;
+    let mut table = String::from("id,name,OPs,OPs\r\n#comment,unchanged,1\r\n\r\n");
+    for index in 0..5000 {
+        table.push_str(&format!("w{index},武器{index},2,3\r\n"));
+    }
+    table.push_str("last,\"line\r\n二🌠\",2,\"3\"\r\nshort,z,5\r\n");
+    let before = document(&table);
+    for (value, invalid) in [("4", false), ("2.5", true)] {
+        let text = table
+            .replace("二🌠\",2,\"3\"", &format!("二🌠\",2,\"{value}\""))
+            .replace("short,z,5", "short,z,7");
+        let after = document(&text);
+        take_projected_rows();
+        let result = validate_csv_change(&id, CsvTableKey::Weapons, &before, &after);
+        let rows = take_projected_rows();
+        assert_eq!(result.is_err(), invalid);
+        if let Err(error) = result {
+            let issues = error.field_problems();
+            assert_eq!(issues.len(), 1);
+            assert_eq!(issues[0].code, "csv.value_invalid");
+            let location = issues[0].location.as_ref().unwrap();
+            assert_eq!((location.line, location.column), (Some(5005), Some(8)));
+            assert!(
+                issues[0].message.starts_with("第 5003 行 / OPs = \"2.5\""),
+                "{}",
+                issues[0].message
+            );
+        }
+        assert_eq!(rows, 4, "two old and two actual rendered records");
+    }
+    release_project_session(&id).unwrap();
+    root.close().unwrap();
+}
+
+#[test]
+fn field_edit_checks_match_the_full_validator_for_short_records_duplicates_and_dependencies() {
+    let work = project_workspace("csv_change_equivalence");
+    let root = work.join("local");
+    fs::create_dir_all(&root).unwrap();
+    fs::create_dir_all(work.join("starsector-core/data")).unwrap();
+    let session = open_project_session_traced(
+        &root,
+        Some(&work),
+        &mut PerformanceTrace::new("validation.delta"),
+    )
+    .unwrap()
+    .session_id;
+    let weapons = "id,name,OPs,OPs\na,A,1,2\na,B,3,1.5\nb,B,4\n#c,C,1\n";
+    let local = "id,demand class\na,b\nb,b\nc,b\n";
+    let descriptions = "id,type,text1\na,SHIP,One\na,WEAPON,Two\n";
+    let mut cases = vec![
+        (
+            CsvTableKey::Commodities,
+            local,
+            local.replace("a,b", "a,c"),
+            true,
+        ),
+        (
+            CsvTableKey::Commodities,
+            local,
+            local.replace("a,b", "a,absent"),
+            false,
+        ),
+        (
+            CsvTableKey::Commodities,
+            local,
+            local.replace("b,b", "x,x"),
+            false,
+        ),
+        (
+            CsvTableKey::Descriptions,
+            descriptions,
+            descriptions.replace("SHIP", "WEAPON"),
+            false,
+        ),
+        (
+            CsvTableKey::Descriptions,
+            descriptions,
+            descriptions.replace("One", "Different"),
+            true,
+        ),
+    ];
+    for (from, to, ok) in [
+        ("a,B,3,1.5", "a,Y,3,1.5", true),
+        ("a,A,1,2", "a,A,1,2.5", false),
+        ("a,B,3,1.5", "a,B,3,2.5", false),
+        ("b,B,4", "b,B,4,4.5", false),
+        ("b,B,4", "b,B,4,5", true),
+        ("b,B,4", "a,B,4", false),
+        ("#c,C,1", "a,C,1", false),
+        ("#c,C,1", "#c,C,1\nb,B,4", false),
+        ("id,name", "id,label", false),
+    ] {
+        cases.push((CsvTableKey::Weapons, weapons, weapons.replace(from, to), ok));
+    }
+    for (key, from, to, ok) in cases {
+        let (before, after) = (document(from), document(&to));
+        let full = records::validate_csv_with_specs(
+            &session,
+            key,
+            &before,
+            &after,
+            &BTreeMap::new(),
+            None,
+        );
+        let fields = validate_csv_change(&session, key, &before, &after);
+        assert_eq!(full.is_ok(), ok, "full baseline: {to}: {full:?}");
+        let problems = |result: AppResult<()>| {
+            result
+                .err()
+                .map(|error| (error.code(), json!(error.field_problems())))
+        };
+        assert_eq!(problems(fields), problems(full), "{key:?}: {to}");
+    }
+    release_project_session(&session).unwrap();
     work.close().unwrap();
 }
 

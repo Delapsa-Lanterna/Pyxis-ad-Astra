@@ -19,6 +19,12 @@ mod records_tests;
 mod relations;
 mod table;
 
+// These ID sets must include the entire staged table and only external saved rows.
+const SELF_REFERENCES: [(CsvTableKey, &str); 2] = [
+    (CsvTableKey::Industries, "csv:industries.id"),
+    (CsvTableKey::Commodities, "csv:commodities.id"),
+];
+
 /// Uses the literal game identity for both checking and selecting a record to edit.
 pub(in crate::services::project) fn business_id(
     table: CsvTableKey,
@@ -176,11 +182,10 @@ pub fn query_csv_validation(
     }
     for source in sources {
         let groups = values::query_source_option_catalog(session_id, &source)?;
-        if let Some(table) = match source.as_str() {
-            "csv:industries.id" => Some(CsvTableKey::Industries),
-            "csv:commodities.id" => Some(CsvTableKey::Commodities),
-            _ => None,
-        } {
+        if let Some((table, _)) = SELF_REFERENCES
+            .into_iter()
+            .find(|(_, name)| *name == source)
+        {
             let session = lock_ready_session(&handle)?;
             let mut external = BTreeSet::new();
             for view in &session.references {

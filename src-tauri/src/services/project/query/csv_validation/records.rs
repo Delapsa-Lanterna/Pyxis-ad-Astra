@@ -311,7 +311,7 @@ pub(crate) fn validate_records(session_id: &str, input: &Value) -> AppResult<Val
                 }
                 if let Some(index) = issue.index {
                     let row = &table.rows[index];
-                    value["row"] = (index + 1).into();
+                    value["row"] = row.number().into();
                     value["id"] = row.id().into();
                     value["value"] = row.text(issue.field).into();
                 }
@@ -465,7 +465,8 @@ pub(crate) fn validate_csv_change(
     before: &CsvDocument,
     after: &CsvDocument,
 ) -> AppResult<()> {
-    validate_csv_with_specs(session_id, table, before, after, &BTreeMap::new(), None)
+    let (previous, candidate) = Table::field_change(table, before, after);
+    validate_tables(session_id, &previous, &candidate, &BTreeMap::new(), None)
 }
 
 /// Compare both versions against a common snapshot, then project the proposed files and registration IDs.
@@ -479,9 +480,19 @@ pub(in crate::services::project) fn validate_csv_with_specs(
 ) -> AppResult<()> {
     let previous = Table::staged(table, before);
     let candidate = Table::staged(table, after);
+    validate_tables(session_id, &previous, &candidate, specs, options)
+}
+
+fn validate_tables(
+    session_id: &str,
+    previous: &Table<'_>,
+    candidate: &Table<'_>,
+    specs: &BTreeMap<(EntityKind, String), Option<Value>>,
+    options: Option<(&str, Vec<String>)>,
+) -> AppResult<()> {
     let mut dependencies = Request::default();
-    dependencies.include(&previous, None);
-    dependencies.include(&candidate, None);
+    dependencies.include(previous, None);
+    dependencies.include(candidate, None);
     for ((kind, _), spec) in specs {
         if let Some(spec) = spec {
             dependencies.include_spec(*kind, spec);
@@ -492,7 +503,7 @@ pub(in crate::services::project) fn validate_csv_with_specs(
     let known = baseline
         .iter()
         .filter(|issue| issue.severity == "error")
-        .map(|issue| (identity(&previous, issue), issue.count))
+        .map(|issue| (identity(previous, issue), issue.count))
         .collect::<HashMap<_, _>>();
     if let Some((source, values)) = options {
         context.sources.insert(source.into(), values);
@@ -511,7 +522,7 @@ pub(in crate::services::project) fn validate_csv_with_specs(
         .filter(|issue| {
             issue.severity == "error"
                 && known
-                    .get(&identity(&candidate, issue))
+                    .get(&identity(candidate, issue))
                     .is_none_or(|count| issue.count > *count)
         })
         .collect::<Vec<_>>();
@@ -520,7 +531,7 @@ pub(in crate::services::project) fn validate_csv_with_specs(
     }
     Err(AppError::Validation {
         code: "csv.validation_failed",
-        issues: locate(&candidate, errors)
+        issues: locate(candidate, errors)
             .into_iter()
             .map(|issue| issue.problem)
             .collect(),

@@ -1,6 +1,6 @@
 //! Validation reads saved and staged rows through the same physical column projection.
 use super::context::{References, description_kinds};
-use super::{business_id, entity_key, relations};
+use super::{SELF_REFERENCES, business_id, entity_key, relations};
 use crate::domain::entity_definitions;
 use crate::domain::schema::csv::{self, Column};
 use crate::errors::AppResult;
@@ -11,7 +11,16 @@ use crate::services::project::session::csv_tables;
 use crate::services::project::sources;
 use serde_json::{Map, Value, json};
 use std::borrow::Cow;
+#[cfg(test)]
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
+
+#[cfg(test)]
+thread_local! {static PROJECTED: Cell<usize> = const {Cell::new(0)};}
+#[cfg(test)]
+pub(super) fn take_projected_rows() -> usize {
+    PROJECTED.take()
+}
 
 pub(super) struct Row<'a> {
     pub index: usize,
@@ -24,6 +33,12 @@ pub(super) struct Row<'a> {
 }
 
 impl Row<'_> {
+    pub fn number(&self) -> usize {
+        // A sparse validation slice has its own indices. Messages and public
+        // results always use the record's position in the complete table.
+        self.source.unwrap_or(self.index) + 1
+    }
+
     pub fn text(&self, field: &str) -> &str {
         self.cells.get(field).and_then(Value::as_str).unwrap_or("")
     }
@@ -68,17 +83,58 @@ impl<'a> Table<'a> {
     }
 
     pub fn staged(key: CsvTableKey, document: &'a CsvDocument) -> Self {
+        Self::staged_rows(key, document, 0..document.content.records.len())
+    }
+
+    fn staged_rows(
+        key: CsvTableKey,
+        document: &'a CsvDocument,
+        indices: impl Iterator<Item = usize>,
+    ) -> Self {
         let header = &document.content.header;
-        let rows = document
-            .content
-            .records
-            .iter()
-            .enumerate()
-            .map(|(index, record)| {
-                let row = sources::project_csv_row(header, record);
-                (Some(index), None, row.is_comment, Cow::Owned(row.data))
-            });
+        let rows = indices.map(|index| {
+            let record = &document.content.records[index];
+            #[cfg(test)]
+            PROJECTED.set(PROJECTED.get() + 1);
+            let row = sources::project_csv_row(header, record);
+            (Some(index), None, row.is_comment, Cow::Owned(row.data))
+        });
         Self::new(key, header, Some(document), rows)
+    }
+
+    /// Compare the rendered records, including short rows and physical duplicate columns.
+    /// Only stable identities make the omitted rows and their duplicate counts invariant.
+    /// Self-referencing tables need the complete candidate ID set.
+    pub fn field_change(
+        key: CsvTableKey,
+        before: &'a CsvDocument,
+        after: &'a CsvDocument,
+    ) -> (Self, Self) {
+        let old = &before.content;
+        let new = &after.content;
+        if !SELF_REFERENCES.iter().any(|(table, _)| *table == key)
+            && old.header == new.header
+            && old.records.len() == new.records.len()
+        {
+            let changed = old
+                .records
+                .iter()
+                .zip(&new.records)
+                .enumerate()
+                .filter_map(|(i, (a, b))| (a != b).then_some(i))
+                .collect::<Vec<_>>();
+            let left = Self::staged_rows(key, before, changed.iter().copied());
+            let right = Self::staged_rows(key, after, changed.into_iter());
+            let stable = left.rows.iter().zip(&right.rows).all(|(a, b)| {
+                a.active == b.active
+                    && a.id() == b.id()
+                    && (key != CsvTableKey::Descriptions || a.text("type") == b.text("type"))
+            });
+            if stable {
+                return (left, right);
+            }
+        }
+        (Self::staged(key, before), Self::staged(key, after))
     }
 
     fn new(
@@ -175,7 +231,7 @@ impl<'a> Table<'a> {
                 };
                 let positions = group
                     .iter()
-                    .map(|index| (index + 1).to_string())
+                    .map(|index| self.rows[*index].number().to_string())
                     .collect::<Vec<_>>()
                     .join("、");
                 issues.push(Problem {
@@ -308,10 +364,7 @@ impl Checks<'_, '_> {
             field,
             code: format!("csv.{code}"),
             severity: if error { "error" } else { "warning" },
-            message: format!(
-                "第 {} 行 / {field} = {value}：{message}",
-                self.row.index + 1
-            ),
+            message: format!("第 {} 行 / {field} = {value}：{message}", self.row.number()),
             count: 1,
             related_id: None,
             excluded_sources: Vec::new(),

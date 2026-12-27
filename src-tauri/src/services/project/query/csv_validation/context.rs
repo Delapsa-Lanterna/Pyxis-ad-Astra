@@ -1,6 +1,6 @@
 //! One request covers all selected rows, including both sides of a proposed edit.
 use super::table::Table;
-use super::{dependent_specs, entity_key, query_csv_validation};
+use super::{SELF_REFERENCES, dependent_specs, entity_key, query_csv_validation};
 use crate::errors::AppResult;
 use crate::models::{CsvTableKey, CsvValidationContext, CsvValidationEntity, EntityKind};
 use serde_json::Value;
@@ -118,11 +118,7 @@ impl<'a> References<'a> {
                 continue;
             }
             // Self references follow the candidate's active rows, never the saved local catalog.
-            let local = matches!(
-                (table.key, source.as_str()),
-                (CsvTableKey::Industries, "csv:industries.id")
-                    | (CsvTableKey::Commodities, "csv:commodities.id")
-            );
+            let local = SELF_REFERENCES.contains(&(table.key, source.as_str()));
             let entries = if local {
                 let external = data
                     .sources
