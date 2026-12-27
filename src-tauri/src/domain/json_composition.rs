@@ -80,6 +80,32 @@ pub fn compose_game_json(composition: &JsonComposition, local: &Value) -> AppRes
     Ok(result)
 }
 
+/// Only the first item of an array actually merged into a previous document
+/// can clear it. Arrays nested inside an array element are copied verbatim.
+pub(crate) fn is_clear_directive(
+    composition: &JsonComposition,
+    local: &Value,
+    owner: usize,
+    path: &[String],
+) -> bool {
+    if owner == 0 || composition.replace || composition.layers.iter().any(|layer| layer.replace) {
+        return false;
+    }
+    let Some((index, parents)) = path.split_last() else {
+        return false;
+    };
+    let data = composition
+        .layers
+        .get(owner)
+        .map_or(local, |layer| &layer.data);
+    index == "0"
+        && parents
+            .iter()
+            .try_fold(data, |object, key| object.as_object()?.get(key))
+            .and_then(Value::as_array)
+            .is_some_and(|items| has_clear_marker(items))
+}
+
 /// Resolves a merged path to a layer index and physical path. The local file
 /// follows all inherited layers. An array owns each complete element.
 pub(crate) fn physical_origin(

@@ -1,10 +1,12 @@
 use super::super::entity_records::Collection;
 use super::super::external_records::{self, KINDS};
-use super::fields::{self, Usage};
+use super::super::json_layers::JsonLayerBatch;
+use super::fields::{self, Selection, Usage};
 use super::{Direction, missing, name, source_index};
-use crate::domain::entity_definitions;
+use crate::domain::schema::field_path;
+use crate::domain::{entity_definitions, json_composition};
 use crate::errors::{AppError, AppResult};
-use crate::models::{CsvTableKey, EntityKind};
+use crate::models::{CsvTableKey, EntityKind, windows_path_key};
 use crate::services::project;
 use crate::services::project::model::ProjectSession;
 use crate::services::project::session::references::reference_revision;
@@ -110,10 +112,11 @@ impl Graph {
                     layer: origin.index,
                     source: origin.source(&row),
                     ship_description: row.data.get("type").and_then(Value::as_str) == Some("SHIP"),
-                    uses: fields::uses(category, &row),
+                    uses: fields::uses(category, row.id, row.data),
                 });
             })?;
         }
+        graph.mark_composed_uses(&session)?;
         if reference_revision(Some(session_id))? != session.reference_revision {
             return Err(AppError::message(
                 "reference.changed",
@@ -131,6 +134,102 @@ impl Graph {
         };
         graph.pairs = graph.paired(first).to_vec();
         Ok(graph)
+    }
+
+    // Only same-path documents can contribute to one composition. Keep physical
+    // references visible even when an override has hidden the corresponding value.
+    fn mark_composed_uses(&mut self, session: &ProjectSession) -> AppResult<()> {
+        let mut paths = BTreeMap::<_, BTreeMap<usize, usize>>::new();
+        for (index, row) in self.rows.iter().enumerate() {
+            if matches!(row.kind, Collection::File(_))
+                && row.source["compositionScope"] != "following"
+            {
+                let path = row.source["path"].as_str().expect("record path");
+                paths
+                    .entry((row.kind, windows_path_key(path)))
+                    .or_default()
+                    .insert(row.layer, index);
+            }
+        }
+        let mut batch = None;
+        for ((kind, _), records) in paths.into_iter().filter(|(_, records)| records.len() > 1) {
+            if batch.is_none() {
+                batch = Some(JsonLayerBatch::new(session)?);
+            }
+            let first = &self.rows[*records.values().next().expect("layers")];
+            let path = first.source["path"].as_str().expect("record path");
+            let mut composition = batch.as_mut().expect("initialized batch").read(path)?;
+            let local = if records.contains_key(&0) {
+                session
+                    .documents
+                    .get(path)
+                    .ok_or_else(|| {
+                        AppError::message("reference.changed", "Unavailable local JSON layer")
+                    })?
+                    .content
+                    .to_json()?
+            } else {
+                composition.replace = false;
+                json!({})
+            };
+            if !local.is_object()
+                || composition
+                    .layers
+                    .iter()
+                    .any(|layer| !layer.data.is_object())
+            {
+                return Err(AppError::message(
+                    "json.merge_type",
+                    "Expected object sources for this entity",
+                ));
+            }
+            let effective = json_composition::compose_game_json(&composition, &local)?;
+            let mut selected = BTreeMap::new();
+            for usage in fields::uses(
+                kind,
+                &first.id,
+                effective.as_object().expect("composed file"),
+            ) {
+                let path = field_path(&usage.field).expect("structured reference path");
+                if let Some(origin) =
+                    json_composition::physical_origin(&composition, &local, &effective, &path)
+                {
+                    selected.insert(origin, path);
+                }
+            }
+            let owners = composition
+                .layers
+                .iter()
+                .map(|layer| {
+                    let Some(identity) = layer.source.reference.as_deref() else {
+                        return usize::MAX;
+                    };
+                    session
+                        .references
+                        .iter()
+                        .position(|source| source.identity == *identity)
+                        .expect("registered JSON source")
+                        + 1
+                })
+                .chain(iter::once(0));
+            for (index, owner) in owners.enumerate() {
+                let Some(&record) = records.get(&owner) else {
+                    continue;
+                };
+                self.rows[record].uses.retain_mut(|usage| {
+                    let path = field_path(&usage.field).expect("structured reference path");
+                    if json_composition::is_clear_directive(&composition, &local, index, &path) {
+                        return false;
+                    }
+                    usage.selection = match selected.get(&(index, path)) {
+                        Some(active) => Selection::Active(active.clone()),
+                        None => Selection::Overridden,
+                    };
+                    true
+                });
+            }
+        }
+        Ok(())
     }
 
     fn group(&self, layer: usize, kind: Collection, id: &str) -> &[usize] {
@@ -284,8 +383,8 @@ impl Graph {
                 let record = &self.rows[author];
                 if total < limit {
                     let usage = &record.uses[slot];
-                    affected.push(json!({"record":record.identity(),"field":usage.field,"ordinal":usage.ordinal,
-                        "via":self.rows[index].identity(),"depth":distance+1}));
+                    affected.push(usage.describe(json!({"record":record.identity(),"field":usage.field,"ordinal":usage.ordinal,
+                        "via":self.rows[index].identity(),"depth":distance+1})));
                 }
                 total += 1;
                 for &next in iter::once(&author).chain(self.paired(author)) {
@@ -309,6 +408,8 @@ fn edge(author: &Record, usage: &Usage, target: Option<&Record>, duplicates: usi
         || json!({"kind":name(usage.kind),"id":usage.id}),
         Record::identity,
     );
-    json!({"author":author.identity(),"field":usage.field,"ordinal":usage.ordinal,
-        "target":destination,"missing":target.is_none(),"duplicates":duplicates})
+    usage.describe(
+        json!({"author":author.identity(),"field":usage.field,"ordinal":usage.ordinal,
+        "target":destination,"missing":target.is_none(),"duplicates":duplicates}),
+    )
 }

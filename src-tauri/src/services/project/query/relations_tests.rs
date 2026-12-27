@@ -509,7 +509,7 @@ fn inspection_and_reference_queries_reject_junctions_before_reading_media() {
 fn requests_reject_malformed_paths_limits_and_directions_before_opening_a_session() {
     for request in [
         json!({"kind":"variant","id":"v","field":"weapons["}),
-        json!({"kind":"weapon","id":" ","field":"range"}),
+        json!({"kind":"weapon","id":"","field":"range"}),
         json!({"kind":"projectile","id":"test","field":" "}),
     ] {
         assert_eq!(
@@ -557,4 +557,241 @@ fn requests_reject_malformed_paths_limits_and_directions_before_opening_a_sessio
             ));
         }
     }
+}
+
+#[test]
+fn reference_ids_match_the_exact_physical_csv_cells() {
+    let work = project_workspace("relation_raw_identity");
+    write(&work, WEAPONS, "name,id\nA,gun\nB, gun \nC,   \n");
+    write(
+        &work,
+        "data/variants/v.variant",
+        r#"{variantId:"v",hullId:"s",weaponGroups:[{weapons:{A:"gun",B:" gun ",C:"   "}}]}"#,
+    );
+    let session = open(&work, None);
+    let out = find_references(
+        &session,
+        &json!({"kind":"variant","id":"v","direction":"outgoing"}),
+    )
+    .unwrap();
+    for (slot, id) in [("A", "gun"), ("B", " gun "), ("C", "   ")] {
+        let field = format!(r#"weaponGroups[0]["weapons"]["{slot}"]"#);
+        let edge = out["outgoing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|edge| edge["field"] == field)
+            .unwrap();
+        assert_eq!(edge["target"]["id"], id);
+        assert_eq!(edge["missing"], false);
+        let query = json!({"kind":"weapon","id":id});
+        let incoming = find_references(&session, &query).unwrap();
+        assert_eq!(incoming["incoming"].as_array().unwrap().len(), 1);
+        assert_eq!(incoming["incoming"][0]["field"], field);
+        let impact = reference_impact(&session, &query).unwrap();
+        assert_eq!(impact["affected"][0]["field"], field);
+        let source =
+            explain_source(&session, &json!({"kind":"weapon","id":id,"field":"name"})).unwrap();
+        assert_eq!(source["value"], slot);
+    }
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn reference_edges_cover_ship_description_and_strengthened_builtins_both_ways() {
+    let work = project_workspace("relation_known_ids");
+    write(
+        &work,
+        "data/strings/descriptions.csv",
+        "id,type\nshared,SHIP\nshared,WEAPON\n",
+    );
+    write(&work, "data/hullmods/hull_mods.csv", "id,name\nbase,Base\n");
+    write(
+        &work,
+        "data/hulls/s.ship",
+        r#"{hullId:"s",descriptionId:"shared"}"#,
+    );
+    write(
+        &work,
+        "data/hulls/skins/k.skin",
+        r#"{skinHullId:"k",baseHullId:"s",descriptionId:"shared"}"#,
+    );
+    write(
+        &work,
+        "data/variants/v.variant",
+        r#"{variantId:"v",hullId:"s",sModdedBuiltIns:["base"],tags:["base"]}"#,
+    );
+    let session = open(&work, None);
+    for (kind, id, field, target, goal) in [
+        ("shipSpec", "s", "descriptionId", "description", "shared"),
+        ("skin", "k", "descriptionId", "description", "shared"),
+        ("variant", "v", "sModdedBuiltIns[0]", "hullmod", "base"),
+    ] {
+        let out = find_references(
+            &session,
+            &json!({"kind":kind,"id":id,"direction":"outgoing"}),
+        )
+        .unwrap();
+        let edges = out["outgoing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|edge| edge["field"] == field)
+            .collect::<Vec<_>>();
+        assert_eq!(edges.len(), 1, "{kind}: {out}");
+        assert_eq!(edges[0]["target"]["id"], goal);
+        assert_eq!(edges[0]["target"]["kind"], target);
+        assert_eq!(edges[0]["duplicates"], 1);
+        let incoming = find_references(
+            &session,
+            &json!({"kind":target,"id":goal,"direction":"incoming"}),
+        )
+        .unwrap();
+        assert!(
+            incoming["incoming"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["author"]["kind"] == kind
+                    && e["author"]["id"] == id
+                    && e["field"] == field)
+        );
+        let impact =
+            reference_impact(&session, &json!({"kind":target,"id":goal,"depth":1})).unwrap();
+        assert!(
+            impact["affected"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["record"]["kind"] == kind
+                    && e["record"]["id"] == id
+                    && e["field"] == field)
+        );
+    }
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn reference_markers_are_control_words_only_in_a_supplemental_array() {
+    let work = project_workspace("relation_clear");
+    let local = work.join("mods/local");
+    let core = work.join("starsector-core");
+    write(
+        &local,
+        "mod_info.json",
+        r#"{id:"current",replace:["data/variants/replace.variant"]}"#,
+    );
+    for id in ["v", "literal", "replace"] {
+        let path = format!("data/variants/{id}.variant");
+        write(&local,&path,&json!({"variantId":id,"hullId":"s","hullMods":["core_clearArray","actual","core_clearArray"]}).to_string());
+        if id != "literal" {
+            write(
+                &core,
+                &path,
+                &json!({"variantId":id,"hullId":"s","hullMods":["old"]}).to_string(),
+            );
+        }
+    }
+    write(
+        &local,
+        "data/hullmods/hull_mods.csv",
+        "id,name\nactual,Main\ncore_clearArray,Literal\n",
+    );
+    let session = open(&local, Some(&work));
+    for (id, fields) in [
+        ("v", vec!["hullMods[2]"]),
+        ("literal", vec!["hullMods[0]", "hullMods[2]"]),
+        ("replace", vec!["hullMods[0]", "hullMods[2]"]),
+    ] {
+        let out = find_references(
+            &session,
+            &json!({"kind":"variant","id":id,"direction":"outgoing"}),
+        )
+        .unwrap();
+        let links = out["outgoing"].as_array().unwrap();
+        assert_eq!(
+            links
+                .iter()
+                .filter(|e| e["target"]["id"] == "core_clearArray")
+                .map(|e| e["field"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            fields
+        );
+        if id == "v" {
+            let actual = links
+                .iter()
+                .find(|e| e["target"]["id"] == "actual")
+                .unwrap();
+            assert_eq!(actual["field"], "hullMods[1]");
+            assert_eq!(actual["effectivePath"], json!(["hullMods", "0"]));
+            assert_eq!(actual["active"], true);
+        }
+    }
+    let overwritten = find_references(
+        &session,
+        &json!({"kind":"variant","id":"v","direction":"outgoing","source":"core"}),
+    )
+    .unwrap();
+    assert!(
+        overwritten["outgoing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["target"]["id"] == "old" && e["active"] == false)
+    );
+    let incoming = find_references(
+        &session,
+        &json!({"kind":"hullmod","id":"core_clearArray","direction":"incoming"}),
+    )
+    .unwrap();
+    assert_eq!(incoming["total"], 5);
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn reference_images_follow_inline_ship_and_projectile_engine_schemas() {
+    let work = project_workspace("relation_inline_engines");
+    let present = "graphics/glow.jpg";
+    let missing = "graphics/missing.jpg";
+    let mut jpeg = Vec::new();
+    JpegEncoder::new(&mut jpeg)
+        .encode(&[64; 18], 2, 3, ExtendedColorType::Rgb8)
+        .unwrap();
+    fs::create_dir_all(work.join("graphics")).unwrap();
+    fs::write(work.join(present), jpeg).unwrap();
+    for (path, id) in [
+        ("data/hulls/s.ship", "hullId"),
+        ("data/weapons/proj/p.proj", "id"),
+    ] {
+        let mut spec = json!({"engineSlots":[
+            {"style":"CUSTOM","styleSpec":{"glowSprite":present,"glowOutline":present}},
+            {"style":"CUSTOM","styleSpec":{"glowSprite":missing,"glowOutline":missing}}
+        ],"script":present});
+        spec[id] = json!(if id == "hullId" { "s" } else { "p" });
+        if id == "hullId" {
+            spec["spriteName"] = json!(present);
+        }
+        write(&work, path, &spec.to_string());
+    }
+    let session = open(&work, None);
+    for (path, index, found, count) in [(present, 0, true, 5), (missing, 1, false, 4)] {
+        let uses = asset_references(&session, &json!({"path":path})).unwrap();
+        assert_eq!(uses["found"], found);
+        assert_eq!(uses["total"], count, "{uses}");
+        for kind in ["shipSpec", "projectile"] {
+            for key in ["glowSprite", "glowOutline"] {
+                let path = format!(r#"engineSlots[{index}]["styleSpec"]["{key}"]"#);
+                assert!(uses["references"].as_array().unwrap().iter().any(
+                    |item| item["author"]["kind"] == kind
+                        && item["field"] == path
+                        && item["missing"] == !found
+                ));
+            }
+        }
+    }
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
 }

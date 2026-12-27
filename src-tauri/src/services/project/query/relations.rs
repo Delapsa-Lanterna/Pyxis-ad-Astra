@@ -91,7 +91,7 @@ fn name(collection: Collection) -> &'static str {
 }
 
 fn entity_id(id: &str) -> AppResult<&str> {
-    if id.trim().is_empty() {
+    if id.is_empty() {
         return Err(external_records::invalid("Expected a non-empty ID"));
     }
     Ok(id)

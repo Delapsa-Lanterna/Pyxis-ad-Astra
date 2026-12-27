@@ -4,15 +4,36 @@ use crate::domain::{csv_column_order, schema};
 use crate::models::{CsvTableKey, EntityKind};
 use crate::parsers;
 use crate::services::project::model;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
+
+pub(super) enum Selection {
+    Physical,
+    Active(Vec<String>),
+    Overridden,
+}
 
 pub(super) struct Usage {
     pub kind: Collection,
     pub id: String,
     pub field: String,
     pub ordinal: Option<usize>,
+    pub selection: Selection,
+}
+
+impl Usage {
+    pub(super) fn describe(&self, mut edge: Value) -> Value {
+        match &self.selection {
+            Selection::Physical => {}
+            Selection::Active(path) => {
+                edge["active"] = json!(true);
+                edge["effectivePath"] = json!(path);
+            }
+            Selection::Overridden => edge["active"] = json!(false),
+        }
+        edge
+    }
 }
 
 fn target(field: &Value) -> Option<Collection> {
@@ -163,7 +184,7 @@ fn inspect(field: &Value, value: &Value, path: &str, visit: &mut impl FnMut(&Val
 
 fn visit_fields(
     kind: Collection,
-    row: &PhysicalRecord<'_>,
+    data: &Map<String, Value>,
     mut visit: impl FnMut(&Value, &str, &str),
 ) {
     for &field in &FIELDS[&kind] {
@@ -173,8 +194,42 @@ fn visit_fields(
         } else {
             key
         };
-        if let Some(value) = row.data.get(key) {
+        if let Some(value) = data.get(key) {
             inspect(field, value, key, &mut visit);
+        }
+    }
+    // These saved fields use the same ID sources as their counterparts in the schema.
+    let alias = match kind {
+        Collection::File(EntityKind::Ship) => {
+            Some((EntityKind::Skin, "descriptionId", "descriptionId"))
+        }
+        Collection::File(EntityKind::Variant) => {
+            Some((EntityKind::Variant, "sMods", "sModdedBuiltIns"))
+        }
+        _ => None,
+    };
+    if let Some((owner, key, alias)) = alias
+        && let Some(value) = data.get(alias)
+    {
+        let field = FIELDS[&Collection::File(owner)]
+            .iter()
+            .find(|field| field["key"] == key)
+            .expect("declared reference source");
+        inspect(field, value, alias, &mut visit);
+    }
+    if let Collection::File(entity @ (EntityKind::Ship | EntityKind::Projectile)) = kind
+        && let Some(slots) = data.get("engineSlots").and_then(Value::as_array)
+    {
+        let definitions = &parsers::bundled_schema(schema::entity_schema_id(entity))["definitions"];
+        for (index, slot) in slots.iter().enumerate() {
+            if slot["style"] == "CUSTOM" {
+                inspect(
+                    &definitions["customEngine"],
+                    slot,
+                    &format!("engineSlots[{index}]"),
+                    &mut visit,
+                );
+            }
         }
     }
 }
@@ -184,31 +239,29 @@ pub(super) fn image_fields(
     row: &PhysicalRecord<'_>,
     mut visit: impl FnMut(&str, &str),
 ) {
-    visit_fields(kind, row, |field, text, path| {
+    visit_fields(kind, row.data, |field, text, path| {
         if image(field) && !text.trim().is_empty() {
             visit(path, text.trim());
         }
     });
 }
 
-pub(super) fn uses(kind: Collection, row: &PhysicalRecord<'_>) -> Vec<Usage> {
+pub(super) fn uses(kind: Collection, identity: &str, data: &Map<String, Value>) -> Vec<Usage> {
     let mut uses = Vec::new();
     let mut add = |kind, id: &str, field: &str, ordinal| {
-        let id = id.trim();
         if !id.is_empty() {
             uses.push(Usage {
                 kind,
                 id: id.to_owned(),
                 field: field.to_owned(),
                 ordinal,
+                selection: Selection::Physical,
             });
         }
     };
-    visit_fields(kind, row, |field, text, path| {
+    visit_fields(kind, data, |field, text, path| {
         if let Some(mut target) = target(field) {
-            if kind == Collection::Table(CsvTableKey::SimOpponents)
-                && text.trim().ends_with("_wing")
-            {
+            if kind == Collection::Table(CsvTableKey::SimOpponents) && text.ends_with("_wing") {
                 target = Collection::Table(CsvTableKey::Wings);
             }
             add(target, text, path, None);
@@ -216,7 +269,7 @@ pub(super) fn uses(kind: Collection, row: &PhysicalRecord<'_>) -> Vec<Usage> {
     });
     match kind {
         Collection::File(EntityKind::Ship) => {
-            if let Some(weapons) = row.data.get("builtInWeapons").and_then(Value::as_object) {
+            if let Some(weapons) = data.get("builtInWeapons").and_then(Value::as_object) {
                 let defs = &parsers::bundled_schema(schema::entity_schema_id(EntityKind::Ship))["definitions"];
                 let weapon = target(&defs["builtInWeapon"]).expect("built-in weapon ID source");
                 for (key, entry) in weapons {
@@ -227,7 +280,7 @@ pub(super) fn uses(kind: Collection, row: &PhysicalRecord<'_>) -> Vec<Usage> {
             }
         }
         Collection::Table(CsvTableKey::Descriptions) => {
-            let category = match row.data.get("type").and_then(Value::as_str) {
+            let category = match data.get("type").and_then(Value::as_str) {
                 Some("SHIP") => Some(Collection::Table(CsvTableKey::Ships)),
                 Some("WEAPON") => Some(Collection::Table(CsvTableKey::Weapons)),
                 Some("SHIP_SYSTEM") => Some(Collection::Table(CsvTableKey::ShipSystems)),
@@ -235,18 +288,18 @@ pub(super) fn uses(kind: Collection, row: &PhysicalRecord<'_>) -> Vec<Usage> {
                 _ => None,
             };
             if let Some(category) = category {
-                add(category, row.id, "id", None);
+                add(category, identity, "id", None);
             }
         }
         Collection::Table(CsvTableKey::SpecialItems)
-            if row.data.get("plugin").and_then(Value::as_str)
+            if data.get("plugin").and_then(Value::as_str)
                 == Some("com.fs.starfarer.api.campaign.impl.items.GenericSpecialItemPlugin") =>
         {
-            if let Some(params) = row.data.get("plugin params").and_then(Value::as_str) {
+            if let Some(params) = data.get("plugin params").and_then(Value::as_str) {
                 for (index, id) in params.split(',').enumerate() {
                     add(
                         Collection::Table(CsvTableKey::Industries),
-                        id,
+                        id.trim(),
                         "plugin params",
                         Some(index + 1),
                     );
