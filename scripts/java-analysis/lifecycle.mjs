@@ -44,7 +44,7 @@ async function sourceEncoding(session, directory, javaHome) {
     const configure = { ...params, sources: [extra], expectedRevision: revision, language: '17' };
     await reject('configure', configure, added);
     await session.request('inspect', inspect);
-    await writeFile(file, 'class Bad {} // valid: �');
+    await writeFile(file, 'class Bad {} // valid: \ufffd');
     const restored = (await session.request('refreshSources', refresh)).value;
     assert.equal(restored.revision, revision + 1);
     const document = await session.request('inspect', { ...inspect, revision: restored.revision, purpose: 'document' });

@@ -104,7 +104,11 @@ command = 'D:\Tools\pyxis-ad-astra.exe'
 args = ['mcp', '--project', 'D:\mods\Example', '--access', 'propose']
 ```
 
-例如可以让 Codex “用 pyxis 的 `project_inspect` 核对项目，查出本地武器 atlas 的 OPs。若当前为 6，拟改成 8，用 `change_inspect` 展示修改前后的内容，交付原始 `operations`、`planId` 和 `files` 供我审阅。” 同一次 MCP 会话可以凭 `planId` 取回已保存的提案。换进程时，审阅和发布都要带上原始 `operations`。只在确认后给发布进程 `apply` 权限。
+可以向 Codex 提交下面的请求。
+
+> 用 pyxis 的 `project_inspect` 核对项目，查出本地武器 atlas 的 OPs。若当前为 6，拟改成 8，用 `change_inspect` 展示修改前后的内容，交付原始 `operations`、`planId` 和 `files` 供我审阅。
+
+同一次 MCP 会话可以凭 `planId` 取回已保存的提案。换进程时，审阅和发布都要带上原始 `operations`。只在确认后给发布进程 `apply` 权限。
 
 ### 审阅和发布一次修改
 
