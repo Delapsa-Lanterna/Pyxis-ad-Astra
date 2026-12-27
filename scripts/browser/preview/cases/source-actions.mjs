@@ -135,6 +135,8 @@ export async function verifySourceActions(page, output) {
   await editor.getByRole('button', { name: 'Java 操作', exact: true }).click();
   await editor.getByRole('button', { name: '参数提示', exact: true }).click();
   await editor.locator('.code-signature').waitFor();
+  await editor.locator('.code-java-tools').waitFor({ state: 'hidden' });
+  assert.ok(await surface.evaluate((node) => node === node.ownerDocument.activeElement));
   await surface.click();
   await surface.fill('class Orbit {List<String> values;}');
   await editor.getByRole('button', { name: 'Java 操作', exact: true }).click();

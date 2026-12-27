@@ -14,6 +14,7 @@
           :key="tab.key"
           size="small"
           role="tab"
+          quaternary
           :aria-selected="selected === tab.key"
           :type="selected === tab.key ? 'primary' : 'default'"
           @click="selected = tab.key"

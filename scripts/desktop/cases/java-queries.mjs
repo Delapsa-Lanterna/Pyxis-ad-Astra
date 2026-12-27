@@ -144,8 +144,8 @@ export async function javaQueries(
     await page.getByRole('button', { name: 'Java 操作', exact: true }).click();
     await page.getByRole('button', { name: '查找引用', exact: true }).click();
     await page.getByRole('region', { name: '诊断与引用' }).waitFor();
-    await page.getByRole('button', { name: 'Java 操作', exact: true }).click();
     await page.locator('.code-java-tools').waitFor({ state: 'hidden' });
+    assert.ok(await surface.evaluate((node) => node === node.ownerDocument.activeElement));
     const bounds = await surface.boundingBox();
     assert.ok(bounds);
     await surface.click({ position: { x: point.x - bounds.x, y: point.y - bounds.y }, modifiers: ['Control'] });

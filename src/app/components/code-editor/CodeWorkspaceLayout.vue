@@ -5,7 +5,7 @@
       :min="treeMin + 'px'"
       :max="treeMax + 'px'"
       :disabled="!tree"
-      :resize-trigger-size="6"
+      :resize-trigger-size="tree ? 6 : 0"
       @update:size="(size) => (treeWidth = parseFloat(String(size)))"
     >
       <template #1
@@ -33,7 +33,7 @@
             :min="0.4"
             :max="1"
             :disabled="!results"
-            :resize-trigger-size="6"
+            :resize-trigger-size="results ? 6 : 0"
             @update:size="(size) => (panelHeight = height - 6 - parseFloat(String(size)))"
           >
             <template #1>
@@ -42,7 +42,7 @@
                 :min="textMin + 'px'"
                 :max="Math.max(textMin, mainWidth - 146) + 'px'"
                 :disabled="!outline"
-                :resize-trigger-size="6"
+                :resize-trigger-size="outline ? 6 : 0"
                 @update:size="(size) => (outlineWidth = mainWidth - 6 - parseFloat(String(size)))"
               >
                 <template #1>
@@ -126,7 +126,7 @@ const props = defineProps<{
 }>();
 const ratio = defineModel<number>('ratio', { default: 0.5 });
 // 两栏各保留 200px，放不下对照标题、行号和正文时暂时上下排列。放宽窗口后恢复用户比例和方向。
-const room = computed(() => mainWidth.value - (outline.value ? outlineSize.value : 0) - 12);
+const room = computed(() => mainWidth.value - (outline.value ? outlineSize.value + 6 : 0) - 6);
 const wide = computed(() => room.value >= 400);
 const stacked = computed(() => props.vertical || !wide.value);
 const limit = computed(() => {
@@ -154,7 +154,7 @@ const treeWidth = ref(240),
   panelHeight = ref(200);
 const textMin = computed(() => Math.min(320, width.value * 0.6));
 const treeMin = computed(() => Math.min(180, width.value * 0.35));
-const treeMax = computed(() => Math.max(treeMin.value, width.value - textMin.value - (outline.value ? 146 : 6)));
+const treeMax = computed(() => Math.max(treeMin.value, width.value - textMin.value - (outline.value ? 152 : 6)));
 const treeSize = computed(() => Math.min(treeMax.value, Math.max(treeMin.value, treeWidth.value)));
 const mainWidth = computed(() => width.value - (tree.value ? treeSize.value + 6 : 0));
 const outlineSize = computed(() => Math.max(140, Math.min(outlineWidth.value, mainWidth.value - textMin.value - 6)));

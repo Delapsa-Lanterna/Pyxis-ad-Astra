@@ -89,29 +89,29 @@
       <CodeToolButton
         v-if="!showOverview"
         label="后退 (Alt+←)"
-        path="m10 3-5 5 5 5"
+        path="M14 8H2m5-5L2 8l5 5"
         :disabled="!analysis.back.value.length"
         @click="run(() => analysis.travel('back'))"
       />
       <CodeToolButton
         v-if="!showOverview"
         label="前进 (Alt+→)"
-        path="m6 3 5 5-5 5"
+        path="M2 8h12m-5-5 5 5-5 5"
         :disabled="!analysis.forward.value.length"
         @click="run(() => analysis.travel('forward'))"
       />
-      <div class="code-editor-regions ui-control-row ui-content-fill">
+      <div class="code-editor-regions ui-control-row">
         <CodeToolButton
           :label="treeShown ? '收起项目树' : '展开项目树'"
           :pressed="treeShown"
-          :path="treeShown ? 'm10 4-4 4 4 4' : 'm6 4 4 4-4 4'"
+          path="M2 2h12v12H2zM6 2v12M4 5v6"
           @click="treeShown = !treeShown"
         />
         <CodeToolButton
           v-if="!showOverview"
           :label="outlineShown ? '收起大纲' : '展开大纲'"
           :pressed="outlineShown"
-          :path="outlineShown ? 'm6 4 4 4-4 4' : 'm10 4-4 4 4 4'"
+          path="M2 2h12v12H2zM10 2v12m2-9v6"
           @click="outlineShown = !outlineShown"
         />
         <CodeToolButton
@@ -119,7 +119,7 @@
           :title="`${panel ? '收起' : '展开'}诊断与引用 (${problems.matches.value.length})`"
           label="诊断与引用"
           :pressed="panel"
-          :path="panel ? 'm4 6 4 4 4-4' : 'm4 10 4-4 4 4'"
+          path="M2 2h12v12H2zM2 10h12m-9 2h6"
           @click="panel = !panel"
         />
         <CodeToolButton
@@ -190,51 +190,67 @@
           placement="bottom-end"
           :show-arrow="false"
         >
-          <template #trigger><CodeToolButton label="Java 操作" path="m5 4-4 4 4 4m6-8 4 4-4 4M9 2 7 14" :disabled="!javaReady" /></template>
-          <div class="code-java-tools action-group">
-            <n-button
-              v-for="item in analysis.navigationActions"
-              :key="item.purpose"
-              size="small"
-              :disabled="!javaReady"
-              :title="item.key.replace('Mod', 'Ctrl').replaceAll('-', '+')"
-              @click="run(() => analysis.navigate(item.purpose))"
-              >{{ item.label }}</n-button
-            >
-            <n-button size="small" :disabled="!javaReady || !analysis.canEdit.value" title="Ctrl+." @click="suggest"
-              >快速修复与生成</n-button
-            >
-            <n-button size="small" :disabled="!javaReady || !analysis.canEdit.value" @click="run(() => actions.parameters())"
-              >参数提示</n-button
-            >
-            <n-button
-              v-for="item of actions.commands.value"
-              :key="item.purpose"
-              size="small"
-              :disabled="!javaReady || actions.preparing.value"
-              :title="item.key.replace('Mod', 'Ctrl').replaceAll('-', '+')"
-              @click="run(() => actions.prepare(item.purpose))"
-              >{{ item.label }}</n-button
-            >
-            <n-input
-              v-model:value="actions.name.value"
-              ref="renameInput"
-              @keydown.enter="
-                (event: KeyboardEvent) => {
-                  if (!event.isComposing && actions.name.value) run(() => actions.prepare('rename'));
-                }
-              "
-              size="small"
-              placeholder="新名称"
-              :disabled="!javaReady || !analysis.canEdit.value"
-              :input-props="{ 'aria-label': '重命名的新名称' }"
-            />
-            <n-button
-              size="small"
-              :disabled="!javaReady || !analysis.canEdit.value || !actions.name.value"
-              @click="run(() => actions.prepare('rename'))"
-              >预览重命名</n-button
-            >
+          <template #trigger
+            ><CodeToolButton label="Java 操作" :pressed="javaTools" path="m5 4-4 4 4 4m6-8 4 4-4 4M9 2 7 14" :disabled="!javaReady"
+          /></template>
+          <div class="code-java-tools ui-content-column">
+            <div class="code-java-group ui-layout-grid" role="group" aria-label="导航与查找">
+              <n-button
+                quaternary
+                v-for="item in analysis.navigationActions"
+                :key="item.purpose"
+                size="small"
+                :disabled="!javaReady"
+                :title="item.key.replace('Mod', 'Ctrl').replaceAll('-', '+')"
+                @click="runJavaTool(() => analysis.navigate(item.purpose))"
+                >{{ item.label }}</n-button
+              >
+            </div>
+            <div class="code-java-group ui-layout-grid" role="group" aria-label="修改与生成">
+              <n-button quaternary size="small" :disabled="!javaReady || !analysis.canEdit.value" title="Ctrl+." @click="suggest"
+                >快速修复与生成</n-button
+              >
+              <n-button
+                quaternary
+                size="small"
+                :disabled="!javaReady || !analysis.canEdit.value"
+                @click="runJavaTool(() => actions.parameters())"
+                >参数提示</n-button
+              >
+              <n-button
+                quaternary
+                v-for="item of actions.commands.value"
+                :key="item.purpose"
+                size="small"
+                :disabled="!javaReady || actions.preparing.value"
+                :title="item.key.replace('Mod', 'Ctrl').replaceAll('-', '+')"
+                @click="runJavaTool(() => actions.prepare(item.purpose))"
+                >{{ item.label }}</n-button
+              >
+            </div>
+            <div class="code-java-rename ui-control-row">
+              <n-input
+                v-model:value="actions.name.value"
+                ref="renameInput"
+                @keydown.enter="
+                  (event: KeyboardEvent) => {
+                    if (!event.isComposing && actions.name.value) run(() => actions.prepare('rename'));
+                  }
+                "
+                size="small"
+                placeholder="新名称"
+                :disabled="!javaReady || !analysis.canEdit.value"
+                :input-props="{ 'aria-label': '重命名的新名称' }"
+              />
+              <n-button
+                secondary
+                type="primary"
+                size="small"
+                :disabled="!javaReady || !analysis.canEdit.value || !actions.name.value"
+                @click="run(() => actions.prepare('rename'))"
+                >预览重命名</n-button
+              >
+            </div>
           </div>
         </n-popover>
       </div>
@@ -561,6 +577,11 @@ watch(renameInput, (input) => {
     input.select();
   }
 });
+function runJavaTool(action: () => Promise<unknown>) {
+  javaTools.value = false;
+  focusWorkspace();
+  run(action);
+}
 function suggest() {
   javaTools.value = false;
   if (palette.value) run(palette.value.suggest);

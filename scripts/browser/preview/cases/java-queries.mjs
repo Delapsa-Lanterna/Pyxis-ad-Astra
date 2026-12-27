@@ -185,9 +185,13 @@ export async function verifyJavaQueries(page, output) {
   await surface.press('ArrowLeft');
   await surface.press('ArrowLeft');
   await breadcrumb.filter({ hasText: 'src/Third.java › Orbit › run' }).waitFor();
+  const panels = editor.getByRole('button', { name: '诊断与引用', exact: true });
+  const previous = await panels.boundingBox();
   await surface.press('F8');
   await editor.locator('.code-editor-status').filter({ hasText: '行 3，列 7' }).waitFor();
   assert.equal(await breadcrumb.innerText(), 'src/Third.java › Orbit');
+  const current = await panels.boundingBox();
+  assert.ok(previous && current && Math.abs(current.x - previous.x) < 1, 'Moving the caret displaced the toolbar');
   const query = editor.getByRole('textbox', { name: '筛选消息或路径' });
   await query.fill('other');
   assert.equal(await editor.getByRole('button', { name: /示例警告/ }).count(), 0);
@@ -268,7 +272,8 @@ export async function verifyJavaQueries(page, output) {
   await editor.getByRole('button', { name: 'Java 操作', exact: true }).click();
   await editor.getByRole('button', { name: '查找引用', exact: true }).click();
   await editor.getByText('fixture-api.jar', { exact: false }).waitFor();
-  await editor.getByRole('button', { name: 'Java 操作', exact: true }).click();
+  await commands.waitFor({ state: 'hidden' });
+  assert.ok(await surface.evaluate((node) => node === node.ownerDocument.activeElement));
   const point = await tokenPosition(surface, 'Library');
   await surface.click({ position: point, modifiers: ['Control'] });
   await editor.getByRole('tab', { name: /引用，只读/ }).waitFor();
@@ -375,6 +380,8 @@ async function verifyConfigurationFields(page, editor) {
   const card = root.locator('.cm-completionInfo').filter({ hasText: /32 × 32/ });
   await checkTooltipBounds(card);
   await checkTooltipBounds(list);
+  const item = await option.boundingBox();
+  assert.ok(item && item.height >= 22, JSON.stringify(item));
   assert.match(await card.innerText(), /lightmg\.wpn/);
   assert.equal(
     await list.evaluate((el) => {
