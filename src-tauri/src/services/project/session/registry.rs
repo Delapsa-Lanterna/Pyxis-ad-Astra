@@ -16,13 +16,17 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
 pub(super) struct SessionRoots {
     project: [u8; 24],
+    game: Option<[u8; 24]>,
     core: Option<[u8; 24]>,
     expired: AtomicBool,
 }
 
 fn present_identity(path: &Path) -> AppResult<Option<[u8; 24]>> {
-    match io::project_directory_identity(path) {
+    let identity = io::validate_walk_entry(path, "session root")
+        .and_then(|()| io::project_directory_identity(path));
+    match identity {
         Ok(identity) => Ok(Some(identity)),
+        Err(error) if error.code() == "path.link_rejected" => Err(error),
         Err(_) if !path.try_exists()? => Ok(None),
         Err(error) => Err(error),
     }
@@ -39,6 +43,7 @@ impl SessionRoots {
                 Some(owner) => owner.identity(),
                 None => io::project_directory_identity(root)?,
             },
+            game: game.map(io::project_directory_identity).transpose()?,
             core: game
                 .map(|path| present_identity(&path.join("starsector-core")))
                 .transpose()?
@@ -62,26 +67,42 @@ pub(in crate::services::project) struct RegisteredSession {
 }
 
 impl RegisteredSession {
+    fn roots_match(&self) -> AppResult<bool> {
+        if present_identity(Path::new(&self.root))? != Some(self.roots.project) {
+            return Ok(false);
+        }
+        let Some(core) = self.core_root.as_deref().map(Path::new) else {
+            return Ok(true);
+        };
+        let game = core.parent().expect("Core is a child of the game root");
+        let current_game = present_identity(game)?;
+        // A desktop Mod-only draft remains writable while the game or Core is offline.
+        if current_game != self.roots.game {
+            return Ok(self.ownership.is_some() && current_game.is_none());
+        }
+        let current_core = present_identity(core)?;
+        Ok(current_core == self.roots.core || self.ownership.is_some() && current_core.is_none())
+    }
+
     pub(super) fn ensure_current(&self) -> AppResult<()> {
         if !self.roots.expired.load(Ordering::Acquire) {
-            let project = present_identity(Path::new(&self.root))?;
-            let core = self
-                .core_root
-                .as_deref()
-                .map(|path| present_identity(Path::new(path)))
-                .transpose()?
-                .flatten();
-            // An offline game still permits a desktop save of an already captured Mod-only draft.
-            // Reattaching a different game must never redirect the captured session.
-            let offline = self.ownership.is_some() && core.is_none();
-            if project != Some(self.roots.project) || !offline && core != self.roots.core {
+            let current = match self.roots_match() {
+                Ok(current) => current,
+                Err(error)
+                    if matches!(error.code(), "path.not_directory" | "path.link_rejected") =>
+                {
+                    false
+                }
+                Err(error) => return Err(error),
+            };
+            if !current {
                 self.roots.expired.store(true, Ordering::Release);
             }
         }
         if self.roots.expired.load(Ordering::Acquire) {
             return Err(AppError::message(
                 "session.root_changed",
-                "项目或原版目录已更换，请关闭并重新打开项目",
+                "项目、游戏或原版目录已更换，请关闭并重新打开项目",
             )
             .at_path(Path::new(&self.root)));
         }

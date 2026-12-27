@@ -494,6 +494,8 @@ mod tests {
     use crate::services::project::test_support::project_workspace;
     #[cfg(test)]
     use crate::test_support;
+    #[cfg(windows)]
+    use crate::test_support::TestWorkspace;
     #[cfg(test)]
     use crate::test_support::file_formats::save_csv_patch;
     #[cfg(test)]
@@ -610,6 +612,119 @@ mod tests {
                 restored.err().map(|e| e.code()),
                 Some("session.root_changed"),
                 "{kind}"
+            );
+        }
+    }
+
+    #[test]
+    fn root_identity_change_sticks_when_a_file_replaces_a_directory() {
+        for replaced_root in ["mod", "game", "starsector-core"] {
+            let work = project_workspace("replaced_by_file");
+            let root = work.join("mod");
+            let game = work.join("game");
+            let core = game.join("starsector-core");
+            fs::create_dir(&root).unwrap();
+            fs::create_dir_all(&core).unwrap();
+            let id = open_reader_session(&root, Some(&game)).unwrap().session_id;
+            let replaced = match replaced_root {
+                "mod" => &root,
+                "game" => &game,
+                _ => &core,
+            };
+            fs::rename(replaced, work.join("held")).unwrap();
+            fs::write(replaced, "replacement").unwrap();
+            let changed = current_project_manifest(&id);
+            fs::remove_file(replaced).unwrap();
+            fs::rename(work.join("held"), replaced).unwrap();
+            let restored = current_project_manifest(&id);
+            release_project_session(&id).unwrap();
+            work.close().unwrap();
+            for result in [changed, restored] {
+                assert_eq!(
+                    result.err().map(|error| error.code()),
+                    Some("session.root_changed"),
+                    "{replaced_root}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn root_identity_change_releases_desktop_ownership_while_the_replacement_is_a_file() {
+        let work = project_workspace("close_replaced_root");
+        let root = work.join("mod");
+        fs::create_dir(&root).unwrap();
+        let id =
+            open_project_session_traced(&root, None, &mut PerformanceTrace::new("close.replaced"))
+                .unwrap()
+                .session_id;
+        fs::rename(&root, work.join("held")).unwrap();
+        fs::write(&root, "replacement").unwrap();
+        let released = release_project_session(&id);
+        fs::remove_file(&root).unwrap();
+        fs::rename(work.join("held"), &root).unwrap();
+        let reopened =
+            open_project_session_traced(&root, None, &mut PerformanceTrace::new("reopen.replaced"))
+                .unwrap();
+        release_project_session(&reopened.session_id).unwrap();
+        work.close().unwrap();
+        released.unwrap();
+    }
+
+    #[test]
+    fn root_identity_change_detects_a_new_game_around_the_original_core() {
+        for desktop in [false, true] {
+            let work = project_workspace("replaced_game");
+            let root = work.join("mod");
+            let game = work.join("game");
+            let core = game.join("starsector-core");
+            fs::create_dir(&root).unwrap();
+            fs::create_dir_all(&core).unwrap();
+            let manifest = if desktop {
+                open_project_session_traced(
+                    &root,
+                    Some(&game),
+                    &mut PerformanceTrace::new("game.replaced"),
+                )
+            } else {
+                open_reader_session(&root, Some(&game))
+            }
+            .unwrap();
+            let held = work.join("held");
+            fs::rename(&game, &held).unwrap();
+            fs::create_dir(&game).unwrap();
+            fs::rename(held.join("starsector-core"), &core).unwrap();
+            let queried = current_project_manifest(&manifest.session_id);
+            release_project_session(&manifest.session_id).unwrap();
+            work.close().unwrap();
+            assert_eq!(
+                queried.err().map(|error| error.code()),
+                Some("session.root_changed"),
+                "desktop = {desktop}"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn root_identity_change_rejects_a_junction_redirecting_to_the_moved_project() {
+        let (work, outside, link) = TestWorkspace::junction("swapped_root_link", "junction");
+        let project = work.join("mod");
+        fs::create_dir(&project).unwrap();
+        let id = open_reader_session(&project, None).unwrap().session_id;
+        fs::remove_dir(&outside).unwrap();
+        fs::rename(&project, &outside).unwrap();
+        fs::rename(&link, &project).unwrap();
+        let query = current_project_manifest(&id);
+        fs::rename(&project, &link).unwrap();
+        fs::rename(&outside, &project).unwrap();
+        let restored = current_project_manifest(&id);
+        release_project_session(&id).unwrap();
+        work.close().unwrap();
+        for result in [query, restored] {
+            assert_eq!(
+                result.err().map(|error| error.code()),
+                Some("session.root_changed")
             );
         }
     }
