@@ -1,5 +1,5 @@
 <template>
-  <div v-if="items.length" ref="list" role="list" @keydown="navigate" @focusin="focus" @focusout="held = -1">
+  <div v-if="items.length" ref="list" role="list" @keydown="navigate" @focusin="held = blockOf($event)" @focusout="release">
     <div v-for="block of blocks" :key="block.start" role="presentation" :data-block="block.start">
       <template v-if="block.near || block.start === held">
         <div
@@ -61,8 +61,12 @@ watch(
   },
   { flush: 'post' },
 );
-function focus(event: FocusEvent) {
-  held.value = Number((event.target as HTMLElement).closest<HTMLElement>('[data-block]')!.dataset.block);
+function blockOf(event: FocusEvent) {
+  return Number((event.target as HTMLElement).closest<HTMLElement>('[data-block]')!.dataset.block);
+}
+function release(event: FocusEvent) {
+  // 跨段导航会先挂载目标段。旧段卸载触发的失焦只能释放它自己。
+  if (held.value === blockOf(event)) held.value = -1;
 }
 async function navigate(event: KeyboardEvent) {
   if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || (event.shiftKey && event.key !== 'Tab')) return;

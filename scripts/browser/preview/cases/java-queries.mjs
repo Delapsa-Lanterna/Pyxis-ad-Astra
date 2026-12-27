@@ -465,6 +465,17 @@ async function verifyReferenceWindow(page, editor) {
   await end.press('Home');
   await declaration.waitFor();
   assert.equal(await declaration.evaluate((el) => el === el.ownerDocument.activeElement), true);
+  // A wheel scroll leaves the focused item mounted off screen. Home must not lose its target
+  // when the previously held block is removed on the same render.
+  await declaration.press('End');
+  await end.waitFor();
+  await results.evaluate((el) => (el.scrollTop = el.scrollHeight / 2));
+  await declaration.waitFor({ state: 'detached' });
+  await results.locator('[data-position="1023"]').waitFor({ state: 'detached' });
+  assert.equal(await end.evaluate((el) => el === el.ownerDocument.activeElement), true);
+  await page.keyboard.press('Home');
+  await declaration.waitFor();
+  assert.equal(await declaration.evaluate((el) => el === el.ownerDocument.activeElement), true);
   await results.evaluate((el) => (el.scrollTop = el.scrollHeight));
   await end.waitFor();
   await end.click();
