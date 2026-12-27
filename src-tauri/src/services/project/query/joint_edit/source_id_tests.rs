@@ -101,6 +101,17 @@ fn joint_exact_ids_follow_hulls_systems_descriptions_and_wing_variants() {
             assert_eq!(report["opTotal"], 30);
         }
     }
+    let comparison = variant_evaluation::compare_variants(
+        &root.session_id,
+        &json!({"left":{"id":"pilot"},"right":{"id":" pilot"}}),
+    )
+    .unwrap();
+    assert_eq!(comparison["left"]["opTotal"], 90);
+    assert_eq!(comparison["right"]["opTotal"], 30);
+    assert_eq!(
+        comparison["right"]["source"]["path"],
+        "data/variants/pilot.variant"
+    );
     release_project_session(&root.session_id).unwrap();
     work.close().unwrap();
 }
@@ -174,6 +185,9 @@ fn joint_ids_never_select_files_by_path() {
         "item:stream",
         "bad\0name",
         "CON",
+        "CON ",
+        ".. ",
+        "folder/ ",
         "lpt1.txt",
     ] {
         root.id = id.to_owned();
@@ -197,6 +211,8 @@ fn recursive_joint_references_validate_resolved_ids_and_keep_missing_mount_diagn
     let path = work.join("data/variants/root.variant");
     for extra in [
         json!({"hullId":"nested/base"}),
+        json!({"hullId":"NUL "}),
+        json!({"weaponGroups":[{"weapons":{"A":"COM2 .abc "}}]}),
         json!({"modules":[{"PORT":"folder/module"}]}),
         json!({"weaponGroups":[{"weapons":{"A":"nested/weapon"}}]}),
     ] {

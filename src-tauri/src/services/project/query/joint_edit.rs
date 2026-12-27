@@ -54,7 +54,9 @@ pub fn query_joint_edit(root: &JointEditRoot) -> AppResult<JointEditSnapshot> {
 /// Rejects path fragments and reserved file names before deriving a fallback target.
 /// Missing weapon assignments remain visible to the refit diagnostics.
 pub(super) fn validate_source_identifier(id: &str) -> AppResult<()> {
-    if id.contains(['/', '\\']) || io::invalid_windows_name(id) {
+    // A fallback spec always appends its extension. A space before it belongs
+    // to the ID. Only the reserved-name check should see the unpadded stem.
+    if id.contains(['/', '\\']) || io::invalid_windows_name(id.trim_end_matches(' ')) {
         return Err(AppError::message(
             "joint.invalid_source_id",
             "联合来源 ID 不能包含路径或保留文件名",

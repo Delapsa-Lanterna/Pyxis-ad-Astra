@@ -64,10 +64,8 @@ impl Evaluation {
             joint_edit::validate_source_identifier(value)
                 .map_err(|error| invalid(error.to_string()))
         };
-        if self.id.is_empty() || self.id.trim() != self.id {
-            return Err(invalid(
-                "Expected a non-empty variant ID without surrounding whitespace",
-            ));
+        if self.id.trim().is_empty() {
+            return Err(invalid("Expected a non-blank variant ID"));
         }
         check(&self.id)?;
         let Some(data) = &self.variant else {

@@ -36,7 +36,8 @@ export async function prepareWeapons(modRoot, withQueries = true) {
   const root = project(modRoot);
   const files = {
     'mod_info.json': { id: localId, name: '查询测试', version: '1.0.0', gameVersion: '0.98a' },
-    [path]: 'id,name,range,OPs,type\r\natlas,远航,900,8,ENERGY\r\nlight,微光,400,3,ENERGY\r\ninvalid,异常,400,1.5,ENERGY\r\n',
+    [path]:
+      'id,name,range,OPs,type\r\natlas,远航,900,8,ENERGY\r\nlight,微光,400,3,ENERGY\r\ninvalid,异常,400,1.5,ENERGY\r\n light ,独立,500,7,ENERGY\r\n',
     'data/weapons/atlas.wpn': {
       id: 'atlas',
       type: 'ENERGY',
@@ -46,6 +47,7 @@ export async function prepareWeapons(modRoot, withQueries = true) {
       turretSprite: sprite,
       hardpointSprite: missing,
     },
+    'data/weapons/distinct.wpn': { id: ' light ', type: 'ENERGY', size: 'MEDIUM' },
     'data/weapons/light.wpn': { id: 'light', type: 'ENERGY', size: 'SMALL' },
     'data/weapons/proj/shot.proj': { id: 'shot' },
     'data/hulls/ship_data.csv':
@@ -61,6 +63,7 @@ export async function prepareWeapons(modRoot, withQueries = true) {
     },
     'data/config/settings.json': { fluxPerCapacitor: 250, dissipationPerVent: 12 },
     [variantPath]: saved,
+    'data/variants/distinct.variant': { variantId: ' demo ', hullId: 'base', weaponGroups: [{ weapons: { main: ' light ' } }] },
     'data/variants/unused.variant': { ...saved, fluxCapacitors: 5 },
     'data/hullmods/hull_mods.csv': 'id,cost_frigate,script\r\nordinary,45,mod.VariableCost\r\n',
     // Transparent 3 x 2 RGBA PNG, shared with the native image inspection test.
@@ -279,6 +282,18 @@ async function checkProjectQueries(run, modRoot) {
     ],
   });
   assert.deepEqual(report.diagnostics, []);
+  const spaced = { id: ' demo ' };
+  const exact = await query('variant_evaluate', spaced, { id: '   ' }, 'variant.invalid_request');
+  assert.partialDeepStrictEqual(exact, { source: { path: 'data/variants/distinct.variant' }, budget: { weapons: 7 }, opUsed: 7 });
+  const both = await query(
+    'variant_compare',
+    { left: spaced, right: variant },
+    { left: { id: 'NUL ' }, right: variant },
+    'variant.invalid_request',
+  );
+  assert.deepEqual(both.left, exact);
+  assert.deepEqual(both.right, report);
+  assert.equal(both.delta.opUsed, 6);
   const preview = { variantId: 'demo', hullId: 'base', fluxVents: 6, weaponGroups: [{ weapons: { main: 'light' } }] };
   const change = { left: variant, right: { ...variant, variant: preview } };
   const changed = await query('variant_compare', change, { ...change, right: { id: '../escape' } }, 'variant.invalid_request');

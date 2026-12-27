@@ -52,7 +52,7 @@ fn variant_input() -> Value {
         fields[key] = json!({"type":"array","items":{"type":"string"}});
     }
     let variant = json!({"type":"object","properties":fields,"required":["variantId","hullId"]});
-    object(json!({"id":trimmed(),"variant":variant}), &["id"])
+    object(json!({"id":nonblank(),"variant":variant}), &["id"])
 }
 
 fn pointer() -> Value {

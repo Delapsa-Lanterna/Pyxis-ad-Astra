@@ -913,10 +913,59 @@ fn variant_compare_uses_effective_empty_bays_and_autofire() {
 }
 
 #[test]
+fn spaced_equipment_and_variant_ids_select_distinct_sources_for_saved_and_previewed_loadouts() {
+    let work = project_workspace("spaced_loadouts");
+    setup(&work);
+    write(&work, WEAPONS, "id,OPs\nlight,3\nheavy,8\n heavy ,17\n");
+    write(
+        &work,
+        "data/weapons/actual.wpn",
+        r#"{"id":" heavy ","type":"ENERGY","size":"MEDIUM"}"#,
+    );
+    let saved = json!({"variantId":"fixture ","hullId":"base","weaponGroups":[{"weapons":{"main":" heavy "}}]});
+    let path = "data/variants/distinct.variant";
+    write(&work, path, &saved.to_string());
+    let session = project::open_reader_session(&work, None)
+        .unwrap()
+        .session_id;
+    let report = evaluate_variant(&session, &json!({"id":"fixture "})).unwrap();
+    assert_eq!(report["source"]["path"], path);
+    assert_eq!(report["opUsed"], 17);
+    let main = report["weapons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["slot"] == "main")
+        .unwrap();
+    assert_eq!(main["compatible"], true);
+    let mut preview = saved.clone();
+    preview["weaponGroups"][0]["weapons"]["main"] = json!("heavy");
+    let comparison = compare_variants(
+        &session,
+        &json!({"left":{"id":"fixture "},"right":{"id":"fixture ","variant":preview}}),
+    )
+    .unwrap();
+    assert_eq!(comparison["left"], report);
+    assert_eq!(comparison["right"]["opUsed"], 8);
+    assert_eq!(comparison["delta"]["opUsed"], -9);
+    assert_eq!(
+        fs::read_to_string(work.join(path)).unwrap(),
+        saved.to_string()
+    );
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
 fn rejects_unknown_inputs_and_unsafe_preview_identifiers_before_opening() {
     for input in [
         json!(["fixture"]),
         json!({"id":""}),
+        json!({"id":"   "}),
+        json!({"id":".. "}),
+        json!({"id":"CON "}),
+        json!({"id":"bad/ "}),
+        json!({"id":"fixture ","variant":{"variantId":"fixture","hullId":"base"}}),
         json!({"id":"../escape"}),
         json!({"id":"fixture","path":"x"}),
         json!({"id":"fixture","variant":null}),

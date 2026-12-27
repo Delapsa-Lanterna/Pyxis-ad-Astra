@@ -57,11 +57,12 @@ function checkInputs(tools, persistent) {
     check('change_inspect', { planId: digest, operations, path, side: 'before' }, valid);
   }
 
+  const rowRename = { operation: 'rename', kind: 'weapon', id: ' old ', nextId: 'module' };
   const missing = { operation: 'set_field', kind: 'config', id: 'settings', field: '/graphics', expectedMissing: true, value: false };
   for (const valid of [
     config,
     { ...field, id: ' ' },
-    { ...rename, kind: 'weapon', id: ' old ' },
+    rowRename,
     { ...remove, kind: 'industry', id: '  ' },
     { ...remove, kind: 'config', id: 'strings' },
     { ...csv, associated: 'overwrite', allowOverwrite: true },
@@ -118,7 +119,8 @@ function checkInputs(tools, persistent) {
   for (const invalid of [
     { ...field, id: '' },
     { ...remove, kind: 'industry', id: '' },
-    { ...rename, kind: 'weapon', id: ' old ', associated: 'read' },
+    { ...rowRename, associated: 'read' },
+    { ...rowRename, keepFilename: true },
     { ...remove, kind: 'weapon', id: ' ', associated: 'delete' },
     { ...csv, id: ' ' },
     { operation: 'create', kind: 'weapon', id: 'test' },
@@ -240,6 +242,8 @@ function checkInputs(tools, persistent) {
   example('entity_get', { ...fields, ids: ['atlas'] }, { ...fields, ids });
   example('entity_compare', { ...fields, left: { id: 'one' }, right: { id: 'two' } }, { ...fields, left: {} });
   const side = { id: 'child', variant: { variantId: 'child', hullId: 'base', weaponGroups: [{ weapons: { S: 'atlas' } }] } };
+  example('variant_evaluate', { id: ' child' }, { id: ' ' });
+  example('variant_compare', { left: { id: 'child ' }, right: side }, { left: { id: ' ' }, right: side });
   example('variant_evaluate', side, { id: 'child', variant: {} }, { ...side, variant: { ...side.variant, modules: [0] } });
   for (const modules of [[{}], [{ L: 'child', R: 'other' }]])
     check('variant_evaluate', { ...side, variant: { ...side.variant, modules } }, false);
