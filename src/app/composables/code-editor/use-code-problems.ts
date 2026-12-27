@@ -93,22 +93,22 @@ export function useCodeProblems(
       if (analysis.scanning.value) return '正在检查 Java 源码';
       if (analysis.projectStale.value) return '源码已变化，请重新检查项目';
       if (!analysis.projectReport.value) return '打开分析范围内的 Java 文件后检查项目';
-      return '已检查 ' + analysis.projectReport.value.inspectedFiles + ' 份源码';
+      return '已检查 ' + analysis.projectReport.value.inspectedFiles + ' 份源码 · 仅 Java';
     }
     if (directory.value) {
       if (scanDirectory.value && analysis.scanning.value) return '正在检查 Java 源码';
       const coverage = directoryReport.value
-        ? '项目检查的同级源码 · 游戏引用仅当前文件'
+        ? '项目检查的同级源码 · 仅 Java'
         : scanDirectory.value
-          ? '同级已打开文件 · 刷新可检查未打开源码'
+          ? '同级已打开的 Java 文件 · 刷新可检查未打开源码'
           : '同级已分析标签与当前配置';
       if (supplemental?.pending.value) return coverage + ' · 正在检查当前文件';
       if (!directoryReport.value && scopeIssues.value.some(stale)) return coverage + ' · 上次诊断待更新';
       return coverage;
     }
-    if (supplemental?.pending.value) return '正在检查当前文件';
-    if (analysis.staleFiles.value.size) return '上次诊断 · 待更新';
-    return '';
+    const coverage = scope.value === 'open' ? '已打开的 Java 源码 · 配置仅检查当前文件' : '';
+    const state = supplemental?.pending.value ? '正在检查当前文件' : scopeIssues.value.some(stale) ? '上次诊断 · 待更新' : '';
+    return [coverage, state].filter(Boolean).join(' · ');
   });
   const empty = computed(() => {
     const file = active.value;

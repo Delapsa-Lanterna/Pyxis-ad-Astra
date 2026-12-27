@@ -105,6 +105,7 @@ export function projectGameCatalog(
   groups: DeepReadonly<SourceOptionGroup[]>,
   records: CodeRecord[],
   problems: string[],
+  shadowedIds?: ReadonlySet<string>,
 ): GameCatalog {
   const local = sources.fileRoots.find((r) => !r.readOnly)!;
   const core = sources.coreRoot && sources.fileRoots.find((r) => normalizeFsPath(r.modRoot) === normalizeFsPath(sources.coreRoot!));
@@ -117,6 +118,7 @@ export function projectGameCatalog(
     else byId.set(id, [record]);
   }
   const choices = new Map<string, GameChoice>();
+  const table = target === 'texture' ? undefined : tableFor(target);
   for (const group of groups) {
     const root =
       group.origin === 'mod'
@@ -135,16 +137,23 @@ export function projectGameCatalog(
       const rows = byId.get(id) ?? [];
       const spec = rows.find((item) => item.target.kind === 'file');
       if (target === 'skin' && (spec?.target.kind !== 'file' || spec.target.entityKind !== 'skin')) continue;
-      const preferred = rows.find((item) => item.source === root && item.target.kind === 'table');
+      // The saved picker deduplicates before drafts are applied. Resolve changes against the remaining physical records.
+      const replaced = shadowedIds?.has(id);
+      const preferred = rows.find((item) => item.target.kind === 'table' && (replaced || item.draft || item.source === root));
+      const primary = table ? preferred : spec;
+      if (replaced && (!primary || (table && CSV_SPEC_KINDS[table] && !spec))) continue;
       const record = spec ?? preferred;
-      const details = summary(spec) || option.description || '';
+      const owner = primary && (replaced || primary.draft) ? primary.source : root;
+      const changed = owner !== root;
+      const details = summary(spec) || (changed ? '' : (option.description ?? ''));
       const savedName = option.label.endsWith(' (' + id + ')') ? option.label.slice(0, -id.length - 3) : option.label;
-      const label = preferred?.draft && preferred.name ? preferred.name : savedName;
+      const label = primary && (changed || primary.draft) ? primary.name || id : savedName;
       const covered = [
-        ...new Set(rows.filter((item) => item.source !== root && item.source !== record?.source).map((item) => item.source.label)),
+        ...new Set(rows.filter((item) => item.source !== owner && item.source !== record?.source).map((item) => item.source.label)),
       ];
       const key = gameKey(target, id);
-      if (!choices.has(key)) choices.set(key, { id, label, record, owner: root, resource: option.resourceRef, summary: details, covered });
+      if (!choices.has(key))
+        choices.set(key, { id, label, record, owner, resource: changed ? null : option.resourceRef, summary: details, covered });
     }
   }
   // Preserve authored IDs even if the field picker omits them or the table has not been saved yet.
@@ -179,5 +188,5 @@ export async function loadGameCatalog(host: ScanHost, sources: CodeEditorSources
     querySourceOptionCatalog(session, gameSource(target), signal),
     collectCodeRecords(host, sources, signal, gameRecordFile, (core) => gameSelection(target, core)),
   ]);
-  return projectGameCatalog(sources, target, groups, projection.records, projection.problems);
+  return projectGameCatalog(sources, target, groups, projection.records, projection.problems, projection.shadowedIds);
 }

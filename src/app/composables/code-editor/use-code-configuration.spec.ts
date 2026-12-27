@@ -9,6 +9,10 @@ import { useCodeProject } from './use-code-project';
 import { ref } from 'vue';
 import { useStructuredNavigation } from './use-structured-navigation';
 import { useCodeLanguage } from './use-code-language';
+import { checkGameReferences } from './use-game-problems';
+import { useGameAssistance } from './use-game-assistance';
+import { codeJsonFields } from './code-json-fields';
+import { readTextContent } from '@/shared/runtime/text-content';
 import { useGameCatalog } from './use-game-catalog';
 import { useCodeConfiguration } from './use-code-configuration';
 import { inspectBrowserDraft } from '@/test/browser/inspection';
@@ -34,7 +38,10 @@ vi.mock('@/services/code-editor.service', () => ({
     revision: 1,
     analysisRoots: [],
     sources: [],
-    tables: [['hullmods', 'data/hullmods/hull_mods.csv']],
+    tables: [
+      ['hullmods', 'data/hullmods/hull_mods.csv'],
+      ['weapons', 'data/weapons/weapon_data.csv'],
+    ],
     coreRoot: 'M:/base',
     compositionRoots: ['M:/base'],
     fileRoots: [
@@ -194,6 +201,132 @@ it('shares pending game catalogs, tracks configuration drafts and revokes late d
   expect(mocks.images).toHaveBeenCalledTimes(2);
   expect(await game.read('texture', '../a.png')).toBeUndefined();
   expect(mocks.images).toHaveBeenCalledTimes(2);
+});
+
+function catalogOption(value: string, label: string, origin: 'core' | 'mod' = 'mod') {
+  return { origin, options: [{ origin, value, label, description: 'stored', resourceRef: null }] };
+}
+
+it('uses the same unsaved variant identity for completion, diagnostics, navigation and undo', async () => {
+  const relative = 'data/variants/Outpost.variant';
+  const path = 'M:/mod/' + relative;
+  const before = '{"variantId":"old","displayName":"Old","hullId":"hull"}';
+  const after = '{\r\n  "displayName":"New 星🪐", "variantId":"new", "hullId":"hull"\r\n}';
+  mocks.load.mockResolvedValueOnce({ path, text: before, entity: null, baseVersions: [] });
+  mocks.records.mockImplementation(async (_session, { core }) =>
+    core ? [] : [{ kind: 'file', entityKind: 'variant', relPath: relative, id: 'old', name: 'Old', data: { hullId: 'hull' } }],
+  );
+  mocks.options.mockResolvedValue([catalogOption('old', 'Old (old)')]);
+  const { host, project } = await setup();
+  const visit = vi.fn(async () => {});
+  const { value: fields } = mountSetup(() => useGameAssistance({ documents: host.documents, project }, visit));
+  await host.openFiles([{ path }]);
+  const file = host.active.value!;
+  const initial = await fields.catalog.read('variant', 'old');
+  expect(initial?.choices.get('old')?.record?.relative).toBe(relative);
+  file.setText(after);
+  const catalog = await fields.catalog.read('variant', '');
+  expect(catalog?.complete).toBe(true);
+  const text = '{\r\n "modules":[{"LEFT":"old"},{"RIGHT":"new"}]\r\n}';
+  const parsed = inspectBrowserDraft('json', text);
+  if (parsed.kind !== 'json') throw Error('expected configuration');
+  const { games } = codeJsonFields(parsed.file, text, 'owner.variant').references();
+  const issues = await checkGameReferences(
+    { file: 'M:/mod/owner.variant', version: 2, content: readTextContent(text), references: games },
+    fields.catalog.read,
+    () => true,
+  );
+  expect(issues.map((issue) => [issue.severity, text.slice(issue.start, issue.end), issue.message])).toEqual([
+    ['warning', '"old"', '当前来源中找不到装配 · old'],
+  ]);
+  expect([...catalog!.choices.keys()]).toEqual(['new']);
+  expect(catalog!.choices.get('new')?.label).toContain('New 星🪐');
+  await expect(fields.open({ target: 'variant', value: 'old' }, () => true)).rejects.toThrow('找不到该项');
+  await fields.open({ target: 'variant', value: 'new' }, () => true);
+  const start = after.indexOf('"new"');
+  expect(visit).toHaveBeenCalledExactlyOnceWith({ file: path, range: { start, end: start + 5 } });
+  expect(mocks.locate).not.toHaveBeenCalled();
+  expect(mocks.options).toHaveBeenCalledTimes(2);
+  expect(file.undo()).toBe(true);
+  await fields.open({ target: 'variant', value: 'old' }, () => true);
+  expect(mocks.locate).toHaveBeenCalledExactlyOnceWith(
+    'local',
+    { kind: 'file', entityKind: 'variant', id: 'old', relPath: relative },
+    'variantId',
+  );
+  expect([...(await fields.catalog.read('variant', ''))!.choices.keys()]).toEqual(['old']);
+  expect(mocks.options).toHaveBeenCalledTimes(3);
+});
+
+it.each([false, true])('drops a deleted CSV row and resolves its next eligible owner (Core present: %s)', async (fallback) => {
+  const { host, game } = await setup();
+  const file = 'M:/mod/data/hullmods/hull_mods.csv';
+  const local = saved[1]!;
+  const core = { ...local, name: 'Base row', rowKey: 'base' };
+  mocks.records.mockImplementation(async (_session, { core: base }) => (base ? (fallback ? [core] : []) : [local]));
+  mocks.options.mockResolvedValue([catalogOption('test', 'Local row (test)')]);
+  await host.openFiles([{ path: file }]);
+  const csv = 'id,name,script\r\nnew,New row,example.Entry\r\n';
+  host.active.value!.setText(csv);
+  const catalog = (await game.read('hullmods', ''))!;
+  const replacement = catalog.choices.get('new')!;
+  expect(replacement.record?.draft?.range('id')).toEqual({ start: 16, end: 19 });
+  if (fallback) {
+    const restored = catalog.choices.get('test');
+    expect(restored?.owner.label).toBe('Core');
+    expect(restored?.label).toBe('Base row');
+    expect(restored?.record?.target).toEqual({ kind: 'table', id: 'test', table: 'hullmods', rowKey: 'base' });
+    expect(restored?.summary).not.toBe('stored');
+  } else {
+    expect([...catalog.choices.keys()]).toEqual(['new']);
+    expect(catalog.unlisted?.has('test')).toBe(false);
+  }
+  expect(catalog.complete).toBe(true);
+  expect(mocks.records).toHaveBeenCalledTimes(2);
+});
+
+it('lets a new local CSV row shadow a previously unique Core option and undoes that choice', async () => {
+  const { host, game } = await setup();
+  const file = 'M:/mod/data/hullmods/hull_mods.csv';
+  mocks.records.mockImplementation(async (_session, { core }) => (core ? [{ ...saved[1]!, name: 'Core row' }] : []));
+  mocks.options.mockResolvedValue([catalogOption('test', 'Core row (test)', 'core')]);
+  await host.openFiles([{ path: file }]);
+  const tab = host.active.value!;
+  tab.setText('id,name\r\ntest,New local row\r\n');
+  const choice = async () => (await game.read('hullmods', 'test'))!.choices.get('test');
+  expect(await choice()).toMatchObject({
+    label: 'New local row',
+    owner: { label: 'Local' },
+    record: { draft: { file } },
+    covered: ['Core'],
+  });
+  expect(tab.undo()).toBe(true);
+  expect(await choice()).toMatchObject({ label: 'Core row', owner: { label: 'Core' }, covered: [] });
+  expect(mocks.options).toHaveBeenCalledTimes(2);
+});
+
+it('removes a stale weapon option when its only spec changes ID and preserves the row as unlisted', async () => {
+  const { host, game } = await setup();
+  const file = 'M:/mod/data/weapons/test.wpn';
+  mocks.options.mockResolvedValue([catalogOption('test', 'Local row (test)')]);
+  mocks.records.mockImplementation(async (_session, { core }) =>
+    core ? [] : [saved[0], { kind: 'table', table: 'weapons', id: 'test', rowKey: 'r', name: 'Local row', data: {} }],
+  );
+  await host.openFiles([{ path: file }]);
+  const tab = host.active.value!;
+  tab.setText('{"id":"updated","type":"ENERGY","size":"LARGE"}');
+  const catalog = (await game.read('weapon', 'test'))!;
+  expect(catalog.choices.has('test')).toBe(false);
+  expect(catalog.unlisted?.has('test')).toBe(true);
+  expect(catalog.choices.get('updated')?.record?.draft?.file).toBe(file);
+  expect(catalog.choices.get('updated')?.label).toBe('updated');
+  expect(catalog.complete).toBe(true);
+  tab.setText('{"id":"');
+  const invalid = (await game.read('weapon', 'test'))!;
+  expect(invalid.complete).toBe(false);
+  expect(invalid.problems[0]).toContain(file);
+  expect(invalid.choices.get('test')?.record?.relative).toBe('data/weapons/test.wpn');
+  expect(mocks.options).toHaveBeenCalledTimes(2);
 });
 
 it.each(['open', 'cancel', 'switch', 'change', 'late'])(

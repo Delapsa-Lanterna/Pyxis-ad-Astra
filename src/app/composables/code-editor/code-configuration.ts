@@ -70,6 +70,7 @@ export async function collectCodeRecords(
 ) {
   const records: CodeRecord[] = [],
     problems: string[] = [];
+  const shadowedIds = new Set<string>();
   const normalize = createFsPathNormalizer();
   const owner = sources.fileRoots.find((root) => !root.readOnly)!;
   const tables = new Map(sources.tables);
@@ -149,21 +150,32 @@ export async function collectCodeRecords(
         } else if (parsed.kind === 'json' && saved?.target.kind === 'file') {
           const data = projectJsonValue(parsed.file.content) as RowData;
           const id = cell(data[entityContentIdField(saved.target.entityKind)]).trim();
-          edits.push({ ...saved, target: { ...saved.target, id: id || saved.target.id }, data, draft: jsonDraft(file, text, parsed) });
+          const name = cell(data.displayName ?? data.hullName ?? data.name).trim() || (id && id !== saved.target.id ? id : saved.name);
+          edits.push({
+            ...saved,
+            name,
+            target: { ...saved.target, id: id || saved.target.id },
+            data,
+            draft: jsonDraft(file, text, parsed),
+          });
         }
         shadowed.add(relative);
       } catch (error) {
         issue(file, error);
       }
     }
-    return [...edits, ...local.filter((record) => !shadowed.has(normalize(record.relative)))];
+    for (const record of local) {
+      if (!shadowed.has(normalize(record.relative))) edits.push(record);
+      else if ('id' in record.target) shadowedIds.add(record.target.id);
+    }
+    return edits;
   };
   for (const source of sources.fileRoots) {
     const selected = await read(source);
     for (const record of selected) records.push(record);
   }
   signal.throwIfAborted();
-  return { records, problems };
+  return { records, problems, shadowedIds };
 }
 
 function jsonDraft(file: string, text: string, parsed: Extract<CodeInspection, { kind: 'json' }>) {

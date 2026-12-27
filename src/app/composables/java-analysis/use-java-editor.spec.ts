@@ -1358,3 +1358,33 @@ it('refreshes game catalogs on a table-only update without invalidating the JVM'
   expect(mocks.invalidate).toHaveBeenCalledOnce();
   expect(mocks.refreshSources).not.toHaveBeenCalled();
 });
+it('states exactly which open Java and configuration files contribute to the selected diagnostics', async () => {
+  const { host, analysis, document } = await open();
+  const issue = { file: document.path.value, version: 2, start: 0, end: 5, line: 1, column: 1, message: 'Java', severity: 'warning' };
+  const inspect = mocks.inspect.getMockImplementation()!;
+  mocks.inspect.mockImplementation(async (file, offset, purpose) => ({
+    ...(await inspect(file, offset, purpose)),
+    diagnostics: [issue],
+    inspectedFiles: 1,
+  }));
+  const supplemental = { issues: ref<(typeof issue)[]>([]), pending: ref(false) };
+  const problems = useCodeProblems(host.active, analysis, supplemental);
+  await analysis.start();
+  const first = 'M:/sample/data/First.wpn',
+    second = 'M:/sample/data/Other.wpn';
+  await host.openFiles([{ path: first }, { path: second }]);
+  host.activate(second);
+  supplemental.issues.value = [{ ...issue, file: second, message: 'Other' }];
+  expect(problems.matches.value.map((entry) => entry.file).sort()).toEqual([second, document.path.value].sort());
+  expect(problems.status.value).toMatch(/已打开.*Java.*配置.*仅.*当前/);
+  host.activate(first);
+  supplemental.issues.value = [];
+  supplemental.pending.value = true;
+  expect(problems.status.value).toContain('正在检查当前文件');
+  expect(problems.status.value).toMatch(/配置.*仅.*当前/);
+  supplemental.pending.value = false;
+  await problems.setScope('project');
+  expect(problems.status.value).toContain('Java');
+  expect(problems.status.value).toContain('1 份');
+  expect(problems.matches.value.map((entry) => entry.file)).toEqual([document.path.value]);
+});
