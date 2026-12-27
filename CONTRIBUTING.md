@@ -36,7 +36,27 @@ npm.cmd run tauri -- build --no-bundle
 
 产物默认位于 `src-tauri\target\release\pyxis-ad-astra.exe`。
 
-`build.ps1` 和 `build.bat` 会强制关闭应用并删除前端构建目录。使用这两个脚本前，请确认当前应用实例可以关闭、前端构建目录可以清理。
+Windows 上的 `build.ps1`、`build.bat`、`npm.cmd run build` 和 Tauri 构建均强制结束所有 `pyxis-ad-astra.exe` 进程，包括桌面、CLI 和 MCP。请先保存草稿并结束外部任务。脚本等待最多 10 秒并复查进程，终止失败时中止构建。两个发布脚本确认退出后还会清理 `dist`。
+
+## 桌面、CLI 与 MCP
+
+新增或大幅调整业务功能时，在同一项变更中说明三个入口的适用场景、权限、数据来源、冲突处理和退出行为。具有独立业务价值的能力须同时提供 CLI 和 MCP 调用，纯窗口交互及有明确访问限制的能力在所属模块说明边界。
+
+1. 把查询、规则和写入放在所属业务服务。桌面和外部入口共用正式服务，保留来源、会话、保存事务与文件历史语义。
+2. 在 `src-tauri/src/external/` 的共用清单和分派入口登记一次，交付命令帮助、工具发现、参数和权限。适配器负责协议和进程寿命。
+3. 使用同一份发布程序比较两个入口的正常结果、诊断、权限拒绝和桌面结果。写入还须覆盖审阅后内容变化、取消或断连、实际落盘与关联文件复核。
+
+```powershell
+npm.cmd run test:external -- --dry-run
+npm.cmd run test:external
+node scripts/external/run.mjs --suite changes
+npm.cmd run build:desktop
+npm.cmd run test:desktop -- --suite external
+```
+
+独立套件使用隔离项目与用户目录。桌面协作套件通过真实窗口检查菜单、未保存输入、跨进程提案、文件历史和退出释放。构建与测试环境见下文的桌面测试和 Java 分析说明。
+
+独立套件的 Java 检查始终验证权限和组件异常。设置 `JAVA_PROJECT_TEST_JAVA` 为 JDK 17 的 `java.exe` 可追加真实构建与部署。运行 `npm.cmd run build:java-analysis` 准备离线包后还会检查定义、引用和诊断。结果的 `java` 字段逐项记录通过或缺少的条件。
 
 ## AI 辅助开发
 

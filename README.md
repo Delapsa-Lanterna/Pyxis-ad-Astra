@@ -66,6 +66,32 @@
 
 [在线体验](https://delapsa-lanterna.github.io/Pyxis-ad-Astra/) 提供固定样本，编辑结果保留在当前页面会话中，刷新后恢复样本。
 
+## CLI 与 MCP
+
+桌面、命令行和 MCP 共用一个 `pyxis-ad-astra.exe`。在主窗口打开工作区菜单，点击 "关于" 下方的 **复制 MCP 提示词**，粘贴给能启动本地进程的 AI 助手。提示词包含程序的实际路径，目标 Mod 由你指定。
+
+在 PowerShell 中可以直接查看命令和检查项目。将示例路径换成包含 `mod_info.json` 的目录。
+
+```powershell
+$pyxis = '.\pyxis-ad-astra.exe'
+& $pyxis cli --help | Out-Host
+& $pyxis cli project inspect --project 'D:\mods\Example' --access read --json | ConvertFrom-Json
+& $pyxis cli entity get --help --json | ConvertFrom-Json
+```
+
+MCP 客户端以本地子进程运行程序，通过标准输入输出 (stdio) 通信。按客户端格式填写以下启动参数，路径使用本机绝对路径。
+
+```json
+{
+  "command": "D:\\Tools\\pyxis-ad-astra.exe",
+  "args": ["mcp", "--project", "D:\\mods\\Example", "--access", "propose"]
+}
+```
+
+- 独立运行时可用 `--game` 指定游戏目录、重复使用 `--reference` 指定引用 Mod。若项目已在桌面打开，从第一次读取起加 `--context desktop`，沿用桌面的已保存内容和来源顺序。存在未保存的输入时，桌面会保护草稿并拒绝写入。
+- `read` 用于查询，默认的 `propose` 还可用 `change_plan` 生成改动清单。由调用方展示差异、确认授权。受信任务在同一范围以 `--access apply` 启动，将 `planId` 和原来的 `operations` 交给 `change_apply`。删除、批量替换或覆盖、Java 构建和部署需要各自的额外授权。
+- 等待写入回复，再用 `change_verify` 核对提案中的 `files` 并回读目标。收到冲突、连接中断或提交阶段错误时先确认磁盘状态，避免重复执行。可用工具及其参数以当前程序的 `cli --help --json` 或 MCP 的 `tools/list` 为准。
+
 ## 从源码运行
 
 开发环境：Windows、Node.js `26.15.1`、npm `12.2.3`、Rust `1.101.0` 与 MSVC C++ 构建工具。
@@ -78,7 +104,7 @@ npm install
 npm.cmd run tauri -- dev
 ```
 
-构建 Windows 可执行文件：
+构建 Windows 可执行文件前请先保存编辑内容。构建会强制结束所有同名桌面、CLI 和 MCP 进程。
 
 ```powershell
 npm.cmd run tauri -- build --no-bundle
