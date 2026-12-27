@@ -61,6 +61,8 @@ export async function prepareWeapons(modRoot, withQueries = true) {
     },
     'data/config/settings.json': { fluxPerCapacitor: 250, dissipationPerVent: 12 },
     [variantPath]: saved,
+    'data/variants/unused.variant': { ...saved, fluxCapacitors: 5 },
+    'data/hullmods/hull_mods.csv': 'id,cost_frigate,script\r\nordinary,45,mod.VariableCost\r\n',
     // Transparent 3 x 2 RGBA PNG, shared with the native image inspection test.
     [sprite]: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAACddGYaAAAAC0lEQVR4nGNgwAUAABoAAbw84EEAAAAASUVORK5CYII=', 'base64'),
   };
@@ -230,6 +232,14 @@ async function checkProjectQueries(run, modRoot) {
     references: [{ author, field: 'hardpointSprite', missing: true }],
   });
 
+  // Project indexing keeps the first variant for a duplicated ID. A complete
+  // preview must still be able to evaluate the other file without changing it.
+  const lookup = await query('entity_get', { kind: 'variant', ids: [variant.id], fields: ['fluxCapacitors'] });
+  assert.equal(lookup.records.length, 1);
+  assert.partialDeepStrictEqual(lookup.records[0], { source: { path: variantPath }, fields: { fluxCapacitors: 3 } });
+  const duplicate = await query('variant_evaluate', { ...variant, variant: { ...saved, fluxCapacitors: 5 } });
+  assert.partialDeepStrictEqual(duplicate, { source: { kind: 'preview' }, opUsed: 15, capacity: 1750 });
+
   const invalid = { ...variant, variant: { ...saved, variantId: 'other' } };
   const report = await query('variant_evaluate', variant, invalid, 'variant.invalid_request');
   assert.partialDeepStrictEqual(report, {
@@ -258,6 +268,16 @@ async function checkProjectQueries(run, modRoot) {
     delta: { opUsed: -4, opRemaining: 4 },
     differences: [{ kind: 'weapon', key: 'main' }],
   });
+  const scripted = await query('variant_evaluate', { ...variant, variant: { ...saved, hullMods: ['ordinary'] } });
+  assert.equal(scripted.opRemaining, -3);
+  const coverage = { mode: 'static', scripts: false, combat: false };
+  assert.partialDeepStrictEqual(scripted, {
+    coverage,
+    hullMods: [{ id: 'ordinary', script: 'mod.VariableCost', cost: 45 }],
+    diagnostics: [{ code: 'variant.op_budget', severity: 'warning' }],
+  });
+  assert.deepEqual(changed.left.coverage, coverage);
+  assert.deepEqual(changed.right.coverage, coverage);
   const excessive = await query('variant_evaluate', { ...variant, variant: { ...saved, fluxVents: 60 } });
   assert.equal(excessive.opRemaining, -16);
   for (const code of ['variant.flux_limit', 'variant.op_budget']) assert.partialDeepStrictEqual(excessive.diagnostics, [{ code }]);

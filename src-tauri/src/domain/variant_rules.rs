@@ -211,7 +211,11 @@ impl<'a> Graph<'a> {
             );
         }
         if totals.remaining.is_some_and(|balance| balance < 0) {
-            issues.add("op_budget", "variantId", "装配点数超预算");
+            issues.add(
+                "op_budget",
+                "variantId",
+                "静态装配点数超过基础预算，未计入脚本对费用的调整",
+            );
         }
         if totals.remaining.is_none() {
             issues.add(
@@ -250,6 +254,7 @@ impl<'a> Graph<'a> {
             "hullMods":items.hullmod_op,"vents":vents,"capacitors":caps,"overflow":totals.overflow});
         json!({
             "id":variant["variantId"],
+            "coverage":{"mode":"static","scripts":false,"combat":false},
             "hullId":variant["hullId"],"hullSize":size,"source":source,
             "opTotal":op_total,"opUsed":totals.used,"opRemaining":totals.remaining,"budget":budget,"opSource":op_source,
             "capacity":capacity,"dissipation":dissipation,"shieldFlux":shield_flux,

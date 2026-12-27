@@ -298,13 +298,13 @@ pub(super) fn entries() -> Vec<Capability> {
         ),
         read(
             "variant_evaluate",
-            "Calculate refit costs and inspect a saved variant or a proposed full variant object.",
+            "Inspect a saved variant or complete preview using static costs. Hull mod scripts can change the in-game cost.",
             Operation::Evaluate,
             variant.clone(),
         ),
         read(
             "variant_compare",
-            "Compare two loadouts with the same game rules and sources.",
+            "Compare two static loadouts using the same sources. Script effects and combat simulation are excluded.",
             Operation::CompareVariants,
             object(json!({"left":variant,"right":variant}), &["left", "right"]),
         ),
@@ -370,7 +370,7 @@ pub(super) fn entries() -> Vec<Capability> {
         ),
         read(
             "entity_search",
-            "Project physical fields, filter and page in source order. CSV values retain their original strings.",
+            "Filter and page indexed records in source order. CSV strings and duplicate rows are preserved. Each source indexes the first variant or skin per ID.",
             Operation::Search,
             object(search, &["kind", "fields"]),
         ),

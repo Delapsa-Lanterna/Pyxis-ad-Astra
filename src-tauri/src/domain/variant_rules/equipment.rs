@@ -361,7 +361,8 @@ impl Equipment {
             self.hullmod_op = add_cost(self.hullmod_op, cost);
             self.hullmods.push(
                 json!({"id":id,"category":category,"strengthened":strengthened.contains(id),
-                "cost":cost,"costField":field,"rawCost":raw,"source":source}),
+                "cost":cost,"costField":field,"rawCost":raw,"source":source,
+                "script":row.and_then(|data| data.get("script"))}),
             );
         }
     }

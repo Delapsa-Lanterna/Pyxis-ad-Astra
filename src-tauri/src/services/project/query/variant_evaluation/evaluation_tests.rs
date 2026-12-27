@@ -61,7 +61,7 @@ fn setup(root: &Path) {
     write(
         root,
         "data/hullmods/hull_mods.csv",
-        "id,cost_frigate\nfixed,13\nskinmod,12\nordinary,5\npermanent,4\nspecial,8\n",
+        "id,cost_frigate,script\nfixed,13,mod.AdjustCosts\nskinmod,12\nordinary,5\npermanent,4\nspecial,8\n",
     );
     write(
         root,
@@ -116,6 +116,20 @@ fn evaluates_skin_equipment_and_shared_modules_without_changing_the_source() {
     assert_eq!(result["modules"].as_array().unwrap().len(), 2);
     assert_eq!(result["moduleReports"].as_array().unwrap().len(), 1);
     assert_eq!(result["moduleReports"][0]["opUsed"], 4);
+    for hull in [&result, &result["moduleReports"][0]] {
+        assert_eq!(
+            hull["coverage"],
+            json!({"mode":"static","scripts":false,"combat":false})
+        );
+        let fixed = hull["hullMods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == "fixed")
+            .unwrap();
+        assert_eq!(fixed["script"], "mod.AdjustCosts");
+        assert_eq!(fixed["cost"], 0);
+    }
     assert_eq!(result["diagnostics"], json!([]));
     let items = |key: &str| result[key].as_array().unwrap();
     assert!(
@@ -191,6 +205,14 @@ fn reports_the_actual_group_for_duplicates_conflicts_and_missing_slots() {
     let result = evaluate_variant(&session, &preview).unwrap();
     assert_eq!(result["opUsed"], 59);
     assert_eq!(result["opRemaining"], -4);
+    let budget_warning = result["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["code"] == "variant.op_budget")
+        .unwrap();
+    assert_eq!(budget_warning["severity"], "warning");
+    assert!(budget_warning["message"].as_str().unwrap().contains("脚本"));
     for (code, path) in [
         (
             "variant.builtin_weapon_conflict",
