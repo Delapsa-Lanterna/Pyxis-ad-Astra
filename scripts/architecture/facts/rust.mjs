@@ -85,7 +85,7 @@ export function rustFacts(file, code, exports) {
       ...at(match.index),
     });
   }
-  const references = rustServicePaths(code, file.rel, exports, at);
+  const references = rustServicePaths(code, file.rel, exports, at, functions);
   const targets = new Map(references.map((edge) => [edge.offset, edge.target.join('::')]));
   const calls = [];
   for (const match of code.matchAll(/\b((?:[A-Za-z_]\w*::)*([A-Za-z_]\w*))\s*\(/g)) {

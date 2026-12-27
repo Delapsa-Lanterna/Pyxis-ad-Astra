@@ -83,6 +83,34 @@ function checkedModuleRules(context) {
 const serviceAssembly =
   'pub(crate) use project::query::entities::query_entity; pub(crate) use project::write::entity_write::content::save_entity_spec;';
 
+test('external interface checks run alongside module consumption and cycle checks', () => {
+  const consumer = 'src-tauri/src/external/mod.rs';
+  const provider = 'src-tauri/src/services/settings.rs';
+  const context = moduleDependencyFixtures(
+    {
+      [consumer]: 'use crate::services::settings::read; pub fn execute(){ read(); } pub fn capabilities(){}',
+      [provider]: 'use crate::external::execute; pub fn read(){ execute(); }',
+      'src-tauri/src/external/cli.rs': 'use super::execute; pub fn run(){ execute(); }',
+      'src-tauri/src/external/mcp.rs': 'use super::{capabilities, execute}; pub fn run(){ capabilities(); execute(); }',
+    },
+    { external: ['src-tauri/src/external/'], settings: [provider] },
+  );
+  const diagnostics = checkArchitecture(context);
+  const contract = diagnostics.filter((item) => item.ruleId === 'external-interface-boundary');
+  assert.equal(contract.length, 1);
+  assert.equal(contract[0]?.file, 'src-tauri/src/external/cli.rs');
+  assert.equal(contract[0]?.symbol, 'capabilities');
+  assert.equal(diagnostics.filter((item) => item.ruleId === 'module-import-cycle').length, 1);
+  assert.deepEqual(
+    diagnostics
+      .filter((item) => item.ruleId === 'module-consumption-boundary')
+      .map((item) => item.target)
+      .sort(),
+    [consumer, provider],
+  );
+  assert.ok(diagnostics.some((item) => item.ruleId === 'rust-project-layer-boundary' && item.file === provider));
+});
+
 const frontend = {
   'src/domain/alpha/use.ts': '\nimport {beta} from "../beta/item";',
   'src/domain/beta/item.ts': 'export const beta=1;',

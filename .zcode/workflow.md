@@ -12,6 +12,9 @@
 
 ## 面向模块开发
 
+- 新增或大幅调整项目查询、校验、编辑、构建及游戏规则能力前，必须逐项评估桌面、CLI 和 MCP 的适用范围、权限、输入、结果、冲突与资源寿命。
+- 具有独立业务价值的新功能必须同时适配 CLI 和 MCP。通过同一能力登记交付两端，桌面共用所属正式业务服务。纯窗口操作、视觉交互或存在明确外部访问限制的能力须在模块边界说明适用范围和依据。
+- 改变已有业务协议时，同时检查外部工具的发现、帮助、输入约束、输出兼容与拒绝路径。协议适配器严禁自行实现业务规则、调用桌面命令或直接修改项目文件。
 - 模块干净大于一切。
 - `.zcode/modules/` 不进入默认上下文，按任务要求加载。
 - 修改前必须按模块索引、模块文档和实际调用链确定归属。
@@ -43,6 +46,7 @@
 
 ## 验证方式
 
+- 外部能力测试必须从真实发布程序的 CLI 和 MCP 两个入口验证成功、失败和权限边界，并将数据与桌面正式业务结果比对。涉及写入还须独立重读目标、未改内容及关联来源，覆盖版本变化和客户端断开。
 - 按改动文件、受影响行为和依赖链选择检查，在所有受影响的行为内选择最小测试覆盖范围。
 - 严禁反复运行检查，检查只有在证明可能存在问题的情况下才允许进行。
 - 格式化、文案、注释和纯静态资源变动严禁仅为确认而运行检查。
@@ -80,7 +84,7 @@ git diff --check
 
 - 开发运行使用 `npm.cmd run tauri -- dev`。
 - 无安装包构建使用 `npm.cmd run tauri -- build --no-bundle`，产物位于 `src-tauri\target\release\pyxis-ad-astra.exe`。
-- 发布前运行完整 CI `format:check`、`lint:full`、`lint:checks`、`typecheck:tools`、`test:checks`、`test:resources`、`test`、`test:demo-locations -- --production`、`lint:rust`、`test:rust -- --path-form Long`、`test:rust -- --path-form Short`、`test:rust -- --path-form Beyond260`、`tauri -- build --no-bundle` (含 `build` 和应用类型检查) 和 `git diff --check`，日常开发不要求完整运行所有重量级命令。
+- 发布前运行完整 CI `format:check`、`lint:full`、`lint:checks`、`typecheck:tools`、`test:checks`、`test:resources`、`test`、`test:demo-locations -- --production`、`lint:rust`、`test:rust -- --path-form Long`、`test:rust -- --path-form Short`、`test:rust -- --path-form Beyond260`、`tauri -- build --no-bundle` (含 `build` 和应用类型检查)、`test:external` 和 `git diff --check`，日常开发不要求完整运行所有重量级命令。
 - 验证失败时必须报告完整命令、退出码、失败位置和阻塞条件。
 
 ## 事后要求

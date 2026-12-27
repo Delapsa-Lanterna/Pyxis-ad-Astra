@@ -6,6 +6,69 @@ import { rustProjectLayerBoundaryRule } from './rust-project-layer-boundary.mjs'
 const serviceAssembly =
   'pub(crate) use project::query::entities::query_entity; pub(crate) use project::write::entity_write::content::save_entity_spec;';
 
+test('external execution consumes public services, business models and errors from the application assembly', () => {
+  const files = architectureFixtures({
+    'src-tauri/src/lib.rs': 'use crate::external as interface; fn run(){ interface::run(); }',
+    'src-tauri/src/services/mod.rs': serviceAssembly,
+    'src-tauri/src/external/mod.rs':
+      'use crate::{services as backend, errors::AppError, models::SaveRequest}; fn execute(){backend::query_entity();}',
+    'src-tauri/src/external/bridge/session.rs': 'use crate::services::{project, project_save, file_history};',
+    'src-tauri/src/external/cli.rs': 'use super::{capabilities, execute};',
+    'src-tauri/src/services/session.rs': 'use crate::external_data::Item; #[cfg(test)] use crate::external::execute;',
+  });
+  assert.deepEqual(rustProjectLayerBoundaryRule.check(files), []);
+});
+
+test('only the application assembly consumes the external interface', () => {
+  for (const path of [
+    'services/mod',
+    'services/session',
+    'services/project/query/reader',
+    'services/project/write/commit',
+    'domain/rules',
+    'io/text',
+    'models/project',
+    'parsers/game/json',
+    'commands/project',
+    'errors',
+  ]) {
+    const file = 'src-tauri/src/' + path + '.rs';
+    const target = 'crate::external::execute';
+    const diagnostics = rustProjectLayerBoundaryRule.check(
+      architectureFixtures({ [file]: '\n  use crate::{external::execute as run}; fn apply(){run();}' }),
+    );
+    assert.equal(diagnostics.length, 1, file);
+    const [diagnostic] = diagnostics;
+    assert.ok(diagnostic);
+    assert.equal(diagnostic.ruleId, 'rust-project-layer-boundary');
+    assert.equal(diagnostic.file, file);
+    assert.equal(diagnostic.line, 2);
+    assert.equal(diagnostic.column, 3);
+    assert.equal(diagnostic.symbol, 'execute');
+    assert.equal(diagnostic.target, target);
+    assert.equal(diagnostic.expected, 'application assembly or external interface');
+  }
+});
+
+test('external interfaces keep command payloads, internal queries and direct disk operations at their owners', () => {
+  for (const name of ['mod', 'cli', 'mcp/requests', 'bridge', 'bridge/dispatch']) {
+    const file = 'src-tauri/src/external/' + name + '.rs';
+    for (const target of ['commands::save_project', 'io::write_utf8_no_bom', 'services::project::write::save', 'models::SavePayload']) {
+      const diagnostics = rustProjectLayerBoundaryRule.check(architectureFixtures({ [file]: '\n  use crate::' + target + ' as action;' }));
+      assert.equal(diagnostics.length, 1, file + ' -> ' + target);
+      const [diagnostic] = diagnostics;
+      assert.ok(diagnostic);
+      assert.equal(diagnostic.ruleId, 'rust-project-layer-boundary');
+      assert.equal(diagnostic.file, file);
+      assert.equal(diagnostic.line, 2);
+      assert.equal(diagnostic.column, 3);
+      assert.equal(diagnostic.symbol, target.split('::').at(-1));
+      assert.equal(diagnostic.target, 'crate::' + target);
+      assert.equal(diagnostic.expected, target.endsWith('Payload') ? 'Rust command module' : 'external');
+    }
+  }
+});
+
 test('JSON value operations form a shared leaf below business layers', () => {
   for (const consumer of ['src-tauri/src/services/misc_config.rs', 'src-tauri/src/services/project/query/resources.rs']) {
     const context = architectureFixtures({ [consumer]: 'fn overlay() { crate::json_overlay::overlay_json_value(target, incoming); }' });

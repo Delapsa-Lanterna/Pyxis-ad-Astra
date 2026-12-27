@@ -1,7 +1,8 @@
 import { splitTopLevel } from '../../shared/rust-source.mjs';
 
 /** @typedef {{path: string[], alias: string}} UsePath */
-/** @typedef {{start:number,end:number,parts:string[],parent:RustScope | null,aliases:Map<string,string[]>}} RustScope */
+/** @typedef {{start:number,target:string[] | undefined}} LocalBinding */
+/** @typedef {{start:number,end:number,parts:string[],parent:RustScope | null,aliases:Map<string,string[]>,locals?:Map<string,LocalBinding[]>}} RustScope */
 /** @typedef {{path: string[], target: string[], exported: boolean, offset: number, line: number, column: number}} RustReference */
 
 /** @param {string} rel @returns {string[]} */
@@ -37,6 +38,8 @@ function expandUseTree(source, prefix = []) {
     }
     const [original, alias] = /** @type {[string, ...string[]]} */ (item.split(/\s+as\s+/));
     const parts = [...prefix, ...original.split('::').filter(Boolean)];
+    // A grouped self import binds its parent module, including when renamed.
+    if (parts.length > 1 && parts.at(-1) === 'self') parts.pop();
     return [{ path: parts, alias: alias ?? /** @type {string} */ (parts.at(-1)) }];
   });
 }
@@ -50,8 +53,8 @@ export function serviceExportsFromSource(code) {
   return exports;
 }
 
-/** @param {string} code @param {string} rel @param {Map<string, string[]>} exports @param {(offset: number) => {line: number, column: number}} [positionAt] @returns {RustReference[]} */
-export function rustServicePaths(code, rel, exports, positionAt = () => ({ line: 1, column: 1 })) {
+/** @param {string} code @param {string} rel @param {Map<string, string[]>} exports @param {(offset: number) => {line: number, column: number}} [positionAt] @param {import('./rust.mjs').RustFunction[]} [functions] @returns {RustReference[]} */
+export function rustServicePaths(code, rel, exports, positionAt = () => ({ line: 1, column: 1 }), functions = []) {
   const base = modulePartsFromRel(rel);
   /** @type {RustScope} */
   const root = {
@@ -94,11 +97,16 @@ export function rustServicePaths(code, rel, exports, positionAt = () => ({ line:
     }
     return root;
   }
+  // Most tokens are not bound paths. Skip a scope walk for those names.
+  const boundNames = new Set(root.aliases.keys());
   /** @param {string} name @param {number} offset @returns {string[] | undefined} */
   function aliasAt(name, offset) {
+    if (!boundNames.has(name)) return undefined;
     /** @type {RustScope | null} */
     let scope = scopeAt(offset);
     while (scope) {
+      const local = scope.locals?.get(name)?.findLast((binding) => binding.start <= offset);
+      if (local) return local.target;
       const value = scope.aliases.get(name);
       if (value) return value;
       scope = scope.parent;
@@ -139,25 +147,58 @@ export function rustServicePaths(code, rel, exports, positionAt = () => ({ line:
               : item.path;
       if (!resolved) continue;
       scopeAt(match.index).aliases.set(item.alias, resolved);
+      boundNames.add(item.alias);
       add(
         resolved.filter((part) => part !== '*'),
         match.index,
       );
     }
   }
-  for (const match of code.matchAll(/\b(?:let|const|static)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([A-Za-z_][A-Za-z0-9_:]*)/g)) {
-    const expression = /** @type {string} */ (match[2]);
+  /** @param {RustScope} scope @param {string} name @param {LocalBinding} binding */
+  function bindLocal(scope, name, binding) {
+    scope.locals ??= new Map();
+    const locals = scope.locals.get(name) ?? [];
+    locals.push(binding);
+    scope.locals.set(name, locals);
+    boundNames.add(name);
+  }
+  for (const fn of functions) {
+    const start = fn.start + fn.signature.length;
+    if (code[start] !== '{') continue;
+    for (const parameter of splitTopLevel(fn.parameters)) {
+      const name = /^\s*(?:mut\s+)?(\w+)\s*:/.exec(parameter)?.[1];
+      if (name && boundNames.has(name)) bindLocal(scopeAt(start), name, { start, target: undefined });
+    }
+  }
+  // Only a path value aliases a function. A call binds the returned value.
+  const declaration = /\b(?:let|const|static)\s+(?:mut\s+)?([A-Za-z_]\w*)\s*(?::[^=;{}]+)?=\s*(?:([A-Za-z_][\w:]*)\s*;)?/g;
+  for (const match of code.matchAll(declaration)) {
+    const name = /** @type {string} */ (match[1]);
+    const expression = match[2] ?? '';
     const parts = expression.split('::').filter(Boolean);
-    const first = /** @type {string} */ (parts[0]);
-    const alias = aliasAt(first, match.index);
+    const first = parts[0] ?? '';
+    const alias = first && aliasAt(first, match.index);
     const resolved = ['crate', 'super', 'self'].includes(first)
       ? resolveParts(scopeAt(match.index).parts, parts)
       : first === 'services'
         ? parts
         : alias
           ? [...alias, ...parts.slice(1)]
-          : null;
-    if (resolved) scopeAt(match.index).aliases.set(/** @type {string} */ (match[1]), resolved);
+          : undefined;
+    if (!resolved && !aliasAt(name, match.index)) continue;
+    const scope = scopeAt(match.index);
+    let start = match.index + match[0].length;
+    // The initializer, including nested closures, still sees the previous binding.
+    if (!expression) {
+      let depth = 0;
+      for (; start < scope.end; start++) {
+        const token = code.charAt(start);
+        if ('([{'.includes(token)) depth++;
+        else if (')]}'.includes(token)) depth--;
+        else if (!depth && token === ';') break;
+      }
+    }
+    bindLocal(scope, name, { start, target: resolved });
   }
   for (const match of code.matchAll(/\b([A-Za-z_][A-Za-z0-9_]*)::([A-Za-z0-9_:]+)/g)) {
     if (withinUse(match.index)) continue;
@@ -169,7 +210,8 @@ export function rustServicePaths(code, rel, exports, positionAt = () => ({ line:
       if (alias) add([...alias, ...parts], match.index);
     }
   }
-  for (const match of code.matchAll(/\b([A-Za-z_][A-Za-z0-9_]*)\s*\(/g)) {
+  // A method or a declaration may share a name with an imported free function.
+  for (const match of code.matchAll(/\b(?<!\.\s*|::\s*|\bfn\s+)([A-Za-z_][A-Za-z0-9_]*)\s*\(/g)) {
     if (withinUse(match.index)) continue;
     const alias = aliasAt(/** @type {string} */ (match[1]), match.index);
     if (alias) add(alias, match.index);

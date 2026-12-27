@@ -1,6 +1,6 @@
 import { modulePartsFromRel } from './rust-crate-paths.mjs';
 
-/** @typedef {'commands' | 'service-assembly' | 'session-entry' | 'project-query' | 'project-write' | 'project-resources' | 'project-cache' | 'project-sources' | 'project-session' | 'project-model' | 'project-root' | 'file-history' | 'services' | 'domain' | 'io' | 'parsers' | 'models' | 'app-data-dir' | 'shared' | 'other'} RustLayer */
+/** @typedef {'commands' | 'external' | 'service-assembly' | 'session-entry' | 'project-query' | 'project-write' | 'project-resources' | 'project-cache' | 'project-sources' | 'project-session' | 'project-model' | 'project-root' | 'file-history' | 'services' | 'domain' | 'io' | 'parsers' | 'models' | 'app-data-dir' | 'shared' | 'other'} RustLayer */
 
 /** @param {string} path @returns {RustLayer} */
 export function rustLayer(path) {
@@ -10,6 +10,7 @@ export function rustLayer(path) {
   if (projectServiceModule(path, 'mod')) return 'session-entry';
   if (/^src-tauri\/src\/services\/file_history(?:\.rs|\/)/.test(path)) return 'file-history';
   if (path.startsWith('src-tauri/src/commands/')) return 'commands';
+  if (path.startsWith('src-tauri/src/external/')) return 'external';
   if (path.startsWith('src-tauri/src/services/project/query/')) return 'project-query';
   if (path.startsWith('src-tauri/src/services/project/write/')) return 'project-write';
   if (path.startsWith('src-tauri/src/services/project/resources/')) return 'project-resources';
@@ -33,6 +34,7 @@ export function rustLayerFromCratePath(path) {
   if (path === 'crate::app_data_dir' || path.startsWith('crate::app_data_dir::')) return 'app-data-dir';
   if (path.startsWith('crate::services::file_history')) return 'file-history';
   if (path.startsWith('crate::commands')) return 'commands';
+  if (path === 'crate::external' || path.startsWith('crate::external::')) return 'external';
   if (path === 'crate::services::project::query' || path.startsWith('crate::services::project::query::')) return 'project-query';
   if (path === 'crate::services::project::write' || path.startsWith('crate::services::project::write::')) return 'project-write';
   if (path === 'crate::services::project::resources' || path.startsWith('crate::services::project::resources::'))

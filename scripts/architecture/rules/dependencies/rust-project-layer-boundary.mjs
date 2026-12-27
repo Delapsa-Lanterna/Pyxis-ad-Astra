@@ -16,12 +16,21 @@ export const rustProjectLayerBoundaryRule = defineRule(
         const parts = edge.target;
         const reference = 'crate::' + parts.join('::');
         const to =
-          from === 'commands' && edge.exported
+          (from === 'commands' || from === 'external') && edge.exported
             ? 'services'
             : from === 'services' && edge.exported
               ? 'project-root'
               : rustLayerFromCratePath(reference);
         if (!to) continue;
+        if (to === 'external' && from !== 'external' && !['src-tauri/src/lib.rs', 'src-tauri/src/main.rs'].includes(file.rel)) {
+          if (!rejected.has(to))
+            report(file, edge, 'only the application assembly may depend on the external interface', {
+              target: reference,
+              expected: 'application assembly or external interface',
+            });
+          rejected.add(to);
+          continue;
+        }
         const resourceTarget = parts.slice(0, 3).join('::') === 'services::project::resources';
         const formalContent =
           ['project-session', 'project-model', 'project-root', 'session-entry'].includes(from) ||
@@ -189,6 +198,7 @@ function validRustDependency(from, to) {
   if (from === 'service-assembly') return ['services', 'project-query', 'project-write', 'project-resources'].includes(to);
   if (from === 'session-entry') return ['project-session', 'project-cache', 'project-root'].includes(to);
   if (from === 'commands') return ['services', 'project-root', 'models'].includes(to);
+  if (from === 'external') return ['services', 'project-root', 'file-history', 'models'].includes(to);
   if (from === 'file-history') return ['io', 'models'].includes(to);
   if (from === 'project-query')
     return ['project-model', 'project-cache', 'project-root', 'project-resources', 'domain', 'io', 'parsers', 'models'].includes(to);

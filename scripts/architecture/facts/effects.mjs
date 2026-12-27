@@ -10,11 +10,12 @@ import { rustModuleBoundaryContext, rustReferenceTarget } from '../../check-rust
 /** @typedef {{function:EffectFunction, effect:Effect, chain:EffectFunction[]}} EffectPath */
 
 /** @param {string} symbol @returns {EffectKind | null} */
-function externalEffect(symbol) {
+export function externalEffect(symbol) {
   if (/^(?:std|tokio)::fs::read_dir$/.test(symbol) || /^node:fs(?:\/promises)?\.readdir(?:Sync)?$/.test(symbol)) return 'scan';
   if (
-    /^(?:std|tokio)::fs::(?:write|remove_|rename|create_dir|copy|set_permissions)/.test(symbol) ||
-    /^(?:std|tokio)::fs::File::(?:create|create_new|write|set_len|set_permissions|sync_all|sync_data)/.test(symbol) ||
+    /^(?:std|tokio)::fs::(?:write|remove_|rename|create_dir|copy|set_permissions|hard_link|symlink(?:_file|_dir)?$)/.test(symbol) ||
+    /^std::os::(?:windows|unix)::fs::symlink(?:_file|_dir)?$/.test(symbol) ||
+    /^(?:std|tokio)::fs::File::(?:create|write|set_len|set_permissions|set_times|set_modified|sync_all|sync_data)/.test(symbol) ||
     /^node:fs(?:\/promises)?\.(?:write|append|unlink|rename|rm|rmdir|mkdir|copy|truncate)/.test(symbol)
   )
     return 'write';

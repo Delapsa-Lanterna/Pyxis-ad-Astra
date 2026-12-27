@@ -33,6 +33,29 @@ test('Rust aliases retain native writes behind functions with ordinary names', (
   );
 });
 
+test('file link creation and metadata mutation are write effects', () => {
+  for (const target of [
+    'std::fs::hard_link',
+    'tokio::fs::symlink',
+    'std::os::windows::fs::symlink_dir',
+    'std::os::windows::fs::symlink_file',
+    'std::os::unix::fs::symlink',
+    'std::fs::File::set_times',
+    'std::fs::File::set_modified',
+  ]) {
+    const context = architectureFixtures({ 'src-tauri/src/io/files.rs': 'pub fn replace(){' + target + '(a,b);}' });
+    const [path] = effectPaths(context);
+    assert.equal(path?.effect.kind, 'write', target);
+    assert.equal(path?.effect.symbol, target);
+  }
+  for (const target of ['std::fs::read_link', 'std::fs::symlink_metadata', 'tokio::fs::symlink_metadata']) {
+    const context = architectureFixtures({ 'src-tauri/src/io/files.rs': 'pub fn inspect(){' + target + '(path);}' });
+    const [path] = effectPaths(context);
+    assert.equal(path?.effect.kind, 'read', target);
+    assert.equal(path?.effect.symbol, target);
+  }
+});
+
 test('internal renames preserve effects while local shadows and unused exports retain their own behavior', () => {
   for (const name of ['prepare', 'calculate']) {
     const context = architectureFixtures({

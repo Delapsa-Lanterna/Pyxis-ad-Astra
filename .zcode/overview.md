@@ -36,6 +36,7 @@
 
 ### Rust
 
+- `src-tauri/src/external/`：无窗口入口使用一份能力清单、启动授权和业务调度。CLI 与 MCP 负责各自的传输，同一业务由所属正式服务交付。
 - `src-tauri/java-analysis/`：Java 17 分析组件及自有资源，Rust 维护依赖安装和实例寿命，Java 宿主交付 JDT 语法与语义结果。
 - `src-tauri/src/commands/`：接收 wire 参数、访问应用状态、转换错误并调用所属服务。
 - `src-tauri/src/services/`：维护业务状态、会话生命周期、查询、保存协调、资源与平台能力，消费领域规则、解析及 IO；业务函数必须由服务装配直接从所属实现导出，query 只允许读取。
@@ -56,6 +57,7 @@
 
 ## 项目内关键链路
 
+- 外部调用：进程选择 CLI 或 MCP → 启动范围与能力清单 → 所属业务服务 → 正式结果或结构化错误 → 交付后释放连接与项目会话
 - 应用启动：`main.ts` → `initializeWindowContext` 接纳原生 bootstrap 与路径映射 → 根组件与正式 settings 并行加载 → Pinia、日志与性能装配 → 唯一 `WindowShell` → `showCurrentWindow`
 - Java 分析基础设施：原生初始化消费工具配置根 → 登记惰性分析运行态 → 明确调用安装固定依赖及启动 Java 17 → 交付带版本的源码分析 → 应用确认关闭后等待实例释放并清理工作区
 - 启动失败：`bootstrap()` 失败 → `failWindowStartup` 结束请求交付 → 卸载已挂载应用 → `StartupFailure` 展示原始诊断 → 当前窗口显示与重试、复制或退出
