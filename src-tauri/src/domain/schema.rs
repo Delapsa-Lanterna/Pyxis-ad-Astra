@@ -4,7 +4,8 @@ use crate::models::file_content::PreparedValue;
 use crate::models::file_content::{ChildFormats, JsonTarget, OutputFormat};
 use crate::models::file_value::{Text, Value as FileValue};
 use crate::parsers::game::number;
-use serde_json::{Deserializer, Value};
+use serde_json::{Deserializer, Number, Value};
+use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::iter;
 
@@ -62,9 +63,62 @@ pub(crate) fn numeric_literal(raw: &str) -> Option<f64> {
     }
 }
 
+/// Preserve exact integers when filtering, ordering or checking a write precondition.
+/// The raw cell remains authoritative even when a floating column accepts the value.
+#[derive(Clone, Copy)]
+pub(crate) enum Numeric {
+    Integer(i128),
+    Float(f64),
+}
+
+impl Numeric {
+    pub(crate) fn json_number(value: &Number) -> Self {
+        if let Some(integer) = value.as_i64() {
+            Self::Integer(integer.into())
+        } else if let Some(integer) = value.as_u64() {
+            Self::Integer(integer.into())
+        } else {
+            Self::Float(value.as_f64().expect("finite JSON number"))
+        }
+    }
+
+    pub(crate) fn field(raw: &str, parsed: f64) -> Self {
+        let integer = raw
+            .parse::<u64>()
+            .ok()
+            .map(i128::from)
+            .or_else(|| field_integer(raw, parsed).map(i128::from));
+        integer.map_or(Self::Float(parsed), Self::Integer)
+    }
+
+    pub(crate) fn compare(self, other: Self) -> Ordering {
+        match (self, other) {
+            (Self::Integer(a), Self::Integer(b)) => a.cmp(&b),
+            (Self::Float(a), Self::Float(b)) => a.partial_cmp(&b).expect("finite values"),
+            // Individual integers fit i64 or u64. Saturating an even larger float at an
+            // i128 endpoint still orders it correctly. Compare the fraction only on ties.
+            (Self::Integer(a), Self::Float(b)) => a
+                .cmp(&(b as i128))
+                .then_with(|| 0.0_f64.partial_cmp(&b.fract()).expect("finite fraction")),
+            (Self::Float(_), Self::Integer(_)) => other.compare(self).reverse(),
+        }
+    }
+
+    pub(crate) fn double(self) -> f64 {
+        match self {
+            Self::Integer(n) => n as f64,
+            Self::Float(n) => n,
+        }
+    }
+}
+
+pub(crate) fn field_literal(text: &str) -> &str {
+    text.trim().trim_suffix(['f', 'F', 'd', 'D'])
+}
+
 /// Returns the complete field literal without its optional type suffix and its finite value.
 pub(crate) fn field_number(input: &str) -> Option<(&str, f64)> {
-    let raw = input.trim().trim_suffix(['f', 'F', 'd', 'D']);
+    let raw = field_literal(input);
     numeric_literal(raw)
         .filter(|value| value.is_finite())
         .map(|value| (raw, value))
@@ -476,6 +530,46 @@ pub(crate) fn retain_changed_issues(
     });
 }
 
+/// A whole-document update can hide a rename by replacing both the slot array
+/// and the weapon map. Compare identities, not array offsets, so reordering and
+/// deleting a slot do not claim some other slot's unassigned weapon.
+pub(crate) fn check_builtin_renames(
+    definition: &Value,
+    before: &Value,
+    after: &Value,
+    issues: &mut Vec<FieldProblem>,
+) {
+    let Some(weapons) = before["builtInWeapons"].as_object() else {
+        return;
+    };
+    if weapons.len() < 2 || before["weaponSlots"] == after["weaponSlots"] {
+        return;
+    }
+    fn slots(document: &Value) -> impl Iterator<Item = &str> {
+        document["weaponSlots"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|slot| slot["id"].as_str())
+    }
+    let old = slots(before).collect::<HashSet<_>>();
+    let new = slots(after).collect::<HashSet<_>>();
+    if !old.difference(&new).any(|id| weapons.contains_key(*id)) {
+        return;
+    }
+    for id in weapons
+        .keys()
+        .filter(|id| new.contains(id.as_str()) && !old.contains(id.as_str()))
+    {
+        issues.push(labelled_problem(
+            &definition["definitions"]["builtInWeapons"],
+            &format!("builtInWeapons[{}]", Value::String(id.clone())),
+            "spec.builtin_slot_conflict",
+            &format!("槽位 {id} 已有内置武器，改名会覆盖原记录，请换一个 ID"),
+        ));
+    }
+}
+
 /// New documents must pass all checks. Only unchanged errors may survive an edit.
 /// A sparse file can become complete when a rename or replacement writes its first local ID.
 pub(crate) fn validate_document_change(
@@ -494,6 +588,11 @@ pub(crate) fn validate_document_change(
             after,
             document_issues(schema, before, was_complete),
         );
+    }
+    if schema["id"] == "spec-ship"
+        && let Some((previous, _)) = before
+    {
+        check_builtin_renames(schema, previous, after, &mut issues);
     }
     if schema["id"] == "spec-weapon"
         && let Some(code) = weapon_save_rules(schema)

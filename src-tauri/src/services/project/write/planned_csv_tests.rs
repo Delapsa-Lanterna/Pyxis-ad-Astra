@@ -148,6 +148,40 @@ fn stages_one_preserved_document_per_table_and_reports_in_request_order() {
 }
 
 #[test]
+fn numeric_preconditions_reject_an_adjacent_integer_even_when_double_precision_rounds_it() {
+    let root = project_workspace("exact_csv_expectation");
+    let file = root.join(SHIP);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let text = "id,mass\ns,9007199254740993\nt,-9.007199254740993e15\nx,0x1.4p1F\n";
+    fs::write(&file, text).unwrap();
+    let session = open_reader_session(&root, None).unwrap().session_id;
+    for (id, actual) in [("s", 9007199254740993_i64), ("t", -9007199254740993_i64)] {
+        let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+        let change = |expected| edit("ship", id, "mass", expected, json!(7));
+        let wrong = change(json!(actual - actual.signum()));
+        let error = stage(&session, &[wrong], &mut builder).unwrap_err();
+        assert_eq!(error.code(), "plan.expected_mismatch");
+        assert!(builder.staged_changes().is_empty());
+        let accepted = [
+            change(json!(actual)),
+            edit("ship", "x", "mass", json!(2.5), json!(3)),
+        ];
+        let changes = stage(&session, &accepted, &mut builder).unwrap();
+        assert_eq!(
+            changes[0]["before"],
+            if id == "s" {
+                "9007199254740993"
+            } else {
+                "-9.007199254740993e15"
+            }
+        );
+        assert_eq!(changes[1]["before"], "0x1.4p1F");
+    }
+    assert_eq!(fs::read_to_string(&file).unwrap(), text);
+    root.close().unwrap();
+}
+
+#[test]
 fn rejects_unknown_or_ambiguous_targets_and_inexact_expectations() {
     let (work, root, session) = fixture();
     let valid = edit("weapon", "atlas", "OPs", json!(6), json!(8));

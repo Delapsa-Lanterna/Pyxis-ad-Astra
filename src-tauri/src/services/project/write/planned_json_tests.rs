@@ -1,6 +1,7 @@
 use crate::errors::AppResult;
 use crate::io::FileChangeSetBuilder;
 use crate::parsers::game;
+use crate::services::change_plan;
 use crate::services::project::open_reader_session;
 use crate::services::project::session::{lock_ready_session, session_handle};
 use crate::services::project::test_support::project_workspace;
@@ -362,6 +363,40 @@ fn requires_explicit_whole_file_consent_and_merges_the_replace_list_once() {
 }
 
 #[test]
+fn inspection_attributes_a_replace_entry_to_its_inherited_edit_and_the_explicit_manifest_edit() {
+    let (work, root, session) = fixture();
+    let mut variant = edit(
+        "variant",
+        "unit",
+        "/hullMods/0",
+        json!("base"),
+        json!("updated"),
+    );
+    variant["allowReplace"] = json!(true);
+    let operations = [
+        variant,
+        edit("modInfo", "local", "/name", json!("Local"), json!("New")),
+        edit("shipSpec", "unit", "/width", json!(5), json!(6)),
+    ];
+    let review = change_plan::review(&session, &operations).unwrap();
+    for (file, indices) in [
+        (INFO, json!([0, 1])),
+        (VARIANT, json!([0])),
+        (SHIP, json!([2])),
+    ] {
+        let page = change_plan::inspect(
+            &session,
+            &operations,
+            &json!({"path":file,"side":"after","planId":review["planId"]}),
+        )
+        .unwrap();
+        assert_eq!(page["operationIndexes"], indices, "{file}");
+    }
+    assert_eq!(fs::read_to_string(root.join(SHIP)).unwrap(), SHIP_TEXT);
+    work.close().unwrap();
+}
+
+#[test]
 fn uses_the_registered_config_keys_and_validates_merged_sound_indices() {
     let work = project_workspace("planned_configs");
     let root = work.join("mods/local");
@@ -568,6 +603,56 @@ fn rejects_ambiguous_physical_sources_and_detects_legacy_invalid_field_changes()
     stage(&session, &[valid], &mut builder).unwrap();
     assert_eq!(document(&builder, "data/hulls/c.ship")["width"], "bad");
     drop(builder);
+    work.close().unwrap();
+}
+
+#[test]
+fn a_slot_rename_cannot_discard_either_builtin_even_with_an_explicit_replacement_map() {
+    let work = project_workspace("planned_rename_collision");
+    let stored = json!({"hullId":"unit","weaponSlots":[{"id":"A","type":"BUILT_IN","locations":[0,1]}],
+        "builtInWeapons":{"A":"laser","B":"missile"}});
+    write(&work, SHIP, &stored.to_string());
+    let session = open_reader_session(&work, None).unwrap().session_id;
+    let change = |key: &str, from: Value, to: Value| edit("shipSpec", "unit", key, from, to);
+    let mut renamed = stored["weaponSlots"].clone();
+    renamed[0]["id"] = json!("B");
+    for rename in [
+        change("/weaponSlots/0/id", json!("A"), json!("B")),
+        change("/weaponSlots", stored["weaponSlots"].clone(), renamed),
+    ] {
+        for mapping in [json!({"B":"laser"}), json!({"B":"missile"})] {
+            let replace = change("/builtInWeapons", stored["builtInWeapons"].clone(), mapping);
+            for operations in [[rename.clone(), replace.clone()], [replace, rename.clone()]] {
+                let mut builder = FileChangeSetBuilder::new(&work).unwrap();
+                let error = stage(&session, &operations, &mut builder).unwrap_err();
+                let conflict = error
+                    .field_problems()
+                    .into_iter()
+                    .find(|issue| issue.code == "spec.builtin_slot_conflict")
+                    .unwrap();
+                assert_eq!(conflict.path, r#"builtInWeapons["B"]"#);
+                assert!(builder.staged_changes().is_empty());
+            }
+        }
+    }
+    let mut builder = FileChangeSetBuilder::new(&work).unwrap();
+    let remove = [
+        change("/weaponSlots", stored["weaponSlots"].clone(), json!([])),
+        change(
+            "/builtInWeapons",
+            stored["builtInWeapons"].clone(),
+            json!({"B":"missile"}),
+        ),
+    ];
+    stage(&session, &remove, &mut builder).unwrap();
+    assert_eq!(
+        document(&builder, SHIP)["builtInWeapons"],
+        json!({"B":"missile"})
+    );
+    assert_eq!(
+        fs::read_to_string(work.join(SHIP)).unwrap(),
+        stored.to_string()
+    );
     work.close().unwrap();
 }
 

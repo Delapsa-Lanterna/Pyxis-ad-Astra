@@ -29,9 +29,11 @@ fn touches(file: &File, change: &Value) -> bool {
     };
     matches(&change["path"])
         || matches(&change["target"])
-        || change["affectedPaths"]
-            .as_array()
-            .is_some_and(|paths| paths.iter().any(matches))
+        || ["affectedPaths", "additionalPaths"].iter().any(|&key| {
+            change[key]
+                .as_array()
+                .is_some_and(|paths| paths.iter().any(matches))
+        })
 }
 
 fn directory(

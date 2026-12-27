@@ -131,7 +131,9 @@ pub(in crate::services::project) fn validate_fields(
             "spec.coordinate_invalid" | "spec.builtin_slot_missing"
         )
     };
-    if issues.iter().any(|issue| tracked(&issue.code))
+    let keep_previous = issues.iter().any(|issue| tracked(&issue.code));
+    let check_slots = kind == EntityKind::Ship && effective["weaponSlots"].is_array();
+    if (keep_previous || check_slots)
         && let Some(saved) = session.spec_records(kind).and_then(|records| {
             records.values().find(|record| {
                 record.location.rel_path == relative
@@ -141,11 +143,16 @@ pub(in crate::services::project) fn validate_fields(
     {
         let original = saved.document.content.to_json()?;
         let before = effective_data(&original, false, previous)?;
-        let old = schema::document_issues(definition, &before, has_local_id(kind, &original))
-            .into_iter()
-            .filter(|issue| tracked(&issue.code))
-            .collect();
-        schema::retain_changed_issues(&mut issues, &before, effective, old);
+        if keep_previous {
+            let old = schema::document_issues(definition, &before, has_local_id(kind, &original))
+                .into_iter()
+                .filter(|issue| tracked(&issue.code))
+                .collect();
+            schema::retain_changed_issues(&mut issues, &before, effective, old);
+        }
+        if check_slots {
+            schema::check_builtin_renames(definition, &before, effective, &mut issues);
+        }
     }
     if issues.is_empty() {
         Ok(())

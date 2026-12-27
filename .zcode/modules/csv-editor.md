@@ -25,10 +25,12 @@ CSV 文档编辑模块管理整表文件的领域规则、运行态、展示、�
 ### 消费
 
 - `src-tauri/src/domain/csv_column_order.rs`：字段模式所属的标准列与补列顺序。
-- `src-tauri/src/domain/entity_definitions.rs` 与 `src-tauri/src/domain/entity_identity.rs`：关联规格、文件身份列、业务身份跳过规则与战役目录 ID 校验。
+- `src-tauri/src/domain/entity_definitions.rs`：关联规格、文件身份列与业务身份跳过规则。
+- `src-tauri/src/domain/entity_identity.rs`：战役目录 ID 校验。
 - `src-tauri/src/domain/json_composition.rs`：游戏 JSON 合并、排除字段及整体覆盖组合。
 - `src-tauri/src/domain/save_edits.rs`：当前正式内容的字段修改应用。
-- `src-tauri/src/domain/schema.rs` 与 `src-tauri/src/domain/schema/`：实体文件字段定义、完整与局部校验、CSV 列约束、类型检查及多值解析。
+- `src-tauri/src/domain/schema.rs`：实体字段定义、完整与局部校验及保留整数精度的数值比较。
+- `src-tauri/src/domain/schema/`：CSV 列约束、类型检查及多值解析。
 - `src-tauri/src/io/mod.rs`：底层文件、路径及 changeset 能力导出。
 - `src-tauri/src/models/file_content.rs`：精确文档、原始格式、物理 CSV 行格及完整写入请求。
 - `src-tauri/src/models/file_value.rs`：物理换行和 UTF-16 列位置。
@@ -40,7 +42,8 @@ CSV 文档编辑模块管理整表文件的领域规则、运行态、展示、�
 - `src-tauri/src/services/project/query/entities.rs`：校验消费实际规格身份和有序来源组合，CSV 注册行保留独立身份。
 - `src-tauri/src/services/project/query/entity_records.rs`：物理记录种类和重复列的有效格区间。
 - `src-tauri/src/services/project/query/entity_targets.rs`：实际编辑目标、身份意图及正式版本范围。
-- `src-tauri/src/services/project/query/external_records.rs` 与 `src-tauri/src/services/project/query/external_records/page.rs`：外部记录种类、命名参数校验和报告分块。
+- `src-tauri/src/services/project/query/external_records.rs`：外部记录种类与命名参数校验。
+- `src-tauri/src/services/project/query/external_records/page.rs`：外部校验报告的字节分块。
 - `src-tauri/src/services/project/query/json_layers.rs`：校验消费的正式有序内容组合来源。
 - `src-tauri/src/services/project/query/skin_engines.rs`：按有效船体和皮肤父链解析引擎槽，并检查候选对现有皮肤的影响。
 - `src-tauri/src/services/project/query/source_catalog/values.rs`：校验消费的完整引用候选。
@@ -129,8 +132,7 @@ CSV 文档编辑模块管理整表文件的领域规则、运行态、展示、�
 - 图片路径列在 Smart 模式及列可视时查询邻近行授权资源；静态格与编辑浮层通过同一网格媒体上下文消费引用与缩略图。
 - 外部记录检查以当前项目正式记录为目标，引用和原版用于解析有效内容与候选。文件记录与表格登记按各自的外部种类校验。
 - 控件拥有原文，表输入集合拥有登记与提交，单元格动作以完整 `CsvCellTarget` 交付草稿历史。
-- 文件历史维护已写盘 changeset，表格历史维护内存中的 CSV operation。
-- CSV 选区撤销与重做通过宿主交付工作区历史动作，草稿耗尽后进入文件回放确认。
+- 文件历史维护已写盘 changeset，表格历史维护内存中的 CSV operation。CSV 选区撤销与重做通过宿主交付工作区历史动作，草稿耗尽后进入文件回放确认。
 - 网格拥有可视窗口、列宽交互、矩形选区与活动列，活动格由活动列及表运行态的响应式 `selectedRowKey` 共同派生；区域操作通过所属表输入上下文读取行及提交批量草稿。
 - 行业务 data、`isComment` 和 `rowKey` 分别表达，来源位置与当前显示位置分别投影。
 - 表格运行态与输入集合由 `initializeModTables` 按 session、Mod 和 manifest 建立。
@@ -142,9 +144,8 @@ CSV 文档编辑模块管理整表文件的领域规则、运行态、展示、�
 1. 表格进入时按需请求当前表的首批行，并在可视区及提前量范围内继续读取。首次请求由来源刷新接管时，接纳相同的首批行与列宽样本，再交付搜索和定位。空表收到首批数据时采用相同的读取规模。
 2. 同次需求中的缺失行按已加载行的 UTF-8 字节规模组织读取并共享在途等待；排队视口读取按最新范围替换并优先执行，选区操作持有所需任务直到完成。
 3. ViewModel 按完整目标接纳列宽并处理所属草稿保护，实际表列到达后读取引用候选并锁定列宽。
-4. CSV 读取能力装配 query identity 与 command，后端返回窗口与源索引。
-5. store 按捕获目标写入行、表头与总数，网格按可视区调度并保留已挂载行。
-6. 缺失的 CSV 依次采用 Core 表头与对应 schema 列，已有文件使用自身表头；缺表首次保存支持只有表头的空文件。
+4. CSV 读取能力装配 query identity 与 command，后端返回窗口与源索引。store 按捕获目标写入行、表头与总数，网格按可视区调度并保留已挂载行。
+5. 缺失的 CSV 依次采用 Core 表头与对应 schema 列，已有文件使用自身表头；缺表首次保存支持只有表头的空文件。
 
 ### 外部记录校验与字段修改
 
@@ -280,8 +281,7 @@ CSV 文档编辑模块管理整表文件的领域规则、运行态、展示、�
 - 查询窗口必须提供实际 `sourceRowIndex`；网格 rowIndex 只允许表达当前显示位置。
 - 横向可视列必须保留原始列位置并提前准备左右各一列，活动编辑列及其输入锚点持续驻留。左上角切换固定首列，列标题菜单可固定至当前列或取消；窗口和列宽变化时按可用宽度保留能容纳的连续前缀。键盘定位、拖选、缩略图及命中使用相同固定边界。
 - 武器 CSV 关联改名必须共同提交实际规格与所属 `WEAPON` 描述 ID；描述目标占用拒绝全部关联 changeset。
-- 缺失列 schema 的列只做文本编辑，严禁猜测控件类型。
-- 联合字段补列必须消费 Core 权威表头或正式列资产；全部标准列按来源排序，自定义列保留内容与相对顺序。
+- 缺失列 schema 的列只做文本编辑，严禁猜测控件类型。联合字段补列必须消费 Core 权威表头或正式列资产；全部标准列按来源排序，自定义列保留内容与相对顺序。
 - 舰船关联改名必须依据原规格的 `descriptionId` 声明决定默认描述行交接；默认描述 ID 更新共同进入 CSV 与规格事务、历史及结构化失效。
 - 行序差异必须参与表格与 Mod 未保存判定。正式行序与草稿行序一致时共享只读序列；创建、删除、移动、回放及正式行键交接按完整顺序替换序列，恢复已接纳顺序时清除行序差异。
 - 行移动必须捕获稳定行键与整次动作前后位置，普通行、注释行及空白记录各自独立移动；原位放下按无变化处理。批量移动、增删、粘贴追加及其回放必须一次交付最终行序，筛选结果按实际行身份同步。

@@ -1,5 +1,6 @@
 //! Build CSV edits on a private project snapshot. Publishing belongs to the caller's transaction.
 use crate::domain::schema::csv::{self, Column};
+use crate::domain::schema::{Numeric, field_literal};
 use crate::errors::{AppError, AppResult};
 use crate::io::{self, FileChangeSetBuilder};
 use crate::models::CsvTableKey;
@@ -46,9 +47,13 @@ impl Scalar {
             Self::Text(value) => value == text,
             Self::Number(value) => {
                 column.control == "number"
-                    && column
-                        .check(text)
-                        .is_ok_and(|parsed| parsed.is_some() && parsed == value.as_f64())
+                    && column.check(text).is_ok_and(|parsed| {
+                        parsed.is_some_and(|parsed| {
+                            Numeric::field(field_literal(text), parsed)
+                                .compare(Numeric::json_number(value))
+                                .is_eq()
+                        })
+                    })
             }
             Self::Boolean(value) => {
                 column.control == "boolean"

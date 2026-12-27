@@ -147,6 +147,41 @@ fn spec_rename_updates_the_registered_row_and_preserves_a_comment_with_the_same_
 }
 
 #[test]
+fn a_whole_ship_save_cannot_silently_reuse_an_occupied_builtin_key() {
+    let work = project_workspace("direct_slot_collision");
+    let file = work.join("data/hulls/sample.ship");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let original = json!({"hullId":"sample","weaponSlots":[{"id":"A","type":"BUILT_IN"}],"builtInWeapons":{"A":"laser","B":"missile"}});
+    fs::write(&file, original.to_string()).unwrap();
+    let manifest =
+        open_project_session_traced(&work, None, &mut PerformanceTrace::new("spec.slots")).unwrap();
+    let target =
+        entity_targets::query_entity_edit_target(&manifest.session_id, EntityKind::Ship, "sample")
+            .unwrap()
+            .target;
+    let save = |value| {
+        save_entity_spec(
+            &manifest.session_id,
+            &target,
+            "sample",
+            &file_formats::json_write(value),
+            &JsonWriteOptions::default(),
+        )
+    };
+    let mut changed = original.clone();
+    changed["weaponSlots"][0]["id"] = json!("B");
+    changed["builtInWeapons"] = json!({"B":"laser"});
+    let issues = save(&changed).unwrap_err().field_problems();
+    assert_eq!(issues[0].code, "spec.builtin_slot_conflict");
+    assert_eq!(fs::read_to_string(&file).unwrap(), original.to_string());
+    let removed = json!({"hullId":"sample","weaponSlots":[],"builtInWeapons":{"B":"missile"}});
+    save(&removed).unwrap();
+    assert_eq!(file_formats::read_json_value(&file).unwrap(), removed);
+    release_project_session(&manifest.session_id).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
 fn saves_untouched_incomplete_coordinates_but_rejects_another_incomplete_point() {
     for (kind, relative, original, path) in [
         (
