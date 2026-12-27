@@ -157,24 +157,18 @@ impl Source {
 
     fn replacements(&self, previous: &str, known: &Declarations) -> AppResult<Vec<usize>> {
         let words = self.words();
-        let shadowed_type = known.types.contains(&format!("{}.data", self.package))
-            || words
-                .windows(2)
-                .any(|pair| matches!(pair, ["class" | "interface" | "enum" | "record", "data"]))
-            || words
-                .windows(3)
-                .any(|group| matches!(group, ["<" | ",", "data", ">" | "," | "extends"]))
+        // A qualified expression can name an inherited type, a field or a
+        // local variable even when a matching top-level class exists. Only
+        // package and import declarations are independent of these scopes.
+        let shadowed = lex::may_inherit(&words)
+            || known.types.contains(&format!("{}.data", self.package))
+            || words.iter().enumerate().any(|(i, word)| {
+                *word == "data" && words.get(i + 1) != Some(&".") && !words[..i].ends_with(&["."])
+            })
             || words.split(|part| *part == ";").any(|parts| {
                 parts.starts_with(&["import"])
                     && (parts.ends_with(&[".", "data"]) || parts.ends_with(&[".", "*"]))
             });
-        // A superclass or interface can supply a field even if this file never declares it.
-        let shadowed = words.iter().enumerate().any(|(i, word)| {
-            matches!(*word, "extends" | "implements")
-                || *word == "data"
-                    && words.get(i + 1) != Some(&".")
-                    && !words[..i].ends_with(&["."])
-        });
         let mut result = Vec::new();
         for (i, prefix) in words.windows(5).enumerate() {
             let before = &words[..i];
@@ -209,22 +203,7 @@ impl Source {
                 resolves |= known.types.contains(&name);
                 end += 2;
             }
-            let type_site = import
-                || words[end..].starts_with(&[".", "class"])
-                || words.get(end).is_some_and(|word| lex::identifier(word))
-                || matches!(
-                    before.last(),
-                    Some(
-                        &("new"
-                            | "extends"
-                            | "implements"
-                            | "throws"
-                            | "instanceof"
-                            | "permits"
-                            | "@")
-                    )
-                );
-            if !resolves || shadowed && !type_site || shadowed_type && !import {
+            if !resolves || shadowed && !import {
                 return Err(self.issue(i, "无法区分战役包引用与同名成员，请先核对 Java 源码"));
             }
             result.push(self.spans[i + 4].start);

@@ -84,6 +84,7 @@ fn mission_java_rename_keeps_fields_strings_comments_and_other_packages() {
         CONTROL,
         FIELDS,
         ESCAPED_TEXT,
+        "package data.missions.old; class Original { String marker = \"\u{200b}\"; } // \u{200b}",
         "package data.missions.old;\r\nclass Original { String s=\"\"\"\r\ndata.missions.old\r\n\"\"\"; int value(){ return other.data.missions.old; } }\r\n",
         "package data.missions.old;\nclass Original { int value(int data){ return data /*local*/ .missions.old; } }\n",
         "package data.missions.old;\nclass Original { int value(){ return this.data.missions.old; } }\n",
@@ -141,6 +142,20 @@ fn mission_java_rename_follows_declared_types_and_nested_packages() {
 }
 
 #[test]
+fn imports_and_local_construction_are_independent_of_inherited_and_ordinary_names() {
+    for body in [
+        "import data.missions.old.Target; class Base { static class data {} } class MissionDefinition extends Base { Target value = new Target(); }",
+        "class MissionDefinition { data.missions.old.Target create() { return new data.missions.old.Target(); } }",
+    ] {
+        let source = format!("package data.missions.old; {body} class Target {{}}");
+        check_replay(
+            source.as_bytes(),
+            source.replace("missions.old", "missions.next").as_bytes(),
+        );
+    }
+}
+
+#[test]
 fn mission_java_rename_stops_before_writing_unresolved_or_malformed_sources() {
     for bytes in [
         b"package data.missions.old; class MissionDefinition { data.missions.old.Missing helper; }"
@@ -176,6 +191,31 @@ fn mission_java_rename_stops_before_writing_unresolved_or_malformed_sources() {
 fn mission_java_rename_blocks_ambiguous_package_ownership_and_inherited_names() {
     let mut accepted = Vec::new();
     for (previous, source, helper) in [
+        (
+            "old",
+            "package data.missions.old; class Target {} class Old { Object Target; } class Missions { Old old; } class Data { Missions missions; } class MissionDefinition { boolean ok(Data data) { return data.missions.old.Target instanceof Object; } }",
+            "",
+        ),
+        (
+            "old",
+            "package data.missions.old; class MissionDefinition extends Base { data.missions.old.Target value; }",
+            "package data.missions.old; class Target {} class Base { static class data { static class missions { static class old { static class Target {} } } } }",
+        ),
+        (
+            "old",
+            "package data.missions.old; class MissionDefinition { Object x = new Base() { data.missions.old.Target value; }; }",
+            "package data.missions.old; class Target {} class Base { static class data { static class missions { static class old { static class Target {} } } } }",
+        ),
+        (
+            "old",
+            "package data.missions.old; class MissionDefinition { Base x = new Base() { int x=data.missions.old.Target.count; }; }",
+            "package data.missions.old; class Base { Data data; } class Data { Missions missions; } class Missions { Old old; } class Old { Target Target; } class Target { int count; }",
+        ),
+        (
+            "old",
+            "package data.missions.old; class MissionDefinition { data.missio\u{200b}ns.old.Target value; } class Target {}",
+            "",
+        ),
         (
             "old",
             "package data.missions.old; class MissionDefinition extends Base { int n = data.missions.old.Target.count; }",

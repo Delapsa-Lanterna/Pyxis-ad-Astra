@@ -10,6 +10,30 @@ pub(super) fn identifier(word: &str) -> bool {
     word.starts_with(|c: char| name_char(c) && !c.is_numeric()) && word.chars().all(name_char)
 }
 
+// Implicit inheritance in an anonymous class can also introduce names
+// that are never declared in this file. Track constructor argument lists
+// so ordinary method bodies and non-anonymous construction remain usable.
+pub(super) fn may_inherit(words: &[&str]) -> bool {
+    let mut construction = false;
+    let mut nesting = Vec::new();
+    for (index, word) in words.iter().enumerate() {
+        match *word {
+            "extends" | "implements" => return true,
+            "new" => construction = true,
+            "(" => nesting.push(std::mem::take(&mut construction)),
+            ")" => {
+                construction = nesting.pop().unwrap_or(false);
+                if construction && words.get(index + 1) == Some(&"{") {
+                    return true;
+                }
+            }
+            ";" | "{" | "}" => construction = false,
+            _ => {}
+        }
+    }
+    false
+}
+
 fn literal(source: &str, offset: usize) -> AppResult<usize> {
     let rest = &source[offset..];
     let delimiter = if rest.starts_with("\"\"\"") {
@@ -68,9 +92,19 @@ pub(super) fn tokens(source: &str) -> AppResult<Vec<Range<usize>>> {
     while offset < source.len() {
         let rest = &source[offset..];
         let first = rest.chars().next().expect("remaining Java source");
-        if first.is_whitespace() || offset == 0 && first == '\u{feff}' {
+        if matches!(first, ' ' | '\t' | '\r' | '\n' | '\x0c') || offset == 0 && first == '\u{feff}'
+        {
             offset += first.len_utf8();
             continue;
+        }
+        // A format or control character can be invisible to javac inside
+        // a name. Never split such an identifier and rewrite only part of it.
+        if first.is_control() || !first.is_ascii() && !name_char(first) {
+            return Err(unresolved(
+                source,
+                offset,
+                "Java 代码中的特殊字符可能改变标识符，请先核对包名和引用",
+            ));
         }
         if rest.starts_with("\\u") {
             return Err(unresolved(
