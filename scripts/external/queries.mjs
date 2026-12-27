@@ -1,11 +1,21 @@
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 
 const path = 'data/weapons/weapon_data.csv';
+const variantPath = 'data/variants/ships/demo.variant';
+const sprite = 'graphics/shared.png';
+const missing = 'graphics/missing.png';
+const saved = { variantId: 'demo', hullId: 'base', fluxVents: 2, fluxCapacitors: 3, weaponGroups: [{ weapons: { main: 'atlas' } }] };
+const localId = 'external_queries';
+
+/** @typedef {import('./process.mjs').Run} Run */
 
 /** @param {string} modRoot */
-export async function prepareWeapons(modRoot) {
+const project = (modRoot) => join(dirname(modRoot), '查询 验收 Mod');
+
+/** @param {string} modRoot @param {boolean} [withQueries] */
+export async function prepareWeapons(modRoot, withQueries = true) {
   const table = join(modRoot, path);
   await mkdir(dirname(table), { recursive: true });
   const csv = [
@@ -19,7 +29,49 @@ export async function prepareWeapons(modRoot) {
     '',
   ].join('\r\n');
   await writeFile(table, csv, { flag: 'wx' });
-  return [dirname(dirname(table)), dirname(table), table];
+  const paths = [dirname(dirname(table)), dirname(table), table];
+  if (!withQueries) return paths;
+
+  // Keep the first Mod as a reference. Only the local Mod owns the ship and its loadout.
+  const root = project(modRoot);
+  const files = {
+    'mod_info.json': { id: localId, name: '查询测试', version: '1.0.0', gameVersion: '0.98a' },
+    [path]: 'id,name,range,OPs,type\r\natlas,远航,900,8,ENERGY\r\nlight,微光,400,3,ENERGY\r\ninvalid,异常,400,1.5,ENERGY\r\n',
+    'data/weapons/atlas.wpn': {
+      id: 'atlas',
+      type: 'ENERGY',
+      size: 'MEDIUM',
+      specClass: 'projectile',
+      projectileSpecId: 'shot',
+      turretSprite: sprite,
+      hardpointSprite: missing,
+    },
+    'data/weapons/light.wpn': { id: 'light', type: 'ENERGY', size: 'SMALL' },
+    'data/weapons/proj/shot.proj': { id: 'shot' },
+    'data/hulls/ship_data.csv':
+      'id,ordnance points,max flux,flux dissipation,fighter bays,shield type,shield upkeep\r\nbase,55,500,40,0,OMNI,0.5\r\n',
+    'data/hulls/base.ship': {
+      hullId: 'base',
+      hullSize: 'FRIGATE',
+      builtInWeapons: { fixed: 'light' },
+      weaponSlots: [
+        { id: 'fixed', type: 'ENERGY', size: 'SMALL' },
+        { id: 'main', type: 'ENERGY', size: 'MEDIUM' },
+      ],
+    },
+    'data/config/settings.json': { fluxPerCapacitor: 250, dissipationPerVent: 12 },
+    [variantPath]: saved,
+    // Transparent 3 x 2 RGBA PNG, shared with the native image inspection test.
+    [sprite]: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAACddGYaAAAAC0lEQVR4nGNgwAUAABoAAbw84EEAAAAASUVORK5CYII=', 'base64'),
+  };
+  await mkdir(root);
+  for (const [name, contents] of Object.entries(files)) {
+    const file = join(root, name);
+    await mkdir(dirname(file), { recursive: true });
+    const data = typeof contents === 'string' || Buffer.isBuffer(contents) ? contents : JSON.stringify(contents);
+    await writeFile(file, data, { flag: 'wx' });
+  }
+  return [...paths, root, ...(await readdir(root, { recursive: true })).map((name) => join(root, name))];
 }
 
 /** @param {(operation:'search'|'get',input:object)=>Promise<Record<string,unknown>>} query */
@@ -47,7 +99,189 @@ async function verifyQueries(query) {
   assert.equal(record.source.path, path);
 }
 
-/** @param {import('./process.mjs').Run} run @param {string} modRoot */
+/** @param {Run} run @param {string} modRoot */
+async function checkProjectQueries(run, modRoot) {
+  const flags = ['--project', project(modRoot), '--reference', modRoot, '--access', 'read'];
+  const referenceId = JSON.parse(await readFile(join(modRoot, 'mod_info.json'), 'utf8')).id;
+  const weapon = { kind: 'weapon', id: 'atlas' };
+  const variant = { id: 'demo' };
+  const reference = { kind: 'reference', modId: referenceId, path };
+  const local = { kind: 'local', modId: localId, path };
+  /** @type {Array<{name:string,input:object,value:object,invalid?:object,code:string}>} */
+  const examples = [];
+
+  /** @param {string} name @param {object} input @param {object} [invalid] @param {string} [code] */
+  async function query(name, input, invalid, code = 'entity.invalid_request') {
+    const options = name === 'schema_describe' ? [] : flags;
+    const args = ['cli', ...name.split('_'), ...options, '--json', '--stdin'];
+    const output = await run(args, { input });
+    assert.ok(!output.includes(basename(dirname(modRoot))), name + ' exposed the workspace path');
+    const value = JSON.parse(output);
+    if (invalid) await run(args, { input: invalid, expectedError: code });
+    examples.push({ name, input, value, invalid, code });
+    return value;
+  }
+
+  const schema = await query('schema_describe', { kind: 'weapon' }, { kind: 'weapons' });
+  const declared = JSON.parse(await readFile(new URL('../../schemas/csv/weapons.schema.json', import.meta.url), 'utf8'));
+  assert.partialDeepStrictEqual(schema, { kind: 'weapon', schema: declared });
+  assert.equal(schema.schema.columns.length, declared.columns.length);
+  assert.partialDeepStrictEqual(schema.schema.columns, [
+    { key: 'id', requiredColumn: true },
+    { key: 'range', valueType: 'float' },
+    { key: 'OPs', valueType: 'integer', warningMin: 0 },
+  ]);
+
+  const search = {
+    kind: 'weapon',
+    source: 'all',
+    fields: ['id', 'range'],
+    filter: { field: 'id', operator: 'eq', value: 'atlas' },
+    sort: { field: 'range', direction: 'asc' },
+    stats: ['range'],
+  };
+  const sorted = await query('entity_search', search, { ...search, limit: 501 });
+  assert.deepEqual(sorted.rows, [
+    ['atlas', '800'],
+    ['atlas', '900'],
+  ]);
+  assert.deepEqual(sorted.stats.range, { count: 2, sum: 1700, min: 800, max: 900 });
+  const get = { kind: 'weapon', ids: ['atlas', 'short', 'ignored'], fields: ['range', 'OPs'], source: 'reference:' + referenceId };
+  const detail = await query('entity_get', get, { ...get, source: 'core' }, 'entity.source_unavailable');
+  assert.deepEqual(detail.missingIds, ['ignored']);
+  assert.equal(detail.records.length, 2);
+  assert.partialDeepStrictEqual(detail.records[0], { id: 'atlas', fields: { range: '800', OPs: '6' }, source: reference });
+  assert.equal(detail.records[1].id, 'short');
+  assert.deepEqual(detail.records[1].fields, {});
+
+  const valid = await query('validate', { kind: 'weapon', ids: ['atlas'] });
+  assert.partialDeepStrictEqual(valid, { valid: true, checkedCount: 1, errorCount: 0 });
+  const validation = await query('validate', { kind: 'weapon', ids: ['invalid', 'absent'] }, { kind: 'weapon', ids: ['atlas', 'atlas'] });
+  assert.equal(validation.checkedCount, 1);
+  assert.equal(validation.valid, false);
+  assert.deepEqual(validation.missingIds, ['absent']);
+  assert.partialDeepStrictEqual(validation.issues, [
+    { id: 'invalid', column: 'OPs', code: 'csv.value_invalid', severity: 'error', raw: '1.5', location: { path, line: 4, column: 16 } },
+  ]);
+
+  const compare = {
+    kind: 'weapon',
+    fields: ['id', 'range', 'OPs'],
+    left: { id: 'atlas', source: 'reference:' + referenceId },
+    right: { id: 'atlas', source: 'local' },
+  };
+  const diff = await query('entity_compare', compare, { ...compare, right: { id: 'absent' } }, 'entity.not_found');
+  assert.partialDeepStrictEqual(diff.left.source, reference);
+  assert.partialDeepStrictEqual(diff.right.source, local);
+  assert.deepEqual(diff.differences, [
+    { field: 'range', left: '800', right: '900', leftPresent: true, rightPresent: true },
+    { field: 'OPs', left: '6', right: '8', leftPresent: true, rightPresent: true },
+  ]);
+  const field = { ...weapon, field: 'range' };
+  const origin = await query('source_explain', field, { ...field, id: 'absent' }, 'entity.not_found');
+  assert.partialDeepStrictEqual(origin, {
+    mode: 'wholeRow',
+    present: true,
+    value: '900',
+    source: local,
+    layers: [
+      { source: local, selected: true, value: '900' },
+      { source: reference, selected: false, value: '800' },
+    ],
+  });
+
+  const links = await query('references_find', weapon, { ...weapon, direction: 'sideways' });
+  assert.partialDeepStrictEqual(links, {
+    pairs: [{ kind: 'weaponSpec', id: 'atlas' }],
+    incoming: [{ author: { kind: 'variant', id: 'demo' }, field: 'weaponGroups[0]["weapons"]["main"]' }],
+    outgoing: [{ target: { kind: 'projectile', id: 'shot' }, missing: false }],
+    total: 2,
+    truncated: false,
+  });
+  const projectile = { kind: 'projectile', id: 'shot' };
+  const impact = await query('references_impact', { ...projectile, depth: 2 }, { ...projectile, depth: 0 });
+  assert.partialDeepStrictEqual(impact, {
+    total: 2,
+    truncated: false,
+    coverage: { java: false },
+    affected: [
+      { depth: 1, record: { id: 'atlas' } },
+      { depth: 2, record: { id: 'demo' } },
+    ],
+  });
+
+  const image = await query('asset_inspect', { path: sprite }, { path: '../outside.png' }, 'path.invalid_relative');
+  assert.partialDeepStrictEqual(image, {
+    found: true,
+    mimeType: 'image/png',
+    width: 3,
+    height: 2,
+    bytes: 68,
+    source: { kind: 'local', modId: localId, path: sprite },
+  });
+  const uses = await query('asset_references', { path: sprite }, { path: sprite, source: 'reference:absent' }, 'entity.source_unavailable');
+  const author = { kind: 'weaponSpec', id: 'atlas' };
+  assert.partialDeepStrictEqual(uses, { source: image.source, total: 1, references: [{ author, field: 'turretSprite', missing: false }] });
+  const absent = await query('asset_references', { path: missing });
+  assert.partialDeepStrictEqual(absent, {
+    found: false,
+    diagnostic: { code: 'resource.missing' },
+    total: 1,
+    references: [{ author, field: 'hardpointSprite', missing: true }],
+  });
+
+  const invalid = { ...variant, variant: { ...saved, variantId: 'other' } };
+  const report = await query('variant_evaluate', variant, invalid, 'variant.invalid_request');
+  assert.partialDeepStrictEqual(report, {
+    source: { kind: 'local', path: variantPath },
+    hullId: 'base',
+    opTotal: 55,
+    opUsed: 13,
+    opRemaining: 42,
+    capacity: 1250,
+    dissipation: 64,
+    shieldFlux: 20,
+    fluxLimit: 10,
+    budget: { weapons: 8 },
+    weapons: [
+      { slot: 'fixed', builtin: true, cost: 0 },
+      { slot: 'main', compatible: true, cost: 8 },
+    ],
+  });
+  assert.deepEqual(report.diagnostics, []);
+  const preview = { variantId: 'demo', hullId: 'base', fluxVents: 6, weaponGroups: [{ weapons: { main: 'light' } }] };
+  const change = { left: variant, right: { ...variant, variant: preview } };
+  const changed = await query('variant_compare', change, { ...change, right: { id: '../escape' } }, 'variant.invalid_request');
+  assert.deepEqual(changed.left, report);
+  assert.partialDeepStrictEqual(changed, {
+    right: { source: { kind: 'preview' }, opUsed: 9, opRemaining: 46 },
+    delta: { opUsed: -4, opRemaining: 4 },
+    differences: [{ kind: 'weapon', key: 'main' }],
+  });
+  const excessive = await query('variant_evaluate', { ...variant, variant: { ...saved, fluxVents: 60 } });
+  assert.equal(excessive.opRemaining, -16);
+  for (const code of ['variant.flux_limit', 'variant.op_budget']) assert.partialDeepStrictEqual(excessive.diagnostics, [{ code }]);
+
+  // Replay both contracts in one session, including successful calls after errors and previews.
+  await run(['mcp', ...flags], {
+    async mcp({ names, call, request }) {
+      assert.ok(!names.includes('change_plan'));
+      assert.ok(!names.includes('change_apply'));
+      for (const { name, input, value, invalid, code } of examples) {
+        assert.ok(names.includes(name), name);
+        assert.deepEqual(await call(name, input), value, name);
+        if (invalid) {
+          const failure = await request('invalid-' + name, 'tools/call', { name, arguments: invalid });
+          assert.equal(failure.result.isError, true, name);
+          assert.equal(failure.result.structuredContent.code, code, name);
+        }
+      }
+      assert.deepEqual(await call('variant_evaluate', variant), report);
+    },
+  });
+}
+
+/** @param {Run} run @param {string} modRoot */
 export async function queries(run, modRoot) {
   await verifyQueries(async (operation, input) => {
     const output = await run(['cli', 'entity', operation, '--project', modRoot, '--json', '--stdin'], { input });
@@ -60,4 +294,5 @@ export async function queries(run, modRoot) {
       await verifyQueries((operation, input) => call('entity_' + operation, input));
     },
   });
+  await checkProjectQueries(run, modRoot);
 }
