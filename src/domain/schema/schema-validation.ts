@@ -19,12 +19,12 @@ export function schemaFieldIssues(
   root: RowData = value as RowData,
 ): FieldProblem[] {
   if (value === undefined && !schemaFieldVisible(field.visibleWhen, root)) return [];
-  const fail = (message: string, rule = 'field_invalid'): FieldProblem[] => [
+  const fail = (message: string, rule = 'field_invalid', at = path): FieldProblem[] => [
     {
       severity: 'error',
       code: field.issueCode ?? `spec.${rule}`,
-      path,
-      message: `${field.label || field.key} (${path}): ${field.issueMessage ?? message}`,
+      path: at,
+      message: `${field.label || field.key} (${at}): ${field.issueMessage ?? message}`,
     },
   ];
   if (value === undefined) return field.required && !partial ? fail('必填字段未设置') : [];
@@ -40,18 +40,25 @@ export function schemaFieldIssues(
   const minimum = partial ? field.minEntries : (field.minEntriesWhenComplete ?? field.minEntries);
   if (field.type === 'object') {
     if (typeof value !== 'object' || (Array.isArray(value) && field.format !== 'array-of-entries')) return fail('应为对象');
+    const countIssues = (count: number) =>
+      (minimum !== undefined && count < minimum) || (field.maxEntries !== undefined && count > field.maxEntries)
+        ? fail('条目数量不符合要求', 'entry_count')
+        : [];
+    if (Array.isArray(value)) {
+      const item = { ...field, minEntries: undefined, minEntriesWhenComplete: undefined, maxEntries: undefined };
+      const issues = value.flatMap((entry: unknown, index) => {
+        const at = `${path}[${index}]`;
+        return entry && typeof entry === 'object' && !Array.isArray(entry) && Object.keys(entry).length === 1
+          ? schemaFieldIssues(item, entry, at, partial, root)
+          : fail('每个条目应包含一个键值', 'field_invalid', at);
+      });
+      return [...countIssues(value.length), ...issues];
+    }
     const entries = schemaKeyValueEntries(value, field.format),
       content = Object.fromEntries(entries.map(({ key, val }) => [key, val]));
-    if (
-      Array.isArray(value) &&
-      value.some((entry) => !entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).length !== 1)
-    )
-      return fail('每个条目应包含一个键值');
     const complete = !partial;
     const shape = [
-      ...((minimum !== undefined && entries.length < minimum) || (field.maxEntries !== undefined && entries.length > field.maxEntries)
-        ? fail('条目数量不符合要求', 'entry_count')
-        : []),
+      ...countIssues(entries.length),
       ...(complete && field.exclusiveKeys && field.exclusiveKeys.filter((key) => Object.hasOwn(content, key)).length !== 1
         ? fail('应设置一个互斥字段', 'exclusive_keys')
         : []),

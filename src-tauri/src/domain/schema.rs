@@ -4,7 +4,7 @@ use crate::models::file_content::PreparedValue;
 use crate::models::file_content::{ChildFormats, JsonTarget, OutputFormat};
 use crate::models::file_value::{Text, Value as FileValue};
 use crate::parsers::game::number;
-use serde_json::{Deserializer, Map, Value};
+use serde_json::{Deserializer, Value};
 use std::collections::HashSet;
 use std::iter;
 
@@ -717,22 +717,25 @@ fn inspect(
         return;
     }
     match field["type"].as_str().expect("schema field type") {
-        "object" => {
-            let entries;
-            let object = if let Some(object) = value.as_object() {
-                object
-            } else {
-                let mut object = Map::new();
-                for entry in value.as_array().expect("array-of-entries") {
-                    let Some(entry) = entry.as_object().filter(|v| v.len() == 1) else {
-                        issues.push(problem(field, path, "每个条目应包含一个键值"));
-                        return;
-                    };
-                    object.extend(entry.clone());
+        "object" if value.is_array() => {
+            // Validate physical entries before any repeated slot can mask an earlier value.
+            let entries = value.as_array().expect("array-of-entries");
+            count(field, path, entries.len(), complete, issues);
+            let mut item = field.clone();
+            for key in ["minEntries", "minEntriesWhenComplete", "maxEntries"] {
+                item.as_object_mut().expect("object schema").remove(key);
+            }
+            for (index, entry) in entries.iter().enumerate() {
+                let at = format!("{path}[{index}]");
+                if entry.as_object().is_some_and(|object| object.len() == 1) {
+                    inspect(&item, Some(entry), &at, complete, root, issues);
+                } else {
+                    issues.push(problem(field, &at, "每个条目应包含一个键值"));
                 }
-                entries = object;
-                &entries
-            };
+            }
+        }
+        "object" => {
+            let object = value.as_object().expect("object shape");
             count(field, path, object.len(), complete, issues);
             if complete
                 && field["exclusiveKeys"].as_array().is_some_and(|keys| {
@@ -911,6 +914,36 @@ mod tests {
                 .iter()
                 .all(|issue| issue["location"]["path"] == "fixture.json")
         );
+    }
+
+    #[test]
+    fn variant_module_validation_checks_each_physical_entry() {
+        let schema = parsers::bundled_schema("variant");
+        for complete in [true, false] {
+            let paths = |modules: Value| {
+                let data = json!({"variantId":"base", "hullId":"ship", "weaponGroups":[], "modules":modules});
+                document_issues(schema, &data, complete)
+                    .into_iter()
+                    .map(|issue| issue.path)
+                    .collect::<Vec<_>>()
+            };
+            assert!(paths(json!([{"L":"first"},{"L":"last"}])).is_empty());
+            assert_eq!(paths(json!({"L":7})), [r#"modules["L"]"#]);
+            assert_eq!(paths(json!([{"L":7},{"L":"last"}])), [r#"modules[0]["L"]"#]);
+            assert_eq!(
+                paths(json!([{"L":"first"},{"L":7}])),
+                [r#"modules[1]["L"]"#]
+            );
+            assert_eq!(
+                paths(json!([{"L":7},{"L":"last"},{},{"L":"ok","R":"child"}, {"R":false}])),
+                [
+                    r#"modules[0]["L"]"#,
+                    "modules[2]",
+                    "modules[3]",
+                    r#"modules[4]["R"]"#
+                ]
+            );
+        }
     }
 
     #[test]

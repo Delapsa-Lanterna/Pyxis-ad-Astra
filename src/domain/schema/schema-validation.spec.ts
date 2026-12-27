@@ -36,6 +36,22 @@ const schema: FileSchema = {
 };
 
 describe('document schema problems', () => {
+  it.each([true, false])('keeps each physical module path when partial is %s', (partial) => {
+    const paths = (modules: RowData['modules']) =>
+      schemaDocumentIssues(getSchema('variant')!, { variantId: 'base', hullId: 'ship', weaponGroups: [], modules }, partial).map(
+        (issue) => issue.path,
+      );
+    expect(paths([{ L: 'first' }, { L: 'last' }])).toEqual([]);
+    expect(paths({ L: 7 })).toEqual(['modules["L"]']);
+    expect(paths([{ L: 7 }, { L: 'last' }])).toEqual(['modules[0]["L"]']);
+    expect(paths([{ L: 'first' }, { L: 7 }])).toEqual(['modules[1]["L"]']);
+    expect(paths([{ L: 7 }, { L: 'last' }, {}, { L: 'ok', R: 'child' }, { R: false }])).toEqual([
+      'modules[0]["L"]',
+      'modules[2]',
+      'modules[3]',
+      'modules[4]["R"]',
+    ]);
+  });
   it('delivers resolved references to every schema consumer', () => {
     const type = getSchema('spec-weapon')!
       .sections!.flatMap((section) => section.fields)
