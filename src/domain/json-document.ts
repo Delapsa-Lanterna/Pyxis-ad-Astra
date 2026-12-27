@@ -148,6 +148,23 @@ export function jsonSourceField(file: DeepReadonly<JsonFileContent>, path: DeepR
   return { line: lines.length, column: lines.at(-1)!.length + 1, raw: decoder.decode(bytes.subarray(span.start, span.end)) };
 }
 
+/** A projected array can grow or shrink without changing any surviving item.
+ * Keep its source nodes, including scalars that round to the same JavaScript number.
+ * Explicit splices and moves already carry identities for equal entries. */
+function retainedItems(nodes: DocumentNode[], before: JsonValue[], after: JsonValue[]): (DocumentNode | undefined)[] {
+  if (before.length === after.length) return nodes;
+  const shrinking = before.length > after.length;
+  const retained = new Array<DocumentNode | undefined>(after.length);
+  let i = 0,
+    j = 0;
+  while (i < before.length && j < after.length) {
+    if (stableDeepEqual(before[i], after[j])) retained[j++] = nodes[i++];
+    else if (shrinking) i++;
+    else j++;
+  }
+  return (shrinking ? j === after.length : i === before.length) ? retained : nodes;
+}
+
 function fieldsByKey(node?: DocumentNode): Map<string, DocumentNode> | undefined {
   // Encoded keys retain the distinction between text and UTF-16 unit arrays.
   return node?.content.kind === 'object' ? new Map(node.content.value.map(([key, child]) => [JSON.stringify(key), child])) : undefined;
@@ -400,7 +417,8 @@ export function createJsonDocument(initial: JsonFileContent | null, options: Jso
     path: string[],
     prepare: (value: JsonValue, path: string[]) => PreparedFileValue,
   ): DocumentNode {
-    if (stableDeepEqual(projectValue(node), value)) return node;
+    const projected = projectValue(node);
+    if (stableDeepEqual(projected, value)) return node;
     if (node.content.kind === 'object' && value !== null && typeof value === 'object' && !Array.isArray(value)) {
       const prior = new Map(node.content.value.map(([key, child]) => [textValue(key), { key, child }]));
       return {
@@ -416,7 +434,7 @@ export function createJsonDocument(initial: JsonFileContent | null, options: Jso
       };
     }
     if (node.content.kind === 'array' && Array.isArray(value)) {
-      const prior = node.content.value;
+      const prior = retainedItems(node.content.value, projected as JsonValue[], value);
       return {
         ...node,
         content: {

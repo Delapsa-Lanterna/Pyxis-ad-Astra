@@ -336,6 +336,77 @@ describe('exact file document ownership', () => {
     expect(owner.dirty).toBe(false);
     expect(owner.root).toBe(owner.state.baseline);
   });
+  it('keeps the surviving slot and its exact token when a preceding item is removed', () => {
+    const value = {
+      weaponSlots: [
+        { id: 'A', custom: 9007199254740992 },
+        { id: 'B', custom: 9007199254740992 },
+      ],
+    };
+    const file = jsonFileFixture(value, '{"weaponSlots":[{"id":"A","custom":9007199254740992},{"id":"B","custom":9007199254740993}]}');
+    file.content = {
+      kind: 'object',
+      value: [
+        [
+          'weaponSlots',
+          {
+            kind: 'array',
+            value: ['A', 'B'].map((id, i): FileValue => ({
+              kind: 'object',
+              value: [
+                ['id', { kind: 'text', value: id }],
+                ['custom', { kind: 'integer', value: i ? '9007199254740993' : '9007199254740992' }],
+              ],
+            })),
+          },
+        ],
+      ],
+    };
+    const doc = createJsonDocument(file);
+    const survivor = doc.node(['weaponSlots', '1']);
+    doc.update({ weaponSlots: value.weaponSlots.slice(1) }, prepareValue);
+    expect(doc.prepared(['weaponSlots', '0', 'custom']).value).toEqual({ kind: 'integer', value: '9007199254740993' });
+    expect(doc.raw(['weaponSlots', '0', 'custom'])).toBe('9007199254740993');
+    expect(doc.node(['weaponSlots', '0'])).toBe(survivor);
+    expect(doc.capture('preserveStructure').edits).toEqual([
+      { kind: 'arraySplice', path: ['weaponSlots'], index: 0, delete: 1, insert: [] },
+    ]);
+    doc.update(value, prepareValue);
+    expect(doc.node(['weaponSlots', '1'])).toBe(survivor);
+    expect(doc.raw(['weaponSlots', '1', 'custom'])).toBe('9007199254740993');
+  });
+  it('retains disjoint survivors and user edits during a save, including exact array entries', () => {
+    const base: { items: Record<string, number>[] } = { items: [{ a: 1 }, { b: 2 }, { c: 3 }, { d: 4 }, { e: 5 }] };
+    const owner = createJsonDocument(jsonFileFixture(base));
+    const items = base.items.filter((_, index) => index % 2 === 1);
+    const left = owner.node(['items', '1']),
+      right = owner.node(['items', '3']);
+    owner.update({ items }, prepareValue);
+    expect(owner.node(['items', '0'])).toBe(left);
+    expect(owner.node(['items', '1'])).toBe(right);
+    const submitted = owner.capture('preserveStructure');
+    expect(submitted.edits).toEqual([4, 2, 0].map((index) => ({ kind: 'arraySplice', path: ['items'], index, delete: 1, insert: [] })));
+    const expanded: typeof base = { items: [{ x: 6 }, ...items, { y: 7 }] };
+    owner.update(expanded, prepareValue);
+    owner.accept(submitted, jsonFileFixture({ items }));
+    expect(owner.raw(['items', '1'])).toBe('{"b":2}');
+    expect(owner.raw(['items', '2'])).toBe('{"d":4}');
+    expect(owner.capture('preserveStructure').edits.map((edit) => edit.kind)).toEqual(['arraySplice', 'arraySplice']);
+    owner.undo();
+    expect(owner.dirty).toBe(false);
+    owner.undo();
+    expect(owner.projection).toEqual(base);
+    owner.redo();
+    expect(owner.dirty).toBe(false);
+  });
+  it('prepares the edited contents when a resized array is not a subsequence', () => {
+    const doc = createJsonDocument(jsonFileFixture({ items: [{ a: 1 }, { a: 2 }] }));
+    const desired = { items: [{ a: 3 }] };
+    doc.update(desired, prepareValue);
+    expect(doc.projection).toEqual(desired);
+    doc.update({ items: [{ a: 4 }, { a: 5 }] }, prepareValue);
+    expect(doc.projection).toEqual({ items: [{ a: 4 }, { a: 5 }] });
+  });
   it('keeps distinct identities for equal array values', () => {
     const owner = createJsonDocument(document(sample()));
     const first = owner.node(['items', '0']).id,
