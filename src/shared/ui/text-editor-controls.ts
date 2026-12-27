@@ -77,6 +77,16 @@ export function createTextSearchPanel(view: EditorView): Panel {
   const next = button('next', 'next', findNext),
     previous = button('prev', 'previous', findPrevious),
     select = button('select', 'all', selectMatches);
+  for (const [control, path] of [
+    [next, 'M8 2v12m-5-5 5 5 5-5'],
+    [previous, 'M8 14V2m-5 5 5-5 5 5'],
+    [select, 'M2 6V2h4m4 0h4v4m0 4v4h-4m-4 0H2v-4M5 6h6M5 10h6'],
+  ] as const) {
+    const label = document.createElement('span');
+    label.textContent = control.textContent;
+    control.ariaLabel = control.title = label.textContent!;
+    control.replaceChildren(icon(path), label);
+  }
   findRow.append(search, next, previous, select);
   const close = button('close', 'close', closeSearchPanel);
   close.classList.add('ui-control-center');
@@ -148,7 +158,7 @@ export function createTextSearchPanel(view: EditorView): Panel {
         if (match.done) {
           pending = undefined;
           select.disabled = !total || total > 1000;
-          select.title = total > 1000 ? '选择全部最多支持 1,000 处匹配' : '';
+          select.title = total > 1000 ? '选择全部最多支持 1,000 处匹配' : view.state.phrase('all');
           all.disabled = !total;
           next.disabled = previous.disabled = replaceOne.disabled = !total;
           report();

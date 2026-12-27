@@ -84,7 +84,13 @@
   color: var(--color-text-soft);
   font-style: italic;
 }
+/* Taller panels scroll independently so a search never covers the source in a short split. */
 .text-editor-surface .cm-panels {
+  flex: none;
+  container-type: inline-size;
+  max-height: max(36px, 100% - 52px);
+  overflow: auto;
+  overscroll-behavior: contain;
   color: var(--color-text);
   background: var(--color-panel-muted);
   border-color: var(--color-border);
@@ -92,8 +98,8 @@
 .text-editor-surface .cm-panel.cm-search {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 8px;
+  gap: 6px;
+  padding: 4px 6px;
   font: 400 12px/20px var(--font-interface);
 }
 .text-editor-surface .text-search-row,
@@ -103,6 +109,12 @@
   align-items: center;
   gap: 4px;
   min-width: 0;
+}
+.text-editor-surface .text-search-options {
+  gap: 2px 12px;
+}
+.text-editor-surface .text-search-row:first-child {
+  flex-wrap: nowrap;
 }
 .text-editor-surface .text-search-row[hidden] {
   display: none;
@@ -116,8 +128,32 @@
   color: var(--color-text-soft);
   font-variant-numeric: tabular-nums;
 }
-.text-editor-surface .cm-search .cm-button:disabled {
-  opacity: 0.55;
+.text-editor-surface .cm-search :is(.cm-button, label):not(:disabled, :has(:disabled)) {
+  cursor: pointer;
+}
+.text-editor-surface .cm-panel.cm-search .cm-button:enabled:hover {
+  background: var(--color-surface-hover);
+  color: var(--color-editor-accent);
+}
+.text-editor-surface .cm-search :is(.cm-button:disabled, label:has(:disabled)) {
+  color: var(--color-muted);
+}
+.text-editor-surface .cm-search :is(.cm-textfield:focus, button:focus-visible, input:focus-visible) {
+  outline: 1px solid var(--color-editor-accent);
+  outline-offset: -1px;
+}
+.text-editor-surface .cm-search .cm-textfield[aria-invalid='true'] {
+  border-color: var(--color-danger);
+  outline-color: var(--color-danger);
+}
+.text-editor-surface .cm-search:has([aria-invalid='true']) output {
+  color: var(--color-danger-text);
+}
+.text-editor-surface .cm-search input[type='checkbox'] {
+  accent-color: var(--color-editor-accent);
+}
+[data-theme='dark'] .text-editor-surface .cm-search {
+  color-scheme: dark;
 }
 .text-editor-surface .cm-panel.cm-search label {
   display: flex;
@@ -126,13 +162,15 @@
 }
 .text-editor-surface .cm-panel.cm-search .cm-textfield {
   flex: 1 1 120px;
-  min-width: 80px;
+  min-width: 0;
+  padding-inline: 6px;
   width: 120px;
   height: 28px;
   box-sizing: border-box;
 }
 .text-editor-surface .cm-panel.cm-search .cm-button {
-  min-height: 28px;
+  flex: none;
+  height: 28px;
   padding: 2px 8px;
 }
 .text-editor-surface .cm-panel.cm-search [name='close'] {
@@ -141,6 +179,21 @@
   height: 28px;
   padding: 4px;
   margin-left: auto;
+}
+.text-editor-surface .text-search-row button:not([name='close']) svg {
+  display: none;
+}
+@container (max-width: 396px) {
+  .text-editor-surface .text-search-row:first-child .cm-button {
+    padding: 3px;
+    width: 24px;
+  }
+  .text-editor-surface .text-search-row:first-child .cm-button span {
+    display: none;
+  }
+  .text-editor-surface .text-search-row:first-child .cm-button svg {
+    display: block;
+  }
 }
 .text-editor-surface .cm-foldGutter .text-fold-marker {
   display: inline-flex;
@@ -151,7 +204,7 @@
   vertical-align: top;
   cursor: pointer;
 }
-.text-editor-surface :is(.text-fold-marker, .cm-foldPlaceholder, [name='close']) svg {
+.text-editor-surface :is(.text-fold-marker, .cm-foldPlaceholder, .text-search-row) svg {
   display: block;
   width: 16px;
   height: 16px;
@@ -171,6 +224,9 @@
 .text-editor-surface .cm-editor .cm-searchMatch-selected {
   background-color: transparent;
   outline: 1px solid var(--color-editor-accent);
+}
+.text-editor-surface .cm-editor:has(.cm-search) .cm-selectionMatch {
+  background-color: transparent;
 }
 .text-editor-surface .cm-editor:not(:has(.cm-search)) .cm-selectionMatch,
 .text-editor-surface .cm-editor .cm-matchingBracket {

@@ -33,6 +33,49 @@ function panes(frame) {
   return { body, other, read, divider, scroll, status, positions, swap, settle, close };
 }
 
+/** @param {Frame} editor */
+async function verifyShortSearch(editor) {
+  const { body, read, settle } = panes(editor);
+  const panel = editor.getByRole('button', { name: '诊断与引用', exact: true });
+  await panel.click();
+  await editor.locator('.code-problem-list').waitFor();
+  const areas = [];
+  for (const [index, input] of [body, read].entries()) {
+    await input.press('Control+f');
+    const field = editor.getByRole('textbox', { name: '查找', exact: true });
+    await field.fill(index ? 'Sample0' : 'draft');
+    await field.press('Enter');
+    await settle();
+    areas.push(
+      await input.evaluate((el) => {
+        const client = el.closest('.cm-editor');
+        const region = client?.querySelector('.cm-panels');
+        const close = client?.querySelector('[name="close"]');
+        const source = client?.querySelector('.cm-scroller');
+        const match = el.querySelector('.cm-searchMatch-selected');
+        if (!region || !close || !source || !match) throw Error('Missing search controls or selected match');
+        const { left, right, top, bottom } = region.getBoundingClientRect();
+        const button = close.getBoundingClientRect();
+        const selected = match.getBoundingClientRect();
+        const content = source.getBoundingClientRect();
+        return {
+          panel: [region.clientWidth, region.clientHeight],
+          visibleClose: button.top >= top && button.left >= left && button.right <= right && button.bottom <= bottom,
+          source: source.clientHeight,
+          visibleMatch: selected.top >= content.top && selected.bottom <= content.bottom,
+        };
+      }),
+    );
+    await field.press('Escape');
+  }
+  await panel.click();
+  assert.ok(
+    areas.every((area) => area.visibleClose && area.visibleMatch && area.source >= 20),
+    JSON.stringify(areas),
+  );
+  return areas;
+}
+
 /** @param {import('playwright').Page} page @param {string} output */
 export async function verifyCodeReading(page, output) {
   await page.setViewportSize({ width: 1921, height: 794 });
@@ -69,6 +112,9 @@ export async function verifyCodeReading(page, output) {
   await editor.locator('.window-context-menu').getByText('在下方对照', { exact: true }).click();
   await initial.read.filter({ hasText: 'class Sample0' }).waitFor();
   assert.equal(await initial.divider.getAttribute('aria-orientation'), 'horizontal');
+  await page.setViewportSize({ width: 1602, height: 614 });
+  const areas = await verifyShortSearch(editor);
+  await page.setViewportSize({ width: 1921, height: 794 });
   await initial.swap();
   assert.match(await initial.body.innerText(), /class Sample0/);
   assert.match(await initial.read.innerText(), /draft class Sample2/);
@@ -204,6 +250,7 @@ export async function verifyCodeReading(page, output) {
   assert.equal(await saves(), count);
   return [
     { name: 'isolated search, undo, save and close with a live comparison' },
+    { name: 'stacked searches keep matches and close buttons visible above diagnostics', areas },
     { name: 'read-only tab choice and two-way view exchange preserve the original history' },
     { name: 'restored independent selections, scroll coordinates and split ratio', positions, exchanged },
     { name: 'requested line overrides restoration and tab close releases the comparison' },

@@ -78,11 +78,21 @@ export async function verifyTextFeatures(editor) {
   await input.press('Control+y');
   await editor.getByRole('button', { name: '保存', exact: true }).click();
   await editor.locator('footer,.text-editor-status').filter({ hasText: '已保存' }).waitFor();
+  await input.press('Control+Home');
+  await input.press('ArrowDown');
+  await input.press('ArrowDown');
+  await input.press('End');
+  for (let i = 0; i < 5; i++) await input.press('Shift+ArrowLeft');
+  const occurrence = input.locator('.cm-selectionMatch').first();
+  await occurrence.waitFor();
   await input.press('Control+h');
   await find.fill('[');
   await editor.getByText('正则表达式', { exact: true }).click();
   await find.press('Enter');
   assert.ok(await editor.locator('.cm-search').count());
+  assert.equal(await find.getAttribute('aria-invalid'), 'true');
+  // A failed query must not leave the old word lit up as if it matched.
+  assert.equal(await occurrence.evaluate((el) => globalThis.getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
   await find.press('Escape');
   return {
     name: 'bracket pairing, matching, selection highlighting, context editing with a window-local clipboard, Java highlighting, indentation, folding, replace and undo/redo',
