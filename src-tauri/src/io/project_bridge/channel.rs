@@ -109,12 +109,24 @@ impl Channel {
         Ok(())
     }
 
-    pub fn wait_for(&self, handle: HANDLE, end: Option<Instant>) -> IoResult<()> {
+    // The listener owns all pipe I/O. Its worker may wake this wait once to request
+    // publication. Shutdown takes priority over both worker events.
+    pub fn wait_for(
+        &self,
+        handle: HANDLE,
+        confirmation: Option<&OwnedHandle>,
+        end: Option<Instant>,
+    ) -> IoResult<bool> {
         let millis = end.map(remaining).transpose()?.unwrap_or(INFINITE);
         let (result, completed) = if let Some(stop) = &self.stop {
-            let handles = [stop.as_raw_handle(), handle];
+            let handles = [
+                stop.as_raw_handle(),
+                handle,
+                confirmation.map_or(ptr::null_mut(), AsRawHandle::as_raw_handle),
+            ];
+            let count = if confirmation.is_some() { 3 } else { 2 };
             (
-                unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, millis) },
+                unsafe { WaitForMultipleObjects(count, handles.as_ptr(), 0, millis) },
                 WAIT_OBJECT_0 + 1,
             )
         } else {
@@ -124,7 +136,10 @@ impl Channel {
             )
         };
         if result == completed {
-            return Ok(());
+            return Ok(false);
+        }
+        if confirmation.is_some() && result == completed + 1 {
+            return Ok(true);
         }
         Err(match result {
             WAIT_TIMEOUT => ErrorKind::TimedOut.into(),
@@ -158,7 +173,7 @@ impl Channel {
             if error.raw_os_error() != Some(ERROR_IO_PENDING as i32) {
                 return Err(error);
             }
-            if let Err(error) = self.wait_for(event, end) {
+            if let Err(error) = self.wait_for(event, None, end) {
                 // Cancellation may lose the race to normal completion. In both cases
                 // the kernel must finish using this exact OVERLAPPED and buffer.
                 unsafe {

@@ -8,7 +8,7 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 use std::{env, process, thread};
@@ -18,6 +18,7 @@ use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
 const PROBE_ROOT: &str = "PYXIS_TEST_PROJECT_BRIDGE_ROOT";
 const PROBE_PIPE: &str = "PYXIS_TEST_PROJECT_BRIDGE_PIPE";
 const WAIT: Duration = Duration::from_secs(10);
+static ACTIVE: AtomicBool = AtomicBool::new(false);
 
 fn child(exe: &Path, root: &Path, pipe: &str) -> String {
     let output = Command::new(exe)
@@ -47,7 +48,7 @@ fn another_process_can_reach_the_desktop_owning_the_physical_project() {
         eprintln!("DESKTOP_PID={pid}");
         drop(pipe);
         let request = json!({"text":"星界🚀".repeat(32_768)});
-        let result = io::call_project_bridge(Path::new(&root), &request, WAIT)
+        let result = io::call_project_bridge(Path::new(&root), &request, WAIT, &ACTIVE)
             .unwrap()
             .unwrap();
         assert_eq!(result["client"], process::id());
@@ -62,7 +63,8 @@ fn another_process_can_reach_the_desktop_owning_the_physical_project() {
         owner.id.volume, owner.id.file
     );
     let (reported, calls) = mpsc::channel();
-    let bridge: ProjectBridge = io::start_project_bridge(&owner, move |pid, input| {
+    let bridge: ProjectBridge = io::start_project_bridge(&owner, move |pid, input, confirm| {
+        confirm().unwrap();
         reported.send(pid).unwrap();
         json!({"client":pid,"server":process::id(),"payload":input})
     })
@@ -76,7 +78,7 @@ fn another_process_can_reach_the_desktop_owning_the_physical_project() {
     assert!(calls.try_recv().is_err());
     drop(bridge);
     assert!(
-        io::call_project_bridge(&work, &Value::Null, WAIT)
+        io::call_project_bridge(&work, &Value::Null, WAIT, &ACTIVE)
             .unwrap()
             .is_none()
     );
@@ -92,18 +94,18 @@ fn concurrent_calls_follow_a_renamed_directory_and_release_the_single_listener()
     let owner = try_claim_project(&original).unwrap().unwrap();
     let count = Arc::new(AtomicUsize::new(0));
     let calls = Arc::clone(&count);
-    let bridge = io::start_project_bridge(&owner, move |_, input| {
+    let bridge = io::start_project_bridge(&owner, move |_, input, _| {
         calls.fetch_add(1, Ordering::SeqCst);
         input
     })
     .unwrap();
-    let duplicate = io::start_project_bridge(&owner, |_, value| value);
+    let duplicate = io::start_project_bridge(&owner, |_, value, _| value);
     assert_eq!(duplicate.unwrap_err().code(), "bridge.in_use");
     let root = outside.join("Renamed");
     fs::rename(&original, &root).unwrap();
     fs::create_dir(&original).unwrap();
     assert!(
-        io::call_project_bridge(&original, &Value::Null, WAIT)
+        io::call_project_bridge(&original, &Value::Null, WAIT, &ACTIVE)
             .unwrap()
             .is_none()
     );
@@ -117,7 +119,7 @@ fn concurrent_calls_follow_a_renamed_directory_and_release_the_single_listener()
         for (index, path) in paths.into_iter().enumerate() {
             scope.spawn(move || {
                 assert_eq!(
-                    io::call_project_bridge(&path, &json!(index), WAIT)
+                    io::call_project_bridge(&path, &json!(index), WAIT, &ACTIVE)
                         .unwrap()
                         .unwrap(),
                     index
@@ -127,9 +129,9 @@ fn concurrent_calls_follow_a_renamed_directory_and_release_the_single_listener()
     });
     assert_eq!(count.load(Ordering::SeqCst), 4);
     drop(bridge);
-    let next = io::start_project_bridge(&owner, |_, _| json!("new")).unwrap();
+    let next = io::start_project_bridge(&owner, |_, _, _| json!("new")).unwrap();
     assert_eq!(
-        io::call_project_bridge(&root, &Value::Null, WAIT)
+        io::call_project_bridge(&root, &Value::Null, WAIT, &ACTIVE)
             .unwrap()
             .unwrap(),
         "new"
@@ -147,7 +149,7 @@ fn a_request_timeout_is_uncertain_and_never_replays_or_blocks_listener_release()
     let (finished, completed) = mpsc::channel();
     let (gate, ready) = mpsc::channel();
     let ready = Mutex::new(ready);
-    let bridge = io::start_project_bridge(&owner, move |_, input| {
+    let bridge = io::start_project_bridge(&owner, move |_, input, _| {
         started.send(input).unwrap();
         ready.lock().unwrap().recv_timeout(WAIT).unwrap();
         finished.send(()).unwrap();
@@ -156,8 +158,9 @@ fn a_request_timeout_is_uncertain_and_never_replays_or_blocks_listener_release()
     .unwrap();
     let request = json!({"id":123});
     thread::scope(|scope| {
-        let result =
-            scope.spawn(|| io::call_project_bridge(&work, &request, Duration::from_millis(750)));
+        let result = scope.spawn(|| {
+            io::call_project_bridge(&work, &request, Duration::from_millis(750), &ACTIVE)
+        });
         assert_eq!(calls.recv_timeout(WAIT).unwrap(), request);
         assert_eq!(
             result.join().unwrap().unwrap_err().code(),
@@ -179,7 +182,7 @@ fn sizes_are_bounded_on_both_sides_and_invalid_input_never_reaches_the_handler()
     let work = TestWorkspace::new("project_bridge_max");
     let owner = try_claim_project(&work).unwrap().unwrap();
     let (started, calls) = mpsc::channel();
-    let bridge = io::start_project_bridge(&owner, move |_, input| {
+    let bridge = io::start_project_bridge(&owner, move |_, input, _| {
         started.send(()).unwrap();
         if input.is_null() {
             Value::String("x".repeat(16 * 1024 * 1024))
@@ -190,26 +193,26 @@ fn sizes_are_bounded_on_both_sides_and_invalid_input_never_reaches_the_handler()
     .unwrap();
     let large = Value::String("x".repeat(8 * 1024 * 1024));
     assert_eq!(
-        io::call_project_bridge(&work, &large, WAIT)
+        io::call_project_bridge(&work, &large, WAIT, &ACTIVE)
             .unwrap_err()
             .code(),
         "bridge.request_too_large"
     );
     assert_eq!(
-        io::call_project_bridge(&work, &Value::Null, Duration::ZERO)
+        io::call_project_bridge(&work, &Value::Null, Duration::ZERO, &ACTIVE)
             .unwrap_err()
             .code(),
         "bridge.timeout"
     );
     assert!(calls.try_recv().is_err());
     assert_eq!(
-        io::call_project_bridge(&work, &Value::Null, WAIT)
+        io::call_project_bridge(&work, &Value::Null, WAIT, &ACTIVE)
             .unwrap_err()
             .code(),
         "bridge.uncertain"
     );
     assert_eq!(
-        io::call_project_bridge(&work, &json!("next"), WAIT)
+        io::call_project_bridge(&work, &json!("next"), WAIT, &ACTIVE)
             .unwrap()
             .unwrap(),
         "ok"
@@ -230,8 +233,12 @@ fn a_different_executable_cannot_read_the_greeting_or_send_a_request() {
         let mut hello = [0; 1];
         assert!(matches!(pipe.read(&mut hello), Ok(0) | Err(_)));
         drop(pipe);
-        let result =
-            io::call_project_bridge(Path::new(&root), &json!({"private":"do not send"}), WAIT);
+        let result = io::call_project_bridge(
+            Path::new(&root),
+            &json!({"private":"do not send"}),
+            WAIT,
+            &ACTIVE,
+        );
         assert_eq!(result.unwrap_err().code(), "bridge.untrusted_peer");
         eprintln!("UNTRUSTED_PEER_REJECTED");
         return;
@@ -240,7 +247,7 @@ fn a_different_executable_cannot_read_the_greeting_or_send_a_request() {
     let owner = try_claim_project(&work).unwrap().unwrap();
     let endpoint = owner.pipe_name();
     let (started, calls) = mpsc::channel();
-    let bridge = io::start_project_bridge(&owner, move |_, input| {
+    let bridge = io::start_project_bridge(&owner, move |_, input, _| {
         started.send(()).unwrap();
         input
     })
@@ -261,7 +268,7 @@ fn an_unfinished_frame_is_cancelled_on_close_without_a_dispatch() {
     let owner = try_claim_project(&work).unwrap().unwrap();
     let endpoint = owner.pipe_name();
     let (started, calls) = mpsc::channel();
-    let bridge = io::start_project_bridge(&owner, move |_, input| {
+    let bridge = io::start_project_bridge(&owner, move |_, input, _| {
         started.send(()).unwrap();
         input
     })
@@ -287,12 +294,12 @@ fn the_pipe_rejects_forged_malformed_or_oversized_frames() {
     let owner = try_claim_project(&work).unwrap().unwrap();
     let endpoint = owner.pipe_name();
     let (started, calls) = mpsc::channel();
-    let bridge = io::start_project_bridge(&owner, move |_, input| {
+    let bridge = io::start_project_bridge(&owner, move |_, input, _| {
         started.send(()).unwrap();
         input
     })
     .unwrap();
-    let greeting = concat!("PyxisAdAstra/1/", env!("CARGO_PKG_VERSION")).as_bytes();
+    let greeting = concat!("PyxisAdAstra/2/", env!("CARGO_PKG_VERSION")).as_bytes();
     for (pid, length, payload) in [
         (process::id().wrapping_add(1), 2u32, "{}"),
         (process::id(), 8 * 1024 * 1024 + 1, ""),
@@ -314,13 +321,171 @@ fn the_pipe_rejects_forged_malformed_or_oversized_frames() {
         assert!(calls.try_recv().is_err());
     }
     assert_eq!(
-        io::call_project_bridge(&work, &json!("accepted"), WAIT)
+        io::call_project_bridge(&work, &json!("accepted"), WAIT, &ACTIVE)
             .unwrap()
             .unwrap(),
         "accepted"
     );
     assert_eq!(calls.try_iter().count(), 1);
     drop(bridge);
+    drop(owner);
+    work.close().unwrap();
+}
+
+#[test]
+fn a_disconnected_caller_cannot_publish_after_desktop_preparation() {
+    let work = TestWorkspace::new("project_bridge_publish");
+    let owner = try_claim_project(&work).unwrap().unwrap();
+    let (prepared, waiting) = mpsc::channel();
+    let (release, prepare) = mpsc::channel();
+    let prepare = Mutex::new(prepare);
+    let (finished, observed) = mpsc::channel();
+    let file = work.join("published");
+    let bridge = io::start_project_bridge(&owner, move |_, _, confirm| {
+        prepared.send(()).unwrap();
+        prepare.lock().unwrap().recv_timeout(WAIT).unwrap();
+        let outcome = confirm().map(|()| fs::write(&file, "committed").unwrap());
+        finished
+            .send(outcome.err().map(|error| error.code()))
+            .unwrap();
+        Value::Null
+    })
+    .unwrap();
+    thread::scope(|scope| {
+        let client = scope.spawn(|| {
+            io::call_project_bridge(&work, &json!("write"), Duration::from_millis(750), &ACTIVE)
+        });
+        waiting.recv_timeout(WAIT).unwrap();
+        assert_eq!(
+            client.join().unwrap().unwrap_err().code(),
+            "bridge.uncertain"
+        );
+    });
+    release.send(()).unwrap();
+    let failure = observed.recv_timeout(WAIT).unwrap();
+    assert!(
+        !work.join("published").exists(),
+        "Caller left before publication"
+    );
+    assert_eq!(failure, Some("bridge.cancelled"));
+    drop(bridge);
+    drop(owner);
+    work.close().unwrap();
+}
+
+#[test]
+fn cancellation_is_sampled_at_publication_and_cannot_revoke_a_committed_write() {
+    let work = TestWorkspace::new("project_bridge_cancel");
+    let owner = try_claim_project(&work).unwrap().unwrap();
+    let (reached, stage) = mpsc::channel();
+    let (advance, resume) = mpsc::channel();
+    let resume = Mutex::new(resume);
+    let count = Arc::new(AtomicUsize::new(0));
+    let writes = Arc::clone(&count);
+    let bridge = io::start_project_bridge(&owner, move |_, request, confirm| {
+        if request == "read" {
+            return json!(true);
+        }
+        reached.send("prepared").unwrap();
+        resume.lock().unwrap().recv_timeout(WAIT).unwrap();
+        if let Err(error) = confirm() {
+            return json!(error.code());
+        }
+        writes.fetch_add(1, Ordering::SeqCst);
+        reached.send("committed").unwrap();
+        resume.lock().unwrap().recv_timeout(WAIT).unwrap();
+        json!("committed")
+    })
+    .unwrap();
+    for cancel_before in [true, false] {
+        let cancelled = AtomicBool::new(false);
+        thread::scope(|scope| {
+            let client =
+                scope.spawn(|| io::call_project_bridge(&work, &json!("write"), WAIT, &cancelled));
+            assert_eq!(stage.recv_timeout(WAIT).unwrap(), "prepared");
+            if !cancel_before {
+                advance.send(()).unwrap();
+                assert_eq!(stage.recv_timeout(WAIT).unwrap(), "committed");
+            }
+            cancelled.store(true, Ordering::Release);
+            advance.send(()).unwrap();
+            let result = client.join().unwrap().unwrap().unwrap();
+            assert_eq!(
+                result,
+                if cancel_before {
+                    "plan.cancelled"
+                } else {
+                    "committed"
+                }
+            );
+        });
+        assert_eq!(count.load(Ordering::SeqCst), usize::from(!cancel_before));
+        assert_eq!(
+            io::call_project_bridge(&work, &json!("read"), WAIT, &cancelled).unwrap(),
+            Some(json!(true))
+        );
+    }
+    drop(bridge);
+    drop(owner);
+    work.close().unwrap();
+}
+
+fn request_publication(endpoint: &str) -> fs::File {
+    let mut pipe = OpenOptions::new()
+        .access_mode(FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE)
+        .open(endpoint)
+        .unwrap();
+    let greeting = concat!("PyxisAdAstra/2/", env!("CARGO_PKG_VERSION")).as_bytes();
+    let mut hello = vec![0; greeting.len()];
+    pipe.read_exact(&mut hello).unwrap();
+    assert_eq!(hello, greeting);
+    let mut packet = process::id().to_le_bytes().to_vec();
+    packet.extend_from_slice(&2u32.to_le_bytes());
+    packet.extend_from_slice(b"{}");
+    pipe.write_all(&packet).unwrap();
+    let mut check = [0; 8];
+    pipe.read_exact(&mut check).unwrap();
+    assert_eq!(check[..4], process::id().to_le_bytes());
+    assert_eq!(check[4..], 0u32.to_le_bytes());
+    pipe
+}
+
+#[test]
+fn invalid_or_missing_decisions_cannot_authorize_publication_or_block_shutdown() {
+    let work = TestWorkspace::new("project_bridge_decision");
+    let owner = try_claim_project(&work).unwrap().unwrap();
+    let endpoint = owner.pipe_name();
+    let (finished, outcomes) = mpsc::channel();
+    let bridge = io::start_project_bridge(&owner, move |_, _, confirm| {
+        let result = confirm();
+        finished.send(result.is_ok()).unwrap();
+        Value::Null
+    })
+    .unwrap();
+    for (pid, data) in [
+        (process::id().wrapping_add(1), "true"),
+        (process::id(), ""),
+        (process::id(), "null"),
+        (process::id(), "true  "),
+    ] {
+        let mut pipe = request_publication(&endpoint);
+        let mut packet = pid.to_le_bytes().to_vec();
+        packet.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        packet.extend_from_slice(data.as_bytes());
+        pipe.write_all(&packet).unwrap();
+        assert!(matches!(pipe.read(&mut [0; 1]), Ok(0) | Err(_)));
+        assert!(!outcomes.recv_timeout(WAIT).unwrap());
+    }
+    let mut stalled = request_publication(&endpoint);
+    assert!(!outcomes.recv_timeout(WAIT).unwrap());
+    assert!(matches!(stalled.read(&mut [0; 1]), Ok(0) | Err(_)));
+    drop(stalled);
+    let interrupted = request_publication(&endpoint);
+    let start = Instant::now();
+    drop(bridge);
+    assert!(start.elapsed() < Duration::from_secs(3));
+    assert!(!outcomes.recv_timeout(WAIT).unwrap());
+    drop(interrupted);
     drop(owner);
     work.close().unwrap();
 }

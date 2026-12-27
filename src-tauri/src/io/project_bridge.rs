@@ -9,7 +9,8 @@ use std::io::{Error, ErrorKind, Result as IoResult, Write};
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::path::Path;
 use std::process;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread::{Builder, JoinHandle};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_NO_DATA, ERROR_PIPE_BUSY};
@@ -17,9 +18,10 @@ use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_NO_DATA, ERROR_P
 mod channel;
 mod security;
 
-// The greeting precedes any project data. Both frames then carry the sender's
-// PID and the JSON byte length as little-endian u32s. Neither field is trusted.
-const GREETING: &[u8] = concat!("PyxisAdAstra/1/", env!("CARGO_PKG_VERSION")).as_bytes();
+// All frames start with a little-endian PID and byte length. Only the listener
+// may send an empty frame, once, to request a fresh decision before publication.
+const GREETING: &[u8] = concat!("PyxisAdAstra/2/", env!("CARGO_PKG_VERSION")).as_bytes();
+const DECISION_LIMIT: usize = b"false".len();
 const REQUEST_LIMIT: usize = 8 * 1024 * 1024;
 const RESPONSE_LIMIT: usize = 16 * 1024 * 1024;
 const FRAME_TIMEOUT: Duration = Duration::from_secs(5);
@@ -63,13 +65,16 @@ fn encode(value: &Value, limit: usize) -> IoResult<Vec<u8>> {
     Ok(frame.bytes)
 }
 
-fn receive(channel: &Channel, peer: &Peer, limit: usize, end: Instant) -> IoResult<Value> {
+fn header(channel: &Channel, peer: &Peer, end: Instant) -> IoResult<usize> {
     let mut pid = [0; 4];
     let mut length = [0; 4];
     channel.read(&mut pid, end)?;
     peer.check(u32::from_le_bytes(pid))?;
     channel.read(&mut length, end)?;
-    let length = u32::from_le_bytes(length) as usize;
+    Ok(u32::from_le_bytes(length) as usize)
+}
+
+fn payload(channel: &Channel, length: usize, limit: usize, end: Instant) -> IoResult<Value> {
     if !(1..=limit).contains(&length) {
         return Err(Error::new(
             ErrorKind::InvalidData,
@@ -79,6 +84,20 @@ fn receive(channel: &Channel, peer: &Peer, limit: usize, end: Instant) -> IoResu
     let mut data = vec![0; length];
     channel.read(&mut data, end)?;
     Ok(serde_json::from_slice(&data)?)
+}
+
+fn publication_allowed(channel: &Channel, peer: &Peer, end: Instant) -> IoResult<bool> {
+    peer.check(peer.pid)?;
+    let mut check = [0; 8];
+    check[..4].copy_from_slice(&process::id().to_le_bytes());
+    channel.write(&check, end)?;
+    let length = header(channel, peer, end)?;
+    let decision = payload(channel, length, DECISION_LIMIT, end)?;
+    peer.check(peer.pid)?;
+    channel.active()?;
+    decision
+        .as_bool()
+        .ok_or_else(|| Error::new(ErrorKind::InvalidData, "Invalid publication decision"))
 }
 
 fn client_error(stage: &'static str, error: &Error) -> AppError {
@@ -96,6 +115,7 @@ pub(crate) fn call_project_bridge(
     root: &Path,
     request: &Value,
     timeout: Duration,
+    cancelled: &AtomicBool,
 ) -> AppResult<Option<Value>> {
     let end = Instant::now() + timeout.min(MAX_WAIT);
     let name = project_ownership::project_pipe_name(root)?;
@@ -121,9 +141,15 @@ pub(crate) fn call_project_bridge(
     }
     peer.check(peer.pid)
         .map_err(|error| client_error("bridge.untrusted_peer", &error))?;
-    let result = channel
-        .write(&packet, end)
-        .and_then(|()| receive(&channel, &peer, RESPONSE_LIMIT, end));
+    let result = channel.write(&packet, end).and_then(|()| {
+        let mut length = header(&channel, &peer, end)?;
+        if length == 0 {
+            let decision = Value::Bool(!cancelled.load(Ordering::Acquire));
+            channel.write(&encode(&decision, DECISION_LIMIT)?, end)?;
+            length = header(&channel, &peer, end)?;
+        }
+        payload(&channel, length, RESPONSE_LIMIT, end)
+    });
     result.map(Some).map_err(|error| {
         AppError::message(
             "bridge.uncertain",
@@ -132,7 +158,9 @@ pub(crate) fn call_project_bridge(
     })
 }
 
-type Handler = dyn Fn(u32, Value) -> Value + Send + Sync;
+/// Consume immediately before publication. A cancelled or lost caller denies the write.
+pub(crate) type ConfirmPublish = Box<dyn FnOnce() -> AppResult<()> + Send>;
+type Handler = dyn Fn(u32, Value, ConfirmPublish) -> Value + Send + Sync;
 
 fn exchange(
     channel: &Channel,
@@ -142,20 +170,47 @@ fn exchange(
     let end = Instant::now() + FRAME_TIMEOUT;
     let peer = Peer::client(&channel.pipe)?;
     channel.write(GREETING, end)?;
-    let request = receive(channel, &peer, REQUEST_LIMIT, end)?;
+    let length = header(channel, &peer, end)?;
+    let request = payload(channel, length, REQUEST_LIMIT, end)?;
     peer.check(peer.pid)?;
     channel.active()?;
     // A user decision can outlive either endpoint. Keep the lease until the
     // accepted action finishes, while allowing shutdown to release the pipe.
+    // Never give a detached handler access to the pipe or a subsequent connection.
+    let check = Arc::new(channel::event()?);
+    let notify = Arc::clone(&check);
+    let (approve, decision) = mpsc::sync_channel(1);
+    let confirm: ConfirmPublish = Box::new(move || {
+        channel::signal(&notify)?;
+        match decision.recv_timeout(FRAME_TIMEOUT) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(AppError::message(
+                "plan.cancelled",
+                "Cancelled before publication",
+            )),
+            Err(error) => Err(AppError::message(
+                "bridge.cancelled",
+                format!("Publication was not confirmed: {error}"),
+            )),
+        }
+    });
+    let pid = peer.pid;
     let handler = Arc::clone(handler);
     let lease = Arc::clone(owner);
     let worker = Builder::new()
         .name("project-bridge-request".into())
         .spawn(move || {
             let _lease = lease;
-            handler(peer.pid, request)
+            handler(pid, request, confirm)
         })?;
-    channel.wait_for(worker.as_raw_handle(), None)?;
+    let end = Instant::now() + MAX_WAIT;
+    if channel.wait_for(worker.as_raw_handle(), Some(&check), Some(end))? {
+        let allowed = publication_allowed(channel, &peer, end.min(Instant::now() + FRAME_TIMEOUT))?;
+        approve
+            .send(allowed)
+            .map_err(|_| Error::other("Publication check expired"))?;
+        channel.wait_for(worker.as_raw_handle(), None, Some(end))?;
+    }
     let response = worker
         .join()
         .map_err(|_| Error::other("Desktop bridge handler failed"))?;
@@ -235,7 +290,7 @@ impl Drop for ProjectBridge {
 /// client PID and decoded JSON are passed to the handler once per request.
 pub(crate) fn start_project_bridge(
     owner: &Arc<ProjectOwnership>,
-    handler: impl Fn(u32, Value) -> Value + Send + Sync + 'static,
+    handler: impl Fn(u32, Value, ConfirmPublish) -> Value + Send + Sync + 'static,
 ) -> AppResult<ProjectBridge> {
     let pipe = security::listener(&owner.pipe_name()).map_err(|error| {
         let code = if matches!(
