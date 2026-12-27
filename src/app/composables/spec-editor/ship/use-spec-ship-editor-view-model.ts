@@ -151,7 +151,12 @@ export function useSpecShipEditorViewModel(
   const builtInWeaponsSchema = computed(() => shipBuiltInWeaponsSchema(localShip.value.weaponSlots as RowData[]));
   function validateSlotId(value: unknown) {
     const current = selectedSlot.value!.id;
-    return value !== current && (localShip.value.weaponSlots as RowData[]).some((slot) => slot.id === value) ? '槽位 ID 已被使用' : null;
+    if (value === current) return null;
+    if ((localShip.value.weaponSlots as RowData[]).some((slot) => slot.id === value)) return '槽位 ID 已被使用';
+    const weapons = localShip.value.builtInWeapons as RowData;
+    if (Object.hasOwn(weapons, String(current)) && Object.hasOwn(weapons, String(value)))
+      return '新槽位 ID 已有内置武器，改名会覆盖原记录，请换一个 ID';
+    return null;
   }
   const palette = useCanvasPalette(draw);
   const engines = useEngineRendering(

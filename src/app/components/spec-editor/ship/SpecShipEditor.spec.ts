@@ -269,7 +269,7 @@ describe('ship pointer and inspector actions', () => {
           { id: 'A', type: 'BALLISTIC' },
           { id: 'B', type: 'BUILT_IN' },
         ],
-        builtInWeapons: { B: 'retained' },
+        builtInWeapons: { B: 'retained', untouched: 'gun' },
       },
     });
     const labels = () => editor.findAll('[data-name="builtins"] .schema-field .field-label-key').map((label) => label.text());
@@ -291,7 +291,17 @@ describe('ship pointer and inspector actions', () => {
       .trigger('click');
     await flushPromises();
     expect(labels()).not.toContain('B');
-    expect(editor.emitted('draft-changed')!.at(-1)![0]).toHaveProperty('builtInWeapons.B', 'retained');
+    const mappings = () => (editor.emitted('draft-changed')!.at(-1)![0] as { builtInWeapons: unknown }).builtInWeapons;
+    expect(mappings()).toEqual({ untouched: 'gun' });
+    await shortcut(editor, 'z', true);
+    expect(mappings()).toEqual({ B: 'retained', untouched: 'gun' });
+    expect(labels()).toContain('B');
+    editor
+      .get('.editor-window')
+      .element.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey: true, bubbles: true }));
+    await flushPromises();
+    expect(labels()).not.toContain('B');
+    expect(mappings()).toEqual({ untouched: 'gun' });
     await editor.setProps({
       ship: { hullId: 'fixture', weaponSlots: [{ id: 'external', type }], builtInWeapons: { external: 'loaded' } },
       editContext: { targetKey: 'ship', baselineGeneration: 2, handoff: 'external' },
@@ -357,7 +367,7 @@ describe('ship pointer and inspector actions', () => {
     expect((name.element as HTMLInputElement).value).toBe('A');
   });
 
-  it('accepts a slot ID present only in the weapon map and moves its equipped weapon', async () => {
+  it('preserves both weapon records if a rename collides with an unassigned mapping', async () => {
     const inputs = createFieldInputs();
     const editor = openShip(
       {
@@ -367,11 +377,34 @@ describe('ship pointer and inspector actions', () => {
     );
     await editor.get('[data-name="weapons"] .item-list-button').trigger('click');
     await flushPromises();
+    const name = editor.get('[data-field-path="weaponSlots[0].id"] input');
+    await name.setValue('destination');
+    await expect(inputs.commit()).rejects.toMatchObject({ action: 'commit-field-inputs' });
+    expect(document.activeElement).toBe(name.element);
+    expect(editor.emitted('draft-changed')).toBeUndefined();
+    await name.setValue('available');
+    await inputs.commit();
+    expect(editor.emitted('draft-changed')!.at(-1)![0]).toMatchObject({
+      weaponSlots: [{ id: 'available' }],
+      builtInWeapons: { available: 'laser', destination: 'previous' },
+    });
+  });
+
+  it('lets a previously unarmed slot adopt an unassigned record', async () => {
+    const inputs = createFieldInputs();
+    const editor = openShip(
+      {
+        ship: { hullId: 'fixture', weaponSlots: [{ id: 'A', type: 'BUILT_IN' }], builtInWeapons: { destination: 'previous' } },
+      },
+      inputs,
+    );
+    await editor.get('[data-name="weapons"] .item-list-button').trigger('click');
+    await flushPromises();
     await editor.get('[data-field-path="weaponSlots[0].id"] input').setValue('destination');
     await inputs.commit();
     expect(editor.emitted('draft-changed')!.at(-1)![0]).toMatchObject({
       weaponSlots: [{ id: 'destination' }],
-      builtInWeapons: { destination: 'laser' },
+      builtInWeapons: { destination: 'previous' },
     });
   });
 

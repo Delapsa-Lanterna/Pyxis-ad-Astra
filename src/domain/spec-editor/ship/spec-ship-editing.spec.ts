@@ -57,6 +57,47 @@ const input = (patch: Partial<CanvasInput> = {}): CanvasInput => ({
 });
 
 describe('ship edit operations', () => {
+  it('draws and inserts only whole outline points without swallowing a damaged tail', () => {
+    const source = ship();
+    source.bounds = [1, 2, 3, 4, 5, 6, 77];
+    const geometry = projectShipGeometry(source);
+    const targets = shipTargets(geometry, 'bounds', ([x, y]) => ({ x: x!, y: y! }));
+    expect(targets.map((t) => t.point)).toEqual([
+      { x: 1, y: 2 },
+      { x: 3, y: 4 },
+      { x: 5, y: 6 },
+    ]);
+    const { target } = addShipElement(source, 'bound', [7, 8], false);
+    expect(target.i).toBe(3);
+    expect(source.bounds).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 77]);
+    moveShipCenter(source, [12, 22]);
+    expect(source.bounds).toEqual([-1, 4, 1, 6, 3, 8, 5, 10, 77]);
+  });
+  it('avoids adopting unassigned builtins or colliding with a regular slot when choosing automatic IDs', () => {
+    const source = ship();
+    (source.weaponSlots as RowData[])[0]!.id = 'LB 2';
+    source.builtInWeapons = { 'LB 3': 'keep', WS0001: 'previous', WS0000: 'old', 'LB 0': 'other' };
+    addShipElement(source, 'launchBay', [0, 0], false);
+    addShipElement(source, 'weapon', [0, 0], false);
+    expect((source.weaponSlots as RowData[]).slice(-2).map((slot) => slot.id)).toEqual(['LB 4', 'WS0003']);
+    expect(source.builtInWeapons).toEqual({ 'LB 3': 'keep', WS0001: 'previous', WS0000: 'old', 'LB 0': 'other' });
+  });
+  it('removes only weapons owned by deleted slots and preserves every other record', () => {
+    const source = ship();
+    source.builtInWeapons = { WS0001: 'left', WS0002: 'right', old: 'keep', 'LB 1': 'bay' };
+    deleteShipElement(source, { kind: 'weapon', i: 0 }, true);
+    expect(source.builtInWeapons).toEqual({ old: 'keep', 'LB 1': 'bay' });
+    removeShipPort(source, 0, 1);
+    expect(source.builtInWeapons).toEqual({ old: 'keep', 'LB 1': 'bay' });
+    removeShipPort(source, 0, 0);
+    expect(source.builtInWeapons).toEqual({ old: 'keep' });
+    expect(source.weaponSlots).toEqual([]);
+    const duplicate = ship();
+    (duplicate.weaponSlots as RowData[])[1]!.id = 'WS0001';
+    duplicate.builtInWeapons = { WS0001: 'shared' };
+    deleteShipElement(duplicate, { kind: 'weapon', i: 0 }, false);
+    expect(duplicate.builtInWeapons).toEqual({ WS0001: 'shared' });
+  });
   it('translates a selected target and its geometric pair from a stable origin', () => {
     const source = ship();
     const move = shipTargetMove(source, { kind: 'engine', i: 0 }, true)!;

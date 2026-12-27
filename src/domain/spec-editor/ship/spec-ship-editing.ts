@@ -112,17 +112,13 @@ export function shipPreviewTakesOver(mode: ShipEditorMode, m: CanvasModifiers) {
 }
 export function nextShipSlotId(ship: RowData, bay = false) {
   const slots = ship.weaponSlots as RowData[];
-  const used = new Set(
-    slots
-      .filter((slot) => (bay ? str(slot.type).toUpperCase() === 'LAUNCH_BAY' : true))
-      .map((slot) => str(slot.id))
-      .filter((id) => (bay ? /^LB \d+$/.test(id) : /^WS\d{4}$/.test(id))),
-  );
+  const used = new Set(slots.map((slot) => str(slot.id)));
+  for (const id of Object.keys(ship.builtInWeapons ?? {})) used.add(id);
   return nextFormattedId(used, bay ? formatLaunchBayId : formatWeaponSlotId);
 }
 function mirrorShipBoundSegment(bounds: number[], point: number[], segment: number) {
   const mirrored = mirrorOffsetPoint(point),
-    count = bounds.length / 2,
+    count = Math.floor(bounds.length / 2),
     start = bounds.slice(segment * 2, segment * 2 + 2),
     end = bounds.slice(((segment + 1) % count) * 2, ((segment + 1) % count) * 2 + 2),
     nearest = nearestBoundsSegment(bounds, mirrored),
@@ -151,7 +147,7 @@ export function addShipBound(bounds: number[], point: number[], mirror: boolean,
     paired = mirror && Math.abs(point[1] || 0) > MIRROR_EPSILON,
     reflected = inserting && paired && point[1]! < 0,
     coord = reflected ? mirrorOffsetPoint(point) : point,
-    at = inserting ? nearestBoundsSegment(bounds, coord) + 1 : bounds.length / 2,
+    at = inserting ? nearestBoundsSegment(bounds, coord) + 1 : Math.floor(bounds.length / 2),
     other = inserting && paired ? mirrorShipBoundSegment(bounds, coord, at - 1) + 1 : 0;
   const i = at + (paired && (other < at || !inserting) ? 1 : 0),
     pair = paired ? { kind: 'bound', i: other + (inserting && at <= other ? 1 : 0) } : null;
@@ -254,7 +250,7 @@ export function moveShipCenter(ship: RowData, center: number[]) {
   ship.shieldCenter = shiftRelativePosition(ship.shieldCenter, dx, dy);
   for (const slot of g.slots) slot.locations = shiftRelativePosition(slot.locations, dx, dy);
   for (const engine of g.engines) engine.location = shiftRelativePosition(engine.location, dx, dy);
-  for (let i = 0; i < g.bounds.length; i += 2) {
+  for (let i = 0; i + 1 < g.bounds.length; i += 2) {
     g.bounds[i] = snapToStep((g.bounds[i] || 0) - dy);
     g.bounds[i + 1] = snapToStep((g.bounds[i + 1] || 0) + dx);
   }
@@ -378,20 +374,27 @@ export function previewShipOperation(
   if (kind === 'engineSize') return { kind, length: num(g.engines[i]!.length), width: num(g.engines[i]!.width) };
   return null;
 }
+function removeSlot(ship: RowData, index: number) {
+  const slots = ship.weaponSlots as RowData[];
+  const [removed] = slots.splice(index, 1);
+  const id = removed?.id;
+  if (typeof id === 'string' && !slots.some((slot) => slot.id === id) && ship.builtInWeapons) delete (ship.builtInWeapons as RowData)[id];
+}
 export function deleteShipElement(ship: RowData, target: EditorTarget, mirror: boolean) {
   const g = shipCollections(ship),
     pair = shipMirrorTarget(ship, target, mirror);
   const indexes = (pair ? [target.i, pair.i] : [target.i]).sort((a, b) => b - a);
   for (const i of indexes) {
     if (target.kind === 'bound') g.bounds.splice(i * 2, 2);
-    else (target.kind === 'engine' ? g.engines : g.slots).splice(i, 1);
+    else if (target.kind === 'engine') g.engines.splice(i, 1);
+    else removeSlot(ship, i);
   }
 }
 export function removeShipPort(ship: RowData, slotIndex: number, port: number) {
   const slot = (ship.weaponSlots as RowData[])[slotIndex]!;
   const remaining = removeBayPort(slot.locations, port);
   if (remaining.length) slot.locations = remaining;
-  else (ship.weaponSlots as RowData[]).splice(slotIndex, 1);
+  else removeSlot(ship, slotIndex);
   return remaining.length ? Math.min(port, bayPorts(remaining).length - 1) : null;
 }
 export function shipTargets(g: ShipGeometry, mode: ShipEditorMode, toCanvas: (loc: number[]) => Point) {
@@ -409,7 +412,7 @@ export function shipTargets(g: ShipGeometry, mode: ShipEditorMode, toCanvas: (lo
       if (mode === 'weapon' && !bay) add('weapon', i, arr(slot.locations, [0, 0]), 26);
     }
   } else if (mode === 'engine') for (let i = g.engines.length - 1; i >= 0; i--) add('engine', i, arr(g.engines[i]!.location, [0, 0]), 28);
-  else if (mode === 'bounds') for (let i = 0; i < g.bounds.length; i += 2) add('bound', i / 2, g.bounds.slice(i, i + 2), 26);
+  else if (mode === 'bounds') for (let i = 0; i + 1 < g.bounds.length; i += 2) add('bound', i / 2, g.bounds.slice(i, i + 2), 26);
   else if (mode === 'ranges') {
     add('shield', 0, g.shieldCenter, 30);
     add('center', 0, [0, 0], 30);
