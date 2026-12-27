@@ -1,14 +1,16 @@
 use crate::diagnostics;
-use crate::errors::{AppError, AppResult};
+use crate::errors::{AppError, AppResult, CommittedStage};
+use crate::io::FileChangeSetBuilder;
 use crate::models::code_editor::CodeFileOperation;
 use crate::models::{
-    EntityIdentityChange, EntityKind, FileChangeReplayDirection, SaveAction, SaveEdit, SaveRequest,
-    WriteContent, WriteResult,
+    EntityIdentityChange, EntityKind, FileChangeReplayDirection, ProjectManifest, SaveAction,
+    SaveEdit, SaveRequest, WriteContent, WriteResult,
 };
+use crate::services::code_editor::headless;
 use crate::services::java_project::deployment::{self, DEPLOY_LABEL};
 use crate::services::project::PerformanceTrace;
 use crate::services::project::write::{
-    config_entity, csv_patch, entity_write::content, joint_edit, json_recovery,
+    config_entity, csv_patch, entity_write::content, joint_edit, json_recovery, plan_sources,
 };
 use crate::services::write_transactions::WriteTransaction;
 use crate::services::{
@@ -19,7 +21,78 @@ use serde::Serialize;
 #[cfg(test)]
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::async_runtime;
+
+pub(crate) mod change_plan;
+
+fn stage_plan(
+    session: &str,
+    operations: &[Value],
+    builder: &mut FileChangeSetBuilder,
+) -> AppResult<(Vec<Value>, String, Vec<EntityIdentityChange>)> {
+    let mut model = Vec::new();
+    let mut files = Vec::new();
+    let mut order = Vec::new();
+    for entry in operations {
+        let text = headless::is_operation(entry["operation"].as_str().unwrap_or(""));
+        order.push(text);
+        if text {
+            files.push(entry.clone())
+        } else {
+            model.push(entry.clone())
+        }
+    }
+    let (edits, revision, identities) = plan_sources::stage(session, &model, builder)?;
+    let mut business = edits.into_iter();
+    let mut documents = if files.is_empty() {
+        Vec::new()
+    } else {
+        headless::stage(session, &files, builder)?
+    }
+    .into_iter();
+    let changes = order
+        .into_iter()
+        .map(|text| {
+            if text {
+                documents.next()
+            } else {
+                business.next()
+            }
+            .expect("each operation has a review")
+        })
+        .collect();
+    Ok((changes, revision, identities))
+}
+
+/// A reviewed write must not advance its baseline to an edit queued after the review.
+pub(crate) fn publish_reviewed<T>(
+    manifest: &ProjectManifest,
+    action: impl FnOnce() -> AppResult<(WriteResult, T)>,
+) -> AppResult<T> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let root = &manifest.mod_root;
+    let session = &manifest.session_id;
+    let task = project_sync::enqueue_reviewed(
+        format!("external:{}", NEXT.fetch_add(1, Ordering::Relaxed)),
+        root,
+        session,
+    )?;
+    let mut prepare = Some(action);
+    let mut report = None;
+    let result = project_sync::execute_queued(&task, root, Some(session), "save", |_, _| {
+        let (written, details) = prepare.take().expect("reviewed writes cannot be replayed")()?;
+        report = Some(details);
+        Ok(written)
+    })?;
+    project_sync::publish_reference_changes(Some(session), &result).map_err(|source| {
+        AppError::Committed {
+            stage: CommittedStage::Delivery,
+            source: Box::new(source),
+        }
+    })?;
+    Ok(report.expect("committed write has a report"))
+}
 
 pub async fn submit_project_save(
     owner: String,

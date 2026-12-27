@@ -37,6 +37,7 @@ async function fixture(cwd, label) {
     'mod_info.json': JSON.stringify({ id: 'external_files', name: '文本测试', version: '1', gameVersion: '0.98a' }),
     [path]: source,
     'old.txt': 'moved',
+    'Sample.txt': 'case',
     'remove.txt': 'removed',
     'note.md': note,
     'legacy.txt': legacy,
@@ -56,6 +57,8 @@ async function fixture(cwd, label) {
   }
   const after = { ...before };
   delete after['old.txt'];
+  delete after['Sample.txt'];
+  after['sample.txt'] = 'case';
   delete after['remove.txt'];
   after[path] = edited;
   after['note.md'] = '星🌠星\r\n';
@@ -79,6 +82,7 @@ async function fixture(cwd, label) {
     { operation: 'text_replace', path: 'note.md', version: digest(note), find: 'x', replace: '星', count: 2, confirm: true },
     { operation: 'text_transcode', path: 'legacy.txt', version: digest(legacy), encoding: 'gb18030', confirm: true },
     { operation: 'text_transcode', path: 'currency.txt', version: digest(ambiguous), encoding: 'windows-1252', confirm: true },
+    { operation: 'file_move', path: 'Sample.txt', target: 'sample.txt', version: digest('case'), confirm: true },
   ];
   return { project, outside, before, after, operations };
 }
@@ -133,6 +137,7 @@ function checkReview({ operations, before, after }, changes) {
     },
     { sourceEncoding: 'gb18030', targetEncoding: 'utf-8', preview: '中', totalLines: 1 },
     { sourceEncoding: 'windows-1252', targetEncoding: 'utf-8', preview: 'Â£\r\n', totalLines: 2 },
+    { target: 'sample.txt' },
   ];
   assert.deepEqual(
     changes,
@@ -210,6 +215,14 @@ async function queries(run, sample) {
   await checkDisk(sample, sample.before);
 }
 
+/** @param {FileVersion[]} files */
+function beforeRename(files) {
+  const moved = files.find((file) => file.oldPath === 'Sample.txt');
+  assert.ok(moved);
+  const hash = digest(note).toUpperCase();
+  return { files: [moved, { path: 'note.md', beforeHash: hash, afterHash: hash }] };
+}
+
 /** @param {Run} run @param {Fixture} sample */
 async function cliChanges(run, sample) {
   const { operations } = sample;
@@ -238,6 +251,11 @@ async function cliChanges(run, sample) {
   checkReview(sample, review.changes);
   checkLongReview(JSON.parse(await run(plan, { input: { operations: [longCreate] } })));
   checkVersions(sample, review.files);
+  const pending = JSON.parse(await run(command(sample, 'change_verify'), { input: beforeRename(review.files) }));
+  assert.deepEqual(
+    pending.mismatches.map((/** @type {FileVersion} */ file) => file.path),
+    ['sample.txt'],
+  );
   const submission = { operations, planId: review.planId };
   for (const permissions of [[], access, [...access, '--allow-delete'], [...access, '--allow-replace']]) {
     await run(command(sample, 'change_apply', permissions), { input: submission, invalid: true });
@@ -287,6 +305,11 @@ async function mcpChanges(run, sample) {
       checkReview(sample, summary.changes);
       checkLongReview(await call('change_plan', { operations: [longCreate] }));
       checkVersions(sample, summary.files);
+      const pending = await call('change_verify', beforeRename(summary.files));
+      assert.deepEqual(
+        pending.mismatches.map((/** @type {FileVersion} */ file) => file.path),
+        ['sample.txt'],
+      );
       await checkDisk(sample, sample.before);
       const result = await call('change_apply', { planId: summary.planId });
       assert.equal(result.committed, true);

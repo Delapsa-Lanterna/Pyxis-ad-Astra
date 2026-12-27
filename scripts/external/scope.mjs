@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+
+/** @typedef {import('./process.mjs').Run} Run */
+/** @param {string} id */
+const descriptor = (id) => JSON.stringify({ id, name: id, version: '1', gameVersion: '0.98a' });
+
+/** @param {string} root @param {string} id */
+async function mod(root, id) {
+  await mkdir(join(root, 'data/weapons'), { recursive: true });
+  await writeFile(join(root, 'mod_info.json'), descriptor(id), { flag: 'wx' });
+  await writeFile(join(root, 'data/weapons/weapon_data.csv'), 'id,name,OPs\nold,Old,1\n', { flag: 'wx' });
+  await writeFile(join(root, 'data/weapons/old.wpn'), "{id:'old',extra:6}", { flag: 'wx' });
+  await writeFile(join(root, 'data/weapons/existing.wpn'), "{id:'existing',extra:4}", { flag: 'wx' });
+}
+
+/** @param {Run} run @param {string} cwd */
+async function scopes(run, cwd) {
+  const parent = join(cwd, 'parent');
+  const child = join(parent, 'nested');
+  await mod(parent, 'parent');
+  await mod(child, 'child');
+  for (const [a, b] of /** @type {[string,string][]} */ ([
+    [parent, child],
+    [child, parent],
+  ])) {
+    await run(['cli', 'project', 'inspect', '--project', a, '--reference', b], { expectedError: 'project.overlap' });
+  }
+  const op = { operation: 'file_create', path: 'nested/edit.txt', text: 'nested', confirm: true };
+  await run(['cli', 'change', 'plan', '--project', parent, '--stdin'], {
+    input: { operations: [op] },
+    expectedError: 'project.nested_mod',
+  });
+}
+
+/** @param {Run} run @param {string} cwd */
+async function grants(run, cwd) {
+  const root = join(cwd, 'rename');
+  await mod(root, 'rename');
+  const operations = [{ operation: 'rename', kind: 'weapon', id: 'old', nextId: 'existing', associated: 'read', allowOverwrite: true }];
+  const base = ['--project', root, '--access', 'apply', '--allow-replace'];
+  const value = JSON.parse(await run(['cli', 'change', 'plan', ...base, '--stdin'], { input: { operations } }));
+  const approved = { operations, planId: value.planId };
+  const apply = ['cli', 'change', 'apply', ...base, '--stdin'];
+  await run(apply, { input: approved, expectedError: 'external.denied' });
+  await run(['mcp', ...base], {
+    async mcp({ request, call }) {
+      const plan = await call('change_plan', { operations });
+      assert.equal(plan.planId, value.planId);
+      const response = await request('partial', 'tools/call', { name: 'change_apply', arguments: { planId: plan.planId } });
+      assert.equal(response.result.isError, true);
+      assert.equal(response.result.structuredContent.code, 'external.denied');
+    },
+  });
+  assert.equal(await readFile(join(root, 'data/weapons/old.wpn'), 'utf8'), "{id:'old',extra:6}");
+  const result = JSON.parse(await run([...apply, '--allow-delete'], { input: approved }));
+  assert.equal(result.verified, true);
+  await assert.rejects(readFile(join(root, 'data/weapons/old.wpn')), { code: 'ENOENT' });
+  assert.equal(await readFile(join(root, 'data/weapons/existing.wpn'), 'utf8'), "{id:'existing',extra:4}");
+}
+
+/** @param {Run} run @param {string} cwd */
+async function refresh(run, cwd) {
+  const current = join(cwd, 'watch');
+  const other = join(cwd, 'reference');
+  await mod(current, 'watch');
+  await mod(other, 'initial');
+  await run(['mcp', '--project', current, '--reference', other, '--access', 'read'], {
+    async mcp({ call }) {
+      assert.equal((await call('project_inspect', {})).references[0].modId, 'initial');
+      await writeFile(join(other, 'mod_info.json'), descriptor('replacement'));
+      const query = { kind: 'weapon', ids: ['old'], fields: ['OPs'], source: 'all' };
+      const end = performance.now() + 6000;
+      for (;;) {
+        const data = await call('entity_get', query);
+        if (data.records.some((/** @type {{source:{modId:string}}} */ row) => row.source.modId === 'replacement')) break;
+        assert.ok(performance.now() < end, 'Reference update did not reach the saved source snapshot');
+        await delay(30);
+      }
+      const selected = (await call('project_inspect', {})).references[0].modId;
+      assert.equal(selected, 'replacement');
+      const found = await call('entity_get', { ...query, source: 'reference:' + selected });
+      assert.equal(found.records[0].fields.OPs, '1');
+    },
+  });
+}
+
+/** @param {Run} run @param {string} cwd */
+async function handoff(run, cwd) {
+  const root = join(cwd, 'handoff');
+  await mod(root, 'handoff');
+  const project = ['--project', root, '--access', 'apply'];
+  const operations = [{ operation: 'set_field', kind: 'weapon', id: 'old', field: 'OPs', expected: 1, value: 2 }];
+  const table = join(root, 'data/weapons/weapon_data.csv');
+  let planId = '';
+  await run(['mcp', ...project], {
+    async mcp({ call }) {
+      const create = { operation: 'file_create', path: 'notes.txt', text: 'saved', confirm: true };
+      const plan = await call('change_plan', { operations: [create] });
+      assert.equal((await call('change_apply', { planId: plan.planId })).verified, true);
+      planId = (await call('change_plan', { operations })).planId;
+    },
+  });
+  const fresh = JSON.parse(await run(['cli', 'change', 'plan', ...project, '--stdin'], { input: { operations } }));
+  assert.equal(fresh.planId, planId);
+  const apply = ['cli', 'change', 'apply', ...project, '--stdin'];
+  const input = { operations, planId };
+  const spec = join(root, 'data/weapons/existing.wpn');
+  const original = await readFile(spec, 'utf8');
+  await writeFile(spec, "{id:'existing',extra:5}");
+  await run(apply, { input, expectedError: 'plan.stale' });
+  assert.equal(await readFile(table, 'utf8'), 'id,name,OPs\nold,Old,1\n');
+  await writeFile(spec, original);
+  const published = JSON.parse(await run(apply, { input }));
+  assert.equal(published.verified, true);
+  assert.equal(await readFile(table, 'utf8'), 'id,name,OPs\nold,Old,2\n');
+  assert.equal(await readFile(join(root, 'notes.txt'), 'utf8'), 'saved');
+}
+
+/** @param {Run} run @param {string} cwd */
+export async function scope(run, cwd) {
+  const failures = [];
+  for (const scenario of [scopes, grants, refresh, handoff]) {
+    try {
+      await scenario(run, cwd);
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length) throw new AggregateError(failures, 'Project access and review boundaries');
+}
