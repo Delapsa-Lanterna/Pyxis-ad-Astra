@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import Ajv from 'ajv';
+import { sharedOperations, sharedTools } from '../architecture/rules/capabilities/external-policy.mjs';
 
 /** @typedef {import('./process.mjs').Run} Run */
 /** @typedef {{name:string,description:string,inputSchema:object}} Tool */
@@ -235,6 +236,12 @@ export async function catalog(run, modRoot) {
         names,
       );
       assert.equal(new Set(names).size, names.length);
+      assert.deepEqual([...names].sort(), [...sharedTools].sort(), 'shared capability coverage');
+      const schema = /** @type {{properties:{operations:{items:{oneOf:{properties:{operation:{const:string}}}[]}}}}} */ (
+        tools.find((tool) => tool.name === 'change_plan')?.inputSchema
+      );
+      const operations = schema.properties.operations.items.oneOf.map((item) => item.properties.operation.const);
+      assert.deepEqual([...new Set(operations)].sort(), [...sharedOperations].sort(), 'typed operation coverage');
     },
   });
   const help = JSON.parse(await run(['cli', '--help', '--json', ...launch]));
