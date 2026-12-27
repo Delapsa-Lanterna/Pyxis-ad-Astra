@@ -60,6 +60,9 @@ function checkInputs(tools, persistent) {
   const missing = { operation: 'set_field', kind: 'config', id: 'settings', field: '/graphics', expectedMissing: true, value: false };
   for (const valid of [
     config,
+    { ...field, id: ' ' },
+    { ...rename, kind: 'weapon', id: ' old ' },
+    { ...remove, kind: 'industry', id: '  ' },
     { ...remove, kind: 'config', id: 'strings' },
     { ...csv, associated: 'overwrite', allowOverwrite: true },
     { ...csv, kind: 'system', associated: 'read', value: { name: 'System' } },
@@ -113,6 +116,11 @@ function checkInputs(tools, persistent) {
     operation(valid);
 
   for (const invalid of [
+    { ...field, id: '' },
+    { ...remove, kind: 'industry', id: '' },
+    { ...rename, kind: 'weapon', id: ' old ', associated: 'read' },
+    { ...remove, kind: 'weapon', id: ' ', associated: 'delete' },
+    { ...csv, id: ' ' },
     { operation: 'create', kind: 'weapon', id: 'test' },
     { operation: 'delete', kind: 'projectile', id: 'test' },
     { operation: 'rename', kind: 'weapon', id: 'test' },

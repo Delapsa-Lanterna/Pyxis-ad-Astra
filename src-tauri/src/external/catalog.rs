@@ -13,6 +13,10 @@ fn kinds(storage: &[RecordStorage]) -> Value {
     json!({"type":"string","enum":services::records_in(storage).collect::<Vec<_>>()})
 }
 
+fn nonempty() -> Value {
+    json!({"type":"string","minLength":1})
+}
+
 fn nonblank() -> Value {
     json!({"type":"string","pattern":r"\S"})
 }
@@ -60,7 +64,7 @@ fn field_operations(config: &Value, scalar: &Value) -> Vec<Value> {
     let operation = json!({"type":"string","const":"set_field"});
     let csv = object(
         json!({
-            "operation":operation,"kind":kinds(&[RecordStorage::Table,RecordStorage::LinkedTable]),"id":nonblank(),
+            "operation":operation,"kind":kinds(&[RecordStorage::Table,RecordStorage::LinkedTable]),"id":nonempty(),
             "field":{"type":"string","minLength":1,"description":"CSV column name"},
             "expected":scalar,"value":scalar
         }),
@@ -150,7 +154,7 @@ fn entity_operations() -> Vec<Value> {
     ] {
         let kind = kinds(&[storage]);
         let (value, id) = match storage {
-            RecordStorage::Table | RecordStorage::LinkedTable => (&row, trimmed()),
+            RecordStorage::Table | RecordStorage::LinkedTable => (&row, nonempty()),
             RecordStorage::Mission => (&mission, identifier.clone()),
             RecordStorage::File | RecordStorage::IndexedFile => (&document, identifier.clone()),
         };
@@ -186,7 +190,7 @@ fn entity_operations() -> Vec<Value> {
 }
 
 pub(super) fn entries(persistent: bool) -> Vec<Capability> {
-    let text = json!({"type":"string","minLength":1});
+    let text = nonempty();
     let names = json!({"type":"array","items":nonblank(),"uniqueItems":true,"minItems":1});
     let source = json!({"type":"string","minLength":1,"description":"effective (default), local, core, all, or reference:<Mod ID>"});
     let kinds = services::record_kinds().collect::<Vec<_>>();
