@@ -196,6 +196,7 @@ pub fn release_window(label: &str) -> AppResult<()> {
 mod tests;
 
 mod documents;
+pub(crate) mod headless;
 mod inspection;
 mod reading;
 pub use documents::{core_root, documents, location, reveal_path};

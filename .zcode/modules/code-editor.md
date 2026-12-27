@@ -19,15 +19,19 @@
 
 - `schemas/settings-exclusions.json`：游戏设置的组合排除项。
 - `src-tauri/src/app_data_dir.rs`：工具私有目录解析。
+- `src-tauri/src/domain/entity_definitions.rs`：可读取的游戏实体文件扩展名。
 - `src-tauri/src/errors.rs`：结构化文件错误。
 - `src-tauri/src/io/mod.rs`：所属项目目录的规范路径及边界。
 - `src-tauri/src/models/code_editor.rs`：文件打开、交付及结果协议。
+- `src-tauri/src/models/file_browser.rs`：目录条目和文件种类。
+- `src-tauri/src/models/file_value.rs`：原始换行和 UTF-16 行列换算。
+- `src-tauri/src/models/project_identity.rs`：写入事务接纳的文件版本。
 - `src-tauri/src/models/window.rs`：所属 Mod 窗口身份和结构化输入。
 - `src-tauri/src/parsers/game/document.rs`：草稿的游戏 JSON 与 CSV 精确内容和原文位置。
 - `src-tauri/src/parsers/game/text.rs`：按实际字节区分二进制和严格 UTF-8 正文。
 - `src-tauri/src/parsers/tool_json.rs`：项目阅读状态的标准 JSON 解析。
 - `src-tauri/src/services/java_project.rs`：实际工程源码与依赖描述。
-- `src-tauri/src/services/project/query/file_browser.rs`：在授权 Core 根内枚举普通文件。
+- `src-tauri/src/services/project/query/file_browser.rs`：授权目录、项目子树及 Core 普通文件枚举。
 - `src-tauri/src/services/project/session.rs`：正式就绪会话授权。
 - `src-tauri/src/services/project/session/references.rs`：已发布可引用会话顺序和修订。
 - `src-tauri/src/services/project/sources/core.rs`：所属项目的 Core 根目录。
@@ -85,6 +89,7 @@
 
 ### 装配
 
+- `src-tauri/src/external/mod.rs`：无窗口文件目录、原文片段和文本检索的项目授权与请求分派。
 - `src-tauri/src/lib.rs`：命令登记及窗口销毁后的队列释放。
 - `src-tauri/src/services/project_save.rs`：当前项目的文件操作与部署身份复核、排队、实际写入与历史交接。
 - `src/app/CodeEditorApp.vue`：窗口壳与编辑器内容装配。
@@ -107,6 +112,7 @@
 - 跨文件定位由窗口连接文件打开、普通来源读取与 Java 快照读取。引用和 Core 的普通文件以只读快照接纳，来源刷新时重读，撤销引用时释放。
 - 文件、行列、符号与声明跳转共用最近 100 个位置。Alt+左、右方向键后退与前进，恢复调用位置及滚动视图，归档标签展示来源类型。
 - 窗口关闭共同等待文件请求、保存、浏览打开与分析请求完成。
+- 无窗口文件能力面向获准的本地 Mod。查询消费磁盘原文，变更只交付本项目的保存计划，桌面窗口持有各自的草稿和历史。
 
 ## 链路
 
@@ -125,9 +131,19 @@
 3. 窗口关闭等待所属队列，释放浏览实例、文件集合和分析项目。
 4. 原生销毁结束剩余文件回执与 Java 项目登记。
 
+### 无窗口文本查询与变更
+
+1. 目录查询按相对路径稳定排序，按层或递归交付条目。正文读取接纳从 1 起算的闭合行范围，保留原始换行、字节序标记及完整文件的字节摘要。
+2. 全文查找按指定文件或目录子树匹配字面原文，逐处交付文件摘要、行列及原文区间。二进制、超限、编码错误与未支持文件分别列出路径和原因。
+3. 变更核对原始字节摘要及选中原文。文件移动、创建、删除、转码和批量替换还须本次明确确认。替换逐文件核对命中总数。转码遵循[文本编辑器](text-editor.md#转码为-utf-8)的源编码选择，同一份字节可按多种编码解码时以本次选择为准。
+4. 全批次通过后合入同根变更集，保存队列按计划身份和实际版本重新核对，再共同写入与登记历史。
+
 ## 规范
 
 - 一个正式项目必须复用一个代码窗口，重复进入保留当前文件与阅读状态。
+- 无窗口路径使用本地项目相对路径，逐级复核链接、Windows 文件名和展开后的真实目标，排除以点开头的路径段。目录项和检索结果每页默认 100 项，最多 500 项。
+- 无窗口普通文本支持 Java、Kotlin、Gradle、Groovy、Properties、XML、TXT、Markdown 和日志。CSV、JSON 与游戏实体文件开放原文查询，其变更由所属结构化操作接纳。正文按每份 4 MiB、变更前后合计 32 MiB 限制。
+- 文本版本为整个源文件原始字节的 SHA-256。行列从 1 起算，原文区间按从 0 起算的 UTF-16 半开区间交付。同一文件的修改区间必须互不重叠，精确修改与替换每份最多 2,500 处。
 - 撤销与重做由焦点所在的正文或输入框消费。当前文件保存只交付可见正文，总览提供显式保存全部。Esc 按控件、浮层、结果面板与窗口逐层退出。
 - 结果面板缩放与切换时保持当前分类可见。分类栏溢出时普通滚轮横向浏览。分类按钮聚焦时用左右键切换，Home 和 End 分别定位首尾分类。
 - 快速导航共用一个输入框，按视口挂载结果，方向键与翻页键在全部候选中移动。Ctrl+P 按来源、路径、文件名、词首和访问顺序筛选并接纳行列后缀，Ctrl+Shift+P 执行当前可用命令，Ctrl+Shift+O 定位当前文件符号，Ctrl+T 按当前项目、引用、Core 或全部来源定位结构符号，Ctrl+G 定位行列，F2 交付 Java 改名预览输入。Java 菜单发起导航、参数提示和源码操作时收起，焦点回到正文或随命令进入输入与预览。

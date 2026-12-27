@@ -10,7 +10,7 @@ use crate::services::project;
 use std::path::{Path, PathBuf};
 
 // Both directions stay in process memory for history. Bound the capture before allocating it.
-const MAX_BYTES: usize = 32 * 1024 * 1024;
+pub(super) const MAX_BYTES: usize = 32 * 1024 * 1024;
 const MAX_ENTRIES: usize = 4096;
 
 struct Plan {
@@ -21,7 +21,7 @@ struct Plan {
     bytes: usize,
 }
 
-fn resolve(root: &FsRootBoundary, path: &str, target: bool) -> AppResult<PathBuf> {
+pub(super) fn resolve(root: &FsRootBoundary, path: &str, target: bool) -> AppResult<PathBuf> {
     if path.split(['/', '\\']).any(io::invalid_windows_name) {
         return Err(
             AppError::message("code_editor.path", "请使用有效的 Windows 文件或目录名称")
@@ -35,11 +35,11 @@ fn resolve(root: &FsRootBoundary, path: &str, target: bool) -> AppResult<PathBuf
     }
 }
 
-fn target_exists(path: &Path) -> AppError {
+pub(super) fn target_exists(path: &Path) -> AppError {
     AppError::message("code_editor.exists", "目标已存在，请选择其他路径").at_path(path)
 }
 
-fn existing_parent(target: &Path) -> AppResult<&Path> {
+pub(super) fn existing_parent(target: &Path) -> AppResult<&Path> {
     let mut path = target.parent().expect("target is a project child");
     while !path
         .try_exists()
