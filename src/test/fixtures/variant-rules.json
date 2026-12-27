@@ -1,0 +1,434 @@
+{
+  "equipment": [
+    { "raw": "", "weapon": 0, "wing": 0 },
+    { "raw": "bad", "weapon": 0, "wing": 0 },
+    { "raw": "-3.8", "weapon": 0, "wing": 0 },
+    { "raw": "1.5", "weapon": 1, "wing": 2 },
+    { "raw": "12.49999999", "weapon": 12, "wing": 13 },
+    { "raw": "0x1.9p3f", "weapon": 12, "wing": 13 },
+    { "raw": " 3.8D ", "weapon": 3, "wing": 4 },
+    { "raw": "NaN", "weapon": 0, "wing": 0 },
+    { "raw": "Infinity", "weapon": 2147483647, "wing": 2147483647 },
+    { "raw": "16777217", "weapon": 16777216, "wing": 16777216 },
+    { "raw": "1.0e999", "weapon": 2147483647, "wing": 2147483647 },
+    { "raw": " 5", "weapon": 0, "wing": 0 }
+  ],
+  "hullSizes": [
+    { "size": "DEFAULT", "modCost": 2, "limit": 100 },
+    { "size": "FIGHTER", "modCost": 2, "limit": 5 },
+    { "size": "FRIGATE", "modCost": 5, "limit": 10 },
+    { "size": "DESTROYER", "modCost": 10, "limit": 20 },
+    { "size": "CRUISER", "modCost": 15, "limit": 30 },
+    { "size": "CAPITAL_SHIP", "modCost": 25, "limit": 50 }
+  ],
+  "mounts": [
+    {
+      "slot": { "type": "BALLISTIC", "size": "MEDIUM" },
+      "weapon": { "type": "BALLISTIC", "size": "SMALL" },
+      "hints": "",
+      "compatible": true
+    },
+    {
+      "slot": { "type": "BALLISTIC", "size": "LARGE" },
+      "weapon": { "type": "BALLISTIC", "size": "SMALL" },
+      "hints": "",
+      "compatible": false
+    },
+    {
+      "slot": { "type": "BALLISTIC", "size": "MEDIUM" },
+      "weapon": { "type": "ENERGY", "size": "MEDIUM" },
+      "hints": "",
+      "compatible": false
+    },
+    {
+      "slot": { "type": "BALLISTIC", "size": "MEDIUM" },
+      "weapon": { "type": "HYBRID", "size": "MEDIUM" },
+      "hints": "",
+      "compatible": true
+    },
+    { "slot": { "type": "ENERGY", "size": "SMALL" }, "weapon": { "type": "SYNERGY", "size": "SMALL" }, "hints": "", "compatible": true },
+    {
+      "slot": { "type": "MISSILE", "size": "MEDIUM" },
+      "weapon": { "type": "COMPOSITE", "size": "MEDIUM" },
+      "hints": "",
+      "compatible": true
+    },
+    {
+      "slot": { "type": "HYBRID", "size": "MEDIUM" },
+      "weapon": { "type": "BALLISTIC", "size": "SMALL" },
+      "hints": "",
+      "compatible": false
+    },
+    {
+      "slot": { "type": "COMPOSITE", "size": "MEDIUM" },
+      "weapon": { "type": "MISSILE", "size": "MEDIUM" },
+      "hints": "",
+      "compatible": true
+    },
+    { "slot": { "type": "SYNERGY", "size": "LARGE" }, "weapon": { "type": "ENERGY", "size": "MEDIUM" }, "hints": "", "compatible": false },
+    {
+      "slot": { "type": "UNIVERSAL", "size": "MEDIUM" },
+      "weapon": { "type": "HYBRID", "size": "MEDIUM" },
+      "hints": "",
+      "compatible": true
+    },
+    {
+      "slot": { "type": "UNIVERSAL", "size": "MEDIUM" },
+      "weapon": { "type": "ENERGY", "size": "MEDIUM", "restrictToSpecifiedMountType": true },
+      "hints": "",
+      "compatible": false
+    },
+    {
+      "slot": { "type": "ENERGY", "size": "MEDIUM" },
+      "weapon": { "type": "MISSILE", "size": "MEDIUM", "mountTypeOverride": "ENERGY" },
+      "hints": "",
+      "compatible": true
+    },
+    {
+      "slot": { "type": "ENERGY", "size": "MEDIUM" },
+      "weapon": { "type": "ENERGY", "size": "MEDIUM", "aiHints": ["SYSTEM"] },
+      "hints": "",
+      "compatible": false
+    },
+    {
+      "slot": { "type": "ENERGY", "size": "MEDIUM" },
+      "weapon": { "type": "ENERGY", "size": "MEDIUM" },
+      "hints": "PD, SYSTEM",
+      "compatible": false
+    },
+    {
+      "slot": { "type": "ENERGY", "size": "MEDIUM" },
+      "weapon": { "type": "ENERGY", "size": "MEDIUM" },
+      "hints": "SUBSYSTEM",
+      "compatible": true
+    },
+    {
+      "slot": { "type": "SYSTEM", "size": "LARGE" },
+      "weapon": { "type": "ENERGY", "size": "SMALL", "aiHints": ["SYSTEM"] },
+      "hints": "",
+      "compatible": true
+    },
+    { "slot": { "type": "SYSTEM", "size": "SMALL" }, "weapon": { "type": "ENERGY", "size": "LARGE" }, "hints": "", "compatible": false },
+    {
+      "slot": { "type": "DECORATIVE", "size": "SMALL" },
+      "weapon": { "type": "DECORATIVE", "size": "SMALL" },
+      "hints": "",
+      "compatible": false
+    }
+  ],
+  "budgets": [
+    { "weapon": "10", "wing": "12", "mod": "45", "used": 71, "remaining": 94 },
+    { "weapon": "1.5", "wing": "12.5", "mod": "45", "used": 63, "remaining": 102 },
+    { "weapon": "bad", "wing": "", "mod": "-2.9", "used": 2, "remaining": 163 },
+    { "weapon": "10", "wing": "12", "mod": "1.5", "used": 27, "remaining": 138 },
+    { "weapon": "10", "wing": "12", "mod": "NaN", "used": 26, "remaining": 139 },
+    { "weapon": "10", "wing": "12", "mod": "2147483648", "used": -2147483623, "remaining": -2147483508 },
+    { "weapon": "10", "wing": "12", "mod": "-2147483649", "used": -2147483622, "remaining": -2147483509 },
+    { "weapon": "10", "wing": "12", "mod": "bad", "used": null, "remaining": null }
+  ],
+  "allocations": [
+    { "raw": 1.5, "loaded": 1 },
+    { "raw": "1.5", "loaded": 1 },
+    { "raw": 2147483648, "loaded": -2147483648 },
+    { "raw": "2147483648", "loaded": 2147483647 },
+    { "raw": 1e25, "loaded": 2147483647 }
+  ],
+  "flux": [
+    { "base": 2147483647, "count": 4, "increment": 200, "total": 2147484416 },
+    { "base": 1, "count": 30, "increment": 0.23, "total": 7.900000095367432 },
+    { "base": 11000, "count": 30, "increment": 0.23, "total": 11006.900390625 },
+    { "base": 800, "count": 16777217, "increment": 10, "total": 167772960 },
+    { "base": 0, "count": 2147483647, "increment": 10, "total": 21474836480 },
+    { "base": 800, "count": -2147483648, "increment": -1.25, "total": 2684355328 }
+  ],
+  "samples": [
+    {
+      "mod": "starsector-core",
+      "id": "broadsword_Fighter",
+      "opTotal": 0,
+      "opUsed": 6,
+      "opRemaining": -6,
+      "capacity": 80,
+      "dissipation": 10,
+      "weapons": 6,
+      "wings": 0,
+      "hullMods": 0
+    },
+    {
+      "mod": "starsector-core",
+      "id": "sarissa_Fighter",
+      "opTotal": 0,
+      "opUsed": 8,
+      "opRemaining": -8,
+      "capacity": 180,
+      "dissipation": 100,
+      "weapons": 8,
+      "wings": 0,
+      "hullMods": 0
+    },
+    {
+      "mod": "starsector-core",
+      "id": "thunder_Fighter",
+      "opTotal": 0,
+      "opUsed": 15,
+      "opRemaining": -15,
+      "capacity": 750,
+      "dissipation": 100,
+      "weapons": 15,
+      "wings": 0,
+      "hullMods": 0
+    },
+    {
+      "mod": "starsector-core",
+      "id": "xyphos_Fighter",
+      "opTotal": 0,
+      "opUsed": 20,
+      "opRemaining": -20,
+      "capacity": 600,
+      "dissipation": 50,
+      "weapons": 18,
+      "wings": 0,
+      "hullMods": 2
+    },
+    {
+      "mod": "starsector-core",
+      "id": "apogee_Balanced",
+      "opTotal": 140,
+      "opUsed": 140,
+      "opRemaining": 0,
+      "capacity": 12000,
+      "dissipation": 890,
+      "weapons": 90,
+      "wings": 0,
+      "hullMods": 31
+    },
+    {
+      "mod": "starsector-core",
+      "id": "dominator_AntiCV",
+      "opTotal": 200,
+      "opUsed": 200,
+      "opRemaining": 0,
+      "capacity": 10600,
+      "dissipation": 800,
+      "weapons": 117,
+      "wings": 0,
+      "hullMods": 50
+    },
+    {
+      "mod": "starsector-core",
+      "id": "hammerhead_Balanced",
+      "opTotal": 95,
+      "opUsed": 95,
+      "opRemaining": 0,
+      "capacity": 5200,
+      "dissipation": 450,
+      "weapons": 42,
+      "wings": 0,
+      "hullMods": 28
+    },
+    {
+      "mod": "starsector-core",
+      "id": "heron_Attack",
+      "opTotal": 100,
+      "opUsed": 100,
+      "opRemaining": 0,
+      "capacity": 6200,
+      "dissipation": 480,
+      "weapons": 31,
+      "wings": 30,
+      "hullMods": 15
+    },
+    {
+      "mod": "starsector-core",
+      "id": "mule_Fighter_Support",
+      "opTotal": 80,
+      "opUsed": 80,
+      "opRemaining": 0,
+      "capacity": 5000,
+      "dissipation": 250,
+      "weapons": 30,
+      "wings": 8,
+      "hullMods": 22
+    },
+    {
+      "mod": "starsector-core",
+      "id": "wolf_Assault",
+      "opTotal": 55,
+      "opUsed": 55,
+      "opRemaining": 0,
+      "capacity": 4050,
+      "dissipation": 250,
+      "weapons": 32,
+      "wings": 0,
+      "hullMods": 4
+    },
+    {
+      "mod": "ICE",
+      "id": "Idoneus_flashghast_module_Standard",
+      "opTotal": 0,
+      "opUsed": 0,
+      "opRemaining": 0,
+      "capacity": 1000,
+      "dissipation": 100,
+      "weapons": 0,
+      "wings": 0,
+      "hullMods": 0
+    },
+    {
+      "mod": "ICE",
+      "id": "Idoneus_poltergeist_Escort",
+      "opTotal": 0,
+      "opUsed": 10,
+      "opRemaining": -10,
+      "capacity": 300,
+      "dissipation": 100,
+      "weapons": 10,
+      "wings": 0,
+      "hullMods": 0
+    },
+    {
+      "mod": "ICE",
+      "id": "Idoneus_flashghast_Assault",
+      "opTotal": 50,
+      "opUsed": 50,
+      "opRemaining": 0,
+      "capacity": 1600,
+      "dissipation": 190,
+      "weapons": 28,
+      "wings": 0,
+      "hullMods": 16
+    },
+    {
+      "mod": "ICE",
+      "id": "Idoneus_eidolon_Reformed",
+      "opTotal": 100,
+      "opUsed": 100,
+      "opRemaining": 0,
+      "capacity": 5500,
+      "dissipation": 350,
+      "weapons": 36,
+      "wings": 16,
+      "hullMods": 33
+    },
+    {
+      "mod": "ICE",
+      "id": "Idoneus_specter_Assault",
+      "opTotal": 42,
+      "opUsed": 42,
+      "opRemaining": 0,
+      "capacity": 2400,
+      "dissipation": 265,
+      "weapons": 23,
+      "wings": 0,
+      "hullMods": 6
+    },
+    {
+      "mod": "Kratogen_TA",
+      "id": "Kratogen_fighter_sinter_variant",
+      "opTotal": 0,
+      "opUsed": 8,
+      "opRemaining": -8,
+      "capacity": 100,
+      "dissipation": 60,
+      "weapons": 8,
+      "wings": 0,
+      "hullMods": 0
+    },
+    {
+      "mod": "Kratogen_TA",
+      "id": "Kratogen_disconformity_assault",
+      "opTotal": 160,
+      "opUsed": 160,
+      "opRemaining": 0,
+      "capacity": 14200,
+      "dissipation": 540,
+      "weapons": 72,
+      "wings": 26,
+      "hullMods": 22
+    },
+    {
+      "mod": "Kratogen_TA",
+      "id": "Kratogen_fault_assault",
+      "opTotal": 45,
+      "opUsed": 45,
+      "opRemaining": 0,
+      "capacity": 4000,
+      "dissipation": 160,
+      "weapons": 12,
+      "wings": 0,
+      "hullMods": 19
+    },
+    {
+      "mod": "Kratogen_TA",
+      "id": "Kratogen_tectogene_assault",
+      "opTotal": 160,
+      "opUsed": 160,
+      "opRemaining": 0,
+      "capacity": 15400,
+      "dissipation": 700,
+      "weapons": 91,
+      "wings": 0,
+      "hullMods": 42
+    },
+    {
+      "mod": "Polaris_Prime",
+      "id": "PLSP_nutation_variant",
+      "opTotal": 0,
+      "opUsed": 0,
+      "opRemaining": 0,
+      "capacity": 800,
+      "dissipation": 75,
+      "weapons": 0,
+      "wings": 0,
+      "hullMods": 0
+    },
+    {
+      "mod": "Polaris_Prime",
+      "id": "PLSP_perturbation_variant",
+      "opTotal": 0,
+      "opUsed": 0,
+      "opRemaining": 0,
+      "capacity": 200,
+      "dissipation": 50,
+      "weapons": 0,
+      "wings": 0,
+      "hullMods": 0
+    },
+    {
+      "mod": "Polaris_Prime",
+      "id": "PLSC_tetragonal_assault",
+      "opTotal": 160,
+      "opUsed": 160,
+      "opRemaining": 0,
+      "capacity": 11000,
+      "dissipation": 850,
+      "weapons": 73,
+      "wings": 0,
+      "hullMods": 52
+    },
+    {
+      "mod": "Polaris_Prime",
+      "id": "PLSP_blazar_assault",
+      "opTotal": 85,
+      "opUsed": 85,
+      "opRemaining": 0,
+      "capacity": 8000,
+      "dissipation": 580,
+      "weapons": 23,
+      "wings": 0,
+      "hullMods": 34
+    },
+    {
+      "mod": "Polaris_Prime",
+      "id": "PLSP_horizon_defensive",
+      "opTotal": 245,
+      "opUsed": 245,
+      "opRemaining": 0,
+      "capacity": 12000,
+      "dissipation": 1240,
+      "weapons": 120,
+      "wings": 56,
+      "hullMods": 45
+    }
+  ]
+}
