@@ -109,7 +109,7 @@ export function useSpecEditorWindowViewModel(
   const problems = createSpecProblems(inputs, () => {
     const current = partial.value ? projection.value : (editorData.value?.spec ?? {});
     const issues = definition.validate?.(current, partial.value) ?? [];
-    if (!issues.length || !savedChecks.value) return issues;
+    if ((!issues.length && params.kind !== 'ship') || !savedChecks.value) return issues;
     return changedSpecIssues(issues, current, savedChecks.value.content, savedChecks.value.issues);
   });
   watch([revision, editContext], problems.clearFailure);

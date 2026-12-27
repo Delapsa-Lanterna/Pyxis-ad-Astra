@@ -164,7 +164,7 @@ export function schemaFieldsIssues(fields: readonly FieldSchema[], content: RowD
         }
         const problems: FieldProblem[] = [];
         for (let i = offset; i < coordinates.length; i += 2)
-          problems.push(...schemaFieldIssues(resolved, coordinates[i], `${prefix}${key}[${i}]`, partial, content));
+          for (const issue of schemaFieldIssues(resolved, coordinates[i], `${prefix}${key}[${i}]`, partial, content)) problems.push(issue);
         return problems;
       }
     }

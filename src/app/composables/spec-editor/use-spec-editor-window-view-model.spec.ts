@@ -498,6 +498,30 @@ describe('Spec common save checks', () => {
     }));
     return vm;
   }
+  it('reports a collision even when both the slot and the weapon map arrive together as one draft', async () => {
+    const slot = { id: 'A', type: 'BUILT_IN', size: 'SMALL', mount: 'TURRET', arc: 110, angle: 0, locations: [0, 1] };
+    const vm = await openChecked('ship', { weaponSlots: [slot], builtInWeapons: { A: 'laser', B: 'missile' } });
+    const saved = vm.draftValue.value;
+    expect(vm.problems.issues.value).toEqual([]);
+    for (const weapon of ['laser', 'missile']) {
+      vm.updateEditorDraft({ ...saved, weaponSlots: [{ ...slot, id: 'B' }], builtInWeapons: { B: weapon } });
+      expect(vm.problems.issues.value).toMatchObject([{ path: 'builtInWeapons["B"]', code: 'spec.builtin_slot_conflict' }]);
+      await vm.saveEditorData();
+      expect(mocks.saveSpecEditorSpec).not.toHaveBeenCalled();
+    }
+    vm.updateEditorDraft({ ...saved, weaponSlots: [], builtInWeapons: { B: 'missile' } });
+    expect(vm.problems.issues.value).toEqual([]);
+    await vm.saveEditorData();
+    expect(mocks.saveSpecEditorSpec).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ document: expect.anything() }),
+      [
+        { kind: 'arraySplice', path: ['weaponSlots'], index: 0, delete: 1, insert: [] },
+        { kind: 'objectSplice', path: ['builtInWeapons'], index: 0, delete: 1, insert: [] },
+      ],
+      { id: 'fixture-save' },
+    );
+    expect(submittedSpec().builtInWeapons).toEqual({ B: 'missile' });
+  });
   it('keeps old incomplete pairs during unrelated saves and blocks edits until the new point has both coordinates', async () => {
     const vm = await openChecked('ship', { bounds: [5, 6, 7], builtInWeapons: { old: 'orphan' } });
     const initial = vm.draftValue.value;
