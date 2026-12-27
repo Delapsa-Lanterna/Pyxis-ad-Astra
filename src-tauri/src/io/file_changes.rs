@@ -512,6 +512,39 @@ impl FileChangeSetBuilder {
         &self.changes
     }
 
+    pub(crate) fn append_staged(&mut self, candidate: Self) -> AppResult<()> {
+        if !same_physical_path(self.root(), candidate.root()) {
+            return Err(AppError::message(
+                "path.outside_root",
+                "不能合并不同项目的变更",
+            ));
+        }
+        // Sorted slash-terminated names place every descendant next to its ancestor.
+        // A case-only rename has one physical key, even though it preserves two spellings.
+        let mut paths = Vec::new();
+        for change in self.changes.iter().chain(&candidate.changes) {
+            let before = models::windows_path_key(&change.before_path);
+            let after = models::windows_path_key(&change.after_path);
+            if before != after {
+                paths.push((format!("{before}/"), &change.before_path));
+            }
+            paths.push((format!("{after}/"), &change.after_path));
+        }
+        paths.sort_unstable();
+        if let Some(pair) = paths
+            .windows(2)
+            .find(|pair| pair[1].0.starts_with(&pair[0].0))
+        {
+            return Err(AppError::message(
+                "plan.path_conflict",
+                format!("计划中的文件或目录重叠：{}、{}", pair[0].1, pair[1].1),
+            )
+            .at_path(pair[1].1));
+        }
+        self.changes.extend(candidate.changes);
+        Ok(())
+    }
+
     pub fn apply(self) -> AppResult<Vec<FileChangeRecord>> {
         self._write_lock
             .apply_changes(&self.changes, FileChangeReplayDirection::Redo)?;
@@ -1422,6 +1455,57 @@ mod tests {
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES,
     };
+
+    #[test]
+    fn append_staged_checks_roots_directory_boundaries_and_case_before_merging() {
+        let root = project_workspace("append_candidates");
+        let other = project_workspace("append_other");
+        fs::create_dir(root.join("old")).unwrap();
+        fs::write(root.join("old/leaf.txt"), "old").unwrap();
+        fs::write(root.join("first.txt"), "first").unwrap();
+        let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+        let mut directory = FileChangeSetBuilder::new(&root).unwrap();
+        directory
+            .rename_directory("old", "next", directory.directory_files("old").unwrap())
+            .unwrap();
+        builder.append_staged(directory).unwrap();
+        let mut valid = FileChangeSetBuilder::new(&root).unwrap();
+        valid
+            .rename_text_file("first.txt", "FIRST.txt", "first".into())
+            .unwrap();
+        valid
+            .text_file("next-door.txt", Some("original".into()))
+            .unwrap();
+        builder.append_staged(valid).unwrap();
+        assert_eq!(builder.staged_changes().len(), 3);
+        for path in [
+            "NEXT/nested.txt",
+            "old/leaf.txt",
+            "first.txt",
+            "Next-Door.txt",
+        ] {
+            let mut conflicting = FileChangeSetBuilder::new(&root).unwrap();
+            conflicting
+                .text_file("good.txt", Some("good".into()))
+                .unwrap();
+            conflicting.text_file(path, Some("invalid".into())).unwrap();
+            assert!(builder.append_staged(conflicting).is_err(), "{path}");
+            assert_eq!(builder.staged_changes().len(), 3);
+        }
+        let mut duplicate = FileChangeSetBuilder::new(&root).unwrap();
+        duplicate.text_file("same.txt", Some("A".into())).unwrap();
+        duplicate.text_file("Same.txt", Some("B".into())).unwrap();
+        assert!(builder.append_staged(duplicate).is_err());
+        let mut foreign = FileChangeSetBuilder::new(&other).unwrap();
+        foreign
+            .text_file("unrelated.txt", Some("other".into()))
+            .unwrap();
+        assert!(builder.append_staged(foreign).is_err());
+        assert_eq!(builder.staged_changes().len(), 3);
+        drop(builder);
+        root.close().unwrap();
+        other.close().unwrap();
+    }
 
     #[test]
     fn directory_publication_preserves_complete_trees_at_every_failure() {

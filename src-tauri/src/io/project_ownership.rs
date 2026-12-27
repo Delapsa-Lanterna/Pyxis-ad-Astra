@@ -65,6 +65,15 @@ impl Drop for ProjectOwnership {
     }
 }
 
+/// Opaque input for binding a plan to the physical directory across short-lived CLI processes.
+pub(crate) fn project_directory_identity(root: &Path) -> AppResult<[u8; 24]> {
+    let (_, id) = project_directory(root)?;
+    let mut key = [0u8; 24];
+    key[..8].copy_from_slice(&id.volume.to_le_bytes());
+    key[8..].copy_from_slice(&id.file.to_le_bytes());
+    Ok(key)
+}
+
 fn project_directory(root: &Path) -> AppResult<(File, DirectoryId)> {
     let failure =
         |error: Error| AppError::context("读取项目目录占用状态失败", error.into()).at_path(root);
@@ -101,20 +110,19 @@ impl DirectoryId {
         )
     }
 
-    #[cfg(test)]
     fn pipe_name(self) -> String {
         format!(r"\\.\pipe\{}", self.name())
     }
 }
 
-#[cfg(all(windows, test))]
+#[cfg(windows)]
 impl ProjectOwnership {
     pub(super) fn pipe_name(&self) -> String {
         self.id.pipe_name()
     }
 }
 
-#[cfg(all(windows, test))]
+#[cfg(windows)]
 pub(super) fn project_pipe_name(root: &Path) -> AppResult<String> {
     let (_directory, id) = project_directory(root)?;
     Ok(id.pipe_name())

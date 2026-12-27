@@ -6,6 +6,8 @@ use crate::io::{FsRootBoundary, canonical_path};
 use crate::models::{FileChangeKind, FileChangeRecord, FileVersion};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use hex::encode;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
 use std::fs::File;
@@ -144,6 +146,11 @@ pub(crate) fn snapshot_bytes(text: Option<&str>, binary: Option<&str>) -> AppRes
         .map_err(|error| AppError::message("changeset.invalid_data", error.to_string()))
 }
 
+/// Portable byte identity for externally reviewed contents and receipts.
+pub(crate) fn sha256_digest(bytes: &[u8]) -> String {
+    encode(Sha256::digest(bytes))
+}
+
 pub(crate) fn fingerprint(bytes: &[u8]) -> String {
     let mut hash = 0xcbf29ce484222325u64;
     for byte in bytes {
@@ -188,7 +195,50 @@ pub(crate) struct FileReadBatch {
     waiting: OnceLock<Instant>,
 }
 
+pub(crate) fn directory_review_digest(
+    mut entries: Vec<(String, Option<String>)>,
+) -> AppResult<String> {
+    entries.sort_unstable();
+    Ok(sha256_digest(&serde_json::to_vec(&entries)?))
+}
+
 impl FileReadBatch {
+    /// Always open a new handle. A write transaction's read cache contains the pre-publication bytes.
+    pub(crate) fn review_digest(&self, path: &Path, directory: bool) -> AppResult<String> {
+        if !directory {
+            #[cfg(windows)]
+            let mut file = open_stable_file(path, &self.waiting)?;
+            #[cfg(not(windows))]
+            let mut file = File::open(path)?;
+            let mut hash = Sha256::new();
+            let mut buffer = [0u8; 32768];
+            loop {
+                let len = file.read(&mut buffer)?;
+                if len == 0 {
+                    break;
+                }
+                hash.update(&buffer[..len]);
+            }
+            return Ok(encode(hash.finalize()));
+        }
+        let mut entries = Vec::new();
+        for entry in WalkDir::new(path).follow_root_links(false) {
+            let entry =
+                entry.map_err(|err| AppError::message("io.walk_failed", err.to_string()))?;
+            io::validate_walk_entry(entry.path(), "reviewed directory")?;
+            if entry.depth() == 0 {
+                continue;
+            }
+            let name = io::forward_slash_relative_path(path, entry.path());
+            let hash = if entry.file_type().is_dir() {
+                None
+            } else {
+                Some(self.review_digest(entry.path(), false)?)
+            };
+            entries.push((name, hash));
+        }
+        directory_review_digest(entries)
+    }
     pub(crate) fn read_limited(&self, path: &Path, limit: usize) -> AppResult<Option<Vec<u8>>> {
         #[cfg(windows)]
         let file = open_stable_file(path, &self.waiting)?;
