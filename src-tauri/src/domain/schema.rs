@@ -1012,17 +1012,20 @@ fn inspect(
         }
         "array" | "string-array" | "tag-select" | "color-rgb" | "color-rgba" => {
             let items = value.as_array().expect("array shape");
-            count(field, path, items.len(), complete, issues);
-            if field["coordinate"] == "points"
-                && !items.len().is_multiple_of(2)
-                && items.len() as u64 >= field["minEntries"].as_u64().unwrap_or(0)
-            {
+            if field["coordinate"] == "points" && !items.len().is_multiple_of(2) {
+                let message = if items.len() == 1 {
+                    "请补齐这个点的纵坐标"
+                } else {
+                    "请补齐最后一个点的纵坐标，或删除多出的数值"
+                };
                 issues.push(labelled_problem(
                     field,
                     path,
                     "spec.coordinate_invalid",
-                    "请补齐最后一个点的纵坐标，或删除多出的数值",
+                    message,
                 ));
+            } else {
+                count(field, path, items.len(), complete, issues);
             }
             let kind = field["type"].as_str().expect("array type");
             if kind.starts_with("color-")

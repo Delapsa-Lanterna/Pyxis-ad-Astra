@@ -97,9 +97,10 @@ export function schemaFieldIssues(
   }
   if (['array', 'string-array', 'tag-select', 'color-rgb', 'color-rgba'].includes(field.type)) {
     if (!Array.isArray(value)) return fail('应为列表');
+    if (field.coordinate === 'points' && value.length % 2)
+      return fail(value.length === 1 ? '请补齐这个点的纵坐标' : '请补齐最后一个点的纵坐标，或删除多出的数值', 'coordinate_invalid');
     if ((minimum !== undefined && value.length < minimum) || (field.maxEntries !== undefined && value.length > field.maxEntries))
       return fail('条目数量不符合要求');
-    if (field.coordinate === 'points' && value.length % 2) return fail('请补齐最后一个点的纵坐标，或删除多出的数值', 'coordinate_invalid');
     if (
       field.type.startsWith('color-') &&
       (value.length !== (field.type === 'color-rgb' ? 3 : 4) ||

@@ -1,6 +1,7 @@
 import { SPEC_EDITOR_KINDS } from '@/shared/types';
 import { describe, expect, it } from 'vitest';
 import { specSchema } from './spec-schemas';
+import { changedSpecIssues } from './spec-validation';
 import { shipSpecIssues } from './ship/spec-ship-fields';
 import { weaponSpecIssues } from './weapon/spec-weapon-fields';
 import { projectileSpecIssues } from './projectile/spec-projectile-fields';
@@ -120,6 +121,19 @@ describe('Spec schema validation', () => {
       expect(weaponSpecIssues(incomplete).map((problem) => problem.path)).toEqual([key]);
       expect(weaponSpecIssues(incomplete, true)).toEqual([]);
     }
+  });
+  it.each(['turretOffsets', 'hardpointOffsets'])('distinguishes a missing %s axis from an empty mount and keeps old coordinates', (key) => {
+    const weapon = createWeaponSpec('sample', 'beam');
+    const previous = { ...weapon, [key]: [1] };
+    const prior = weaponSpecIssues(previous);
+    expect(prior).toEqual([
+      expect.objectContaining({ path: key, code: 'spec.coordinate_invalid', message: expect.stringContaining('纵坐标') }),
+    ]);
+    expect(changedSpecIssues(prior, { ...previous, width: 600 }, previous, prior)).toEqual([]);
+    const changed = { ...previous, [key]: [2] };
+    expect(changedSpecIssues(weaponSpecIssues(changed), changed, previous, prior)).toEqual(prior);
+    expect(weaponSpecIssues({ ...weapon, [key]: [1, 2] })).toEqual([]);
+    expect(weaponSpecIssues({ ...weapon, [key]: [] })[0]?.message).toContain('至少需要一个发射点');
   });
   it('reports every weapon save rule from the shared asset', () => {
     const weapon = { ...createWeaponSpec('sample', 'projectile'), specClass: 'pulse', turretOffsets: [], hardpointOffsets: [] };

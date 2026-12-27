@@ -657,6 +657,47 @@ fn a_slot_rename_cannot_discard_either_builtin_even_with_an_explicit_replacement
 }
 
 #[test]
+fn a_lone_muzzle_axis_has_a_specific_diagnostic_and_survives_an_unrelated_edit() {
+    let work = project_workspace("half_muzzle");
+    let path = "data/weapons/unit.wpn";
+    let original = json!({"id":"unit","specClass":"beam","width":12,"turretOffsets":[1],"hardpointOffsets":[2]});
+    write(&work, path, &original.to_string());
+    let session = open_reader_session(&work, None).unwrap().session_id;
+    let mut builder = FileChangeSetBuilder::new(&work).unwrap();
+    for field in ["turretOffsets", "hardpointOffsets"] {
+        let operation = edit(
+            "weaponSpec",
+            "unit",
+            &format!("/{field}"),
+            original[field].clone(),
+            json!([4]),
+        );
+        let error = stage(&session, &[operation], &mut builder).unwrap_err();
+        let issues = error.field_problems();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].path, field);
+        assert_eq!(issues[0].code, "spec.coordinate_invalid");
+        assert!(issues[0].message.contains("纵坐标"));
+        assert!(builder.staged_changes().is_empty());
+    }
+    stage(
+        &session,
+        &[edit("weaponSpec", "unit", "/width", json!(12), json!(13))],
+        &mut builder,
+    )
+    .unwrap();
+    let mut expected = original.clone();
+    expected["width"] = json!(13);
+    assert_eq!(document(&builder, path), expected);
+    assert_eq!(
+        fs::read_to_string(work.join(path)).unwrap(),
+        original.to_string()
+    );
+    drop(builder);
+    work.close().unwrap();
+}
+
+#[test]
 fn mixed_slot_rename_and_existing_incomplete_coordinates_are_checked_on_the_final_candidate() {
     let work = project_workspace("planned_coordinates");
     let stored = json!({"hullId":"unit","hullName":"Old","bounds":[1,2,3],
