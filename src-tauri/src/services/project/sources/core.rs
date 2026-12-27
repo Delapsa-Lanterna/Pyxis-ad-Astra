@@ -2,13 +2,11 @@ use super::documents::{LoadedSpecRecord, load_faction_files_from, load_spec_reco
 use super::json_documents::{load_skin_files_from, load_variant_files_from};
 use crate::errors::{AppError, AppResult, ErrorLocation};
 use crate::io::{FsRootBoundary, forward_slash_relative_path};
-#[cfg(test)]
-use crate::models;
 use crate::models::{
-    CsvTable, DiscoveredField, DiscoveredFieldType, EntityFileLocation, FileVersion,
+    self, CsvTable, DiscoveredField, DiscoveredFieldType, EntityFileLocation, FileVersion,
     InvalidatedResourceScope, JsonSourceLayer, ResourceSource, SkinFile, VariantFile,
 };
-use crate::services::project::sources::{SourceReadBatch, SourceReader};
+use crate::services::project::sources::{SourceReadBatch, SourceReader, source_in_scope};
 #[cfg(test)]
 use crate::test_support::work_counts;
 use crate::{diagnostics, io};
@@ -294,9 +292,19 @@ pub(in crate::services::project) fn verified_data_version(
         .then_some(path)
     });
     let added = || {
-        current
-            .keys()
-            .find(|path| !sources.versions.contains_key(*path) && sources.tracks(path))
+        // A formerly absent file can be created with a different spelling.
+        // The physical key wins once the new version has been accepted.
+        let missing = sources
+            .versions
+            .iter()
+            .filter(|(_, version)| cfg!(windows) && version.fingerprint.is_none())
+            .map(|(path, _)| models::windows_path_key(path))
+            .collect::<BTreeSet<_>>();
+        current.keys().find(|path| {
+            !sources.versions.contains_key(*path)
+                && (sources.tracks(path)
+                    || !missing.is_empty() && missing.contains(&models::windows_path_key(path)))
+        })
     };
     if let Some(relative) = changed.or_else(added) {
         let path = sources.root().join(relative);
@@ -819,8 +827,7 @@ pub(in crate::services::project) fn invalidate_core_sources(
         .filter(|source| source.source == ResourceSource::Core)
     {
         let matches = |path: &str| {
-            io::relative_path_contains(&source.rel_path, path)
-                || io::relative_path_contains(path, &source.rel_path)
+            source_in_scope(&source.rel_path, path) || source_in_scope(path, &source.rel_path)
         };
         data.csv_tables
             .retain(|relative_path, _| !matches(relative_path));
@@ -945,7 +952,7 @@ pub(crate) fn prepare_core_source_batch(
         files.extend(
             versions
                 .iter()
-                .filter(|(key, _)| io::relative_path_contains(relative, key))
+                .filter(|(key, _)| source_in_scope(relative, key))
                 .map(|(_, version)| PathBuf::from(&version.path)),
         );
         if !path.is_dir() && reader.tracks(relative) {
@@ -960,7 +967,7 @@ pub(crate) fn prepare_core_source_batch(
             None => reader.stage_version(&path)?,
         };
         if changed(&key, &version) {
-            if io::relative_path_contains("graphics", &key) {
+            if source_in_scope("graphics", &key) {
                 reader.discard_staged_bytes(&key);
             }
             sources.push(InvalidatedResourceScope {
@@ -983,6 +990,7 @@ mod tests {
     use super::*;
     #[cfg(test)]
     use crate::models::InvalidatedResourceScope;
+    use crate::services::project::model::csv_table_specs;
     #[cfg(test)]
     use crate::services::project::sources;
     use crate::services::project::test_support::project_workspace;
@@ -1016,7 +1024,6 @@ mod tests {
 
     #[test]
     fn missing_core_tables_remain_absent_until_the_added_files_are_accepted() {
-        use crate::services::project::model::csv_table_specs;
         let work = project_workspace("missing_core_tables");
         let game = work.to_string_lossy();
         let root = work.join("starsector-core");

@@ -168,6 +168,66 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
+    fn review_checks_new_core_documents_in_a_directory_with_different_casing() {
+        let work = project_workspace("review_case_alias");
+        let local = work.join("local");
+        let game = work.to_string_lossy();
+        let directory = work.join("starsector-core/Data/Weapons");
+        fs::create_dir_all(&directory).unwrap();
+        fs::create_dir(&local).unwrap();
+        fs::write(directory.join("base.wpn"), "{id:'base'}").unwrap();
+        let id = project::open_reader_session(&local, Some(&work))
+            .unwrap()
+            .session_id;
+        assert!(
+            core::load_core_weapon_specs(&game)
+                .unwrap()
+                .contains_key("base")
+        );
+        let initial = revision(&id).unwrap();
+        fs::write(directory.join("new.wpn"), "{id:'new'}").unwrap();
+        let stale = revision(&id);
+        core::prepare_core_source_refresh(&game, &["Data/Weapons/new.wpn".into()], false).unwrap();
+        let updated = core::load_core_weapon_specs(&game).unwrap();
+        let fresh = revision(&id);
+        project_sync::release_project_session(&id).unwrap();
+        work.close().unwrap();
+        assert_eq!(stale.unwrap_err().code(), "write.version_conflict");
+        assert!(updated.contains_key("new"));
+        assert_ne!(fresh.unwrap(), initial);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn review_checks_core_tables_created_with_a_new_directory_spelling() {
+        let work = project_workspace("review_case_table");
+        let local = work.join("local");
+        let game = work.to_string_lossy();
+        let data = work.join("starsector-core/data");
+        fs::create_dir_all(&data).unwrap();
+        fs::create_dir(&local).unwrap();
+        let id = project::open_reader_session(&local, Some(&work))
+            .unwrap()
+            .session_id;
+        let table = || core::load_core_csv_table(&game, "data/weapons/weapon_data.csv").unwrap();
+        assert!(table().is_none());
+        let initial = revision(&id).unwrap();
+        fs::create_dir(data.join("Weapons")).unwrap();
+        fs::write(data.join("Weapons/Weapon_Data.csv"), "id,name\none,One\n").unwrap();
+        let stale = revision(&id);
+        core::prepare_core_source_refresh(&game, &["data/Weapons/Weapon_Data.csv".into()], false)
+            .unwrap();
+        let accepted = table();
+        let fresh = revision(&id);
+        project_sync::release_project_session(&id).unwrap();
+        work.close().unwrap();
+        assert_eq!(stale.unwrap_err().code(), "write.version_conflict");
+        assert_eq!(accepted.unwrap().rows[0].data["id"], "one");
+        assert_ne!(fresh.unwrap(), initial);
+    }
+
+    #[test]
     fn review_rechecks_new_spec_and_mission_sources_before_the_watcher_runs() {
         if test_support::isolated_test() {
             return;

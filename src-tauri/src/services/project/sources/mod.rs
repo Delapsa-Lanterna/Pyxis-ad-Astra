@@ -114,6 +114,17 @@ fn extension(path: &str) -> Option<&str> {
     Path::new(path).extension()?.to_str()
 }
 
+// Registered directories use game spelling. Discovered entries retain the
+// physical spelling returned by the filesystem.
+fn source_in_scope(scope: &str, path: &str) -> bool {
+    io::relative_path_contains(scope, path)
+        || cfg!(windows)
+            && io::relative_path_contains(
+                &models::windows_path_key(scope),
+                &models::windows_path_key(path),
+            )
+}
+
 impl SourceReader {
     pub fn new(root: &Path) -> AppResult<Self> {
         let mut reader = Self::for_session(root)?;
@@ -598,7 +609,7 @@ impl SourceReader {
         scope.content |= content;
         if !scope.content {
             self.stamps
-                .retain(|path, _| !io::relative_path_contains(directory, path));
+                .retain(|path, _| !source_in_scope(directory, path));
             let known = scope.entries.keys().cloned().collect::<Vec<_>>();
             for path in known {
                 scope.entries.insert(path, None);
@@ -614,15 +625,16 @@ impl SourceReader {
         self.versions.contains_key(relative)
             || self.scopes.iter().any(|(directory, scope)| {
                 scope.content
-                    && io::relative_path_contains(directory, relative)
                     && extension(relative).is_some_and(|v| scope.extensions.contains(v))
+                    && source_in_scope(directory, relative)
             })
     }
     pub fn tracks_scope(&self, relative: &str) -> bool {
         self.tracks(relative)
-            || self.scopes.iter().any(|(directory, scope)| {
-                scope.content && io::relative_path_contains(relative, directory)
-            })
+            || self
+                .scopes
+                .iter()
+                .any(|(directory, scope)| scope.content && source_in_scope(relative, directory))
             || self
                 .versions
                 .keys()
@@ -658,8 +670,8 @@ impl SourceReader {
             .scopes
             .iter_mut()
             .find(|(directory, scope)| {
-                io::relative_path_contains(directory, relative)
-                    && extension(relative).is_some_and(|v| scope.extensions.contains(v))
+                extension(relative).is_some_and(|v| scope.extensions.contains(v))
+                    && source_in_scope(directory, relative)
             })
             .map(|(_, scope)| &mut scope.entries)
             .unwrap_or(&mut self.stamps);
@@ -689,9 +701,9 @@ impl SourceReader {
         self.csv_sources.retain(|path, _| !affected(path));
         self.versions.retain(|path, _| !affected(path));
         self.paths.retain(|path, _| {
-            !scopes.iter().any(|scope| {
-                io::relative_path_contains(scope, path) || io::relative_path_contains(path, scope)
-            })
+            !scopes
+                .iter()
+                .any(|scope| source_in_scope(scope, path) || source_in_scope(path, scope))
         });
         for (key, file) in &self.bytes {
             self.versions.insert(key.clone(), file.version.clone());
@@ -797,7 +809,7 @@ impl SourceReader {
                     directory.clone(),
                     self.records
                         .keys()
-                        .filter(|path| io::relative_path_contains(directory, path))
+                        .filter(|path| source_in_scope(directory, path))
                         .map(|path| self.root().join(path))
                         .collect(),
                 );
@@ -880,7 +892,7 @@ impl SourceReader {
         self.changed.insert(relative.clone());
         for (directory, paths) in &mut self.paths {
             paths.retain(|path| Some(path) != before.as_ref() && path != &after);
-            if change.after_exists && io::relative_path_contains(directory, &relative) {
+            if change.after_exists && source_in_scope(directory, &relative) {
                 paths.push(after.clone());
                 paths.sort();
             }
