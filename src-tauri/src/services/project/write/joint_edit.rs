@@ -297,7 +297,13 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
             (_, EntityKind::Ship | EntityKind::Skin) => true,
             _ => false,
         };
-        match content::prepare_candidate(&session, target, data, &effective) {
+        match content::prepare_candidate(
+            &session,
+            target,
+            data,
+            &effective,
+            record.composition.as_ref(),
+        ) {
             Ok(content) => {
                 if needs_engines {
                     hulls.insert((target.kind, target.id.clone()), Some(effective));

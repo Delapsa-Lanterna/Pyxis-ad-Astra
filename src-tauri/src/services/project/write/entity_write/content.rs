@@ -9,8 +9,8 @@ use crate::models::file_content::{JsonFileContent, JsonSource, JsonWrite, SaveLa
 use crate::models::file_value::Value as FileValue;
 use crate::models::{
     CsvTableKey, EntityEditTarget, EntityIdentityChange, EntityKind, EntityLinkedRecord,
-    EntityTargetState, JsonComposition, JsonWriteOptions, SaveEdit, SpecSave, WriteContentTarget,
-    WriteResult, file_content_id,
+    EntityTargetState, JsonComposition, JsonWriteOptions, ResourceSource, SaveEdit, SpecSave,
+    WriteContentTarget, WriteResult, file_content_id,
 };
 use crate::parsers;
 use crate::services::project::model::{self, ProjectSession};
@@ -50,7 +50,7 @@ pub(in crate::services::project) fn validate_entity_content_in(
     composition: Option<&JsonComposition>,
 ) -> AppResult<()> {
     let effective = effective_data(data, replacing, composition)?;
-    validate_fields(session, kind, relative, data, &effective)?;
+    validate_fields(session, kind, relative, data, &effective, composition)?;
     if matches!(kind, EntityKind::Ship | EntityKind::Skin) {
         let field = entity_definitions::entity_spec_definition(kind)
             .expect("hull kind")
@@ -79,6 +79,7 @@ pub(in crate::services::project) fn validate_fields(
     relative: &str,
     data: &Value,
     effective: &Value,
+    previous: Option<&JsonComposition>,
 ) -> AppResult<()> {
     let Some(definition) = content_schema(kind) else {
         return Ok(());
@@ -109,16 +110,42 @@ pub(in crate::services::project) fn validate_fields(
             definition,
         ));
     }
-    if kind == EntityKind::Ship
-        && complete
-        && let Some(bounds) = effective.get("bounds")
+    if complete && matches!(kind, EntityKind::Ship | EntityKind::Projectile) {
+        issues.extend(
+            schema::document_issues(definition, effective, true)
+                .into_iter()
+                .filter(|issue| {
+                    matches!(
+                        issue.code.as_str(),
+                        "spec.coordinate_invalid"
+                            | "spec.builtin_slot_missing"
+                            | "spec.slot_id_duplicate"
+                    )
+                }),
+        );
+    }
+    // The field path alone cannot distinguish a retained incomplete point from a new one.
+    let tracked = |code: &str| {
+        matches!(
+            code,
+            "spec.coordinate_invalid" | "spec.builtin_slot_missing"
+        )
+    };
+    if issues.iter().any(|issue| tracked(&issue.code))
+        && let Some(saved) = session.spec_records(kind).and_then(|records| {
+            records.values().find(|record| {
+                record.location.rel_path == relative
+                    && record.location.source == ResourceSource::Mod
+            })
+        })
     {
-        collect(schema::validate_field(
-            &definition["definitions"]["bounds"],
-            bounds,
-            "bounds",
-            true,
-        ));
+        let original = saved.document.content.to_json()?;
+        let before = effective_data(&original, false, previous)?;
+        let old = schema::document_issues(definition, &before, has_local_id(kind, &original))
+            .into_iter()
+            .filter(|issue| tracked(&issue.code))
+            .collect();
+        schema::retain_changed_issues(&mut issues, &before, effective, old);
     }
     if issues.is_empty() {
         Ok(())
@@ -197,6 +224,7 @@ pub(in crate::services::project) fn prepare_candidate(
     target: &EntityEditTarget,
     data: Value,
     effective: &Value,
+    previous: Option<&JsonComposition>,
 ) -> AppResult<ValidatedEntityContent> {
     validate_fields(
         session,
@@ -204,6 +232,7 @@ pub(in crate::services::project) fn prepare_candidate(
         &target.write.rel_path,
         &data,
         effective,
+        previous,
     )
     .map_err(|error| error.at_path(&target.write.path))?;
     Ok(ValidatedEntityContent(data))

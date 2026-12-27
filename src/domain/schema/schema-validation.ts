@@ -25,7 +25,7 @@ export function schemaFieldIssues(
       code:
         rule === 'coordinate_invalid'
           ? 'spec.coordinate_invalid'
-          : (field.issueCode ?? (field.coordinate ? 'spec.coordinate_invalid' : `spec.${rule}`)),
+          : (field.issueCode ?? (field.coordinate && value !== undefined ? 'spec.coordinate_invalid' : `spec.${rule}`)),
       path: at,
       message: `${field.label || field.key} (${at}): ${rule === 'coordinate_invalid' ? message : (field.issueMessage ?? message)}`,
     },

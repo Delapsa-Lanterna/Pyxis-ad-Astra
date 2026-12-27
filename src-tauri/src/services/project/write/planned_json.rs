@@ -62,7 +62,14 @@ fn validate(
             &target.composition,
         ),
         Kind::Entity(kind @ (EntityKind::Variant | EntityKind::Faction | EntityKind::Skin)) => {
-            content::validate_fields(session, kind, &target.path, local, after)
+            content::validate_fields(
+                session,
+                kind,
+                &target.path,
+                local,
+                after,
+                Some(&target.composition),
+            )
         }
         Kind::Entity(kind) => schema::validate_document_change(
             parsers::bundled_schema(schema::entity_schema_id(kind)),

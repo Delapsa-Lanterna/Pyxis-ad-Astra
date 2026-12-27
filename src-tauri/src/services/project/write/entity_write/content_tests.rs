@@ -147,6 +147,76 @@ fn spec_rename_updates_the_registered_row_and_preserves_a_comment_with_the_same_
 }
 
 #[test]
+fn saves_untouched_incomplete_coordinates_but_rejects_another_incomplete_point() {
+    for (kind, relative, original, path) in [
+        (
+            EntityKind::Ship,
+            "data/hulls/sample.ship",
+            json!({"hullId":"sample","bounds":[0,0,2.625]}),
+            "bounds",
+        ),
+        (
+            EntityKind::Ship,
+            "data/hulls/sample.ship",
+            json!({"hullId":"sample","weaponSlots":[{"id":"A","locations":[0,0,1]}]}),
+            "weaponSlots[0].locations",
+        ),
+        (
+            EntityKind::Projectile,
+            "data/weapons/proj/sample.proj",
+            json!({"id":"sample","size":[1]}),
+            "size",
+        ),
+        (
+            EntityKind::Weapon,
+            "data/weapons/sample.wpn",
+            json!({"id":"sample","specClass":"beam","hardpointOffsets":[1,2],"turretOffsets":[1,2,3]}),
+            "turretOffsets",
+        ),
+    ] {
+        let root = project_workspace("spec_pair_changes");
+        let file = root.join(relative);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, original.to_string()).unwrap();
+        let manifest = open_project_session_traced(
+            &root,
+            None,
+            &mut PerformanceTrace::new("spec.coordinates"),
+        )
+        .unwrap();
+        let target = entity_targets::query_entity_edit_target(&manifest.session_id, kind, "sample")
+            .unwrap()
+            .target;
+        let mut changed = original.clone();
+        let (item, key) = if path.starts_with("weaponSlots") {
+            (&mut changed["weaponSlots"][0], "locations")
+        } else {
+            (&mut changed, path)
+        };
+        item[key] = json!([1, 2, 7]);
+        let save = |value| {
+            save_entity_spec(
+                &manifest.session_id,
+                &target,
+                "sample",
+                &file_formats::json_write(value),
+                &JsonWriteOptions::default(),
+            )
+        };
+        let issues = save(&changed).unwrap_err().field_problems();
+        assert_eq!(issues.len(), 1, "{kind:?}: {issues:?}");
+        assert_eq!(issues[0].path, path);
+        assert_eq!(file_formats::read_json_value(&file).unwrap(), original);
+        let mut untouched = original;
+        untouched["custom"] = json!(2);
+        save(&untouched).unwrap();
+        assert_eq!(file_formats::read_json_value(&file).unwrap(), untouched);
+        release_project_session(&manifest.session_id).unwrap();
+        root.close().unwrap();
+    }
+}
+
+#[test]
 fn loaded_nested_target_renames_with_its_csv_row_and_replays_identity() {
     let root = project_workspace("identity_spec_csv");
     fs::create_dir_all(root.join("data/hulls/nested")).unwrap();

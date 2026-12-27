@@ -353,21 +353,26 @@ fn checked(issues: Vec<FieldProblem>) -> AppResult<()> {
     }
 }
 fn problem(field: &Value, path: &str, message: &str) -> FieldProblem {
+    let code = if field.get("coordinate").is_some() {
+        "spec.coordinate_invalid"
+    } else {
+        "config.shape_invalid"
+    };
+    labelled_problem(
+        field,
+        path,
+        field["issueCode"].as_str().unwrap_or(code),
+        field["issueMessage"].as_str().unwrap_or(message),
+    )
+}
+fn labelled_problem(field: &Value, path: &str, code: &str, message: &str) -> FieldProblem {
     FieldProblem {
         severity: "error".into(),
-        code: field["issueCode"]
-            .as_str()
-            .unwrap_or(if field.get("coordinate").is_some() {
-                "spec.coordinate_invalid"
-            } else {
-                "config.shape_invalid"
-            })
-            .into(),
+        code: code.into(),
         path: path.into(),
         message: format!(
-            "{} ({path}): {}",
-            field["label"].as_str().unwrap_or(path),
-            field["issueMessage"].as_str().unwrap_or(message)
+            "{} ({path}): {message}",
+            field["label"].as_str().unwrap_or(path)
         ),
         location: Some(Box::new(ErrorLocation {
             field: Some(path.into()),
@@ -767,7 +772,15 @@ fn inspect(
     }
     let Some(value) = value else {
         if complete && field["required"] == true {
-            issues.push(problem(field, path, "必填字段未设置"));
+            // Absence belongs to the document's required-field policy, not to coordinate shape.
+            issues.push(labelled_problem(
+                field,
+                path,
+                field["issueCode"]
+                    .as_str()
+                    .unwrap_or("config.shape_invalid"),
+                field["issueMessage"].as_str().unwrap_or("必填字段未设置"),
+            ));
         }
         return;
     };
@@ -879,18 +892,10 @@ fn inspect(
                 && !items.len().is_multiple_of(2)
                 && items.len() as u64 >= field["minEntries"].as_u64().unwrap_or(0)
             {
-                let mut coordinates = field.clone();
-                coordinates
-                    .as_object_mut()
-                    .expect("coordinate list")
-                    .remove("issueMessage");
-                coordinates
-                    .as_object_mut()
-                    .expect("coordinate list")
-                    .remove("issueCode");
-                issues.push(problem(
-                    &coordinates,
+                issues.push(labelled_problem(
+                    field,
                     path,
+                    "spec.coordinate_invalid",
                     "请补齐最后一个点的纵坐标，或删除多出的数值",
                 ));
             }

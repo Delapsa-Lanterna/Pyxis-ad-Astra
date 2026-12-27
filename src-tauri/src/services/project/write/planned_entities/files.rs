@@ -193,6 +193,7 @@ impl Batch {
                 &before,
                 request.content.to_json()?,
                 &effective,
+                previous.as_ref(),
             )?;
             let staged = content::stage_validated_entity(
                 &mut self.session,
