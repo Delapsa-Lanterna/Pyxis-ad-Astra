@@ -252,6 +252,7 @@ pub fn run() {
                     commands::stop_app_log,
                     commands::get_app_log_status,
                     commands::open_config_dir,
+                    commands::query_mcp_executable,
                     commands::clear_app_log_file,
                     commands::read_settings,
                     commands::read_default_settings,

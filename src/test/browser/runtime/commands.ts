@@ -151,6 +151,8 @@ export async function dispatch(command: string, args: Record<string, unknown>, m
       return dispatch('get_app_log_status', {}, model);
     case 'open_config_dir':
       return;
+    case 'query_mcp_executable':
+      return null;
     case 'performance_monitor_batch':
       model.monitor.records += (args.batch as { samples: unknown[] }).samples.length;
       return;

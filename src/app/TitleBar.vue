@@ -63,6 +63,13 @@
           >
             关于
           </button>
+          <button
+            class="ui-button titlebar-workspace-menu-button ui-control-button ui-text-soft ui-text-small ui-control-pointer ui-layout-stretch"
+            type="button"
+            @click="copyMcpPrompt"
+          >
+            复制 MCP 提示词
+          </button>
         </div>
       </n-popover>
       <button
@@ -119,6 +126,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { useContextMenuScope } from '@/app/composables/use-context-menu';
+import { useMcpPrompt } from '@/app/composables/use-mcp-prompt';
 import appIcon from '@/assets/app-icon.svg';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { useSettingsStore } from '@/stores/settings.store';
@@ -134,6 +142,7 @@ const props = defineProps<{ title?: string; subtitle?: string }>();
 const settings = useSettingsStore();
 const isMaximized = ref(false);
 const workspaceMenuVisible = ref(false);
+const prompt = props.title ? null : useMcpPrompt();
 const emit = defineEmits<{ search: []; 'show-settings': []; 'show-about': [] }>();
 
 async function refreshMaximized() {
@@ -168,10 +177,15 @@ function showAbout() {
   emit('show-about');
 }
 
+function copyMcpPrompt() {
+  workspaceMenuVisible.value = false;
+  return prompt!.copy();
+}
+
 if (!props.title)
   useContextMenuScope({
     identity: () => JSON.stringify([workspace.currentView, workspace.jsonPage, workspace.activeModRoot]),
-    windowActions: { 设置: showSettings, 关于: showAbout, 最小化: minimizeWindow, 退出: closeWindow },
+    windowActions: { 设置: showSettings, 关于: showAbout, '复制 MCP 提示词': copyMcpPrompt, 最小化: minimizeWindow, 退出: closeWindow },
   });
 
 onMounted(refreshMaximized);

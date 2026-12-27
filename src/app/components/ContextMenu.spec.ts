@@ -28,6 +28,8 @@ vi.mock('@/app/composables/use-window-close-state', () => ({ useWindowCloseState
 const mocks = vi.hoisted(() => ({
   read: vi.fn(async () => 'paste'),
   write: vi.fn(async () => {}),
+  invoke: vi.fn(async () => 'M:/app/pyxis-ad-astra.exe'),
+  success: vi.fn(),
   settings: vi.fn(),
   about: vi.fn(),
   minimize: vi.fn(async () => {}),
@@ -40,6 +42,7 @@ const mocks = vi.hoisted(() => ({
   refreshCore: vi.fn(),
 }));
 vi.mock('@/shared/runtime/clipboard.runtime', () => ({ readClipboardText: mocks.read, writeClipboardText: mocks.write }));
+vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
 vi.mock('@/windows/current.window', () => ({
   closeCurrentWindow: mocks.exit,
   minimizeCurrentWindow: mocks.minimize,
@@ -54,7 +57,7 @@ vi.mock('@/app/composables/use-workspace-navigation-actions', () => ({
     coreModRoot: ref('M:/game/starsector-core'),
   }),
 }));
-vi.mock('@/app/composables/use-app-feedback', () => ({ useAppFeedback: () => ({ error: mocks.error }) }));
+vi.mock('@/app/composables/use-app-feedback', () => ({ useAppFeedback: () => ({ error: mocks.error, success: mocks.success }) }));
 function createMenuHost(): ContextMenuHost {
   return {
     closing: closeState,
@@ -343,35 +346,49 @@ describe('window context menu', () => {
     await open(wrapper.get('main').element);
     expect(dropdown().exists()).toBe(true);
   });
-  it.each(['设置', '关于', '最小化', '退出'] as const)('dispatches titlebar %s through its existing action', async (key) => {
-    wrapper = mount(ContextMenu, {
-      props: { host: createMenuHost() },
-      attachTo: document.body,
-      slots: { default: () => h(TitleBar, { onShowSettings: mocks.settings, onShowAbout: mocks.about }) },
-      global: { stubs: { NPopover: { template: '<div><slot name="trigger" /><slot /></div>' } } },
-    });
-    wrapper.get('header').element.dispatchEvent(new MouseEvent('pointerdown', { button: 2, detail: 1, bubbles: true }));
-    await open(wrapper.get('header').element);
-    expect((dropdown().props('options')! as { key: string }[]).map((option) => option.key)).toEqual([
-      '设置',
-      '关于',
-      'separator',
-      '最小化',
-      '退出',
-    ]);
-    expect(document.querySelector('.context-menu-danger')?.textContent).toBe('退出');
-    await select(key);
-    expect({ 设置: mocks.settings, 关于: mocks.about, 最小化: mocks.minimize, 退出: mocks.exit }[key]).toHaveBeenCalledOnce();
-    expect(mocks.drag).not.toHaveBeenCalled();
-    const outside = document.createElement('p');
-    document.body.append(outside);
-    try {
-      await open(outside);
-      expect((dropdown().props('options')! as { key: string }[]).map((option) => option.key)).toEqual(['刷新']);
-    } finally {
-      outside.remove();
-    }
-  });
+  it.each(['设置', '关于', '复制 MCP 提示词', '最小化', '退出'] as const)(
+    'dispatches titlebar %s through its existing action',
+    async (key) => {
+      wrapper = mount(ContextMenu, {
+        props: { host: createMenuHost() },
+        attachTo: document.body,
+        slots: { default: () => h(TitleBar, { onShowSettings: mocks.settings, onShowAbout: mocks.about }) },
+        global: { stubs: { NPopover: { template: '<div><slot name="trigger" /><slot /></div>' } } },
+      });
+      wrapper.get('header').element.dispatchEvent(new MouseEvent('pointerdown', { button: 2, detail: 1, bubbles: true }));
+      await open(wrapper.get('header').element);
+      expect((dropdown().props('options')! as { key: string }[]).map((option) => option.key)).toEqual([
+        '设置',
+        '关于',
+        '复制 MCP 提示词',
+        'separator',
+        '最小化',
+        '退出',
+      ]);
+      expect(document.querySelector('.context-menu-danger')?.textContent).toBe('退出');
+      if (key === '复制 MCP 提示词') {
+        for (const name of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter'])
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: name, cancelable: true }));
+        await flushPromises();
+        expect(mocks.write).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('M:/app/pyxis-ad-astra.exe'));
+        expect(mocks.success).toHaveBeenCalledOnce();
+        expect(mocks.error).not.toHaveBeenCalled();
+        expect(dropdown().exists()).toBe(false);
+      } else {
+        await select(key);
+        expect({ 设置: mocks.settings, 关于: mocks.about, 最小化: mocks.minimize, 退出: mocks.exit }[key]).toHaveBeenCalledOnce();
+      }
+      expect(mocks.drag).not.toHaveBeenCalled();
+      const outside = document.createElement('p');
+      document.body.append(outside);
+      try {
+        await open(outside);
+        expect((dropdown().props('options')! as { key: string }[]).map((option) => option.key)).toEqual(['刷新']);
+      } finally {
+        outside.remove();
+      }
+    },
+  );
   it('separates selected-text copying from refresh and skips the divider by keyboard', async () => {
     const own = setup();
     const paragraph = document.createElement('p');

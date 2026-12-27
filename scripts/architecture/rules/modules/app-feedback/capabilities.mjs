@@ -87,6 +87,13 @@ export const applicationCapabilities = [
       owners: [{ path: 'src/app/performance-monitor.ts', layer: 'app' }],
     },
   ]),
+  ...capabilities({ role: 'service', domain: 'mcp-prompt' }, [
+    {
+      capability: 'mcp-executable-read',
+      names: ['queryMcpExecutable'],
+      owners: [{ layer: 'app', role: 'composable', domain: 'mcp-prompt' }],
+    },
+  ]),
   ...capabilities({ role: 'service', domain: 'app-config' }, [
     {
       capability: 'config-maintenance',

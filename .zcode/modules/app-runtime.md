@@ -25,10 +25,12 @@
 - `src-tauri/build.rs`：Tauri 构建入口。
 - `src-tauri/icons/`：原生应用图标资产。
 - `src-tauri/src/commands/app_lifecycle.rs`：关闭与设置 IPC、目标占用后的关闭编排、启动交接及运行参数装配。
+- `src-tauri/src/commands/mcp_prompt.rs`：主窗口复制 MCP 提示词所需的可执行文件路径查询命令。
 - `src-tauri/src/domain/mod.rs`：原生领域规则的模块登记。
 - `src-tauri/src/lib.rs`：原生应用启动、插件、command、窗口事件与资源配置装配。
 - `src-tauri/src/main.rs`：原生进程入口。
 - `src-tauri/src/services/app_lifecycle.rs`：关闭范围、内容准备阶段、原生销毁确认及会话释放协调。
+- `src-tauri/src/services/mcp_prompt.rs`：当前进程的可执行文件路径及无损文本转换。
 - `src-tauri/src/services/mod.rs`：原生服务模块登记及查询、资源、保存业务函数的直接导出装配。
 - `src-tauri/tauri.conf.json`：应用标识、窗口与构建配置。
 - `src/app/App.vue`：主窗口根，以 main 模式包装唯一窗口壳并装配主窗口内容。
@@ -54,12 +56,14 @@
 - `src/app/composables/spec-editor-assembly.ts`：Spec 查询定义与依赖实现选择。
 - `src/app/composables/use-app-close-participant.ts`：关闭阶段响应、范围清单、保存与失败定位、确认和恢复。
 - `src/app/composables/use-app-lifecycle-assembly.ts`：窗口关闭、参与者工厂、菜单宿主、项目展示准备、设置提交、主窗口表格历史容量与子窗口镜像装配。
+- `src/app/composables/use-mcp-prompt.ts`：主窗口 MCP 提示词、复制等待与反馈。
 - `src/app/global-components.d.ts`：模板全局组件与项目包装组件的类型契约，和运行注册共同维护。
 - `src/app/naive-ui.runtime.ts`：Naive UI 按需注册。
 - `src/app/theme-overrides.ts`：Naive UI 主题覆盖构建，消费主题令牌生成 provider 覆盖。
 - `src/assets/app-icon.svg`：标题栏透明罗盘图标资源。
 - `src/main.ts`：启动入口，消费原生上下文窗口类型、加载 settings、初始化 settings store、创建 Vue 与 Pinia、注册 Naive UI，并按窗口类型异步加载唯一窗口根。
 - `src/services/app-lifecycle.service.ts`：关闭范围、阶段回复与启动就绪的类型化 IPC。
+- `src/services/mcp-prompt.service.ts`：当前桌面程序路径的类型化 IPC。
 - `tsconfig.base.json`：共同严格检查与逐文件转换约束。
 - `tsconfig.browser-scripts.json`：Node 浏览器自动化与页面类型配置。
 - `tsconfig.json`：应用与浏览器预览的 TypeScript 编译及路径配置。
@@ -178,6 +182,8 @@
 - `src/services/text-editor.service.ts`：文本读取、身份交接、保存与转码的 IPC 参数装配。
 - `src/services/window.service.ts`：窗口 command 的类型化签名与参数装配。
 - `src/shared/lib/starsector/tables.ts`：联合校验使用的表格配套规格。
+- `src/shared/runtime/clipboard.runtime.ts`：启动诊断与 MCP 提示词的系统剪贴板写入能力。
+- `src/shared/runtime/read-request.ts`：窗口关闭或卸载时撤销路径读取结果的接纳权。
 - `src/stores/csv-editor.store.ts`：窗口装配消费的历史容量正式输入入口。
 - `src/stores/draft-sessions.store.ts`：未保存工作注册表，按 `modRoot` 聚合会话登记与判定源。
 - `src/stores/json-editor.store.ts`：文档登记、每 session 类型选择记忆及当前文档动作。
@@ -250,6 +256,12 @@
 3. 已挂载应用先卸载，`#app` 挂载独立失败页面，诊断按文本呈现。
 4. 尽力调用显示窗口命令，保证用户能看到失败状态。
 
+### 复制 MCP 提示词
+
+1. 主窗口工作区菜单或标题栏右键菜单选择复制 MCP 提示词，收起菜单并保留当前页面。
+2. 原生命令按需读取当前程序的完整路径，窗口接纳路径后组装中文指引与 MCP stdio 参数。
+3. 系统剪贴板写入完成后，所属窗口提示实际结果。
+
 ### 关闭与恢复
 
 1. 窗口内容向窗口登记能力交付 dirty、范围、等待和反馈文字，应用装配提供完整参与者工厂。
@@ -269,6 +281,7 @@
 - 主窗口与子窗口共用一套 Provider 栈，模式差异由唯一窗口壳的 mode 参数表达。窗口壳统一提供 Naive UI 简体中文默认文案，控件专用提示和数据原文保持各自的内容。主窗口内容交付标题栏导航回调及会话释放接纳动作，子窗口只装配所属原生窗口动作。
 - 全部窗口 settings snapshot 必须从 Rust 设置服务读取并经统一校验入口初始化，后续更新先监听再读取正式快照并按版本接纳。
 - 启动失败页面必须提供重试、复制诊断和退出，提供原生窗口控制；退出等待启动失败交接并消费现有关闭流程，展示独立于 settings、业务 store 和 Provider 初始化。
+- MCP 提示词必须以 JSON 分开交付程序路径和参数，使用待用户指定的 Mod 根目录占位符及提案权限。复制动作只读取程序路径，窗口关闭或卸载时撤销待接纳的查询。
 - 应用关闭必须先完成主窗口确认和设置提交，再逐个销毁子窗口与独立恢复窗口、释放会话并最后销毁主窗口。
 - 每个窗口壳必须建立一次 Core 加载生命周期，释放时撤销所属监听及响应接纳。
 - 窗口 Core 根必须消费后端按所属会话或工作区确定的实际来源，由唯一 Core 加载生命周期交付给字段、图形与提示过滤。

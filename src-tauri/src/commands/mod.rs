@@ -15,6 +15,7 @@ mod java_project;
 mod joint_edit;
 mod json_file;
 mod json_recovery;
+mod mcp_prompt;
 mod misc_config;
 #[cfg(test)]
 mod misc_config_tests;
@@ -48,6 +49,7 @@ pub use java_project::*;
 pub use joint_edit::*;
 pub use json_file::*;
 pub use json_recovery::*;
+pub use mcp_prompt::*;
 pub use misc_config::*;
 pub use mod_creation::*;
 pub use project_save::*;

@@ -12,6 +12,10 @@ import type { JsonRecoveryPlan, JointVariantCatalogResult, RowData } from '@/sha
 import type { CsvTableIndex, CsvSave, SettingsSnapshot, PerformanceMonitorStatus } from '@/shared/types';
 
 describe('browser sample service', () => {
+  it('leaves the desktop executable unavailable for MCP setup', async () => {
+    installBrowserModel(createBrowserModel('csv'));
+    await expect(invoke('query_mcp_executable')).resolves.toBeNull();
+  });
   it.each([false, true])('delivers complete miscellaneous recovery documents, present=%s', async (present) => {
     const model = createBrowserModel('csv');
     installBrowserModel(model);

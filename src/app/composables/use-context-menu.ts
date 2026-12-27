@@ -22,7 +22,7 @@ export interface ContextMenuHost {
   feedback: Pick<AppFeedback, 'error'>;
 }
 
-type WindowMenuAction = '设置' | '关于' | '最小化' | '退出';
+type WindowMenuAction = '设置' | '关于' | '复制 MCP 提示词' | '最小化' | '退出';
 type MenuAction = { label: string; key: string; disabled: boolean; props?: { class: string } };
 type MenuOption = MenuAction | { type: 'divider'; key: string };
 const divider = { type: 'divider' as const, key: 'separator' };
@@ -175,7 +175,8 @@ export function useWindowContextMenu(host: ContextMenuHost) {
   const options = computed<MenuOption[]>(() => {
     const captured = menu.value;
     if (!captured) return [];
-    if (captured.scope?.windowActions) return [action('设置'), action('关于'), divider, action('最小化'), action('退出')];
+    if (captured.scope?.windowActions)
+      return [action('设置'), action('关于'), action('复制 MCP 提示词'), divider, action('最小化'), action('退出')];
     const input = captured.target instanceof HTMLInputElement || captured.target instanceof HTMLTextAreaElement;
     const readonly =
       input &&

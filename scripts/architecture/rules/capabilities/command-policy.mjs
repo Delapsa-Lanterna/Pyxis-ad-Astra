@@ -31,6 +31,7 @@ export const commandOwners = {
   'src/services/app-settings.service.ts': ['read_settings', 'read_default_settings', 'save_settings', 'query_system_fonts'],
   'src/services/app-log.service.ts': ['append_app_logs', 'stop_app_log', 'get_app_log_status', 'clear_app_log_file'],
   'src/services/app-config.service.ts': ['open_config_dir'],
+  'src/services/mcp-prompt.service.ts': ['query_mcp_executable'],
   'src/services/workspace-state.service.ts': ['load_workspace', 'save_workspace'],
   'src/services/mod-creation.service.ts': ['create_mod'],
   'src/services/core-assets.service.ts': [
