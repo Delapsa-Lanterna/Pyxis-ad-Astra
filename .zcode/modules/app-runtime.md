@@ -12,13 +12,15 @@
 - `CONTRIBUTING.md`：项目开发环境与协作入口。
 - `LICENSE`：项目许可文本。
 - `README.md`：应用介绍、安装与使用入口。
-- `build.bat`：Windows 发布命令入口。
-- `build.ps1`：Windows 发布构建与验证入口。
+- `build.bat`：Windows 发布命令入口，委托 PowerShell 脚本并返回实际退出码。
+- `build.ps1`：Windows 发布构建及单个可执行文件核对。
 - `index.html`：`#app` 挂载点与启动错误呈现容器。
 - `package-lock.json`：前端依赖的固定解析结果。
 - `package.json`：应用依赖及正式开发、检查和构建命令。
 - `rust-toolchain.toml`：Rust 工具链版本。
+- `scripts/prepare-build.mjs`：在 Windows 前端构建入口调用发布脚本的进程清理步骤。
 - `scripts/sync-version.mjs`：从 package.json 同步 npm 锁文件与 Rust 主程序版本。
+- `scripts/test-build.mjs`：以隔离进程清单和构建命令验证 Windows 各入口。
 - `showcase/`：应用展示图标资产。
 - `src-tauri/Cargo.lock`：原生依赖的固定解析结果。
 - `src-tauri/Cargo.toml`：原生依赖、编译特性与 crate 配置。
@@ -29,7 +31,8 @@
 - `src-tauri/src/domain/mod.rs`：原生领域规则的模块登记。
 - `src-tauri/src/lib.rs`：原生应用启动、插件、command、窗口事件与资源配置装配。
 - `src-tauri/src/main.rs`：原生进程入口。
-- `src-tauri/src/services/app_lifecycle.rs`：关闭范围、内容准备阶段、原生销毁确认及会话释放协调。
+- `src-tauri/src/services/app_lifecycle.rs`：窗口范围、内容准备阶段、原生销毁确认及会话释放协调。
+- `src-tauri/src/services/app_lifecycle/external_write.rs`：桌面外部写入前的窗口确认、限时等待和占用释放。
 - `src-tauri/src/services/mcp_prompt.rs`：当前进程的可执行文件路径及无损文本转换。
 - `src-tauri/src/services/mod.rs`：原生服务模块登记及查询、资源、保存业务函数的直接导出装配。
 - `src-tauri/tauri.conf.json`：应用标识、窗口与构建配置。
@@ -54,7 +57,7 @@
 - `src/app/composables/immersive-editor-assembly.ts`：舰船、皮肤、武器、联队和装配的实现选择、会话交接及展示媒体适配。
 - `src/app/composables/joint-editor-validation.ts`：联合来源图与候选内容的字段、整表、规格及装配检查装配。装配检查消费最终合成的武器组。
 - `src/app/composables/spec-editor-assembly.ts`：Spec 查询定义与依赖实现选择。
-- `src/app/composables/use-app-close-participant.ts`：关闭阶段响应、范围清单、保存与失败定位、确认和恢复。
+- `src/app/composables/use-app-close-participant.ts`：关闭阶段响应、范围清单、保存与失败定位、确认和恢复，以及外部写入前的输入保护。
 - `src/app/composables/use-app-lifecycle-assembly.ts`：窗口关闭、参与者工厂、菜单宿主、项目展示准备、设置提交、主窗口表格历史容量与子窗口镜像装配。
 - `src/app/composables/use-mcp-prompt.ts`：主窗口 MCP 提示词、复制等待与反馈。
 - `src/app/global-components.d.ts`：模板全局组件与项目包装组件的类型契约，和运行注册共同维护。
@@ -74,6 +77,7 @@
 
 ### 消费
 
+- `src-tauri/src/external/mod.rs`：桌面单实例注册前的 CLI 与 MCP 运行方式分派。
 - `src-tauri/src/services/app_log.rs`：日志运行参数及目录准备与已有目录解析能力。
 - `src-tauri/src/services/app_log/directory.rs`：日志目录创建、已有目录解析、规范路径与传入工作区根的保护规则。
 - `src-tauri/src/services/app_settings.rs`：正式快照、revision、串行写盘、目录回调结果接纳及装配传入的运行参数提交动作。
@@ -224,10 +228,10 @@
 
 ## 链路
 
-### 构建版本同步
+### Windows 发布与构建版本同步
 
-1. build、build:demo 与 npm version 执行同一版本同步脚本，读取 package.json 的 version。
-2. 同步脚本准备 npm 锁文件两处版本及 Rust 主程序清单、锁文件版本，并写入变化的文件。
+1. Windows 的 build.ps1 和 build.bat 在清理 dist 前、npm run build 在同步版本前，均强制结束全部 pyxis-ad-astra.exe 进程并复查退出结果，Tauri 通过同一前端构建入口执行。
+2. build、build:demo 与 npm version 执行同一脚本，按 package.json 的 version 同步 npm 锁文件两处版本及 Rust 主程序清单、锁文件版本，只写入有变化的文件。
 3. Vite 将 package.json 版本注入 `__APP_VERSION__`，Tauri 配置经 `../package.json` 读取应用版本，Rust 经 `CARGO_PKG_VERSION` 读取主程序版本。
 
 ### 主窗口启动
@@ -236,9 +240,8 @@
 2. 并行异步加载主窗口根组件与 `initializeSettings()`。
 3. settings 校验通过后 `initializeSettingsStore(settings)` 写入初始快照。
 4. 创建 Pinia、装配日志故障监听与动作记录，按本次运行有效开关装配性能监视，再创建 Vue 应用并安装 Naive UI 按需注册。
-5. 挂载主窗口根；根以 main 模式装配唯一窗口壳。
-6. 唯一窗口壳启动设置持久化、主题 DOM effect 与 Core 根监听。
-7. `showCurrentWindow()` 显示窗口。
+5. 挂载主窗口根，以 main 模式装配唯一窗口壳，启动设置持久化、主题 DOM effect 与 Core 根监听。
+6. `showCurrentWindow()` 显示窗口。
 
 ### 子窗口启动
 
@@ -258,9 +261,14 @@
 
 ### 复制 MCP 提示词
 
-1. 主窗口工作区菜单或标题栏右键菜单选择复制 MCP 提示词，收起菜单并保留当前页面。
-2. 原生命令按需读取当前程序的完整路径，窗口接纳路径后组装中文指引与 MCP stdio 参数。
-3. 系统剪贴板写入完成后，所属窗口提示实际结果。
+1. 主窗口在工作区菜单或标题栏右键菜单选择复制 MCP 提示词，收起菜单并保留当前页面。
+2. 原生命令返回当前程序完整路径，窗口组装独立与桌面模式、提案交接和写后复核的中文指引与 MCP stdio 参数，写入系统剪贴板后提示实际结果。
+
+### 桌面外部写入
+
+1. 后台写入请求按同一项目的会话集合取得窗口占用，向主窗口和项目相关的编辑器定向发送 `guardWrite`。
+2. 每个窗口按范围检查草稿、未提交的字段、输入法组词和保存状态，等待已登记动作完成后复核。通过后的窗口短暂拦截编辑操作，保留原焦点、选区和项目保存结果接收通道。
+3. 全部窗口按操作编号回复 `guarded` 后重新准备计划。发布前复核调用和窗口保护，拒绝、重载、失联或超时则取消。各窗口在操作结束时按 `releaseWrite` 解除输入保护，重叠关闭请求重新取得窗口范围。
 
 ### 关闭与恢复
 
@@ -283,9 +291,9 @@
 - 启动失败页面必须提供重试、复制诊断和退出，提供原生窗口控制；退出等待启动失败交接并消费现有关闭流程，展示独立于 settings、业务 store 和 Provider 初始化。
 - MCP 提示词必须以 JSON 分开交付程序路径和参数，使用待用户指定的 Mod 根目录占位符及提案权限。复制动作只读取程序路径，窗口关闭或卸载时撤销待接纳的查询。
 - 应用关闭必须先完成主窗口确认和设置提交，再逐个销毁子窗口与独立恢复窗口、释放会话并最后销毁主窗口。
-- 每个窗口壳必须建立一次 Core 加载生命周期，释放时撤销所属监听及响应接纳。
-- 窗口 Core 根必须消费后端按所属会话或工作区确定的实际来源，由唯一 Core 加载生命周期交付给字段、图形与提示过滤。
-- 窗口操作锁由 WindowRuntime 提供；内容区域消费 inert，业务浮层消费关闭状态的声明式命名空间，确认与结果反馈由所属窗口的 Provider 承载。
+- 每个窗口壳必须建立一次 Core 加载生命周期，将后端按所属会话或工作区确定的实际来源交付给字段、图形与提示过滤，释放时撤销所属监听及响应接纳。
+- 外部写入必须保留桌面草稿与待提交输入。仅接纳当前窗口、当前操作和确认阶段的明确答复，逾期答复和旧操作的释放通知均按所属编号隔离。
+- 关闭操作锁由 WindowRuntime 提供；内容区域消费 inert，业务浮层消费关闭状态的声明式命名空间，确认与结果反馈由所属窗口的 Provider 承载。
 - 窗口根组件由各自入口按窗口类型懒加载。
 - 按需控件的模板引用仅交付实际挂载的控件。表单独立等待所属控件挂载，卸载结束对应等待，加载失败结束该次导入的全部等待并经 Vue 交付原始错误。
 - 设置 IPC 由应用装配连接设置服务、日志目录动作与运行参数 owner；正式提交顺序由设置服务独占。

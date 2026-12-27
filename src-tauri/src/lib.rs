@@ -1,5 +1,7 @@
 use crate::models::CloseScope;
 #[cfg(windows)]
+use crate::services::project_sync::DesktopRequest;
+#[cfg(windows)]
 use crate::services::windows::auxiliary;
 use crate::services::{
     app_lifecycle, app_log, code_editor, java_project, performance_monitor, project_sync, windows,
@@ -7,6 +9,7 @@ use crate::services::{
 use serde_json::json;
 pub use services::java_analysis;
 use services::java_analysis::editor as java_editor;
+use std::process::ExitCode;
 use std::sync::Arc;
 use tauri::ipc::Invoke;
 use tauri::{Builder, Emitter, Manager, RunEvent, WindowEvent, async_runtime};
@@ -16,6 +19,7 @@ mod commands;
 mod diagnostics;
 mod domain;
 mod errors;
+mod external;
 mod io;
 mod models;
 mod parsers;
@@ -24,7 +28,10 @@ mod services;
 #[cfg(test)]
 pub(crate) mod test_support;
 
-pub fn run() {
+pub fn run() -> ExitCode {
+    if let Some(status) = external::dispatch() {
+        return status;
+    }
     Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
@@ -134,6 +141,8 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            #[cfg(windows)]
+            app.manage(DesktopRequest(external::desktop_request));
             #[cfg(windows)]
             auxiliary::install(&app.config().identifier)?;
             app_log::start_native_writer(app.handle().clone());
@@ -284,4 +293,5 @@ pub fn run() {
                 let _ = app_log::flush_native_logs(app);
             }
         });
+    ExitCode::SUCCESS
 }

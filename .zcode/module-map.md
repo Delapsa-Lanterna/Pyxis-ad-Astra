@@ -85,6 +85,10 @@
 
 ### 正式模块
 
+- [外部调用运行环境](modules/external-runtime.md)：说明无窗口项目、授权、能力清单和共同调度。
+- [命令行](modules/cli.md)：说明单次命令、参数、标准流与退出。
+- [MCP 工具](modules/mcp.md)：说明本机标准流协议、工具发现和调用寿命。
+- [装配计算规则](modules/variant-rules.md)：说明装备兼容性、装配费用、余额和游戏读取结果。
 - [代码编辑器](modules/code-editor.md)：说明项目独立窗口、来源分组、文件请求与文本及 Java 能力装配。
 - [Java 工程](modules/java-project.md)：说明工程输入、配置同步、构建、产物、部署与任务寿命。
 - [文本文件编辑](modules/text-file-editing.md)：说明文件草稿、标签、关联修改、保存、外部文本和释放。
@@ -119,6 +123,7 @@
 - [沉浸式战机联队编辑器](modules/immersive-wing-editor.md)：说明战机联队信息、来源补全、引用与行身份跟随。
 - [沉浸式装配编辑器](modules/immersive-variant-editor.md)：说明装配投影、装备动作、模块导航与候选交互。
 - [字体](modules/fonts.md)：说明原版字体读取、逐字体回退、缺字问号、文字测量、共享图集和展示生命周期。
+- [修改计划](modules/change-plan.md)：说明可审阅的项目变更、内容摘要、来源核对与写后复核。
 - [项目保存调度](modules/project-save.md)：说明 Mod 保存批次、完整保存请求、业务准备、项目排队及实际结果返回。
 - [保存提交](modules/write-commit.md)：说明公共保存事务、提交记录、保存回执及指定提交恢复。
 - [文件历史与回放](modules/file-history.md)：说明已写盘 changeset、按 Mod 隔离的文件级 undo/redo、确认回放与 session refresh。

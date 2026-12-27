@@ -2,6 +2,7 @@ pub mod app_config;
 pub mod app_lifecycle;
 pub mod app_log;
 pub mod app_settings;
+pub(crate) use project_save::change_plan;
 pub mod code_editor;
 pub mod directory_opening;
 pub mod file_history;
@@ -29,6 +30,7 @@ pub mod write_transactions;
 mod schema_tests;
 
 pub(crate) use project::query::csv_validation::query_csv_validation;
+pub(crate) use project::query::csv_validation::records::{describe_schema, validate_records};
 #[cfg(test)]
 pub(crate) use project::query::csv_window::query_csv_table_window;
 pub(crate) use project::query::csv_window::{
@@ -43,6 +45,9 @@ pub(crate) use project::query::entity_targets::{
     query_entity_edit_target, query_entity_identity_intent, query_file_entity_target,
     query_identity_versions,
 };
+pub(crate) use project::query::external_records::{
+    RecordStorage, compare_records, get_records, record_kinds, records_in, search_records,
+};
 pub(crate) use project::query::file_browser::{
     query_file_directory, query_file_search, query_file_text_target, query_root_files,
 };
@@ -53,11 +58,15 @@ pub(crate) use project::query::joint_edit::{
 pub(crate) use project::query::json_layers::query_json_composition;
 pub(crate) use project::query::json_layers::read_json_document;
 pub(crate) use project::query::json_recovery::prepare_json_source_recovery;
+pub(crate) use project::query::relations::{
+    asset_references, explain_source, find_references, inspect_asset, reference_impact,
+};
 pub(crate) use project::query::resources::{
     query_draft_resources, query_engine_render_assets, query_resource_data_urls,
 };
 pub(crate) use project::query::source_catalog::images::query_image_source_options;
 pub(crate) use project::query::source_catalog::values::query_source_option_catalog;
+pub(crate) use project::query::variant_evaluation::{compare_variants, evaluate_variant};
 pub(crate) use project::resources::core_assets::{
     query_core_root, scan_core_fields, scan_core_graphics,
 };
