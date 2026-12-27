@@ -6,6 +6,7 @@ import { immersivePerformance } from './immersive-performance.mjs';
 import { csvPerformance } from './csv-performance.mjs';
 import { sourcePerformance } from './source-performance.mjs';
 import { javaQueries } from './java-queries.mjs';
+import { javaStartup, verifyStartupLogs } from './java-startup.mjs';
 import { sourceActions, verifyJavaLogs } from './source-actions.mjs';
 import { pickerPerformance } from './picker-performance.mjs';
 import { workspaceOpening } from './workspace-opening.mjs';
@@ -26,6 +27,7 @@ export const desktopCases = {
   wings: { run: (context) => pickerPerformance(context, 'wings') },
   hullmods: { run: (context) => pickerPerformance(context, 'hullmods') },
   'java-queries': { run: javaQueries },
+  'java-startup': { run: javaStartup, afterClose: verifyStartupLogs },
   sources: {
     run: async ({ launch, fixture, check, artifacts, options }) => {
       if (options.mod) throw Error('--mod applies to measurement suites');

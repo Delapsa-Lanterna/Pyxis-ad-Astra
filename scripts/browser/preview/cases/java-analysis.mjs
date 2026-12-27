@@ -23,7 +23,18 @@ export async function verifyJavaAnalysis(page, artifacts) {
       await card.screenshot({ path: join(artifacts, `${theme}-${width}.png`), animations: 'disabled' });
       const bounds = await card.boundingBox();
       assert.ok(bounds && bounds.width > 0 && bounds.width <= width);
-      checks.push({ theme, width, bounds });
+      await page.evaluate(() => Reflect.get(globalThis, 'browserWorkspace').javaAnalysis.publish({ installation: 'incompatible' }));
+      const install = card.getByRole('button', { name: '安装匹配版本', exact: true });
+      await install.waitFor();
+      await card.getByText(/组件清单与当前要求不一致/).waitFor();
+      assert.ok(await install.isEnabled());
+      assert.ok(await card.getByRole('button', { name: '移除组件', exact: true }).isDisabled());
+      assert.ok(await card.getByRole('button', { name: '环境自检', exact: true }).isDisabled());
+      assert.ok(await card.evaluate((node) => node.scrollWidth <= node.clientWidth));
+      await card.screenshot({ path: join(artifacts, `mismatch-${theme}-${width}.png`), animations: 'disabled' });
+      await page.evaluate(() => Reflect.get(globalThis, 'browserWorkspace').javaAnalysis.publish({ installation: 'missing' }));
+      await card.getByRole('button', { name: '下载安装', exact: true }).waitFor();
+      checks.push({ theme, width, bounds, installations: ['missing', 'incompatible'] });
     }
   await page.setViewportSize({ width: 1280, height: 1000 });
   const started = performance.now();
