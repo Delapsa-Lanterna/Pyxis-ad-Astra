@@ -39,7 +39,8 @@ export function retainedVariantInteger(
     layer === undefined
       ? original(record, [key], false, jointReplacement(draft) ?? jointObject(draft))
       : field(record.variantLayers?.[layer], key);
-  return exact?.kind === 'integer' && projectJsonValue(exact) === number;
+  // Integer sources retain all signed 64 bits in text. The largest double below 2^63 is also in range.
+  return (exact?.kind === 'integer' || (exact?.kind === 'float' && number < 2 ** 63)) && projectJsonValue(exact) === number;
 }
 
 export function variantOrder(

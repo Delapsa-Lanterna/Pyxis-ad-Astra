@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CsvTableKey, CsvValidationContext, JointEditSnapshot } from '@/shared/types';
 import { createShipSpec, createWeaponSpec, createDefaultVariant, createDefaultSkin } from '@/domain/entity-write/spec-construction';
 import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
+import { floatBits } from '@/domain/schema/game-number';
 import { fixtureCsvRecord, fixtureJointSnapshot, fixtureSpecRecord } from '@/test/fixtures/joint-edit/joint-record';
 import { csvDraftRow, csvTableIndex } from '@/test/fixtures/csv-row';
 import { jointObject, createJointProblemFilter } from '@/domain/joint-edit';
@@ -161,6 +162,25 @@ describe('joint file validation', () => {
     expect(JSON.stringify(snapshot)).toBe(before);
     await validateJointFiles(snapshot, {});
     expect(reads.context).toHaveBeenCalledTimes(3);
+  });
+  it.each([
+    [2 ** 53, true],
+    [2 ** 63 - 1024, true],
+    [2 ** 63, false],
+    [1e25, false],
+  ] as const)('checks the signed range of a retained integral double %s', async (fluxVents, accepted) => {
+    const snapshot = variantJointFixture();
+    const record = snapshot.records.find((item) => item.key === 'variant')!;
+    const value = { ...jointObject(record.value), fluxVents };
+    record.value = { state: 'present', value };
+    record.document!.content = { kind: 'object', value: [['fluxVents', { kind: 'float', value: floatBits(fluxVents) }]] };
+    const check = async (next: number) => {
+      const variant = { state: 'present' as const, value: { ...value, fluxVents: next, displayName: 'Edited' } };
+      const issues = await validateJointFiles(snapshot, { variant }, undefined, [], snapshot);
+      return issues.filter((issue) => issue.severity === 'error' && issue.location?.field === 'fluxVents');
+    };
+    expect(await check(fluxVents)).toHaveLength(accepted ? 0 : 1);
+    expect(await check(2 ** 54)).toHaveLength(1);
   });
   it.each(['local', 'inherited', 'replacement'])('validates a retained %s Long without allowing new unsafe input', async (kind) => {
     const snapshot = variantJointFixture();
