@@ -46,17 +46,23 @@ Windows 上的 `build.ps1`、`build.bat`、`npm.cmd run build` 和 Tauri 构建�
 2. 在 `src-tauri/src/external/` 的共用清单和分派入口登记一次，交付命令帮助、工具发现、参数和权限。适配器负责协议和进程寿命。
 3. 使用同一份发布程序比较两个入口的正常结果、诊断、权限拒绝和桌面结果。写入还须覆盖审阅后内容变化、取消或断连、实际落盘与关联文件复核。
 
+完整验收需要 Node.js、Python 3、Windows PowerShell 5.1、PowerShell 7 和 `cmd.exe` 在 `PATH` 中可用。按下文的 Java 分析构建说明设置 `JAVA_HOME` 并运行 `npm.cmd run build:java-analysis`，确认生成 `src-tauri/target/java-analysis/jdt-dependencies.zip`，再按上文构建发布程序。
+
+两个版本的官方 MCP 客户端安装到本次验收专用的临时目录。以下命令在同一个 PowerShell 会话中执行，每步成功后再执行下一步。
+
 ```powershell
+$env:JAVA_PROJECT_TEST_JAVA = Join-Path $env:JAVA_HOME 'bin/java.exe'
+$env:PYXIS_MCP_SDK_ROOT = Join-Path $env:TEMP ('pyxis-sdk-' + [guid]::NewGuid())
+npm.cmd install --prefix $env:PYXIS_MCP_SDK_ROOT --ignore-scripts --no-save --package-lock=false --no-fund --no-audit '@modelcontextprotocol/sdk@1.32.3' '@modelcontextprotocol/client@2.6.0'
 npm.cmd run test:external -- --dry-run
 npm.cmd run test:external
-node scripts/external/run.mjs --suite changes
 npm.cmd run build:desktop
-npm.cmd run test:desktop -- --suite external
+npm.cmd run test:desktop -- --suite external --isolated-desktop
 ```
 
-独立套件使用隔离项目与用户目录。桌面协作套件通过真实窗口检查菜单、未保存输入、跨进程提案、文件历史和退出释放。构建与测试环境见下文的桌面测试和 Java 分析说明。
+独立套件使用隔离项目与用户目录。`--dry-run` 打印套件、程序路径和样本目录位置。完整验收要求报告中 `pass` 与 `resourcesReleased` 均为 `true`，且 `acceptance` 的 `javaAnalysis`、`javaBuildAndDeploy`、`clients`、`hosts` 均为 `executed`。缺少所需环境时，相应项为 `restricted`，命令以非零状态退出。使用 `node scripts/external/run.mjs --suite changes` 等命令单独排查时，未选择的项目为 `skipped`。
 
-独立套件的 Java 检查始终验证权限和组件异常。设置 `JAVA_PROJECT_TEST_JAVA` 为 JDK 17 的 `java.exe` 可追加真实构建与部署。运行 `npm.cmd run build:java-analysis` 准备离线包后还会检查定义、引用和诊断。结果的 `java` 字段逐项记录通过或缺少的条件。
+桌面协作套件通过真实窗口检查菜单、未保存输入、跨进程提案、文件历史和退出释放，报告位置见下文的桌面测试说明。完成验收后可清理本次 `PYXIS_MCP_SDK_ROOT` 指向的临时目录。
 
 ## AI 辅助开发
 
@@ -251,7 +257,7 @@ JSON 与 Markdown 报告包含场景参数、可执行文件及脚本哈希、�
 
 ### 构建与启动
 
-Java 宿主重建使用完整 JDK 17 和 Maven，`JAVA_HOME` 指定 JDK。
+Java 宿主重建使用完整 JDK 17 和 Maven，`JAVA_HOME` 指定 [版本清单](src-tauri/java-analysis/versions.json) 中 `buildJdk` 对应的 JDK。
 
 ```powershell
 npm.cmd run build:java-analysis
