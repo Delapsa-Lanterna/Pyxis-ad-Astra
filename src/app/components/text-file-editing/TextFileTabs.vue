@@ -51,7 +51,8 @@
   </nav>
 </template>
 <script setup lang="ts">
-import { computed, onMounted, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from 'vue';
+import { computed, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from 'vue';
+import { useTabStrip } from '@/shared/runtime/use-tab-strip';
 import type { useTextFiles } from '@/app/composables/text-file-editing/use-text-files';
 import { useContextMenuScope } from '@/app/composables/use-context-menu';
 import { pathBelongsToRoot, relativePathFromRoot } from '@/shared/lib/paths';
@@ -142,18 +143,7 @@ let frame = 0,
 function status(file: TextFile) {
   return fileTabStatus(file.dirty.value, Boolean(file.problem.value), file.session.savingStatus.value, file.readOnly);
 }
-function revealTab() {
-  const area = list.value;
-  const selected = area?.querySelector<HTMLElement>('[aria-selected="true"]')?.parentElement;
-  if (!area || !selected) return;
-  const bounds = selected.getBoundingClientRect(),
-    viewport = area.getBoundingClientRect();
-  if (bounds.left < viewport.left || bounds.width > viewport.width) area.scrollLeft += bounds.left - viewport.left;
-  else if (bounds.right > viewport.right) area.scrollLeft += bounds.right - viewport.right;
-}
-const observer = new ResizeObserver(revealTab);
-onMounted(() => observer.observe(list.value!));
-onScopeDispose(() => observer.disconnect());
+const { reveal: revealTab, wheel } = useTabStrip(list, '.mod-tab.active');
 // 文件仍逐一进入保存和同步集合。批量追加只合并标签名称和挂载，切换、改名与关闭立即交付。
 const shown = shallowRef<{ document: TextFile; name: string }[]>([]);
 let renderFrame = 0;
@@ -174,19 +164,6 @@ watch(
 );
 watch([shown, () => props.active], revealTab, { flush: 'post' });
 onScopeDispose(() => cancelAnimationFrame(renderFrame));
-function wheel(event: WheelEvent) {
-  const area = list.value!;
-  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.deltaX || area.scrollWidth <= area.clientWidth) return;
-  const left = area.scrollLeft;
-  const unit =
-    event.deltaMode === WheelEvent.DOM_DELTA_PAGE
-      ? area.clientWidth
-      : event.deltaMode === WheelEvent.DOM_DELTA_LINE
-        ? area.clientHeight
-        : 1;
-  area.scrollLeft += event.deltaY * unit;
-  if (area.scrollLeft !== left) event.preventDefault();
-}
 function dragOver(event: DragEvent, file: TextFile) {
   if (!dragged.value) return;
   const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect();

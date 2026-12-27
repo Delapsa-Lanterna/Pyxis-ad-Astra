@@ -91,6 +91,24 @@ export async function verifyGameLog(page, output) {
       .screenshot({ path: join(output, 'game-log-' + theme + '-' + width + '.png'), animations: 'disabled' });
     assert.ok(await log.evaluate((node) => node.scrollWidth === node.clientWidth && node.scrollHeight === node.clientHeight));
   }
+  const tabs = editor.getByRole('tablist', { name: '分析结果分类' });
+  const selected = tabs.getByRole('tab', { name: '游戏日志' });
+  await editor.getByRole('button', { name: '展开项目树', exact: true }).click();
+  await editor.getByRole('complementary', { name: '项目文件', exact: true }).waitFor();
+  const inView = () =>
+    selected.evaluate(async (el) => {
+      await new Promise((resolve) => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve)));
+      const pane = el.parentElement?.getBoundingClientRect();
+      const rect = el.getBoundingClientRect();
+      return !!pane && rect.left >= pane.left - 1 && rect.right <= pane.right + 1;
+    });
+  assert.equal(await inView(), true);
+  await tabs.dispatchEvent('wheel', { deltaY: -600 });
+  assert.equal(await inView(), false);
+  await tabs.dispatchEvent('wheel', { deltaY: 600 });
+  assert.equal(await inView(), true);
+  assert.equal(await selected.getAttribute('aria-selected'), 'true');
+  await editor.getByRole('button', { name: '收起项目树', exact: true }).click();
   assert.equal(await count('save_project'), writes);
   assert.equal(await count('read_game_log'), polls);
   await log.getByRole('button', { name: '继续' }).click();

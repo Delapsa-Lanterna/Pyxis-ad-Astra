@@ -1,7 +1,14 @@
 <template>
   <section v-if="panel" class="code-analysis-results ui-layout-row ui-layout-stack ui-layout-contained" aria-label="Java 分析结果">
     <header class="code-results-header ui-control-row ui-control-between">
-      <div ref="strip" class="code-results-tabs ui-control-row ui-content-scroll" role="tablist" aria-label="分析结果分类">
+      <div
+        ref="strip"
+        class="code-results-tabs ui-control-row ui-content-scroll"
+        role="tablist"
+        aria-label="分析结果分类"
+        @wheel="wheel"
+        @keydown="selectTab"
+      >
         <n-button
           v-for="tab in tabs"
           :key="tab.key"
@@ -105,6 +112,7 @@
 </template>
 <script setup lang="ts">
 import { computed, watch, useTemplateRef } from 'vue';
+import { useTabStrip } from '@/shared/runtime/use-tab-strip';
 import type { CodePanel, JavaLocation } from '@/shared/types';
 import JavaReferenceRows from './JavaReferenceRows.vue';
 import type { InputInst } from 'naive-ui';
@@ -125,15 +133,7 @@ const { analysis, actions, issueCount, refreshIssues, projectTools } = definePro
 const emit = defineEmits<{ close: []; open: [] }>();
 const selected = defineModel<CodePanel>('selected', { default: 'diagnostics' });
 const strip = useTemplateRef<HTMLElement>('strip');
-watch(
-  [selected, strip],
-  () => {
-    const tabs = strip.value;
-    if (tabs && tabs.scrollWidth > tabs.clientWidth)
-      tabs.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  },
-  { flush: 'post' },
-);
+const { wheel, reveal: revealSelected } = useTabStrip(strip, '[aria-selected=true]');
 useContextMenuScope({
   identity: () => selected.value + ':' + (analysis.current.value?.file ?? ''),
   canRefresh: () => selected.value === 'diagnostics',
@@ -155,6 +155,33 @@ const tabs = computed<{ key: CodePanel; label: string }[]>(() => [
     : []),
   { key: 'log' as const, label: '游戏日志' },
 ]);
+watch([selected, tabs], revealSelected, { flush: 'post' });
+function selectTab(event: KeyboardEvent) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
+  const items = tabs.value;
+  const index = items.findIndex((tab) => tab.key === selected.value);
+  const count = items.length;
+  let target: number;
+  switch (event.key) {
+    case 'Home':
+      target = 0;
+      break;
+    case 'End':
+      target = count - 1;
+      break;
+    case 'ArrowRight':
+      target = (index + 1) % count;
+      break;
+    case 'ArrowLeft':
+      target = (index + count - 1) % count;
+      break;
+    default:
+      return;
+  }
+  event.preventDefault();
+  selected.value = items[target]!.key;
+  strip.value!.querySelectorAll<HTMLElement>('[role=tab]')[target]!.focus();
+}
 defineExpose({ diagnostics: () => reveal('diagnostics'), reveal });
 function reveal(tab: CodePanel) {
   selected.value = tab;
