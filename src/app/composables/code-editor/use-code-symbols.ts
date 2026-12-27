@@ -52,7 +52,7 @@ export function useCodeSymbols(host: ReturnType<typeof useCodeEditorWindow>, ena
                 const { file, draft } = batch[i]!;
                 const symbols = result[i];
                 if (!symbols) {
-                  progress.large++;
+                  progress.large.push(file.path);
                   continue;
                 }
                 for (const symbol of symbols) {
@@ -84,7 +84,7 @@ export function useCodeSymbols(host: ReturnType<typeof useCodeEditorWindow>, ena
             items.value = entries;
             const messages: string[] = [];
             if (entries.length === limit) messages.push('已显示前 ' + limit + ' 项');
-            if (progress.large) messages.push('轻量或超限文件 ' + progress.large + ' 份');
+            if (progress.large.length) messages.push('轻量或超限文件 ' + progress.large.length + ' 份');
             const first = progress.problems[0];
             if (first) messages.push(progress.problems.length + ' 份读取失败，' + first.path + ' · ' + first.message);
             const catalogProblem = host.project.catalog.problem(request.scope);

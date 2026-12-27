@@ -178,3 +178,50 @@ it('navigates all expanded results and keeps omitted hits across folds and the s
   expect(search.canReview.value).toBe(false);
   expect(search.omitted.size).toBe(0);
 });
+
+it('keeps the same replacement boundary for a closed file, a clean tab and its draft, measured in UTF-8 bytes', async () => {
+  const { host, search, file } = await setup();
+  const path = 'M:/project/other.txt';
+  const edge = 'before\r\n' + '🪐'.repeat((4 * 1024 * 1024 - 8) / 4);
+  const large = edge + 'x';
+  mocks.read.mockResolvedValue([{ kind: 'large' }]);
+  search.options.scope = 'local';
+  async function snapshot() {
+    search.refresh();
+    await flushPromises();
+    return { count: search.selected.value, paths: search.groups.value.map((group) => group.file.path) };
+  }
+  const expected = { count: 2, paths: ['M:/project/live.txt'] };
+  expect(await snapshot()).toEqual(expected);
+  mocks.load.mockResolvedValueOnce({ path, text: large, entity: null, baseVersions: [] });
+  await host.openFiles([{ path }]);
+  const opened = host.active.value!;
+  expect(opened.dirty.value).toBe(false);
+  expect(await snapshot()).toEqual(expected);
+  expect(search.progress.value.large).toEqual([path]);
+  opened.setText(edge);
+  expect(await snapshot()).toEqual({ count: 3, paths: [path, ...expected.paths] });
+  expect(search.progress.value.large).toEqual([]);
+  search.review.value = true;
+  opened.setText(edge + '星🪐');
+  expect(search.review.value).toBe(false);
+  expect(await snapshot()).toEqual(expected);
+  search.review.value = true;
+  await search.apply();
+  expect(writeTextContent(file.document.content.value)).toBe('草稿🪐\r\nafter\rafter\n');
+  expect(writeTextContent(opened.document.content.value)).toBe(edge + '星🪐');
+  expect(file.undo()).toBe(true);
+  expect(writeTextContent(file.document.content.value)).toBe('草稿🪐\r\nbefore\rbefore\n');
+});
+
+it('identifies each omitted file by source and keeps it outside the applied batch', async () => {
+  mocks.read.mockResolvedValueOnce([{ kind: 'binary' }]).mockResolvedValueOnce([{ kind: 'large' }]);
+  const { search, host, file } = await setup();
+  expect(search.progress.value.binary).toEqual(['M:/project/other.txt']);
+  expect(search.progress.value.large).toEqual(['M:/ref/other.txt']);
+  expect(search.canReview.value).toBe(true);
+  search.review.value = true;
+  await search.apply();
+  expect(host.documents).toHaveLength(1);
+  expect(writeTextContent(file.document.content.value)).toBe('草稿🪐\r\nafter\rafter\n');
+});

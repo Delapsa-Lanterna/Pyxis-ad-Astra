@@ -78,6 +78,7 @@
     <span class="ui-text-muted ui-text-small" role="status">{{ status }}</span>
     <span v-if="message" class="ui-text-small" role="status">{{ message }}</span>
     <span v-if="problem" class="ui-notice" role="alert">{{ problem }}</span>
+    <CodeSkippedFiles :progress="progress" />
     <details v-if="progress.problems.length" class="ui-text-small ui-content-scroll">
       <summary>{{ progress.problems.length }} 份读取失败</summary>
       <p v-for="issue in progress.problems" :key="issue.path" class="ui-text-wrap">{{ issue.path }} · {{ issue.message }}</p>
@@ -145,6 +146,7 @@ import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import CodeToolButton from './CodeToolButton.vue';
 import CodeRows from './CodeRows.vue';
 import CodeReview from './CodeReview.vue';
+import CodeSkippedFiles from './CodeSkippedFiles.vue';
 
 const props = defineProps<{ host: ReturnType<typeof useCodeEditorWindow>; visible: boolean }>();
 const emit = defineEmits<{ close: []; focus: [] }>();
@@ -185,9 +187,7 @@ const status = computed(() => {
   return [
     busy.value ? '搜索中' : '',
     count.value + ' 处，' + groups.value.length + ' 份文件',
-    '已查 ' + stats.processed,
-    stats.binary ? '二进制 ' + stats.binary : '',
-    stats.large ? '超限 ' + stats.large : '',
+    '已查 ' + (stats.processed - stats.problems.length - stats.large.length - stats.binary.length),
   ]
     .filter(Boolean)
     .join(' · ');

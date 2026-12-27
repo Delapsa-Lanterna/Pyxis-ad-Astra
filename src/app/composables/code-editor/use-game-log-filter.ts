@@ -47,8 +47,8 @@ async function collectClasses(host: ScanHost, signal: AbortSignal) {
   const warnings = [
     host.project.catalog.problem('local'),
     first && progress.problems.length + ' 份读取失败，' + first.path + ' · ' + first.message,
-    progress.large && '超限文件 ' + progress.large + ' 份',
-    progress.binary && '二进制文件 ' + progress.binary + ' 份',
+    progress.large.length && '超限文件 ' + progress.large.length + ' 份',
+    progress.binary.length && '二进制文件 ' + progress.binary.length + ' 份',
   ].filter(Boolean);
   return { result, warning: warnings.join('，') };
 }

@@ -13,6 +13,7 @@
   >
     <div class="dialog-body ui-content-column">
       <p role="status">{{ total }} 处候选 · 已选 {{ selected }} 处。确认后生成关联草稿，可以一起撤销或保存。</p>
+      <CodeSkippedFiles :progress="progress" />
       <div class="ui-content-scroll code-review" ref="list">
         <div v-for="{ group, hit } of pageItems" :key="group.file.key + ':' + hit.from">
           <n-checkbox :disabled="applying" :checked="!omitted.has(hit)" @update:checked="$event ? omitted.delete(hit) : omitted.add(hit)">
@@ -41,8 +42,9 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef } from 'vue';
 import type { useProjectSearch } from '@/app/composables/code-editor/use-project-search';
+import CodeSkippedFiles from './CodeSkippedFiles.vue';
 const props = defineProps<{ search: ReturnType<typeof useProjectSearch> }>();
-const { changes, selected, omitted, canReview, apply, applying, review } = props.search;
+const { changes, selected, omitted, progress, canReview, apply, applying, review } = props.search;
 const candidates = computed(() => [...changes.value].flatMap(([group, hits]) => Array.from(hits, (hit) => ({ group, hit }))));
 const total = computed(() => candidates.value.length);
 const page = ref(0),

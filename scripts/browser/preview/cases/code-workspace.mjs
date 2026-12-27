@@ -9,6 +9,7 @@ export async function verifyCodeWorkspace(page, output) {
       project = workspace.projects[1];
     project.textFiles.set(project.manifest.modRoot + '/notes.txt', 'Sample text');
     project.textFiles.set(project.manifest.modRoot + '/data/linked.txt', 'a\r\nChanged text\rb\n');
+    project.textFiles.set(project.manifest.modRoot + '/data/over-limit.txt', 'Changed text' + '🪐'.repeat(1024 * 1024));
     project.textFiles.set(project.manifest.modRoot + '/build/excluded.txt', 'Changed text');
     project.textFiles.set(
       project.manifest.modRoot + '/data/matches.txt',
@@ -83,12 +84,25 @@ export async function verifyCodeWorkspace(page, output) {
   await find.fill('Changed text');
   await projectSearch.getByRole('textbox', { name: '项目替换为' }).fill('Edited');
   const preview = projectSearch.getByRole('button', { name: '预览替换 2 处' });
+  await preview.waitFor();
+  const skipped = projectSearch.locator('summary').filter({ hasText: /未搜索 \d+ 份文件/ });
+  await skipped.click();
+  await projectSearch.getByText(/over-limit\.txt.*4 MiB/).waitFor();
+  const omittedCount = await skipped.innerText();
+  await projectSearch.screenshot({ path: join(output, 'project-search-skipped.png'), animations: 'disabled' });
+  await skipped.click();
   await preview.click();
   const dialog = editor.locator('.app-dialog').filter({ hasText: '预览项目替换' });
+  const omissions = dialog.locator('summary').filter({ hasText: /未搜索 \d+ 份文件/ });
+  await omissions.click();
+  await dialog.getByText(/over-limit\.txt.*4 MiB/).waitFor();
+  assert.equal(await omissions.innerText(), omittedCount);
+  await dialog.screenshot({ path: join(output, 'project-review-skipped.png'), animations: 'disabled' });
   await dialog.getByRole('button', { name: '取消' }).click();
   await dialog.waitFor({ state: 'hidden' });
   assert.match(await surface.innerText(), /Changed text/);
   await preview.click();
+  await omissions.waitFor();
   await dialog.getByRole('button', { name: '确认替换 2 处' }).click();
   await dialog.waitFor({ state: 'hidden' });
   await projectSearch.getByText(/已修改 2 个草稿/).waitFor();
@@ -104,6 +118,13 @@ export async function verifyCodeWorkspace(page, output) {
       return ['notes.txt', 'data/linked.txt', 'build/excluded.txt'].map((path) => textFiles.get(manifest.modRoot + '/' + path));
     }),
     ['Edited', 'a\r\nEdited\rb\n', 'Changed text'],
+  );
+  assert.equal(
+    await page.evaluate(() => {
+      const { manifest, textFiles } = Reflect.get(globalThis, 'browserWorkspace').projects[1];
+      return textFiles.get(manifest.modRoot + '/data/over-limit.txt') === 'Changed text' + '🪐'.repeat(1024 * 1024);
+    }),
+    true,
   );
   await find.fill('GlassComet');
   const large = projectSearch.getByRole('button', { name: '预览替换 320 处' });
@@ -316,6 +337,10 @@ export async function verifyCodeWorkspace(page, output) {
         .screenshot({ path: join(output, `code-workspace-${theme}-${width}.png`), animations: 'disabled' });
     }
   return [
+    {
+      name: 'search and replacement preview identify skipped files and preserve their original contents through a linked save',
+      pass: true,
+    },
     { name: 'source and folder expansion reveal the first child by mouse and keyboard', pass: true },
     { name: 'project search cycles all results and retains omitted changes outside the viewport', pass: true },
     { name: 'configuration and form saves preserve file identity, source coordinates and final focus', pass: true },

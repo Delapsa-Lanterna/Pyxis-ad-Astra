@@ -29,12 +29,12 @@ export interface ScanItem {
 }
 export interface ScanProgress {
   processed: number;
-  binary: number;
-  large: number;
+  binary: string[];
+  large: string[];
   problems: { path: string; message: string }[];
 }
 export function scanProgress(): ScanProgress {
-  return { processed: 0, binary: 0, large: 0, problems: [] };
+  return { processed: 0, binary: [], large: [], problems: [] };
 }
 
 export function scanInputs(host: ScanHost, include?: (path: string) => boolean) {
@@ -48,6 +48,10 @@ export function scanInputs(host: ScanHost, include?: (path: string) => boolean) 
     return previous?.length === inputs.length && inputs.every((value, i) => value === previous[i]) ? previous : inputs;
   });
 }
+
+// 与原生读取的 DOCUMENT_BYTES 一致。已打开的正文按写回时的换行与 UTF-8 字节计算。
+const documentBytes = 4 * 1024 * 1024;
+const encoder = new TextEncoder();
 
 export async function scanCodeFiles(
   host: ScanHost,
@@ -73,9 +77,19 @@ export async function scanCodeFiles(
       const relative = relativePathFromRoot(owner.modRoot, path);
       if (!include(relative)) continue;
       signal.throwIfAborted();
-      const text = writeTextContent(document.document.content.value);
-      const file = { source: owner, relative, path, key, name: pathBasename(path), size: text.length };
       progress.processed++;
+      const content = document.document.content.value;
+      if (content.text.length > documentBytes) {
+        progress.large.push(path);
+        continue;
+      }
+      const text = writeTextContent(content);
+      const size = encoder.encode(text).length;
+      if (size > documentBytes) {
+        progress.large.push(path);
+        continue;
+      }
+      const file = { source: owner, relative, path, key, name: pathBasename(path), size };
       batch.push({ file, text, draft: document.dirty.value });
       if (batch.length === 16 && !(await consume(batch.splice(0)))) return;
     }
@@ -105,7 +119,7 @@ export async function scanCodeFiles(
       progress.processed++;
       if (doc.kind === 'text') batch.push({ file, text: doc.text, draft: false });
       else if (doc.kind === 'problem') progress.problems.push({ path: file.path, message: doc.diagnostic.message });
-      else progress[doc.kind]++;
+      else progress[doc.kind].push(file.path);
     }
     if (batch.length && !(await consume(batch))) return;
   }

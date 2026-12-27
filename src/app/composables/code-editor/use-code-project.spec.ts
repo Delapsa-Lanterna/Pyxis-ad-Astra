@@ -748,7 +748,7 @@ it('indexes drafts with pending paths once and reads only unshadowed source cont
       return true;
     },
   );
-  expect(progress).toEqual({ processed: 2, binary: 0, large: 0, problems: [] });
+  expect(progress).toEqual({ processed: 2, binary: [], large: [], problems: [] });
   expect(files).toEqual([
     ['M:/sample/src/Pending.java', '草稿🪐\r\n', true],
     ['M:/reference/src/Entry.java', 'Library', false],
@@ -787,7 +787,12 @@ it('consumes bounded prefixes, surfaces skips and discards a cancelled result', 
     [null, ['img', 'bad', 'valid']],
   ]);
   expect(consume).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ text: 'OK', draft: false })]);
-  expect(progress).toEqual({ processed: 4, large: 1, binary: 1, problems: [{ path: 'M:/Core/bad', message: 'not readable' }] });
+  expect(progress).toEqual({
+    processed: 4,
+    large: ['M:/Core/large'],
+    binary: ['M:/Core/img'],
+    problems: [{ path: 'M:/Core/bad', message: 'not readable' }],
+  });
   const controller = new AbortController();
   mocks.documents.mockImplementationOnce(async () => {
     controller.abort();
