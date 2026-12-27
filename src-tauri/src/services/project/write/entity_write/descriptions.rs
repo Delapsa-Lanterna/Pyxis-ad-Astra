@@ -164,26 +164,33 @@ pub(in crate::services::project) fn rename_description_row(
     Ok(true)
 }
 
+pub(in crate::services::project) struct DescriptionEdits {
+    pub table: CsvTableDraft,
+    pub moved: Vec<DescriptionRename>,
+}
+
 pub(in crate::services::project) fn prepare_description_renames(
     session: &ProjectSession,
     renames: &[DescriptionRename],
-) -> AppResult<Option<CsvTableDraft>> {
+) -> AppResult<Option<DescriptionEdits>> {
     if renames.is_empty() {
         return Ok(None);
     }
     let mut table = CsvTableDraft::read(session, CsvTableKey::Descriptions)?;
-    let mut changed = false;
+    let mut moved = Vec::new();
     for rename in renames {
-        changed |= rename_description_row(
+        if rename_description_row(
             session,
             &mut table,
             &rename.previous_id,
             &rename.next_id,
             rename.description_type,
-        )?;
+        )? {
+            moved.push(rename.clone());
+        }
     }
-    if !changed {
+    if moved.is_empty() {
         return Ok(None);
     }
-    Ok(Some(table))
+    Ok(Some(DescriptionEdits { table, moved }))
 }

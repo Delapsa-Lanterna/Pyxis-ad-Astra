@@ -304,6 +304,35 @@ pub(super) fn source_index(session: &ProjectSession, source: &str) -> AppResult<
     Ok(index)
 }
 
+/// Returns each non-local record that a publication would shadow, in source order.
+pub(in crate::services::project) fn overwritten_sources(
+    session: &mut ProjectSession,
+    name: &str,
+    id: &str,
+    description_type: Option<&str>,
+) -> AppResult<Vec<Value>> {
+    if session.references.is_empty() && !session.manifest.core_available {
+        return Ok(Vec::new());
+    }
+    let collection = Kind::try_from(name.to_owned()).map_err(invalid)?.0;
+    let mut hits = Vec::new();
+    visit(session, collection, "all", None, |origin, row| {
+        if origin.index == 0
+            || row.id != id && !(name == "mission" && row.id.trim() == id)
+            || description_type
+                .is_some_and(|kind| row.data.get("type").and_then(Value::as_str) != Some(kind))
+        {
+            return;
+        }
+        let mut hit = json!({"kind":name,"id":row.id,"source":origin.source(&row)});
+        if let Some(kind) = description_type {
+            hit["type"] = json!(kind);
+        }
+        hits.push(hit);
+    })?;
+    Ok(hits)
+}
+
 /// Visits the requested physical layers in priority order. Unavailable or ambiguous exact sources fail.
 pub(super) fn visit(
     session: &mut ProjectSession,

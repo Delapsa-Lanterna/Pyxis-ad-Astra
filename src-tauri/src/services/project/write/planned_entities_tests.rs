@@ -3,11 +3,11 @@ use crate::domain::entity_construction;
 use crate::io::FileChangeSetBuilder;
 use crate::models::AssociatedSpecCreateParams;
 use crate::parsers::game;
-use crate::services::project::open_reader_session;
 use crate::services::project::query::csv_validation::records;
 use crate::services::project::test_support::project_workspace;
 use crate::services::project::write::plan_sources;
-use crate::test_support::TestWorkspace;
+use crate::services::project::{self, open_reader_session};
+use crate::test_support::{TestWorkspace, isolated_test};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -67,7 +67,14 @@ fn fixture() -> (TestWorkspace, PathBuf, String) {
             "id,name,OPs\nold,One,1\n#disabled,Off,0\nother,Other,2\n",
         ),
         ("data/weapons/existing.wpn", "{id:'existing',extra:4}"),
-        ("data/weapons/old.wpn", "{id:'old',extra:6}"),
+        (
+            "data/weapons/old.wpn",
+            concat!(
+                "{id:'old',specClass:'beam',type:'ENERGY',size:'SMALL',extra:6,",
+                "turretSprite:'graphics/t.png',hardpointSprite:'graphics/h.png',",
+                "turretOffsets:[10,0],hardpointOffsets:[15,0],textureType:'SMOOTH'}",
+            ),
+        ),
         ("data/weapons/wrong.wpn", "{id:'different',extra:4}"),
         ("data/weapons/proj/bolt.proj", "{id:'bolt',width:1}"),
         (SKILLS, "id,name,order\n"),
@@ -165,6 +172,392 @@ fn create(kind: &str, id: &str, value: Value) -> Value {
     let mut operation = json!({"operation":"create","kind":kind,"id":id});
     operation["value"] = value;
     operation
+}
+
+fn linked_ship(from: &str, to: &str) -> Value {
+    let mut op = rename("ship", from, to);
+    op["associated"] = json!("overwrite");
+    op
+}
+
+fn ship_row(root: &Path) {
+    write(
+        root,
+        SHIPS,
+        "id,name,mass,shield type,hitpoints\nunit,First,3,NONE,10\n",
+    );
+}
+
+fn reference_project(root: &Path, reference: &Path) -> String {
+    write(
+        root,
+        "mod_info.json",
+        "{id:'local',name:'Local',version:'1',gameVersion:'1'}",
+    );
+    if !reference.join("mod_info.json").exists() {
+        write(
+            reference,
+            "mod_info.json",
+            "{id:'ref',name:'Reference',version:'1',gameVersion:'1'}",
+        );
+    }
+    let session = open_reader_session(root, None).unwrap().session_id;
+    let other = open_reader_session(reference, None).unwrap().session_id;
+    project::set_reference_order(vec![other.clone(), session.clone()]).unwrap();
+    project::set_reference_sources(&[other]).unwrap();
+    session
+}
+
+#[test]
+fn restoring_a_deleted_file_only_uses_active_preceding_layers() {
+    if isolated_test() {
+        return;
+    }
+    let work = project_workspace("restore_active_layer");
+    let root = work.join("local");
+    let reference = work.join("later");
+    let path = "data/weapons/proj/bolt.proj";
+    let fallback = "data/weapons/proj/parent.proj";
+    write(&root, path, "{id:'bolt',width:4}");
+    write(&reference, fallback, "{id:'bolt',width:6}");
+    write(
+        &root,
+        "data/weapons/existing.wpn",
+        "{id:'existing',projectileSpecId:'bolt'}",
+    );
+    write(&root, WEAPONS, "id,name,OPs\nexisting,Existing,3\n");
+    write(&work.join("starsector-core"), WEAPONS, "id,name,OPs\n");
+    write(&root, "mod_info.json", "{id:'local'}");
+    write(&reference, "mod_info.json", "{id:'peer'}");
+    let session = open_reader_session(&root, Some(&work)).unwrap().session_id;
+    let other = open_reader_session(&reference, Some(&work))
+        .unwrap()
+        .session_id;
+    project::set_reference_order(vec![other.clone(), session.clone()]).unwrap();
+    project::set_reference_sources(slice::from_ref(&other)).unwrap();
+    let operation = remove("projectile", "bolt");
+    let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+    let (review, _) = stage(&session, slice::from_ref(&operation), &mut builder).unwrap();
+    assert_eq!(review[0]["restoresSource"], fallback);
+    drop(builder);
+    project::set_reference_order(vec![session.clone(), other.clone()]).unwrap();
+    project::set_reference_sources(slice::from_ref(&other)).unwrap();
+    let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+    let error = stage(&session, &[operation], &mut builder).unwrap_err();
+    assert_eq!(error.code(), "csv.validation_failed");
+    assert!(builder.staged_changes().is_empty());
+    assert!(root.join(path).exists());
+    assert!(reference.join(fallback).exists());
+    drop(builder);
+    work.close().unwrap();
+}
+
+#[test]
+fn linked_specs_cannot_drop_required_values_from_the_original_path() {
+    if isolated_test() {
+        return;
+    }
+    let work = project_workspace("linked_sparse");
+    let root = work.join("local");
+    let reference = work.join("parent");
+    let path = "data/hulls/unit.ship";
+    let mut base = entity_construction::create_associated_spec(&AssociatedSpecCreateParams::Ship {
+        id: "unit".into(),
+        hull_name: "Base".into(),
+    });
+    base["spriteName"] = json!("graphics/test.png");
+    write(&reference, path, &base.to_string());
+    write(&root, path, "{hullName:'Patch'}");
+    ship_row(&root);
+    let session = reference_project(&root, &reference);
+    let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+    let mut results = Vec::new();
+    for operation in [
+        rename("shipSpec", "unit", "fresh"),
+        linked_ship("unit", "fresh"),
+    ] {
+        let error = stage(&session, &[operation], &mut builder).unwrap_err();
+        let fields = error
+            .field_problems()
+            .into_iter()
+            .map(|issue| issue.path)
+            .collect::<Vec<_>>();
+        for expected in ["spriteName", "width", "center[0]", "shieldRadius"] {
+            assert!(fields.iter().any(|f| f == expected), "{fields:?}");
+        }
+        results.push(fields);
+        assert!(builder.staged_changes().is_empty());
+    }
+    assert_eq!(results[0], results[1]);
+    assert_eq!(
+        fs::read_to_string(root.join(path)).unwrap(),
+        "{hullName:'Patch'}"
+    );
+    assert_eq!(
+        fs::read_to_string(reference.join(path)).unwrap(),
+        base.to_string()
+    );
+    drop(builder);
+    work.close().unwrap();
+}
+
+#[test]
+fn linked_specs_cannot_publish_an_incomplete_creation_template() {
+    let work = project_workspace("linked_template");
+    write(&work, SHIPS, "id,name,mass,shield type,hitpoints\n");
+    let session = open_reader_session(&work, None).unwrap().session_id;
+    let fields = json!({"name":"Fresh","mass":3,"shield type":"NONE","hitpoints":100});
+    let mut creation = create("ship", "fresh", fields.clone());
+    creation["associated"] = json!("overwrite");
+    let mut builder = FileChangeSetBuilder::new(&work).unwrap();
+    let error = stage(&session, &[creation], &mut builder).unwrap_err();
+    assert!(
+        error
+            .field_problems()
+            .iter()
+            .any(|problem| problem.path == "spriteName")
+    );
+    assert!(builder.staged_changes().is_empty());
+    let mut explicit =
+        entity_construction::create_associated_spec(&AssociatedSpecCreateParams::Ship {
+            id: "fresh".into(),
+            hull_name: "Fresh".into(),
+        });
+    explicit["spriteName"] = json!("graphics/ship.png");
+    stage(
+        &session,
+        &[
+            create("ship", "fresh", fields),
+            create("shipSpec", "fresh", explicit),
+        ],
+        &mut builder,
+    )
+    .unwrap();
+    assert_eq!(
+        document(&builder, "data/hulls/fresh.ship")["spriteName"],
+        "graphics/ship.png"
+    );
+    assert!(after(&builder, SHIPS).contains("fresh,Fresh"));
+    drop(builder);
+    work.close().unwrap();
+}
+
+#[test]
+fn linked_specs_request_permission_when_only_the_identity_changes() {
+    if isolated_test() {
+        return;
+    }
+    let work = project_workspace("linked_shadow");
+    let root = work.join("local");
+    let reference = work.join("parent");
+    ship_row(&root);
+    write(
+        &root,
+        "data/hulls/fresh.ship",
+        "{hullId:'unit',hullName:'Unit'}",
+    );
+    let shadow = "data/hulls/alias.ship";
+    write(&reference, shadow, "{hullId:'fresh',hullName:'Taken'}");
+    let session = reference_project(&root, &reference);
+    for mut op in [
+        rename("shipSpec", "unit", "fresh"),
+        linked_ship("unit", "fresh"),
+    ] {
+        let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+        let error = stage(&session, slice::from_ref(&op), &mut builder).unwrap_err();
+        assert!(error.to_string().contains("allowOverwrite"), "{error}");
+        assert!(builder.staged_changes().is_empty());
+        op["allowOverwrite"] = json!(true);
+        let (checks, _) = stage(&session, &[op], &mut builder).unwrap();
+        assert!(
+            checks[0]["overwrites"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(shadow))
+        );
+        let record = &checks[0]["overwrittenRecords"][0];
+        assert_eq!(record["source"]["path"], shadow);
+        assert_eq!(record["source"]["modId"], "ref");
+        assert_eq!(record["id"], "fresh");
+        assert_eq!(
+            document(&builder, "data/hulls/fresh.ship")["hullId"],
+            "fresh"
+        );
+    }
+    work.close().unwrap();
+}
+
+#[test]
+fn linked_specs_still_require_the_final_id_to_equal_the_requested_id_with_permission() {
+    if isolated_test() {
+        return;
+    }
+    let work = project_workspace("linked_hidden");
+    let root = work.join("local");
+    let reference = work.join("parent");
+    ship_row(&root);
+    write(
+        &root,
+        "data/hulls/unit.ship",
+        "{hullId:'unit',hullName:'Unit'}",
+    );
+    write(
+        &reference,
+        "mod_info.json",
+        "{id:'ref',name:'Ref',version:'1',replace:['data/hulls/fresh.ship']}",
+    );
+    write(
+        &reference,
+        "data/hulls/fresh.ship",
+        "{hullId:'other',hullName:'Other'}",
+    );
+    let session = reference_project(&root, &reference);
+    for mut op in [
+        rename("shipSpec", "unit", "fresh"),
+        linked_ship("unit", "fresh"),
+    ] {
+        let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+        op["allowOverwrite"] = json!(true);
+        let error = stage(&session, &[op], &mut builder).unwrap_err();
+        assert!(error.to_string().contains("identity"), "{error}");
+        assert!(builder.staged_changes().is_empty());
+    }
+    work.close().unwrap();
+}
+
+#[test]
+fn linked_reviews_only_claim_description_rows_that_move() {
+    let work = project_workspace("linked_review");
+    write(
+        &work,
+        SHIPS,
+        "id,name,mass,shield type,hitpoints\na,One,3,NONE,10\nb,Two,3,NONE,10\n",
+    );
+    write(&work, "data/hulls/a.ship", "{hullId:'a',hullName:'One'}");
+    write(
+        &work,
+        "data/hulls/b.ship",
+        "{hullId:'b',hullName:'Two',descriptionId:'mine'}",
+    );
+    write(
+        &work,
+        DESCRIPTIONS,
+        "id,type,text1\na,SHIP,First\nmine,SHIP,Second\nb,WEAPON,Other\n",
+    );
+    let session = open_reader_session(&work, None).unwrap().session_id;
+    let a = linked_ship("a", "aa");
+    let b = linked_ship("b", "bb");
+    for ops in [vec![b.clone()], vec![a.clone(), b.clone()], vec![b, a]] {
+        let mut builder = FileChangeSetBuilder::new(&work).unwrap();
+        let (review, _) = stage(&session, &ops, &mut builder).unwrap();
+        for (check, op) in review.iter().zip(ops.iter()) {
+            let paths = check["affectedPaths"].as_array().unwrap();
+            assert_eq!(
+                paths.contains(&json!(DESCRIPTIONS)),
+                op["id"] == "a",
+                "{review:?}"
+            );
+            assert!(paths.contains(&json!(SHIPS)));
+        }
+        if ops.len() == 2 {
+            assert_eq!(
+                after(&builder, DESCRIPTIONS),
+                "id,type,text1\naa,SHIP,First\nmine,SHIP,Second\nb,WEAPON,Other\n"
+            );
+        }
+    }
+    work.close().unwrap();
+}
+
+#[test]
+fn linked_reviews_cover_referenced_missions_and_only_the_matching_description_type() {
+    if isolated_test() {
+        return;
+    }
+    let work = project_workspace("linked_reference");
+    let root = work.join("local");
+    let reference = work.join("parent");
+    ship_row(&root);
+    write(
+        &root,
+        "data/hulls/unit.ship",
+        "{hullId:'unit',hullName:'Unit'}",
+    );
+    write(&root, DESCRIPTIONS, "id,type,text1\nunit,SHIP,First\n");
+    let parent = "id,type,text1\nfresh,SHIP,External\nother,WEAPON,Other\n";
+    write(&reference, DESCRIPTIONS, parent);
+    for (dir, name) in [(&root, "old"), (&reference, "intro")] {
+        write(dir, MISSIONS, &format!("mission,name\n{name},Story\n"));
+        write(
+            dir,
+            &format!("data/missions/{name}/descriptor.json"),
+            "{title:'Title'}",
+        );
+        write(
+            dir,
+            &format!("data/missions/{name}/mission_text.txt"),
+            "Story",
+        );
+    }
+    let session = reference_project(&root, &reference);
+    for (mut op, expected) in [
+        (
+            create(
+                "mission",
+                "intro",
+                json!({"descriptor":{"title":"Intro"},"text":{"content":"Story"},"list":{"name":"Local"}}),
+            ),
+            MISSIONS,
+        ),
+        (rename("mission", "old", "intro"), MISSIONS),
+        (rename("shipSpec", "unit", "fresh"), DESCRIPTIONS),
+        (linked_ship("unit", "fresh"), DESCRIPTIONS),
+    ] {
+        let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+        let error = stage(&session, slice::from_ref(&op), &mut builder).unwrap_err();
+        assert!(
+            error.to_string().contains("allowOverwrite"),
+            "{op}: {error}"
+        );
+        assert!(builder.staged_changes().is_empty());
+        op["allowOverwrite"] = json!(true);
+        let (review, _) = stage(&session, &[op], &mut builder).unwrap();
+        assert!(
+            review[0]["overwrites"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(expected))
+        );
+        assert!(
+            review[0]["affectedPaths"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(expected))
+        );
+        let shadow = &review[0]["overwrittenRecords"][0];
+        assert_eq!(shadow["source"]["path"], expected);
+        assert_eq!(shadow["source"]["modId"], "ref");
+        if expected == DESCRIPTIONS {
+            assert_eq!(shadow["type"], "SHIP");
+            assert_eq!(
+                review[0]["descriptionRename"],
+                json!({"before":"unit","after":"fresh","type":"SHIP"})
+            );
+        }
+    }
+    let mut builder = FileChangeSetBuilder::new(&root).unwrap();
+    let (review, _) = stage(&session, &[linked_ship("unit", "other")], &mut builder).unwrap();
+    assert!(review[0].get("overwrites").is_none());
+    assert_eq!(
+        after(&builder, DESCRIPTIONS),
+        "id,type,text1\nother,SHIP,First\n"
+    );
+    assert_eq!(
+        fs::read_to_string(reference.join(DESCRIPTIONS)).unwrap(),
+        parent
+    );
+    drop(builder);
+    work.close().unwrap();
 }
 
 #[test]
@@ -553,7 +946,19 @@ fn groups_table_rows_and_supports_read_overwrite_and_delete_associations() {
     read["associated"] = json!("overwrite");
     assert!(stage(&session, &[read.clone()], &mut builder).is_err());
     read["allowOverwrite"] = json!(true);
-    let (reviews, _) = stage(&session, &[read], &mut builder).unwrap();
+    let error = stage(&session, &[read], &mut builder).unwrap_err();
+    assert!(
+        error
+            .field_problems()
+            .iter()
+            .any(|problem| problem.path == "projectileSpecId")
+    );
+    assert!(builder.staged_changes().is_empty());
+    let mut replacement = rename("weapon", "old", "existing");
+    replacement["associated"] = json!("overwrite");
+    replacement["allowOverwrite"] = json!(true);
+    let (reviews, _) = stage(&session, &[replacement], &mut builder).unwrap();
+    assert_eq!(document(&builder, "data/weapons/existing.wpn")["extra"], 6);
     assert_eq!(reviews[0]["allowOverwrite"], true);
     assert_eq!(
         document(&builder, "data/weapons/existing.wpn")["id"],
@@ -573,6 +978,8 @@ fn requires_permission_for_an_implicit_inherited_csv_override() {
     operation["allowOverwrite"] = json!(true);
     let (review, _) = stage(&session, &[operation], &mut builder).unwrap();
     assert_eq!(review[0]["overwrites"], json!([SHIPS]));
+    assert_eq!(review[0]["overwrittenRecords"][0]["source"]["kind"], "core");
+    assert_eq!(review[0]["overwrittenRecords"][0]["id"], "occupied");
     assert!(after(&builder, SHIPS).contains("occupied,First"));
     drop(builder);
     work.close().unwrap();

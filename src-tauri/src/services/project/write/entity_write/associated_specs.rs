@@ -22,11 +22,16 @@ use serde_json::Value;
 use std::path::Path;
 use std::sync::Arc;
 
+pub(in crate::services::project) struct AssociatedDocument {
+    pub previous: Option<Arc<JsonSource>>,
+    pub current: Arc<JsonSource>,
+}
+
 pub(in crate::services::project) struct StagedAssociatedSpec {
     pub identity: EntityIdentityChange,
     pub description_rename: Option<DescriptionRename>,
     pub read_record: Option<LoadedSpecRecord>,
-    pub document: Option<Arc<JsonSource>>,
+    pub document: Option<AssociatedDocument>,
 }
 fn id(source: &JsonSource, field: &str, path: &str) -> String {
     source
@@ -157,7 +162,10 @@ pub(in crate::services::project) fn stage_associated_spec(
                         "关联目标 ID 不匹配",
                     ));
                 }
-                document = Some(source.clone());
+                document = Some(AssociatedDocument {
+                    previous: None,
+                    current: source.clone(),
+                });
                 read_record = Some(LoadedSpecRecord {
                     id: next.into(),
                     location: resolution.destination.location.clone(),
@@ -165,6 +173,7 @@ pub(in crate::services::project) fn stage_associated_spec(
                     document: source,
                 });
             } else {
+                let mut previous = None;
                 let source = if let Some(original) = original {
                     let source = Arc::new(io::read_json_file(Path::new(&original.location.path))?);
                     if id(&source, definition.id_field, &original.location.path) != target.id {
@@ -180,6 +189,7 @@ pub(in crate::services::project) fn stage_associated_spec(
                         &source.content.to_json()?,
                     );
                     let draft = rename_document(&source, definition.id_field, next)?;
+                    previous = Some(source);
                     draft.save(if options.preserve_structure {
                         SaveLayout::PreserveStructure
                     } else {
@@ -225,7 +235,10 @@ pub(in crate::services::project) fn stage_associated_spec(
                 } else {
                     builder.text_file(&relative, Some(source.text.to_string()))?;
                 }
-                document = Some(source);
+                document = Some(AssociatedDocument {
+                    previous,
+                    current: source,
+                });
             }
             if !moved
                 && let Some(original) = resolution.original.as_ref().filter(|file| {

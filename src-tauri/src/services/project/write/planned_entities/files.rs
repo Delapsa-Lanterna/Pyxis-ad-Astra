@@ -2,7 +2,7 @@ use super::{Action, Batch, Operation, invalid};
 use crate::domain::{entity_definitions, json_composition, misc_config, schema};
 use crate::errors::{AppError, AppResult};
 use crate::io;
-use crate::models::file_content::{JsonWrite, SaveLayout};
+use crate::models::file_content::{JsonSource, JsonWrite, SaveLayout};
 use crate::models::{
     EntityEditTarget, EntityKind, EntityTargetState, JsonComposition, JsonWriteOptions,
 };
@@ -19,6 +19,43 @@ pub(super) fn create_document(value: &Value) -> AppResult<JsonWrite> {
         target: prepared.target,
         layout: SaveLayout::Expanded,
     })
+}
+
+/// The destination's effective identity and required fields must match whether a file
+/// was requested by its own ID or as part of editing its registration.
+pub(super) fn checked_spec(
+    kind: EntityKind,
+    next: &str,
+    composition: &JsonComposition,
+    local: &Value,
+    original: Option<(&JsonSource, &JsonComposition)>,
+) -> AppResult<Value> {
+    let field = entity_definitions::entity_spec_definition(kind)
+        .expect("file kind")
+        .id_field;
+    let effective = json_composition::compose_game_json(composition, local)?;
+    if effective[field] != next {
+        return Err(invalid(format!(
+            "The effective identity in {field} is hidden by another source (expected {next})"
+        )));
+    }
+    // Indexed documents have dedicated validation in their save path.
+    if !matches!(
+        kind,
+        EntityKind::Variant | EntityKind::Skin | EntityKind::Faction
+    ) {
+        let definition = parsers::bundled_schema(schema::entity_schema_id(kind));
+        let baseline;
+        let prior = if let Some((source, previous)) = original {
+            let data = source.content.to_json()?;
+            baseline = json_composition::compose_game_json(previous, &data)?;
+            Some((&baseline, content::has_local_id(kind, &data)))
+        } else {
+            None
+        };
+        schema::validate_document_change(definition, prior, &effective, true)?;
+    }
+    Ok(effective)
 }
 
 impl Batch {
@@ -77,29 +114,14 @@ impl Batch {
             let draft = associated_specs::rename_document(&source, field, op.next)?;
             (draft.request(SaveLayout::PreserveStructure), Some(source))
         };
-        let local = request.content.to_json()?;
-        let effective = json_composition::compose_game_json(composition, &local)?;
-        if effective[field] != op.next {
-            return Err(invalid(
-                "The effective identity is hidden by another source",
-            ));
-        }
-        // These save paths have additional editor-specific rules in stage_entity_files.
-        if !matches!(
+        let prior = original.as_deref().zip(previous);
+        let effective = checked_spec(
             kind,
-            EntityKind::Variant | EntityKind::Skin | EntityKind::Faction
-        ) {
-            let definition = parsers::bundled_schema(schema::entity_schema_id(kind));
-            let baseline;
-            let prior = if let Some(source) = original {
-                let data = source.content.to_json()?;
-                baseline = json_composition::compose_game_json(previous.expect("rename"), &data)?;
-                Some((&baseline, content::has_local_id(kind, &data)))
-            } else {
-                None
-            };
-            schema::validate_document_change(definition, prior, &effective, true)?;
-        }
+            op.next,
+            composition,
+            &request.content.to_json()?,
+            prior,
+        )?;
         Ok((request, effective))
     }
 
@@ -161,6 +183,7 @@ impl Batch {
             review["inherits"] = json!(true);
         }
         if kind == EntityKind::Mission {
+            op.review_sources(&mut self.session, &mut review, "mission", None)?;
             let identity = self.save_mission(op, before)?;
             self.identities.push(identity);
             return Ok(review);
@@ -172,6 +195,9 @@ impl Batch {
                 && (op.action == Action::Create || path != &before.write.rel_path))
         {
             op.overwrite(&mut review, shadow.as_deref().unwrap_or(path))?;
+            if shadow.is_some() {
+                op.review_sources(&mut self.session, &mut review, op.kind, None)?;
+            }
         }
         let (request, effective) =
             self.spec_request(op, &before, previous.as_ref(), &composition)?;
@@ -210,6 +236,9 @@ impl Batch {
                 staged,
                 &options,
             )?;
+            if let Some(rename) = &staged.description {
+                op.review_description(&mut self.session, &mut review, rename)?;
+            }
             for output in staged.outputs {
                 self.queue_table(output)?;
             }

@@ -40,6 +40,7 @@ struct Batch {
     builder: FileChangeSetBuilder,
     targets: Targets,
     available: BTreeMap<EntityKind, BTreeMap<String, String>>,
+    restorable: BTreeMap<EntityKind, BTreeMap<String, String>>,
     review: Vec<Value>,
     identities: Vec<EntityIdentityChange>,
     tables: Vec<(CsvTableKey, PreparedCsvTable)>,
@@ -55,8 +56,13 @@ impl Batch {
     }
 
     fn remove_spec(&mut self, kind: EntityKind, id: &str, review: &mut Value) -> AppResult<()> {
-        let fallback = if let Some(relative) = self.available_path(kind, id)? {
-            let mut composition = self.targets.composition(&self.session, &relative)?;
+        // Ownership conflicts include every enabled Mod. A fallback must actually
+        // provide this document at the current project's position in the load order.
+        if let Entry::Vacant(entry) = self.restorable.entry(kind) {
+            entry.insert(entities::inherited_composable_paths(&self.session, kind)?);
+        }
+        let fallback = if let Some(relative) = self.restorable[&kind].get(id) {
+            let mut composition = self.targets.composition(&self.session, relative)?;
             composition.replace = false;
             review["restoresSource"] = json!(relative);
             Some(json_composition::compose_game_json(
@@ -191,6 +197,7 @@ pub(in crate::services) fn stage(
         builder: FileChangeSetBuilder::new(builder.root())?,
         targets: Targets::default(),
         available: BTreeMap::new(),
+        restorable: BTreeMap::new(),
         review: vec![Value::Null; operations.len()],
         identities: Vec::new(),
         tables: Vec::new(),

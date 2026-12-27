@@ -1,8 +1,12 @@
-use super::entity_write::{associated_specs, descriptions, replace_paths};
+use super::entity_write::{
+    associated_specs::{self, AssociatedDocument},
+    descriptions::{self, DescriptionRename},
+    replace_paths,
+};
 use crate::domain::csv_column_order;
 use crate::errors::{AppError, AppResult};
 use crate::io::{self, FileChangeSetBuilder, FsRootBoundary};
-use crate::models::file_content::{JsonSource, SaveLayout};
+use crate::models::file_content::SaveLayout;
 use crate::models::{
     AssociatedSpecWrite, CsvRowKeyMapping, CsvRowOrderEntry, CsvRowPatch, CsvRowPatchAction,
     CsvRowRecord, CsvSave, CsvSavedRows, CsvTableCreate, CsvTableKey, CsvTableRowsRead,
@@ -183,6 +187,7 @@ pub fn save_csv_patch_snapshot(
         description,
         prepared,
         documents,
+        ..
     } = stage_csv_patch(
         &mut session,
         &mut builder,
@@ -211,9 +216,10 @@ pub fn save_csv_patch_snapshot(
 pub(super) struct PreparedPatch {
     mapping: Vec<CsvRowKeyMapping>,
     pub identities: Vec<EntityIdentityChange>,
-    pub documents: Vec<Option<Arc<JsonSource>>>,
+    pub documents: Vec<Option<AssociatedDocument>>,
     read: Vec<(EntityKind, LoadedSpecRecord, FileVersion)>,
     pub description: Option<PreparedCsvTable>,
+    pub moved_descriptions: Vec<DescriptionRename>,
     pub prepared: PreparedCsvTable,
 }
 
@@ -294,8 +300,11 @@ pub(super) fn stage_csv_patch(
         csv_tables::ensure_registered_table_rows(session, CsvTableKey::Descriptions)?;
         descriptions::prepare_description_renames(session, &renames)?
     };
+    let mut moved_descriptions = Vec::new();
     let description = description
-        .map(|draft| {
+        .map(|edits| {
+            moved_descriptions = edits.moved;
+            let draft = edits.table;
             let actual = draft.output(SaveLayout::PreserveStructure)?;
             builder.text_file(
                 model::csv_table_spec(CsvTableKey::Descriptions).rel_path,
@@ -326,6 +335,7 @@ pub(super) fn stage_csv_patch(
         }
     }
     Ok(PreparedPatch {
+        moved_descriptions,
         mapping,
         identities,
         read,

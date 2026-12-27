@@ -570,10 +570,10 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
                     change.description_type,
                 )?;
             }
-        } else if let Some(table) =
+        } else if let Some(edits) =
             descriptions::prepare_description_renames(&session, &description_changes)?
         {
-            tables.insert(CsvTableKey::Descriptions, table);
+            tables.insert(CsvTableKey::Descriptions, edits.table);
         }
     }
     let mut outputs = BTreeMap::new();

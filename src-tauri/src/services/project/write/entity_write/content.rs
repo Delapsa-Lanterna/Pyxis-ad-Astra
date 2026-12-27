@@ -415,6 +415,7 @@ pub(super) fn write_entity_file<T>(
 pub(in crate::services::project) struct PreparedEntity {
     pub identity: EntityIdentityChange,
     pub outputs: Vec<PreparedCsvTable>,
+    pub description: Option<DescriptionRename>,
     document: JsonSource,
 }
 
@@ -425,10 +426,12 @@ pub(in crate::services::project) fn stage_associations(
     options: &JsonWriteOptions,
 ) -> AppResult<PreparedEntity> {
     let mut tables = staged.linked_csv.into_iter().collect::<Vec<_>>();
+    let mut description = None;
     if let Some(rename) = staged.description_rename {
         csv_tables::ensure_registered_table_rows(session, CsvTableKey::Descriptions)?;
-        if let Some(table) = descriptions::prepare_description_renames(session, &[rename])? {
-            tables.push((CsvTableKey::Descriptions, table));
+        if let Some(edits) = descriptions::prepare_description_renames(session, &[rename])? {
+            description = edits.moved.into_iter().next();
+            tables.push((CsvTableKey::Descriptions, edits.table));
         }
     }
     variant_references::stage_variant_parents(
@@ -448,6 +451,7 @@ pub(in crate::services::project) fn stage_associations(
     }
     replace_paths::stage_replace_paths(builder, options)?;
     Ok(PreparedEntity {
+        description,
         document: staged.document,
         identity: staged.identity,
         outputs,

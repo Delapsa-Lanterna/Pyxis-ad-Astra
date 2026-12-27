@@ -2,7 +2,9 @@ use super::invalid;
 use crate::domain::{entity_definitions, entity_identity};
 use crate::errors::AppResult;
 use crate::models::{CsvTableKey, EntityKind};
+use crate::services::project::model::ProjectSession;
 use crate::services::project::query::external_records;
+use crate::services::project::write::entity_write::descriptions::DescriptionRename;
 use serde_json::{Map, Value, json};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -164,6 +166,53 @@ impl<'a> Operation<'a> {
             review["keepFilename"] = json!(true);
         }
         review
+    }
+
+    pub fn review_sources(
+        &self,
+        session: &mut ProjectSession,
+        review: &mut Value,
+        kind: &str,
+        description_type: Option<&str>,
+    ) -> AppResult<()> {
+        let records =
+            external_records::overwritten_sources(session, kind, self.next, description_type)?;
+        if records.is_empty() {
+            return Ok(());
+        }
+        for record in &records {
+            self.overwrite(
+                review,
+                record["source"]["path"]
+                    .as_str()
+                    .expect("physical source path"),
+            )?;
+        }
+        review
+            .as_object_mut()
+            .expect("review")
+            .entry("overwrittenRecords")
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+            .expect("overwritten records")
+            .extend(records);
+        Ok(())
+    }
+
+    pub fn review_description(
+        &self,
+        session: &mut ProjectSession,
+        review: &mut Value,
+        rename: &DescriptionRename,
+    ) -> AppResult<()> {
+        self.review_sources(
+            session,
+            review,
+            "description",
+            Some(rename.description_type),
+        )?;
+        review["descriptionRename"] = json!({"type":rename.description_type,"before":rename.previous_id,"after":rename.next_id});
+        Ok(())
     }
 
     pub fn overwrite(&self, review: &mut Value, path: &str) -> AppResult<()> {

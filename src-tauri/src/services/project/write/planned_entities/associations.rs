@@ -120,7 +120,7 @@ impl Batch {
             if exists && !same && op.action == Action::Rename {
                 self.targets.get(&mut self.session, name, op.next)?;
             }
-            let inherited = if read || exists {
+            let inherited = if read {
                 None
             } else {
                 self.available_path(kind, op.next)?
@@ -128,8 +128,12 @@ impl Batch {
             let layers = self.targets.composition(&self.session, path)?;
             let review = &mut self.review[op.index];
             review["associatedPath"] = json!(path);
-            if !read && !same && (exists || inherited.is_some() || !layers.layers.is_empty()) {
-                op.overwrite(review, inherited.as_deref().unwrap_or(path))?;
+            if let Some(inherited) = inherited {
+                op.overwrite(review, &inherited)?;
+                op.review_sources(&mut self.session, review, name, None)?;
+            }
+            if !read && !same && (exists || !layers.layers.is_empty()) {
+                op.overwrite(review, path)?;
             }
             if let Some(file) = original {
                 review["associatedOriginal"] = json!(file.location.rel_path);
