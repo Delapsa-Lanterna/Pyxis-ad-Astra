@@ -457,7 +457,7 @@ impl Filter {
             Operator::Eq | Operator::Ne => {
                 let equal = if self.value.is_number() {
                     let operand = number(&self.value).expect("JSON number");
-                    number(&value).is_some_and(|actual| actual.compare(operand).is_eq())
+                    number(&value).is_some_and(|actual| actual.compare(&operand).is_eq())
                 } else {
                     *value == self.value
                 };
@@ -471,7 +471,7 @@ impl Filter {
                     return false;
                 };
                 let expected = number(&self.value).expect("validated numeric comparison");
-                let order = actual.compare(expected);
+                let order = actual.compare(&expected);
                 match self.operator {
                     Operator::Gt => order.is_gt(),
                     Operator::Gte => order.is_ge(),
@@ -499,7 +499,7 @@ impl Sort {
         };
         // Numeric and textual domains have a fixed relative order to keep mixed columns transitive.
         let order = match (number(left), number(right)) {
-            (Some(a), Some(b)) => a.compare(b),
+            (Some(a), Some(b)) => a.compare(&b),
             (Some(_), None) => Ordering::Less,
             (None, Some(_)) => Ordering::Greater,
             (None, None) => match (left.as_str(), right.as_str()) {

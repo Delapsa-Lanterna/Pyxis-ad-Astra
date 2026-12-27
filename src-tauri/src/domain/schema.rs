@@ -65,10 +65,23 @@ pub(crate) fn numeric_literal(raw: &str) -> Option<f64> {
 
 /// Preserve exact integers when filtering, ordering or checking a write precondition.
 /// The raw cell remains authoritative even when a floating column accepts the value.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) enum Numeric {
     Integer(i128),
+    // Only integral text beyond i128 needs a string. Digits are canonical:
+    // a possible minus sign, no exponent and no leading zeroes.
+    Large(Box<str>),
     Float(f64),
+}
+
+fn compare_digits(a: &str, b: &str) -> Ordering {
+    let order = a.len().cmp(&b.len()).then_with(|| a.cmp(b));
+    match (a.starts_with('-'), b.starts_with('-')) {
+        (true, true) => order.reverse(),
+        (false, false) => order,
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+    }
 }
 
 impl Numeric {
@@ -83,31 +96,52 @@ impl Numeric {
     }
 
     pub(crate) fn field(raw: &str, parsed: f64) -> Self {
-        let integer = raw
-            .parse::<u64>()
-            .ok()
-            .map(i128::from)
-            .or_else(|| field_integer(raw, parsed).map(i128::from));
-        integer.map_or(Self::Float(parsed), Self::Integer)
-    }
-
-    pub(crate) fn compare(self, other: Self) -> Ordering {
-        match (self, other) {
-            (Self::Integer(a), Self::Integer(b)) => a.cmp(&b),
-            (Self::Float(a), Self::Float(b)) => a.partial_cmp(&b).expect("finite values"),
-            // Individual integers fit i64 or u64. Saturating an even larger float at an
-            // i128 endpoint still orders it correctly. Compare the fraction only on ties.
-            (Self::Integer(a), Self::Float(b)) => a
-                .cmp(&(b as i128))
-                .then_with(|| 0.0_f64.partial_cmp(&b.fract()).expect("finite fraction")),
-            (Self::Float(_), Self::Integer(_)) => other.compare(self).reverse(),
+        if let Ok(integer) = raw.parse::<i128>() {
+            return Self::Integer(integer);
+        }
+        if hexadecimal(raw) {
+            return field_integer(raw, parsed)
+                .map_or(Self::Float(parsed), |n| Self::Integer(n.into()));
+        }
+        let Some(digits) = decimal_integer(raw) else {
+            return Self::Float(parsed);
+        };
+        match digits.parse::<i128>() {
+            Ok(value) => Self::Integer(value),
+            Err(_) => Self::Large(digits.into_boxed_str()),
         }
     }
 
-    pub(crate) fn double(self) -> f64 {
+    pub(crate) fn compare(&self, other: &Self) -> Ordering {
+        match (self, other) {
+            (Self::Integer(a), Self::Integer(b)) => a.cmp(b),
+            (Self::Float(a), Self::Float(b)) => a.partial_cmp(b).expect("finite values"),
+            (Self::Large(a), Self::Large(b)) => compare_digits(a, b),
+            (Self::Large(a), Self::Integer(_)) => {
+                if a.starts_with('-') {
+                    Ordering::Less
+                } else {
+                    Ordering::Greater
+                }
+            }
+            // Every f64 with this many digits is already integral. Formatting
+            // with zero fractional digits exposes the exact binary value.
+            (Self::Large(a), Self::Float(b)) => compare_digits(a, &format!("{b:.0}")),
+            (Self::Integer(_), Self::Float(b)) if *b >= -(i128::MIN as f64) => Ordering::Less,
+            (Self::Integer(_), Self::Float(b)) if *b < i128::MIN as f64 => Ordering::Greater,
+            (Self::Integer(a), Self::Float(b)) => a
+                .cmp(&(*b as i128))
+                .then_with(|| 0.0_f64.partial_cmp(&b.fract()).expect("finite fraction")),
+            (Self::Integer(_) | Self::Float(_), Self::Large(_))
+            | (Self::Float(_), Self::Integer(_)) => other.compare(self).reverse(),
+        }
+    }
+
+    pub(crate) fn double(&self) -> f64 {
         match self {
-            Self::Integer(n) => n as f64,
-            Self::Float(n) => n,
+            Self::Integer(n) => *n as f64,
+            Self::Float(n) => *n,
+            Self::Large(n) => n.parse().expect("finite decimal integer"),
         }
     }
 }
@@ -130,7 +164,7 @@ pub(crate) fn field_integer(raw: &str, parsed: f64) -> Option<i64> {
         (parsed.fract() == 0.0 && parsed >= i64::MIN as f64 && parsed < 9223372036854775808.0)
             .then_some(parsed as i64)
     } else {
-        decimal_integer(raw)
+        decimal_integer(raw)?.parse().ok()
     }
 }
 
@@ -172,7 +206,7 @@ impl ScalarRule {
     }
 }
 
-fn decimal_integer(raw: &str) -> Option<i64> {
+fn decimal_integer(raw: &str) -> Option<String> {
     let negative = raw.starts_with('-');
     let raw = raw.trim_prefix(['+', '-']);
     let (mantissa, exponent) = raw
@@ -191,7 +225,7 @@ fn decimal_integer(raw: &str) -> Option<i64> {
     let scale = exponent.checked_sub(fraction.len() as i64)?;
     let trimmed = digits.trim_start_matches('0');
     if trimmed.is_empty() {
-        return Some(0);
+        return Some("0".into());
     }
     digits = trimmed.to_owned();
     if scale < 0 {
@@ -201,7 +235,8 @@ fn decimal_integer(raw: &str) -> Option<i64> {
         }
         digits.truncate(digits.len() - count);
     } else {
-        if scale > 19 || digits.len() + scale as usize > 19 {
+        // A finite f64 input can have at most 309 digits before the point.
+        if scale > 308 || digits.len() + scale as usize > 309 {
             return None;
         }
         digits.extend(iter::repeat_n('0', scale as usize));
@@ -209,7 +244,7 @@ fn decimal_integer(raw: &str) -> Option<i64> {
     if negative {
         digits.insert(0, '-');
     }
-    number::integer(&digits, 10, i64::MIN, i64::MAX)
+    Some(digits)
 }
 
 fn input_error(message: &str) -> AppError {

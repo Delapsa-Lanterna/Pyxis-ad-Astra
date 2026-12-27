@@ -50,7 +50,7 @@ impl Scalar {
                     && column.check(text).is_ok_and(|parsed| {
                         parsed.is_some_and(|parsed| {
                             Numeric::field(field_literal(text), parsed)
-                                .compare(Numeric::json_number(value))
+                                .compare(&Numeric::json_number(value))
                                 .is_eq()
                         })
                     })
