@@ -21,6 +21,38 @@ describe('Spec schema validation', () => {
     expect(check(value, true).map((issue) => issue.path)).toEqual([path]);
     expect(check({}, true)).toEqual([]);
   });
+  it('checks physical coordinate arrays, including every additional launch and firing point', () => {
+    for (const value of [{ 0: 3, 1: 4 }, '3,4', [2], [0, 2, 4], null]) {
+      expect(shipSpecIssues({ moduleAnchor: value }, true).map((issue) => issue.path)).toEqual(['moduleAnchor']);
+      expect(projectileSpecIssues({ center: value }, true).map((issue) => issue.path)).toEqual(['center']);
+    }
+    const locations: JsonValue[] = [0, 1, 2, 3, 4, 5];
+    const ship = { weaponSlots: [{ type: 'LAUNCH_BAY', locations }] };
+    expect(shipSpecIssues(ship, true)).toEqual([]);
+    expect(weaponSpecIssues({ turretOffsets: locations }, true)).toEqual([]);
+    for (let index = 0; index < locations.length; index++) {
+      locations[index] = 'invalid';
+      expect(shipSpecIssues(ship, true).map((issue) => issue.path)).toEqual([`weaponSlots[0].locations[${index}]`]);
+      expect(weaponSpecIssues({ turretOffsets: locations }, true).map((issue) => issue.path)).toEqual([`turretOffsets[${index}]`]);
+      locations[index] = index;
+    }
+    locations[5] = '1e40';
+    expect(shipSpecIssues(ship, true).map((issue) => issue.path)).toEqual(['weaponSlots[0].locations[5]']);
+    expect(weaponSpecIssues({ turretOffsets: locations }, true).map((issue) => issue.path)).toEqual(['turretOffsets[5]']);
+    locations.pop();
+    expect(shipSpecIssues(ship, true).map((issue) => issue.path)).toEqual(['weaponSlots[0].locations']);
+    expect(weaponSpecIssues({ hardpointOffsets: locations }, true).map((issue) => issue.path)).toEqual(['hardpointOffsets']);
+  });
+  it('reports the shared projectile condition once and retains unrelated physical fields', () => {
+    expect(
+      projectileSpecIssues({ specClass: 'projectile', glowRadius: 'bad', hitGlowRadius: 'bad' }, true).map((issue) => issue.path),
+    ).toEqual(['glowRadius', 'hitGlowRadius']);
+  });
+  it('identifies orphaned builtin weapon mappings without changing their keys', () => {
+    const ship = { weaponSlots: [{ id: 'new', type: 'BUILT_IN' }], builtInWeapons: { 'old.key': 'laser' } };
+    expect(shipSpecIssues(ship, true).map((issue) => issue.path)).toEqual(['builtInWeapons["old.key"]']);
+    expect(ship.builtInWeapons).toEqual({ 'old.key': 'laser' });
+  });
   it('applies partial omission rules inside structured spec values', () => {
     expect(shipSpecIssues({ weaponSlots: [{ type: 'BALLISTIC' }], engineSlots: [{ style: 'CUSTOM' }] }, true)).toEqual([]);
     expect(weaponSpecIssues({ muzzleFlashSpec: {} }, true)).toEqual([]);
@@ -28,9 +60,9 @@ describe('Spec schema validation', () => {
   });
   it('checks raw bounds items with their declared numeric rule', () => {
     const ship = { ...createShipSpec('bounds-fixture'), spriteName: 'graphics/fixture.png' };
-    for (const bounds of [[], [0, 0], [0, 0, 2.625], [0, 0, '7e1', -2]])
+    for (const bounds of [[], [0, 0], [0, 0, 2.625, -1], [0, 0, '7e1', -2]])
       expect(shipSpecIssues({ ...ship, bounds }).filter((issue) => issue.path.startsWith('bounds'))).toEqual([]);
-    for (const bounds of ['invalid', [0, 0, 'invalid', 2], [null, 0]])
+    for (const bounds of ['invalid', [0, 0, 'invalid', 2], [null, 0], [0, 0, 2.625], [5, 1e40]])
       expect(shipSpecIssues({ ...ship, bounds }).some((issue) => issue.path.startsWith('bounds'))).toBe(true);
   });
   it.each([

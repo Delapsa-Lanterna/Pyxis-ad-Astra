@@ -4,8 +4,7 @@ import { specSchema, specSections } from '@/domain/spec-editor/spec-schemas';
 import { fieldLocations, type SpecFieldLocation } from '@/domain/spec-editor/spec-fields';
 import { weaponAnglesKey, weaponOffsetsKey } from '@/shared/lib/starsector/weapon-sprite-fields';
 import { projectWeaponBarrels } from './spec-weapon-editing';
-import { specFieldsIssues } from '@/domain/spec-editor/spec-validation';
-import { schemaDocumentIssues, schemaFieldIssues } from '@/domain/schema/schema-validation';
+import { schemaDocumentIssues, schemaFieldIssues, schemaFieldsIssues } from '@/domain/schema/schema-validation';
 const schema = specSchema('spec-weapon');
 export const WEAPON_OBJECT_FIELDS = {
   muzzleFlashSpec: schema.definitions!.muzzleFlashSpec!.nested!,
@@ -41,7 +40,7 @@ export function weaponSpecIssues(weapon: RowData, partial = false) {
       .flatMap((field) => schemaFieldIssues(field, weapon[field.key], field.key, partial, weapon)),
     ...Object.entries(WEAPON_OBJECT_FIELDS).flatMap(([key, fields]) =>
       isRowData(weapon[key])
-        ? specFieldsIssues(fields, weapon[key], `${key}.`, partial)
+        ? schemaFieldsIssues(fields, weapon[key], `${key}.`, partial)
         : schemaFieldIssues({ ...schema.definitions![key]!, nested: undefined }, weapon[key], key, partial, weapon),
     ),
   ];

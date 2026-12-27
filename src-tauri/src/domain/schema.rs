@@ -349,7 +349,11 @@ fn problem(field: &Value, path: &str, message: &str) -> FieldProblem {
         severity: "error".into(),
         code: field["issueCode"]
             .as_str()
-            .unwrap_or("config.shape_invalid")
+            .unwrap_or(if field.get("coordinate").is_some() {
+                "spec.coordinate_invalid"
+            } else {
+                "config.shape_invalid"
+            })
             .into(),
         path: path.into(),
         message: format!(
@@ -416,6 +420,23 @@ pub(crate) fn weapon_save_rules(schema: &Value) -> &[Value] {
         .expect("bundled weapon rules")
 }
 
+pub(crate) fn retain_changed_issues(
+    issues: &mut Vec<FieldProblem>,
+    before: &Value,
+    after: &Value,
+    previous: Vec<FieldProblem>,
+) {
+    let keys = previous
+        .iter()
+        .map(|item| (&item.path, &item.code, &item.message))
+        .collect::<HashSet<_>>();
+    issues.retain(|issue| {
+        !keys.contains(&(&issue.path, &issue.code, &issue.message))
+            || field_path(&issue.path)
+                .is_none_or(|keys| value_at(before, &keys) != value_at(after, &keys))
+    });
+}
+
 /// New documents must pass all checks. Only unchanged errors may survive an edit.
 /// A sparse file can become complete when a rename or replacement writes its first local ID.
 pub(crate) fn validate_document_change(
@@ -428,13 +449,12 @@ pub(crate) fn validate_document_change(
     if !issues.is_empty()
         && let Some((before, was_complete)) = before
     {
-        let previous = document_issues(schema, before, was_complete);
-        issues.retain(|issue| {
-            !previous.iter().any(|old| {
-                old.path == issue.path && old.code == issue.code && old.message == issue.message
-            }) || field_path(&issue.path)
-                .is_none_or(|keys| value_at(before, &keys) != value_at(after, &keys))
-        });
+        retain_changed_issues(
+            &mut issues,
+            before,
+            after,
+            document_issues(schema, before, was_complete),
+        );
     }
     if schema["id"] == "spec-weapon"
         && let Some(code) = weapon_save_rules(schema)
@@ -540,6 +560,12 @@ pub fn document_issues(schema: &Value, data: &Value, complete: bool) -> Vec<Fiel
         .collect::<Vec<_>>();
     inspect_fields(&fields, data, "", complete, &mut issues);
     inspect_spec_definitions(schema, data, complete, &mut issues);
+    if issues.len() > 1 {
+        let mut seen = HashSet::new();
+        issues.retain(|item| {
+            seen.insert((item.path.clone(), item.code.clone(), item.message.clone()))
+        });
+    }
     issues
 }
 
@@ -568,6 +594,36 @@ fn inspect_fields(
                         })
                 }),
         );
+        if matches!(field["coordinate"].as_str(), Some("point" | "points"))
+            && let Some((name, suffix)) = key.rsplit_once('[')
+            && let Some(source) = read_path(data, name)
+        {
+            let multiple = field["coordinate"] == "points";
+            let offset = usize::from(suffix == "1]");
+            if let Some(items) = source
+                .as_array()
+                .filter(|v| v.len() >= 2 && v.len().is_multiple_of(2) && (multiple || v.len() == 2))
+            {
+                for (i, item) in items.iter().enumerate().skip(offset).step_by(2) {
+                    inspect(
+                        &effective,
+                        Some(item),
+                        &format!("{prefix}{name}[{i}]"),
+                        complete,
+                        data,
+                        issues,
+                    );
+                }
+            } else if offset == 0 {
+                let message = if multiple {
+                    "应按横、纵坐标成对填写"
+                } else {
+                    "应填写一组横、纵坐标"
+                };
+                issues.push(problem(field, &format!("{prefix}{name}"), message));
+            }
+            continue;
+        }
         inspect(
             &effective,
             read_path(data, key),
@@ -662,6 +718,19 @@ fn inspect_spec_definitions(
                         data,
                         issues,
                     );
+                }
+            }
+            if (complete || data["weaponSlots"].is_array())
+                && let Some(weapons) = data["builtInWeapons"].as_object()
+            {
+                for id in weapons.keys().filter(|key| !seen.contains(key.as_str())) {
+                    let mut issue = problem(
+                        &definitions["builtInWeapons"],
+                        &format!("builtInWeapons[{}]", Value::String(id.clone())),
+                        &format!("内置武器找不到槽位 {id}，请同时修改槽位 ID 和对应的武器记录"),
+                    );
+                    issue.code = "spec.builtin_slot_missing".into();
+                    issues.push(issue);
                 }
             }
         }
@@ -798,6 +867,25 @@ fn inspect(
         "array" | "string-array" | "tag-select" | "color-rgb" | "color-rgba" => {
             let items = value.as_array().expect("array shape");
             count(field, path, items.len(), complete, issues);
+            if field["coordinate"] == "points"
+                && !items.len().is_multiple_of(2)
+                && items.len() as u64 >= field["minEntries"].as_u64().unwrap_or(0)
+            {
+                let mut coordinates = field.clone();
+                coordinates
+                    .as_object_mut()
+                    .expect("coordinate list")
+                    .remove("issueMessage");
+                coordinates
+                    .as_object_mut()
+                    .expect("coordinate list")
+                    .remove("issueCode");
+                issues.push(problem(
+                    &coordinates,
+                    path,
+                    "请补齐最后一个点的纵坐标，或删除多出的数值",
+                ));
+            }
             let kind = field["type"].as_str().expect("array type");
             if kind.starts_with("color-")
                 && (items.len() != if kind == "color-rgb" { 3 } else { 4 }
@@ -842,8 +930,15 @@ fn inspect(
                 minimum: field["min"].as_f64(),
                 maximum: field["max"].as_f64(),
             };
-            if rule.prepare(&input).is_err() {
-                issues.push(problem(field, path, "数值不符合字段定义"));
+            match rule.prepare(&input) {
+                Err(_) => issues.push(problem(field, path, "数值不符合字段定义")),
+                Ok(prepared)
+                    if field.get("coordinate").is_some()
+                        && matches!(prepared.value,FileValue::Float(value) if !(value as f32).is_finite()) =>
+                {
+                    issues.push(problem(field, path, "坐标超出游戏数值范围"))
+                }
+                Ok(_) => {}
             }
         }
         "enum"
@@ -914,6 +1009,99 @@ mod tests {
                 .iter()
                 .all(|issue| issue["location"]["path"] == "fixture.json")
         );
+    }
+
+    #[test]
+    fn indexed_coordinates_require_arrays_and_every_launch_port_is_checked() {
+        let ship = parsers::bundled_schema("spec-ship");
+        let projectile = parsers::bundled_schema("spec-projectile");
+        let weapon = parsers::bundled_schema("spec-weapon");
+        for (schema, data, expected) in [
+            (ship, json!({"center":{"0":1,"1":2}}), "center"),
+            (ship, json!({"moduleAnchor":[0,1e40]}), "moduleAnchor[1]"),
+            (
+                weapon,
+                json!({"hardpointOffsets":[1,2,"0x1p+128",4]}),
+                "hardpointOffsets[2]",
+            ),
+            (ship, json!({"shieldCenter":[4]}), "shieldCenter"),
+            (ship, json!({"moduleAnchor":"0,0"}), "moduleAnchor"),
+            (ship, json!({"bounds":[0,1,2]}), "bounds"),
+            (
+                ship,
+                json!({"engineSlots":[{"location":[1,2,3]}]}),
+                "engineSlots[0].location",
+            ),
+            (projectile, json!({"size":{"0":1,"1":2}}), "size"),
+            (
+                projectile,
+                json!({"engineSlots":[{"loc":false}]}),
+                "engineSlots[0].loc",
+            ),
+            (weapon, json!({"turretOffsets":[1,2,3]}), "turretOffsets"),
+            (
+                weapon,
+                json!({"hardpointOffsets":[1,2,"x",4]}),
+                "hardpointOffsets[2]",
+            ),
+            (
+                ship,
+                json!({"weaponSlots":[{"type":"LAUNCH_BAY","locations":[1,2,3]}]}),
+                "weaponSlots[0].locations",
+            ),
+        ] {
+            let issues = document_issues(schema, &data, false);
+            assert!(
+                issues.iter().any(|issue| issue.path == expected),
+                "{data}: {issues:?}"
+            );
+        }
+        let mut valid = json!({"weaponSlots":[{"type":"LAUNCH_BAY","locations":[1,2,3,4,5,6]}]});
+        assert!(document_issues(ship, &valid, false).is_empty());
+        for i in 0..6 {
+            let point = &mut valid["weaponSlots"][0]["locations"][i];
+            let old = point.take();
+            *point = json!("outside");
+            let issues = document_issues(ship, &valid, false);
+            assert_eq!(issues.len(), 1);
+            assert_eq!(issues[0].path, format!("weaponSlots[0].locations[{i}]"));
+            valid["weaponSlots"][0]["locations"][i] = old;
+        }
+        assert!(document_issues(weapon, &json!({"turretOffsets":[0,0,1,2,3,4]}), false).is_empty());
+    }
+
+    #[test]
+    fn a_shared_projectile_constraint_reports_once_per_physical_field() {
+        let schema = parsers::bundled_schema("spec-projectile");
+        let issues = document_issues(
+            schema,
+            &json!({"specClass":"projectile","glowRadius":"bad","hitGlowRadius":"bad"}),
+            false,
+        );
+        let paths = issues
+            .iter()
+            .map(|problem| problem.path.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(paths, ["glowRadius", "hitGlowRadius"]);
+    }
+
+    #[test]
+    fn renaming_a_slot_requires_its_builtin_weapon_to_move_in_the_same_document() {
+        let schema = parsers::bundled_schema("spec-ship");
+        let original =
+            json!({"weaponSlots":[{"id":"A.1","type":"BUILT_IN"}],"builtInWeapons":{"A.1":"gun"}});
+        let mut changed = original.clone();
+        changed["weaponSlots"][0]["id"] = json!("B");
+        let error = validate_document_change(schema, Some((&original, false)), &changed, false)
+            .unwrap_err();
+        assert_eq!(error.field_problems()[0].path, "builtInWeapons[\"A.1\"]");
+        changed["builtInWeapons"] = json!({"B":"gun"});
+        validate_document_change(schema, Some((&original, false)), &changed, false).unwrap();
+        let mut unrelated = changed.clone();
+        unrelated["builtInWeapons"]["extra"] = json!("sample");
+        let mut renamed = unrelated.clone();
+        renamed["hullName"] = json!("New");
+        validate_document_change(schema, Some((&unrelated, false)), &renamed, false).unwrap();
     }
 
     #[test]
@@ -992,13 +1180,15 @@ mod tests {
         for value in [
             json!([]),
             json!([0, 0]),
-            json!([0, 0, 2.625]),
+            json!([0, 0, 2.625, 0]),
             json!([0, 0, "7e1", -2]),
         ] {
             validate_field(bounds, &value, "bounds", true).unwrap();
         }
         for value in [
             json!("invalid"),
+            json!([0, 0, 2.625]),
+            json!([0, 1e40]),
             json!([0, 0, "invalid", 2]),
             json!([null, 0]),
         ] {

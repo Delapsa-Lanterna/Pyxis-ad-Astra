@@ -2,8 +2,7 @@ import type { RowData } from '@/shared/types';
 import { isRowData } from '@/shared/lib/row-data';
 import { specSchema, specSections } from '@/domain/spec-editor/spec-schemas';
 import { fieldLocations, engineFieldLocations, type SpecFieldLocation } from '@/domain/spec-editor/spec-fields';
-import { specFieldsIssues } from '@/domain/spec-editor/spec-validation';
-import { schemaDocumentIssues, schemaFieldIssues } from '@/domain/schema/schema-validation';
+import { schemaDocumentIssues, schemaFieldIssues, schemaFieldsIssues } from '@/domain/schema/schema-validation';
 const schema = specSchema('spec-projectile');
 export const EXPLOSION_FIELDS = schema.definitions!.explosion!.nested!;
 export const MISSILE_ENGINE_FIELDS = schema.definitions!.engine!.nested!;
@@ -22,7 +21,7 @@ export function projectileSpecIssues(projectile: RowData, partial = false) {
   return [
     ...schemaDocumentIssues(schema, projectile, partial),
     ...(isRowData(projectile.explosionSpec)
-      ? specFieldsIssues(EXPLOSION_FIELDS, projectile.explosionSpec, 'explosionSpec.', partial)
+      ? schemaFieldsIssues(EXPLOSION_FIELDS, projectile.explosionSpec, 'explosionSpec.', partial)
       : schemaFieldIssues(
           { ...schema.definitions!.explosion!, nested: undefined },
           projectile.explosionSpec,
@@ -34,9 +33,9 @@ export function projectileSpecIssues(projectile: RowData, partial = false) {
     ...engines.flatMap((engine, index) =>
       isRowData(engine)
         ? [
-            ...specFieldsIssues(MISSILE_ENGINE_FIELDS, engine, `engineSlots[${index}].`, partial),
+            ...schemaFieldsIssues(MISSILE_ENGINE_FIELDS, engine, `engineSlots[${index}].`, partial),
             ...(engine.style === 'CUSTOM'
-              ? specFieldsIssues(PROJECTILE_CUSTOM_ENGINE_FIELDS, engine, `engineSlots[${index}].`, partial)
+              ? schemaFieldsIssues(PROJECTILE_CUSTOM_ENGINE_FIELDS, engine, `engineSlots[${index}].`, partial)
               : []),
           ]
         : [],

@@ -294,3 +294,28 @@ it('preserves string presence, complete collection counts and positional deletio
   const schema = parseFileSchema('deletion', { $schema: 'pyxis-ad-astra/field-schema/v1', id: 'deletion', root });
   expect(schema.root).toEqual(root);
 });
+
+it('accepts coordinate declarations only on numeric axes and lists of points', () => {
+  function parse(key: string, type: string, coordinate: string) {
+    return parseFileSchema('sample', {
+      $schema: 'pyxis-ad-astra/field-schema/v1',
+      id: 'sample',
+      root: { key, label: key, type, coordinate },
+    }).root;
+  }
+  for (const [key, type, rule] of [
+    ['center[0]', 'float', 'point'],
+    ['loc[1]', 'float', 'points'],
+    ['bounds', 'array', 'points'],
+    ['value', 'float', 'axis'],
+  ] as const)
+    expect(parse(key, type, rule)?.coordinate).toBe(rule);
+  for (const [key, type, rule] of [
+    ['center', 'float', 'point'],
+    ['loc[3]', 'float', 'points'],
+    ['bounds', 'object', 'points'],
+    ['value', 'string', 'axis'],
+    ['coord', 'array', 'invalid'],
+  ] as const)
+    expect(() => parse(key, type, rule)).toThrow(/坐标/);
+});

@@ -468,7 +468,7 @@ describe('Spec common save checks', () => {
     vi.clearAllMocks();
     mocks.feedback.choose.mockResolvedValue(null);
   });
-  async function openChecked(kind: SpecEditorKind) {
+  async function openChecked(kind: SpecEditorKind, saved: RowData = {}) {
     const spec =
       kind === 'ship'
         ? { ...createShipSpec('XY'), spriteName: 'graphics/sample.png', moduleAnchor: [0, 0] }
@@ -486,7 +486,7 @@ describe('Spec common save checks', () => {
     mocks.querySpecEditorData.mockResolvedValue({
       kind,
       target,
-      spec,
+      spec: { ...spec, ...saved },
       baseVersions: [{ path: target.write.path, fingerprint: 'loaded' }],
       isNew: false,
     });
@@ -498,6 +498,22 @@ describe('Spec common save checks', () => {
     }));
     return vm;
   }
+  it('keeps old incomplete pairs during unrelated saves and blocks edits until the new point has both coordinates', async () => {
+    const vm = await openChecked('ship', { bounds: [5, 6, 7], builtInWeapons: { old: 'orphan' } });
+    const initial = vm.draftValue.value;
+    vm.updateEditorDraft({ ...initial, hullName: 'New Name' });
+    await vm.saveEditorData();
+    expect(mocks.saveSpecEditorSpec).toHaveBeenCalledTimes(1);
+    expect(submittedSpec()).toMatchObject({ hullName: 'New Name', bounds: [5, 6, 7], builtInWeapons: { old: 'orphan' } });
+    vm.updateEditorDraft({ ...vm.draftValue.value, bounds: [5, 6, 8] });
+    expect(vm.problems.issues.value.map((issue) => issue.path)).toEqual(['bounds']);
+    await vm.saveEditorData();
+    expect(mocks.saveSpecEditorSpec).toHaveBeenCalledTimes(1);
+    vm.updateEditorDraft({ ...vm.draftValue.value, bounds: [5, 6, 8, 9] });
+    await vm.saveEditorData();
+    expect(mocks.saveSpecEditorSpec).toHaveBeenCalledTimes(2);
+    expect(submittedSpec()).toMatchObject({ bounds: [5, 6, 8, 9] });
+  });
   it.each(SPEC_EDITOR_KINDS)('shares all content errors before %s saving and clears them after correction', async (kind) => {
     useSettingsStore().setIgnoreEditorWarnings(true);
     const vm = await openChecked(kind);

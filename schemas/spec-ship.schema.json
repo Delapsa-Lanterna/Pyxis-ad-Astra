@@ -78,6 +78,7 @@
           "key": "center[0]",
           "label": "中心 X",
           "type": "float",
+          "coordinate": "point",
           "default": 0,
           "required": true
         },
@@ -85,6 +86,7 @@
           "key": "center[1]",
           "label": "中心 Y",
           "type": "float",
+          "coordinate": "point",
           "default": 0,
           "required": true
         }
@@ -111,6 +113,7 @@
           "key": "shieldCenter[0]",
           "label": "护盾中心 X",
           "type": "float",
+          "coordinate": "point",
           "default": 0,
           "required": true
         },
@@ -118,6 +121,7 @@
           "key": "shieldCenter[1]",
           "label": "护盾中心 Y",
           "type": "float",
+          "coordinate": "point",
           "default": 0,
           "required": true
         },
@@ -164,12 +168,14 @@
           "key": "moduleAnchor[0]",
           "label": "模块锚点 X",
           "type": "float",
+          "coordinate": "point",
           "default": 0
         },
         {
           "key": "moduleAnchor[1]",
           "label": "模块锚点 Y",
           "type": "float",
+          "coordinate": "point",
           "default": 0
         }
       ]
@@ -179,9 +185,11 @@
     "bounds": {
       "key": "bounds",
       "label": "碰撞边界",
+      "coordinate": "points",
       "type": "array",
       "item": {
         "key": "coordinate",
+        "coordinate": "axis",
         "label": "坐标",
         "type": "float",
         "required": true
@@ -271,6 +279,7 @@
           "key": "locations[0]",
           "label": "位置 X",
           "type": "float",
+          "coordinate": "points",
           "default": 0,
           "required": true
         },
@@ -278,6 +287,7 @@
           "key": "locations[1]",
           "label": "位置 Y",
           "type": "float",
+          "coordinate": "points",
           "default": 0,
           "required": true
         }
@@ -327,6 +337,7 @@
           "key": "location[0]",
           "label": "位置 X",
           "type": "float",
+          "coordinate": "point",
           "default": 0,
           "required": true
         },
@@ -334,6 +345,7 @@
           "key": "location[1]",
           "label": "位置 Y",
           "type": "float",
+          "coordinate": "point",
           "default": 0,
           "required": true
         }

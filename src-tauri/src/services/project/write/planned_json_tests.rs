@@ -572,6 +572,60 @@ fn rejects_ambiguous_physical_sources_and_detects_legacy_invalid_field_changes()
 }
 
 #[test]
+fn mixed_slot_rename_and_existing_incomplete_coordinates_are_checked_on_the_final_candidate() {
+    let work = project_workspace("planned_coordinates");
+    let stored = json!({"hullId":"unit","hullName":"Old","bounds":[1,2,3],
+        "weaponSlots":[{"id":"A.1","type":"BUILT_IN","locations":[1,2]},{"id":"bay","type":"LAUNCH_BAY","locations":[1,2,3,4]}],
+        "builtInWeapons":{"A.1":"laser","orphan":"previous"}});
+    write(&work, SHIP, &stored.to_string());
+    let session = open_reader_session(&work, None).unwrap().session_id;
+    let change = |key: &str, from: Value, to: Value| edit("shipSpec", "unit", key, from, to);
+    let rename = change("/weaponSlots/0/id", json!("A.1"), json!("B"));
+    for (op, path) in [
+        (rename.clone(), r#"builtInWeapons["A.1"]"#),
+        (change("/bounds/2", json!(3), json!(6)), "bounds"),
+        (
+            change("/weaponSlots/1/locations/3", json!(4), json!("bad")),
+            "weaponSlots[1].locations[3]",
+        ),
+        (
+            change(
+                "/weaponSlots/1/locations",
+                json!([1, 2, 3, 4]),
+                json!({"0":1,"1":2}),
+            ),
+            "weaponSlots[1].locations",
+        ),
+    ] {
+        let mut builder = FileChangeSetBuilder::new(&work).unwrap();
+        let err = stage(&session, &[op], &mut builder).unwrap_err();
+        assert_eq!(err.field_problems()[0].path, path);
+        assert!(builder.staged_changes().is_empty());
+    }
+    let mapping = change(
+        "/builtInWeapons",
+        stored["builtInWeapons"].clone(),
+        json!({"B":"laser","orphan":"previous"}),
+    );
+    for operations in [[rename.clone(), mapping.clone()], [mapping, rename]] {
+        let mut builder = FileChangeSetBuilder::new(&work).unwrap();
+        stage(&session, &operations, &mut builder).unwrap();
+        let candidate = document(&builder, SHIP);
+        assert_eq!(candidate["bounds"], stored["bounds"]);
+        assert_eq!(
+            candidate["builtInWeapons"],
+            json!({"B":"laser","orphan":"previous"})
+        );
+        assert_eq!(candidate["weaponSlots"][0]["id"], "B");
+    }
+    assert_eq!(
+        fs::read_to_string(work.join(SHIP)).unwrap(),
+        stored.to_string()
+    );
+    work.close().unwrap();
+}
+
+#[test]
 fn checks_nested_spec_edits_and_allows_unchanged_full_and_sparse_issues() {
     let work = project_workspace("planned_nested_specs");
     let sparse = "data/hulls/patch.ship";

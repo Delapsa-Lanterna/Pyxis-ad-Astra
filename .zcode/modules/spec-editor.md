@@ -23,7 +23,7 @@ Spec 编辑器基础模块提供规格窗口宿主、共同输入契约和业务
 - `src/domain/spec-editor/spec-editor-definitions.ts`：窗口名称和尺寸的纯定义。
 - `src/domain/spec-editor/spec-fields.ts`：字段声明、嵌套路径定位及字段更新。
 - `src/domain/spec-editor/spec-schemas.ts`：正式完整字段定义消费及当前分支装配。
-- `src/domain/spec-editor/spec-validation.ts`：规格字段路径及条件必填到共同字段规则的装配。
+- `src/domain/spec-editor/spec-validation.ts`：已保存规格的坐标与内置武器问题和当前变动对照。
 - `src/orchestrators/spec-editor-identity.orchestrator.ts`：规格身份意图、冲突聚焦及规格窗口身份交接。
 - `src/services/spec-editor.service.ts`：规格保存、导入及身份意图交接。
 - `src/windows/spec-editor.window.ts`：四类规格的身份、尺寸与结构化窗口请求。

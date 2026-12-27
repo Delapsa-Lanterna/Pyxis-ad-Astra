@@ -119,6 +119,13 @@ function parseField(id: string, path: string, raw: unknown): FieldSchema {
   if (isNumber(record.max)) field.max = record.max;
   if (isNumber(record.minEntries)) field.minEntries = record.minEntries;
   if (isNumber(record.minEntriesWhenComplete)) field.minEntriesWhenComplete = record.minEntriesWhenComplete;
+  if (record.coordinate !== undefined) {
+    const indexed = field.type === 'float' && /\[[01]\]$/.test(field.key);
+    if (record.coordinate === 'axis' && field.type === 'float') field.coordinate = 'axis';
+    else if (record.coordinate === 'point' && indexed) field.coordinate = 'point';
+    else if (record.coordinate === 'points' && (indexed || field.type === 'array')) field.coordinate = 'points';
+    else throw new Error(`schema ${id} ${path}: 坐标字段类型或下标无效`);
+  }
   if (isBoolean(record.preserveIndices)) field.preserveIndices = record.preserveIndices;
   if (isBoolean(record.replaceInheritedObject)) field.replaceInheritedObject = record.replaceInheritedObject;
   if (isNumber(record.maxEntries)) field.maxEntries = record.maxEntries;

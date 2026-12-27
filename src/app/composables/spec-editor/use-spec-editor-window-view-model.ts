@@ -1,6 +1,7 @@
 import { computed, ref, shallowRef, watch } from 'vue';
 import { createJsonDocument, projectJsonValue, type JsonDocument } from '@/domain/json-document';
 import { prepareValue } from '@/domain/schema/game-number';
+import { changedSpecIssues } from '@/domain/spec-editor/spec-validation';
 import { prepareSchemaAtPath } from '@/domain/schema/schema-values';
 import { getSchema } from '@/domain/schema/config-schema-registry';
 import { composeJson, compositionForDraft, editComposedJson, setCompositionValue } from '@/domain/json-composition';
@@ -98,10 +99,19 @@ export function useSpecEditorWindowViewModel(
     void revision.value;
     return Boolean(document.value?.dirty || baseline.value?.isNew || inputs.dirty.value);
   });
-  const problems = createSpecProblems(
-    inputs,
-    () => definition.validate?.(partial.value ? projection.value : (editorData.value?.spec ?? {}), partial.value) ?? [],
-  );
+  const savedChecks = computed(() => {
+    const saved = baseline.value;
+    if (!saved || saved.isNew || !definition.validate) return null;
+    const partial = Boolean(saved.composition && !String(saved.spec[definition.idField] ?? '').trim());
+    const content = partial ? saved.spec : composeJson(saved.spec, saved.composition);
+    return { content, issues: definition.validate(content, partial) };
+  });
+  const problems = createSpecProblems(inputs, () => {
+    const current = partial.value ? projection.value : (editorData.value?.spec ?? {});
+    const issues = definition.validate?.(current, partial.value) ?? [];
+    if (!issues.length || !savedChecks.value) return issues;
+    return changedSpecIssues(issues, current, savedChecks.value.content, savedChecks.value.issues);
+  });
   watch([revision, editContext], problems.clearFailure);
   function publish(data: SpecEditorData, handoff: EditContext['handoff']) {
     baseline.value = data;

@@ -1,17 +1,13 @@
-import { schemaFieldIssues } from '@/domain/schema/schema-validation';
-import { schemaFieldRequired } from '@/domain/schema/schema-values';
-import { specFieldParent } from '@/domain/spec-editor/spec-fields';
-import type { FieldSchema } from '@/domain/schema/schema.types';
+import { getNestedValue } from '@/domain/schema/schema-values';
+import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import type { FieldProblem, RowData } from '@/shared/types';
-export function specFieldsIssues(fields: readonly FieldSchema[], content: RowData, prefix = '', partial = false): FieldProblem[] {
-  return fields.flatMap((field) => {
-    const { parent, key } = specFieldParent(content, field.key);
-    return schemaFieldIssues(
-      { ...field, required: schemaFieldRequired(field, (key) => content[key] ?? fields.find((item) => item.key === key)?.default) },
-      parent[key],
-      prefix + field.key,
-      partial,
-      content,
-    );
-  });
+
+// Keep a pre-existing incomplete vertex or unassigned mount verbatim until its owner changes.
+export function changedSpecIssues(issues: readonly FieldProblem[], current: RowData, saved: RowData, previous: readonly FieldProblem[]) {
+  return issues.filter(
+    (issue) =>
+      !['spec.coordinate_invalid', 'spec.builtin_slot_missing'].includes(issue.code) ||
+      !previous.some((old) => old.path === issue.path && old.code === issue.code && old.message === issue.message) ||
+      !stableDeepEqual(getNestedValue(saved, issue.path), getNestedValue(current, issue.path)),
+  );
 }

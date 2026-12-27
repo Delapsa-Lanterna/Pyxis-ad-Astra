@@ -105,6 +105,7 @@
           "key": "size[0]",
           "label": "宽度",
           "type": "float",
+          "coordinate": "point",
           "default": 0,
           "required": true
         },
@@ -112,6 +113,7 @@
           "key": "size[1]",
           "label": "高度",
           "type": "float",
+          "coordinate": "point",
           "default": 0,
           "required": true
         },
@@ -119,6 +121,7 @@
           "key": "center[0]",
           "label": "中心 X",
           "type": "float",
+          "coordinate": "point",
           "default": 0,
           "required": true
         },
@@ -126,6 +129,7 @@
           "key": "center[1]",
           "label": "中心 Y",
           "type": "float",
+          "coordinate": "point",
           "default": 0,
           "required": true
         }
@@ -1003,6 +1007,7 @@
           "key": "loc[0]",
           "label": "位置 X",
           "type": "float",
+          "coordinate": "point",
           "default": 0,
           "required": true
         },
@@ -1010,6 +1015,7 @@
           "key": "loc[1]",
           "label": "位置 Y",
           "type": "float",
+          "coordinate": "point",
           "default": 0,
           "required": true
         },

@@ -40,7 +40,7 @@
 - `src/domain/schema/schema-validation.ts`：字段与列资产加载、来源声明、值及结构纯规则。
 - `src/domain/spec-editor/spec-fields.ts`：字段声明、嵌套路径定位及字段更新。
 - `src/domain/spec-editor/spec-schemas.ts`：Spec 资产引用解析及当前分支装配。
-- `src/domain/spec-editor/spec-validation.ts`：规格字段路径及条件必填到共同字段规则的装配。
+- `src/domain/spec-editor/spec-validation.ts`：已保存规格的坐标与内置武器问题和当前变动对照。
 - `src/services/entity-query.service.ts`：四类查询定义、正式请求与实体失效选择。
 - `src/services/resource-media.service.ts`：唯一持有媒体读取、合批、租约、响应式结果、闲置预算和失效。
 - `src/services/resource-reference.service.ts`：草稿资源查询与授权相对引用解析能力。

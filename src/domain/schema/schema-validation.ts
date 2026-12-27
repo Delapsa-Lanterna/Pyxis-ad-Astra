@@ -22,9 +22,12 @@ export function schemaFieldIssues(
   const fail = (message: string, rule = 'field_invalid', at = path): FieldProblem[] => [
     {
       severity: 'error',
-      code: field.issueCode ?? `spec.${rule}`,
+      code:
+        rule === 'coordinate_invalid'
+          ? 'spec.coordinate_invalid'
+          : (field.issueCode ?? (field.coordinate ? 'spec.coordinate_invalid' : `spec.${rule}`)),
       path: at,
-      message: `${field.label || field.key} (${at}): ${field.issueMessage ?? message}`,
+      message: `${field.label || field.key} (${at}): ${rule === 'coordinate_invalid' ? message : (field.issueMessage ?? message)}`,
     },
   ];
   if (value === undefined) return field.required && !partial ? fail('必填字段未设置') : [];
@@ -96,6 +99,7 @@ export function schemaFieldIssues(
     if (!Array.isArray(value)) return fail('应为列表');
     if ((minimum !== undefined && value.length < minimum) || (field.maxEntries !== undefined && value.length > field.maxEntries))
       return fail('条目数量不符合要求');
+    if (field.coordinate === 'points' && value.length % 2) return fail('请补齐最后一个点的纵坐标，或删除多出的数值', 'coordinate_invalid');
     if (
       field.type.startsWith('color-') &&
       (value.length !== (field.type === 'color-rgb' ? 3 : 4) ||
@@ -132,9 +136,47 @@ export function schemaDocumentIssues(schema: FileSchema, content: RowData, parti
           requiredWhen: schemaFieldVisible(section.visibleWhen, content) ? field.requiredWhen : undefined,
         })),
       );
-  return fields.flatMap((field) => {
-    const value = getNestedValue(content, field.key);
+  return schemaFieldsIssues(fields, content, '', partial);
+}
+
+export function schemaFieldsIssues(fields: readonly FieldSchema[], content: RowData, prefix = '', partial = false): FieldProblem[] {
+  const issues = fields.flatMap((field) => {
     const required = schemaFieldRequired(field, (key) => getNestedValue(content, key) ?? fields.find((item) => item.key === key)?.default);
-    return schemaFieldIssues({ ...field, required }, value, field.key, partial, content);
+    const resolved = { ...field, required };
+    const axis = field.coordinate && field.type === 'float' && field.key.match(/^(.+)\[([01])\]$/);
+    if (axis) {
+      const key = axis[1]!,
+        coordinates = getNestedValue(content, key);
+      if (coordinates !== undefined) {
+        const multiple = field.coordinate === 'points';
+        const offset = Number(axis[2]);
+        if (!Array.isArray(coordinates) || coordinates.length < 2 || coordinates.length % 2 || (!multiple && coordinates.length !== 2)) {
+          if (offset !== 0) return [];
+          const path = prefix + key;
+          return [
+            {
+              severity: 'error' as const,
+              code: 'spec.coordinate_invalid',
+              path,
+              message: `${path} 应${multiple ? '按横、纵坐标成对填写' : '填写一组横、纵坐标'}`,
+            },
+          ];
+        }
+        const problems: FieldProblem[] = [];
+        for (let i = offset; i < coordinates.length; i += 2)
+          problems.push(...schemaFieldIssues(resolved, coordinates[i], `${prefix}${key}[${i}]`, partial, content));
+        return problems;
+      }
+    }
+    return schemaFieldIssues(resolved, getNestedValue(content, field.key), prefix + field.key, partial, content);
+  });
+  // Several visible sections can describe the same physical field.
+  if (issues.length < 2) return issues;
+  const seen = new Set<string>();
+  return issues.filter((issue) => {
+    const key = JSON.stringify([issue.path, issue.code, issue.message]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
   });
 }

@@ -3,8 +3,7 @@ import { isRowData } from '@/shared/lib/row-data';
 import { specSections, specSchema } from '@/domain/spec-editor/spec-schemas';
 import { fieldLocations, engineFieldLocations, type SpecFieldLocation } from '@/domain/spec-editor/spec-fields';
 import { bayPorts } from './spec-ship-editing';
-import { specFieldsIssues } from '@/domain/spec-editor/spec-validation';
-import { schemaDocumentIssues, schemaFieldIssues } from '@/domain/schema/schema-validation';
+import { schemaDocumentIssues, schemaFieldIssues, schemaFieldsIssues } from '@/domain/schema/schema-validation';
 const schema = specSchema('spec-ship');
 export const SHIP_SECTIONS = specSections('spec-ship', {});
 export const SHIP_SLOT_FIELDS = schema.definitions!.slot!.nested!;
@@ -60,17 +59,31 @@ export function shipFieldLocations(ship: RowData) {
 export function shipSpecIssues(ship: RowData, partial = false) {
   const slots = Array.isArray(ship.weaponSlots) ? ship.weaponSlots : [];
   const engines = Array.isArray(ship.engineSlots) ? ship.engineSlots : [];
+  const ids = new Map<string, number>();
+  slots.forEach((slot, index) => {
+    if (isRowData(slot) && typeof slot.id === 'string' && !ids.has(slot.id)) ids.set(slot.id, index);
+  });
+  const orphaned =
+    (Array.isArray(ship.weaponSlots) || !partial) && isRowData(ship.builtInWeapons)
+      ? Object.keys(ship.builtInWeapons).filter((id) => !ids.has(id))
+      : [];
   return [
     ...schemaFieldIssues(schema.definitions!.bounds!, ship.bounds, 'bounds', partial, ship),
     ...schemaDocumentIssues(schema, ship, partial),
-    ...specFieldsIssues(SHIP_BUILTIN_FIELDS, ship, '', partial),
+    ...schemaFieldsIssues(SHIP_BUILTIN_FIELDS, ship, '', partial),
     ...['weaponSlots', 'engineSlots'].flatMap((key) => schemaFieldIssues(schema.definitions![key]!, ship[key], key, partial, ship)),
     ...schemaFieldIssues(shipBuiltInWeaponsSchema(slots.filter(isRowData)), ship.builtInWeapons, 'builtInWeapons', partial, ship),
+    ...orphaned.map((id) => ({
+      severity: 'error' as const,
+      code: 'spec.builtin_slot_missing',
+      path: `builtInWeapons[${JSON.stringify(id)}]`,
+      message: `内置武器找不到槽位 ${id}，请同时修改槽位 ID 和对应的武器记录`,
+    })),
     ...slots.flatMap((slot, index) =>
       isRowData(slot)
         ? [
-            ...specFieldsIssues(SHIP_SLOT_FIELDS, slot, `weaponSlots[${index}].`, partial),
-            ...(slot.id !== undefined && slots.findIndex((other) => isRowData(other) && other.id === slot.id) !== index
+            ...schemaFieldsIssues(SHIP_SLOT_FIELDS, slot, `weaponSlots[${index}].`, partial),
+            ...(typeof slot.id === 'string' && ids.get(slot.id) !== index
               ? [
                   {
                     severity: 'error' as const,
@@ -86,8 +99,8 @@ export function shipSpecIssues(ship: RowData, partial = false) {
     ...engines.flatMap((engine, index) =>
       isRowData(engine)
         ? [
-            ...specFieldsIssues(SHIP_ENGINE_FIELDS, engine, `engineSlots[${index}].`, partial),
-            ...(engine.style === 'CUSTOM' ? specFieldsIssues(SHIP_CUSTOM_ENGINE_FIELDS, engine, `engineSlots[${index}].`, partial) : []),
+            ...schemaFieldsIssues(SHIP_ENGINE_FIELDS, engine, `engineSlots[${index}].`, partial),
+            ...(engine.style === 'CUSTOM' ? schemaFieldsIssues(SHIP_CUSTOM_ENGINE_FIELDS, engine, `engineSlots[${index}].`, partial) : []),
           ]
         : [],
     ),

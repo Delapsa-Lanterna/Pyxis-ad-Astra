@@ -868,6 +868,14 @@
           "type": "array",
           "required": true,
           "minEntries": 2,
+          "coordinate": "points",
+          "item": {
+            "key": "coordinate",
+            "label": "坐标",
+            "type": "float",
+            "coordinate": "axis",
+            "required": true
+          },
           "issueCode": "spec.weapon_turret_barrel_required",
           "issueMessage": "至少需要一个发射点"
         },
@@ -877,6 +885,14 @@
           "type": "array",
           "required": true,
           "minEntries": 2,
+          "coordinate": "points",
+          "item": {
+            "key": "coordinate",
+            "label": "坐标",
+            "type": "float",
+            "coordinate": "axis",
+            "required": true
+          },
           "issueCode": "spec.weapon_hardpoint_barrel_required",
           "issueMessage": "至少需要一个发射点"
         }

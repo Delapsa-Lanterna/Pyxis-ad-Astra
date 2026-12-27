@@ -51,6 +51,7 @@ export interface FieldSchema {
   minEntriesWhenComplete?: number;
   maxEntries?: number;
   preserveIndices?: boolean;
+  coordinate?: 'point' | 'points' | 'axis';
   replaceInheritedObject?: boolean;
   exclusiveKeys?: string[];
   requiredWhen?: Record<string, string | { min: number } | { missing: true }>;
