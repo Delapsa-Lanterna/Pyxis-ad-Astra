@@ -40,58 +40,73 @@ final class ImpactIndex {
     }
   }
 
+  private static Location named(String file, long version, SimpleName name, String role) {
+    if (name == null || name.getStartPosition() < 0 || name.getLength() == 0) return null;
+    return new Location(
+        file, version, name.getStartPosition(), name.getStartPosition() + name.getLength(), role);
+  }
+
   static Location location(
       String file, long version, ASTNode node, IBinding binding, String source, String language) {
-    SimpleName name;
-    String role;
-    if (node instanceof SimpleName identifier) {
-      name = identifier;
-      role = AstFacts.isDeclaration(name) ? "declaration" : null;
+    String selector;
+    List<?> arguments;
+    ASTNode prefix = null;
+    if (node instanceof SimpleName name) {
+      if (!(binding instanceof IMethodBinding method)
+          || !(node.getParent() instanceof MethodReference reference)
+          || reference.typeArguments().isEmpty())
+        return named(file, version, name, AstFacts.isDeclaration(name) ? "declaration" : null);
+
+      // JDT can place the selector inside a nested type argument. Its synthetic <init>
+      // name is not a second reference to the constructor.
+      if (method.isConstructor()) return null;
+      selector = name.getIdentifier();
+      arguments = reference.typeArguments();
+      node = reference;
     } else if (binding instanceof IMethodBinding method
         && method.isConstructor()
         && !method.isRecovered()) {
       // A creation has both a type reference and a distinct, overload-specific constructor use.
-      role = "call";
-      if (node instanceof ClassInstanceCreation creation) name = AstFacts.constructorName(creation);
-      else if (node instanceof EnumConstantDeclaration constant) name = constant.getName();
-      else {
-        int start = node.getStartPosition();
-        int token;
-        if (node instanceof ConstructorInvocation) token = ITerminalSymbols.TokenNamethis;
-        else if (node instanceof SuperConstructorInvocation inherited) {
-          token = ITerminalSymbols.TokenNamesuper;
-          if (inherited.getExpression() != null) {
-            Expression qualifier = inherited.getExpression();
-            start = qualifier.getStartPosition() + qualifier.getLength();
-          }
-        } else if (node instanceof CreationReference reference) {
-          token = ITerminalSymbols.TokenNamenew;
-          start = reference.getType().getStartPosition() + reference.getType().getLength();
-        } else return null;
-        // These keywords have no SimpleName. Use JDT tokens to skip comments and type arguments.
-        int end = node.getStartPosition() + node.getLength();
-        if (start < 0 || start >= end || end > source.length()) return null;
-        var scanner = ToolFactory.createScanner(false, false, false, language, language);
-        scanner.setSource(source.substring(start, end).toCharArray());
-        try {
-          for (int next; (next = scanner.getNextToken()) != ITerminalSymbols.TokenNameEOF; )
-            if (next == token)
-              return new Location(
-                  file,
-                  version,
-                  start + scanner.getCurrentTokenStartPosition(),
-                  start + scanner.getCurrentTokenEndPosition() + 1,
-                  role);
-        } catch (InvalidInputException incomplete) {
-          // An unfinished keyword cannot provide a reliable reference range.
-          return null;
-        }
-        return null;
-      }
+      if (node instanceof ClassInstanceCreation creation)
+        return named(file, version, AstFacts.constructorName(creation), "call");
+      if (node instanceof EnumConstantDeclaration constant)
+        return named(file, version, constant.getName(), "call");
+      if (node instanceof ConstructorInvocation call) {
+        selector = "this";
+        arguments = call.typeArguments();
+      } else if (node instanceof SuperConstructorInvocation inherited) {
+        selector = "super";
+        prefix = inherited.getExpression();
+        arguments = inherited.typeArguments();
+      } else if (node instanceof MethodReference reference) {
+        selector = "new";
+        if (reference instanceof CreationReference creation) prefix = creation.getType();
+        arguments = reference.typeArguments();
+      } else return null;
     } else return null;
-    if (name == null || name.getStartPosition() < 0 || name.getLength() == 0) return null;
-    return new Location(
-        file, version, name.getStartPosition(), name.getStartPosition() + name.getLength(), role);
+
+    // A wildcard bound in an explicit type argument can contain its own "super".
+    if (!arguments.isEmpty()) prefix = (ASTNode) arguments.get(arguments.size() - 1);
+    int start =
+        prefix == null ? node.getStartPosition() : prefix.getStartPosition() + prefix.getLength();
+    int end = node.getStartPosition() + node.getLength();
+    if (start < 0 || start >= end || end > source.length()) return null;
+    var scanner = ToolFactory.createScanner(false, false, false, language, language);
+    scanner.setSource(source.substring(start, end).toCharArray());
+    try {
+      while (scanner.getNextToken() != ITerminalSymbols.TokenNameEOF)
+        if (selector.equals(new String(scanner.getCurrentTokenSource())))
+          return new Location(
+              file,
+              version,
+              start + scanner.getCurrentTokenStartPosition(),
+              start + scanner.getCurrentTokenEndPosition() + 1,
+              "call");
+    } catch (InvalidInputException incomplete) {
+      // An unfinished selector cannot provide a reliable reference range.
+      return null;
+    }
+    return null;
   }
 
   final Map<String, Facts> files = new LinkedHashMap<>();
@@ -116,33 +131,44 @@ final class ImpactIndex {
   }
 
   static Shape shape(CompilationUnit unit) {
-    CompilationUnit declarations = (CompilationUnit) ASTNode.copySubtree(unit.getAST(), unit);
-    // Method bodies never define externally callable signatures. Field initializers remain:
-    // changing a compilation constant must invalidate its consumers.
-    declarations.accept(
+    // Read structure directly. Cloning a generic constructor reference can reject JDT's
+    // synthetic <init> identifier, even for a fully resolved and valid compilation unit.
+    StringBuilder signature = new StringBuilder();
+    Set<String> names = new HashSet<>();
+    unit.accept(
         new ASTVisitor() {
           @Override
-          public boolean visit(MethodDeclaration method) {
-            method.setBody(null);
-            return true;
+          public void preVisit(ASTNode node) {
+            signature.append('(').append(node.getNodeType());
+            if (node.getParent() != null)
+              signature.append(':').append(node.getLocationInParent().getId());
+            for (Object property : node.structuralPropertiesForType()) {
+              if (property instanceof SimplePropertyDescriptor scalar) {
+                String value = String.valueOf(node.getStructuralProperty(scalar));
+                signature.append('/').append(value.length()).append(':').append(value);
+              }
+            }
           }
 
           @Override
-          public boolean visit(Initializer initializer) {
-            initializer.setBody(unit.getAST().newBlock());
-            return false;
+          public void postVisit(ASTNode node) {
+            signature.append(')');
           }
-        });
-    Set<String> names = new HashSet<>();
-    declarations.accept(
-        new ASTVisitor() {
+
+          @Override
+          public boolean visit(Block block) {
+            // Keep field initializers: a changed compile-time constant invalidates consumers.
+            return !(block.getParent() instanceof MethodDeclaration
+                || block.getParent() instanceof Initializer);
+          }
+
           @Override
           public boolean visit(SimpleName name) {
             if (AstFacts.isDeclaration(name)) names.add(name.getIdentifier());
             return true;
           }
         });
-    return new Shape(declarations.toString(), names);
+    return new Shape(signature.toString(), names);
   }
 
   void changed(String file, String source, String language) {

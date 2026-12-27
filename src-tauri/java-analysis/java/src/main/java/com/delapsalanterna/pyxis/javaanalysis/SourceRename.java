@@ -140,6 +140,7 @@ final class SourceRename {
     final MethodDeclaration localScope = AstFacts.ancestor(selected, MethodDeclaration.class);
     for (var entry : project.asts.entrySet()) {
       List<Protocol.TextEdit> changes = new ArrayList<>();
+      String source = project.copies.get(entry.getKey()).getSource();
       entry
           .getValue()
           .accept(
@@ -167,12 +168,20 @@ final class SourceRename {
                       && AstFacts.ancestor(name, MethodDeclaration.class) == localScope
                       && !AstFacts.qualified(name))
                     replacement = fieldName(name, field, field.getName());
-                  if (replacement != null)
-                    changes.add(
-                        new Protocol.TextEdit(
-                            name.getStartPosition(),
-                            name.getStartPosition() + name.getLength(),
-                            replacement));
+                  if (replacement != null) {
+                    var location =
+                        ImpactIndex.location(
+                            entry.getKey(),
+                            project.versions.get(entry.getKey()),
+                            name,
+                            current,
+                            source,
+                            project.language);
+                    if (location == null) conflicts.add("rename_binding");
+                    else
+                      changes.add(
+                          new Protocol.TextEdit(location.start(), location.end(), replacement));
+                  }
                   return true;
                 }
 

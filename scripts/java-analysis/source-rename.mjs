@@ -64,6 +64,18 @@ export async function renameChecks(session, directory, javaHome) {
       (await inspect(other, 'declaration', source.get(other).lastIndexOf('measure'))).locations[0].file,
       join(directory, 'Entry.java'),
     );
+    const factory = 'public class Entry { public static <X> Entry make(){return null;} }';
+    const caller = 'class Other { java.util.function.Supplier<Entry> f = Entry::<java.util.List<String>> /* make */ make; }';
+    await update(factory);
+    await update(caller, other);
+    const reference = await assist('rename', factory.indexOf('make'), { name: 'create' });
+    assert.equal(await accept(reference), factory.replace('make', 'create'));
+    assert.equal(source.get(other), caller.replace('make;', 'create;'));
+    assert.deepEqual(await errors(other), []);
+    assert.equal(
+      (await inspect(other, 'declaration', source.get(other).lastIndexOf('create'))).locations[0].range.start,
+      factory.indexOf('make'),
+    );
     const nested = 'public class Entry { public Entry(){} public static class Handler {} }';
     const consumer = 'class Other { Entry make(){return new Entry();} Entry.Handler h; }';
     await update(nested);
