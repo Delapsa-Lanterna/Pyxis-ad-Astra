@@ -11,9 +11,9 @@ Java 工程模块维护源码与依赖输入、工程配置、同步与构建、
 - `src-tauri/src/commands/java_project.rs`：代码窗口身份核对与工程动作交付。
 - `src-tauri/src/services/java_project.rs`：项目登记、正式动作入口及生命周期装配。
 - `src-tauri/src/services/java_project/`：共同输入、Java 路径、构建、产物及所属进程寿命。
-- `src/domain/java-project.ts`：工程主 JAR 与部署目标的相对路径规则。
 - `src/app/components/java-project/`：工程配置、构建部署、任务及产物呈现。
 - `src/app/composables/java-project/`：工程动作、保存等待及同步结果接纳。
+- `src/domain/java-project.ts`：工程主 JAR 与部署目标的相对路径规则。
 - `src/services/java-project.service.ts`：工程动作的类型化传输。
 
 ### 消费
