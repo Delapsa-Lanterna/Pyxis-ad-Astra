@@ -137,7 +137,20 @@ export async function hosts({ exe, cwd, env }, project) {
         ...args,
       ],
     ],
-    ['python', 'python.exe', ['-I', '-X', 'utf8', '-c', 'import sys,subprocess;sys.exit(subprocess.call(sys.argv[1:]))', exe, ...args]],
+    [
+      'python',
+      'python.exe',
+      [
+        '-I',
+        '-X',
+        'utf8',
+        '-c',
+        // A GUI-subsystem child needs explicit streams when Python closes inherited handles.
+        'import sys,subprocess;sys.exit(subprocess.call(sys.argv[1:],stdin=sys.stdin.buffer,stdout=sys.stdout.buffer,stderr=sys.stderr.buffer))',
+        exe,
+        ...args,
+      ],
+    ],
     ['powershell', 'powershell.exe', shell],
     ['pwsh', 'pwsh.exe', shell],
     ['cmd', 'cmd.exe', ['/d', '/s', '/c', '%PYXIS_COMMAND%']],

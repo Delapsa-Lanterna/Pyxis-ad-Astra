@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { buffer } from 'node:stream/consumers';
@@ -52,7 +52,20 @@ export async function invoke(
   function stop(error) {
     failures.push(error);
     if (failures.length > 1) return;
-    if (child.pid && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    if (child.pid && child.exitCode === null && child.signalCode === null) {
+      // A host may be waiting for a nested CLI that still owns the workspace and the pipes.
+      if (process.platform === 'win32') {
+        const script = join(import.meta.dirname, 'stop.ps1');
+        const result = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-File', script, String(child.pid)], {
+          windowsHide: true,
+          timeout: 15000,
+        });
+        if (result.status !== 0) {
+          failures.push(result.error ?? Error('Could not stop process tree ' + child.pid + ': ' + result.stderr));
+          child.kill('SIGKILL');
+        }
+      } else child.kill('SIGKILL');
+    }
     child.stdin.destroy();
     child.stdout.destroy();
     child.stderr.destroy();

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { TestWorkspace } from '../shared/test-workspace.mjs';
 import { clients, hosts, fixture } from './clients.mjs';
-import { privateEnvironment } from './process.mjs';
+import { invoke, privateEnvironment } from './process.mjs';
 
 /** @param {import('node:test').TestContext} t */
 async function harness(t) {
@@ -45,3 +46,29 @@ test(
     else assert.equal(report.result, 'missing-host');
   },
 );
+
+test('a timed out host releases its nested CLI before the fixture is removed', { skip: process.platform !== 'win32' }, async (t) => {
+  const { work, launch } = await harness(t);
+  await writeFile(work.path('wait.cjs'), "process.stderr.write('nested-pid=' + process.pid + '\\n'); setTimeout(() => {}, 30000);", {
+    flag: 'wx',
+  });
+  const env = { ...launch.env, PYXIS_COMMAND: '"' + process.execPath + '" wait.cjs' };
+  const cmd = { ...launch, env, exe: join(/** @type {string} */ (process.env.SystemRoot), 'System32', 'cmd.exe') };
+  const args = ['/d', '/s', '/c', '%PYXIS_COMMAND%'];
+  await assert.rejects(invoke(cmd, args, { timeoutMs: 3000 }), (error) => {
+    assert.ok(error instanceof AggregateError, String(error));
+    assert.match(error.message, /Timed out after 3000 ms/);
+    assert.doesNotMatch(error.message, /Could not stop process tree|spawnSync pwsh/);
+    const match = /nested-pid=(\d+)/.exec(error.message);
+    assert.ok(match, error.message);
+    const pid = Number(match[1]);
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      assert.equal(/** @type {NodeJS.ErrnoException} */ (error).code, 'ESRCH');
+      return true;
+    }
+    process.kill(pid, 'SIGKILL');
+    assert.fail('Nested CLI still running after host timeout');
+  });
+});
