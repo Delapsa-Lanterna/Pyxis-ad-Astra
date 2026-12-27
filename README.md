@@ -92,6 +92,86 @@ MCP 客户端以本地子进程运行程序，通过标准输入输出 (stdio) �
 - `read` 用于查询，默认的 `propose` 还可用 `change_plan` 生成改动清单。由调用方展示差异、确认授权。受信任务在同一范围以 `--access apply` 启动，将 `planId` 和原来的 `operations` 交给 `change_apply`。删除、批量替换或覆盖、Java 构建和部署需要各自的额外授权。
 - 等待写入回复，再用 `change_verify` 核对提案中的 `files` 并回读目标。收到冲突、连接中断或提交阶段错误时先确认磁盘状态，避免重复执行。可用工具及其参数以当前程序的 `cli --help --json` 或 MCP 的 `tools/list` 为准。
 
+### 在 Codex 中接入
+
+把路径换成程序和已授权 Mod 的绝对路径。在受信任项目的 `.codex/config.toml` 中加入以下配置，所有项目共用时可放入 `~/.codex/config.toml`。用 `codex mcp list` 检查配置，在 Codex 终端界面用 `/mcp` 查看连接。详见 [Codex 的 MCP 配置](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)。
+
+```toml
+[mcp_servers.pyxis]
+command = 'D:\Tools\pyxis-ad-astra.exe'
+args = ['mcp', '--project', 'D:\mods\Example', '--access', 'propose']
+```
+
+例如可以让 Codex “用 pyxis 的 `project_inspect` 核对项目，查出本地武器 atlas 的 OPs。若当前为 6，拟改成 8，用 `change_inspect` 展示修改前后的内容，交付原始 `operations`、`planId` 和 `files` 供我审阅。” 同一次 MCP 会话可以凭 `planId` 取回已保存的提案。换进程时，审阅和发布都要带上原始 `operations`。只在确认后给发布进程 `apply` 权限。
+
+### 审阅和发布一次修改
+
+下面的 PowerShell 示例使用同一个授权项目，每条 CLI 命令都启动新进程。将路径和武器 ID 替换为自己的数据。示例只处理已有的 UTF-8 武器表，先显示提案和完整文件，再询问是否发布。项目已在桌面打开时，在 `$scope` 数组中追加 `'--context', 'desktop'`，并给上面的 MCP 参数加上同一对值。
+
+```powershell
+$OutputEncoding = [Console]::InputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$pyxis = 'D:\Tools\pyxis-ad-astra.exe'
+$scope = @('--project', 'D:\mods\Example')
+$id = 'atlas'
+
+function Invoke-Pyxis($group, $command, $body, $access = 'read') {
+    $json = ConvertTo-Json -InputObject $body -Depth 20 -Compress
+    $reply = $json | & $pyxis cli $group $command @scope --access $access --stdin --json | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or $null -eq $reply) { throw "Pyxis $group $command ($LASTEXITCODE)" }
+    return $reply
+}
+
+$catalog = & $pyxis cli --help @scope --access propose --json | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw '无法读取命令目录' }
+$catalog.tools.command | Out-Host
+Invoke-Pyxis project inspect @{} | Select-Object modId, modRoot | Format-List | Out-Host
+$query = @{ kind = 'weapon'; ids = @($id); fields = @('id', 'name', 'OPs') }
+$current = Invoke-Pyxis entity get $query
+if ($current.records.Count -ne 1 -or $current.records[0].fields.OPs -ne '6') { throw '请核对武器和当前值' }
+
+$operations = @(@{ operation = 'set_field'; kind = 'weapon'; id = $id; field = 'OPs'; expected = '6'; value = '8' })
+$plan = Invoke-Pyxis change plan @{ operations = $operations } propose
+$reviewed = @{ planId = $plan.planId; operations = $operations }
+$plan | ConvertTo-Json -Depth 20 | Out-Host
+if ($plan.files.Count -ne 1 -or $plan.files[0].path -ne 'data/weapons/weapon_data.csv') { throw '请核对修改范围' }
+foreach ($side in 'before', 'after') {
+    Write-Host $side
+    $offset = 0
+    do {
+        $page = Invoke-Pyxis change inspect ($reviewed + @{ path = $plan.files[0].path; side = $side; offset = $offset }) propose
+        if ($null -eq $page.text) { throw '请单独核对文件编码和原始字节' }
+        Write-Host $page.text -NoNewline
+        $offset = $page.nextOffset
+    } while ($null -ne $offset)
+    Write-Host
+}
+
+function Test-PyxisResult {
+    $check = Invoke-Pyxis change verify @{ files = @($plan.files) }
+    $saved = Invoke-Pyxis entity get $query
+    $check | ConvertTo-Json -Depth 20 | Out-Host
+    $saved.records.fields | ConvertTo-Json | Out-Host
+    if (-not $check.verified -or $saved.records[0].fields.OPs -ne '8') { throw '请人工核对实际文件和武器数据' }
+}
+
+if ((Read-Host '核对项目、目标和全部差异后，输入 APPLY 发布') -ceq 'APPLY') {
+    $receipt = Invoke-Pyxis change apply $reviewed apply
+    $receipt | ConvertTo-Json -Depth 20 | Out-Host
+    Test-PyxisResult
+}
+```
+
+### 按结果恢复
+
+CLI 的错误信息写入标准错误，MCP 工具错误查看 `structuredContent`。保留提案的 `files` 和当前 PowerShell 会话，按错误状态处理。
+
+| 状态                                | 处理                                                                                                          |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `plan.stale`                        | 重新读取项目来源和目标值，重新生成提案，核对新的差异和 `planId` 后再授权。                                    |
+| `project.busy`                      | 等待正在进行的保存或构建完成。桌面项目先处理未保存的输入，刷新后以相同上下文重新读取和审阅。                  |
+| `committedStage=receipt`            | 写入已经提交。只执行 `Test-PyxisResult`，用提案里的文件摘要和回读值核对结果。                                 |
+| `external.output_failed` 或连接中断 | 保留收到的 `planId`、`committed` 和 `verified`。先运行 `Test-PyxisResult`，按实际磁盘状态决定是否需要新提案。 |
+
 ## 从源码运行
 
 开发环境：Windows、Node.js `26.15.1`、npm `12.2.3`、Rust `1.101.0` 与 MSVC C++ 构建工具。
