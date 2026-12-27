@@ -69,7 +69,7 @@
       </template>
       <div class="action-group">
         <n-button size="small" :disabled="applying" @click="actions.dismiss">取消</n-button>
-        <n-button v-if="message" size="small" @click="actions.refresh">重新预览</n-button>
+        <n-button v-if="message" size="small" :disabled="reading" @click="actions.refresh">重新预览</n-button>
         <n-button
           v-else
           size="small"

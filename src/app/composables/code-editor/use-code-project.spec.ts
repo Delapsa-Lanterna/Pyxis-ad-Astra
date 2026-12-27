@@ -1,4 +1,5 @@
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
+import { computed } from 'vue';
 import { NInput } from 'naive-ui/es/input';
 import CodeProjectTree from '@/app/components/code-editor/CodeProjectTree.vue';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
@@ -126,7 +127,8 @@ async function setup() {
       readOnly ? mocks.snapshot(path) : host.openFiles([{ path }], temporary),
     );
     useCodeSnapshots(host, project.catalog, { supports: (file) => file.path.value.endsWith('.java') });
-    return { host, project, actions: useCodeFileActions(host, project, mocks.pending, mocks.settle, mocks.browse) };
+    const analysis = { browse: mocks.browse, problem: computed(() => ''), isStarting: () => false };
+    return { host, project, actions: useCodeFileActions(host, project, mocks.pending, mocks.settle, analysis) };
   });
   await mounted.value.host.ready;
   await mounted.value.project.ready;
@@ -935,10 +937,13 @@ it('keeps a failed Java launch idle while editing the template name, then previe
   const { host, project } = await setup();
   const { value: actions } = mountSetup(() => {
     const analysis = useJavaEditor(host, owner.modRoot, project.analysisRoots);
-    return useCodeFileActions(host, project, mocks.pending, mocks.settle, analysis.browse);
+    return useCodeFileActions(host, project, mocks.pending, mocks.settle, analysis);
   });
   mocks.start.mockRejectedValueOnce(new Error('Analysis unavailable')).mockResolvedValue(undefined);
-  mocks.browse.mockResolvedValue({ template: 'public class Ray {}', entries: [{ typeName: 'BeamEffectPlugin', origin: 'game.jar' }] });
+  mocks.browse.mockImplementation(async ({ query }) => ({
+    template: 'public class ' + query + ' {}',
+    entries: [{ typeName: 'BeamEffectPlugin', origin: 'game.jar' }],
+  }));
   vi.useFakeTimers();
   try {
     actions.begin('java', 'src', true);
@@ -947,6 +952,14 @@ it('keeps a failed Java launch idle while editing the template name, then previe
     await vi.advanceTimersByTimeAsync(400);
     expect(actions.message.value).toContain('Analysis unavailable');
     actions.input.value = 'src/Ra';
+    await vi.advanceTimersByTimeAsync(80);
+    expect(actions.message.value).toContain('Analysis unavailable');
+    expect(actions.reading.value).toBe(false);
+    actions.input.value = 'src/2invalid';
+    await vi.advanceTimersByTimeAsync(400);
+    expect(actions.message.value).toContain('Java 标识符');
+    actions.input.value = 'src/Ra';
+    expect(actions.message.value).toContain('Analysis unavailable');
     await vi.advanceTimersByTimeAsync(400);
     actions.input.value = 'src/Ray';
     await vi.advanceTimersByTimeAsync(400);
@@ -955,11 +968,20 @@ it('keeps a failed Java launch idle while editing the template name, then previe
     expect(actions.confirm.value).toBe(false);
     expect(mocks.browse).not.toHaveBeenCalled();
     expect(mocks.preview).not.toHaveBeenCalled();
+    mocks.start.mockImplementationOnce(() => new Promise((resolve) => setTimeout(resolve, 550)));
     actions.refresh();
-    await vi.advanceTimersByTimeAsync(400);
+    await vi.advanceTimersByTimeAsync(220);
+    expect(actions.reading.value).toBe(true);
+    expect(actions.message.value).toContain('Analysis unavailable');
+    actions.input.value = 'src/Ray2';
+    await vi.advanceTimersByTimeAsync(240);
+    expect(actions.message.value).toContain('Analysis unavailable');
+    expect(mocks.browse).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(600);
     expect(mocks.start).toHaveBeenCalledTimes(2);
-    expect(mocks.browse).toHaveBeenCalledExactlyOnceWith({ purpose: 'template', name: 'beam', query: 'Ray' });
-    expect(actions.generated.value?.name).toBe('Ray');
+    expect(mocks.browse).toHaveBeenCalledExactlyOnceWith({ purpose: 'template', name: 'beam', query: 'Ray2' });
+    expect(actions.generated.value?.name).toBe('Ray2');
+    expect(actions.generated.value?.text).toBe('public class Ray2 {}');
     expect(actions.confirm.value).toBe(true);
     expect(actions.message.value).toBe('');
     expect(mocks.write).not.toHaveBeenCalled();

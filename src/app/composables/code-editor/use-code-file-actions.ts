@@ -29,7 +29,7 @@ const labels = {
   delete: '删除',
 };
 type Action = keyof typeof labels;
-type ScriptPlan = { kind: 'script'; template: GameTemplate; target: string };
+type ScriptPlan = { kind: 'script'; template: GameTemplate; target: string; name: string };
 type Host = ReturnType<typeof useTextFiles>;
 type Project = ReturnType<typeof useCodeProject>;
 export const codeFileParent = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
@@ -38,7 +38,7 @@ export function useCodeFileActions(
   project: Project,
   mainPendingPaths: () => Promise<string[]>,
   settle: () => Promise<void>,
-  browse: ReturnType<typeof useJavaEditor>['browse'],
+  analysis: Pick<ReturnType<typeof useJavaEditor>, 'browse' | 'problem' | 'isStarting'>,
 ) {
   const editing = shallowRef<{ kind: Action; source: string; title: string } | null>(null);
   const link = shallowRef<CodeScriptRequest>();
@@ -88,6 +88,9 @@ export function useCodeFileActions(
     editing.value = null;
     complete([]);
   }
+  function scriptPlan(target: string, template: GameTemplate): ScriptPlan {
+    return { kind: 'script', target, template, name: javaTarget(absolute(target), roots.value).qualified };
+  }
   function operation(): CodeFileOperation | ScriptPlan | undefined {
     if (!editing.value) return;
     const { kind, source } = editing.value;
@@ -99,19 +102,18 @@ export function useCodeFileActions(
       const type = template.value;
       if (type === 'class' || type === 'interface' || type === 'enum')
         return { kind: 'createFile', target, text: javaTemplate(absolute(target), roots.value, type) };
-      return { kind: 'script', target, template: type };
+      return scriptPlan(target, type);
     }
     if (kind === 'createDirectory') return { kind, target };
     if (kind === 'createFile') return { kind, target, text: '' };
     return { kind, source, target };
   }
   async function generate(plan: ScriptPlan, current: () => boolean, restart = false) {
-    const name = javaTarget(absolute(plan.target), roots.value).qualified;
-    const result = await browse({ purpose: 'template', name: plan.template, query: name }, current, restart);
+    const result = await analysis.browse({ purpose: 'template', name: plan.template, query: plan.name }, current, restart);
     const entry = result?.entries[0];
     if (!result) throw new AppError('Java 工程已变化，请重新预览');
     if (!result.template || !entry) throw new AppError('此工程无法生成该脚本，请检查 Java 分析组件和游戏 API 依赖');
-    return { ...plan, name, origin: entry.origin, base: entry.typeName, text: result.template };
+    return { ...plan, origin: entry.origin, base: entry.typeName, text: result.template };
   }
   const generated = shallowRef<Awaited<ReturnType<typeof generate>>>();
   async function readPreview(plan: CodeFileOperation | ScriptPlan, signal: AbortSignal, restart: boolean) {
@@ -126,10 +128,8 @@ export function useCodeFileActions(
       const restart = values[3] !== previous[3];
       preview.value = undefined;
       generated.value = undefined;
-      message.value = '';
       reading.value = false;
       reads.revoke();
-      if (!editing.value) return;
       let operationInput;
       try {
         operationInput = operation();
@@ -137,7 +137,10 @@ export function useCodeFileActions(
         message.value = formatError(error);
         return;
       }
-      if (!operationInput) return;
+      // A failed launch belongs to the analysis session. Editing a valid name
+      // cannot fix it. Keep the alert and retry control mounted while the user types.
+      message.value = operationInput?.kind === 'script' ? analysis.problem.value : '';
+      if (!operationInput || (message.value && !restart && !analysis.isStarting())) return;
       const captured = operationInput;
       reading.value = true;
       const timer = setTimeout(
@@ -147,6 +150,7 @@ export function useCodeFileActions(
             () =>
               void reads.consume('preview', captured, (signal) => readPreview(captured, signal, restart), {
                 ready(value) {
+                  message.value = '';
                   preview.value = value.preview;
                   generated.value = value.script;
                 },
@@ -158,7 +162,7 @@ export function useCodeFileActions(
                 },
               }),
           ),
-        captured.kind === 'delete' ? 0 : 160,
+        captured.kind === 'delete' || (restart && captured.kind === 'script') ? 0 : 160,
       );
       cleanup(() => clearTimeout(timer));
     },
@@ -215,7 +219,7 @@ export function useCodeFileActions(
     let committed = false;
     try {
       if (script) {
-        const actual = await generate(script, () => !host.isDisposed() && preview.value === item);
+        const actual = await generate(scriptPlan(script.target, script.template), () => !host.isDisposed() && preview.value === item);
         if (actual.text !== script.text || actual.name !== script.name || actual.origin !== script.origin || actual.base !== script.base)
           throw new AppError('游戏 API 或脚本已变化，请重新预览');
       }

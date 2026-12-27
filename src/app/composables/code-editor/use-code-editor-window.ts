@@ -48,7 +48,7 @@ export function useCodeEditorWindow(view: () => EditorView | undefined, layout: 
     project,
     () => pendingCodePaths(context.identity),
     () => settleSavedContent(context.identity.modRoot),
-    analysis.browse,
+    analysis,
   );
   useCodeSnapshots(host, project.catalog, { supports: analysis.registered });
   const engineering = useJavaProject({
