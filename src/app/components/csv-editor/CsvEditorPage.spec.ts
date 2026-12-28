@@ -89,6 +89,14 @@ async function mountWorkspace(transitions = false, details: Component | boolean 
   );
   await flushPromises();
 }
+function stubScrollIntoView() {
+  const previous = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { value: vi.fn(), configurable: true });
+  return () => {
+    if (previous) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', previous);
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+  };
+}
 describe('table workspace controls', () => {
   it('opens the requested physical field from a grid cell or row details only for the current business row', async () => {
     const editor = defineComponent({
@@ -178,6 +186,44 @@ describe('table workspace controls', () => {
     expect(wrapper.get('.editor-problem.warning').text()).toContain('本次修改 · 第 1 行 / name');
     expect(mocks.error).not.toHaveBeenCalled();
   });
+  // The change review must display and find the exact fixed names "Tags 标签" and "Hints 提示".
+  // Keep the CSV keys separate so a label change can never rename columns in the saved file.
+  it('reviews tag and hint edits by bilingual name and reveals the original CSV key', async () => {
+    const data = { id: 'Alpha', name: '银河', tags: 'demo_bp', hints: 'CARRIER' };
+    mocks.query.mockResolvedValue(csvTableIndex([{ rowKey: 'row', data, isComment: false }]));
+    const restore = stubScrollIntoView();
+    try {
+      await mountWorkspace();
+      const tables = useCsvEditorStore();
+      const edits = [
+        ['tags', 'Tags 标签', 'demo_bp', 'new_bp'],
+        ['hints', 'Hints 提示', 'CARRIER', 'MODULE'],
+      ] as const;
+      for (const [column, , , value] of edits) tables.updateCellValue({ ...target, rowKey: 'row', column }, value);
+      await flushPromises();
+      await wrapper
+        .findAll('button')
+        .find((button) => button.text() === '查看修改')!
+        .trigger('click');
+      await flushPromises();
+      const search = wrapper.get('[aria-label="查找表格修改"]');
+      for (const [key, label, before, after] of edits) {
+        await search.setValue(label);
+        await flushPromises();
+        const matches = wrapper.findAll('[role="option"]');
+        expect(matches).toHaveLength(1);
+        const parts = matches[0]!
+          .text()
+          .split('·')
+          .map((part) => part.trim());
+        expect(parts.slice(-2)).toEqual([label, before + ' → ' + after]);
+        expect(wrapper.get('.dialog-text').text().split('\n')[0]).toBe(key);
+      }
+      expect(mocks.error).not.toHaveBeenCalled();
+    } finally {
+      restore();
+    }
+  });
   it('reviews pending input, finds the previous value and closes without changing history', async () => {
     await mountWorkspace();
     const tables = useCsvEditorStore(),
@@ -190,8 +236,7 @@ describe('table workspace controls', () => {
     const release = tables
       .getTableInputs(target.modRoot, target.table)
       .register({ key: 'row/name', label: 'Name', dirty: pending, commit, cancel: vi.fn(), focus: vi.fn() });
-    const previous = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
-    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { value: vi.fn(), configurable: true });
+    const restore = stubScrollIntoView();
     try {
       const review = wrapper.findAll('button').find((button) => button.text() === '查看修改')!;
       expect(review.element.disabled).toBe(true);
@@ -220,8 +265,7 @@ describe('table workspace controls', () => {
       expect(mocks.error).not.toHaveBeenCalled();
     } finally {
       release();
-      if (previous) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', previous);
-      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+      restore();
     }
   });
   it('describes the next history operation, its direction and the save scope', async () => {

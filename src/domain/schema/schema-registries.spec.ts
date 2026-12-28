@@ -186,15 +186,21 @@ describe('schema asset registries', () => {
       ])
         if (field) visit(id, field);
     }
-    expect(fields).toEqual(
-      expect.arrayContaining([
-        'skin.tags',
-        'skin.addHints',
-        'skin.removeHints',
-        'faction.file.knownShips.tags',
-        'faction.file.priorityWeapons.tags',
-      ]),
-    );
+    // A missing field would skip its label assertion. Keep the complete path list independent of the registry.
+    expect(fields.sort()).toEqual([
+      'faction.file.hullFrequency.tags',
+      'faction.file.knownFighters.tags',
+      'faction.file.knownHullMods.tags',
+      'faction.file.knownShips.tags',
+      'faction.file.knownWeapons.tags',
+      'faction.file.priorityFighters.tags',
+      'faction.file.priorityShips.tags',
+      'faction.file.priorityWeapons.tags',
+      'faction.file.shipsWhenImporting.tags',
+      'skin.addHints',
+      'skin.removeHints',
+      'skin.tags',
+    ]);
   });
 
   it('loads column schemas for every registered csv table with valid controls', () => {
