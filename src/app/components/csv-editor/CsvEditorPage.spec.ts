@@ -417,17 +417,18 @@ describe('table workspace controls', () => {
     expect(expanded.value).toBe(true);
   });
 
+  // The fixed Tags label is visible in both the menu and the prompt. The actual search key stays lowercase.
   it('shows the declared fields and changes the search prompt while retaining the keyword', async () => {
     await mountWorkspace();
     const menu = wrapper.getComponent(NDropdown);
-    expect(menu.props('options')!.map((option) => option.label)).toEqual(['ID/名称', 'ID', '名称', 'tags']);
+    expect(menu.props('options')!.map((option) => option.label)).toEqual(['ID/名称', 'ID', '名称', 'Tags 标签']);
     expect(menu.props('value')).toBe('id-name');
     await wrapper.get('input').setValue('Alpha');
     await flushPromises();
     for (const [field, label] of [
       ['id', 'ID'],
       ['name', '名称'],
-      ['tags', 'tags'],
+      ['tags', 'Tags 标签'],
     ] as const) {
       menu.vm.$emit('select', field);
       await flushPromises();

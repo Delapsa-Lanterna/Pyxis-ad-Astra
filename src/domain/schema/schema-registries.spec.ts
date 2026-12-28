@@ -125,6 +125,78 @@ describe('schema asset registries', () => {
     for (const id of ['constructor', '__proto__', 'toString']) expect(getSchema(id)).toBeNull();
   });
 
+  // Product requirement: "Tags 标签" and "Hints 提示" are fixed, case-sensitive field names.
+  // Do not shorten, translate, or derive these expectations from the schemas under test.
+  it('keeps the exact bilingual names in every CSV table, including both hint columns', () => {
+    const tags: string[] = [];
+    const hints: string[] = [];
+    for (const table of TABLE_KEYS) {
+      for (const column of getCsvColumnSchemas(table)) {
+        if (column.key === 'tags') {
+          tags.push(table);
+          expect.soft(column.label, table + '.tags').toBe('Tags 标签');
+        }
+        if (column.key === 'hints') {
+          hints.push(table);
+          expect.soft(column.label, table + '.hints').toBe('Hints 提示');
+        }
+      }
+    }
+    expect(tags.sort()).toEqual([
+      'abilities',
+      'commodities',
+      'hullmods',
+      'industries',
+      'marketConditions',
+      'shipSystems',
+      'ships',
+      'skills',
+      'specialItems',
+      'weapons',
+      'wings',
+    ]);
+    expect(hints.sort()).toEqual(['ships', 'weapons']);
+  });
+
+  // The same fixed names apply to nested faction fields and skin changes. Their descriptions carry the context.
+  it('protects Tags and Hints in configuration fields and skin operations', () => {
+    const fields: string[] = [];
+    const labels = new Map([
+      ['tags', 'Tags 标签'],
+      ['hints', 'Hints 提示'],
+      ['addHints', '添加 Hints 提示'],
+      ['removeHints', '移除 Hints 提示'],
+    ]);
+    function visit(parent: string, field: FieldSchema) {
+      const path = parent + '.' + field.key;
+      const label = labels.get(field.key);
+      if (label) {
+        fields.push(path);
+        expect.soft(field.label, path).toBe(label);
+      }
+      for (const child of [...(field.nested ?? []), ...(field.variants ?? []), field.keySchema, field.valueSchema, field.item])
+        if (child) visit(path, child);
+    }
+    for (const id of CONFIG_SCHEMA_IDS) {
+      const schema = getSchema(id)!;
+      for (const field of [
+        schema.root,
+        ...Object.values(schema.definitions ?? {}),
+        ...(schema.sections ?? []).flatMap((section) => section.fields),
+      ])
+        if (field) visit(id, field);
+    }
+    expect(fields).toEqual(
+      expect.arrayContaining([
+        'skin.tags',
+        'skin.addHints',
+        'skin.removeHints',
+        'faction.file.knownShips.tags',
+        'faction.file.priorityWeapons.tags',
+      ]),
+    );
+  });
+
   it('loads column schemas for every registered csv table with valid controls', () => {
     expect(TABLE_KEYS.length).toBeGreaterThan(0);
     for (const table of TABLE_KEYS) {

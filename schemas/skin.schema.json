@@ -72,18 +72,18 @@
         {
           "key": "tags",
           "type": "tag-select",
-          "label": "标签",
+          "label": "Tags 标签",
           "source": "csv:ships.tags"
         },
         {
           "key": "removeHints",
           "type": "string-array",
-          "label": "移除行为标记"
+          "label": "移除 Hints 提示"
         },
         {
           "key": "addHints",
           "type": "string-array",
-          "label": "添加行为标记"
+          "label": "添加 Hints 提示"
         },
         {
           "key": "restoreToBaseHull",

@@ -7,7 +7,7 @@ const SEARCH_LABELS: Record<CsvSearchField, string> = {
   'id-name': 'ID/名称',
   id: 'ID',
   name: '名称',
-  tags: 'tags',
+  tags: 'Tags 标签',
 };
 
 export function csvSearchOptions(table: CsvTableKey, header: readonly string[]): Array<{ label: string; value: CsvSearchField }> {

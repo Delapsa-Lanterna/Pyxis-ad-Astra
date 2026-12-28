@@ -197,7 +197,8 @@ describe('weapon immersive field and display projection', () => {
     const panel = projectWeaponPanel(snapshot, values);
     expect(panel.primary.map((stat) => stat.id)).toEqual(['role', 'mount', 'OPs', 'energy/shot', 'flux-damage']);
     expect(panel.ancillary).toEqual([]);
-    expect(panel.primarySettings.fields.map((field) => field.schema.key)).toContain('tags');
+    // The immersive editor shares the required bilingual name even when the weapon hides standard stats.
+    expect(panel.primarySettings.fields.find((field) => field.schema.key === 'tags')?.schema.label).toBe('Tags 标签');
   });
   it('falls back to description role and uses literal highlight terms', () => {
     const snapshot = weaponJointFixture(),

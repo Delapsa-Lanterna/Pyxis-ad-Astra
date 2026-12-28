@@ -216,7 +216,7 @@
     {
       "key": "hints",
       "summary": true,
-      "label": "行为标记",
+      "label": "Hints 提示",
       "control": "tags",
       "source": "csv:weapons.hints",
       "options": [
@@ -262,7 +262,7 @@
     {
       "key": "tags",
       "summary": true,
-      "label": "标签",
+      "label": "Tags 标签",
       "control": "tags",
       "source": "csv:weapons.tags",
       "optionCatalog": "weapon-tags",

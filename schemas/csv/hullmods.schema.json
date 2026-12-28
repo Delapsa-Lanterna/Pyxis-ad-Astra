@@ -36,7 +36,7 @@
     {
       "key": "tags",
       "summary": true,
-      "label": "标签",
+      "label": "Tags 标签",
       "control": "tags",
       "source": "csv:hullmods.tags",
       "optionCatalog": "hullmod-tags",
@@ -86,7 +86,7 @@
     },
     {
       "key": "uiTags",
-      "label": "界面标签",
+      "label": "UI 标签",
       "control": "tags",
       "source": "csv:hullmods.uiTags",
       "optionCatalog": "hullmod-ui-tags",

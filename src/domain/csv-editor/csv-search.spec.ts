@@ -19,13 +19,14 @@ describe('CSV search field projection', () => {
     expect(csvDraftSearchKeys('simOpponents', ['variant'], [row], [], 'sample', 'id')).toEqual(['variant']);
     expect(row.data).toEqual({ 'variant id': 'Sample', id: 'Other' });
   });
+  // Keep the product name Tags 标签 independent of the CSV key used for lookup.
   it('offers the four declared fields in order and defaults to ID/name', () => {
     expect(DEFAULT_CSV_SEARCH_FIELD).toBe('id-name');
     expect(csvSearchOptions('ships', ['tags', 'name', 'id', 'description'])).toEqual([
       { label: 'ID/名称', value: 'id-name' },
       { label: 'ID', value: 'id' },
       { label: '名称', value: 'name' },
-      { label: 'tags', value: 'tags' },
+      { label: 'Tags 标签', value: 'tags' },
     ]);
   });
   it.each([
@@ -43,7 +44,7 @@ describe('CSV search field projection', () => {
       '搜索 ID/名称',
       '搜索 ID',
       '搜索 名称',
-      '搜索 tags',
+      '搜索 Tags 标签',
     ]);
   });
 });

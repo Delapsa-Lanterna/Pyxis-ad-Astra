@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import CsvGridHeader from '@/app/components/csv-editor/CsvGridHeader.vue';
-import type { CsvGridColumn } from '@/domain/csv-editor/csv-grid-model';
+import { createCsvGridColumns, type CsvGridColumn } from '@/domain/csv-editor/csv-grid-model';
 
 const column: CsvGridColumn = {
   className: 'schema-col-text',
@@ -26,6 +26,21 @@ function mountHeader() {
   });
   return wrapper;
 }
+
+// A renderer must never replace the fixed bilingual names with raw keys or translated shorthand.
+it.each(['ships', 'weapons'] as const)('renders both exact field names and retains raw %s lookup keys', async (table) => {
+  const mounted = mountHeader();
+  const { columns } = createCsvGridColumns(table, ['hints', 'tags'], []);
+  await mounted.setProps({ columns });
+  for (const [key, label] of [
+    ['hints', 'Hints 提示'],
+    ['tags', 'Tags 标签'],
+  ] as const) {
+    const header = mounted.get('[data-header-key="' + key + '"]');
+    expect(header.get('.csv-th-label').text()).toBe(label);
+    expect(header.attributes('title')!.split('\n')[0]).toBe(key);
+  }
+});
 
 describe('CsvGridHeader column resize', () => {
   it('pins the first column and releases the requested prefix through the same control', async () => {

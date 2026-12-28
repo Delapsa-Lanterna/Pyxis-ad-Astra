@@ -246,7 +246,7 @@
             {
               "key": "tags",
               "type": "object",
-              "label": "标签频率",
+              "label": "Tags 标签",
               "description": "按标签设置频率乘数",
               "required": false,
               "editable": true,
@@ -288,7 +288,7 @@
             {
               "key": "tags",
               "type": "string-array",
-              "label": "标签",
+              "label": "Tags 标签",
               "description": "进口时包含的蓝图标签",
               "required": false,
               "editable": true,
@@ -318,7 +318,7 @@
             {
               "key": "tags",
               "type": "string-array",
-              "label": "蓝图标签",
+              "label": "Tags 标签",
               "description": "包含这些标签的船体蓝图将被势力获知",
               "required": false,
               "editable": true,
@@ -348,7 +348,7 @@
             {
               "key": "tags",
               "type": "string-array",
-              "label": "标签",
+              "label": "Tags 标签",
               "description": "优先使用这些标签的船体",
               "required": false,
               "editable": true,
@@ -378,7 +378,7 @@
             {
               "key": "tags",
               "type": "string-array",
-              "label": "蓝图标签",
+              "label": "Tags 标签",
               "description": "包含这些标签的战机蓝图将被势力获知",
               "required": false,
               "editable": true,
@@ -408,7 +408,7 @@
             {
               "key": "tags",
               "type": "string-array",
-              "label": "标签",
+              "label": "Tags 标签",
               "description": "优先使用这些标签的战机",
               "required": false,
               "editable": true,
@@ -438,7 +438,7 @@
             {
               "key": "tags",
               "type": "string-array",
-              "label": "蓝图标签",
+              "label": "Tags 标签",
               "description": "包含这些标签的武器蓝图将被势力获知",
               "required": false,
               "editable": true,
@@ -468,7 +468,7 @@
             {
               "key": "tags",
               "type": "string-array",
-              "label": "标签",
+              "label": "Tags 标签",
               "description": "优先使用这些标签的武器",
               "required": false,
               "editable": true,
@@ -498,7 +498,7 @@
             {
               "key": "tags",
               "type": "string-array",
-              "label": "蓝图标签",
+              "label": "Tags 标签",
               "description": "包含这些标签的船体插件将被势力获知",
               "required": false,
               "editable": true,

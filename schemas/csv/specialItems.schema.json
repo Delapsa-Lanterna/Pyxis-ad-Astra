@@ -17,7 +17,7 @@
     {
       "key": "tags",
       "summary": true,
-      "label": "标签",
+      "label": "Tags 标签",
       "control": "tags",
       "source": "csv:specialItems.tags",
       "optionCatalog": "special-item-tags",
