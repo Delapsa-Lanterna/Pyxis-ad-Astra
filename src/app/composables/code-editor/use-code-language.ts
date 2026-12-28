@@ -6,7 +6,7 @@ import { useQueryReadOwner } from '@/app/composables/use-query-read-owner';
 import type { TextFile } from '@/app/composables/text-file-editing/use-text-file';
 import { schemaForSource } from '@/domain/schema/config-schema-registry';
 import { closestRootForPath, relativePathFromRoot } from '@/shared/lib/paths';
-import { errorDiagnosticOf } from '@/shared/lib/errors';
+import { formatError } from '@/shared/lib/errors';
 import { writeTextContent, sourceOffset, type TextContent } from '@/shared/runtime/text-content';
 import type { CodeEditorSources, CodeFileRoot } from '@/shared/types';
 import type { ScanHost } from './use-code-scan';
@@ -142,7 +142,7 @@ export function useCodeLanguage(
         owner.schedule('layout', () => {
           loadingSlots = owner.consume('layout', fields, (signal) => readCodeSlots(fields, session, signal, queryHullSlotLayout), {
             ready: accept,
-            error: (error) => accept(undefined, '槽位检查失败 · ' + errorDiagnosticOf(error).message),
+            error: (error) => accept(undefined, '槽位检查失败 · ' + formatError(error)),
             settled() {
               if (current()) slotPending.value = false;
             },
@@ -160,7 +160,11 @@ export function useCodeLanguage(
           if (parsed.kind === 'problem') {
             const start = parsed.offset;
             const length = (text.codePointAt(start) ?? 0) > 0xffff ? 2 : 1;
-            issues.value = [sourceIssue(source, { start, end: Math.min(text.length, start + length) }, 'error', parsed.diagnostic.message)];
+            const { diagnostic } = parsed;
+            // The grammar uses one code for different missing delimiters. Keep the exact parser hint at this offset.
+            const message =
+              diagnostic.code === 'parse.json_syntax' ? formatError(diagnostic) + ' · ' + diagnostic.message : formatError(diagnostic);
+            issues.value = [sourceIssue(source, { start, end: Math.min(text.length, start + length) }, 'error', message)];
           } else if (parsed.kind === 'csv') {
             doc.fields = codeCsvFields(parsed, text, doc.relative, doc.sources.tables);
           } else {
@@ -170,7 +174,7 @@ export function useCodeLanguage(
           snapshot.value = doc;
           return doc;
         } catch (error) {
-          if (current()) issues.value = [sourceIssue(source, point, 'info', '结构分析失败 · ' + errorDiagnosticOf(error).message)];
+          if (current()) issues.value = [sourceIssue(source, point, 'info', '结构分析失败 · ' + formatError(error))];
           return undefined;
         } finally {
           if (current()) pending.value = false;

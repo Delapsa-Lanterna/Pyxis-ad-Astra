@@ -74,10 +74,11 @@
       <n-button size="small" type="error" secondary :disabled="busy || !inUse" @click="dangerous('stop')">停止全部分析</n-button>
       <n-button size="small" type="error" secondary :disabled="busy || inUse || !removable" @click="dangerous('remove')">移除组件</n-button>
     </div>
-    <FieldHints
-      description="下载中断后会保留已校验的文件。修复或移除正在使用的组件前，请先停止全部分析。"
-      :warning="snapshot?.error ?? ''"
-    />
+    <FieldHints description="下载中断后会保留已校验的文件。修复或移除正在使用的组件前，请先停止全部分析。" :warning="problem" />
+    <details v-if="snapshot?.error" class="ui-text-wrap ui-text-small">
+      <summary>查看错误详情</summary>
+      <pre class="ui-code ui-text-wrap">{{ snapshot.error }}</pre>
+    </details>
     <FieldHints
       v-if="snapshot?.environment"
       :description="`最近检查：Java ${snapshot.environment.version} · ${snapshot.environment.milliseconds.toFixed(0)} ms · ${snapshot.environment.released ? '测试进程已退出' : '正在运行'}`"
@@ -96,6 +97,7 @@ const {
   javaPath,
   customPath,
   phase,
+  problem,
   installation,
   installAction,
   removable,

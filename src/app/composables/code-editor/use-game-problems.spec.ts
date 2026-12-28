@@ -70,6 +70,17 @@ it('keeps unverified, incomplete, and failed lookups distinct from confirmed mis
     )[0],
   ).toMatchObject({ severity: 'info', message: expect.stringContaining('bad source') });
 });
+it('distinguishes a closed project from an unknown weapon and keeps the affected range', async () => {
+  const doc = input({ target: 'weapon', value: 'small' });
+  const error = { code: 'session.unknown', message: 'unknown project session: abc', location: null };
+  const issues = await checkGameReferences(
+    doc,
+    () => Promise.reject(error),
+    () => true,
+  );
+  expect(issues).toMatchObject([{ ...doc.references[0]!.range, severity: 'info', message: expect.stringMatching(/检查失败.*项目.*关闭/) }]);
+  expect(issues[0]!.message).not.toContain('abc');
+});
 it('starts at most two groups and drops results and queued reads after input', async () => {
   let active = true;
   const doc = input(...Array.from({ length: 14 }, (_, i) => ({ target: 'texture' as const, value: 'graphics/' + i + '/a.png' })));

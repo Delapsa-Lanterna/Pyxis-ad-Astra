@@ -29,6 +29,28 @@ describe('error diagnostic projections', () => {
     expect(errorDiagnosticOf(error)).toEqual(error);
     expect(extractFileReferenceFromError(error)).toMatchObject({ path: error.location.path, message: copy });
   });
+  it.each([
+    ['java_analysis.jar_list', 'Mod jars must be an array', /mod_info\.json.*jars.*数组/],
+    ['java_analysis.jar_path', 'Mod jar must be a path', /jars.*路径/],
+    ['java_analysis.reference_required', 'Supplemental Mod inputs require a published reference', /Mod.*可引用/],
+    ['java_analysis.java_version', 'Java 17 or newer is required: version 8', /Java 17.*java\.exe/],
+    ['java_analysis.in_use', 'Stop Java analysis before changing dependencies', /停止全部分析/],
+    ['java_project.wrapper_url', 'Wrapper distributionUrl is missing', /gradle-wrapper\.properties.*distributionUrl/],
+    ['java_project.java_mismatch', 'Gradle used a different Java home', /Gradle.*Java.*设置/],
+  ] as const)('keeps %s details for diagnosis and explains the required action', (code, message, hint) => {
+    const raw = { code, message, location: { path: 'M:/source', line: null, column: null } };
+    const error = new AppError(message, { command: 'java_project', cause: raw });
+    expect(formatError(error)).toMatch(hint);
+    expect(formatError(error)).not.toContain(message);
+    expect(errorDiagnosticOf(error)).toEqual(raw);
+  });
+  it('omits a duplicate raw reason when a file action wraps its own diagnostic', () => {
+    const cause = { ...diagnostic, code: 'io.unexpected', message: 'Read file: Access denied' };
+    const wrapped = new AppError(cause.message, { cause });
+    expect(formatError(wrapped, '读取失败')).toBe('读取失败：访问文件时出错');
+    expect(errorDiagnosticOf(wrapped)).toEqual(cause);
+    expect(formatError(new AppError('未能读取武器表', { cause: wrapped }))).toBe('未能读取武器表：访问文件时出错');
+  });
   it('keeps the completed disk handoff and its diagnostic through the command boundary', () => {
     const blocked = { ...diagnostic, committedStage: 'history' };
     const error = new AppError('保存失败', { command: 'submit_project_save', cause: blocked });

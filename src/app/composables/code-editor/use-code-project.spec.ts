@@ -1,4 +1,5 @@
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
+import type { queryCodeDocuments } from '@/services/code-editor.service';
 import { computed } from 'vue';
 import { NInput } from 'naive-ui/es/input';
 import CodeProjectTree from '@/app/components/code-editor/CodeProjectTree.vue';
@@ -23,7 +24,7 @@ const mocks = vi.hoisted(() => ({
   directory: vi.fn<(session: string, path: string | null) => Promise<FileDirectory>>(),
   catalog: vi.fn(),
   core: vi.fn(),
-  documents: vi.fn(),
+  documents: vi.fn<typeof queryCodeDocuments>(),
   snapshot: vi.fn<(path: string) => Promise<void>>(async () => {}),
   preview: vi.fn(),
   browse: vi.fn(),
@@ -235,6 +236,17 @@ it('reports failed layout writes and requires a decision before closing without 
   mocks.choice.mockResolvedValueOnce('skip');
   await reading.flush();
   expect(mocks.choice).toHaveBeenCalledTimes(2);
+});
+it('explains a blocked layout save before asking to close and keeps the original rejection', async () => {
+  mocks.readLayout.mockResolvedValueOnce(null);
+  const { reading } = await readingWindow();
+  const raw = { code: 'path.link_rejected', message: 'Code layout: rejected link', location: null };
+  mocks.saveLayout.mockRejectedValueOnce(raw);
+  mocks.choice.mockResolvedValueOnce(null);
+  await expect(reading.flush()).rejects.toBe(raw);
+  const message = mocks.choice.mock.calls[0]![0].content;
+  expect(message).toMatch(/符号链接[\s\S]+上次保存的布局/);
+  expect(message).not.toContain(raw.message);
 });
 it('leaves a composing Enter in the project query and searches once on confirmation', async () => {
   const { project } = await setup();
@@ -786,7 +798,7 @@ it('consumes bounded prefixes, surfaces skips and discards a cancelled result', 
     .mockResolvedValueOnce([{ kind: 'large' }])
     .mockResolvedValueOnce([
       { kind: 'binary' },
-      { kind: 'problem', diagnostic: { message: 'not readable' } },
+      { kind: 'problem', diagnostic: { code: 'fixture.unmapped', message: 'not readable', location: null } },
       { kind: 'text', text: 'OK' },
     ]);
   const consume = vi.fn(async () => true);

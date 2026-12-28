@@ -2,6 +2,8 @@ import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { ref } from 'vue';
 import { useDeploymentCheck } from './use-deployment-check';
 import { NInput } from 'naive-ui/es/input';
+import JavaBuildPanel from '@/app/components/java-project/JavaBuildPanel.vue';
+import { editorUiStubs } from '@/test/unit/ui-stubs';
 import JavaProjectSettings from '@/app/components/java-project/JavaProjectSettings.vue';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
@@ -72,6 +74,30 @@ beforeEach(() => {
   initializeSettingsStore(createSettingsFixture());
   vi.clearAllMocks();
   mocks.run.mockResolvedValue(result);
+});
+it('explains an unavailable Gradle once and keeps the task output intact when Java differs', async () => {
+  const gradleError = { code: 'java_project.gradle_missing', message: 'Select an installed Gradle executable', location: null };
+  const error = { code: 'java_project.java_mismatch', message: 'Gradle used a different Java home', location: null };
+  const output = 'Gradle 8.3\n/home/test/jdk';
+  mocks.run.mockResolvedValue({ ...result, taskId: 'task', task: 'build', phase: 'failed', gradleError, error, output });
+  const { value: project } = mountSetup(() =>
+    useJavaProject({ changed: async () => {}, open: async () => {}, prepare: async () => true, deploy: async () => {} }),
+  );
+  await project.ready;
+  const panel = mount(JavaBuildPanel, {
+    props: { project, visible: true },
+    global: { stubs: { ...editorUiStubs, JavaDeployments: true } },
+  });
+  expect(panel.text()).not.toContain(gradleError.message);
+  expect(panel.text().match(/选择.*?Gradle.*?Wrapper/g)).toHaveLength(1);
+  expect(panel.text()).not.toContain(error.message);
+  expect(panel.get('[aria-label="任务结果"]').text()).toMatch(/Gradle.*Java.*设置/);
+  await panel
+    .findAll('button')
+    .find((button) => button.text() === '查看输出')!
+    .trigger('click');
+  expect(panel.get('pre').element.textContent).toBe(output);
+  expect(project.snapshot.value).toMatchObject({ error, gradleError, output });
 });
 it('shows the invalid saved primary file, keeps edits local until corrected, and accepts mixed case JARs', async () => {
   const manual: JavaProjectSnapshot = {

@@ -4,7 +4,7 @@ import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import { useResourceMediaRegistry } from '@/app/composables/use-resource-media-registry';
 import type { useJavaEditor } from '@/app/composables/java-analysis/use-java-editor';
 import { revealCodePath } from '@/services/code-editor.service';
-import { AppError, errorDiagnosticOf } from '@/shared/lib/errors';
+import { AppError, formatError } from '@/shared/lib/errors';
 import { gameKey, gameLabel, recordIdentity, type GameChoice, type GameCatalog, type GameTarget } from './code-game-catalog';
 import type { FieldTarget } from './code-field-target';
 import { describeChoice, gameOptions, type GameValue } from './code-game-completion';
@@ -85,7 +85,7 @@ export function useGameAssistance(host: ScanHost, visit: ReturnType<typeof useJa
       const choice = data.choices.get(gameKey(target, value));
       return choice ? () => card(data.sessionId, target, choice) : () => message(missing(data, item));
     } catch (error) {
-      return () => message(errorDiagnosticOf(error).message);
+      return () => message(formatError(error));
     }
   }
   function message(detail: string) {

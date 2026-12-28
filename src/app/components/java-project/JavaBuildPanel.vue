@@ -51,15 +51,14 @@
           ><div>
             <span v-if="snapshot.gradle">{{ gradleSources[snapshot.gradle.source] }}</span>
             <p v-if="snapshot.gradle" class="ui-code ui-text-wrap ui-text-reset">{{ snapshot.gradle.path }}</p>
-            <span v-else>尚未找到 Gradle，请选择已安装的 Gradle 或配置项目 Wrapper。</span>
+            <span v-else-if="snapshot.gradleError">{{ formatError(snapshot.gradleError) }}</span>
           </div>
           <template v-if="snapshot.gradle?.source !== 'wrapper'" #actions
             ><n-button size="small" @click="project.pickGradle">选择 Gradle</n-button></template
           ></FieldRow
         >
-        <FieldHints v-if="snapshot.gradleError" :warning="snapshot.gradleError.message" />
         <FieldHints v-if="snapshot.missing.length" :warning="'缺失项：' + snapshot.missing.map(localPath).join('，')" />
-        <FieldHints v-if="snapshot.configurationError" :warning="snapshot.configurationError.message" />
+        <FieldHints v-if="snapshot.configurationError" :warning="formatError(snapshot.configurationError)" />
       </template>
     </template>
     <template v-if="section !== 'deploy'">
@@ -146,6 +145,7 @@
   </section>
 </template>
 <script setup lang="ts">
+import { formatError } from '@/shared/lib/errors';
 import { computed, h } from 'vue';
 import FieldRow from '@/shared/ui/FieldRow.vue';
 import JavaDeployments from './JavaDeployments.vue';

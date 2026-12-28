@@ -2,7 +2,7 @@ import { computed, shallowRef, watch } from 'vue';
 import { useQueryReadOwner } from '@/app/composables/use-query-read-owner';
 import { locateCodeRecord } from '@/services/code-editor.service';
 import type { useJavaEditor } from '@/app/composables/java-analysis/use-java-editor';
-import { AppError, errorDiagnosticOf } from '@/shared/lib/errors';
+import { AppError, formatError } from '@/shared/lib/errors';
 import { collectScriptUses } from './code-configuration';
 import type { ScriptUse } from './code-script-uses';
 import { scanInputs, type ScanHost } from './use-code-scan';
@@ -38,7 +38,7 @@ export function useCodeConfiguration(host: ScanHost) {
             problems.value = result.problems;
           },
           error(error) {
-            problems.value = [errorDiagnosticOf(error).message];
+            problems.value = [formatError(error)];
           },
           settled() {
             pending.value = false;

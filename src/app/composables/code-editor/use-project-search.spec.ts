@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { queryCodeDocuments } from '@/services/code-editor.service';
 import { enableAutoUnmount, flushPromises } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { mountSetup } from '@/test/unit/mount-setup';
@@ -11,7 +12,7 @@ import { useCodeProject } from './use-code-project';
 import { searchRows, useProjectSearch } from './use-project-search';
 import { searchBatch, type SearchRequest } from './code-search';
 
-const mocks = vi.hoisted(() => ({ load: vi.fn(), read: vi.fn(), terminate: vi.fn() }));
+const mocks = vi.hoisted(() => ({ load: vi.fn(), read: vi.fn<typeof queryCodeDocuments>(), terminate: vi.fn() }));
 vi.mock('@/services/text-file-editing.service', () => ({ loadTextFile: mocks.load }));
 vi.mock('@/services/code-editor.service', () => ({
   queryCodeEditorSources: async () => ({
@@ -144,10 +145,10 @@ it('cancels worker execution, reports partial results and rejects invalid or unc
   expect(search.selection.value.total).toBe(0);
   expect([...search.changes.value.values()].map((hits) => hits.size)).toEqual([0, 0, 0]);
   search.options.replacement = 'after';
-  mocks.read.mockResolvedValueOnce([{ kind: 'problem', diagnostic: { message: 'cannot read' } }]);
+  mocks.read.mockResolvedValueOnce([{ kind: 'problem', diagnostic: { code: 'io.unexpected', message: 'cannot read', location: null } }]);
   search.refresh();
   await flushPromises();
-  expect(search.progress.value.problems).toHaveLength(1);
+  expect(search.progress.value.problems).toEqual([{ path: 'M:/project/other.txt', message: '访问文件时出错' }]);
   expect(search.canReview.value).toBe(false);
 });
 

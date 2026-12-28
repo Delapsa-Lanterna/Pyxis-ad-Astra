@@ -1,6 +1,6 @@
 import { shallowRef, ref, watch } from 'vue';
 import { useQueryReadOwner } from '@/app/composables/use-query-read-owner';
-import { errorMessageOf } from '@/shared/lib/errors';
+import { formatError } from '@/shared/lib/errors';
 import { codeFileFilter } from './code-file-filter';
 import { scanCodeFiles, scanInputs, scanProgress, workerQuery, defaultExclusions, type ScanHost } from './use-code-scan';
 import type { LogClasses } from './game-log';
@@ -81,7 +81,7 @@ export function useGameLogFilter(host: ScanHost, enabled: () => boolean) {
                 if (!warning) cached = request;
               },
               error(error) {
-                problem.value = errorMessageOf(error);
+                problem.value = formatError(error);
               },
               settled() {
                 busy.value = false;

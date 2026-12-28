@@ -1,7 +1,7 @@
 import { computed } from 'vue';
 import { queryCodeDocuments } from '@/services/code-editor.service';
 import { normalizeFsPath, pathBasename, relativePathFromRoot } from '@/shared/lib/paths';
-import { AppError } from '@/shared/lib/errors';
+import { AppError, formatError } from '@/shared/lib/errors';
 import { writeTextContent } from '@/shared/runtime/text-content';
 import type { useTextFiles } from '@/app/composables/text-file-editing/use-text-files';
 import type { useCodeProject } from './use-code-project';
@@ -118,7 +118,7 @@ export async function scanCodeFiles(
       const file = files[i++]!;
       progress.processed++;
       if (doc.kind === 'text') batch.push({ file, text: doc.text, draft: false });
-      else if (doc.kind === 'problem') progress.problems.push({ path: file.path, message: doc.diagnostic.message });
+      else if (doc.kind === 'problem') progress.problems.push({ path: file.path, message: formatError(doc.diagnostic) });
       else progress[doc.kind].push(file.path);
     }
     if (batch.length && !(await consume(batch))) return;

@@ -227,6 +227,32 @@ describe('Java component management card', () => {
     expect(mocks.feedback.error).toHaveBeenCalledTimes(1);
     expect(wrapper.text()).toContain('sample transport failure');
   });
+  it('explains a rejected Java choice without saving it and keeps the complete probe output in details', async () => {
+    const javaPath = 'H:/old/bin/java.exe';
+    const raw = javaPath + ': Java 17 or newer is required: java.specification.version = 1.8';
+    mocks.pick.mockResolvedValueOnce(javaPath);
+    mocks.manage.mockResolvedValueOnce(snapshot({ revision: 2, action: { kind: 'probe', javaPath }, phase: 'failed', error: raw }));
+    const wrapper = card();
+    await flushPromises();
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === '选择文件')!
+      .trigger('click');
+    await flushPromises();
+    expect(useSettingsStore().javaExecutable).toBeNull();
+    expect(mocks.feedback.error).toHaveBeenCalledTimes(1);
+    const [error] = mocks.feedback.error.mock.calls[0]!;
+    expect(error.message).toBe(raw);
+    expect(error.userMessage).toMatch(/Java 17.*java\.exe/);
+    expect(wrapper.get('.field-warning').text()).toContain(error.userMessage);
+    const details = wrapper.get('details');
+    expect(details.attributes('open')).toBeUndefined();
+    expect(details.text()).toContain(raw);
+    receive(snapshot({ revision: 3, phase: 'checking', active: true }));
+    await flushPromises();
+    expect(wrapper.find('details').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain(error.userMessage);
+  });
   it('verifies a selected Java before saving and restores the automatic source explicitly', async () => {
     mocks.pick.mockResolvedValue('H:/runtime/bin/java.exe');
     mocks.manage.mockResolvedValue(

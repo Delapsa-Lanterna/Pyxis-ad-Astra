@@ -259,7 +259,7 @@
       <div v-if="active.session.hasPendingExternalValue.value" class="ui-notice" role="status">
         外部文本已更新。未保存的修改仍在这里。<n-button size="small" @click="loadExternal(active)">载入外部文本</n-button>
       </div>
-      <div v-if="active.problem.value" class="ui-notice" role="status">{{ active.problem.value.message }}</div>
+      <div v-if="active.problem.value" class="ui-notice" role="status">{{ formatError(active.problem.value) }}</div>
     </div>
     <CodeWorkspaceLayout
       ref="layout"
@@ -397,6 +397,7 @@
   </main>
 </template>
 <script setup lang="ts">
+import { formatError } from '@/shared/lib/errors';
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import { Prec } from '@codemirror/state';
 import { keymap, type EditorView } from '@codemirror/view';

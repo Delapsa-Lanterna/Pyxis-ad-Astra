@@ -160,8 +160,8 @@ impl From<JavaAnalysisError> for AppError {
 }
 
 impl AppError {
-    /// `code` is the stable wire identifier the frontend maps to user-facing
-    /// copy; `message` is diagnostics-only context and never user-facing.
+    /// The frontend uses the stable wire code for display copy and retains the
+    /// raw message for diagnostics. Unmapped codes display the message directly.
     pub fn message(code: &'static str, message: impl Into<String>) -> Self {
         Self::Message {
             code,

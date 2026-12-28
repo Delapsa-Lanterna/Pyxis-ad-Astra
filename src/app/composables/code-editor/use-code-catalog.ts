@@ -3,7 +3,7 @@ import { useQueryReadOwner } from '@/app/composables/use-query-read-owner';
 import { browserFiles } from '@/app/composables/file-browser/use-file-browser';
 import { queryCodeCoreFiles, queryCodeDocuments } from '@/services/code-editor.service';
 import { joinRootRelativePath, normalizeFsPath, pathBelongsToRoot, relativePathFromRoot } from '@/shared/lib/paths';
-import { AppError, errorDiagnosticOf } from '@/shared/lib/errors';
+import { AppError, formatError } from '@/shared/lib/errors';
 import type { CodeFileRoot, CodeEditorSources } from '@/shared/types';
 
 export interface CodeFile {
@@ -92,7 +92,7 @@ export function useCodeCatalog(sources: ShallowRef<CodeEditorSources | null>) {
               });
           },
           error(error) {
-            errors.set(source, source.label + ' · ' + errorDiagnosticOf(error).message);
+            errors.set(source, source.label + ' · ' + formatError(error));
           },
           settled() {
             pending.delete(source);

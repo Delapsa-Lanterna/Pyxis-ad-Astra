@@ -34,6 +34,20 @@ const INSTALLATIONS = {
   damaged: '需要修复',
 };
 
+const operationFailures = {
+  refresh: '无法检查 Java 分析组件，请检查安装目录。',
+  download: '安装 Java 分析组件时出错，请检查网络和安装目录，再刷新状态。',
+  probe: '无法确认所选 Java 的版本，请选择 Java 17 或更高版本的 java.exe。',
+  test: 'Java 分析环境自检失败，请检查 Java 路径和组件版本。',
+  directory: '检查所选安装目录时出错，请确认文件夹权限。',
+  stop: '停止 Java 分析时出错，请刷新状态。',
+  remove: '移除组件时出错，请刷新状态。',
+} satisfies Record<JavaManagementAction['kind'], string>;
+
+function managementProblem(value: JavaManagementSnapshot) {
+  return value.action ? operationFailures[value.action.kind] : operationFailures.refresh;
+}
+
 export function useJavaComponentManagement(context: () => readonly [string | null, string | null]) {
   const settings = useSettingsStore();
   const feedback = useAppFeedback();
@@ -46,7 +60,9 @@ export function useJavaComponentManagement(context: () => readonly [string | nul
   const submitting = ref(false);
   function finish(value: JavaManagementSnapshot) {
     if (value.phase === 'failed') {
-      feedback.error(new AppError(value.error ?? '未返回具体原因', { code: 'java_analysis.operation_failed' }), 'Java 分析操作失败');
+      feedback.error(
+        new AppError(value.error ?? '未返回具体原因', { code: 'java_analysis.operation_failed', userMessage: managementProblem(value) }),
+      );
       return;
     }
     if (value.phase === 'cancelled') {
@@ -155,6 +171,7 @@ export function useJavaComponentManagement(context: () => readonly [string | nul
     snapshot,
     javaPath,
     customPath: computed(() => settings.javaExecutable),
+    problem: computed(() => (snapshot.value?.phase === 'failed' ? managementProblem(snapshot.value) : '')),
     phase: computed(() => (snapshot.value ? (PHASES[snapshot.value.phase] ?? snapshot.value.phase) : '读取中')),
     installation: computed(() => (snapshot.value ? INSTALLATIONS[snapshot.value.installation] : '读取中')),
     installAction: computed(() => {

@@ -3,7 +3,7 @@ import { readCodeLayout, saveCodeLayout } from '@/services/code-editor.service';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import type { TextFile } from '@/app/composables/text-file-editing/use-text-file';
 import type { useTextFiles } from '@/app/composables/text-file-editing/use-text-files';
-import { AppError, errorDiagnosticOf } from '@/shared/lib/errors';
+import { AppError, formatError } from '@/shared/lib/errors';
 import { joinRootRelativePath, normalizeFsPath, pathBelongsToRoot, relativePathFromRoot } from '@/shared/lib/paths';
 import type { CodeLayout } from '@/shared/types';
 import type { useCodeProject } from './use-code-project';
@@ -54,7 +54,7 @@ export function useCodeReading(
           restoreCodePosition(file.document, tab.position);
           if (tab.pinned) host.pin(file);
         } catch (error) {
-          issues.push(tab.path + ' · ' + errorDiagnosticOf(error).message);
+          issues.push(tab.path + ' · ' + formatError(error));
         }
       }
     }
@@ -117,7 +117,7 @@ export function useCodeReading(
     } catch (error) {
       const decision = await feedback.choose({
         title: '未能保存代码编辑器布局',
-        content: errorDiagnosticOf(error).message + '\n如果跳过，下次打开时仍使用上次保存的布局和文件位置。',
+        content: formatError(error) + '\n如果跳过，下次打开时仍使用上次保存的布局和文件位置。',
         choices: [{ label: '跳过保存布局并关闭', value: 'skip', type: 'warning' }],
         cancelText: '返回编辑器',
       });

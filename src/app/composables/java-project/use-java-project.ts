@@ -8,7 +8,7 @@ import { pickFileDialog } from '@/shared/runtime/dialog.runtime';
 import { normalizeFsPath, pathBelongsToRoot, relativePathFromRoot } from '@/shared/lib/paths';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import { cloneQuerySnapshot } from '@/shared/lib/query-snapshot';
-import { AppError } from '@/shared/lib/errors';
+import { AppError, formatError } from '@/shared/lib/errors';
 import type {
   ChooseOptions,
   JavaProjectAction,
@@ -109,7 +109,7 @@ export function useJavaProject(host: JavaProjectHost) {
       outputShown.value = true;
       feedback.error(value.error, 'Java 工程任务失败');
     } else if (value.configurationError) {
-      feedback.warning({ userMessage: value.configurationError.message, diagnostic: value.configurationError });
+      feedback.warning({ userMessage: formatError(value.configurationError), diagnostic: value.configurationError });
     }
   }
   function run(request: Exclude<JavaProjectAction, { kind: 'build' }> | JavaProjectOperation) {
@@ -238,7 +238,7 @@ export function useJavaProject(host: JavaProjectHost) {
             (!fallback.column || other.column === fallback.column),
         )
       ) {
-        add({ path: fallback.path, line: fallback.line ?? 1, column: fallback.column, message: value.error!.message });
+        add({ path: fallback.path, line: fallback.line ?? 1, column: fallback.column, message: formatError(value.error!) });
       }
       return groups;
     }),

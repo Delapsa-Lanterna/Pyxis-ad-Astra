@@ -5,7 +5,7 @@ import type { CodeScope } from './use-code-catalog';
 import { scanCodeFiles, scanProgress, scanInputs, workerQuery, defaultExclusions } from './use-code-scan';
 import { codeFileFilter } from './code-file-filter';
 import { textSyntax } from '@/shared/runtime/text-syntax';
-import { errorDiagnosticOf } from '@/shared/lib/errors';
+import { formatError } from '@/shared/lib/errors';
 import type { CodeChoice } from './quick-open';
 import type { CodeSymbol } from './code-symbols';
 
@@ -93,7 +93,7 @@ export function useCodeSymbols(host: ReturnType<typeof useCodeEditorWindow>, ena
             if (!first && !catalogProblem) cached = request;
           },
           error: (error) => {
-            problem.value = errorDiagnosticOf(error).message;
+            problem.value = formatError(error);
           },
           settled: () => {
             busy.value = false;

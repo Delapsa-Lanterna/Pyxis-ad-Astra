@@ -2,7 +2,7 @@ import { onScopeDispose, ref, shallowRef, watch } from 'vue';
 import { useQueryReadOwner } from '@/app/composables/use-query-read-owner';
 import { inspectJavaDeployment } from '@/services/java-project.service';
 import type { JavaDeployState } from '@/shared/types';
-import { errorMessageOf } from '@/shared/lib/errors';
+import { formatError } from '@/shared/lib/errors';
 import type { JavaProjectModel } from './use-java-project';
 
 export function useDeploymentCheck(project: Pick<JavaProjectModel, 'runner' | 'snapshot' | 'busy'>, visible: () => boolean) {
@@ -31,7 +31,7 @@ export function useDeploymentCheck(project: Pick<JavaProjectModel, 'runner' | 's
           },
           error(error) {
             state.value = null;
-            problem.value = errorMessageOf(error);
+            problem.value = formatError(error);
           },
           settled() {
             checking.value = false;

@@ -28,7 +28,7 @@
         <n-button size="small" @click="project.toggleOutput">{{ project.outputShown.value ? '收起输出' : '查看输出' }}</n-button>
       </div>
     </template>
-    <FieldHints v-if="snapshot.error" :warning="snapshot.error.message" />
+    <FieldHints v-if="snapshot.error" :warning="formatError(snapshot.error)" />
     <div v-if="compact || project.outputShown.value" class="ui-layout-grid ui-layout-stretch">
       <p v-if="snapshot.locations.length >= 500" class="ui-text-muted ui-text-reset">只显示前 500 个位置。完整输出请查看任务日志。</p>
       <section v-for="[path, group] in project.locations.value" :key="path" class="ui-layout-shrink">
@@ -59,6 +59,7 @@
   </p>
 </template>
 <script setup lang="ts">
+import { formatError } from '@/shared/lib/errors';
 import { computed, useTemplateRef, watch } from 'vue';
 import FieldRow from '@/shared/ui/FieldRow.vue';
 import FieldHints from '@/shared/ui/FieldHints.vue';

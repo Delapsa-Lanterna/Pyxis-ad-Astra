@@ -135,7 +135,9 @@ function failureMessage(error: unknown): string {
   if (error instanceof AppError && error.userMessage) return error.userMessage;
   if (error instanceof AppError && error.cause !== undefined) {
     const source = failureMessage(error.cause);
-    return error.command ? source : joinErrorMessages(error.message, source);
+    // A file result can rethrow its raw diagnostic as an Error without adding any display context.
+    if (error.command || error.message === wireDiagnostic(error.cause)?.message) return source;
+    return joinErrorMessages(error.message, source);
   }
   const diagnostic = errorDiagnosticOf(error);
   return commandErrorCopy(diagnostic.code) ?? diagnostic.message;

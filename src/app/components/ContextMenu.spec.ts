@@ -251,9 +251,11 @@ describe('window context menu', () => {
     await open(wrapper.get('[data-mod-root="M:/beta"] .mod-tab-name').element);
     await select('查看引用信息');
     const dialog = wrapper.get('[role="dialog"]');
-    expect(dialog.get('p').text()).toMatch(/依赖此 Mod 的项目\s*alpha$/);
-    expect(dialog.text()).toContain('beta → 原版');
-    expect(dialog.text()).toContain('原版 → beta');
+    expect(dialog.findAll('p').map((item) => item.text())).toEqual([
+      expect.stringMatching(/哪些 Mod 依赖它\s*alpha$/),
+      expect.stringMatching(/字段查找顺序.*beta → 原版$/),
+      expect.stringMatching(/JSON 合并顺序.*原版 → beta$/),
+    ]);
     expect(dialog.find('select, button').exists()).toBe(false);
     expect(workspace.toPersistedState()).toEqual(before);
     expect([workspace.currentView, workspace.activeModRoot]).toEqual(['table', 'M:/alpha']);
@@ -674,6 +676,26 @@ describe('window context menu', () => {
     expect(key === '粘贴' ? mocks.read : mocks.write).toHaveBeenCalledTimes(2);
     expect(edit).toHaveBeenCalledExactlyOnceWith(key === '粘贴' ? 'insertText' : 'delete', false, key === '粘贴' ? 'paste' : '');
     expect(mocks.error).toHaveBeenCalledTimes(0);
+  });
+  it('explains when a cut reaches the clipboard but the browser rejects the deletion', async () => {
+    setup();
+    const input = wrapper.get('textarea').element;
+    const edit = vi.fn(() => false);
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: edit });
+    onTestFinished(() => {
+      Reflect.deleteProperty(document, 'execCommand');
+    });
+    input.focus();
+    input.setSelectionRange(1, 4);
+    await open(input);
+    await select('剪切');
+    expect(mocks.write).toHaveBeenCalledExactlyOnceWith('ell');
+    expect(edit).toHaveBeenCalledExactlyOnceWith('delete', false, '');
+    expect(input.value).toBe('hello');
+    expect(mocks.error).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: expect.stringMatching(/已复制.*删除/) }),
+      '右键操作失败',
+    );
   });
   it('ends a started refresh callback when its window closes and resumes', async () => {
     const own = setup();

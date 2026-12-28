@@ -249,7 +249,7 @@ export function useWindowContextMenu(host: ContextMenuHost) {
         else input.setSelectionRange(captured.start, captured.end);
         // Chromium editing commands retain native undo and dispatch the existing input events.
         if (key !== '全选' && !document.execCommand(key === '粘贴' ? 'insertText' : 'delete', false, text))
-          throw new Error('Text editing command failed');
+          throw new Error(key === '剪切' ? '已复制到剪贴板，但未能删除选中的文字' : '未能' + key + '文字');
       }
     } catch (error) {
       feedback.error(error, '右键操作失败');

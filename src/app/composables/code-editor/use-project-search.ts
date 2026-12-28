@@ -1,7 +1,7 @@
 import { computed, reactive, shallowReactive, shallowRef, ref, watch, onScopeDispose } from 'vue';
 import { useQueryReadOwner } from '@/app/composables/use-query-read-owner';
 import type { useCodeEditorWindow } from './use-code-editor-window';
-import { AppError, errorDiagnosticOf } from '@/shared/lib/errors';
+import { AppError, formatError } from '@/shared/lib/errors';
 import type { TextFileEdits } from '@/shared/types';
 import { codeFileFilter } from './code-file-filter';
 import { scanCodeFiles, scanInputs, scanProgress, workerQuery, defaultExclusions } from './use-code-scan';
@@ -129,7 +129,7 @@ export function useProjectSearch(host: Pick<ReturnType<typeof useCodeEditorWindo
     try {
       searchExpression(pattern);
     } catch (error) {
-      problem.value = '正则表达式无效，' + errorDiagnosticOf(error).message;
+      problem.value = '正则表达式无效，' + formatError(error);
       return;
     }
     const filter = codeFileFilter(request.include, request.exclude);
@@ -179,7 +179,7 @@ export function useProjectSearch(host: Pick<ReturnType<typeof useCodeEditorWindo
             else if (original === inputs.value && revision === active) done.value = true;
           },
           error(error) {
-            problem.value = errorDiagnosticOf(error).message;
+            problem.value = formatError(error);
           },
           settled() {
             busy.value = false;
@@ -223,7 +223,7 @@ export function useProjectSearch(host: Pick<ReturnType<typeof useCodeEditorWindo
       message.value = '已在 ' + request.files.length + ' 个文件中替换 ' + amount + ' 处，尚未保存。可一次撤销。';
     } catch (error) {
       review.value = false;
-      problem.value = errorDiagnosticOf(error).message;
+      problem.value = formatError(error);
       done.value = false;
     } finally {
       applying.value = false;

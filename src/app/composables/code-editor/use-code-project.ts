@@ -5,7 +5,7 @@ import { createFileBrowserState } from '@/stores/file-browser.store';
 import { queryCodeEditorSources } from '@/services/code-editor.service';
 import { useQueryReadOwner } from '@/app/composables/use-query-read-owner';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
-import { errorDiagnosticOf } from '@/shared/lib/errors';
+import { formatError } from '@/shared/lib/errors';
 import { closestRootForPath, joinRootRelativePath, normalizeFsPath, relativePathFromRoot } from '@/shared/lib/paths';
 import type { CodeEditorSource, CodeEditorSources, CodeLayout, FileBrowserState } from '@/shared/types';
 
@@ -77,7 +77,7 @@ export function useCodeProject(openFile: (path: string, readOnly: boolean, tempo
         problem.value = '';
       },
       error: (error) => {
-        problem.value = errorDiagnosticOf(error).message;
+        problem.value = formatError(error);
       },
     });
     await Promise.all(branches.map((entry) => entry.browser.ready));

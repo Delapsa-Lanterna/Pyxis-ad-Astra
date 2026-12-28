@@ -54,6 +54,18 @@ it('uses the accepted cursor after settling, preserves the last tail on failure 
   await vi.advanceTimersByTimeAsync(2000);
   expect(read).toHaveBeenCalledTimes(4);
 });
+it('identifies the game log when opening it fails without misreporting a missing log', async () => {
+  read.mockRejectedValueOnce({
+    code: 'io.unexpected',
+    location: { path: 'D:/game/starsector-core/starsector.log' },
+    message: 'Open game log: access denied',
+  });
+  const { value } = mountSetup(() => useGameLog(() => true));
+  await flushPromises();
+  expect(value.problem.value).toContain('游戏日志');
+  expect(value.problem.value).not.toMatch(/Open game log|找不到/);
+  expect(value.tail.value).toBeFalsy();
+});
 it('keeps a single native read in flight while hidden or paused and ignores obsolete bytes', async () => {
   const shown = ref(true);
   let finish!: (value: GameLogChunk) => void;

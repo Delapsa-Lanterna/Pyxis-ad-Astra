@@ -1,5 +1,5 @@
 import { shallowRef, watch, type Ref } from 'vue';
-import { errorDiagnosticOf } from '@/shared/lib/errors';
+import { formatError } from '@/shared/lib/errors';
 import { displayOffset, type TextContent } from '@/shared/runtime/text-document';
 import type { CodeProblem } from './use-code-problems';
 import type { useGameCatalog } from './use-game-catalog';
@@ -64,7 +64,7 @@ export async function checkGameReferences(source: GameCheckSource, read: Catalog
           }
         }
       } catch (error) {
-        if (current()) issues.push(sourceIssue(source, first.range, 'info', label + '引用检查失败 · ' + errorDiagnosticOf(error).message));
+        if (current()) issues.push(sourceIssue(source, first.range, 'info', label + '引用检查失败 · ' + formatError(error)));
       }
     }
   }

@@ -4,7 +4,7 @@ import { getCsvColumnSchemas } from '@/domain/schema/csv-schema-registry';
 import { containsSchemaField, visitSchemaValue } from '@/domain/schema/schema-visit';
 import type { FieldSchema } from '@/domain/schema/schema.types';
 import { normalizeFsPath } from '@/shared/lib/paths';
-import { errorDiagnosticOf } from '@/shared/lib/errors';
+import { formatError } from '@/shared/lib/errors';
 import {
   TABLE_KEYS,
   type CodeDestination,
@@ -149,7 +149,7 @@ export function indexScriptUses(sources: CodeEditorSources, records: CodeRecord[
       });
     } catch (error) {
       for (const { record } of layers) states.set(record, 'unknown');
-      problems.push(first.relative + ' · ' + errorDiagnosticOf(error).message);
+      problems.push(first.relative + ' · ' + formatError(error));
     }
   }
   for (const record of records) {

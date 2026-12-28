@@ -1,7 +1,7 @@
 import { shallowRef, ref, watch } from 'vue';
 import { useQueryReadOwner } from '@/app/composables/use-query-read-owner';
 import { readGameLog } from '@/services/java-project.service';
-import { errorMessageOf } from '@/shared/lib/errors';
+import { formatError } from '@/shared/lib/errors';
 import { acceptLogChunk, type GameLogTail } from './game-log';
 
 export function useGameLog(visible: () => boolean) {
@@ -43,7 +43,7 @@ export function useGameLog(visible: () => boolean) {
                 problem.value = '';
               },
               error(error) {
-                problem.value = errorMessageOf(error);
+                problem.value = formatError(error, '读取游戏日志失败');
               },
               settled() {
                 loading.value = false;

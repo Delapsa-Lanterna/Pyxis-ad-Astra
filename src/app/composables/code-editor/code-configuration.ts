@@ -3,7 +3,7 @@ import { jsonSourcePositions, projectJsonValue } from '@/domain/json-document';
 import { entityContentIdField } from '@/domain/project/entity-definitions';
 import { inspectCodeDocument } from '@/services/code-editor.service';
 import { queryEntityRecords } from '@/services/entity-query.service';
-import { AppError, errorDiagnosticOf } from '@/shared/lib/errors';
+import { AppError, formatError } from '@/shared/lib/errors';
 import { createFsPathNormalizer, joinRootRelativePath, relativePathFromRoot } from '@/shared/lib/paths';
 import { cell, csvIdentityColumn, isCsvBusinessRow } from '@/shared/lib/starsector';
 import { isReadInvalidated } from '@/shared/runtime/read-request';
@@ -88,7 +88,7 @@ export async function collectCodeRecords(
     const issue = (relative: string, error: unknown) => {
       signal.throwIfAborted();
       if (isReadInvalidated(error)) throw error;
-      problems.push([source.label, relative, errorDiagnosticOf(error).message].filter(Boolean).join(' · '));
+      problems.push([source.label, relative, formatError(error)].filter(Boolean).join(' · '));
     };
     try {
       const rows = await queryEntityRecords(source.sessionId ?? owner.sessionId!, selection, signal);

@@ -73,6 +73,37 @@ it('joins foreground and automatic reads, locates actual ranges and invalidates 
   expect(await lang.slots(doc)).toBeUndefined();
   expect(lang.pending.value).toBe(false);
 });
+it('explains duplicate keys at the original UTF-16 offset and clears the problem on correction', async () => {
+  const { host, lang } = await setup();
+  const text = '{"id":"星🪐","id":"x"}';
+  const offset = text.lastIndexOf('"id"');
+  mocks.load.mockResolvedValueOnce({ path: 'M:/mod/test.json', text, entity: null, baseVersions: [] });
+  mocks.inspect.mockResolvedValueOnce({
+    kind: 'problem',
+    diagnostic: { code: 'json.duplicate_key', message: 'Duplicate key', location: null },
+    offset,
+  });
+  await host.openFiles([{ path: 'M:/mod/test.json' }]);
+  await lang.read();
+  expect(lang.issues.value).toMatchObject([
+    { start: offset, end: offset + 1, severity: 'error', message: expect.stringMatching(/JSON.*同名/) },
+  ]);
+  host.active.value!.setText('{"id":"星🪐"}');
+  await lang.read();
+  expect(lang.issues.value).toEqual([]);
+});
+it('retains the specific JSON grammar diagnostic alongside the localized error', async () => {
+  const { host, lang } = await setup();
+  const text = '{"id" "demo"}';
+  const offset = text.lastIndexOf('"demo"');
+  const message = "Expected a ':' after a key";
+  mocks.load.mockResolvedValueOnce({ path: 'M:/mod/test.json', text, entity: null, baseVersions: [] });
+  mocks.inspect.mockResolvedValueOnce({ kind: 'problem', diagnostic: { code: 'parse.json_syntax', message, location: null }, offset });
+  await host.openFiles([{ path: 'M:/mod/test.json' }]);
+  await lang.read();
+  expect(lang.issues.value).toMatchObject([{ start: offset, severity: 'error', message: expect.stringContaining('JSON 语法错误') }]);
+  expect(lang.issues.value[0]!.message).toContain(message);
+});
 it('drops stale responses and coalesces changes while typing', async () => {
   const { host, lang } = await setup();
   let finish!: (value: unknown) => void;
