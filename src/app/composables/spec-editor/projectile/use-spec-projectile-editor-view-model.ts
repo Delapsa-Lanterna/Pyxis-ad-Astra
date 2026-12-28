@@ -219,7 +219,10 @@ export function useSpecProjectileEditorViewModel(
     const slot = engineSlots.value[i]!;
     return document.command((projectile) => {
       const slots = projectile.engineSlots as RowData[];
-      slots.splice(slots.indexOf(slot), 1);
+      const index = slots.indexOf(slot);
+      if (index < 0) return;
+      slots.splice(index, 1);
+      document.removed?.(['engineSlots'], index, 1);
     });
   }
 

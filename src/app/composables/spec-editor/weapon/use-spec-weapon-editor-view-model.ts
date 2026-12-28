@@ -22,7 +22,7 @@ import {
   deleteWeaponBarrel,
 } from '@/domain/spec-editor/weapon/spec-weapon-editing';
 import { findMirrorBarrelIndex } from '@/domain/editors/lib/mirror';
-import type { WeaponViewMode } from '@/shared/lib/starsector/weapon-sprite-fields';
+import { weaponAnglesKey, weaponOffsetsKey, type WeaponViewMode } from '@/shared/lib/starsector/weapon-sprite-fields';
 import { useEditorDocument } from '../../editors/use-editor-document';
 import { createCanvasRuntime } from '@/app/composables/canvas/use-canvas-runtime';
 import { useCanvasEditor } from '@/app/composables/canvas/use-canvas-editor';
@@ -129,7 +129,10 @@ export function useSpecWeaponEditorViewModel(
     const i = state.selected.value;
     if (mode !== viewMode.value || i === null) return;
     void document.command((weapon) => {
-      deleteWeaponBarrel(weapon, mode, i, state.mirrorMode.value);
+      for (const index of deleteWeaponBarrel(weapon, mode, i, state.mirrorMode.value)) {
+        document.removed?.([weaponOffsetsKey(mode)], index * 2, 2);
+        document.removed?.([weaponAnglesKey(mode)], index, 1);
+      }
       state.reset();
     });
   }

@@ -9,6 +9,7 @@ import { registerFieldInput, useFieldInputs } from '@/shared/runtime/field-input
 
 export interface EditorActionHistory {
   begin: () => void;
+  removed: (path: string[], index: number, count: number) => void;
   finish: () => void;
   replay: (direction: 'undo' | 'redo') => RowData | null;
 }
@@ -153,6 +154,7 @@ export function useEditorDocument(options: {
     value,
     change,
     command,
+    removed: owner?.removed,
     run,
     beginGesture,
     finish,

@@ -389,6 +389,7 @@ export function deleteShipElement(ship: RowData, target: EditorTarget, mirror: b
     else if (target.kind === 'engine') g.engines.splice(i, 1);
     else removeSlot(ship, i);
   }
+  return indexes;
 }
 export function removeShipPort(ship: RowData, slotIndex: number, port: number) {
   const slot = (ship.weaponSlots as RowData[])[slotIndex]!;

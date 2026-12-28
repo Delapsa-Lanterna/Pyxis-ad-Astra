@@ -436,7 +436,10 @@ export function useSpecShipEditorViewModel(
     const target = state.target.value;
     if (!target || owner !== mode.value || !['weapon', 'launchBay', 'engine', 'bounds'].includes(mode.value)) return;
     void document.command((ship) => {
-      deleteShipElement(ship, target, state.mirrorMode.value);
+      for (const i of deleteShipElement(ship, target, state.mirrorMode.value)) {
+        if (target.kind === 'bound') document.removed?.(['bounds'], i * 2, 2);
+        else document.removed?.([target.kind === 'engine' ? 'engineSlots' : 'weaponSlots'], i, 1);
+      }
       state.reset();
     });
   }
@@ -546,9 +549,13 @@ export function useSpecShipEditorViewModel(
         document.command((ship) => {
           const i = state.selected.value!,
             next = removeShipPort(ship, i, port);
-          if (next === null) state.reset();
-          else
+          if (next === null) {
+            document.removed?.(['weaponSlots'], i, 1);
+            state.reset();
+          } else {
+            document.removed?.(['weaponSlots', String(i), 'locations'], port * 2, 2);
             state.selectPort(Math.min(state.selectedPort.value ?? 0, bayPorts((ship.weaponSlots as RowData[])[i]!.locations).length - 1));
+          }
         }),
       addBayPortFromPanel,
       selectBayPort: (port: number) =>

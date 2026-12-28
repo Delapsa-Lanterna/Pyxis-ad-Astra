@@ -71,8 +71,10 @@ export function updateWeaponBarrel(
 export function deleteWeaponBarrel(weapon: RowData, mode: WeaponViewMode, i: number, mirror: boolean) {
   const { offsets, angles } = projectWeaponBarrels(weapon, mode),
     pair = mirror ? findMirrorBarrelIndex(offsets, i) : null;
-  for (const index of (pair === null ? [i] : [i, pair]).sort((a, b) => b - a)) {
+  const indexes = (pair === null ? [i] : [i, pair]).sort((a, b) => b - a);
+  for (const index of indexes) {
     offsets.splice(index * 2, 2);
     angles.splice(index, 1);
   }
+  return indexes;
 }

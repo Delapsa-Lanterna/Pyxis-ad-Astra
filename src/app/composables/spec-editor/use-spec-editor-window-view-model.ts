@@ -5,7 +5,14 @@ import { prepareValue } from '@/domain/schema/game-number';
 import { changedSpecIssues } from '@/domain/spec-editor/spec-validation';
 import { prepareSchemaAtPath } from '@/domain/schema/schema-values';
 import { getSchema } from '@/domain/schema/config-schema-registry';
-import { composeJson, compositionForDraft, editComposedJson, setCompositionValue } from '@/domain/json-composition';
+import {
+  composeJson,
+  compositionForDraft,
+  compositionPosition,
+  editComposedJson,
+  replaceComposedRoot,
+  setCompositionValue,
+} from '@/domain/json-composition';
 import { captureJsonEdits } from '@/shared/lib/json-edits';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
 import { captureIdentityVersions } from '@/domain/project/entity-versions';
@@ -125,9 +132,12 @@ export function useSpecEditorWindowViewModel(
     publish(data, 'load');
     pending.value = null;
   }
+  const removals: DocumentEdit[] = [];
+  let removedInherited = false;
   function updateLocal(value: RowData, replacement?: RowData | null) {
     reads.revoke();
     const schema = getSchema('spec-' + params.kind)!;
+    if (removals.length) document.value!.applyAll(removals);
     document.value!.update(value, (value, path) => prepareSchemaAtPath(value, path, schema), replacement);
     revision.value++;
   }
@@ -136,10 +146,12 @@ export function useSpecEditorWindowViewModel(
     const normalize = (value: RowData) => definition.normalize?.(value) ?? value;
     const before = normalize(editorData.value.spec);
     if (baseline.value!.composition) {
-      const edit = editComposedJson(projection.value, before, value, baseline.value!.composition, {
-        normalize,
-        replacement: document.value!.root.replacement,
-      });
+      const edit = removedInherited
+        ? replaceComposedRoot(projection.value, value, baseline.value!.composition)
+        : editComposedJson(projection.value, before, value, baseline.value!.composition, {
+            normalize,
+            replacement: document.value!.root.replacement,
+          });
       if (edit.notice) feedback.info(edit.notice);
       if (!edit.rejected) updateLocal(edit.value, edit.replacement ?? null);
     } else {
@@ -151,7 +163,18 @@ export function useSpecEditorWindowViewModel(
   }
   const actionHistory: EditorActionHistory = {
     begin: () => document.value!.beginAction(),
-    finish: () => document.value!.endAction(),
+    removed(path, index, count) {
+      // Equal projections may have different source tokens. Map the selection before publishing the shorter array.
+      const at = compositionPosition(projection.value, editorData.value!.composition, [...path, String(index)]);
+      if (!at) return;
+      if (at.source) removedInherited = true;
+      else removals.push({ kind: 'arraySplice', path: at.path.slice(0, -1), index: Number(at.path.at(-1)), delete: count, insert: [] });
+    },
+    finish() {
+      removals.length = 0;
+      removedInherited = false;
+      document.value!.endAction();
+    },
     replay(direction) {
       const owner = document.value!;
       const current = owner.root;

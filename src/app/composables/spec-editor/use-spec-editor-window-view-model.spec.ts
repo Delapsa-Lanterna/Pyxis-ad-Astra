@@ -76,6 +76,10 @@ vi.mock('@/services/spec-editor.service', () => ({
     };
   },
 }));
+vi.mock('@/services/engine-assets.service', () => ({
+  queryEngineRenderAssets: async () => ({ styles: { LOW_TECH: {} }, versions: [], resources: {} }),
+  hasEngineAssetsInvalidation: () => false,
+}));
 vi.mock('@/services/spec-ship-editor.service', () => ({
   querySpecShipEditorData: vi.fn(),
   querySpecShipEditorImages: (session: string, id: string, draft: RowData, signal: AbortSignal) =>
@@ -238,7 +242,7 @@ async function initializedViewModel(kind: SpecEditorKind = 'ship', bundle: SpecF
 }
 
 function mountSpecEditor(kind: SpecEditorKind, vm: ReturnType<typeof createViewModel>) {
-  return mount(
+  const wrapper = mount(
     {
       setup() {
         provideFieldInputs(vm.inputs);
@@ -265,9 +269,128 @@ function mountSpecEditor(kind: SpecEditorKind, vm: ReturnType<typeof createViewM
     },
     { global: { stubs: editorUiStubs }, attachTo: document.body },
   );
+  Object.assign(wrapper.get('.editor-scroll').element, { getAnimations: () => [], scrollTo: vi.fn() });
+  return wrapper;
 }
 
 describe('specification action history', () => {
+  it.each(['engine', 'extended', 'inherited', 'clear', 'projectile', 'bound', 'bay', 'turret', 'hardpoint'] as const)(
+    'deletes the selected member and keeps the exact other copy for %s',
+    async (variant) => {
+      vi.clearAllMocks();
+      installCanvas2DStub();
+      const sourceQuery = vi.spyOn(sourceOptions, 'querySourceOptionCatalog').mockResolvedValue([]);
+      const weapon = variant === 'turret' || variant === 'hardpoint';
+      const kind = weapon ? 'weapon' : variant === 'projectile' ? 'projectile' : 'ship';
+      const target = entityTargetFixture(kind, 'XY');
+      const section = weapon
+        ? variant + 'Barrels'
+        : variant === 'projectile'
+          ? 'slots'
+          : variant === 'bound'
+            ? 'bounds'
+            : variant === 'bay'
+              ? 'launchBays'
+              : 'engines';
+      const engine = { location: [1, 0], angle: 180, width: 6, length: 10, style: 'LOW_TECH' };
+      const inherited = ['extended', 'inherited', 'clear'].includes(variant);
+      const spec: RowData = {
+        ...(weapon
+          ? createWeaponSpec('XY', 'projectile')
+          : kind === 'projectile'
+            ? createProjectileSpec('XY', 'missile')
+            : createShipSpec('XY')),
+        spriteName: 'sample.png',
+        moduleAnchor: [0, 0],
+        sprite: 'sample.png',
+        turretSprite: 'sample.png',
+        hardpointSprite: 'sample.png',
+        ...(weapon
+          ? { [variant + 'Offsets']: [12, 0, 12, 0], [variant + 'AngleOffsets']: [45, 45] }
+          : variant === 'bound'
+            ? { bounds: [12, 0, 12, 0, 34, 6] }
+            : variant === 'bay'
+              ? {
+                  weaponSlots: [
+                    { id: 'BAY', type: 'LAUNCH_BAY', size: 'LARGE', mount: 'HIDDEN', angle: 0, arc: 360, locations: [12, 0, 12, 0] },
+                  ],
+                }
+              : { engineSlots: [...(variant === 'clear' ? ['core_clearArray'] : []), { ...engine }, { ...engine }] }),
+      };
+      const vm = await initializedViewModel(kind, {
+        kind,
+        target,
+        spec,
+        baseVersions: [],
+        isNew: false,
+        composition: {
+          replace: false,
+          excluded: [],
+          layers: inherited
+            ? [
+                {
+                  source: target.write,
+                  version: { path: target.write.path, fingerprint: 'base' },
+                  data: { engineSlots: [{ ...engine }] },
+                  replace: false,
+                },
+              ]
+            : [],
+        },
+      });
+      const wrapper = mountSpecEditor(kind, vm);
+      try {
+        const doc = vm.schemaRuntimeContext.value!.document!;
+        const before = doc.root;
+        const group = wrapper.get(`[data-name="${section}"]`);
+        const path = weapon
+          ? [variant + 'Offsets']
+          : variant === 'bound'
+            ? ['bounds']
+            : variant === 'bay'
+              ? ['weaponSlots', '0', 'locations']
+              : ['engineSlots'];
+        const at = variant === 'clear' ? 1 : 0;
+        const count = weapon || variant === 'bound' || variant === 'bay' ? 2 : 1;
+        const other = doc.node([...path, String(at + count)]);
+        const angle = weapon ? doc.node([variant + 'AngleOffsets', '1']) : null;
+        if (kind !== 'projectile') {
+          const rows = group.findAll(variant === 'bound' ? '.bounds-list-content' : '.item-list-button');
+          await rows[variant === 'extended' ? 1 : 0]!.trigger('click');
+          await flushPromises();
+        }
+        const list = variant === 'bay' ? group.get('.port-row') : group;
+        await list
+          .findAll('button')
+          .find((button) => button.text() === '删除')!
+          .trigger('click');
+        await flushPromises();
+        const captured = doc.capture('preserveStructure');
+        if (variant === 'inherited') {
+          expect(captured.root.replacement).toEqual(spec);
+          expect(vm.editorData.value!.spec.engineSlots).toEqual([engine, engine]);
+        } else {
+          expect(doc.node([...path, String(at)])).toBe(other);
+          for (let offset = 0; offset < count; offset++)
+            expect(captured.edits).toContainEqual({ kind: 'arraySplice', path, index: at + offset, delete: 1, insert: [] });
+          if (weapon) expect(doc.node([variant + 'AngleOffsets', '0'])).toBe(angle);
+          expect(captured.root.replacement).toBeUndefined();
+        }
+        expect(vm.draftDirty.value).toBe(true);
+        vm.actionHistory.replay('undo');
+        expect(doc.root).toBe(before);
+        expect(vm.draftDirty.value).toBe(false);
+        vm.actionHistory.replay('redo');
+        expect(doc.capture('preserveStructure')).toEqual(captured);
+        expect(mocks.feedback.error).not.toHaveBeenCalled();
+      } finally {
+        wrapper.unmount();
+        sourceQuery.mockRestore();
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
   it.each([false, true])('restores deleted slots, their weapons and the local file exactly (inherited: %s)', async (inherited) => {
     vi.clearAllMocks();
     installCanvas2DStub();
