@@ -22,9 +22,23 @@ use std::env;
 use std::fs;
 #[cfg(windows)]
 use std::fs::File;
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
+#[cfg(windows)]
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+#[cfg(windows)]
+use std::process::Child;
 use std::process::Command;
 use std::thread;
 use std::time::Duration;
+#[cfg(windows)]
+use std::time::Instant;
+#[cfg(windows)]
+use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+#[cfg(windows)]
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+};
 
 fn fixture(root: &Path) -> Arc<JavaProject> {
     Arc::new(JavaProject {
@@ -572,14 +586,6 @@ fn request_cancellation_waits_for_the_build_descendant_to_release_its_file() {
 #[cfg(windows)]
 #[test]
 fn build_completion_releases_all_workers_on_cancel_and_on_launcher_exit() {
-    use std::os::windows::fs::OpenOptionsExt;
-    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-    use std::time::Instant;
-    use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
-    use windows_sys::Win32::System::Threading::{
-        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
-    };
-
     const GROUP: &str = "PYXIS_TEST_WORKERS";
     const INDEX: &str = "PYXIS_TEST_WORKER_INDEX";
     const WORKERS: usize = 10;
@@ -613,7 +619,7 @@ fn build_completion_releases_all_workers_on_cancel_and_on_launcher_exit() {
         let children: Vec<_> = (0..WORKERS)
             .map(|i| helper().env(INDEX, i.to_string()).spawn().unwrap())
             .collect();
-        let ids: Vec<_> = children.iter().map(std::process::Child::id).collect();
+        let ids: Vec<_> = children.iter().map(Child::id).collect();
         fs::write(root.join("ids.json"), serde_json::to_vec(&ids).unwrap()).unwrap();
         fs::write(root.join("started"), []).unwrap();
         until(&|| root.join("finish").exists());

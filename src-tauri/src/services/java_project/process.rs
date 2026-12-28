@@ -5,6 +5,8 @@ use crate::models::java_project::JavaBuildLocation;
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Error, Read, Seek, SeekFrom};
 #[cfg(windows)]
+use std::mem::offset_of;
+#[cfg(windows)]
 use std::os::windows::{
     io::{AsRawHandle, FromRawHandle, OwnedHandle},
     process::{ChildExt, CommandExt},
@@ -287,8 +289,8 @@ impl Job {
     fn members(&self, capacity: u32) -> AppResult<Vec<OwnedHandle>> {
         // The Windows structure has a trailing array of pointer-sized process ids.
         // Use aligned storage for its header and the complete list in one query.
-        const HEADER: usize = std::mem::offset_of!(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList)
-            / size_of::<usize>();
+        const HEADER: usize =
+            offset_of!(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList) / size_of::<usize>();
         let mut list = vec![0usize; HEADER + capacity as usize];
         let size = size_of_val(list.as_slice()) as u32;
         if unsafe {
