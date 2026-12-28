@@ -1,3 +1,4 @@
+import { fileSize } from '@/shared/lib/file-size';
 import { normalizeFsPath } from '@/shared/lib/paths';
 import type { FileDirectoryState, FileEntry, FileSearch, FileSort } from '@/shared/types';
 export type FileNode = {
@@ -13,18 +14,12 @@ export type FileNode = {
   matched?: boolean;
 };
 const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
-const sizeFormat = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
 
 export function fileType(entry: Pick<FileEntry, 'name' | 'kind'>) {
   if (entry.kind === 'directory') return '文件夹';
   if (entry.kind === 'restricted') return '无法访问';
   const dot = entry.name.lastIndexOf('.');
   return dot > 0 && dot < entry.name.length - 1 ? entry.name.slice(dot + 1).toUpperCase() + ' 文件' : '文件';
-}
-export function fileSize(bytes: number | null) {
-  if (bytes === null) return '—';
-  const unit = Math.min(3, bytes === 0 ? 0 : Math.floor(Math.log(bytes) / Math.log(1024)));
-  return sizeFormat.format(bytes / 1024 ** unit) + ' ' + ['B', 'KiB', 'MiB', 'GiB'][unit];
 }
 export function fileTime(time: number | null) {
   if (time === null) return '—';

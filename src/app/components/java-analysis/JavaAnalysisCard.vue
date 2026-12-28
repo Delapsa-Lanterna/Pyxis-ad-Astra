@@ -6,12 +6,12 @@
       ><span v-else
         >{{ installation
         }}<template v-if="snapshot">
-          · 目标版本 JDT {{ snapshot.jdtVersion }} · 下载大小 {{ bytes(snapshot.downloadBytes) }}</template
+          · 目标版本 JDT {{ snapshot.jdtVersion }} · 下载大小 {{ fileSize(snapshot.downloadBytes) }}</template
         ></span
       ></FieldRow
     >
     <FieldRow v-if="snapshot?.installedBytes" readonly label="安装占用"
-      ><span>{{ bytes(snapshot.installedBytes) }}</span></FieldRow
+      ><span>{{ fileSize(snapshot.installedBytes) }}</span></FieldRow
     >
     <FieldRow label="安装位置"
       ><div class="ui-field-actions ui-layout-stretch action-group">
@@ -21,12 +21,12 @@
     >
     <FieldRow readonly label="暂存文件"
       ><span
-        >{{ bytes(snapshot?.stagedBytes ?? 0) }}<template v-if="snapshot?.stagedBytes"> · 已校验文件将在重试时复用</template></span
+        >{{ fileSize(snapshot?.stagedBytes ?? 0) }}<template v-if="snapshot?.stagedBytes"> · 重试时会继续使用已校验的文件</template></span
       ></FieldRow
     >
     <FieldRow label="Java 路径"
       ><div class="ui-field-actions ui-layout-stretch action-group">
-        <n-input class="ui-code" :value="customPath ?? ''" placeholder="自动推断或手动指定" size="small" readonly />
+        <n-input class="ui-code" :value="customPath ?? ''" placeholder="默认使用游戏自带的 Java" size="small" readonly />
         <n-button size="small" :disabled="busy" @click="pickJava">选择文件</n-button>
         <n-button v-if="customPath" size="small" quaternary :disabled="busy" @click="restoreAutomatic">清除</n-button>
       </div>
@@ -34,8 +34,8 @@
         ><FieldHints
           :description="
             customPath
-              ? '已设置: ' + customPath
-              : '自动使用游戏运行环境；手动选择 JRE 或 JDK 时要求 Java 17 或更新版本。需要编译器时请选择完整 JDK。'
+              ? '清除自定义路径后，编辑器会使用游戏自带的 Java。'
+              : '手动选择时需要 Java 17 或更高版本。要在编辑器中手动编译，请选择完整 JDK 中的 java.exe。'
           " /></template
     ></FieldRow>
     <FieldRow readonly label="运行状态"
@@ -45,9 +45,8 @@
       ><span
         >{{ phase }}<template v-if="snapshot?.queued"> · 排队 {{ snapshot.queued }} 项</template
         ><template v-if="snapshot?.progress">
-          · {{ snapshot.progress.filesDone }}/{{ snapshot.progress.filesTotal }} 个文件 · {{ bytes(snapshot.progress.completedBytes) }}/{{
-            bytes(snapshot.progress.totalBytes)
-          }}</template
+          · {{ snapshot.progress.filesDone }}/{{ snapshot.progress.filesTotal }} 个文件 ·
+          {{ fileSize(snapshot.progress.completedBytes) }}/{{ fileSize(snapshot.progress.totalBytes) }}</template
         ></span
       ></FieldRow
     >
@@ -75,15 +74,19 @@
       <n-button size="small" type="error" secondary :disabled="busy || !inUse" @click="dangerous('stop')">停止全部分析</n-button>
       <n-button size="small" type="error" secondary :disabled="busy || inUse || !removable" @click="dangerous('remove')">移除组件</n-button>
     </div>
-    <FieldHints description="下载中断后保留已校验文件。使用中的组件须先停止分析，再进行修复或移除。" :warning="snapshot?.error ?? ''" />
+    <FieldHints
+      description="下载中断后会保留已校验的文件。修复或移除正在使用的组件前，请先停止全部分析。"
+      :warning="snapshot?.error ?? ''"
+    />
     <FieldHints
       v-if="snapshot?.environment"
-      :description="`最近检查：Java ${snapshot.environment.version} · ${snapshot.environment.milliseconds.toFixed(0)} ms · ${snapshot.environment.released ? '进程已释放' : '正在运行'}`"
+      :description="`最近检查：Java ${snapshot.environment.version} · ${snapshot.environment.milliseconds.toFixed(0)} ms · ${snapshot.environment.released ? '测试进程已退出' : '正在运行'}`"
     />
   </section>
 </template>
 
 <script setup lang="ts">
+import { fileSize } from '@/shared/lib/file-size';
 import FieldRow from '@/shared/ui/FieldRow.vue';
 import FieldHints from '@/shared/ui/FieldHints.vue';
 import { useJavaComponentManagement } from '@/app/composables/java-analysis/use-java-component-management';
@@ -108,7 +111,4 @@ const {
   download,
   test,
 } = useJavaComponentManagement(() => [props.sessionId, props.gameRoot]);
-function bytes(value: number) {
-  return value < 1024 ? `${value} B` : `${(value / (1024 * 1024)).toFixed(2)} MiB`;
-}
 </script>

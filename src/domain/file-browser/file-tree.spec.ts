@@ -1,3 +1,4 @@
+import { fileSize } from '@/shared/lib/file-size';
 import { describe, expect, it, vi } from 'vitest';
 import {
   createFileTreeCache,
@@ -6,7 +7,6 @@ import {
   visibleFiles,
   affectedFileDirectories,
   fileType,
-  fileSize,
   fileTime,
   fileSearchTree,
 } from './file-tree';

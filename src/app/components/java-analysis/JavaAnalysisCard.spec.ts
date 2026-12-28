@@ -191,7 +191,10 @@ describe('Java component management card', () => {
     complete(done);
     await flushPromises();
     expect(mocks.feedback.info).toHaveBeenCalledTimes(1);
-    expect(wrapper.text()).toContain('已校验文件将在重试时复用');
+    expect(wrapper.text()).toContain('1 KiB');
+    expect(wrapper.text()).not.toContain('0.00 MiB');
+    expect(wrapper.text()).toContain('重试时会继续使用已校验的文件');
+    expect(mocks.feedback.info).toHaveBeenCalledWith(expect.stringContaining('已保留'));
   });
   it('binds cancel to the displayed task identity', async () => {
     const wrapper = card();

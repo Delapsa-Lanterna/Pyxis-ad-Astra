@@ -1,3 +1,4 @@
+import { fileSize } from '@/shared/lib/file-size';
 import { useContextMenuScope } from '@/app/composables/use-context-menu';
 import { computed, ref, onScopeDispose } from 'vue';
 import { pickDirectoryDialog } from '@/shared/runtime/dialog.runtime';
@@ -22,7 +23,7 @@ export function useSettingsViewModel(changeSource: SettingsSourceChange, onReset
   const feedback = useAppFeedback();
   const logStatus = ref<AppLogStatus | null>(null);
   const logPath = computed(() => logStatus.value?.path ?? '');
-  const formattedLogSize = computed(() => (logStatus.value ? formatBytes(logStatus.value.sizeBytes) : '—'));
+  const formattedLogSize = computed(() => fileSize(logStatus.value?.sizeBytes ?? null));
   const logDirectory = computed(() => settings.logDirectory ?? logPath.value.replace(/[^\\/]+$/, ''));
   const logPathHint = computed(() => (logPath.value ? `日志文件 ${logPath.value}` : '尚未获取日志路径。'));
   const configActions = useAppConfigActions();
@@ -189,11 +190,4 @@ export function useSettingsViewModel(changeSource: SettingsSourceChange, onReset
     confirmResetSettings,
     confirmClearLog,
   };
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const kb = bytes / 1024;
-  if (kb < 1024) return `${kb.toFixed(1)} KB`;
-  return `${(kb / 1024).toFixed(1)} MB`;
 }

@@ -104,7 +104,7 @@ describe('useSettingsViewModel', () => {
     wrapper.unmount();
   });
 
-  it('formats log sizes in bytes, kilobytes and megabytes', async () => {
+  it('reports the log size in the same binary units as rotation and the file browser', async () => {
     const { value: viewModel } = mountSetup(() => useSettingsViewModel(mocks.changeSource));
     mocks.loadLogStatus.mockResolvedValue({ path: 'C:/log/app.log', sizeBytes: 512 });
     await viewModel.refreshLogStatus();
@@ -112,11 +112,11 @@ describe('useSettingsViewModel', () => {
 
     mocks.loadLogStatus.mockResolvedValue({ path: 'C:/log/app.log', sizeBytes: 2048 });
     await viewModel.refreshLogStatus();
-    expect(viewModel.formattedLogSize.value).toBe('2.0 KB');
+    expect(viewModel.formattedLogSize.value).toBe('2 KiB');
 
     mocks.loadLogStatus.mockResolvedValue({ path: 'C:/log/app.log', sizeBytes: 3 * 1024 * 1024 });
     await viewModel.refreshLogStatus();
-    expect(viewModel.formattedLogSize.value).toBe('3.0 MB');
+    expect(viewModel.formattedLogSize.value).toBe('3 MiB');
   });
 
   it('hints about the log path once a status is loaded', async () => {

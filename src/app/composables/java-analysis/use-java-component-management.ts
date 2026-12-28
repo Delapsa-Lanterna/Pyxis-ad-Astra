@@ -46,14 +46,11 @@ export function useJavaComponentManagement(context: () => readonly [string | nul
   const submitting = ref(false);
   function finish(value: JavaManagementSnapshot) {
     if (value.phase === 'failed') {
-      feedback.error(
-        new AppError(value.error ?? 'Java component operation failed', { code: 'java_analysis.operation_failed' }),
-        'Java 分析操作失败',
-      );
+      feedback.error(new AppError(value.error ?? '未返回具体原因', { code: 'java_analysis.operation_failed' }), 'Java 分析操作失败');
       return;
     }
     if (value.phase === 'cancelled') {
-      feedback.info('已取消，完成的文件已保留');
+      feedback.info(value.stagedBytes ? '已取消，已保留暂存文件' : '已取消');
       return;
     }
     if (value.action?.kind === 'probe' && value.environment) {
@@ -96,7 +93,7 @@ export function useJavaComponentManagement(context: () => readonly [string | nul
   onScopeDispose(() => {
     active = false;
     if (subscription !== undefined)
-      void unsubscribeJavaAnalysis(subscription).catch((error) => feedback.error(error, '解除 Java 状态订阅失败'));
+      void unsubscribeJavaAnalysis(subscription).catch((error) => feedback.error(error, '停止接收 Java 分析状态失败'));
   });
   watch(
     context,
@@ -120,7 +117,7 @@ export function useJavaComponentManagement(context: () => readonly [string | nul
   }
   async function pickJava() {
     try {
-      const path = await pickFileDialog({ title: '选择 JRE 或 JDK 的 Java 可执行文件 (至少 17)' });
+      const path = await pickFileDialog({ title: '选择 Java 17 或更高版本的 java.exe' });
       if (path) await run({ kind: 'probe', javaPath: path });
     } catch (error) {
       feedback.error(error, '选择 Java 路径失败');
@@ -138,7 +135,7 @@ export function useJavaComponentManagement(context: () => readonly [string | nul
     try {
       await openJavaAnalysisDirectory(logs);
     } catch (error) {
-      feedback.error(error, '打开 Java 目录失败');
+      feedback.error(error, logs ? '打开 Java 分析日志目录失败' : '打开 Java 分析组件目录失败');
     }
   }
   function dangerous(kind: 'stop' | 'remove') {
@@ -146,7 +143,7 @@ export function useJavaComponentManagement(context: () => readonly [string | nul
       title: kind === 'stop' ? '停止全部 Java 分析？' : '移除 Java 分析组件？',
       content:
         kind === 'stop'
-          ? `当前 ${snapshot.value?.projects ?? 0} 个分析项目将停止，内存分析状态将释放。`
+          ? `将停止 ${snapshot.value?.projects ?? 0} 个项目的 Java 分析。再次使用时需要重新分析，源文件会保留。`
           : '移除当前版本的组件和暂存文件，保留其他版本、Java 路径设置和诊断日志。',
       actionText: kind === 'stop' ? '停止全部分析' : '移除组件',
       cancelText: '取消',
