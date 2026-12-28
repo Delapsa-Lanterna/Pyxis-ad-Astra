@@ -1,17 +1,12 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import { join } from 'node:path';
-import { until } from '../runtime.mjs';
+import { saveEditorText, until, waitForTextSave } from '../runtime.mjs';
 
 /** @param {import('playwright').Page} page */
 const surface = (page) => page.getByRole('textbox', { name: '文件内容' });
 /** @param {import('playwright').Page} page */
 const text = async (page) => (await surface(page).locator('.cm-line').allTextContents()).join('\n');
-/** @param {import('playwright').Page} page */
-async function save(page) {
-  await page.getByRole('button', { name: '保存', exact: true }).click();
-  await page.locator('.text-editor-status, .code-editor-status').filter({ hasText: '已保存' }).waitFor();
-}
 /** @param {import('playwright').Page} page */
 async function close(page) {
   await page.locator('.titlebar').getByRole('button', { name: '关闭', exact: true }).click();
@@ -147,11 +142,11 @@ async function crossEditorLifecycle(app, fixture, check) {
         await page.getByRole('tab').last().click();
         assert.equal(await text(page), source.replaceAll('\r\n', '\n').replace('value', 'count'));
       }
-      await save(page);
+      await saveEditorText(page);
       if (kind === 'code') assert.equal(await page.getByRole('tab').last().getAttribute('aria-description'), '已保存');
       assert.equal(await readFile(path, 'utf8'), source.replace('value', 'count'));
       await input.press('Control+z');
-      await save(page);
+      await saveEditorText(page);
       assert.equal(await readFile(path, 'utf8'), source);
       await close(page);
     });
@@ -169,7 +164,8 @@ async function crossEditorLifecycle(app, fixture, check) {
         await session.detach();
       }
       assert.equal(await text(page), 'sample\n中文');
-      await until(async () => (await readFile(path, 'utf8')) === 'sample\r\n中文', 'committed composition saved');
+      await waitForTextSave(page);
+      assert.equal(await readFile(path, 'utf8'), 'sample\r\n中文');
       await surface(page).pressSequentially('next');
       await surface(page).press('Control+z');
       assert.equal(await text(page), 'sample\n中文');
@@ -217,7 +213,7 @@ async function crossEditorLifecycle(app, fixture, check) {
     assert.equal(await text(code), 'neighbour\n');
     await code.getByRole('tab').filter({ hasText: 'Shared.txt' }).click();
     assert.equal(await text(code), 'shared\n候选');
-    await save(code);
+    await saveEditorText(code);
     await until(async () => (await text(plain)) === 'shared\n候选', 'peer save accepted');
     const owners = await app.main.evaluate(
       (target) => Reflect.get(globalThis, '__TAURI_INTERNALS__').invoke('query_edit_target_owners', { targets: [target] }),
@@ -242,7 +238,7 @@ async function crossEditorLifecycle(app, fixture, check) {
       )
     );
     assert.equal(conflict.code, 'window.target_unsaved');
-    await save(plain);
+    await saveEditorText(plain);
     await until(async () => (await text(code)) === 'plain draft', 'text editor save accepted by code editor');
     results.push({ owners: owners.length, conflict: conflict.code, disk: await readFile(first, 'utf8') });
   });
@@ -273,7 +269,7 @@ async function crossEditorLifecycle(app, fixture, check) {
       assert.equal(await readFile(moved, 'utf8'), 'plain draft');
       await assert.rejects(readFile(first), { code: 'ENOENT' });
       await surface(code).fill('later draft');
-      await save(code);
+      await saveEditorText(code);
       assert.equal(await readFile(moved, 'utf8'), 'later draft');
       results.push({ moved: 'Moved-shared.txt', disk: 'later draft', decisions, retried: true });
     } finally {
@@ -296,7 +292,8 @@ async function crossEditorLifecycle(app, fixture, check) {
         }
         await dialog.getByRole('button', { name: '转换并写回', exact: true }).click();
         const expected = recovery ? 'café\r\n' : '中文\r\n';
-        await until(async () => (await readFile(path, 'utf8')) === expected, 'actual bytes converted');
+        await page.locator('.app-toast-content').filter({ hasText: '已转码为 UTF-8' }).waitFor();
+        assert.equal(await readFile(path, 'utf8'), expected);
         if (recovery) await page.getByRole('button', { name: '重试', exact: true }).click();
         await until(async () => (await text(page)) === expected.replace('\r\n', '\n'), 'converted text opened');
         await dialog.waitFor({ state: 'hidden' });
@@ -307,7 +304,7 @@ async function crossEditorLifecycle(app, fixture, check) {
         await surface(page).press('Control+z');
         assert.equal(await text(page), expected.replace('\r\n', '\n'));
         await surface(page).press('Control+y');
-        await save(page);
+        await saveEditorText(page);
         assert.equal(await readFile(path, 'utf8'), expected + 'edited');
         results.push({ recovery, encoding: recovery ? 'windows-1252' : 'gb18030', disk: expected + 'edited' });
       });
@@ -389,9 +386,8 @@ export async function editorLifecycle(app, fixture, check, artifacts) {
     await text.press('ArrowDown');
     await text.press('Home');
     await text.pressSequentially('中文 ');
-    await editor.getByRole('button', { name: '保存', exact: true }).click();
-    await until(async () => (await readFile(first, 'utf8')) === original.replace('second', '中文 second'), 'exact submitted text');
-    await editor.locator('footer').filter({ hasText: '已保存' }).waitFor();
+    await saveEditorText(editor);
+    assert.equal(await readFile(first, 'utf8'), original.replace('second', '中文 second'));
     steps.push({ name: 'mixed newlines and UTF-8 saved', pass: true });
     const moved = join(fixture.mod, 'Moved.java'),
       intermediate = join(fixture.mod, 'Middle.java');

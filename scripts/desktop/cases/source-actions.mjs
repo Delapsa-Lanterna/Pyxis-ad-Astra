@@ -248,28 +248,13 @@ export async function sourceActions(context) {
       const target = join(manifest.modRoot, 'src/Beacon.java');
       await assert.rejects(stat(target), { code: 'ENOENT' });
       await save();
-      await until(async () => {
-        try {
-          return (await readFile(target, 'utf8')).includes('class Beacon');
-        } catch (error) {
-          if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return false;
-          throw error;
-        }
-      }, 'type move committed');
       assert.equal(await readFile(target, 'utf8'), original.replace('class Orbit', 'class Beacon'));
       assert.equal(await readFile(second, 'utf8'), caller.replace('new Orbit', 'new Beacon'));
       assert.equal(await readFile(descriptor, 'utf8'), configuration);
       await assert.rejects(stat(file), { code: 'ENOENT' });
       await surface.press('Control+z');
       await save();
-      await until(async () => {
-        try {
-          return (await readFile(file, 'utf8')) === original;
-        } catch (error) {
-          if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return false;
-          throw error;
-        }
-      }, 'type identity restored');
+      assert.equal(await readFile(file, 'utf8'), original);
       assert.equal(await readFile(second, 'utf8'), caller);
       assert.equal(await readFile(descriptor, 'utf8'), configuration);
       await assert.rejects(stat(target), { code: 'ENOENT' });

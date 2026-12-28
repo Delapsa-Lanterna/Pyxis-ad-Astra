@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { stores, invoke as api } from '../config.mjs';
-import { openMod, waitFor, until } from '../runtime.mjs';
+import { openMod, saveEditorText, waitFor, until } from '../runtime.mjs';
 import { commodityText, sampleInfo } from '../sample.mjs';
 
 /** @param {Awaited<ReturnType<typeof import('../runtime.mjs').startDesktop>>} app @param {Awaited<ReturnType<typeof import('../sample.mjs').prepareSample>>} fixture @param {(name:string,operation:()=>Promise<void>)=>Promise<void>} check @param {string} artifacts */
@@ -143,11 +143,11 @@ export async function sourceSync(app, fixture, check, artifacts) {
     await textPage.getByRole('textbox', { name: '文件内容' }).press('End');
     await textPage.getByRole('textbox', { name: '文件内容' }).press('!');
     assert.equal(await textPage.getByRole('textbox', { name: '文件内容' }).innerText(), 'Memory policy input!');
-    await textPage.getByRole('button', { name: '保存', exact: true }).click();
-    await until(async () => (await readFile(notes, 'utf8')) === 'Memory policy input!', 'text save after native focus transition');
+    await saveEditorText(textPage);
+    assert.equal(await readFile(notes, 'utf8'), 'Memory policy input!');
     await textPage.getByRole('textbox', { name: '文件内容' }).fill('Initial text');
-    await textPage.getByRole('button', { name: '保存', exact: true }).click();
-    await until(async () => (await readFile(notes, 'utf8')) === 'Initial text', 'text baseline restoration');
+    await saveEditorText(textPage);
+    assert.equal(await readFile(notes, 'utf8'), 'Initial text');
   });
   await check('Managed window focus reuses the isolated text window', async () => {
     const identity = { type: 'text-editor', sessionId: manifest.sessionId, modRoot: manifest.modRoot, path: notes };

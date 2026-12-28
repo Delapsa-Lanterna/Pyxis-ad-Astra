@@ -56,15 +56,21 @@ export async function javaBuild(context) {
     await page.getByRole('heading', { name: '构建与部署', exact: true }).click();
     await page.getByRole('textbox', { name: 'Gradle 任务参数' }).fill('-Pmessage=sample value');
     const run = page.getByRole('button', { name: '运行 Gradle', exact: true });
+    let snapshot = await javaProjectAction(page, { kind: 'read' });
+    const previousTask = snapshot.taskId;
     await run.click();
     await until(
-      async () =>
-        (await run.isEnabled()) && (await readFile(join(context.fixture.mod, 'index.txt'), 'utf8').catch(() => '')) === 'sample value',
+      async () => {
+        if (!(await run.isEnabled())) return false;
+        snapshot = await javaProjectAction(page, { kind: 'read' });
+        return snapshot.taskId !== previousTask && !snapshot.active;
+      },
       'generic Gradle result',
       90000,
     );
-    const snapshot = await javaProjectAction(page, { kind: 'read' });
-    assert.equal(snapshot.error, null);
+    assert.equal(snapshot.error, null, snapshot.output);
+    assert.equal(snapshot.build.task, ':emitIndex -Pmessage=sample value');
+    assert.equal(await readFile(join(context.fixture.mod, 'index.txt'), 'utf8'), 'sample value');
     assert.equal(snapshot.selectedProject, null);
     assert.equal(snapshot.artifacts.length, 0);
     assert.ok(
@@ -438,8 +444,8 @@ export async function verifyJavaBuild(context, app, page, manifest) {
       const output = page.getByRole('region', { name: '工程任务与产物' });
       await output.getByRole('button', { name: '部署', exact: true }).click();
       await page.getByRole('dialog').filter({ hasText: '部署 Java 产物？' }).getByRole('button', { name: '部署', exact: true }).click();
-      await until(async () => (await hash(join(root, 'jars/sample.jar'))) === built.build.artifacts[0].fingerprint, 'UI deployment');
       await until(() => output.getByRole('button', { name: '部署', exact: true }).isEnabled(), 'deployment acceptance');
+      assert.equal(await hash(join(root, 'jars/sample.jar')), built.build.artifacts[0].fingerprint);
       await until(async () => {
         const response = await inspect();
         return response.result.revision > beforeAnalysis;

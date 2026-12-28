@@ -24,6 +24,18 @@ export async function waitFor(page, expression) {
   await until(() => page.evaluate(expression), expression);
 }
 
+// Windows can temporarily hide or exclusively open the target during replacement.
+// Observe the application's receipt before reading the published bytes once.
+/** @param {import('playwright').Page} page */
+export async function waitForTextSave(page) {
+  await page.locator('.text-editor-status, .code-editor-status').filter({ hasText: '已保存' }).waitFor();
+}
+/** @param {import('playwright').Page} page */
+export async function saveEditorText(page) {
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await waitForTextSave(page);
+}
+
 /** @param {import('playwright').Page} page @param {string} source @param {string} roaming */
 async function prepareJava(page, source, roaming) {
   const refresh = () =>
