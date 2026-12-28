@@ -407,6 +407,89 @@ describe('exact file document ownership', () => {
     doc.update({ items: [{ a: 4 }, { a: 5 }] }, prepareValue);
     expect(doc.projection).toEqual({ items: [{ a: 4 }, { a: 5 }] });
   });
+  it('follows saved object membership and order through local additions, deletions and history', () => {
+    const doc = createJsonDocument(jsonFileFixture({ data: { a: 10, b: 20, c: 30, d: 4 }, i: 0 }));
+    const capture = doc.capture('preserveStructure');
+    doc.update({ data: { a: 10, b: 21, c: 30, mine: 'new' }, i: 0 }, prepareValue);
+    const file = { i: 1, data: { c: 35, incoming: 9, b: 22, d: 4 } };
+    doc.accept(capture, jsonFileFixture(file));
+    expect(doc.projection).toEqual({ i: 1, data: { c: 35, incoming: 9, b: 21, mine: 'new' } });
+    expect(Object.keys(doc.projection as object)).toEqual(['i', 'data']);
+    expect(Object.keys((doc.projection as { data: object }).data)).toEqual(['c', 'incoming', 'b', 'mine']);
+    expect(doc.raw(['data', 'incoming'])).toBe('9');
+    const later = doc.capture('preserveStructure');
+    doc.undo();
+    expect(doc.projection).toEqual(file);
+    expect(doc.dirty).toBe(false);
+    doc.redo();
+    expect(doc.capture('preserveStructure')).toEqual(later);
+  });
+  it('keeps explicit order and locally restored fields when a peer removes them and adds a key', () => {
+    const doc = createJsonDocument(jsonFileFixture({ a: 1, b: 2, c: 3 }));
+    const capture = doc.capture('preserveStructure');
+    doc.beginAction();
+    doc.reorder([], [2, 1, 0]);
+    doc.replace(['b'], prepareValue(7));
+    doc.endAction();
+    doc.accept(capture, jsonFileFixture({ a: 10, extra: 9, c: 30 }));
+    expect(Object.entries(doc.projection as object)).toEqual([
+      ['c', 30],
+      ['b', 7],
+      ['a', 10],
+      ['extra', 9],
+    ]);
+    expect(doc.raw(['b'])).toBeNull();
+    expect(doc.raw(['c'])).toBe('30');
+    doc.undo();
+    expect(doc.dirty).toBe(false);
+    expect(doc.projection).toEqual({ a: 10, extra: 9, c: 30 });
+  });
+  it('does not create a second undo step for repeated projections while dirty', () => {
+    const doc = createJsonDocument(jsonFileFixture({ name: 'base', slots: [1, 2] }));
+    const edit = { name: 'local', slots: [2] };
+    doc.update(edit, prepareValue);
+    const head = doc.root;
+    doc.update({ ...edit, slots: [...edit.slots] }, prepareValue);
+    expect(doc.root).toBe(head);
+    expect(doc.history.undoStack).toHaveLength(1);
+    doc.undo();
+    expect(doc.dirty).toBe(false);
+    doc.redo();
+    expect(doc.root).toBe(head);
+  });
+  it('groups in-progress exact edits across a saved receipt without trimming earlier actions', () => {
+    const initial = jsonFileFixture({ name: 'A', slots: [1, 2, 3] });
+    const doc = createJsonDocument(initial, { historyLimit: 2 });
+    doc.update({ name: 'B', slots: [1, 2, 3] }, prepareValue);
+    const captured = doc.capture('preserveStructure');
+    doc.beginAction();
+    doc.spliceArray(['slots'], 0, 1, []);
+    doc.beginAction();
+    for (const name of ['C', 'D', 'E']) doc.update({ name, slots: [2, 3] }, prepareValue);
+    doc.accept(captured, jsonFileFixture({ name: 'B', slots: [1, 2, 3] }));
+    doc.update({ name: 'F', slots: [2, 3] }, prepareValue);
+    doc.endAction();
+    expect(doc.history.undoStack).toHaveLength(2);
+    doc.undo();
+    expect(doc.dirty).toBe(false);
+    expect(doc.capture('preserveStructure').edits).toEqual([]);
+    doc.undo();
+    expect(doc.projection).toEqual({ name: 'A', slots: [1, 2, 3] });
+    doc.redo();
+    doc.beginAction();
+    doc.update({ name: 'temporary', slots: [1, 2, 3] }, prepareValue);
+    doc.update({ name: 'B', slots: [1, 2, 3] }, prepareValue);
+    doc.endAction();
+    doc.redo();
+    expect(doc.projection).toEqual({ name: 'F', slots: [2, 3] });
+    doc.beginAction();
+    doc.replace(['name'], prepareValue('discard'));
+    doc.reload(initial);
+    doc.endAction();
+    expect(doc.history.undoStack).toHaveLength(0);
+    expect(doc.history.redoStack).toHaveLength(0);
+    expect(doc.dirty).toBe(false);
+  });
   it('keeps distinct identities for equal array values', () => {
     const owner = createJsonDocument(document(sample()));
     const first = owner.node(['items', '0']).id,

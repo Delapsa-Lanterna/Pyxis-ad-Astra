@@ -898,6 +898,8 @@ describe('complete JSON document runtime', () => {
     if (dirty) edit(doc, definition, 'Local');
     const before = entities.get('s1:' + definition.kind + ':a')!,
       after = jsonEntityFixture(definition.kind as 'faction' | 'mission' | 'variant' | 'skin', 'next', 'External');
+    const file = definition.kind === 'mission' ? ((after.data as RowData).descriptor as RowData) : (after.data as RowData);
+    file.peer = { value: 73, list: [9, 8] };
     entities.set('s1:' + definition.kind + ':next', after);
     const result = receipt(before, after);
     await Promise.all(
@@ -912,8 +914,16 @@ describe('complete JSON document runtime', () => {
       await flushPromises();
 
       expect(doc.dirty.value).toBe(true);
-      await doc.undo();
+      const local = deepClone(doc.draftValue.value);
+      expect(jsonDocumentContent(definition.kind, local).peer).toEqual(file.peer);
+      const field = definition.kind === 'mission' ? 'title' : definition.kind === 'skin' ? 'hullName' : 'displayName';
+      expect(jsonDocumentContent(definition.kind, local)[field]).toBe('Local');
+      expect(await doc.undo()).toBe(true);
       expect(jsonDocumentId(definition, doc.draftValue.value)).toBe('next');
+      expect(jsonDocumentContent(definition.kind, doc.draftValue.value)).toEqual(file);
+      expect(doc.dirty.value).toBe(false);
+      expect(await doc.redo()).toBe(true);
+      expect(doc.draftValue.value).toEqual(local);
     }
     expect(doc.target.value!.entity).toEqual(after.target);
     expect(doc.target.value!.id).toBe('next');

@@ -15,7 +15,7 @@ import { projectChangeFixture, savedContentWorks } from '@/test/unit/project-cha
 import { entityTargetFixture } from '@/test/fixtures/entity-target';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
-import { h, computed, effectScope, provide } from 'vue';
+import { h, computed, effectScope } from 'vue';
 import { useSpecEditorDraftImages } from './use-spec-editor-draft-images';
 import { useSpecWeaponEditorDependencies } from './weapon/use-spec-weapon-editor-dependencies';
 import { specEditorDefinitions } from '../spec-editor-assembly';
@@ -24,7 +24,7 @@ import SpecShipEditor from '@/app/components/spec-editor/ship/SpecShipEditor.vue
 import SpecWeaponEditor from '@/app/components/spec-editor/weapon/SpecWeaponEditor.vue';
 import SpecProjectileEditor from '@/app/components/spec-editor/projectile/SpecProjectileEditor.vue';
 import SpecSystemEditor from '@/app/components/spec-editor/system/SpecSystemEditor.vue';
-import { specSchemaContext } from './spec-schema-context';
+import { provideSpecEditorContext } from './spec-schema-context';
 import { provideFieldInputs } from '@/shared/runtime/field-inputs';
 import { installCanvas2DStub } from '@/test/unit/canvas-stub';
 import { initializeSettingsStore, useSettingsStore } from '@/stores/settings.store';
@@ -237,6 +237,118 @@ async function initializedViewModel(kind: SpecEditorKind = 'ship', bundle: SpecF
   return viewModel;
 }
 
+function mountSpecEditor(kind: SpecEditorKind, vm: ReturnType<typeof createViewModel>) {
+  return mount(
+    {
+      setup() {
+        provideFieldInputs(vm.inputs);
+        provideSpecEditorContext(vm.schemaRuntimeContext, vm.actionHistory);
+        return () => {
+          const common = {
+              modRoot: 'M:/mod',
+              sessionId: 's1',
+              editContext: vm.editContext.value,
+              dirty: vm.draftDirty.value,
+              canSave: vm.canSaveSpec.value,
+              saving: vm.draftSaving.value,
+              externalUpdateNotice: vm.externalUpdateNotice.value,
+              onDraftChanged: vm.updateEditorDraft,
+              onResetRequested: vm.resetDraft,
+            },
+            spec = vm.editorData.value!.spec;
+          if (kind === 'ship') return h(SpecShipEditor, { ...common, hullId: 'XY', ship: spec });
+          if (kind === 'weapon') return h(SpecWeaponEditor, { ...common, weaponId: 'XY', weapon: spec });
+          if (kind === 'projectile') return h(SpecProjectileEditor, { ...common, projectileId: 'XY', projectile: spec });
+          return h(SpecSystemEditor, { ...common, systemId: 'XY', system: spec });
+        };
+      },
+    },
+    { global: { stubs: editorUiStubs }, attachTo: document.body },
+  );
+}
+
+describe('specification action history', () => {
+  it.each([false, true])('restores deleted slots, their weapons and the local file exactly (inherited: %s)', async (inherited) => {
+    vi.clearAllMocks();
+    installCanvas2DStub();
+    const sourceQuery = vi.spyOn(sourceOptions, 'querySourceOptionCatalog').mockResolvedValue([]);
+    const slot = (id: string, x: number) => ({
+      id,
+      type: 'BUILT_IN',
+      size: 'SMALL',
+      mount: 'TURRET',
+      angle: 0,
+      arc: 120,
+      locations: [x, 1],
+    });
+    const base = {
+      ...createShipSpec('XY'),
+      spriteName: 'graphics/sample.png',
+      moduleAnchor: [0, 0],
+      weaponSlots: [slot('F', 10), slot('C', -20)],
+      builtInWeapons: { B: 'missile', C: 'other', F: 'laser' },
+      bounds: [0, 0, 2],
+      unknown: { keep: 'retain 🌠' },
+    };
+    const target = entityTargetFixture('ship', 'XY');
+    const local = inherited ? { hullId: 'XY', hullName: 'Local' } : base;
+    const vm = await initializedViewModel('ship', {
+      kind: 'ship',
+      target,
+      spec: local,
+      baseVersions: [],
+      isNew: false,
+      composition: {
+        replace: false,
+        excluded: [],
+        layers: inherited
+          ? [{ source: target.write, version: { path: target.write.path, fingerprint: 'base' }, data: base, replace: false }]
+          : [],
+      },
+    });
+    const wrapper = mountSpecEditor('ship', vm);
+    try {
+      const doc = vm.schemaRuntimeContext.value!.document!;
+      const start = doc.root;
+      const replay = async (redo = false) => {
+        wrapper
+          .get('.editor-window')
+          .element.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey: redo, bubbles: true }));
+        await flushPromises();
+      };
+      const group = wrapper.get('[data-name="weapons"]');
+      await group.get('.item-list-button').trigger('click');
+      await flushPromises();
+      await group
+        .findAll('button')
+        .find((button) => button.text() === '删除')!
+        .trigger('click');
+      await flushPromises();
+      expect(vm.editorData.value!.spec.weaponSlots).toEqual([base.weaponSlots[1]]);
+      expect(vm.editorData.value!.spec.builtInWeapons).toEqual({ B: 'missile', C: 'other' });
+      const changed = doc.capture('preserveStructure');
+      expect(vm.draftDirty.value).toBe(true);
+      await replay();
+      expect(vm.draftValue.value).toEqual(local);
+      expect(vm.draftDirty.value).toBe(false);
+      expect(doc.capture('preserveStructure').edits).toEqual([]);
+      expect(doc.root).toBe(start);
+      expect(group.findAll('.item-list-button').map((item) => item.text())).toEqual(['F BUILT_IN', 'C BUILT_IN']);
+      await replay(true);
+      expect(doc.capture('preserveStructure')).toEqual(changed);
+      expect(vm.editorData.value!.spec.builtInWeapons).toEqual({ B: 'missile', C: 'other' });
+      if (!inherited) expect(changed.edits).toContainEqual({ kind: 'arraySplice', path: ['weaponSlots'], index: 0, delete: 1, insert: [] });
+      await replay();
+      expect(vm.draftDirty.value).toBe(false);
+      expect(mocks.saveSpecEditorSpec).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+      sourceQuery.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe.each(SPEC_EDITOR_KINDS)('%s composed field editing', (kind) => {
   it.each([false, true])('keeps editor actions and local saves aligned with source layers: %s', async (layered) => {
     vi.clearAllMocks();
@@ -286,32 +398,7 @@ describe.each(SPEC_EDITOR_KINDS)('%s composed field editing', (kind) => {
         replace: false,
       },
     });
-    const wrapper = mount(
-      {
-        setup() {
-          provideFieldInputs(vm.inputs);
-          provide(specSchemaContext, vm.schemaRuntimeContext);
-          return () => {
-            const common = {
-                modRoot: 'M:/mod',
-                sessionId: 's1',
-                editContext: vm.editContext.value,
-                dirty: vm.draftDirty.value,
-                canSave: vm.canSaveSpec.value,
-                saving: vm.draftSaving.value,
-                externalUpdateNotice: vm.externalUpdateNotice.value,
-                onDraftChanged: vm.updateEditorDraft,
-              },
-              spec = vm.editorData.value!.spec;
-            if (kind === 'ship') return h(SpecShipEditor, { ...common, hullId: 'XY', ship: spec });
-            if (kind === 'weapon') return h(SpecWeaponEditor, { ...common, weaponId: 'XY', weapon: spec });
-            if (kind === 'projectile') return h(SpecProjectileEditor, { ...common, projectileId: 'XY', projectile: spec });
-            return h(SpecSystemEditor, { ...common, systemId: 'XY', system: spec });
-          };
-        },
-      },
-      { global: { stubs: editorUiStubs }, attachTo: document.body },
-    );
+    const wrapper = mountSpecEditor(kind, vm);
     try {
       const control = wrapper.get(`[data-field-path="${field}"]`).get(kind === 'ship' ? 'input' : 'select');
       await control.setValue(kind === 'ship' ? next : JSON.stringify(next));
@@ -331,6 +418,8 @@ describe.each(SPEC_EDITOR_KINDS)('%s composed field editing', (kind) => {
         wrapper.get('.editor-window').element.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
         await flushPromises();
         expect(vm.draftValue.value[field]).toBe(base[field]);
+        expect(vm.draftDirty.value).toBe(false);
+        expect(vm.schemaRuntimeContext.value!.document!.capture('preserveStructure').edits).toEqual([]);
         wrapper
           .get('.editor-window')
           .element.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey: true, bubbles: true }));
@@ -345,6 +434,28 @@ describe.each(SPEC_EDITOR_KINDS)('%s composed field editing', (kind) => {
       expect(submittedSpec()).toEqual(vm.draftValue.value);
       expect(submittedSpec()[field]).toBe(next);
       expect(mocks.feedback.error).not.toHaveBeenCalled();
+      await flushPromises();
+      const doc = vm.schemaRuntimeContext.value!.document!;
+      const saved = doc.root;
+      const updated = wrapper.get(`[data-field-path="${field}"]`).get(kind === 'ship' ? 'input' : 'select');
+      await updated.setValue(kind === 'ship' ? 'Unsaved' : JSON.stringify(base[field]));
+      await vm.commitInputs();
+      await flushPromises();
+      expect(vm.draftDirty.value).toBe(true);
+      expect(vm.draftValue.value[field]).not.toBe(next);
+      const reset = wrapper.findAll('button').find((button) => button.text() === '重置')!;
+      await reset.trigger('click');
+      await flushPromises();
+      expect(vm.draftDirty.value).toBe(false);
+      expect(vm.draftValue.value).toEqual(submittedSpec());
+      expect(wrapper.get(`[data-field-path="${field}"]`).getComponent(SchemaValueInput).props('value')).toBe(next);
+      expect(vm.editContext.value?.handoff).toBe('reset');
+      expect(doc.root).toBe(saved);
+      expect(doc.capture('preserveStructure').edits).toEqual([]);
+      expect(doc.history.undoStack).toEqual([]);
+      expect(doc.history.redoStack).toEqual([]);
+      for (const direction of ['undo', 'redo'] as const) expect(vm.actionHistory.replay(direction)).toBeNull();
+      expect(mocks.saveSpecEditorSpec).toHaveBeenCalledTimes(1);
     } finally {
       wrapper.unmount();
       sourceQuery.mockRestore();
@@ -415,6 +526,86 @@ describe('useSpecEditorWindowViewModel save gating', () => {
     expect(vm.draftValue.value).toEqual({ hullId: 'XY', hullName: 'Draft' });
   });
 
+  it.each(['sparse', 'renaming', 'inherited', 'updated'])('keeps only authored changes on a %s identity handoff', async (scenario) => {
+    const sparse = scenario === 'sparse';
+    const original: RowData = sparse ? { width: 2 } : { id: 'XY', width: 2, height: 4 };
+    const bundle: SpecFixture<'projectile'> = {
+      kind: 'projectile',
+      target: entityTargetFixture('projectile', 'XY'),
+      baseVersions: [],
+      isNew: false,
+      spec: original,
+      composition: { layers: [], excluded: [], replace: false },
+    };
+    const vm = await initializedViewModel('projectile', bundle);
+    const edits: RowData = scenario === 'renaming' ? { id: 'later' } : { width: 7 };
+    vm.updateEditorDraft({ ...original, ...edits });
+    expect(vm.draftValue.value).toEqual({ ...original, ...edits });
+    mocks.feedback.choose.mockResolvedValueOnce('follow');
+    const next: RowData = sparse
+      ? { width: 3 }
+      : scenario === 'inherited'
+        ? { width: 3, height: 8 }
+        : { id: 'next', width: 3, height: 8, extra: 'peer' };
+    const renamed = { ...bundle, target: entityTargetFixture('projectile', 'next'), spec: next };
+    mocks.querySpecEditorData.mockResolvedValueOnce(renamed);
+    const result = writeResultFixture();
+    result.identityChanges = [{ before: bundle.target, after: renamed.target }];
+    await mocks.identityHandler!(committedChangeFixture(result, 's1', 'M:/mod'));
+    expect(vm.currentTarget.value?.id).toBe('next');
+    expect(vm.draftValue.value).toEqual({ ...next, ...edits });
+    expect(vm.actionHistory.replay('undo')).toEqual(next);
+    expect(vm.draftDirty.value).toBe(false);
+    expect(vm.actionHistory.replay('redo')).toEqual({ ...next, ...edits });
+  });
+  it('keeps the original exact edit until the window can follow the new file', async () => {
+    const vm = await initializedViewModel();
+    vm.actionHistory.begin();
+    vm.updateEditorDraft({ hullId: 'XY', hullName: 'Unfinished' });
+    const doc = vm.schemaRuntimeContext.value!.document!;
+    const capture = doc.capture('preserveStructure');
+    const context = vm.editContext.value;
+    const next = { ...shipBundleFixture(), target: entityTargetFixture('ship', 'renamed'), spec: { hullId: 'renamed', hullName: 'File' } };
+    const result = writeResultFixture();
+    result.identityChanges = [{ before: entityTargetFixture('ship', 'XY'), after: next.target }];
+    const event = committedChangeFixture(result, 's1', 'M:/mod');
+    mocks.querySpecEditorData.mockResolvedValue(next);
+    mocks.feedback.choose.mockResolvedValue('follow');
+    vi.mocked(retargetEntityWindow).mockRejectedValueOnce(new Error('window busy'));
+    await expect(mocks.identityHandler!(event)).rejects.toThrow('window busy');
+    expect(vm.editContext.value).toBe(context);
+    expect(vm.currentTarget.value?.id).toBe('XY');
+    expect(doc.capture('preserveStructure')).toEqual(capture);
+    await mocks.identityHandler!(event);
+    expect(vm.currentTarget.value?.id).toBe('renamed');
+    expect(vm.draftValue.value).toEqual({ hullId: 'renamed', hullName: 'Unfinished' });
+    vm.actionHistory.begin();
+    vm.updateEditorDraft({ ...vm.draftValue.value, hullName: 'Later' });
+    vm.actionHistory.finish();
+    expect(vm.actionHistory.replay('undo')).toEqual({ hullId: 'renamed', hullName: 'Unfinished' });
+    expect(vm.actionHistory.replay('undo')).toEqual(next.spec);
+    expect(vm.draftDirty.value).toBe(false);
+  });
+  it('preserves an unaccepted version on reset and drops the previous target on a confirmed rename', async () => {
+    const vm = await initializedViewModel();
+    const base = vm.draftValue.value;
+    vm.updateEditorDraft({ ...base, hullName: 'Mine' });
+    await savedSpecChange({ kind: 'ship', sessionId: 's1', modRoot: 'M:/mod', id: 'XY', spec: { ...base, hullName: 'Peer' } });
+    expect(vm.externalUpdateNotice.value).not.toBe('');
+    vm.resetDraft();
+    expect(vm.draftValue.value).toEqual(base);
+    expect(vm.externalUpdateNotice.value).not.toBe('');
+    const next = { ...shipBundleFixture(), target: entityTargetFixture('ship', 'next'), spec: { hullId: 'next', hullName: 'Accepted' } };
+    mocks.querySpecEditorData.mockResolvedValueOnce(next);
+    const result = writeResultFixture();
+    result.identityChanges = [{ before: entityTargetFixture('ship', 'XY'), after: next.target }];
+    await mocks.identityHandler!(committedChangeFixture(result, 's1', 'M:/mod'));
+    expect(vm.currentTarget.value?.id).toBe('next');
+    expect(vm.externalUpdateNotice.value).toBe('');
+    vm.loadPendingExternalSpec();
+    expect(vm.currentTarget.value?.id).toBe('next');
+    expect(vm.draftValue.value).toEqual(next.spec);
+  });
   it('accepts a dirty identity handoff while preserving the draft and raw inputs', async () => {
     const vm = await initializedViewModel();
     vm.updateEditorDraft({ hullId: 'XY', hullName: 'Local' });
@@ -430,6 +621,9 @@ describe('useSpecEditorWindowViewModel save gating', () => {
     expect(vm.editorData.value?.spec).toEqual({ hullId: 'next', hullName: 'Local' });
     expect(vm.draftDirty.value).toBe(true);
     expect(vm.editContext.value?.handoff).toBe('identity');
+    expect(vm.actionHistory.replay('undo')).toEqual(next.spec);
+    expect(vm.draftDirty.value).toBe(false);
+    expect(vm.actionHistory.replay('redo')).toEqual({ hullId: 'next', hullName: 'Local' });
   });
   beforeEach(() => {
     vi.clearAllMocks();

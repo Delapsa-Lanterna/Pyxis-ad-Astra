@@ -1,4 +1,5 @@
 import { computed, ref, shallowRef, watch } from 'vue';
+import type { EditorActionHistory } from '@/app/composables/editors/use-editor-document';
 import { createJsonDocument, projectJsonValue, type JsonDocument } from '@/domain/json-document';
 import { prepareValue } from '@/domain/schema/game-number';
 import { changedSpecIssues } from '@/domain/spec-editor/spec-validation';
@@ -148,6 +149,19 @@ export function useSpecEditorWindowViewModel(
       updateLocal(next);
     }
   }
+  const actionHistory: EditorActionHistory = {
+    begin: () => document.value!.beginAction(),
+    finish: () => document.value!.endAction(),
+    replay(direction) {
+      const owner = document.value!;
+      const current = owner.root;
+      owner[direction]();
+      if (owner.root === current) return null;
+      reads.revoke();
+      revision.value++;
+      return editorData.value!.spec;
+    },
+  };
   const draftValue = computed({ get: () => projection.value, set: updateEditorDraft });
   const sourceNotices = shallowRef<Record<string, string>>({});
   const releaseSourceProblems = problems.register(() =>
@@ -164,6 +178,8 @@ export function useSpecEditorWindowViewModel(
       baseline: baseline.value!.spec,
       partial: partial.value,
       applyDocumentEdit(edit: DocumentEdit) {
+        // An exact field edit can be delivered before its matching canvas projection.
+        actionHistory.begin();
         document.value!.apply(edit);
         revision.value++;
       },
@@ -197,11 +213,7 @@ export function useSpecEditorWindowViewModel(
         ready: (data) => {
           if (!prompt && draftDirty.value) {
             if (stableDeepEqual(data.spec, baseline.value!.spec)) {
-              if (data.document)
-                document.value!.accept(
-                  { ...document.value!.capture('preserveStructure'), root: document.value!.state.baseline },
-                  data.document,
-                );
+              if (data.document) document.value!.accept({ root: document.value!.state.baseline }, data.document);
               publish(data, 'external');
               return;
             }
@@ -440,11 +452,13 @@ export function useSpecEditorWindowViewModel(
       throw new AppError('规格改名尚未确认', { code: 'write.identity_pending' });
     const next = await definition.read(target.sessionId, change.after.id);
     if (disposed) return;
-    const owner = document.value!;
-    if (next.document) owner.accept({ ...owner.capture('preserveStructure'), root: owner.state.baseline }, next.document);
-    const value = { ...projection.value, [definition.idField]: next.target.id };
-    updateLocal(value);
     await retargetEntityWindow(target.sessionId, target.modRoot, target.kind, next.target.id);
+    if (disposed) return;
+    const owner = document.value!;
+    owner.endAction();
+    reads.revoke();
+    if (next.document) owner.accept({ root: owner.state.baseline }, next.document);
+    pending.value = null;
     publish(next, 'identity');
   }
   async function initializeEditorWindow() {
@@ -499,6 +513,7 @@ export function useSpecEditorWindowViewModel(
     inputs,
     currentTarget,
     schemaRuntimeContext,
+    actionHistory,
     editorData,
     loading,
     errorText,
@@ -520,9 +535,10 @@ export function useSpecEditorWindowViewModel(
     updateEditorDraft,
     commitInputs: () => inputs.commit(),
     resetDraft() {
-      document.value!.state.resetDraft();
+      reads.revoke();
       inputs.cancel();
-      revision.value++;
+      document.value!.resetDraft();
+      publish(baseline.value!, 'reset');
     },
     loadPendingExternalSpec() {
       confirmDiscard(

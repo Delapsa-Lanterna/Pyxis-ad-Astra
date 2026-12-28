@@ -110,7 +110,7 @@ import { provideFieldInputs } from '@/shared/runtime/field-inputs';
 import { useFormSource } from '@/app/composables/code-editor/use-form-source';
 import { useContextMenuScope } from '@/app/composables/use-context-menu';
 import { computed, onMounted, onUnmounted, provide } from 'vue';
-import { specSchemaContext } from '@/app/composables/spec-editor/spec-schema-context';
+import { provideSpecEditorContext } from '@/app/composables/spec-editor/spec-schema-context';
 import { provideSpecFieldLocator } from '@/app/composables/spec-editor/use-spec-problem-navigation';
 import { specProblemsKey } from '@/app/composables/spec-editor/use-spec-problems';
 import { CONFIG_FIELD_SOURCES } from '@/domain/schema/schema-source-definitions';
@@ -161,7 +161,7 @@ const {
   updateEditorDraft,
   loadPendingExternalSpec,
 } = windowModel;
-provide(specSchemaContext, windowModel.schemaRuntimeContext);
+provideSpecEditorContext(windowModel.schemaRuntimeContext, windowModel.actionHistory);
 const shipEditorData = computed(() => (editorData.value?.kind === 'ship' ? editorData.value : null));
 const weaponEditorData = computed(() => (editorData.value?.kind === 'weapon' ? editorData.value : null));
 const projectileEditorData = computed(() => (editorData.value?.kind === 'projectile' ? editorData.value : null));

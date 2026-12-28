@@ -1,6 +1,7 @@
 import {
   createEditSessionValue,
   createUndoStackState,
+  clearUndoStack,
   setUndoStackLimit,
   pushUndoEntry,
   popUndoEntry,
@@ -228,6 +229,35 @@ function indexNodes(root: DocumentNode): Map<number, DocumentNode> {
   }
   return result;
 }
+// Carry independent changes in an accepted file into every dirty version of the object.
+// Local membership and explicit ordering changes still belong to that version.
+function rebaseFields(node: DocumentNode, submitted?: DocumentNode, saved?: DocumentNode): DocumentNode {
+  if (node.content.kind !== 'object' || submitted?.content.kind !== 'object' || saved?.content.kind !== 'object') return node;
+  const before = submitted.content.value,
+    incoming = saved.content.value;
+  if (before.length === incoming.length && before.every(([key], i) => sameText(key, incoming[i]![0]))) return node;
+  const original = fieldsByKey(submitted)!;
+  const present = fieldsByKey(saved)!;
+  const local = node.content.value.filter(([key, child]) => {
+    const id = JSON.stringify(key);
+    return present.has(id) || original.get(id) !== child;
+  });
+  const current = new Map(local.map((entry) => [JSON.stringify(entry[0]), entry]));
+  const next = incoming.filter(([key]) => {
+    const id = JSON.stringify(key);
+    return !original.has(id) || current.has(id);
+  });
+  const shared = [...original.keys()].filter((key) => current.has(key) && present.has(key));
+  const order = [...current.keys()].filter((key) => original.has(key) && present.has(key));
+  const fields = stableDeepEqual(shared, order)
+    ? [
+        ...next.map((entry) => current.get(JSON.stringify(entry[0])) ?? entry),
+        ...local.filter(([key]) => !present.has(JSON.stringify(key))),
+      ]
+    : [...local, ...next.filter(([key]) => !current.has(JSON.stringify(key)))];
+  return { ...node, content: { kind: 'object', value: fields } };
+}
+
 function replaceChildren(node: DocumentNode, change: (node: DocumentNode) => DocumentNode): DocumentNode {
   const data = node.content;
   return data.kind === 'array'
@@ -343,6 +373,7 @@ export function createJsonDocument(initial: JsonFileContent | null, options: Jso
   const state = createEditSessionValue(build(initialValue, initial ? [] : null), { clone: (value) => value, equals: (a, b) => a === b });
   const history = createUndoStackState<HistoryEntry>(options.historyLimit ?? 100);
   let batching = false;
+  let actionStart: DocumentNode | null = null;
   let baselineNodes = indexNodes(state.baseline);
   function normalize(node: DocumentNode): DocumentNode {
     const baseline = baselineNodes.get(node.id);
@@ -352,11 +383,19 @@ export function createJsonDocument(initial: JsonFileContent | null, options: Jso
     return next;
   }
   function commit(next: DocumentNode) {
+    if (next === state.draft) return;
     if (!batching) next = normalize(next);
     if (next === state.draft) return;
     const before = state.draft;
     state.setDraft(next);
-    if (!batching) pushUndoEntry(history, { before, after: next });
+    if (!batching && !actionStart) pushUndoEntry(history, { before, after: next });
+  }
+  function endAction() {
+    const before = actionStart;
+    actionStart = null;
+    if (!before || before === state.draft) return;
+    if (stableDeepEqual(before, state.draft)) state.setDraft(before);
+    else pushUndoEntry(history, { before, after: state.draft });
   }
   function change(path: FilePath, apply: (node: DocumentNode) => DocumentNode) {
     commit(visit(state.draft, path, (node) => normalize(apply(node))));
@@ -463,6 +502,16 @@ export function createJsonDocument(initial: JsonFileContent | null, options: Jso
   return {
     state,
     history,
+    // Keep the live draft visible while grouping a field, command or gesture into one exact history entry.
+    beginAction() {
+      actionStart ??= state.draft;
+    },
+    endAction,
+    resetDraft() {
+      actionStart = null;
+      state.resetDraft();
+      clearUndoStack(history);
+    },
     setHistoryLimit(limit: number) {
       setUndoStackLimit(history, limit);
     },
@@ -519,7 +568,7 @@ export function createJsonDocument(initial: JsonFileContent | null, options: Jso
         batching = false;
       }
       state.setDraft(normalize(state.draft));
-      if (before !== state.draft) pushUndoEntry(history, { before, after: state.draft });
+      if (!actionStart && before !== state.draft) pushUndoEntry(history, { before, after: state.draft });
     },
     replace(path: FilePath, prepared: PreparedFileValue) {
       change(path, (node) => buildPrepared(prepared, node));
@@ -565,6 +614,7 @@ export function createJsonDocument(initial: JsonFileContent | null, options: Jso
       });
     },
     undo() {
+      endAction();
       const edit = popUndoEntry(history);
       if (edit) {
         state.setDraft(edit.before);
@@ -572,6 +622,7 @@ export function createJsonDocument(initial: JsonFileContent | null, options: Jso
       }
     },
     redo() {
+      endAction();
       const edit = popRedoEntry(history);
       if (edit) {
         state.setDraft(edit.after);
@@ -601,7 +652,7 @@ export function createJsonDocument(initial: JsonFileContent | null, options: Jso
       };
     },
     accept(
-      capture: DocumentSaveCapture,
+      capture: Pick<DocumentSaveCapture, 'root'>,
       actual: JsonFileContent,
       projection?: FileValue,
       files: Record<string, JsonFileContent> = {},
@@ -619,7 +670,7 @@ export function createJsonDocument(initial: JsonFileContent | null, options: Jso
         if (existing) return existing;
         const baseline = savedNodes.get(node.id);
         if (baseline && node === captured.get(node.id)) return baseline;
-        let current = node;
+        let current = rebaseFields(node, captured.get(node.id), baseline);
         if (capture.root.replacement && node.id === capture.root.id) {
           // A saved replacement no longer inherits. Earlier sparse history must keep its displayed values.
           if (!node.replacement && materialize)
@@ -635,6 +686,7 @@ export function createJsonDocument(initial: JsonFileContent | null, options: Jso
         return result;
       }
       const draft = rebase(state.draft);
+      if (actionStart) actionStart = rebase(actionStart);
       for (const edit of [...history.undoStack, ...history.redoStack]) {
         edit.before = rebase(edit.before);
         edit.after = rebase(edit.after);
@@ -646,10 +698,10 @@ export function createJsonDocument(initial: JsonFileContent | null, options: Jso
     reload(actual: JsonFileContent, projection?: FileValue, files: Record<string, JsonFileContent> = {}) {
       companions = files;
       source = actual;
+      actionStart = null;
       state.loadBaseline(build(withSources(projection ?? actual.content, actual), []));
       baselineNodes = indexNodes(state.baseline);
-      history.undoStack.length = 0;
-      history.redoStack.length = 0;
+      clearUndoStack(history);
     },
   };
 }

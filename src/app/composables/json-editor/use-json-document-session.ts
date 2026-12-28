@@ -6,7 +6,6 @@ import { prepareSchemaAtPath } from '@/domain/schema/schema-values';
 import { transferVariantWeaponSlots } from '@/domain/json-editor/json-variant-weapons';
 import {
   configDocumentKey,
-  jsonDocumentId,
   jsonDocumentRecord,
   jsonDocumentIssues,
   jsonRecoveryValue,
@@ -219,12 +218,15 @@ function createSession(
     loadBaseForTarget(snapshot);
     return 'baseline' as const;
   }
-  function adoptIdentity(expected: ConfigDocumentTarget, snapshot: JsonDocumentSnapshot, map: (value: RowData) => RowData) {
+  function adoptIdentity(expected: ConfigDocumentTarget, snapshot: JsonDocumentSnapshot) {
     if (disposed || configDocumentKey(expected) !== currentTargetKey.value) return false;
-    const mapped = map(projection.value);
-    const captured = { ...document.capture('preserveStructure'), root: document.state.baseline };
-    document.accept(captured, snapshot.meta.document, prepareValue(snapshot.value).value, companionFiles(snapshot.meta.nexerelin));
-    document.update(mapped, (value, path) => prepareSchemaAtPath(value, path, schema.value));
+    reads.revoke();
+    document.accept(
+      { root: document.state.baseline },
+      snapshot.meta.document,
+      prepareValue(snapshot.value).value,
+      companionFiles(snapshot.meta.nexerelin),
+    );
     publish(snapshot, 'identity');
     return true;
   }
@@ -288,20 +290,6 @@ function createSession(
           kind: definition.kind,
           label: definition.label,
           read: (target, id, signal) => loadJsonDocument({ ...target, id }, signal),
-          map: (value, previous, next) => {
-            if (jsonDocumentId(definition, value) !== previous) return value;
-            const path =
-              definition.kind === 'mission'
-                ? ['list', definition.idField]
-                : definition.kind === 'faction'
-                  ? ['file', definition.idField]
-                  : [definition.idField];
-            const root = structuredClone(value);
-            let parent = root;
-            for (const key of path.slice(0, -1)) parent = parent[key] as RowData;
-            parent[path.at(-1)!] = next;
-            return root;
-          },
         },
     feedback,
   );

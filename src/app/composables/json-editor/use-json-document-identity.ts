@@ -10,13 +10,11 @@ export interface JsonDocumentIdentity<TValue, TTarget, TMeta> {
   kind: EntityKind;
   label: string;
   read: (target: TTarget, id: string, signal?: AbortSignal) => Promise<EditTargetSnapshot<TValue, TTarget, TMeta> | null>;
-  map: (value: TValue, previousId: string, nextId: string) => TValue;
 }
 export function useJsonDocumentIdentity<TValue, TTarget extends { sessionId: string; modRoot: string; id?: string }, TMeta>(
-  session: Pick<
-    EditTargetDraftSession<TValue, TTarget, TMeta>,
-    'currentTarget' | 'baselineSnapshot' | 'dirty' | 'adoptIdentity' | 'acceptsSaveDelivery'
-  >,
+  session: Pick<EditTargetDraftSession<TValue, TTarget, TMeta>, 'currentTarget' | 'baselineSnapshot' | 'dirty' | 'acceptsSaveDelivery'> & {
+    adoptIdentity: (target: TTarget, snapshot: EditTargetSnapshot<TValue, TTarget, TMeta>) => boolean;
+  },
   active: Readonly<Ref<boolean>>,
   identity: JsonDocumentIdentity<TValue, TTarget, TMeta> | undefined,
   feedback: AppFeedback,
@@ -56,10 +54,7 @@ export function useJsonDocumentIdentity<TValue, TTarget extends { sessionId: str
   }
   async function adopt(handoff: NonNullable<typeof pending.value>) {
     const target = session.currentTarget.value!;
-    const map = (value: TValue) => identity!.map(value, handoff.previousId, handoff.nextId);
-    if (session.adoptIdentity(target, handoff.snapshot, session.dirty.value ? map : () => handoff.snapshot.value, 'identity')) {
-      pending.value = null;
-    }
+    if (session.adoptIdentity(target, handoff.snapshot)) pending.value = null;
   }
   if (identity) {
     void listenSavedIdentity(async (event) => {

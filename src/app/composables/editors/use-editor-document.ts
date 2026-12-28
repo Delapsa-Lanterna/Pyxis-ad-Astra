@@ -1,4 +1,4 @@
-import { computed, nextTick, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue';
+import { computed, inject, nextTick, onScopeDispose, ref, shallowRef, watch, type InjectionKey, type Ref } from 'vue';
 import type { EditContext, RowData } from '@/shared/types';
 import { deepClone } from '@/shared/lib/starsector';
 import { stableDeepEqual } from '@/shared/lib/stable-compare';
@@ -6,6 +6,13 @@ import { useSnapshotHistory } from '@/app/composables/use-snapshot-history';
 import { useFieldInputActions } from '@/app/composables/use-field-input-actions';
 import { useEditActionContext } from '@/app/composables/use-edit-action-context';
 import { registerFieldInput, useFieldInputs } from '@/shared/runtime/field-inputs';
+
+export interface EditorActionHistory {
+  begin: () => void;
+  finish: () => void;
+  replay: (direction: 'undo' | 'redo') => RowData | null;
+}
+export const editorActionHistory: InjectionKey<EditorActionHistory> = Symbol('editor-action-history');
 
 type EditorAction =
   | { kind: 'field'; before: RowData; element: HTMLElement }
@@ -24,13 +31,15 @@ export function useEditorDocument(options: {
 }) {
   const value = ref<RowData>(options.normalize(options.source()));
   const inputs = useFieldInputs();
-  const history = options.historyLimit ? useSnapshotHistory<RowData>(options.context, options.historyLimit) : null;
+  const owner = inject(editorActionHistory, null);
+  const history = !owner && options.historyLimit ? useSnapshotHistory<RowData>(options.context, options.historyLimit) : null;
   const { commitBefore: run } = useFieldInputActions(inputs);
   const { captureActionContext } = useEditActionContext(options.context);
   const action = shallowRef<EditorAction | null>(null);
   let committed = deepClone(value.value);
 
   function publish() {
+    owner?.begin();
     options.publish(value.value);
     options.draw?.();
   }
@@ -42,6 +51,7 @@ export function useEditorDocument(options: {
       current.complete();
       if (publishGesture) publish();
     }
+    owner?.finish();
     history?.push(current.before, value.value);
     committed = deepClone(value.value);
   }
@@ -91,12 +101,14 @@ export function useEditorDocument(options: {
   function replay(direction: 'undo' | 'redo') {
     return run(() => {
       finish();
-      const next = history?.[direction]();
+      const next = owner ? owner.replay(direction) : history?.[direction]();
       if (!next) return;
       value.value = options.normalize(next);
       committed = deepClone(value.value);
       options.reset?.('replay');
-      publish();
+      // The owning document has already restored the exact file. Publishing its projection would create another edit.
+      if (owner) options.draw?.();
+      else publish();
     });
   }
   registerFieldInput({
