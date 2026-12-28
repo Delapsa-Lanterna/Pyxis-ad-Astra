@@ -26,6 +26,7 @@
           v-for="stat in variant.stats.slice(0, 3)"
           :key="stat.id"
           class="variant-stat-cell ui-layout-row ui-layout-stack"
+          :class="{ wide: wideStats.has(stat.id) }"
           :title="stat.formula"
         >
           <ImmersiveText :text="stat.label" font="caption" /><ImmersiveText
@@ -36,29 +37,35 @@
         </div>
       </div>
       <div v-for="(field, index) in ['fluxCapacitors', 'fluxVents']" :key="field" class="variant-flux-row ui-layout-row">
-        <div class="variant-flux-controls ui-layout-row ui-layout-center">
+        <div class="action-group">
           <ImmersiveText :text="index ? '耗散通道' : '幅能寄存器'" font="ship-title" ink-aligned />
-          <button
-            class="variant-step ui-button ui-control-center ui-control-pointer ui-control-reset ui-content-surface-muted"
-            :disabled="!variant.editable || (index ? variant.vents : variant.capacitors) <= 0"
-            :aria-label="index ? '减少耗散通道' : '减少幅能寄存器'"
-            @pointerdown="startStepRepeat(field, -1, $event)"
-            @click="clickStep(field, -1, $event)"
-          >
-            <ImmersiveText text="−" font="op" />
-          </button>
-          <ImmersivePanelRow :stat="variant.fields[index + 2]!" :render="render" />
-          <button
-            class="variant-step ui-button ui-control-center ui-control-pointer ui-control-reset ui-content-surface-muted"
-            :disabled="!variant.editable"
-            :aria-label="index ? '增加耗散通道' : '增加幅能寄存器'"
-            @pointerdown="startStepRepeat(field, 1, $event)"
-            @click="clickStep(field, 1, $event)"
-          >
-            <ImmersiveText text="+" font="op" />
-          </button>
+          <div class="variant-flux-controls ui-control-row">
+            <button
+              class="variant-step ui-button ui-control-center ui-control-pointer ui-control-reset ui-content-surface-muted"
+              :disabled="!variant.editable || (index ? variant.vents : variant.capacitors) <= 0"
+              :aria-label="index ? '减少耗散通道' : '减少幅能寄存器'"
+              @pointerdown="startStepRepeat(field, -1, $event)"
+              @click="clickStep(field, -1, $event)"
+            >
+              <ImmersiveText text="−" font="op" />
+            </button>
+            <ImmersivePanelRow :stat="variant.fields[index + 2]!" :render="render" />
+            <button
+              class="variant-step ui-button ui-control-center ui-control-pointer ui-control-reset ui-content-surface-muted"
+              :disabled="!variant.editable"
+              :aria-label="index ? '增加耗散通道' : '增加幅能寄存器'"
+              @pointerdown="startStepRepeat(field, 1, $event)"
+              @click="clickStep(field, 1, $event)"
+            >
+              <ImmersiveText text="+" font="op" />
+            </button>
+          </div>
         </div>
-        <div class="variant-stat-cell ui-layout-row ui-layout-stack" :title="variant.stats[index + 3]!.formula">
+        <div
+          class="variant-stat-cell ui-layout-row ui-layout-stack"
+          :class="{ wide: wideStats.has(variant.stats[index + 3]!.id) }"
+          :title="variant.stats[index + 3]!.formula"
+        >
           <ImmersiveText :text="index ? '幅能耗散' : '幅能容量'" font="caption" />
           <ImmersiveText
             :text="formatVariantNumber(index ? variant.dissipation : variant.capacity)"
@@ -77,6 +84,7 @@
           v-for="stat in variant.stats.slice(5)"
           :key="stat.id"
           class="variant-stat-cell variant-defense-stats-content ui-layout-row ui-layout-stack"
+          :class="{ wide: wideStats.has(stat.id) }"
           :title="stat.formula"
         >
           <ImmersiveText :text="stat.label" font="caption" /><ImmersiveText
@@ -186,6 +194,8 @@ import { computed, inject, ref, onMounted, onScopeDispose, watch } from 'vue';
 import { immersiveBlockedKey } from '../immersive-render-context';
 import type { VariantPanelEntry } from '@/domain/immersive/variant/variant-panel';
 import { formatVariantNumber, variantOpSegments } from '@/domain/immersive/variant/variant-panel';
+import { useFontMeasurement } from '@/app/composables/use-original-fonts';
+import { immersiveFontIds } from '@/domain/immersive/font-roles';
 import { VARIANT_COLORS } from '@/domain/immersive/appearance';
 import type { HullmodCategory } from '@/domain/immersive/variant/variant-actions';
 import type { useImmersiveVariantEditor } from '@/app/composables/immersive-editor/variant/use-immersive-variant-editor';
@@ -208,6 +218,12 @@ const props = defineProps<{
   dialog?: HTMLElement | null;
   onStep: (field: string, delta: number) => Promise<boolean>;
 }>();
+// Keep normal refit cells at game size. Only values wider than a stat column need room for additional lines.
+const measureStat = useFontMeasurement(immersiveFontIds['ship-title']);
+const wideStats = computed(
+  () =>
+    new Set(props.variant.stats.filter((stat) => measureStat(stat.displayRuns ?? [{ text: stat.display }]) > 93).map((stat) => stat.id)),
+);
 const pickerButton = ref<HTMLButtonElement | null>(null);
 const blocked = inject(immersiveBlockedKey, ref(false));
 let activeStepPress: { pointerId: number; field: string; delta: number } | null = null,

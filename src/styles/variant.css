@@ -170,19 +170,19 @@
 }
 .variant-refit-stats {
   position: absolute;
-  right: 3px;
+  right: 2px;
   top: 3px;
-  width: 390px;
+  /* Keep 390px for the controls and allow for pixel rounding at the last glyph and the bottom button. */
+  width: 391px;
+  padding: 0 1px 1px 0;
   max-height: calc(100% - 6px);
-  overflow: auto;
-  overflow-x: hidden;
+  overflow: hidden auto;
   z-index: 2;
 }
 .variant-op-display {
   width: 326px;
-  height: 30px;
   gap: 3px;
-  margin-left: auto;
+  margin: 0 0 3px auto;
 }
 .variant-info-button {
   flex: none;
@@ -193,7 +193,7 @@
 .variant-op-budget {
   position: relative;
   width: 297px;
-  height: 30px;
+  min-height: 30px;
   border: 1px solid var(--color-primary);
   color: var(--color-warning);
   background: #000000;
@@ -203,11 +203,6 @@
   inset: 0;
   pointer-events: none;
 }
-.variant-stat-stack {
-  width: 370px;
-  margin-top: 3px;
-  margin-left: auto;
-}
 .variant-base-stats,
 .variant-defense-stats {
   grid-template-columns: repeat(3, 93px);
@@ -215,11 +210,14 @@
   gap: 3px;
 }
 .variant-stat-cell {
-  height: 30px;
-  width: 93px;
+  min-width: 93px;
+  max-width: 100%;
   align-items: flex-end;
   justify-content: space-between;
   white-space: nowrap;
+}
+.variant-stat-cell:not(.wide) {
+  height: 30px;
 }
 .variant-stat-cell > .immersive-text:first-child {
   color: var(--color-primary);
@@ -229,12 +227,12 @@
   grid-column: 3;
 }
 .variant-flux-row {
-  justify-content: flex-end;
   align-items: flex-end;
-  gap: 3px;
-  margin-top: 3px;
-  margin-bottom: 3px;
+  flex-wrap: wrap;
+  margin-block: 3px;
 }
+.variant-flux-row,
+.variant-flux-row > .action-group,
 .variant-flux-controls {
   justify-content: flex-end;
   gap: 3px;
@@ -242,14 +240,12 @@
 .variant-flux-controls .immersive-stat-row {
   display: flex;
   margin: 0;
-  width: 36px;
+  min-width: 36px;
   justify-content: center;
 }
 .variant-flux-controls .immersive-stat-value {
-  display: flex;
   flex: 1;
-  justify-content: center;
-  color: var(--color-warning);
+  text-align: center;
 }
 .variant-step {
   flex: none;
@@ -260,7 +256,6 @@
   clip-path: polygon(25%0, 75%0, 100% 25%, 100% 75%, 75% 100%, 25% 100%, 0 75%, 0 25%);
 }
 .variant-mod-widget {
-  width: 390px;
   margin-top: 9px;
   text-align: right;
 }

@@ -9,6 +9,7 @@ import type { useImmersiveVariantEditor } from '@/app/composables/immersive-edit
 import VariantRefitStats from './VariantRefitStats.vue';
 import { immersiveBlockedKey } from '../immersive-render-context';
 const mocks = vi.hoisted(() => ({ replace: vi.fn(async () => {}) }));
+vi.mock('@/app/composables/use-original-fonts', () => ({ useFontMeasurement: () => () => 60 }));
 vi.mock('@/app/composables/use-app-feedback', () => ({ useAppFeedback: () => ({ error: vi.fn() }) }));
 vi.mock('@/app/composables/use-resource-media-registry', () => ({
   useResourceMediaRegistry: () => ({ replaceCollection: mocks.replace, dataUrl: () => '' }),
