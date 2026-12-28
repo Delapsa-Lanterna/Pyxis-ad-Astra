@@ -538,12 +538,12 @@ useContextMenuScope({
       const before = row.dataset.rowKey!;
       return (
         [
-          ['复制所选行  Ctrl+C', 'copy'],
-          ['粘贴  Ctrl+V', 'paste'],
-          ['清空  Delete', 'clear'],
-          ['批量调整数值  Ctrl+Shift+M', 'adjust'],
+          ['复制所选行 Ctrl+C', 'copy'],
+          ['粘贴 Ctrl+V', 'paste'],
+          ['清空 Delete', 'clear'],
+          ['批量调整数值 Ctrl+Shift+M', 'adjust'],
           ['插入复制的行', 'insert-rows'],
-          ['删除所选行  Ctrl+-', 'delete-rows'],
+          ['删除所选行 Ctrl+-', 'delete-rows'],
         ] as const
       ).map(([label, kind]) => ({
         label,
@@ -555,12 +555,12 @@ useContextMenuScope({
     if (!cell) return [];
     const actions = (
       [
-        ['复制  Ctrl+C', 'copy'],
-        ['粘贴  Ctrl+V', 'paste'],
-        ['清空  Delete', 'clear'],
-        ['向下填充  Ctrl+D', 'down'],
-        ['向右填充  Ctrl+R', 'right'],
-        ['批量调整数值  Ctrl+Shift+M', 'adjust'],
+        ['复制 Ctrl+C', 'copy'],
+        ['粘贴 Ctrl+V', 'paste'],
+        ['清空 Delete', 'clear'],
+        ['向下填充 Ctrl+D', 'down'],
+        ['向右填充 Ctrl+R', 'right'],
+        ['批量调整数值 Ctrl+Shift+M', 'adjust'],
       ] as const
     ).map(([label, action]) => ({
       label,
@@ -575,7 +575,7 @@ useContextMenuScope({
     const items =
       key && scriptAt(key, column)
         ? [
-            { label: '打开 Java 类  F12', disabled: bulk.busy.value || context.range?.disabled(), run: () => openScript(key, column) },
+            { label: '打开 Java 类 F12', disabled: bulk.busy.value || context.range?.disabled(), run: () => openScript(key, column) },
             ...actions,
           ]
         : actions;

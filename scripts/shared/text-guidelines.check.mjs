@@ -58,6 +58,56 @@ test('separates a line-break character set from the same punctuation used in a c
   assert.match(failures[0] ?? '', /^layout.ts:2:20 text.punctuation:/);
 });
 
+test('requires a single ASCII space at each boundary, including both sides of a one-letter name', () => {
+  // Tags 标签 and Hints 提示 are fixed field names. Their exact spelling is also checked at the schema and UI boundaries.
+  const files = [
+    { rel: 'fields.json', text: '{"label":"Tags  标签","description":"Hints\u00a0提示"}' },
+    { rel: 'row.vue', text: '<span>名称\tID 与  Mod</span>' },
+    { rel: 'file.ts', text: "const label = '甲A乙';" },
+    { rel: 'valid.md', text: 'Tags 标签、Hints 提示\n  Mod\n  名称 ID。' },
+  ];
+  assert.deepEqual(
+    checkTextGuidelines(files).map((failure) => failure.split(': ')[0]),
+    [
+      'fields.json:1:14 text.cjk-latin-space',
+      'fields.json:1:40 text.cjk-latin-space',
+      'row.vue:1:8 text.cjk-latin-space',
+      'row.vue:1:13 text.cjk-latin-space',
+      'file.ts:1:16 text.cjk-latin-space',
+      'file.ts:1:17 text.cjk-latin-space',
+    ],
+  );
+});
+
+test('checks horizontal space outside quotes and parentheses while allowing punctuation and line breaks', () => {
+  const files = [
+    { rel: 'fields.md', text: '选择  "名称"\t继续。打开\u3000(可选)  文件' },
+    { rel: 'valid.vue', text: '<p>选择 "名称" 后打开 (可选)。\n    (可选)\n    文件</p>' },
+  ];
+  assert.deepEqual(
+    checkTextGuidelines(files).map((failure) => failure.split(': ')[0]),
+    [5, 8, 16, 19].map((column) => 'fields.md:1:' + column + ' text.outer-space'),
+  );
+});
+
+test('checks the rendered quotes and tabs in escaped field descriptions and error messages', () => {
+  const files = [
+    { rel: 'fields.json', text: '{"description":"选择\\"技能\\"。"}' },
+    { rel: 'dialog.rs', text: 'show("设置的\\"分析\\"中");' },
+    { rel: 'file.ts', text: "const label = '按\\tID 分组';" },
+    { rel: 'valid.rs', text: 'show("设置的 \\"分析\\" 中");' },
+  ];
+  assert.deepEqual(
+    checkTextGuidelines(files).map((failure) => failure.split(': ')[0]),
+    [
+      'fields.json:1:20 text.outer-space',
+      'dialog.rs:1:11 text.outer-space',
+      'dialog.rs:1:15 text.outer-space',
+      'file.ts:1:16 text.cjk-latin-space',
+    ],
+  );
+});
+
 test('accepts spaced CJK and English text', () => {
   assert.deepEqual(checkTextGuidelines([{ rel: 'text.md', text: '这是 Text "内部文字"' }]), []);
 });

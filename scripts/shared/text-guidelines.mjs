@@ -2,8 +2,7 @@ import ts from 'typescript';
 import { parse } from '@vue/compiler-dom';
 import { stripRustCommentsAndStrings, stripRustTestBlocks } from './rust-source.mjs';
 
-const CJK = '\\p{Script=Han}';
-const LATIN = '[A-Za-z]';
+const CJK_LATIN_BOUNDARY = /\p{Script=Han}([^\S\r\n]*)(?=[A-Za-z])|[A-Za-z]([^\S\r\n]*)(?=\p{Script=Han})/gu;
 const MASK_CHAR = '\uE000';
 const BANNED_PUNCTUATION = /[“”‘’（）]/gu;
 const TEXT_EXTENSIONS = new Set(['.css', '.html', '.js', '.json', '.md', '.mjs', '.rs', '.toml', '.ts', '.vue']);
@@ -50,7 +49,7 @@ function jsonValueCandidates(text) {
     const start = match.index ?? 0;
     candidates.push({
       start: start + match[0].length - 1 - /** @type {string} */ (match[2]).length,
-      text: /** @type {string} */ (match[2]),
+      text: maskEscapes(/** @type {string} */ (match[2])),
       strictOuter: visibleKey.test(/** @type {string} */ (match[1])),
     });
   }
@@ -74,7 +73,7 @@ function scriptCandidates(text, base = 0) {
       }
       const start = node.getStart(source) + 1;
       const end = node.end - (node.kind === ts.SyntaxKind.TemplateHead || node.kind === ts.SyntaxKind.TemplateMiddle ? 2 : 1);
-      candidates.push({ start: base + start, text: text.slice(start, end).replace(/\\[\s\S]/gu, mask) });
+      candidates.push({ start: base + start, text: maskEscapes(text.slice(start, end)) });
     }
     ts.forEachChild(node, visit);
   }
@@ -121,7 +120,7 @@ function quotedCandidates(text) {
     const suffix = rawString ? (raw.match(/"#*$/u)?.[0].length ?? 0) : 1;
     let content = raw.slice(prefix, raw.length - suffix);
     if (raw.startsWith('`')) content = content.replace(/\$\{[\s\S]*?\}/g, mask);
-    content = content.replace(/\\[\s\S]/gu, mask);
+    if (!rawString) content = maskEscapes(content);
     candidates.push({ start: (match.index ?? 0) + prefix, text: content });
   }
   return candidates;
@@ -149,8 +148,8 @@ function scanCandidate(rel, source, candidate, failures) {
       failures,
     );
   }
-  const boundary = new RegExp(`${CJK}${LATIN}|${LATIN}${CJK}`, 'gu');
-  for (const match of candidate.text.matchAll(boundary)) {
+  for (const match of candidate.text.matchAll(CJK_LATIN_BOUNDARY)) {
+    if ((match[1] ?? match[2]) === ' ') continue;
     report(
       rel,
       source,
@@ -182,6 +181,15 @@ function isFunctionCallOpening(text, index) {
   return /(?:^|[^A-Za-z0-9_$-])[A-Za-z_$][A-Za-z0-9_$-]*$/u.test(text.slice(0, index));
 }
 
+/** @param {string} text */
+function maskEscapes(text) {
+  // Keep the source offsets of escaped quotes and the width of an escaped tab.
+  return text.replace(/\\[\s\S]/gu, (escape) => {
+    if (escape === '\\t') return '\t\t';
+    return /^\\["']$/u.test(escape) ? escape : mask(escape);
+  });
+}
+
 /** @param {string} value */
 function mask(value) {
   return MASK_CHAR.repeat(value.length);
@@ -189,10 +197,12 @@ function mask(value) {
 
 /** @param {string} text @param {number} index @param {number} direction */
 function outerSpaceIsValid(text, index, direction) {
-  const adjacent = text[index + direction];
-  if (adjacent === undefined || /\s|\p{P}|\p{S}/u.test(adjacent)) return true;
-  if (adjacent !== ' ') return false;
-  return text[index + direction * 2] !== ' ';
+  if (direction === -1 && text[index - 1] === '\\') index -= 1;
+  let next = index + direction;
+  while (/[^\S\r\n]/u.test(text[next] ?? '')) next += direction;
+  const adjacent = text[next];
+  if (adjacent === undefined || /[\r\n\p{P}\p{S}]/u.test(adjacent)) return true;
+  return next === index + 2 * direction && text[index + direction] === ' ';
 }
 
 /** @param {string} rel @param {string} source @param {number} offset @param {string} rule @param {string} message @param {string[]} failures */
