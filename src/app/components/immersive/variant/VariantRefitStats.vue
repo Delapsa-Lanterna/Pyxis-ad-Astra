@@ -7,7 +7,7 @@
         :values="vm.displayValues.value"
         :root="vm.joint.currentTarget.value!"
       />
-      <div class="variant-op-budget ui-control-center" :title="'已使用／总装配点数 · 基础配置口径\n' + variant.opSource">
+      <div class="variant-op-budget ui-control-center" :title="'已用点数 / 总装配点数，不计脚本对点数的调整\n' + variant.opSource">
         <div class="variant-op-fill ui-layout-row" aria-hidden="true">
           <span :style="{ width: opSegments.within * 100 + '%', background: VARIANT_COLORS.opGradient }" />
           <span :style="{ width: opSegments.overflow * 100 + '%', background: VARIANT_COLORS.opOverflow }" />

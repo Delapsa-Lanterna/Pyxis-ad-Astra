@@ -180,7 +180,7 @@ describe('ship original configuration projection', () => {
       display: '无有效值',
       diagnostic: 'hitpoints 不是有效数字',
     });
-    expect(panel.logistics[1]!.find((stat) => stat.id === 'sensor-strength')!.display).toBe('来源未提供');
+    expect(panel.logistics[1]!.find((stat) => stat.id === 'sensor-strength')!.display).toBe('未找到设置');
   });
   it('calculates economic defaults from current settings and preserves independent source edits', () => {
     const graph = skinJointFixture(),

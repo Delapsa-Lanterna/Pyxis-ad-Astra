@@ -59,9 +59,9 @@ export function useImmersiveWingEditor(runtime: ImmersiveEditorRuntime) {
     }
     if (joint.dirty.value) {
       const choice = await feedback.choose({
-        title: '跟随战机联队改名？',
-        content: `战机联队 ID 已由 ${target.id} 改为 ${next.root.id}。\n\n${row.target.write.path}\n\n使用的装配：${jointObject(next.records.find((record) => record.key === next.bindings.csv)!.value).variant}。\n\n跟随后保留当前草稿、输入和草稿历史。`,
-        choices: [{ label: '保留编辑并跟随', value: 'follow', type: 'primary' }],
+        title: '用新 ID 继续编辑战机联队？',
+        content: `战机联队 ID 已由 ${target.id} 改为 ${next.root.id}。\n\n${row.target.write.path}\n\n使用的装配：${jointObject(next.records.find((record) => record.key === next.bindings.csv)!.value).variant}。\n\n用新 ID 继续编辑，会保留未保存的修改、正在输入的内容和撤销记录。`,
+        choices: [{ label: '保留修改并继续', value: 'follow', type: 'primary' }],
         cancelText: '稍后处理',
       });
       if (choice !== 'follow' || !runtime.isActive() || !joint.isTargetCurrent(target)) return;
@@ -82,16 +82,16 @@ export function useImmersiveWingEditor(runtime: ImmersiveEditorRuntime) {
     try {
       const method = ref('ship');
       const choice = await feedback.choose({
-        title: '补全战机船体',
+        title: '创建战机船体或皮肤',
         content: () =>
           dialogBody(
-            '战机联队 ' + target.id + ' 引用的船体 ' + sourceTarget.id + ' 缺少来源。',
+            '找不到战机联队 ' + target.id + ' 所用的船体或皮肤 ' + sourceTarget.id + '。',
             dialogFiles([sourceTarget.write.path]),
             dialogSelect('创建方式', method, [
               { label: '战机船体', value: 'ship' },
               { label: '舰船皮肤', value: 'skin' },
             ]),
-            method.value === 'ship' ? '使用默认战机船体内容创建并保存。' : '选择基础船体，再编辑皮肤内容。',
+            method.value === 'ship' ? '按默认值创建战机船体并保存。' : '下一步选择基础船体，再编辑皮肤。',
             ...(joint.dirty.value
               ? [
                   method.value === 'ship' ? '同时保存以下文件中的当前修改：' : '先保存以下修改，再选择基础船体：',
@@ -151,7 +151,7 @@ export function useImmersiveWingEditor(runtime: ImmersiveEditorRuntime) {
       });
       await runtime.toggleStat('skin-base-reference', true);
     } catch (error) {
-      feedback.error(error, '补全船体失败');
+      feedback.error(error, '创建战机船体或皮肤失败');
     } finally {
       referenceChanging.value = false;
     }

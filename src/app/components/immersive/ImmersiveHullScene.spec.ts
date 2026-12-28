@@ -263,8 +263,8 @@ describe('variant scene pointer dismissal', () => {
       ['sample', 'Sample 17 Beam', 17, false, 'Sample 17 Beam (17 OP)', '17'],
       ['sample', 'Sample beam', 17.6, false, 'Sample beam (18 OP)', '18'],
       ['sample', 'Sample beam', 0, false, 'Sample beam (0 OP)', '0'],
-      ['sample', 'Sample beam', undefined, false, 'Sample beam (来源未确定 OP)', '来源未确定'],
-      ['sample', 'Sample beam', NaN, false, 'Sample beam (数值无效 OP)', '数值无效'],
+      ['sample', 'Sample beam', undefined, false, 'Sample beam (OP 未知)', 'OP 未知'],
+      ['sample', 'Sample beam', NaN, false, 'Sample beam (OP 无效)', 'OP 无效'],
       ['sample', 'Sample beam', 0, true, 'Sample beam (内置)', '内置'],
       ['', '', 0, false, '中型 实弹 炮塔 (空槽)', '空槽'],
     ] as const) {
@@ -278,7 +278,7 @@ describe('variant scene pointer dismissal', () => {
       expect(text.props('runs')).toEqual([
         { text: (id ? name : '中型 实弹 炮塔') + ' (', color: '#dcdcdc' },
         { text: highlight, color: '#ffd200' },
-        { text: id && !builtin ? ' OP)' : ')', color: '#dcdcdc' },
+        { text: expected.endsWith(' OP)') ? ' OP)' : ')', color: '#dcdcdc' },
       ]);
       await own.get('canvas').trigger('mouseleave');
       expect(own.find('.variant-slot-label').exists()).toBe(false);

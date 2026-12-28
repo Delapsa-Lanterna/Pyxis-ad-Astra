@@ -225,7 +225,10 @@ describe('shared external and editor variant rules', () => {
       'fluxPerCapacitor',
       'shield upkeep',
     ]);
-    expect(report.diagnostics.find((issue) => issue.code === 'variant.flux_source')?.path).toBe('dissipationPerVent');
+    expect(report.diagnostics.find((issue) => issue.code === 'variant.flux_source')).toMatchObject({
+      path: 'dissipationPerVent',
+      message: expect.stringContaining('dissipationPerVent'),
+    });
   });
   it.each(cases.allocations)('preserves the JSON allocation kind %#', ({ raw, loaded }) => {
     const snapshot = variantJointFixture();

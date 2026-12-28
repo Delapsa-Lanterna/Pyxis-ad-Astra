@@ -7,7 +7,7 @@
       :size="size"
       :wing-layout="layout"
     />
-    <ImmersiveText v-else-if="variant" text="编队来源缺失" font="caption" />
+    <ImmersiveText v-else-if="variant" text="无法显示编队" font="caption" />
   </div>
 </template>
 <script setup lang="ts">

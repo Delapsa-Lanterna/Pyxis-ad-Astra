@@ -116,8 +116,10 @@ const hoverLabel = computed<TextRun[]>(() => {
   } else if (weapon.builtin) highlight = '内置';
   else {
     const cost = weapon.cost;
-    highlight = cost === undefined ? '来源未确定' : Number.isFinite(cost) ? String(Math.round(cost)) : '数值无效';
-    suffix = ' OP)';
+    if (cost !== undefined && Number.isFinite(cost)) {
+      highlight = String(Math.round(cost));
+      suffix = ' OP)';
+    } else highlight = cost === undefined ? 'OP 未知' : 'OP 无效';
   }
   return [
     { text: name + ' (', color: IMMERSIVE_COLORS.text },

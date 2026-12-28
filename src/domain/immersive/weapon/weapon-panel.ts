@@ -33,7 +33,7 @@ const DAMAGE: Record<string, { label: string; armor: number; shield: number }> =
 };
 export const weaponDamageLabel = (type: string) => DAMAGE[type]?.label ?? type;
 const format = (value: number) =>
-  Number.isFinite(value) ? new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2, useGrouping: false }).format(value) : '来源数值无效';
+  Number.isFinite(value) ? new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2, useGrouping: false }).format(value) : '数值无效';
 function customWeaponText(text: string, highlights: string): string {
   if (!highlights) return text;
   const parameters = highlights.split('|').map((value) => value.trim());
@@ -158,7 +158,7 @@ export function projectWeaponPanel(
     '战术应用',
     schemaStringValue(csv.primaryRoleStr) || schemaStringValue(description.text2) || '未提供',
     [cf('primaryRoleStr'), desc.fields[1]!],
-    'primaryRoleStr 优先于 WEAPON 描述 text2。',
+    '优先使用 primaryRoleStr，留空时使用 WEAPON 描述的 text2。',
   );
   const mount = stat(
     'mount',
@@ -182,7 +182,9 @@ export function projectWeaponPanel(
       ? ' × ' + format(count)
       : '';
   const submunitionSource = submunitions
-    ? '弹体 ' + schemaStringValue(spec.projectileSpecId) + '：behaviorSpec.damage、emp、numShots；通过弹体编辑入口修改。'
+    ? '请在弹体编辑器中打开 ' +
+      schemaStringValue(spec.projectileSpecId) +
+      '，修改 behaviorSpec.damage、behaviorSpec.emp 和 behaviorSpec.numShots。'
     : undefined;
   const empSource = submunitions?.emp ?? stats.empSource;
   const cost = equipmentOpCost('weapons', csv);
@@ -258,7 +260,7 @@ export function projectWeaponPanel(
       label,
       schemaStringValue(csv[override]) || computed,
       [cf(override), ...fields],
-      `${override} 非空时采用原文；清空后采用来源参数的原版等级。`,
+      `填写 ${override} 时显示原文。留空时按原版规则计算等级。`,
     );
   if (projectile.specClass === 'missile') {
     const speed = n('proj speed');
@@ -373,8 +375,8 @@ export function projectWeaponPanel(
     loadedMissile,
     diagnostic:
       stats.diagnostics ||
-      (loadedHint && !loadedMissile ? '已装载导弹的贴图、尺寸、中心或发射点来源缺失。' : '') ||
-      (!stats.beam && !association?.source ? '弹体来源未提供，统计采用可读取的静态参数。' : ''),
+      (loadedHint && !loadedMissile ? '无法显示已装载的导弹。请检查贴图、尺寸、中心坐标和发射点。' : '') ||
+      (!stats.beam && !association?.source ? '找不到弹体数据，以下数值只按现有参数计算。' : ''),
     allStats: [
       ...heading,
       desc,

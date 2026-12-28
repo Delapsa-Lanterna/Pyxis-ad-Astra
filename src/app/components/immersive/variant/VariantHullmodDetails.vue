@@ -20,7 +20,7 @@
       <ImmersiveText :runs="hullmodDescription(hullmodString(entry, 'short')).runs.map((run) => ({ ...run, color: '#afafaf' }))" block />
     </p>
     <section class="variant-hullmod-details-section" v-if="strengthening.length">
-      <ImmersiveText text="S 强化效果静态说明" font="heading" outlined block />
+      <ImmersiveText text="S 强化效果" font="heading" outlined block />
       <p class="variant-hullmod-details-description" v-for="(paragraph, index) in strengthening" :key="index">
         <ImmersiveText :runs="paragraph.runs" block />
       </p>
@@ -51,8 +51,6 @@ function paragraphs(text: string) {
       return value;
     });
 }
-const description = computed(() =>
-  paragraphs(hullmodString(props.entry, 'desc') || hullmodString(props.entry, 'short') || '静态说明未提供'),
-);
+const description = computed(() => paragraphs(hullmodString(props.entry, 'desc') || hullmodString(props.entry, 'short') || '暂无插件说明'));
 const strengthening = computed(() => paragraphs(hullmodString(props.entry, 'sModDesc')));
 </script>

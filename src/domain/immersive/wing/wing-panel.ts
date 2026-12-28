@@ -102,7 +102,7 @@ export function projectWingPanel(
     const parsed = parseInputNumber(raw, false);
     return typeof parsed === 'number' ? parsed : NaN;
   };
-  const displayNumber = (value: number) => (Number.isFinite(value) ? String(Math.trunc(value)) : '来源数值无效');
+  const displayNumber = (value: number) => (Number.isFinite(value) ? String(Math.trunc(value)) : '数值无效');
   const wn = (key: string, label: string) => {
     const reading = readCsvGameValue('wings', key, schemaStringValue(wing[key]));
     const item = stat(key, label, displayNumber(reading.value ?? NaN), [wf(key, label)]);
@@ -115,7 +115,7 @@ export function projectWingPanel(
   const hullNumber = (key: string, fallback: number, source = hullSource(key)) => source?.reading?.value ?? number(hv(key), fallback);
   const hn = (key: string, label: string, fallback: number) => {
     const source = hullSource(key);
-    const item = stat(key, label, hull ? displayNumber(hullNumber(key, fallback, source)) : '来源未提供', hf(key, label));
+    const item = stat(key, label, hull ? displayNumber(hullNumber(key, fallback, source)) : '未找到船体', hf(key, label));
     if (source)
       item.formula = hullNumberNote(
         source,

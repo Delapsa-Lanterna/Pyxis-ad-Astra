@@ -128,10 +128,10 @@ export function weaponMissileSpeed(value: number): string {
 export function weaponMissileTracking(speed: number, projectile: Readonly<RowData>): string {
   if (['BOMB', 'ROCKET', 'NO_AI', 'TORPEDO'].includes(schemaStringValue(projectile.missileType))) return '无';
   const engine = projectile.engineSpec;
-  if (!engine || typeof engine !== 'object' || Array.isArray(engine)) return '引擎来源未提供';
+  if (!engine || typeof engine !== 'object' || Array.isArray(engine)) return '未填写弹体引擎参数';
   const time = speed / immersiveNumber(engine, 'acc', NaN) + 180 / immersiveNumber(engine, 'turnRate', NaN);
   return Number.isNaN(time)
-    ? '引擎来源数值无效'
+    ? '请检查引擎的加速度和转向速度'
     : time <= 0
       ? '无'
       : time <= 2

@@ -355,7 +355,7 @@ export async function sourceSync(app, fixture, check, artifacts) {
     await page
       .locator('.immersive-source-notice-content')
       .filter({ hasText: 'ship_data.csv' })
-      .getByRole('button', { name: '建立此来源的 Mod 覆盖', exact: true })
+      .getByRole('button', { name: '将这项保存到当前 Mod', exact: true })
       .click();
     await until(async () => {
       const confirm = page.locator('[role="dialog"]').getByRole('button', { name: /^(保存|保存到当前 Mod|仍然保存)$/ });

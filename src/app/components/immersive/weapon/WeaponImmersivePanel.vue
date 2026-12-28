@@ -52,7 +52,7 @@
       <ImmersiveHighlightedText v-if="panel.customAncillary" :text="panel.customAncillary" :highlights="panel.customAncillaryHL" />
     </section>
     <section class="weapon-immersive-sources weapon-immersive-panel-section ui-layout-shrink">
-      <ImmersiveSection title="来源与分支"><ImmersivePanelRow :stat="panel.branch" :render="render" /></ImmersiveSection>
+      <ImmersiveSection title="武器规格"><ImmersivePanelRow :stat="panel.branch" :render="render" /></ImmersiveSection>
       <ImmersivePanelRow v-if="panel.projectile" :stat="panel.projectile" :render="render" />
       <div v-if="render.mode === 'editable'" class="action-group">
         <n-button v-if="panel.projectile" :disabled="!panel.projectileId" @click="$emit('open-projectile')">弹体编辑器</n-button>

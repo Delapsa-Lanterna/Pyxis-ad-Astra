@@ -19,7 +19,7 @@ export const IMMERSIVE_COLORS: ThemeColorTokens = {
   onPrimary: '#071115',
 };
 
-export const IMMERSIVE_APPEARANCE_NOTE = '沉浸式编辑器固定采用原版暗色外观。统计为基础配置，插件效果按零效果计算。';
+export const IMMERSIVE_APPEARANCE_NOTE = '沉浸式编辑器始终使用原版的深色外观。数值按基础配置计算，不计船体插件的效果。';
 export const VARIANT_COLORS = {
   positive: '#9bff00',
   value: '#ffd200',

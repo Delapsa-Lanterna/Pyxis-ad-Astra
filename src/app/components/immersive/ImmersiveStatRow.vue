@@ -23,7 +23,7 @@
           ref="trigger"
           type="button"
           class="immersive-stat-value ui-button ui-text-wrap ui-control-reset ui-control-pointer"
-          :title="stat.diagnostic || stat.formula || '点击编辑来源参数'"
+          :title="stat.diagnostic || stat.formula || '点击编辑'"
           @click="$emit('toggle', !active)"
         >
           <ImmersiveText :text="stat.display" :runs="stat.displayRuns" :font="stat.font" /></button

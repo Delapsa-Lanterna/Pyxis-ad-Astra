@@ -31,7 +31,7 @@
       </div>
     </section>
     <section>
-      <ImmersiveSection title="来源与补全" />
+      <ImmersiveSection title="装配与船体" />
       <p class="immersive-source-note ui-text-muted ui-text-wrap ui-text-reset">
         <ImmersiveText :text="'战机联队 ID：' + render.root.id" block />
       </p>
@@ -44,7 +44,7 @@
         v-if="render.mode === 'editable' && panel.defaultDescription"
         :disabled="render.editing.changing || !render.editing.editable(panel.defaultDescription)"
         @click="render.editing.update([{ field: panel.defaultDescription, update: { kind: 'remove' } }])"
-        >使用 Skin 默认描述</n-button
+        >使用皮肤的默认描述</n-button
       >
       <ImmersivePanelSources :render="render" per-record @create-source="$emit('create-source', $event)" />
     </section>

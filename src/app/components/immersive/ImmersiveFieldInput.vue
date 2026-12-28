@@ -18,7 +18,7 @@
     <n-input
       class="ui-field-autosize immersive-field-autosize"
       :disabled="disabled"
-      :placeholder="inheritedValue !== undefined ? inputText(inheritedValue) : field.inheritOnEmpty ? '空白继承' : undefined"
+      :placeholder="inheritedValue !== undefined ? inputText(inheritedValue) : field.inheritOnEmpty ? '留空继承' : undefined"
       v-else
       ref="input"
       :value="raw"

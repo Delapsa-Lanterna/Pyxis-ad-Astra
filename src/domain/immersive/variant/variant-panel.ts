@@ -132,7 +132,7 @@ export function variantCandidateResources(entry: ReadonlyVariantEntry, kind: 'we
 }
 
 const variantNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2, useGrouping: false });
-export const formatVariantNumber = (value: number) => (Number.isFinite(value) ? variantNumber.format(value) : '来源未确定');
+export const formatVariantNumber = (value: number) => (Number.isFinite(value) ? variantNumber.format(value) : '未知');
 export function variantOpSegments(used: number, total: number): { within: number; overflow: number } {
   // The refit bar starts at zero even when a negative cost reduces the signed total below it.
   if (!Number.isFinite(used) || !Number.isFinite(total) || used <= 0) return { within: 0, overflow: 0 };
@@ -225,7 +225,7 @@ export function projectVariantPanel(
       const name = vf('displayName', '装配名称');
       name.font = 'ship-title';
       name.display = [schemaStringValue(fieldValue('name')), schemaStringValue(variant.displayName)].filter(Boolean).join(' · ');
-      const hullField = vf('hullId', '船体／Skin');
+      const hullField = vf('hullId', '船体或皮肤');
       hullField.fields[0]!.schema.source = 'hull:ids';
       hullField.fields[0]!.schema.required = true;
       hullField.fields[0]!.handoff = true;
@@ -256,9 +256,9 @@ export function projectVariantPanel(
       for (const [slot, id] of Object.entries(hull.builtInWeapons)) {
         if (slots.has(slot)) continue;
         const path = `builtInWeapons[${JSON.stringify(slot)}]`;
-        diagnostics.push(problem('weapon_slot_missing', path, `内置武器 ${id} 的槽位 ${slot} 缺失。`));
+        diagnostics.push(problem('weapon_slot_missing', path, `船体缺少内置武器 ${id} 使用的槽位 ${slot}。`));
         if (specRecord('weapon', id)?.value.state !== 'present' || csv('weapons', id)?.value.state !== 'present')
-          diagnostics.push(problem('weapon_compatibility', path, '武器来源缺失：' + id));
+          diagnostics.push(problem('weapon_compatibility', path, `找不到武器 ${id} 的表格记录或规格文件`));
       }
       const weapons = [...slots.values()].map((slot): VariantWeapon => {
         const slotId = schemaStringValue(slot.id);
@@ -273,7 +273,7 @@ export function projectVariantPanel(
         const cost = builtin || !id ? 0 : row?.value.state === 'present' ? equipmentOpCost('weapons', weaponCsv) : undefined;
         const diagnostic = id
           ? !item || item.value.state === 'missing' || row?.value.state !== 'present'
-            ? '武器来源缺失：' + id
+            ? `找不到武器 ${id} 的表格记录或规格文件`
             : builtin
               ? ''
               : weaponEquipIncompatibility(slot, weaponCsv, weapon)
@@ -389,14 +389,20 @@ export function projectVariantPanel(
         dissipationBase = base('flux dissipation');
       const finite = (value: number, path: string) => {
         if (Number.isFinite(value)) return value;
-        diagnostics.push(problem('flux_overflow', path, '幅能计算结果超出单精度范围。'));
+        diagnostics.push(problem('flux_overflow', path, `按 ${path} 计算的幅能超出原版单精度数值范围。`));
         return NaN;
       };
       const flux = (base: number, count: number, path: string, defaultStep: number) => {
         const raw = settings[path];
         const step = raw === undefined ? defaultStep : readGameDouble(schemaStringValue(raw));
         if (step === null || !Number.isFinite(count) || !Number.isFinite(base)) {
-          diagnostics.push(problem('flux_source', path, '幅能来源或分配数量无法读取。'));
+          diagnostics.push(
+            problem(
+              'flux_source',
+              path,
+              step === null ? `无法计算幅能，请检查 ${path} 的值。` : '无法计算幅能，请检查船体的基础数值和分配数量。',
+            ),
+          );
           return NaN;
         }
         return finite(adjustedFlux(base, count, step), path);
@@ -425,8 +431,8 @@ export function projectVariantPanel(
         baseStat('speed', '最高航速', 'max speed'),
         baseStat('armor', '船体装甲', 'armor rating'),
         baseStat('hull', '船体结构', 'hitpoints'),
-        stat('capacity', '幅能容量', capacity, capacityBase.note + '\n有效船体容量 + 幅能寄存器 × fluxPerCapacitor'),
-        stat('dissipation', '幅能耗散', dissipation, dissipationBase.note + '\n有效船体耗散 + 耗散通道 × dissipationPerVent'),
+        stat('capacity', '幅能容量', capacity, capacityBase.note + '\n船体基础幅能容量 + 幅能寄存器 × fluxPerCapacitor'),
+        stat('dissipation', '幅能耗散', dissipation, dissipationBase.note + '\n船体基础幅能耗散 + 耗散通道 × dissipationPerVent'),
       ];
       const shield = schemaStringValue(fieldValue('shield type'));
       let shieldFlux = 0;
@@ -492,14 +498,18 @@ export function projectVariantPanel(
               });
           } else if (current.group !== index) {
             diagnostics.push(
-              problem('weapon_slot_duplicate', path, `槽位 ${slot} 在多组中指定，最后一次指定在第 ${current.group + 1} 组。`),
+              problem(
+                'weapon_slot_duplicate',
+                path,
+                `多个武器组都指定了槽位 ${slot} 的武器。原版使用最后指定的第 ${current.group + 1} 组。`,
+              ),
             );
           } else if (!mounts.has(slot)) {
             const row = csv('weapons', weapon);
             const cost = row?.value.state === 'present' ? equipmentOpCost('weapons', content(row)) : undefined;
             costs.set(slot, cost);
-            const reason = cost === undefined ? '来源缺失' : `原版仍计入 ${cost} 点`;
-            diagnostics.push(problem('weapon_slot_missing', path, `船体缺少槽位 ${slot}，武器 ${weapon}：${reason}。`));
+            const reason = cost === undefined ? `武器表中找不到 ${weapon}` : `原版仍计入武器 ${weapon} 的 ${cost} 点`;
+            diagnostics.push(problem('weapon_slot_missing', path, `船体缺少槽位 ${slot}。${reason}。`));
             const issue = cost === undefined ? '' : equipmentOpIssue('weapons', content(row), cost);
             if (issue) diagnostics.push(problem('weapon_op_invalid', path, `${slot}：${issue} · ${weapon}`));
           } else if (mounts.get(slot)?.slot.type === 'SYSTEM') {
@@ -524,7 +534,8 @@ export function projectVariantPanel(
             problem(
               'hull_missing',
               'hullId',
-              '船体来源缺失：' + (source.target.kind === 'spec' ? source.target.target.write.path : source.target.write.path),
+              '找不到装配使用的船体或皮肤数据：' +
+                (source.target.kind === 'spec' ? source.target.target.write.path : source.target.write.path),
             ),
           );
       }
@@ -534,11 +545,11 @@ export function projectVariantPanel(
             problem(
               'wing_missing',
               `${wing.builtin ? 'builtInWings' : 'wings'}[${wing.index}]`,
-              '战机甲板 ' + (wing.index + 1) + '：战机联队来源缺失 ' + wing.id,
+              '战机甲板 ' + (wing.index + 1) + '：战机联队表中找不到 ' + wing.id,
             ),
           );
       for (const mod of mods)
-        if (csv('hullmods', mod.id)?.value.state !== 'present') modProblem('hullmod_missing', mod.id, '插件来源缺失：' + mod.id);
+        if (csv('hullmods', mod.id)?.value.state !== 'present') modProblem('hullmod_missing', mod.id, '船体插件表中找不到 ' + mod.id);
       const remaining = remainingOp(opTotal, opUsed);
       if (Number.isFinite(remaining) && (opUsed !== sum || remaining !== opTotal - opUsed))
         diagnostics.push(problem('op_overflow', 'variantId', `装配点数超出 32 位整数范围，原版显示已用 ${opUsed}，剩余 ${remaining}`));
@@ -547,10 +558,11 @@ export function projectVariantPanel(
         ['fluxVents', vents],
         ['fluxCapacitors', capacitors],
       ] as const) {
-        if (!Number.isFinite(count)) diagnostics.push(problem('flux_invalid', path, '幅能分配原文无法读取。'));
-        else if (count > fluxLimit) diagnostics.push(problem('flux_limit', path, `幅能分配超过船体级别基础上限 ${fluxLimit}`));
+        const name = path === 'fluxVents' ? '耗散通道' : '幅能寄存器';
+        if (!Number.isFinite(count)) diagnostics.push(problem('flux_invalid', path, `无法读取${name}数量，请检查 ${path} 的值。`));
+        else if (count > fluxLimit) diagnostics.push(problem('flux_limit', path, `${name}数量超过该舰级的上限 ${fluxLimit}`));
       }
-      if (!Number.isFinite(opUsed)) diagnostics.push(problem('op_source', 'variantId', '装配点数无法计算，请查看装备和插件诊断'));
+      if (!Number.isFinite(opUsed)) diagnostics.push(problem('op_source', 'variantId', '无法计算装配点数，请检查船体和各项装备的点数'));
       return {
         key,
         role,
@@ -596,7 +608,7 @@ export function projectVariantPanel(
             severity: 'warning',
             code: 'variant.module_ignored',
             path: `modules[${index}][${JSON.stringify(slot)}]`,
-            message: `原版按键顺序选用 ${selected[0]}，忽略 ${slot}。`,
+            message: `同一项里写了多个模块。原版只使用槽位 ${selected[0]}，忽略槽位 ${slot}。`,
           });
       });
     for (const module of variant.hull.modules) {
@@ -609,7 +621,7 @@ export function projectVariantPanel(
           severity: 'warning',
           code: 'variant.module_missing',
           path: `modules${index === undefined ? '' : '[' + index + ']'}[${JSON.stringify(module.slotId)}]`,
-          message: '模块 ' + module.slotId + '：装配或槽位来源缺失',
+          message: `找不到模块槽位 ${module.slotId} 或它使用的装配`,
         });
     }
   }

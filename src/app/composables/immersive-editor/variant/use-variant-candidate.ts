@@ -20,8 +20,12 @@ export async function readModuleCandidateIssue(root: JointEditRoot, id: string, 
     (record) => record.target.kind === 'spec' && record.target.target.kind === 'variant' && record.target.target.id === id,
   );
   return {
-    reason: !candidate.hull ? '找不到此装配或其船体的来源。' : candidate.hull.hints.includes('MODULE') ? '' : '此船体没有 MODULE 标记。',
-    source: record?.source?.path ?? '来源缺失',
+    reason: !candidate.hull
+      ? '找不到这份装配或它使用的船体。'
+      : candidate.hull.hints.includes('MODULE')
+        ? ''
+        : '该船体的 Hints 提示中没有 MODULE。',
+    source: record?.source?.path,
   };
 }
 export function useVariantCandidate(root: () => JointEditRoot, kind: () => 'weapons' | 'wings' | 'variants', id: () => string) {
@@ -53,7 +57,10 @@ export function useVariantCandidate(root: () => JointEditRoot, kind: () => 'weap
     onFailures: (items, context) => {
       const missing = items.filter((resource) => resource.ownerId !== 'damage-type');
       if (missing.length)
-        feedback.warning(warningNotice('候选资源缺失：' + missing.length, 'resource.not_found', JSON.stringify(missing)), context);
+        feedback.warning(
+          warningNotice('有 ' + missing.length + ' 张预览图片无法读取', 'resource.not_found', JSON.stringify(missing)),
+          context,
+        );
     },
   });
   const mediaUrl = (resource: ResourceRef | null | undefined) => media.dataUrl(root().sessionId, resource) ?? '';

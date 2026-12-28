@@ -11,7 +11,7 @@
     <WeaponImmersivePanel v-else-if="panel?.kind === 'weapon'" :panel="panel" :render="render" />
     <WingImmersivePanel v-else-if="panel?.kind === 'wing'" :panel="panel" :render="render" />
     <ShipImmersivePanel v-else-if="panel?.kind === 'ship'" :panel="panel" :render="render" />
-    <ImmersiveText v-else :text="errorText || (kind === 'variants' && snapshot ? '装配或船体来源缺失' : '正在读取候选详情')" block />
+    <ImmersiveText v-else :text="errorText || (kind === 'variants' && snapshot ? '找不到装配或船体' : '正在读取详情')" block />
   </div>
 </template>
 <script setup lang="ts">

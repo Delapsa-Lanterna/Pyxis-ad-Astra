@@ -180,7 +180,7 @@
     </n-modal>
   </div>
   <div v-else class="immersive-status">
-    <ImmersiveText text="装配船体来源缺失，请在主窗口配置表单维护船体或 Skin 引用。" block />
+    <ImmersiveText text="找不到这份装配使用的船体。请在主窗口打开装配，检查船体或皮肤 ID。" block />
   </div>
 </template>
 <script setup lang="ts">
@@ -523,14 +523,14 @@ async function repeatWeapon(index: number) {
     target = variant.weapons[index]!;
   const entry = catalogs.weapons.entries.value.find((candidate) => candidate.id === weapon.id);
   if (!entry) {
-    feedback.info('武器来源不可用。普通点击槽位可打开选择器重新选择。');
+    feedback.info('找不到上次选择的武器。松开 Shift，点击槽位重新选择。');
     return;
   }
   const spec = isRowData(entry.spec) ? entry.spec : {};
   const csv = isRowData(entry.data) ? entry.data : {};
   const reason = weaponEquipIncompatibility(target.slot, csv, spec) || repeatCostProblem('weapons', csv, variant, target.cost);
   if (reason) {
-    feedback.info('无法重复安装：' + reason + '。普通点击槽位可打开选择器并确认强制安装。');
+    feedback.info('无法重复安装：' + reason + '。松开 Shift，点击槽位可重新选择武器。');
     return;
   }
   await props.vm.installVariantWeapon(key, schemaStringValue(target.slot.id), weapon.id);
@@ -543,12 +543,12 @@ async function repeatWing(index: number) {
     target = variantWingAt(variant, index);
   const entry = catalogs.wings.entries.value.find((candidate) => candidate.id === wing.id);
   if (!entry) {
-    feedback.info('战机联队来源不可用。普通点击战机甲板可打开选择器重新选择。');
+    feedback.info('找不到上次选择的联队。松开 Shift，点击战机甲板重新选择。');
     return;
   }
   const reason = repeatCostProblem('wings', isRowData(entry.data) ? entry.data : {}, variant, target.cost);
   if (reason) {
-    feedback.info('无法重复安装：' + reason + '。普通点击战机甲板可打开选择器继续安装。');
+    feedback.info('无法重复安装：' + reason + '。松开 Shift，点击战机甲板可重新选择联队。');
     return;
   }
   await props.vm.updateVariant(key, (data) => equipVariantWing(data, index, wing.id));
@@ -594,7 +594,7 @@ async function step(field: string, delta: number): Promise<boolean> {
     currentValue = Number(jointObject(props.vm.displayValues.value[key])[field] ?? 0);
   if (delta < 0 && currentValue <= 0) return false;
   if (!Number.isSafeInteger(currentValue) || !Number.isSafeInteger(currentValue + delta)) {
-    feedback.info('无法逐点调整当前幅能分配。请点击数值，输入有效整数。');
+    feedback.info('当前数值无法加减。请点击数值，输入有效整数。');
     return false;
   }
   if (delta > 0 && currentValue + delta > variant.fluxLimit && !fluxLimitAuthorized) {
@@ -604,9 +604,9 @@ async function step(field: string, delta: number): Promise<boolean> {
     try {
       choice = await feedback.choose({
         type: 'warning',
-        title: '超过舰船等级上限？',
-        content: `当前船体等级的幅能寄存器和耗散通道上限为 ${variant.fluxLimit}。确认后，本编辑窗口的两项数值都可以继续超过上限。`,
-        choices: [{ label: '继续无限增加', value: 'allow', type: 'warning' }],
+        title: '允许超过幅能分配上限？',
+        content: `该舰级的幅能寄存器和耗散通道最多各有 ${variant.fluxLimit} 个。确认后，这个窗口内的两项数值都能超过上限。`,
+        choices: [{ label: '允许超出上限', value: 'allow', type: 'warning' }],
         cancelText: '保持当前上限',
       });
     } catch (error) {

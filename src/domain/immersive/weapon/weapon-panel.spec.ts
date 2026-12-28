@@ -37,6 +37,9 @@ describe('weapon immersive field and display projection', () => {
       expect(shot.display).toBe(damage);
       expect(shot.fields).toEqual([]);
       expect(shot.formula).toContain('behaviorSpec.damage');
+      expect(shot.formula).toContain('behaviorSpec.emp');
+      expect(shot.formula).toContain('behaviorSpec.numShots');
+      expect(shot.formula).toContain('弹体编辑器');
       expect(panel.primary.find((stat) => stat.id === 'emp')?.display).toBe(empText);
       expect(panel.primary.find((stat) => stat.id === 'emp')?.fields ?? []).toEqual([]);
       expect(panel.projectile!.fields[0]!.schema.key).toBe('projectileSpecId');

@@ -134,7 +134,7 @@ const costLabel = computed(() => formatVariantNumber(props.cost));
 const cardDiagnostic = computed(() => {
   if (props.kind === 'variants') return props.diagnostic;
   const issue = equipmentOpIssue(props.kind, data.value, props.cost);
-  const preview = props.kind === 'wings' ? wingLayout.value.diagnostic || (!scene.value ? '战机联队装配／船体来源缺失' : '') : '';
+  const preview = props.kind === 'wings' ? wingLayout.value.diagnostic || (!scene.value ? '找不到战机的装配或船体' : '') : '';
   return [props.diagnostic, issue, preview].filter(Boolean).join('\n');
 });
 const mediaUrl = (resource: ResourceRef) => props.mediaUrl(resource);

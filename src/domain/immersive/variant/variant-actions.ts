@@ -53,7 +53,7 @@ export function variantHullmodCost(csv: Readonly<RowData>, hullSize: string): nu
 export function hullmodCostIssue(csv: Readonly<RowData>, hullSize: string, cost: number): string {
   const key = hullmodCostColumns[hullSize];
   if (!Number.isFinite(cost))
-    return key ? '插件装配点数来源未确定，原文 ' + JSON.stringify(schemaStringValue(csv[key])) : '插件装配点数来源未确定';
+    return key ? '无法读取插件的装配点数，原文为 ' + JSON.stringify(schemaStringValue(csv[key])) : '无法确定该舰级安装插件需要的点数';
   if (!key || Number.isFinite(immersiveNumber(csv, key, NaN, 'hullmods'))) return '';
   return '插件装配点数原文 ' + JSON.stringify(schemaStringValue(csv[key])) + ' 需要修正为整数，原版按 ' + cost + ' 点计算';
 }

@@ -405,7 +405,7 @@ describe('variant candidate picker', () => {
     await own.wrapper.get('.test-slot').trigger('click');
     await flushPromises();
     expect(own.vm.installVariantWeapon).toHaveBeenCalledTimes(1);
-    expect(appFeedback.info).toHaveBeenCalledWith(expect.stringContaining('普通点击槽位可打开选择器'));
+    expect(appFeedback.info).toHaveBeenCalledWith(expect.stringMatching(/挂载类型不兼容.*松开 Shift.*点击槽位/));
     expect(own.wrapper.find('.variant-placement-hints').text()).toContain('实弹炮');
     expect(own.wrapper.find('.variant-picker').exists()).toBe(false);
     own.wrapper.unmount();

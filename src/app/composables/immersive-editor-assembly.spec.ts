@@ -492,7 +492,7 @@ describe('variant joint actions', () => {
       return vm.variant!.installVariantWeapon('variant', 'WS2', 'missing_weapon', true);
     }, 'manual');
     await vm.joint.saveDraft();
-    expect(dialogText(mocks.choose.mock.calls[0]![0])).toContain('找不到武器 missing_weapon 的目录记录。');
+    expect(dialogText(mocks.choose.mock.calls[0]![0])).toContain('武器表中找不到 missing_weapon。');
     expect(mocks.save.mock.calls[0]![0].values.variant.value.weaponGroups).toMatchObject([{ weapons: { WS2: 'missing_weapon' } }]);
     expect(snapshot.root.kind).toBe('variant');
     wrapper.unmount();
@@ -526,6 +526,24 @@ describe('variant joint actions', () => {
       wrapper.unmount();
     },
   );
+  // "Hints 提示" is the fixed bilingual field name, including in warnings about module hulls.
+  it('names the exact field when cancelling a module without the MODULE hint', async () => {
+    sharedVariant();
+    const { vm, wrapper } = editor('variant');
+    try {
+      await vm.initialize();
+      const candidate = variantJointFixture();
+      candidate.hull!.hints = [];
+      mocks.candidate.mockResolvedValue(candidate);
+      mocks.choose.mockResolvedValue(null);
+      expect(await vm.variant!.installVariantModule('variant', 'M', 'candidate', true)).toBe(false);
+      expect(dialogText(mocks.choose.mock.calls[0]![0])).toContain('Hints 提示中没有 MODULE');
+      expect(mocks.save).not.toHaveBeenCalled();
+      expect(vm.joint.dirty.value).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
+  });
   it.each(['install', null])('confirms a missing module ID and preserves cancellation %s', async (choice) => {
     sharedVariant();
     const { vm, wrapper } = editor('variant');
@@ -539,7 +557,7 @@ describe('variant joint actions', () => {
       mocks.save.mockRejectedValueOnce(new Error('expected save failure'));
       expect(await vm.variant!.installVariantModule('variant', 'M', 'missing', true)).toBe(false);
     }
-    expect(dialogText(mocks.choose.mock.calls[0]![0])).toContain('来源缺失');
+    expect(dialogText(mocks.choose.mock.calls[0]![0])).toMatch(/找不到.*装配.*船体/);
     expect(jointObject(vm.joint.draftValue.value.variant).modules).toEqual({ M: 'module', N: 'module' });
     wrapper.unmount();
   });
@@ -701,7 +719,10 @@ describe('variant joint actions', () => {
     expect(await vm.variant!.stripVariantBranch('variant')).toBe(true);
     expect(vm.joint.draftValue.value.variant).toMatchObject({ state: 'present', value: { fluxCapacitors: 0, fluxVents: 0 } });
     expect(vm.joint.draftValue.value.module).toMatchObject({ state: 'present', value: { fluxCapacitors: 0, fluxVents: 0, hullMods: [] } });
-    expect(mocks.choose.mock.calls[0]![0].title).toBe('清空这 2 个装配？');
+    const confirmation = mocks.choose.mock.calls[0]![0];
+    expect(confirmation.title).toBe('清空这 2 个装配？');
+    expect(dialogText(confirmation)).toMatch(/撤销一次.*保存后.*文件/);
+    expect(mocks.save).not.toHaveBeenCalled();
     await vm.undo();
     expect(jointObject(vm.joint.draftValue.value.module).fluxVents).toBe(8);
     expect(jointObject(vm.joint.draftValue.value.variant).fluxCapacitors).toBe(4);
@@ -863,6 +884,10 @@ describe('variant joint actions', () => {
     const receipt = { ...savedWriteFixture(), identityChanges: [{ before: target, after: entityTargetFixture('variant', 'module_new') }] };
     await mocks.listen.mock.calls[0]![0]({ originWindowLabel: 'peer', reason: 'save', sessionId: 's', modRoot: 'M:/mod', result: receipt });
     await flushPromises();
+    const confirmation = mocks.choose.mock.lastCall![0];
+    expect(confirmation.choices[0]!.label).toBe('保留修改并继续');
+    expect(dialogText(confirmation)).toContain('module 改为 module_new');
+    expect(dialogText(confirmation)).toContain('撤销记录');
     expect(vm.joint.draftValue.value['next-module']).toMatchObject({ state: 'present', value: { variantId: 'module_new', fluxVents: 7 } });
     expect(vm.joint.draftValue.value.variant).toMatchObject({ state: 'present', value: { modules: [{ M: 'module_new' }] } });
     expect(vm.panel.value?.kind === 'variant' && vm.panel.value.variants.find((item) => item.key === 'next-module')?.fields[3]?.id).toBe(
@@ -1195,6 +1220,9 @@ describe('wing joint source handoff', () => {
     });
     await vm.updateFields([{ field: panel.sources[0]!.fields[0]!, update: { kind: 'set', value: 'other' } }]);
     expect(mocks.save).toHaveBeenCalledTimes(2);
+    const notice = dialogText(mocks.choose.mock.calls[0]![0]);
+    expect(notice).toContain('sarissa_Fighter 改为 other');
+    expect(notice).toMatch(/先保存当前修改[\s\S]*再保存新引用/);
     expect(mocks.save.mock.calls[0]![0].values.wing.value.variant).toBe('sarissa_Fighter');
     expect(mocks.save.mock.calls[1]![0].values.wing.value.variant).toBe('other');
     expect(mocks.query).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'wing' }), 'wing-row', expect.any(AbortSignal), []);
@@ -1586,6 +1614,9 @@ describe('immersive ship lifecycle and reference channels', () => {
     mocks.query.mockResolvedValue(next);
     mocks.retarget.mockRejectedValueOnce(new Error('native retarget'));
     await expect(handler(event)).rejects.toThrow('native retarget');
+    const notice = dialogText(mocks.choose.mock.lastCall![0]);
+    expect(notice).toContain('lasher 改为 renamed');
+    expect(notice.split(after.write.path)).toHaveLength(2);
     expect(vm.joint.currentTarget.value!.id).toBe('lasher');
     await handler(event);
     expect(vm.joint.currentTarget.value!.id).toBe('renamed');
@@ -1667,7 +1698,7 @@ describe('immersive ship lifecycle and reference channels', () => {
     closeProjectChangeFixture('s');
     expect(vm.joint.currentTarget.value).toBeNull();
     expect(vm.panel.value).toBeNull();
-    expect(vm.errorText.value).toBe('所属会话已关闭');
+    expect(vm.errorText.value).toBe('这个 Mod 已关闭，请在主窗口重新打开');
     finish(shipJointFixture());
     await flushPromises();
     expect(vm.panel.value).toBeNull();

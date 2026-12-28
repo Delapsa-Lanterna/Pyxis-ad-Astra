@@ -186,7 +186,7 @@ export function useImmersiveEditorRuntime<TPanel extends ImmersivePanel>(
           reads.revoke('session');
           preview.value = null;
           dismissStat();
-          errorText.value = '所属会话已关闭';
+          errorText.value = '这个 Mod 已关闭，请在主窗口重新打开';
         },
       ),
   }));
@@ -249,7 +249,7 @@ export function useImmersiveEditorRuntime<TPanel extends ImmersivePanel>(
       },
       error: (error) => {
         if (required) throw error;
-        feedback.error(error, '关联来源读取失败');
+        feedback.error(error, '读取关联文件失败');
       },
     });
   }
@@ -264,7 +264,7 @@ export function useImmersiveEditorRuntime<TPanel extends ImmersivePanel>(
       reads.revoke('session');
       preview.value = null;
       dismissStat();
-      errorText.value = '所属会话已关闭';
+      errorText.value = '这个 Mod 已关闭，请在主窗口重新打开';
     },
   );
   function editable(field: ImmersiveField) {
@@ -314,7 +314,7 @@ export function useImmersiveEditorRuntime<TPanel extends ImmersivePanel>(
     if (useProjectSyncStore().isWaiting(root.modRoot)) return;
     try {
       const result = await joint.saveDraft();
-      if (result) feedback.success(`${definition.label}联合保存完成`);
+      if (result) feedback.success(`${definition.label}已保存`);
     } catch (error) {
       reportSaveError(error);
     }
@@ -364,9 +364,9 @@ export function useImmersiveEditorRuntime<TPanel extends ImmersivePanel>(
                   (update.kind === 'set' ? ' 改为 ' + String(update.value) : '，移除当前引用') +
                   '。',
               ),
-              '当前修改会先保存到：',
+              '先保存当前修改。涉及的文件：',
               dialogFiles(jointWriteTargets(snapshot.value!, definition.editableRecords(snapshot.value!)).map((target) => target.path)),
-              '然后保存新的引用，并载入对应内容。',
+              '再保存新引用，载入对应内容。即使这一步失败，之前保存的修改仍会保留。',
             ),
           choices: [{ label: '保存并切换', value: 'save', type: 'primary' }],
           cancelText: '返回编辑',
@@ -401,7 +401,7 @@ export function useImmersiveEditorRuntime<TPanel extends ImmersivePanel>(
       }
     } catch (error) {
       if (previous && active && joint.currentTargetKey.value === key && !joint.saving.value) joint.setDraft(previous);
-      reportSaveError(error, '切换关联来源失败');
+      reportSaveError(error, '切换引用失败');
     } finally {
       referenceChanging.value = false;
     }
@@ -450,7 +450,7 @@ export function useImmersiveEditorRuntime<TPanel extends ImmersivePanel>(
   }
   function initialize(rowKey?: string | null) {
     if (rowKey && rowKey !== root.rowKey) {
-      if (joint.dirty.value) return Promise.reject(new AppError('请先保存当前行的编辑，再接纳新的行身份', { action: 'accept-window' }));
+      if (joint.dirty.value) return Promise.reject(new AppError('请先保存这一行的修改，再打开另一行', { action: 'accept-window' }));
       root.rowKey = rowKey;
       joint.clearTarget();
     }
@@ -491,20 +491,23 @@ export function useImmersiveEditorRuntime<TPanel extends ImmersivePanel>(
       if (!joint.acceptsSaveDelivery(target, event.result.requestId)) return;
       if (joint.dirty.value) {
         const choice = await feedback.choose({
-          title: '跟随' + (change.before.id === target.id ? definition.label : '模块装配') + '改名？',
+          title: '用新 ID 继续编辑' + (change.before.id === target.id ? definition.label : '模块装配') + '？',
           content:
             changes
               .map(
                 (change) =>
-                  `${change.before.id === target.id ? '当前' + definition.label : '当前编辑使用的模块装配'}已由 ${change.before.id} 改为 ${change.after.id}。\n\n原文件：\n${change.before.write.path}\n\n新文件：\n${change.after.write.path}`,
+                  `${change.before.id === target.id ? '当前' + definition.label : '模块装配'}的 ID 已从 ${change.before.id} 改为 ${change.after.id}。\n\n` +
+                  (change.before.write.path === change.after.write.path
+                    ? change.after.write.path
+                    : `原文件：\n${change.before.write.path}\n\n新文件：\n${change.after.write.path}`),
               )
-              .join('\n\n') + '\n\n跟随后保留当前草稿、输入和草稿历史。',
-          choices: [{ label: '保留编辑并跟随', value: 'follow', type: 'primary' }],
+              .join('\n\n') + '\n\n用新 ID 继续编辑，会保留未保存的修改、正在输入的内容和撤销记录。',
+          choices: [{ label: '保留修改并继续', value: 'follow', type: 'primary' }],
           cancelText: '稍后处理',
         });
         if (!joint.acceptsSaveDelivery(target, event.result.requestId)) return;
         if (choice !== 'follow')
-          throw new AppError('联合身份交接尚未确认', { code: 'write.identity_pending', action: 'follow-saved-identity' });
+          throw new AppError('请先确认是否用新 ID 继续编辑', { code: 'write.identity_pending', action: 'follow-saved-identity' });
       }
       let captured: JointEditSnapshot | null = null;
       const accepted = await reads.consume(
@@ -551,7 +554,7 @@ export function useImmersiveEditorRuntime<TPanel extends ImmersivePanel>(
     stopIdentity = stop;
     errorText.value = '';
     try {
-      if (!(await joint.loadTarget(root)) && !joint.ready.value) throw new AppError('联合编辑读取已结束', { action: 'accept-window' });
+      if (!(await joint.loadTarget(root)) && !joint.ready.value) throw new AppError('未能打开编辑器，请重试', { action: 'accept-window' });
       if (root.kind === 'wing' && snapshot.value && snapshot.value.root.id !== root.id) await retargetImmersiveWindow(snapshot.value);
     } catch (error) {
       errorText.value = formatError(error);
@@ -584,7 +587,7 @@ export function useImmersiveEditorRuntime<TPanel extends ImmersivePanel>(
     feedback.confirmWarning({
       title: '载入外部版本？',
       content:
-        '放弃当前编辑中的未保存修改，并载入以下来源的外部版本：\n\n' +
+        '将放弃这个窗口中未保存的修改，改用以下文件的外部版本：\n\n' +
         jointWriteTargets(snapshot.value!, definition.editableRecords(snapshot.value!))
           .map((target) => target.path)
           .join('\n'),

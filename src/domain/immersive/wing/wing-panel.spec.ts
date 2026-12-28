@@ -104,7 +104,7 @@ describe('wing original data and source projection', () => {
     snapshot.hull = null;
     values.variant = { state: 'missing' };
     const panel = projectWingPanel(snapshot, values);
-    expect(panel.technical.find((stat) => stat.id === 'hitpoints')!.display).toBe('来源未提供');
+    expect(panel.technical.find((stat) => stat.id === 'hitpoints')!.display).toBe('未找到船体');
     expect(panel.sources[1]!.fields[0]!.schema.required).toBe(true);
     expect(panel.sources[1]!.fields[0]!.handoff).toBe(true);
     expect(panel.technical.find((stat) => stat.id === 'num')!.display).toBe('3');

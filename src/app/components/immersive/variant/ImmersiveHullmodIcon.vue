@@ -9,7 +9,7 @@
     :width="size"
     :height="size"
   />
-  <ImmersiveFallbackIcon v-else kind="hullmod" :size="size" :label="label + ' · 缺省图标'" />
+  <ImmersiveFallbackIcon v-else kind="hullmod" :size="size" :label="label + ' · 默认图标'" />
 </template>
 <script setup lang="ts">
 import type { ResourceRef } from '@/shared/types';

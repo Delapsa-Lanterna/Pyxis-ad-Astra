@@ -31,7 +31,7 @@ export function useImmersiveVariantEditor(runtime: ImmersiveEditorRuntime) {
     try {
       return (await joint.inputs.commit()) !== false && runtime.isActive() && admitted() && joint.currentTarget.value === target;
     } catch (error) {
-      feedback.error(error, '提交装配输入失败');
+      feedback.error(error, '无法应用输入的装配数值');
       return false;
     }
   }
@@ -55,7 +55,7 @@ export function useImmersiveVariantEditor(runtime: ImmersiveEditorRuntime) {
       applyVariantActions(changes);
       return true;
     } catch (error) {
-      feedback.error(error, '提交装配动作失败');
+      feedback.error(error, '修改装配失败');
       return false;
     }
   }
@@ -125,7 +125,7 @@ export function useImmersiveVariantEditor(runtime: ImmersiveEditorRuntime) {
           const entry = catalog.catalog.entries.find((entry) => entry.id === id);
           const spec = entry && isRowData(entry.spec) ? entry.spec : null;
           const reason = !entry
-            ? `找不到武器 ${id} 的目录记录。`
+            ? `武器表中找不到 ${id}。`
             : !spec
               ? `找不到武器 ${id} 的规格文件。`
               : weaponEquipIncompatibility(slot, isRowData(entry.data) ? entry.data : {}, spec);
@@ -134,11 +134,10 @@ export function useImmersiveVariantEditor(runtime: ImmersiveEditorRuntime) {
               title: '仍然安装此武器？',
               content: () =>
                 dialogBody(
-                  `将装配 ${jointEffectiveObject(captured, before, key).variantId} 的槽位 ${slotId} 中的 ${hull.weapons[slotId] || '空槽位'} 换为 ${entry?.label ?? id} (${id})。`,
+                  `装配 ${jointEffectiveObject(captured, before, key).variantId} 的槽位 ${slotId}：${hull.weapons[slotId] || '空槽位'} → ${entry?.label && entry.label !== id ? entry.label + ' (' + id + ')' : id}。`,
                   '槽位：' + String(slot.size) + '，' + String(slot.type) + '。',
                   ...reason.split('；'),
-                  '来源：',
-                  dialogFiles([entry?.specSource?.path ?? entry?.source.path ?? '来源缺失']),
+                  ...(entry ? ['文件：', dialogFiles([entry.specSource?.path ?? entry.source.path])] : []),
                 ),
               choices: [{ label: '仍然安装', value: 'install', type: 'warning' }],
               cancelText: '返回选择',
@@ -213,8 +212,7 @@ export function useImmersiveVariantEditor(runtime: ImmersiveEditorRuntime) {
                 dialogBody(
                   `将装配 ${currentVariant.variantId} 的模块槽位 ${slotId} 从 ${currentId || '空槽位'} 换为 ${id}。`,
                   candidate.reason!,
-                  '来源：',
-                  dialogFiles([candidate.source]),
+                  ...(candidate.source ? ['文件：', dialogFiles([candidate.source])] : []),
                 ),
               choices: [{ label: '仍然采用', value: 'install', type: 'warning' }],
               cancelText: '返回选择',
@@ -291,7 +289,7 @@ export function useImmersiveVariantEditor(runtime: ImmersiveEditorRuntime) {
           admitted = joint.inputs.captureContext(),
           captured = snapshot.value;
         const missing = keys.find((key) => !graph.variants[key]);
-        if (missing) throw new AppError('装配缺少有效船体来源：' + missing, { action: 'strip-variant' });
+        if (missing) throw new AppError('找不到这份装配使用的船体：' + missing, { action: 'strip-variant' });
         const choice = await feedback.choose({
           title: keys.length === 1 ? '清空这个装配？' : '清空这 ' + keys.length + ' 个装配？',
           content: () =>
@@ -303,10 +301,10 @@ export function useImmersiveVariantEditor(runtime: ImmersiveEditorRuntime) {
                 return dialogGroup(
                   String(jointEffectiveObject(graph, before, key).variantId),
                   dialogFiles([record.target.kind === 'spec' ? record.target.target.write.path : record.target.write.path]),
-                  ...(record.referencedBy.length > 1 ? ['这个装配同时被以下对象使用：', dialogFiles(record.referencedBy)] : []),
+                  ...(record.referencedBy.length > 1 ? ['以下内容也使用了这份装配：', dialogFiles(record.referencedBy)] : []),
                 );
               }),
-              '确认后共同登记一次草稿撤销，保存时写入文件。',
+              '撤销一次即可恢复这次清空的全部内容。保存后才会写入文件。',
             ),
           choices: [{ label: keys.length === 1 ? '清空装配' : '清空这些装配', value: 'strip', type: 'warning' }],
           cancelText: '返回编辑',

@@ -91,7 +91,7 @@
               /></span>
             </button>
           </template>
-          <ImmersiveText v-if="!filtered.length" text="没有匹配插件" block />
+          <ImmersiveText v-if="!filtered.length" text="没有符合条件的插件" block />
         </template>
       </div>
       <div ref="filters" class="variant-hullmod-filters">
@@ -113,7 +113,7 @@
               v-model:value="manualId"
               placeholder="手动填写 ID"
               @keydown.enter.stop.prevent="manual"
-            /><n-button @click="manual">提交 ID</n-button>
+            /><n-button @click="manual">使用此 ID</n-button>
           </div>
         </details>
       </div>

@@ -135,7 +135,9 @@
               :class="{ empty: !members.length }"
               :style="{ backgroundColor: members.length ? groupColor(members) + '40' : '#000000' }"
               :aria-label="'第' + (index + 1) + '组开火模式'"
-              :title="modeHint + (Number.isFinite(flux) ? '' : '\n幅能来源未确定：' + members.map((weapon) => weapon.id).join('、'))"
+              :title="
+                modeHint + (Number.isFinite(flux) ? '' : '\n无法计算以下武器的幅能：' + members.map((weapon) => weapon.id).join('、'))
+              "
               @mouseenter="hoveredGroup = index"
               @mouseleave="hoveredGroup = null"
               @focus="hoveredGroup = index"
@@ -233,9 +235,9 @@ const equipped = computed(() =>
 const hoveredWeapon = ref<VariantWeapon | null>(null),
   hoveredGroup = ref<number | null>(null),
   shiftHeld = ref(false);
-const autofireHint = '开战时该组自动开火。自动开火时各武器独立发射，开火模式不影响自动开火。';
+const autofireHint = '开战时这组武器会各自自动开火，不受齐射或交替模式影响。';
 const assignmentHint = '点击选择武器组。按住 Shift 点击，可同时分配型号和挂载方式都相同的武器。';
-const modeHint = '点击非空组切换齐射／交替。幅能为持续射击每秒幅能，统计采用基础配置。';
+const modeHint = '点击有武器的组可切换齐射和交替。幅能按持续开火时每秒产生的基础值计算。';
 const mountLabel = (weapon: VariantWeapon) =>
   weapon.slot.type === 'BUILT_IN'
     ? '内置武器'
@@ -298,7 +300,7 @@ onScopeDispose(
         baseline,
       )
         ? null
-        : '分组来源已变化，请取消并重新打开核对',
+        : '装配中的武器组已更改。请在分组窗口点击确认，选择要保留的分组。',
     cancel,
     focus: () => surface.value!.focus(),
   }),
@@ -347,26 +349,26 @@ async function confirm() {
     if (!stableDeepEqual(current, baseline)) {
       const handling = ref('local');
       const choice = await feedback.choose({
-        title: '选择要采用的武器组调整',
+        title: '保留哪套武器组？',
         content: () =>
           dialogBody(
-            '编辑期间，当前装配的武器组又发生了修改。',
+            '打开分组窗口后，装配中的武器组也被修改了。',
             '装配：' + props.variant.id + '。',
             dialogSelect('采用哪份分组', handling, [
               { label: '本次调整', value: 'local' },
-              { label: '当前草稿', value: 'current' },
+              { label: '装配中的分组', value: 'current' },
             ]),
-            handling.value === 'local' ? '将下面的分组应用到装配草稿。' : '结束本次临时调整，继续使用下面的当前草稿分组。',
+            handling.value === 'local' ? '用下面的分组替换装配中的武器组。保存后才会写入文件。' : '放弃本次调整，保留装配中已有的分组。',
             ...(handling.value === 'local' ? groups.value : current).map((group, index) =>
               dialogGroup('第 ' + (index + 1) + ' 组', groupText(group)),
             ),
             dialogDisclosure(
-              '查看打开时及另一份分组',
+              '对比打开前后的武器组',
               ...baseline.map((group, index) =>
                 dialogGroup(
                   '第 ' + (index + 1) + ' 组',
                   '打开时：' + groupText(group),
-                  (handling.value === 'local' ? '当前草稿：' : '本次调整：') +
+                  (handling.value === 'local' ? '装配中的分组：' : '本次调整：') +
                     groupText((handling.value === 'local' ? current : groups.value)[index]!),
                 ),
               ),

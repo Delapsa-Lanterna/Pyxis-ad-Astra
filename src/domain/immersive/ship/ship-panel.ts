@@ -232,10 +232,10 @@ export function projectShipPanel(
   const sensor = (id: string, label: string): ImmersiveStat => ({
     id,
     label,
-    display: typeof sensorValue === 'number' ? format(sensorValue) : '来源未提供',
+    display: typeof sensorValue === 'number' ? format(sensorValue) : '未找到设置',
     fields: hull.fields,
     formula: `${sensorKey} · ${referenceSettings.versions.map((version) => version.path).join(' → ')}`,
-    diagnostic: typeof sensorValue === 'number' ? undefined : '当前船体级别的传感器配置来源未提供',
+    diagnostic: typeof sensorValue === 'number' ? undefined : '找不到该舰级的传感器设置 ' + sensorKey,
   });
 
   const settingArrayNumber = (key: string, fallback: number) => {
@@ -274,7 +274,7 @@ export function projectShipPanel(
     const stat = numeric(key, label, amount);
     stat.display = format(amount);
     stat.formula = [stat.formula, formula].filter(Boolean).join('\n');
-    stat.diagnostic = Number.isFinite(amount) ? undefined : '请检查数值输入及原版设置来源';
+    stat.diagnostic = Number.isFinite(amount) ? undefined : '请检查填写的数值和游戏设置';
     return stat;
   };
   const logistics = [
@@ -288,7 +288,7 @@ export function projectShipPanel(
         'normal',
       ),
       recovery,
-      { ...recovery, id: 'deployment-points', label: '部署点数', formula: '基础部署点数使用 supplies/rec，插件效果按零效果计算。' },
+      { ...recovery, id: 'deployment-points', label: '部署点数', formula: '部署点数取自 supplies/rec，不计船体插件的效果。' },
       peak,
       crew,
       hull,
@@ -303,15 +303,15 @@ export function projectShipPanel(
         'parts/dmod',
         '单项损伤修复零件',
         parts,
-        '显式修复费用按来源继承；自动费用按基础价值除以零件费用除数四舍五入，并应用对应舰级的最低费用。',
+        '已填写修复费用时，使用船体或皮肤中指定的值。否则用基础价值除以 defaultDModRepairPartsBaseValueDivisor，四舍五入后取该结果与舰级最低费用中的较大值。',
       ),
       economicStat(
         'salary',
         '基础船员月薪 (星币)',
         salary,
-        '基础月薪 = 对应舰级的工资系数 × 每月维护补给 × 工资倍率，结果四舍五入；显式固定工资优先。皮肤覆盖维护消耗或倍率时重新计算。',
+        '月薪 = 舰级工资系数 × 每月维护补给 × 工资倍率，结果四舍五入。直接填写月薪时使用填写的值。皮肤只改维护消耗或倍率时，按公式重新计算。',
       ),
-      economicStat('salMult', '船员工资倍率', salaryMult, '基础工资倍率默认为 1，皮肤按来源顺序覆盖。'),
+      economicStat('salMult', '船员工资倍率', salaryMult, '工资倍率默认为 1。多层皮肤都填写了倍率时，使用最后一层填写的值。'),
       numeric('cargo', '载货量', 0),
       numeric('max crew', '最大载员', 1, '', 'crew'),
       numeric('min crew', '必要船员', 1, '', 'crew'),
@@ -389,7 +389,7 @@ export function projectShipPanel(
     label: '战术系统',
     display: schemaStringValue(jointObject(systemCsv?.value).name) || systemId || '无',
     fields: csvFields('system id'),
-    diagnostic: systemId && !systemCsv?.source ? `系统 ${systemId} 的来源未提供` : undefined,
+    diagnostic: systemId && !systemCsv?.source ? `找不到战术系统 ${systemId}` : undefined,
   };
   const systemText = jointObject(systemDesc?.value);
   const mountCounts = new Map<string, number>();
@@ -455,7 +455,7 @@ export function projectShipPanel(
     hullSize: schemaStringValue(spec.hullSize),
     allStats,
     equipment: [],
-    notes: variant ? ['基础配置口径 · 插件效果按零效果计算', ...variant.diagnostics.map((issue) => issue.message)] : [],
+    notes: variant ? ['数值按基础配置计算，不计船体插件的效果。', ...variant.diagnostics.map((issue) => issue.message)] : [],
   };
   panel.equipment = [
     { label: '安装槽位', text: panel.mounts, runs: panel.mountRuns },
@@ -467,8 +467,8 @@ export function projectShipPanel(
     op.label = '已用/总装配点数';
     op.display = `${format(variant.opUsed)} / ${format(variant.opTotal)}`;
     for (const stat of combat) {
-      if (stat.id === 'max flux') stat.formula += '\n有效船体容量 + 幅能寄存器 × fluxPerCapacitor';
-      if (stat.id === 'flux dissipation') stat.formula += '\n有效船体耗散 + 耗散通道 × dissipationPerVent';
+      if (stat.id === 'max flux') stat.formula += '\n船体基础幅能容量 + 幅能寄存器 × fluxPerCapacitor';
+      if (stat.id === 'flux dissipation') stat.formula += '\n船体基础幅能耗散 + 耗散通道 × dissipationPerVent';
     }
     const weaponCounts = new Map<string, number>();
     for (const weapon of variant.weapons.filter((weapon) => weapon.id)) {

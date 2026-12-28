@@ -80,7 +80,7 @@ describe('variant base configuration projection', () => {
     cost.value = { state: 'missing' };
     const missing = projectVariantPanel(snapshot, {}).variants[0]!;
     expect(missing.opUsed).toBeNaN();
-    expect(missing.diagnostics.find((issue) => issue.code === 'variant.weapon_slot_missing')?.message).toContain('来源缺失');
+    expect(missing.diagnostics.find((issue) => issue.code === 'variant.weapon_slot_missing')?.message).toContain('武器表中找不到 aux');
     expect(data).toEqual(original);
   });
   it('distinguishes an explicitly empty weapon ID from an unassigned mount', () => {
@@ -238,7 +238,7 @@ describe('variant base configuration projection', () => {
     expect(variantEditableRecords(snapshot)).toEqual(['variant', 'child']);
     expect(panel.variants[0]!.modules[0]?.variant.id).toBe('a');
     expect(panel.variants[0]!.diagnostics.filter((issue) => issue.code === 'variant.module_ignored')).toMatchObject([
-      { path: 'modules[0]["1"]' },
+      { path: 'modules[0]["1"]', message: expect.stringContaining('只使用槽位 23，忽略槽位 1') },
     ]);
   });
   it.each([
@@ -590,7 +590,7 @@ describe('variant base configuration projection', () => {
     expect(variant.wings.map((wing) => wing.id)).toEqual(['sarissa_wing', '', 'missing']);
     expect(variant.opUsed).toBeNaN();
     expect(variant.diagnostics).toContainEqual(
-      expect.objectContaining({ code: 'variant.flux_limit', message: '幅能分配超过船体级别基础上限 30' }),
+      expect.objectContaining({ code: 'variant.flux_limit', message: '幅能寄存器数量超过该舰级的上限 30' }),
     );
   });
 });

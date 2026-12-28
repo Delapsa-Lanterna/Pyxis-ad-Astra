@@ -50,7 +50,7 @@ describe('wing bay and candidate formation consumer', () => {
       global: { stubs: { ImmersiveHullThumbnail: true, ImmersiveText: { props: ['text'], template: '<span>{{text}}</span>' } } },
     });
     await flushPromises();
-    expect(wrapper.text()).toBe('编队来源缺失');
+    expect(wrapper.text()).toBe('无法显示编队');
     expect(wrapper.attributes('title')).toContain('阵型缺失');
     wrapper.unmount();
   });

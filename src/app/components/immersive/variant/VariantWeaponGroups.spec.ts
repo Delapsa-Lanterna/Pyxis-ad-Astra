@@ -78,15 +78,20 @@ describe('variant weapon group confirmation', () => {
     await flushPromises();
     await own.wrapper.find('[role=checkbox]').trigger('click');
     own.values.value = { variant: { state: 'present', value: { ...jointObject(own.values.value.variant), weaponGroups: [] } } };
+    let changedBeforeDecision = false;
     feedback.choose.mockImplementationOnce(async (options) => {
-      expect(options.choices.map((choice) => choice.label)).toEqual(['应用选择']);
-      expect(dialogText(options)).toContain('查看打开时及另一份分组');
       await selectDialogOption(options, '采用哪份分组', handling ?? 'current');
-      expect(own.applyVariantAction).not.toHaveBeenCalled();
+      changedBeforeDecision = own.applyVariantAction.mock.calls.length !== 0;
       return handling ? 'apply' : null;
     });
     await own.wrapper.findAll('.variant-group-actions button')[0]!.trigger('click');
     await flushPromises();
+    const options = feedback.choose.mock.lastCall![0];
+    expect(options.choices.map((choice) => choice.label)).toEqual(['应用选择']);
+    expect(dialogText(options)).toContain('对比打开前后的武器组');
+    expect(dialogText(options)).toContain(handling === 'local' ? '替换装配中的武器组' : '放弃本次调整');
+    expect(feedback.error).not.toHaveBeenCalled();
+    expect(changedBeforeDecision).toBe(false);
     expect(own.applyVariantAction).toHaveBeenCalledTimes(handling === 'local' ? 1 : 0);
     if (handling !== 'local') expect(own.inputs.dirty.value).toBe(handling === null);
     else expect((jointObject(own.values.value.variant).weaponGroups as RowData[])[0]!.autofire).toBe(true);
@@ -149,7 +154,7 @@ describe('variant weapon group confirmation', () => {
     await flushPromises();
     await own.wrapper.find('[role=checkbox]').trigger('click');
     own.values.value = { variant: { state: 'present', value: { ...jointObject(own.values.value.variant), weaponGroups: [] } } };
-    await expect(own.inputs.commit()).rejects.toThrow('分组来源已变化');
+    await expect(own.inputs.commit()).rejects.toThrow('装配中的武器组已更改');
     expect(own.inputs.dirty.value).toBe(true);
     expect(own.applyVariantAction).not.toHaveBeenCalled();
     own.wrapper.unmount();

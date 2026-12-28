@@ -7,7 +7,7 @@
       :alt="label"
       :style="{ width: width + 'px', height: height + 'px' }"
       @load="loaded"
-    /><ImmersiveText v-else text="贴图暂无可用内容" />
+    /><ImmersiveText v-else text="暂无贴图" />
   </div>
 </template>
 <script setup lang="ts">

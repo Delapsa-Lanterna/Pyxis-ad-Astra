@@ -59,7 +59,7 @@
       编辑模块装配
     </n-button>
     <div ref="listSurface" data-media-viewport class="variant-picker-list" @scroll="scrollList">
-      <ImmersiveText v-if="loading" text="正在读取候选目录" />
+      <ImmersiveText v-if="loading" text="正在读取列表" />
       <div v-else-if="errorText"><ImmersiveText :text="errorText" block /><n-button @click="load">重试</n-button></div>
       <template v-else>
         <template v-for="view in viewport.entries.value" :key="view.key">
@@ -81,7 +81,7 @@
             @leave="hover.leave"
           />
         </template>
-        <ImmersiveText v-if="!filtered.length" text="没有匹配候选" block />
+        <ImmersiveText v-if="!filtered.length" text="没有符合条件的选项" block />
       </template>
     </div>
     <details class="variant-picker-extra">
@@ -90,7 +90,7 @@
       </summary>
       <footer class="variant-picker-extra-footer ui-footer ui-layout-row">
         <n-input v-model:value="manualId" placeholder="手动填写 ID" @keydown.enter.stop.prevent="manual" /><n-button @click="manual"
-          >提交 ID</n-button
+          >使用此 ID</n-button
         >
       </footer>
     </details>
@@ -269,7 +269,7 @@ function cost(entry: ReadonlyVariantEntry) {
 function diagnostic(entry: ReadonlyVariantEntry) {
   return props.kind === 'weapons' && props.weaponSlot
     ? !isRowData(entry.spec)
-      ? '武器规格来源缺失'
+      ? '找不到武器规格文件'
       : weaponEquipIncompatibility(props.weaponSlot, data(entry), entry.spec)
     : '';
 }
