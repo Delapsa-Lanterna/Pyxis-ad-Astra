@@ -9,7 +9,7 @@ pub fn inspect(format: CodeFormat, text: &str) -> AppResult<CodeInspection> {
     if text.len() > DOCUMENT_BYTES {
         return Err(AppError::message(
             "code_editor.inspection_size",
-            "正文超过 4 MiB，已停用结构分析",
+            "文件超过 4 MiB，已暂停分析文件结构",
         ));
     }
     let bom = usize::from(text.starts_with('\u{feff}'));

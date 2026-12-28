@@ -112,14 +112,16 @@ fn plan(root: &FsRootBoundary, operation: &CodeFileOperation) -> AppResult<Plan>
                     &windows_path_key(&to.to_string_lossy()),
                 )
             {
-                return Err(
-                    AppError::message("code_editor.recursive", "目标不能位于源目录内").at_path(to),
-                );
+                return Err(AppError::message(
+                    "code_editor.recursive",
+                    "不能将文件夹移动或复制到它自己的子目录",
+                )
+                .at_path(to));
             }
             if to.parent() != Some(existing_parent(to)?) {
                 return Err(AppError::message(
                     "code_editor.parent",
-                    "移动或复制到已有目录，或先新建目标目录",
+                    "目标目录不存在，请先新建目录或选择已有目录",
                 )
                 .at_path(to));
             }
@@ -236,7 +238,7 @@ pub fn change_files(input: &CodeFileChange) -> AppResult<WriteResult> {
     if plan.review != input.review {
         return Err(AppError::message(
             "write.version_conflict",
-            "文件操作范围或内容已变化，请重新预览",
+            "文件列表或内容已变化，请重新预览",
         )
         .at_path(&plan.change.before_path));
     }

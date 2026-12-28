@@ -142,8 +142,12 @@ pub(super) fn run_task(
     tasks: &[String],
     arguments: &[String],
 ) -> AppResult<GradleModel> {
-    execute(task, snapshot, online, false, Some((tasks, arguments)))?
-        .ok_or_else(|| AppError::message("java_project.model", "Gradle 未交付构建结果"))
+    execute(task, snapshot, online, false, Some((tasks, arguments)))?.ok_or_else(|| {
+        AppError::message(
+            "java_project.model",
+            "没有收到 Gradle 的构建结果，请查看任务输出",
+        )
+    })
 }
 fn execute(
     task: Task<'_>,
@@ -156,7 +160,7 @@ fn execute(
     let java = snapshot.java_path.as_ref().ok_or_else(|| {
         AppError::message(
             "java_project.java_missing",
-            "请在设置中选择 Java 运行环境 (至少 17)",
+            "请在设置的 \"Java 分析\" 中选择 Java 17 或更高版本的 java.exe",
         )
     })?;
     let java = java_path(&io::canonical_path(Path::new(java), "Project Java")?);
@@ -173,7 +177,7 @@ fn execute(
     if !detect && criteria.is_file() {
         return Err(AppError::message(
             "java_project.java_criteria",
-            "项目的 Gradle JVM 选择会覆盖主程序 Java 设置，请在此文件中调整后重新同步",
+            "项目中有 gradle-daemon-jvm.properties。Gradle 会优先按这个文件选择 JVM，编辑器只能检测环境，无法同步或构建",
         )
         .at_path(&criteria));
     }
@@ -199,7 +203,7 @@ fn execute(
         {
             return Err(AppError::message(
                 "java_project.wrapper_download",
-                "本机缺少项目指定的 Gradle 缓存，请允许下载后重试",
+                "本机没有项目指定的 Gradle 版本，请允许下载后重试",
             ));
         }
         let script = work.join("model.gradle");
@@ -240,7 +244,7 @@ fn execute(
             {
                 return Err(AppError::message(
                     "java_project.gradle_invalid",
-                    "所选程序未返回有效的 Gradle 版本，请选择 Gradle 安装或项目 Wrapper",
+                    "无法确认所选程序的 Gradle 版本，请选择本机安装的 Gradle 或项目的 Wrapper",
                 )
                 .at_path(&selected.path));
             }

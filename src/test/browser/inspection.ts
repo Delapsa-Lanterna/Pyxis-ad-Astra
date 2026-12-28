@@ -4,7 +4,7 @@ import { jsonFileFixture } from '../fixtures/json-file';
 import { readGameCsv } from './format';
 
 export function inspectBrowserDraft(format: string, text: string): CodeInspection {
-  if (new TextEncoder().encode(text).length > 4 * 1024 * 1024) throw new Error('正文超过 4 MiB，已停用结构分析');
+  if (new TextEncoder().encode(text).length > 4 * 1024 * 1024) throw new Error('文件超过 4 MiB，已暂停分析文件结构');
   if (format === 'csv') {
     const table = readGameCsv(text);
     const rows = table.inspect();

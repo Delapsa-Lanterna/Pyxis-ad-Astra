@@ -125,7 +125,7 @@ pub(super) fn run_process(task: Task<'_>, command: &mut Command, log: &Path) -> 
         } else {
             "java_project.execution"
         },
-        format!("工程任务退出：{status}，详情见任务输出。"),
+        format!("任务失败 ({status})，请查看任务输出。"),
     );
     let locations = process::locations(&output);
     Err(if let Some(location) = locations.first() {
@@ -170,14 +170,14 @@ pub(super) fn operate(
         if expected.is_some_and(|expected| expected != state.snapshot.configuration) {
             return Err(AppError::message(
                 "java_project.stale",
-                "已确认的工程配置已变化，请重新确认",
+                "工程配置已变化，请核对新配置后重试",
             ));
         }
         if state.snapshot.active {
             if state.snapshot.task_result.operation.as_ref() != Some(operation) {
                 return Err(AppError::message(
                     "java_project.busy",
-                    "当前项目已有运行中的任务",
+                    "这个项目有其他任务正在运行，请等它结束后再试",
                 ));
             }
             diagnostics::debug("java_project.task_joined", || {
@@ -202,7 +202,7 @@ pub(super) fn operate(
         {
             return Err(AppError::message(
                 "java_project.stale",
-                "工程配置已变化，请重新同步并确认构建",
+                "工程配置已变化，请先同步项目配置",
             ));
         }
         entry.cancelled.store(false, Ordering::Release);

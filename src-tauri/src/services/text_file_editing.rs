@@ -34,7 +34,11 @@ pub fn load_text_file(root: &str, path: &str) -> AppResult<TextFileData> {
         .resolve_absolute(Path::new(&path), "text source")?;
     let (version, bytes) = io::read_authorized_bytes(&path).map_err(|error| {
         if matches!(path.try_exists(), Ok(false)) {
-            AppError::message("text.missing", format!("文件已删除或移动，{error}")).at_path(&path)
+            AppError::message(
+                "text.missing",
+                format!("找不到文件，可能已删除或移动。{error}"),
+            )
+            .at_path(&path)
         } else {
             error
         }
@@ -90,17 +94,27 @@ pub fn save_text_batch(input: TextBatchSave) -> AppResult<WriteResult> {
         let source_key = windows_path_key(&source.to_string_lossy());
         let target_key = windows_path_key(&target.to_string_lossy());
         let same_file = source_key == target_key;
-        if !occupied.insert(source_key) || (!same_file && !occupied.insert(target_key)) {
-            return Err(
-                AppError::message("text.batch_overlap", "文本批次包含重叠目标").at_path(&source),
-            );
+        let overlap = |path: &Path| {
+            AppError::message(
+                "text.batch_overlap",
+                "多项修改涉及同一个文件，请检查原路径和目标路径",
+            )
+            .at_path(path)
+        };
+        if !occupied.insert(source_key) {
+            return Err(overlap(&source));
+        }
+        if !same_file && !occupied.insert(target_key) {
+            return Err(overlap(&target));
         }
         if !input.base_versions.iter().any(|version| {
             windows_path_key(&version.path) == windows_path_key(&source.to_string_lossy())
         }) {
-            return Err(
-                AppError::message("text.batch_version", "文本批次缺少来源版本").at_path(&source),
-            );
+            return Err(AppError::message(
+                "text.batch_version",
+                "缺少修改前的文件版本。请先复制要保留的内容，再重新打开文件",
+            )
+            .at_path(&source));
         }
         let before = io::forward_slash_relative_path(root.root(), &source);
         let after = io::forward_slash_relative_path(root.root(), &target);
@@ -177,6 +191,18 @@ mod tests {
                 },
             ],
         };
+        let mut collision = input.clone();
+        collision.files[1].target = Some(moved.to_string_lossy().into());
+        let overlap = save_text_batch(collision).unwrap_err();
+        assert_eq!(overlap.code(), "text.batch_overlap");
+        let expected = root.canonicalize().unwrap().join("Beacon.java");
+        assert_eq!(
+            overlap.location().unwrap().path.as_deref(),
+            expected.to_str()
+        );
+        assert_eq!(fs::read_to_string(&first).unwrap(), "class A {}");
+        assert_eq!(fs::read_to_string(&second).unwrap(), "class B {A a;}");
+        assert!(!moved.exists());
         fs::write(&second, "changed").unwrap();
         assert!(
             project_save::execute_save_action(SaveAction::SaveTextBatch(input.clone())).is_err()
@@ -211,11 +237,25 @@ mod tests {
             base_versions: vec![io::file_version(&path).unwrap()],
             files: vec![file.clone(), file],
         };
+        let overlap = save_text_batch(input.clone()).unwrap_err();
+        assert_eq!(overlap.code(), "text.batch_overlap");
+        assert!(overlap.to_string().contains("同一个文件"));
+        let original = path.canonicalize().unwrap();
         assert_eq!(
-            save_text_batch(input.clone()).unwrap_err().code(),
-            "text.batch_overlap"
+            overlap.location().unwrap().path.as_deref(),
+            original.to_str()
         );
         input.files.pop();
+        let mut stale = input.clone();
+        stale.base_versions.clear();
+        let missing = save_text_batch(stale).unwrap_err();
+        assert_eq!(missing.code(), "text.batch_version");
+        assert!(missing.to_string().contains("重新打开"));
+        assert_eq!(
+            missing.location().unwrap().path.as_deref(),
+            original.to_str()
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), "class Sample {}");
         let saved = save_text_batch(input).unwrap();
         assert_eq!(saved.changes.len(), 1);
         assert!(target.canonicalize().unwrap().ends_with("SAMPLE.java"));

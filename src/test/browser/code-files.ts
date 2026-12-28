@@ -90,7 +90,7 @@ function prepare(project: WorkspaceProject, operation: CodeFileOperation) {
   const { files, names, path } = browserPaths(disk, modRoot);
   const source = 'source' in operation ? path(operation.source) : null;
   const target = 'target' in operation ? path(operation.target, true) : null;
-  if (source && !names.has(normalizeFsPath(source))) throw new Error('文件已删除或移动');
+  if (source && !names.has(normalizeFsPath(source))) throw new Error('找不到文件，可能已删除或移动');
   if (target) {
     const found = names.get(normalizeFsPath(target));
     if (found && !(operation.kind === 'move' && found === source && found !== target)) throw new Error('目标已存在，请选择其他路径');
@@ -158,7 +158,7 @@ export function changeBrowserFiles(project: WorkspaceProject, change: CodeFileCh
     current.contents !== contents ||
     change.review !== current.review
   )
-    throw new Error('文件操作范围或内容已变化，请重新预览');
+    throw new Error('文件列表或内容已变化，请重新预览');
   reviews.delete(project);
   const before = browserDisk(change.modRoot, project.textFiles, project.directories, project.jars);
   const { operation } = change;

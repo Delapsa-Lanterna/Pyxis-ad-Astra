@@ -89,7 +89,7 @@ pub(super) fn read_artifact(entry: &JavaProject, id: &str) -> AppResult<(JavaArt
     if version.fingerprint.as_ref() != Some(&artifact.fingerprint) {
         return Err(AppError::message(
             "java_project.artifact_changed",
-            "产物已被修改，请重新构建或选择",
+            "构建产物已被修改，请重新构建或选择其他产物",
         ));
     }
     Ok((artifact, bytes))

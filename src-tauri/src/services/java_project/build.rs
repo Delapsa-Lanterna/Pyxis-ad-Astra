@@ -161,10 +161,12 @@ pub(super) fn manual(
     classpath: &[String],
     files: &[PathBuf],
 ) -> AppResult<String> {
-    let java = snapshot
-        .java_path
-        .as_ref()
-        .ok_or_else(|| AppError::message("java_project.jdk", "请在设置中选择完整 JDK (至少 17)"))?;
+    let java = snapshot.java_path.as_ref().ok_or_else(|| {
+        AppError::message(
+            "java_project.jdk",
+            "手动编译需要完整 JDK。请在设置的 \"Java 分析\" 中选择 JDK 17 或更高版本的 java.exe",
+        )
+    })?;
     let java = java_path(&io::canonical_path(Path::new(java), "Build Java")?);
     let bin = java.parent().expect("Java bin");
     let javac = bin.join("javac.exe");
@@ -172,13 +174,13 @@ pub(super) fn manual(
     if !javac.is_file() || !jar.is_file() {
         return Err(AppError::message(
             "java_project.jdk",
-            "此操作需要完整 JDK，请在设置中选择其 java.exe (至少 17)",
+            "找不到 javac.exe 或 jar.exe。请在设置的 \"Java 分析\" 中选择完整 JDK 的 java.exe (JDK 17 或更高版本)",
         ));
     }
     if files.is_empty() {
         return Err(AppError::message(
             "java_project.source",
-            "工程没有 Java 源文件",
+            "找不到 Java 源文件，请检查工程配置中的源码目录",
         ));
     }
     let target = snapshot

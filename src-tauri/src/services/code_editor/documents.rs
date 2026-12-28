@@ -25,14 +25,14 @@ fn authorized_manifest(
     {
         return Err(AppError::message(
             "code_editor.source",
-            "当前工程没有引用此来源",
+            "这个 Mod 不在当前项目的引用列表中",
         ));
     }
     project::current_project_manifest(id)
 }
 fn require_core(manifest: &ProjectManifest) -> AppResult<FsRootBoundary> {
     core_boundary(manifest)?
-        .ok_or_else(|| AppError::message("code_editor.core", "当前工程没有可用的 Core"))
+        .ok_or_else(|| AppError::message("code_editor.core", "找不到当前游戏的 Core 目录"))
 }
 
 fn authorized_root(identity: WindowIdentity, source: Option<&str>) -> AppResult<FsRootBoundary> {
@@ -78,10 +78,11 @@ fn read_document(
     let Some(bytes) = reader
         .read_limited(&path, DOCUMENT_BYTES)
         .map_err(|error| match error {
-            AppError::Io(cause) if cause.kind() == ErrorKind::NotFound => {
-                AppError::message("text.missing", format!("文件已删除或移动，{cause}"))
-                    .at_path(&path)
-            }
+            AppError::Io(cause) if cause.kind() == ErrorKind::NotFound => AppError::message(
+                "text.missing",
+                format!("找不到文件，可能已删除或移动。{cause}"),
+            )
+            .at_path(&path),
             other => other.at_path(&path),
         })?
     else {

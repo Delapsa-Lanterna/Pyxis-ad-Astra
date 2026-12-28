@@ -53,7 +53,7 @@ fn resolve(session: &str, target: &str) -> AppResult<Target> {
     if !declared && !settings.primary_jar.as_ref().is_some_and(matches) {
         return Err(AppError::message(
             "java_project.deploy_target",
-            "请选择主 JAR 或 Mod 信息中的加载目标",
+            "请选择主 JAR 或 mod_info.json 的 jars 数组中列出的文件",
         ));
     }
     let (version, bytes) = if path.try_exists()? {

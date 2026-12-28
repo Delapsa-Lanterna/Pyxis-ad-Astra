@@ -450,7 +450,7 @@ export function createBrowserWorkspace(
         const source = sourceList(receiver).find((entry) =>
           args.source === null ? entry === projects[0] : entry.manifest.sessionId === args.source,
         );
-        if (!source) throw new Error('当前工程没有引用此来源');
+        if (!source) throw new Error('这个 Mod 不在当前项目的引用列表中');
         const { sessionId, modRoot } = (args.source === null ? receiver : source).manifest;
         await emit(
           'code-record-requested',
@@ -473,7 +473,7 @@ export function createBrowserWorkspace(
         const source = sourceList(receiver).find((entry) =>
           args.source === null ? entry === projects[0] : entry.manifest.sessionId === args.source,
         );
-        if (!source) throw new Error('当前工程没有引用此来源');
+        if (!source) throw new Error('这个 Mod 不在当前项目的引用列表中');
         const result: T.CodeDocument[] = [];
         const encoder = new TextEncoder();
         let size = 0;
@@ -483,7 +483,10 @@ export function createBrowserWorkspace(
           if (text === undefined) {
             if (gameImages.has(path) || gameAudio.has(path)) result.push({ kind: 'binary' });
             else
-              result.push({ kind: 'problem', diagnostic: { code: 'text.missing', message: '文件已删除或移动，' + path, location: null } });
+              result.push({
+                kind: 'problem',
+                diagnostic: { code: 'text.missing', message: '找不到文件，可能已删除或移动。' + path, location: null },
+              });
           } else {
             const length = encoder.encode(text).length;
             if (length > 4 * 1024 * 1024) result.push({ kind: 'large' });
@@ -1145,7 +1148,7 @@ export function createBrowserWorkspace(
         }
         if (!path) {
           const binary = receiver.jars.has(requested) || gameImages.has(requested) || gameAudio.has(requested);
-          throw Object.assign(new Error(binary ? '该文件为二进制内容' : '文件已删除或移动，' + requested), {
+          throw Object.assign(new Error(binary ? '该文件为二进制内容' : '找不到文件，可能已删除或移动。' + requested), {
             code: binary ? 'text.binary' : 'text.missing',
             location: null,
           });
