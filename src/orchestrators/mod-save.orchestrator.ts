@@ -74,15 +74,20 @@ async function saveGroup(
   accepts: () => boolean,
   confirmed?: () => boolean,
 ) {
-  if (!accepts() || !(await Promise.all(members.map((member) => commands.waitForParticipant(member)))).every(Boolean) || !accepts())
-    throw new AppError('保存目标已变化或保存尚未完成', { action: 'save-mod' });
-  if (!sameSavePaths(members, paths)) throw new AppError('保存文件范围已变化，请重新保存', { action: 'save-mod' });
-  if (confirmed && !confirmed()) throw new AppError('确认期间文件已变化，请重新确认保存操作', { action: 'save-mod' });
+  function checkTarget() {
+    if (!accepts()) throw new AppError('要保存的文件有变化，请检查后再保存', { action: 'save-mod' });
+  }
+  checkTarget();
+  if (!(await Promise.all(members.map((member) => commands.waitForParticipant(member)))).every(Boolean))
+    throw new AppError('上一次保存未完成，请先检查保存结果', { action: 'save-mod' });
+  checkTarget();
+  if (!sameSavePaths(members, paths)) throw new AppError('需要保存的文件有变化，请重新确认', { action: 'save-mod' });
+  if (confirmed && !confirmed()) throw new AppError('文件刚刚发生变化，请重新确认要保存的修改', { action: 'save-mod' });
   for (const member of members) {
     if ((await member.editing!.draftSession.inputs.commit()) === false) return 'cancelled';
-    if (!accepts()) throw new AppError('保存目标已变化，请重新保存', { action: 'save-mod' });
+    checkTarget();
   }
-  if (!sameSavePaths(members, paths)) throw new AppError('保存文件范围已变化，请重新保存', { action: 'save-mod' });
+  if (!sameSavePaths(members, paths)) throw new AppError('需要保存的文件有变化，请重新确认', { action: 'save-mod' });
   return members.some((member) => member.editing!.dirty.value) ? (await commands.requestSave(participant)).status : 'noop';
 }
 
@@ -92,7 +97,7 @@ export function prepareCloseSave(commands: Commands, scope: CloseScope) {
     .map(({ id, participant, members }) => {
       const target = saveTargetKey(participant),
         paths = savePaths(members);
-      const document = { label: members.length > 1 ? '关联文本 (' + members.length + ')' : participant.editing!.label, paths };
+      const document = { label: members.length > 1 ? '关联文件 (' + members.length + ')' : participant.editing!.label, paths };
       const accepts = () => commands.registered(id, participant) && target === saveTargetKey(participant);
       const captures = members.map((member) => captureDocument(member, true));
       return {
@@ -180,7 +185,7 @@ export function createModSaveCoordinator(feedback: WindowFeedback, closing: () =
         for (const { members } of participants(target, action.paths)) {
           for (const member of members)
             if ((await member.editing!.draftSession.inputs.commit()) === false)
-              throw new AppError('输入提交已取消，请继续编辑后重试', { action: 'save-mod' });
+              throw new AppError('已取消输入，请检查当前编辑的内容后重试', { action: 'save-mod' });
         }
       }
       const pending = participants(target, action.kind === 'list' || action.kind === 'pendingPaths' ? null : action.paths).filter(
@@ -205,7 +210,7 @@ export function createModSaveCoordinator(feedback: WindowFeedback, closing: () =
           }
           return {
             handle: { id, receiver: label, generation, targetKey: saveTargetKey(participant) },
-            label: members.length > 1 ? '关联文本 (' + members.length + ')' : participant.editing!.label,
+            label: members.length > 1 ? '关联文件 (' + members.length + ')' : participant.editing!.label,
             paths: savePaths(members),
             captureKey,
           };
@@ -217,7 +222,7 @@ export function createModSaveCoordinator(feedback: WindowFeedback, closing: () =
     const item: WindowSaveItem = { label: entry.label, paths: entry.paths, status: 'cancelled', diagnostic: null };
     const registered = () => saveCommands.participantForSession(target.sessionId, target.modRoot, handle.id);
     const participant = registered();
-    if (!participant) return { kind: 'results', items: [failed(entry, new AppError('保存文档已关闭', { action: 'save-mod' }))] };
+    if (!participant) return { kind: 'results', items: [failed(entry, new AppError('要保存的文档已关闭', { action: 'save-mod' }))] };
     const members = participant.editing!.saveGroup?.()?.members ?? [participant];
     const accepts = () =>
       !disposed &&
@@ -253,7 +258,7 @@ export function createModSaveCoordinator(feedback: WindowFeedback, closing: () =
     for (const participant of captured) {
       try {
         if (disposed || closing() || project.getManifest(target.modRoot)?.sessionId !== target.sessionId)
-          throw new AppError('保存项目已关闭或重新打开', { action: 'save-mod' });
+          throw new AppError('要保存的项目已关闭或重新打开', { action: 'save-mod' });
         const receiver = participant.handle.receiver;
         const request = { target, action: { kind: 'save', participant } } satisfies WindowSaveRequest;
         const reply =
@@ -290,7 +295,7 @@ export function createModSaveCoordinator(feedback: WindowFeedback, closing: () =
             receiver === label ? await handleLocalSaveRequest(target, request.action) : await requestWindowSave(receiver, request);
           if (check && reply.kind === 'participants')
             for (const entry of reply.participants)
-              items.push(failed(entry, new AppError('保存期间出现未保存修改，请重新确认操作', { action: 'save-mod' })));
+              items.push(failed(entry, new AppError('保存期间又有新修改，请重新确认', { action: 'save-mod' })));
         } catch (error) {
           items.push(failed({ label: receiver, paths: [target.modRoot] }, error));
         }
@@ -324,7 +329,7 @@ export function createModSaveCoordinator(feedback: WindowFeedback, closing: () =
             target,
             action: { kind: 'confirm', preparation: message.requestId, purpose: preparation.purpose, paths },
           });
-          if (reply.kind !== 'decision') throw new AppError('保存确认回执类型错误', { action: 'save-mod' });
+          if (reply.kind !== 'decision') throw new AppError('无法识别保存确认结果', { action: 'save-mod' });
           accepted = reply.accepted;
         }
       } catch (error) {
@@ -367,7 +372,7 @@ export function createModSaveCoordinator(feedback: WindowFeedback, closing: () =
   }
   const ready = registerWindowSaveReceiver((message) => {
     void handleSaveMessage(message).catch((error) => {
-      if (!disposed) feedback.error(error, '交付 Mod 保存结果失败');
+      if (!disposed) feedback.error(error, '无法通知原窗口查看 Mod 保存结果');
     });
   });
   const pendingRequests = new Map<string, Promise<void>>();
@@ -380,8 +385,9 @@ export function createModSaveCoordinator(feedback: WindowFeedback, closing: () =
       while (!disposed && !closing()) {
         const saved = items.filter((item) => item.status === 'saved').length;
         const cancelled = items.filter((item) => item.status === 'cancelled').length;
-        const failures = items.filter((item) => item.status === 'failed').length;
-        if (!cancelled && !failures) {
+        const failed = items.filter((item) => item.status === 'failed');
+        const unfinished = failed.filter((item) => item.diagnostic?.committedStage).length;
+        if (!cancelled && !failed.length) {
           const context = { paths: [target.modRoot, ...items.flatMap((item) => item.paths)] };
           if (saved) feedback.success('已保存 ' + saved + ' 项。', context);
           else feedback.info('当前 Mod 没有需要保存的修改。', context);
@@ -398,14 +404,17 @@ export function createModSaveCoordinator(feedback: WindowFeedback, closing: () =
         const choices: ChooseOptions['choices'] = [];
         if (reviews.size) choices.push({ label: '检查文件', value: 'review', type: 'warning' });
         if (files.size) choices.push({ label: '打开文件', value: 'open' });
-        if (retry.length) choices.push({ label: '重试失败项 (' + retry.length + ')', value: 'retry', type: 'primary' });
+        if (retry.length) {
+          const label = retry.some(({ index }) => items[index]!.diagnostic?.committedStage) ? '重新保存' : '重试失败项';
+          choices.push({ label: label + ' (' + retry.length + ')', value: 'retry', type: 'primary' });
+        }
         const choice = await feedback.choose({
           title: 'Mod 保存结果',
           waitForFocusReturn: reviews.size > 0,
           type: 'warning',
           content: () =>
             dialogBody(
-              '已保存 ' + saved + ' 项，取消 ' + cancelled + ' 项，失败 ' + failures + ' 项。',
+              `已保存 ${saved} 项，取消 ${cancelled} 项，失败 ${failed.length - unfinished} 项${unfinished ? `，后续处理未完成 ${unfinished} 项` : ''}。`,
               ...items
                 .filter((item) => item.status === 'failed' || item.status === 'cancelled')
                 .map((item) => {
@@ -415,7 +424,8 @@ export function createModSaveCoordinator(feedback: WindowFeedback, closing: () =
                       ? [...item.paths, reference.path]
                       : item.paths;
                   return dialogGroup(
-                    (item.status === 'failed' ? '失败：' : '已取消：') + item.label,
+                    (item.status === 'cancelled' ? '已取消：' : item.diagnostic?.committedStage ? '后续处理未完成：' : '失败：') +
+                      item.label,
                     dialogFiles(paths),
                     item.diagnostic ? appendFileReferenceLocation(formatError(item.diagnostic), reference) : '保存已取消。',
                   );
@@ -470,7 +480,7 @@ export function createModSaveCoordinator(feedback: WindowFeedback, closing: () =
   function dispose() {
     disposed = true;
     captures.clear();
-    void ready.then(unregisterWindowSaveReceiver).catch((error) => feedback.error(error, '释放 Mod 保存登记失败'));
+    void ready.then(unregisterWindowSaveReceiver).catch((error) => feedback.error(error, '关闭窗口时未能停止接收 Mod 保存请求'));
   }
   return { saveCurrentMod, dispose, ready };
 }

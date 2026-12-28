@@ -120,6 +120,34 @@ describe('window feedback presentation', () => {
       }),
     );
   });
+  it('keeps the actual disk result through both editor and toast wrappers', () => {
+    const { feedback, messages } = harness();
+    const raw = { code: 'write.history', committedStage: 'history', message: 'history lock', location: { path: 'M:/mod/a.csv' } };
+    const action = withCause('保存文档失败', new AppError('save', { command: 'submit_project_save', cause: raw }), 'save-csv');
+    feedback.error(action, '保存 CSV 失败');
+    wrapper = mount({ render: messages.error.mock.lastCall![0] });
+    const text = wrapper.text();
+    expect(text).toContain('M:/mod/a.csv');
+    expect(text).toContain('文件已更改');
+    expect(text).toContain('撤销记录');
+    expect(text).not.toMatch(/保存.*失败|history lock/);
+    expect(mocks.log).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        code: raw.code,
+        message: raw.message,
+        path: raw.location.path,
+        fields: expect.objectContaining({ action: 'save-csv', command: 'submit_project_save' }),
+      }),
+    );
+  });
+  it('shows one action and the reason when the outer error repeats the action', () => {
+    const { feedback, messages } = harness();
+    const action = withCause('保存失败', { code: 'parse.json_syntax', message: 'token', location: null });
+    feedback.error(action, '保存失败');
+    wrapper = mount({ render: messages.error.mock.lastCall![0] });
+    expect(wrapper.text().match(/保存失败/g)).toHaveLength(1);
+    expect(wrapper.text()).toContain('JSON 语法错误');
+  });
   it('captures supplied file actions once and renders their labels and callbacks', async () => {
     const run = vi.fn();
     const actions = vi.fn(() => [{ label: '定位', type: 'warning' as const, run }]);

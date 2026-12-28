@@ -143,7 +143,7 @@ describe('Mod save coordination', () => {
       if (member === b.participant) editing.reveal = reveal;
     }
     const groups = prepareCloseSave(useSaveCommandStore(), { kind: 'sessions', sessionIds: ['a'] });
-    expect(groups.map((item) => item.document)).toEqual([{ label: '关联文本 (2)', paths: ['M:/a/a', 'M:/a/b'] }]);
+    expect(groups.map((item) => item.document)).toEqual([{ label: '关联文件 (2)', paths: ['M:/a/a', 'M:/a/b'] }]);
     await groups[0]!.save();
     expect(wire.order).toEqual(['a']);
     expect(other.save).not.toHaveBeenCalled();
@@ -158,6 +158,13 @@ describe('Mod save coordination', () => {
     if (change === 'membership') item.release();
     if (change === 'input') item.inputs.cancel();
     await expect(entry!.save()).rejects.toThrow(/变化/);
+    expect(item.save).not.toHaveBeenCalled();
+  });
+  it('identifies an earlier cancelled save without claiming the selected file changed', async () => {
+    const item = editor('a');
+    item.participant.waitForSave = async () => false;
+    const [entry] = prepareCloseSave(useSaveCommandStore(), { kind: 'application' });
+    await expect(entry!.save()).rejects.toThrow(/上一次保存.*未完成/);
     expect(item.save).not.toHaveBeenCalled();
   });
   it.each(['close', 'retry', 'regroup'] as const)('consumes one failed write per associated operation before %s', async (outcome) => {
@@ -386,6 +393,24 @@ describe('Mod save coordination', () => {
       }),
     );
     expect(dialogText(vi.mocked(output.choose).mock.calls[0]![0])).toContain('M:/a/b');
+  });
+  it('distinguishes an unfinished history update from a failed write in the same batch', async () => {
+    const written = editor('a.ship'),
+      failed = editor('b.ship');
+    written.save.mockRejectedValueOnce({ code: 'write.history', message: 'busy', committedStage: 'history', location: null });
+    failed.save.mockRejectedValueOnce(new Error('fixture failure'));
+    const output = feedback();
+    await coordinatorFixture(output, () => false).saveCurrentMod();
+    const prompt = vi.mocked(output.choose).mock.lastCall![0];
+    const text = dialogText(prompt);
+    expect(text).toContain('失败 1 项');
+    expect(text).toContain('后续处理未完成 1 项');
+    expect(text).not.toContain('失败：a.ship');
+    expect(text).toContain('撤销记录');
+    expect(text).toContain('失败：b.ship');
+    expect(prompt.choices.find((choice) => choice.value === 'retry')?.label).toContain('重新保存');
+    expect(written.save).toHaveBeenCalledOnce();
+    expect(failed.save).toHaveBeenCalledOnce();
   });
   it('opens the chosen diagnostic in the captured session with its source position', async () => {
     const output = feedback(),

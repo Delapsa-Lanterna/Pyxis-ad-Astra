@@ -23,13 +23,13 @@ export function useProjectSyncViewModel() {
       id: work.requestId,
       path: work.diagnostic.location?.path ?? work.modRoot,
       message: formatError(work.diagnostic),
-      diagnostic: work.diagnostic.message,
+      diagnostic: work.diagnostic.code + '\n' + work.diagnostic.message,
     })),
     ...sync.sourceIssues.map((source) => ({
       id: source.root,
       path: source.diagnostic!.location?.path ?? source.root,
       message: formatError(source.diagnostic),
-      diagnostic: source.diagnostic!.message,
+      diagnostic: source.diagnostic!.code + '\n' + source.diagnostic!.message,
     })),
   ]);
   async function retry() {
@@ -38,7 +38,7 @@ export function useProjectSyncViewModel() {
       for (const source of sync.sourceIssues) await retrySourceWatch(source.root);
       await retryPendingWrites();
     } catch (error) {
-      feedback.error(error, '处理保存恢复或内容更新失败');
+      feedback.error(error, '重试失败');
     } finally {
       retrying.value = false;
     }

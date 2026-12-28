@@ -104,7 +104,7 @@ export function createAppFeedback(
       });
     },
     error: (error, contextMessage, context) => {
-      const text = contextMessage ? contextMessage + '：' + formatError(error) : formatError(error);
+      const text = formatError(error, contextMessage);
       const diagnostic = errorDiagnosticOf(error);
       const reference = extractFileReferenceFromError(error);
       showToast('error', text, reference, diagnostic.code, context, error instanceof MediaReadError ? error : undefined);

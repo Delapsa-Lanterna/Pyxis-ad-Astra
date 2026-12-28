@@ -27,7 +27,7 @@ function mountNotice() {
     event,
     tasks: [],
     running: null,
-    error: { code: 'write.delivery_failed', message: 'window', location: null },
+    error: { code: 'window.broadcast_failed', message: 'window', location: null },
   };
   sync.receive(entry);
   const wrapper = mount(ProjectSyncNotice, {
@@ -53,13 +53,13 @@ describe('write synchronization notice', () => {
     sync.setWaiting('M:/mod', true);
     sync.setWaiting('M:/mod', false);
     await flushPromises();
-    expect(wrapper.text()).toContain('1 项外部来源等待恢复');
+    expect(wrapper.text()).toContain('1 个目录的文件变化');
     expect(wrapper.text()).toContain('Malformed source');
     mocks.retrySource.mockImplementationOnce(async () => sync.setSourceStatus({ ...status, diagnostic: null, state: 'scanning' }));
     await wrapper.get('button').trigger('click');
     await flushPromises();
     expect(mocks.retrySource).toHaveBeenCalledExactlyOnceWith('M:/mod');
-    expect(wrapper.text()).toContain('正在重新读取 1 项来源');
+    expect(wrapper.text()).toContain('正在重新检查 1 个目录');
     expect(wrapper.get('button').attributes('disabled')).toBeDefined();
     sync.setSourceStatus({ ...status, diagnostic: null, state: 'watching' });
     await flushPromises();
@@ -82,26 +82,28 @@ describe('write synchronization notice', () => {
     });
     await flushPromises();
     expect(wrapper.get('.ui-notice > div > div').text()).toBe(path + '：文件正被占用，已保留原内容。请在写入结束后重试');
-    expect(wrapper.get('pre').text()).toBe('sharing violation');
+    expect(wrapper.get('pre').text()).toContain('sharing violation');
+    expect(wrapper.get('pre').text()).toContain('source.writer_busy');
     await wrapper.get('button').trigger('click');
     await flushPromises();
     expect(mocks.retrySource).toHaveBeenCalledExactlyOnceWith(status.root);
     sync.setSourceStatus({ ...status, diagnostic: { code: 'source.watch_failed', message: 'unavailable', location: null } });
     await flushPromises();
-    expect(wrapper.get('.ui-notice > div > div').text()).toBe(status.root + '：unavailable');
+    expect(wrapper.get('.ui-notice > div > div').text()).toContain(status.root + '：无法监听');
+    expect(wrapper.get('pre').text()).toContain('unavailable');
     wrapper.unmount();
   });
   it('reports each remaining step on the original request after disk publication', async () => {
     const { sync, entry, wrapper } = mountNotice();
     sync.complete(entry.id);
     for (const [stage, text] of [
-      ['cleanup', '清理临时目录'],
-      ['receipt', '确认保存内容'],
+      ['cleanup', '清理临时文件'],
+      ['receipt', '确认更改结果'],
       ['versions', '核对文件版本'],
-      ['history', '登记文件历史'],
-      ['projection', '更新项目数据'],
-      ['identity', '核对实体版本'],
-      ['delivery', '发送窗口通知'],
+      ['history', '更新撤销记录'],
+      ['projection', '刷新项目'],
+      ['identity', '核对关联文件'],
+      ['delivery', '通知其他窗口'],
     ] as const) {
       sync.setBlocked({
         kind: 'blocked',
@@ -117,9 +119,11 @@ describe('write synchronization notice', () => {
       });
       await flushPromises();
       expect(sync.blocked.map((task) => task.phase)).toEqual(['committed']);
-      expect(wrapper.text()).toContain('1 项保存等待继续处理');
-      expect(wrapper.text()).toContain('M:/mod/a.ship：文件已写入，等待' + text);
-      expect(wrapper.get('pre').text()).toBe('disk handle');
+      expect(wrapper.text()).toContain('重试只会继续未完成的步骤');
+      expect(wrapper.text()).toContain('M:/mod/a.ship：文件已更改，还需' + text);
+      expect(wrapper.get('pre').text()).toContain('disk handle');
+      expect(wrapper.get('pre').text()).toContain('io.unexpected');
+      expect(wrapper.get('.ui-notice > div > div').text()).not.toContain('disk handle');
       mocks.retry.mockImplementationOnce(async () => sync.setWaiting('M:/mod', true));
       await wrapper.get('button').trigger('click');
       await flushPromises();
@@ -152,7 +156,7 @@ describe('write synchronization notice', () => {
   it('shows the committed pending count and clears it after an explicit retry', async () => {
     const { sync, entry, wrapper } = mountNotice();
     mocks.retry.mockImplementationOnce(async () => sync.complete(entry.id));
-    expect(wrapper.get('[role="status"]').text()).toContain('内容已保存，1 项同步待完成');
+    expect(wrapper.get('[role="status"]').text()).toContain('文件已更改，1 项内容未能刷新');
     await wrapper.get('button').trigger('click');
     await flushPromises();
     expect(mocks.retry).toHaveBeenCalledOnce();
@@ -165,7 +169,7 @@ describe('write synchronization notice', () => {
     await wrapper.get('button').trigger('click');
     await flushPromises();
     expect(sync.pending[0]?.id).toBe(entry.id);
-    expect(wrapper.get('[role="status"]').text()).toContain('1 项同步待完成');
+    expect(wrapper.get('[role="status"]').text()).toContain('1 项内容未能刷新');
     expect(mocks.error).toHaveBeenCalledOnce();
     expect(wrapper.get('button').attributes('disabled')).toBeUndefined();
     wrapper.unmount();

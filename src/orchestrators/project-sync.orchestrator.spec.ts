@@ -5,7 +5,7 @@ import type * as WindowEventErrorsOrchestratorModule from '@/orchestrators/windo
 import { dialogText } from '@/test/unit/dialog-text';
 import { createPinia, setActivePinia } from 'pinia';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { flushPromises } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import type { ProjectSyncDelivery, CommittedWriteEvent, WriteResult, AppFeedback } from '@/shared/types';
 import { savedWriteFixture, sessionUpdateFixture } from '@/test/fixtures/write-result';
 import { entityTargetFixture } from '@/test/fixtures/entity-target';
@@ -427,7 +427,30 @@ describe('ordered save consumption', () => {
       await expect(result).rejects.toBe(error);
       expect(mocks.abandon).not.toHaveBeenCalled();
     }
-    expect(dialogText(choose.mock.calls[0]![0])).toContain('restore unavailable');
+    const prompt = choose.mock.calls[0]![0];
+    expect(prompt.choices[0].label).toContain('关闭');
+    expect(dialogText(prompt)).toContain('磁盘上的文件会保持现状');
+    expect(dialogText(prompt)).toContain(root + '/notes.txt');
+    expect(dialogText(prompt)).toContain('查看详情');
+    expect(dialogText(prompt)).not.toContain('请求：restore');
+    const details = mount({ render: prompt.content });
+    expect(details.text()).not.toContain('restore unavailable');
+    await details.get('.n-collapse-item__header-main').trigger('click');
+    expect(details.text()).toContain('restore unavailable');
+    expect(details.text()).toContain(error.code);
+    details.unmount();
+  });
+  it('explains the blocked write when the waiting window has not received its local notice yet', async () => {
+    const error = { code: 'write.history', message: 'lock', committedStage: 'history', location: { path: root + '/a.ship' } };
+    mocks.wait.mockRejectedValueOnce(error);
+    const choose = vi.fn().mockResolvedValue(null);
+    await expect(settleProjectSaves({ kind: 'sessions', sessionIds: ['s1'] }, { choose } as unknown as AppFeedback)).rejects.toBe(error);
+    const text = dialogText(choose.mock.calls[0]![0]);
+    expect(text).toContain('文件已更改');
+    expect(text).toContain('撤销记录');
+    expect(text).toContain(root + '/a.ship');
+    expect(text).not.toContain('0 个');
+    expect(mocks.abandon).not.toHaveBeenCalled();
   });
   it.each(['recreate', null])('asks about exact missing sources and returns the user choice %s', async (choice) => {
     const choose = vi.fn().mockResolvedValue(choice);

@@ -1,5 +1,5 @@
 import { shallowReactive, shallowRef, type ShallowRef, watch } from 'vue';
-import { dialogBody, dialogGroup, dialogFiles } from '@/shared/ui/dialog-content';
+import { dialogBody, dialogGroup, dialogFiles, dialogDisclosure } from '@/shared/ui/dialog-content';
 import { debugLog, infoLog } from '@/shared/runtime/app-log-queue';
 import { logIdentity } from '@/shared/lib/log-fields';
 import { recordWindowEventHandlerError } from '@/orchestrators/window-event-errors.orchestrator';
@@ -75,7 +75,7 @@ export async function publishReferenceSources(
     });
   }
   await window.processing;
-  if (window.references.value === null) throw new AppError('引用接收窗口已释放', { code: 'reference.window_destroyed' });
+  if (window.references.value === null) throw new AppError('显示引用信息的窗口已关闭', { code: 'reference.window_destroyed' });
   const failure = sync.pending.find((task) => task.id === 'references:' + window.references.value)?.error;
   if (failure) throw failure;
 }
@@ -339,8 +339,8 @@ async function confirmMissingSources(window: SaveConsumers, delivery: Extract<Pr
   const choice = await window.feedback?.choose({
     title: '重新创建文件并保存？',
     content:
-      (delivery.paths.length === 1 ? '这个文件已缺失' : '以下 ' + delivery.paths.length + ' 个文件已缺失') +
-      '，将使用之前读取的内容加上本次修改重新创建。\n\n' +
+      (delivery.paths.length === 1 ? '找不到这个文件' : '找不到以下 ' + delivery.paths.length + ' 个文件') +
+      '。将用上次读取的内容加上本次修改重新创建。\n\n' +
       delivery.paths.join('\n'),
     choices: [{ label: '重新创建并保存', value: 'recreate', type: 'warning' }],
     cancelText: '返回编辑',
@@ -362,7 +362,7 @@ export async function startProjectSync(feedback?: AppFeedback) {
   return () => {
     windows.delete(sync);
     window.references.value = null;
-    const ended = new AppError('保存交接窗口已释放', { code: 'write.window_destroyed' });
+    const ended = new AppError('负责保存的窗口已关闭', { code: 'write.window_destroyed' });
     for (const source of window.sources.values()) source.fail(ended);
     window.sources.clear();
     window.content.clear();
@@ -453,7 +453,7 @@ export function beginSavedWrite<T>(
     ],
   });
   const written = window.ready.then(() => {
-    if (windows.get(sync) !== window) throw new AppError('保存交接窗口已释放', { code: 'write.window_destroyed' });
+    if (windows.get(sync) !== window) throw new AppError('负责保存的窗口已关闭', { code: 'write.window_destroyed' });
     return write(close ? { id, closeOperationId: close.operationId } : { id });
   });
   const result = Promise.race([written, released]);
@@ -490,21 +490,25 @@ export async function settleProjectSaves(scope: CloseScope, feedback?: AppFeedba
     const pending = useProjectSyncStore().blocked.filter((task) =>
       roots.some((root) => normalizeFsPath(root) === normalizeFsPath(task.modRoot)),
     );
+    // The blocking error can arrive before the window receives its own status update.
+    const problems = pending.length ? pending : [{ modRoot: '', requestId: '', diagnostic: errorDiagnosticOf(error) }];
     const choice = await feedback.choose({
-      title: '结束保存恢复并关闭？',
+      title: '还有操作未完成，仍要关闭吗？',
       content: () =>
         dialogBody(
-          '以下 ' + pending.length + ' 个保存任务仍有步骤需要恢复。继续关闭将结束这些恢复任务，并保留磁盘当前内容。',
-          ...pending.map((task) =>
+          '关闭会停止这些操作。磁盘上的文件会保持现状，可能只有部分修改生效。',
+          ...problems.map(({ modRoot, requestId, diagnostic }) =>
             dialogGroup(
-              task.modRoot,
-              task.diagnostic.committedStage ? formatError(task.diagnostic) : task.diagnostic.message,
-              ...(task.diagnostic.location?.path ? ['涉及文件：', dialogFiles([task.diagnostic.location.path])] : []),
-              '请求：' + task.requestId,
+              modRoot || diagnostic.location?.path || '未完成的操作',
+              formatError(diagnostic),
+              ...(modRoot && diagnostic.location?.path && diagnostic.location.path !== modRoot
+                ? [dialogFiles([diagnostic.location.path])]
+                : []),
+              dialogDisclosure('查看详情', diagnostic.code, diagnostic.message, requestId),
             ),
           ),
         ),
-      choices: [{ label: '结束恢复并关闭', value: 'abandon', type: 'warning' }],
+      choices: [{ label: '停止处理并关闭', value: 'abandon', type: 'warning' }],
       cancelText: '返回处理',
     });
     for (const task of pending)

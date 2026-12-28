@@ -67,13 +67,13 @@ export class MediaReadError extends AppError {
 }
 
 const pendingSteps = {
-  cleanup: '清理临时目录',
-  receipt: '确认保存内容',
+  cleanup: '清理临时文件',
+  receipt: '确认更改结果',
   versions: '核对文件版本',
-  history: '登记文件历史',
-  projection: '更新项目数据',
-  identity: '核对实体版本',
-  delivery: '发送窗口通知',
+  history: '更新撤销记录',
+  projection: '刷新项目',
+  identity: '核对关联文件',
+  delivery: '通知其他窗口',
 } satisfies Record<NonNullable<ErrorDiagnostic['committedStage']>, string>;
 
 function wireDiagnostic(error: unknown): ErrorDiagnostic | null {
@@ -126,20 +126,28 @@ export function errorMessageOf(error: unknown): string {
 }
 
 function joinErrorMessages(context: string, source: string): string {
-  return !source || context.includes(source) ? context : `${context}：${source}`;
+  if (!source || context === source || context.endsWith('：' + source)) return context;
+  if (!context || source.startsWith(context + '：')) return source;
+  return `${context}：${source}`;
 }
 
-export function formatError(error: unknown): string {
+function failureMessage(error: unknown): string {
   if (error instanceof AppError && error.userMessage) return error.userMessage;
   if (error instanceof AppError && error.cause !== undefined) {
-    const source = formatError(error.cause);
+    const source = failureMessage(error.cause);
     return error.command ? source : joinErrorMessages(error.message, source);
   }
   const diagnostic = errorDiagnosticOf(error);
-  const message = commandErrorCopy(diagnostic.code) ?? diagnostic.message;
-  if (!diagnostic.committedStage) return message;
-  if (diagnostic.code === 'write.recovery_abandoned') return '文件已写入，已结束保存恢复';
-  return '文件已写入，等待' + pendingSteps[diagnostic.committedStage] + '。' + message;
+  return commandErrorCopy(diagnostic.code) ?? diagnostic.message;
+}
+
+export function formatError(error: unknown, context = ''): string {
+  const diagnostic = errorDiagnosticOf(error);
+  if (!diagnostic.committedStage) return joinErrorMessages(context, failureMessage(error));
+  // A save, delete or undo can finish on disk before its editor catches up.
+  if (diagnostic.code === 'write.recovery_abandoned') return '文件已更改。已停止处理剩余步骤。';
+  const reason = commandErrorCopy(diagnostic.code) ?? '';
+  return '文件已更改，还需' + pendingSteps[diagnostic.committedStage] + '。' + reason;
 }
 
 export function errorContextOf(error: unknown): Record<string, string | undefined> {

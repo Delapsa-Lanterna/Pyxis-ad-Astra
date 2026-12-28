@@ -4,16 +4,16 @@
     class="ui-notice"
     role="status"
   >
-    <div v-if="blockedCount">{{ blockedCount }} 项保存恢复等待处理。</div>
-    <div v-if="committedCount">{{ committedCount }} 项保存等待继续处理。</div>
-    <div v-if="failedCount">内容已保存，{{ failedCount }} 项同步待完成。</div>
-    <div v-if="externalCount">{{ externalCount }} 项外部内容更新待完成。</div>
-    <div v-if="sourceCount">{{ sourceCount }} 项外部来源等待恢复。</div>
-    <div v-if="scanningSources">正在重新读取 {{ scanningSources }} 项来源。</div>
+    <div v-if="blockedCount">有 {{ blockedCount }} 项操作中断，请检查下方文件后重试。</div>
+    <div v-if="committedCount">有 {{ committedCount }} 项操作已更改文件。重试只会继续未完成的步骤。</div>
+    <div v-if="failedCount">文件已更改，{{ failedCount }} 项内容未能刷新。</div>
+    <div v-if="externalCount">有 {{ externalCount }} 项外部修改未能显示。</div>
+    <div v-if="sourceCount">未能跟踪 {{ sourceCount }} 个目录的文件变化。</div>
+    <div v-if="scanningSources">正在重新检查 {{ scanningSources }} 个目录。</div>
     <div v-for="issue in issues" :key="issue.id">
       <div>{{ issue.path }}：{{ issue.message }}</div>
       <details>
-        <summary>详细诊断</summary>
+        <summary>查看详情</summary>
         <pre class="ui-code">{{ issue.diagnostic }}</pre>
       </details>
     </div>

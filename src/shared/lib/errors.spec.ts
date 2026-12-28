@@ -33,8 +33,10 @@ describe('error diagnostic projections', () => {
     const blocked = { ...diagnostic, committedStage: 'history' };
     const error = new AppError('保存失败', { command: 'submit_project_save', cause: blocked });
     expect(errorDiagnosticOf(error)).toEqual(blocked);
-    expect(formatError(error)).toBe('文件已写入，等待登记文件历史。JSON 语法错误');
-    expect(formatError({ ...blocked, code: 'write.recovery_abandoned' })).toBe('文件已写入，已结束保存恢复');
+    expect(formatError(error)).toMatch(/文件已更改.*撤销记录.*JSON 语法错误/);
+    const abandoned = formatError({ ...blocked, code: 'write.recovery_abandoned' });
+    expect(abandoned).toMatch(/文件已更改.*停止/);
+    expect(abandoned).not.toContain('重试');
     expect(formatError({ ...blocked, committedStage: '__proto__' })).toBe('JSON 语法错误');
   });
   it.each(['constructor', '__proto__', 'toString'])('keeps an unmapped code %s as its raw diagnostic', (code) => {
@@ -53,7 +55,8 @@ describe('error diagnostic projections', () => {
   it('keeps own frontend code separate from action identity', () => {
     const error = new AppError('Session content pending', { action: 'query-session', code: 'session.content_pending' });
     expect(errorDiagnosticOf(error).code).toBe('session.content_pending');
-    expect(formatError(error)).toBe('内容已保存，等待项目同步，请重试同步');
+    expect(formatError(error)).toContain('项目内容尚未更新');
+    expect(formatError(error)).not.toContain('已保存');
   });
 
   it('uses the structured location independently of mapped copy and file extension', () => {
