@@ -71,11 +71,11 @@ function assertReplayPlanStillCurrent(plan: FileHistoryReplayPlan, project: Proj
   const behavior = replayBehavior(plan.direction);
   const currentEntry = behavior.peekEntry(plan.modRoot);
   if (currentEntry?.id !== plan.entry.id) {
-    throw new AppError(`${plan.actionText}文件历史失败：历史栈状态已变化`, { action: 'execute-file-history-replay' });
+    throw new AppError('文件历史已更新，请检查最新记录后再试', { action: 'execute-file-history-replay' });
   }
   const currentSessionId = project.getSessionId(plan.modRoot);
   if (currentSessionId !== plan.sessionId) {
-    throw new AppError(`${plan.actionText}文件历史失败：ProjectSession 已变化`, { action: 'execute-file-history-replay' });
+    throw new AppError('项目已关闭或重新打开，请重新打开文件历史再试', { action: 'execute-file-history-replay' });
   }
 }
 

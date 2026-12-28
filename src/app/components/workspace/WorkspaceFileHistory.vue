@@ -86,7 +86,7 @@ const historyGroups = computed(() => [
     id: 'undo',
     title: '可撤销',
     action: '撤销',
-    empty: '没有可撤销的文件保存历史。',
+    empty: '还没有可以撤销的文件操作。',
     items: undoDisplayItems.value,
     enabled: canUndo.value,
     run: undoOne,
@@ -95,14 +95,14 @@ const historyGroups = computed(() => [
     id: 'redo',
     title: '可重做',
     action: '重做',
-    empty: '没有可重做的文件保存历史。',
+    empty: '还没有可以重做的文件操作。',
     items: redoDisplayItems.value,
     enabled: canRedo.value,
     run: redoOne,
   },
 ]);
 function formatItemKind(item: FileHistoryEntrySummary): string {
-  return `${item.paths.length} 个文件变更`;
+  return `${item.paths.length} 个路径`;
 }
 function formatTimestamp(timestamp: number): string {
   return new Date(timestamp).toLocaleString();

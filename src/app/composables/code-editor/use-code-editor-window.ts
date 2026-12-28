@@ -146,7 +146,7 @@ export function useCodeEditorWindow(view: () => EditorView | undefined, layout: 
       await analysis.settle();
     },
     title: '关闭代码编辑器？',
-    content: '这些文件有未保存修改，关闭后将丢弃修改。',
+    content: '代码编辑器中未保存的修改',
   });
   onMounted(() => {
     void participant.install().catch((error) => feedback.error(error, '代码编辑器操作失败'));

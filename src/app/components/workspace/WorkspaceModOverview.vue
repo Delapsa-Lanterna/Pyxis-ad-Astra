@@ -25,14 +25,14 @@
       </article>
       <article class="mod-overview-card wide ui-layout-shrink ui-control-border ui-content-surface ui-layout-grid">
         <span class="mod-overview-card-label ui-text-description ui-text-reset ui-text-muted ui-text-small">{{
-          overview.isCore ? 'Core 来源' : '目录'
+          overview.isCore ? '原版目录' : '目录'
         }}</span>
         <strong
           class="mod-overview-card-value wide-value ui-emphasis ui-text-truncate ui-text-wrap ui-text-body ui-text-normal ui-layout-shrink"
           >{{ overview.modRootText }}</strong
         >
         <p class="mod-overview-card-description ui-text-description ui-text-reset ui-text-muted ui-text-small">
-          {{ overview.isCore ? '当前工作区直接读取该 Core 目录下的原版数据文件' : '当前工作区会原位读写该 Mod 目录下的数据文件' }}
+          {{ overview.isCore ? '这里显示的是此目录中的原版游戏数据' : '保存时会直接修改这个 Mod 目录中的文件' }}
         </p>
       </article>
       <article v-if="!overview.isCore" class="mod-overview-card wide ui-layout-shrink ui-control-border ui-content-surface ui-layout-grid">

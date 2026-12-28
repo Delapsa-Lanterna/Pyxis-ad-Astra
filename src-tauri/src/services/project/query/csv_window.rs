@@ -30,15 +30,13 @@ pub fn query_csv_source_index(
     let session = lock_ready_session(&handle)?;
     let root = match source.source {
         ResourceSource::Mod => session.manifest.mod_root.clone(),
-        ResourceSource::Core => core::core_dir(
-            session
-                .manifest
-                .starsector_root
-                .as_deref()
-                .ok_or_else(|| AppError::message("csv.source_missing", "原版来源未设置"))?,
-        )?
-        .to_string_lossy()
-        .into_owned(),
+        ResourceSource::Core => {
+            core::core_dir(session.manifest.starsector_root.as_deref().ok_or_else(|| {
+                AppError::message("csv.source_missing", "请先在设置中选择 Starsector 安装目录")
+            })?)?
+            .to_string_lossy()
+            .into_owned()
+        }
         ResourceSource::Reference => session
             .references
             .iter()

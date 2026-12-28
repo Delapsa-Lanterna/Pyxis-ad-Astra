@@ -301,7 +301,10 @@ fn history_changes(changes: &[FileChangeRecord]) -> Vec<FileChangeRecord> {
 }
 
 fn history_conflict() -> AppError {
-    AppError::message("history.version_conflict", "文件历史已更新，请重新确认回放")
+    AppError::message(
+        "history.version_conflict",
+        "文件历史已更新，请检查最新记录后再试",
+    )
 }
 
 #[cfg(test)]

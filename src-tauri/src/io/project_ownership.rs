@@ -93,8 +93,9 @@ impl ProjectOwnership {
 }
 
 fn project_directory(root: &Path) -> AppResult<(File, DirectoryId)> {
-    let failure =
-        |error: Error| AppError::context("读取项目目录占用状态失败", error.into()).at_path(root);
+    let failure = |error: Error| {
+        AppError::context("无法检查项目目录是否正被使用", error.into()).at_path(root)
+    };
     #[cfg(windows)]
     let directory = File::options()
         .access_mode(FILE_READ_ATTRIBUTES)
@@ -105,7 +106,9 @@ fn project_directory(root: &Path) -> AppResult<(File, DirectoryId)> {
     let directory = directory.map_err(failure)?;
     let metadata = directory.metadata().map_err(failure)?;
     if !metadata.is_dir() {
-        return Err(AppError::message("path.not_directory", "项目根必须是目录").at_path(root));
+        return Err(
+            AppError::message("path.not_directory", "请选择项目所在的文件夹").at_path(root),
+        );
     }
 
     #[cfg(windows)]
@@ -143,14 +146,15 @@ impl ProjectOwnership {
 /// Claims an already authorized directory. Local callers share the lease across threads.
 /// A competing process returns None. Identity and system errors remain distinct failures.
 pub(crate) fn try_claim_project(root: &Path) -> AppResult<Option<Arc<ProjectOwnership>>> {
-    let failure =
-        |error: Error| AppError::context("读取项目目录占用状态失败", error.into()).at_path(root);
+    let failure = |error: Error| {
+        AppError::context("无法检查项目目录是否正被使用", error.into()).at_path(root)
+    };
     #[cfg(windows)]
     let (_directory, id) = project_directory(root)?;
     #[cfg(unix)]
     let (directory, id) = project_directory(root)?;
     let mut owners = OWNERS.lock().map_err(|_| {
-        AppError::message("write.lock_poisoned", "项目目录占用登记不可用").at_path(root)
+        AppError::message("write.lock_poisoned", "无法锁定项目目录，请重新打开项目").at_path(root)
     })?;
     let registration = match owners.entry(id) {
         Entry::Occupied(existing) => existing.into_mut(),

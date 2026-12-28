@@ -35,7 +35,7 @@ export function useWorkspaceEntitySearch() {
       ready: (entries) => catalogs.set(sessionId, entries),
       error: (error) => {
         failed.add(sessionId);
-        feedback.error(error, '读取实体目录失败');
+        feedback.error(error, '读取可搜索的内容失败');
       },
       settled: () => pending.delete(sessionId),
     });

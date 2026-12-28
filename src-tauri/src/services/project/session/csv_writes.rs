@@ -144,7 +144,7 @@ impl CsvTableDraft {
                     let value = value.as_str().ok_or_else(|| {
                         AppError::message(
                             "csv.cell_requires_text",
-                            format!("CSV 字段 {key} 必须交付目标文字"),
+                            format!("CSV 字段 {key} 的值必须是文本"),
                         )
                     })?;
                     // The game only overwrites a duplicate key for cells physically present in this record.

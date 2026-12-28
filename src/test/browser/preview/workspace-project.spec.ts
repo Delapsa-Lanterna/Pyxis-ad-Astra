@@ -136,7 +136,7 @@ describe('complete browser workspace fixtures', () => {
     const register = () => workspace.invoke(label, 'register_window_save_receiver', { channel });
     const first = await register();
     const list = () => workspace.invoke('main', 'request_window_save', { receiver: label, request: { target, action: { kind: 'list' } } });
-    const pending = expect(list()).rejects.toThrow('保存窗口已释放');
+    const pending = expect(list()).rejects.toThrow('处理保存的窗口已关闭');
     const generation = await register();
     await pending;
     expect(generation).not.toBe(first);

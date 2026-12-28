@@ -44,7 +44,8 @@ export async function initializeWindowContext() {
 export function useWindowContext<K extends ManagedWindowContext['kind']>(kind: K) {
   return computed(() => {
     const current = context.value;
-    if (!current || current.kind !== kind) throw new AppError('窗口上下文与界面不匹配', { action: 'window-context' });
+    if (!current || current.kind !== kind)
+      throw new AppError('无法在这个窗口打开所选内容，请关闭窗口后重新打开', { action: 'window-context' });
     return readonly(current) as DeepReadonly<WindowContextFor<K>>;
   });
 }

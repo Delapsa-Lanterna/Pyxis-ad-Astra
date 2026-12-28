@@ -62,7 +62,7 @@ pub(crate) fn refresh_root_sources(
     {
         return Err(AppError::message(
             "reference.refresh_owner",
-            "请在来源 Mod 中刷新引用内容",
+            "请打开提供这些内容的 Mod 并刷新",
         ));
     }
     let core_sources = sources

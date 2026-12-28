@@ -19,7 +19,7 @@ const WINDOW_TIMEOUT: Duration = Duration::from_secs(5);
 fn unavailable() -> AppError {
     AppError::message(
         "bridge.window_unavailable",
-        "编辑器尚未就绪或已经重载，请稍后再试",
+        "编辑器正在加载或已重新打开，请稍后再试",
     )
 }
 
@@ -151,7 +151,7 @@ impl<'a, R: Runtime> EditorHold<'a, R> {
         if !state.waiting.is_empty() {
             return Err(AppError::message(
                 "bridge.window_timeout",
-                "等待桌面编辑器确认超时，请检查窗口状态",
+                "等待桌面编辑器响应超时，请检查编辑器窗口",
             ));
         }
         Ok(())

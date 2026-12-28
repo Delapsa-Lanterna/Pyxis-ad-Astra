@@ -253,7 +253,7 @@ export function createBrowserWorkspace(
     for (const [id, pending] of saveReplies) {
       if (pending.receiver !== label && pending.owner !== label) continue;
       saveReplies.delete(id);
-      pending.reject(new Error('保存窗口已释放'));
+      pending.reject(new Error('处理保存的窗口已关闭'));
     }
   }
   async function close(label: string, requested: T.CloseScope): Promise<T.CloseResult> {

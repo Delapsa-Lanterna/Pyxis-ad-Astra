@@ -11,9 +11,9 @@ export function parseJsonInput<T extends JsonInputShape>(raw: string, shape: T):
       return value;
     }) as JsonValue;
   } catch {
-    return { kind: 'error', message: 'JSON 输入未完成，请修正后提交' };
+    return { kind: 'error', message: 'JSON 格式有误，请检查引号、逗号和括号' };
   }
-  if (nonFinite) return { kind: 'error', message: 'JSON 数值必须为有限数值' };
+  if (nonFinite) return { kind: 'error', message: 'JSON 中的数字超出了可表示的范围' };
   if (shape === 'array' && !Array.isArray(parsed)) return { kind: 'error', message: '请输入 JSON 数组' };
   if (shape === 'object' && (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)))
     return { kind: 'error', message: '请输入 JSON 对象' };

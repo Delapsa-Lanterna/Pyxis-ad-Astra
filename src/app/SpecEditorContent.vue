@@ -217,9 +217,7 @@ useManagedWindowRequests(async (request) => {
 });
 const closeParticipant = useWindowCloseParticipant({
   get content() {
-    return (
-      '这份' + { ship: '舰船', weapon: '武器', projectile: '弹体', system: '战术系统' }[kind] + '规格有未保存修改，关闭后将丢弃这些修改。'
-    );
+    return '这份' + { ship: '舰船', weapon: '武器', projectile: '弹体', system: '战术系统' }[kind] + '规格中未保存的修改';
   },
   dirty: draftDirty,
   title: '放弃未保存编辑？',
@@ -257,7 +255,7 @@ useWindowShortcuts({
 });
 
 onMounted(() => {
-  void closeParticipant.install().catch((error) => feedback.error(error, '登记关闭保护失败'));
+  void closeParticipant.install().catch((error) => feedback.error(error, '无法在关窗前检查未保存的修改'));
 });
 
 onUnmounted(() => {

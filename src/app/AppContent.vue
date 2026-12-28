@@ -201,7 +201,7 @@ const closeParticipant = useWindowCloseParticipant({
           (manifest) => scope.sessionIds.includes(manifest.sessionId) && draftSessions.hasUnsavedWorkForMod(manifest.modRoot),
         )
       : hasUnsavedMainWindowChanges.value,
-  content: '以下文档有未保存修改，关闭后将丢弃这些修改：',
+  content: '主窗口中未保存的修改',
   dirty: hasUnsavedMainWindowChanges,
   title: '放弃未保存修改并关闭？',
 });
@@ -262,6 +262,6 @@ onUnmounted(() => {
 });
 
 onMounted(() => {
-  void closeParticipant.install().catch((error) => feedback.error(error, '登记关闭保护失败'));
+  void closeParticipant.install().catch((error) => feedback.error(error, '无法在关窗前检查未保存的修改'));
 });
 </script>

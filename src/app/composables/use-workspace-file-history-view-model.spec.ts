@@ -173,7 +173,10 @@ describe('useWorkspaceFileHistoryViewModel', () => {
     const { value: viewModel } = mountSetup(useWorkspaceFileHistoryViewModel);
     viewModel.confirmClear();
     expect(mocks.feedback.confirmWarning).toHaveBeenCalledTimes(1);
-    await mocks.feedback.confirmWarning.mock.calls[0]![0].onConfirm();
+    const prompt = mocks.feedback.confirmWarning.mock.calls[0]![0];
+    expect(prompt.content).toMatch(/1 条撤销记录.*无法恢复.*文件.*保留/);
+    expect(fileHistory.getHistoryStacks('C:/mods/alpha').undoStack).toHaveLength(1);
+    await prompt.onConfirm();
     expect(fileHistory.getHistoryStacks('C:/mods/alpha').undoStack).toHaveLength(0);
     expect(mocks.feedback.success).toHaveBeenCalledWith('文件历史已清空', { paths: ['a'] });
   });

@@ -116,7 +116,7 @@ fn missing_source<'a>(
     {
         return Err(AppError::message(
             "write.recovery_content_missing",
-            "缺失表格的完整文件基线尚未载入",
+            "原表格文件已丢失，编辑器没有完整的副本可用于恢复",
         )
         .at_path(Path::new(&session.manifest.mod_root).join(relative)));
     }
@@ -199,7 +199,7 @@ pub(crate) fn ensure_session_table_rows(session: &mut ProjectSession, key: &str)
     if table.missing_baseline {
         return Err(AppError::message(
             "write.recovery_content_missing",
-            "缺失表格的完整文件基线尚未载入",
+            "原表格文件已丢失，编辑器没有完整的副本可用于恢复",
         )
         .at_path(Path::new(&session.manifest.mod_root).join(&table.path)));
     }

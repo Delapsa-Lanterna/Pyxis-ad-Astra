@@ -131,19 +131,19 @@ impl Report<'_> {
                 Some((
                     "error",
                     "mission.identity_invalid",
-                    "战役 ID 无法定位有效目录。",
+                    "找不到与战役 ID 匹配的文件夹。",
                 ))
             } else if conflicts.len() > 1 {
                 Some((
                     "error",
                     "mission.identity_duplicate",
-                    "多条战役记录指向同一目录，无法唯一定位描述文件。",
+                    "多个战役指向同一个文件夹，无法确定描述文件属于哪个战役。",
                 ))
             } else if directory != id {
                 Some((
                     "warning",
                     "mission.identity_whitespace",
-                    "战役记录保留原始 ID，描述文件按去除首尾空白后的目录定位。",
+                    "查找描述文件时会忽略战役 ID 两端的空白，表格中仍保留原 ID。",
                 ))
             } else {
                 None
@@ -328,7 +328,7 @@ pub(crate) fn validate_records(session_id: &str, input: &Value) -> AppResult<Val
     {
         return Err(AppError::message(
             "reference.changed",
-            "校验期间项目内容或引用来源已变化，请刷新来源",
+            "检查时项目或引用的文件有变化，请刷新后重新检查",
         ));
     }
     drop(current);

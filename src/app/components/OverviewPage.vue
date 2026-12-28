@@ -30,8 +30,8 @@
       <ModOpeningFailureList :failures="workspace.modOpeningFailureList" @dismiss-failure="workspace.clearModOpeningFailure" />
 
       <section v-if="!workspace.hasWorkspaceContext" class="overview-empty-state empty-state ui-text-muted ui-layout-grid ui-text-normal">
-        <h1 class="page-title">选择一个 Starsector / Mod 目录</h1>
-        <p class="empty-state-description ui-text-muted ui-text-reset">打开游戏目录，或打开一个 Mod 目录。</p>
+        <h1 class="page-title">选择 Starsector 游戏目录或 Mod 目录</h1>
+        <p class="empty-state-description ui-text-muted ui-text-reset">打开游戏目录可以查看其中的所有 Mod。</p>
         <div class="overview-empty-actions action-group">
           <n-button size="large" @click="beginCreateMod">创建新 Mod</n-button>
           <n-button size="large" :loading="openingDirectory" @click="$emit('import-mod')">打开目录</n-button>
@@ -53,11 +53,9 @@
       <div class="create-mod-dialog ui-layout-grid">
         <p class="create-mod-target ui-text-small ui-text-wrap ui-text-reset ui-text-soft">目标目录：{{ createModDestinationText }}</p>
         <p class="create-mod-hint ui-text-small ui-text-wrap ui-text-reset ui-text-muted">
-          将创建 `mod_info.json` 与标准空目录；不会预置 CSV 或 spec 文件。
+          将创建 mod_info.json 和一组空文件夹。表格和规格文件可稍后添加。
         </p>
-        <FieldRow label="Mod ID"
-          ><n-input v-model:value="createModTemplate.id" autofocus placeholder="英文标识，例如 example_mod"
-        /></FieldRow>
+        <FieldRow label="Mod ID"><n-input v-model:value="createModTemplate.id" autofocus placeholder="例如 example_mod" /></FieldRow>
         <FieldRow label="名称"><n-input v-model:value="createModTemplate.name" placeholder="显示名称" /></FieldRow>
         <FieldRow label="版本号"><n-input v-model:value="createModTemplate.version" /></FieldRow>
         <FieldRow label="适用游戏版本"><n-input v-model:value="createModTemplate.gameVersion" /></FieldRow>

@@ -90,13 +90,13 @@ pub struct SourceSubscription {
 fn roots() -> AppResult<MutexGuard<'static, SourceRoots>> {
     ROOTS
         .lock()
-        .map_err(|_| AppError::message("source.watch_lock", "来源监听状态不可用"))
+        .map_err(|_| AppError::message("source.watch_lock", "无法读取文件监听状态"))
 }
 impl SourceRoot {
     fn pending(&self) -> AppResult<MutexGuard<'_, SourceRootState>> {
         self.pending
             .lock()
-            .map_err(|_| AppError::message("source.watch_lock", "来源监听状态不可用"))
+            .map_err(|_| AppError::message("source.watch_lock", "无法读取文件监听状态"))
     }
     fn record(&self, event: NotifyResult<Event>) {
         self.record_from(event, None);
@@ -217,10 +217,9 @@ impl SourceRoot {
                 return Ok(());
             }
             if pending.openings > 0 || pending.first.is_none() {
-                pending = self
-                    .changed
-                    .wait(pending)
-                    .map_err(|_| AppError::message("source.watch_lock", "来源监听等待失败"))?;
+                pending = self.changed.wait(pending).map_err(|_| {
+                    AppError::message("source.watch_lock", "等待文件监听结果时出错")
+                })?;
                 continue;
             }
             let deadline = (pending.first.expect("pending batch") + MAX_WAIT)
@@ -230,7 +229,7 @@ impl SourceRoot {
                 pending = self
                     .changed
                     .wait_timeout(pending, deadline - now)
-                    .map_err(|_| AppError::message("source.watch_lock", "来源监听等待失败"))?
+                    .map_err(|_| AppError::message("source.watch_lock", "等待文件监听结果时出错"))?
                     .0;
                 continue;
             }
@@ -283,7 +282,7 @@ pub fn configure(enabled: bool) -> AppResult<Vec<String>> {
             pending = root
                 .changed
                 .wait(pending)
-                .map_err(|_| AppError::message("source.watch_lock", "来源监听等待失败"))?;
+                .map_err(|_| AppError::message("source.watch_lock", "等待文件监听结果时出错"))?;
         }
         drop(pending);
         drop(watcher);
@@ -353,7 +352,8 @@ pub fn subscribe(root: &Path, deliver: fn(SourceChangeBatch)) -> AppResult<Sourc
     *root
         .worker
         .lock()
-        .map_err(|_| AppError::message("source.watch_lock", "来源监听状态不可用"))? = Some(worker);
+        .map_err(|_| AppError::message("source.watch_lock", "无法读取文件监听状态"))? =
+        Some(worker);
     registered.roots.insert(key, Arc::downgrade(&root));
     Ok(SourceSubscription {
         root,
@@ -402,12 +402,12 @@ impl SourceSubscription {
             .root
             .worker
             .lock()
-            .map_err(|_| AppError::message("source.watch_lock", "来源监听状态不可用"))?
+            .map_err(|_| AppError::message("source.watch_lock", "无法读取文件监听状态"))?
             .take()
         {
-            worker
-                .join()
-                .map_err(|_| AppError::message("source.watch_worker_failed", "来源监听结束失败"))?;
+            worker.join().map_err(|_| {
+                AppError::message("source.watch_worker_failed", "停止监听文件变化时出错")
+            })?;
         }
         let mut registered = roots()?;
         let key = windows_path_key(&self.root.path);

@@ -64,7 +64,7 @@ pub(super) fn enqueue_source_batch(batch: SourceChangeBatch) {
         let mut lanes = SOURCE_BATCHES
             .0
             .lock()
-            .map_err(|_| AppError::message("source.watch_lock", "来源监听状态不可用"))?;
+            .map_err(|_| AppError::message("source.watch_lock", "无法读取文件监听状态"))?;
         if let Some(Some(queued)) = lanes.get_mut(&key) {
             queued.batch.record_creations(batch.created);
             queued.batch.paths.extend(batch.paths);
@@ -121,12 +121,12 @@ pub(super) fn wait_source_batches(root: &str) -> AppResult<()> {
     let mut lanes = SOURCE_BATCHES
         .0
         .lock()
-        .map_err(|_| AppError::message("source.watch_lock", "来源监听状态不可用"))?;
+        .map_err(|_| AppError::message("source.watch_lock", "无法读取文件监听状态"))?;
     while lanes.contains_key(&windows_path_key(root)) {
         lanes = SOURCE_BATCHES
             .1
             .wait(lanes)
-            .map_err(|_| AppError::message("source.watch_lock", "来源监听等待失败"))?;
+            .map_err(|_| AppError::message("source.watch_lock", "等待文件监听结果时出错"))?;
     }
     Ok(())
 }
@@ -253,7 +253,7 @@ pub fn set_window_core_subscription(label: &str, game: Option<&str>) -> AppResul
     state
         .windows
         .get_mut(label)
-        .ok_or_else(|| AppError::message("source.watch_closed", "来源窗口已释放"))?
+        .ok_or_else(|| AppError::message("source.watch_closed", "监听文件的窗口已关闭"))?
         .core_root = game.map(str::to_string);
     if let Some(subscription) = &subscription
         && let Some(delivery) = state
@@ -276,7 +276,7 @@ pub fn retain_source_watch(
 ) -> AppResult<()> {
     let mut watched = SOURCE_WATCHES
         .lock()
-        .map_err(|_| AppError::message("source.watch_lock", "来源监听状态不可用"))?;
+        .map_err(|_| AppError::message("source.watch_lock", "无法读取文件监听状态"))?;
     subscription.activate()?;
     let previous = watched.insert(
         owner,
@@ -300,20 +300,20 @@ pub fn retry_source_watch(label: &str, root: &str) -> AppResult<()> {
     }) {
         return Err(AppError::message(
             "source.watch_scope",
-            "来源监听不属于当前窗口",
+            "当前窗口没有监听这个目录",
         ));
     }
     publish_source_status(root, SourceSyncState::Scanning, None)?;
     let result = (|| {
         let watched = SOURCE_WATCHES
             .lock()
-            .map_err(|_| AppError::message("source.watch_lock", "来源监听状态不可用"))?;
+            .map_err(|_| AppError::message("source.watch_lock", "无法读取文件监听状态"))?;
         watched
             .values()
             .find(|subscription| {
                 windows_path_key(subscription.watch.root()) == windows_path_key(root)
             })
-            .ok_or_else(|| AppError::message("source.watch_closed", "来源监听已释放"))?
+            .ok_or_else(|| AppError::message("source.watch_closed", "已停止监听这个目录"))?
             .watch
             .retry()
     })();
@@ -329,7 +329,7 @@ pub fn retry_source_watch(label: &str, root: &str) -> AppResult<()> {
 pub(super) fn release_source_watch(owner: &str) -> AppResult<()> {
     let subscription = SOURCE_WATCHES
         .lock()
-        .map_err(|_| AppError::message("source.watch_lock", "来源监听状态不可用"))?
+        .map_err(|_| AppError::message("source.watch_lock", "无法读取文件监听状态"))?
         .remove(owner);
     finish_source_release(subscription)
 }
@@ -341,7 +341,7 @@ fn finish_source_release(subscription: Option<RootSubscription>) -> AppResult<()
     if let Some(root) = root {
         let watched = SOURCE_WATCHES
             .lock()
-            .map_err(|_| AppError::message("source.watch_lock", "来源监听状态不可用"))?;
+            .map_err(|_| AppError::message("source.watch_lock", "无法读取文件监听状态"))?;
         let retained = watched.values().any(|subscription| {
             windows_path_key(subscription.watch.root()) == windows_path_key(&root)
         });
@@ -360,7 +360,7 @@ pub(super) fn publish_source_status(
 ) -> AppResult<()> {
     let registered_source = SOURCE_WATCHES
         .lock()
-        .map_err(|_| AppError::message("source.watch_lock", "来源监听状态不可用"))?
+        .map_err(|_| AppError::message("source.watch_lock", "无法读取文件监听状态"))?
         .values()
         .find(|subscription| windows_path_key(subscription.watch.root()) == windows_path_key(root))
         .map(|subscription| subscription.source);
@@ -739,9 +739,8 @@ fn consume_core_source(batch: &SourceChangeBatch, reads: &SourceReadBatch) -> Ap
             .collect::<Vec<_>>();
         jobs.into_iter()
             .map(|job| {
-                job.join().map_err(|_| {
-                    AppError::message("source.refresh_failed", "原版来源更新任务失败")
-                })?
+                job.join()
+                    .map_err(|_| AppError::message("source.refresh_failed", "更新原版数据失败"))?
             })
             .collect::<AppResult<Vec<_>>>()
     })?;

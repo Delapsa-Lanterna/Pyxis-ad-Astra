@@ -54,7 +54,7 @@ function overviewBreakdown(manifest: ProjectManifest): WorkspaceModOverviewBreak
 }
 
 function coreResourceText(manifest: ProjectManifest | null | undefined): string {
-  if (!manifest?.coreAvailable) return '未找到可用于贴图、Schema 和引用回退的 starsector-core';
+  if (!manifest?.coreAvailable) return '找不到 starsector-core，无法读取原版贴图、字段和引用内容';
   return manifest.starsectorRoot ? gameCoreDirectoryPath(manifest.starsectorRoot) : '已找到 starsector-core';
 }
 

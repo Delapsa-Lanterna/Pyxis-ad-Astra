@@ -85,7 +85,7 @@ pub(super) fn verified_project_versions(
     if let Some(path) = new_source(session, boundary)? {
         return Err(AppError::message(
             "write.version_conflict",
-            format!("发现新的来源，请刷新后重试：{}", path.display()),
+            format!("发现新增的文件或文件夹，请刷新后重试：{}", path.display()),
         )
         .at_path(&path));
     }

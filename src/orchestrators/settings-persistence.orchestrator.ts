@@ -183,7 +183,7 @@ export async function flushSettings(): Promise<void> {
       failure = null;
       throw error;
     }
-    if (life !== generation) throw new AppError('设置保存生命周期已变化', { action: 'settings-close' });
+    if (life !== generation) throw new AppError('保存设置时应用状态发生变化，请检查设置是否已保存', { action: 'settings-close' });
     if (pending !== queue) continue;
     const snapshot = useSettingsStore().settingsSnapshot();
     if (stableStringify(snapshot) === saved) return;

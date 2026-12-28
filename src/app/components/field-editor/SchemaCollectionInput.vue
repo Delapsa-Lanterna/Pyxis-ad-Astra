@@ -415,7 +415,7 @@ function remove(row: Row) {
   publish(next, edit);
 }
 function validateName(row: Row | null, name: string) {
-  return name !== row?.key && usedNames.value.has(name) ? '名称重复或为保留名称' : null;
+  return name !== row?.key && usedNames.value.has(name) ? '此名称已被使用或属于保留名称，请换一个名称' : null;
 }
 function rename(row: Row, update: SchemaFieldUpdate) {
   row = rows.value.find((current) => current.id === row.id)!;

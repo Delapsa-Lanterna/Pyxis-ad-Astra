@@ -857,7 +857,7 @@ fn add_faction_blueprint_metadata(
             tag.clone(),
             SourceTokenMetadata {
                 label: format!("{faction_name}蓝图"),
-                description: Some(format!("由势力 {faction_name} 推导的蓝图标签。")),
+                description: Some(format!("根据势力 {faction_name} 的配置生成的蓝图标签。")),
             },
         );
     }

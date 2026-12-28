@@ -59,7 +59,7 @@ pub(in crate::services::project) fn entity_definition(
         .iter()
         .find(|definition| definition.kind == kind)
         .ok_or_else(|| {
-            AppError::message("entity.kind_unknown", format!("未注册的实体种类: {kind:?}"))
+            AppError::message("entity.kind_unknown", format!("不支持的内容类型: {kind:?}"))
         })
 }
 

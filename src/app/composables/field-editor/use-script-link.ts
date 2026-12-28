@@ -36,10 +36,10 @@ export function useScriptCreation(feedback: AppFeedback = useAppFeedback()) {
       const [created] = await openCodeEditor({ sessionId, modRoot, files: [], script });
       if (!created) return;
       if (created.diagnostic) throw created.diagnostic;
-      if (!created.javaType) throw new AppError('新建脚本缺少类名');
+      if (!created.javaType) throw new AppError('脚本已创建，但未能取得类名。请检查脚本并手动关联');
       const name = created.javaType;
       if (disposed || !accept(name)) feedback.info('已创建 ' + name + '，原字段已变化，请手动关联', { paths: [created.path] });
-      else feedback.success('已将 ' + name + ' 填入配置草稿');
+      else feedback.success('已将 ' + name + ' 填入配置，保存后生效');
     } catch (error) {
       feedback.error(error, '创建并关联 Java 脚本失败');
     } finally {

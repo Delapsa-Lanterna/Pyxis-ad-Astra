@@ -26,7 +26,7 @@ fn scan_game_overview_root(starsector_root: &Path) -> GameOverviewData {
                 .join("starsector-core")
                 .to_string_lossy()
                 .to_string(),
-            message: "缺少 starsector-core，原版资源回退不可用".to_string(),
+            message: "找不到 starsector-core，无法使用原版资源".to_string(),
             edit_target: None,
         });
     }
@@ -41,7 +41,7 @@ fn scan_game_overview_root(starsector_root: &Path) -> GameOverviewData {
                             code: "io.unexpected".to_string(),
                             location: None,
                             path: mods_dir.to_string_lossy().to_string(),
-                            message: format!("读取 mods 目录项失败: {error}"),
+                            message: format!("无法读取 mods 中的文件或文件夹: {error}"),
                             edit_target: None,
                         });
                         continue;
@@ -53,7 +53,7 @@ fn scan_game_overview_root(starsector_root: &Path) -> GameOverviewData {
                         code: error.code().to_string(),
                         location: error.location().cloned(),
                         path: mod_root.to_string_lossy().to_string(),
-                        message: format!("Mod 路径使用链接或不可读取，已跳过: {error}"),
+                        message: format!("Mod 目录是链接或无法读取，已跳过: {error}"),
                         edit_target: None,
                     });
                     continue;
@@ -187,7 +187,7 @@ fn append_duplicate_id_warnings(mods: &[GameModSummary], warnings: &mut Vec<Game
                     column: None,
                 }),
                 path: summary.mod_root.clone(),
-                message: format!("重复 Mod id: {}", summary.id),
+                message: format!("多个 Mod 使用相同的 Mod ID {}", summary.id),
                 edit_target: summary.has_mod_info.then(|| GameWarningEditTarget {
                     mod_root: summary.mod_root.clone(),
                     path: Path::new(&summary.mod_root)
@@ -292,7 +292,7 @@ mod tests {
             overview
                 .warnings
                 .iter()
-                .any(|w| w.message.contains("重复 Mod id"))
+                .any(|w| w.message.contains("Mod ID") && w.message.contains("dup"))
         );
         let duplicates: Vec<_> = overview
             .warnings

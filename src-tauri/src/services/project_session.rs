@@ -79,7 +79,7 @@ impl DesktopProject {
         *self = Self::Expired;
         AppError::message(
             "session.root_changed",
-            "项目目录已更换，请重新启动桌面协作会话",
+            "项目目录已更换，请重新连接桌面编辑器",
         )
     }
 

@@ -11,10 +11,12 @@
         </div>
       </div>
       <div class="reference-order ui-control-border ui-content-surface-muted dialog-group">
-        <p><b>依赖此 Mod 的项目</b><br />{{ dependents || '已加载的项目中暂无依赖方' }}</p>
+        <p><b>哪些 Mod 依赖它</b><br />{{ dependents || '已打开的 Mod 中没有其他 Mod 依赖它' }}</p>
         <template v-if="order">
           <p><b>字段查找顺序</b> · 使用第一个匹配项<br />{{ order.lookup.join(' → ') }}</p>
-          <p><b>同路径 JSON 合并顺序</b> · 只叠加前序引用，按文件规则合并<br />{{ order.layers.join(' → ') }}</p>
+          <p>
+            <b>同路径 JSON 合并顺序</b> · 只合并原版和排在当前 Mod 之前的引用，最后应用当前 Mod 的内容<br />{{ order.layers.join(' → ') }}
+          </p>
         </template>
       </div>
     </div>

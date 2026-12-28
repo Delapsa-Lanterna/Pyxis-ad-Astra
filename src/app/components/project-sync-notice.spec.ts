@@ -142,13 +142,13 @@ describe('write synchronization notice', () => {
       sessionId: 's1',
       diagnostic: {
         code: 'io.unexpected',
-        message: '已恢复 1/3 个文件步骤\n待恢复:\nM:/mod/data/hulls/a.ship',
+        message: '已完成 1/3 步\n仍需恢复的路径：\nM:/mod/data/hulls/a.ship',
         location: { path: 'M:/mod/data/hulls/a.ship', line: null, column: null },
       },
     });
     return flushPromises().then(() => {
       expect(wrapper.text()).toContain('M:/mod/data/hulls/a.ship');
-      expect(wrapper.text()).toContain('已恢复 1/3 个文件步骤');
+      expect(wrapper.text()).toContain('已完成 1/3 步');
       expect(wrapper.findAll('details')).toHaveLength(2);
       wrapper.unmount();
     });

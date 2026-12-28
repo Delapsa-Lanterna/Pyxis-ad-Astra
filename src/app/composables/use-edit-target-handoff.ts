@@ -13,13 +13,15 @@ export function useEditTargetHandoff(feedback: AppFeedback) {
       if (commands.closePrepared) return;
       const captured = deepClone(commands.editTargets);
       registration = commands.trackCloseAction(
-        registration.then(() => updateEditTargetRegistration(captured)).catch((error) => feedback.error(error, '登记编辑目标失败')),
+        registration
+          .then(() => updateEditTargetRegistration(captured))
+          .catch((error) => feedback.error(error, '无法同步各窗口正在编辑的文件')),
       );
     },
     { immediate: true },
   );
   onScopeDispose(() => {
     stop();
-    void registration.then(() => updateEditTargetRegistration([])).catch((error) => feedback.error(error, '释放编辑目标失败'));
+    void registration.then(() => updateEditTargetRegistration([])).catch((error) => feedback.error(error, '结束编辑时出错'));
   });
 }

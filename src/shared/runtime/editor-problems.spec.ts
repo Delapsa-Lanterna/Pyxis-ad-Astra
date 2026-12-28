@@ -174,7 +174,7 @@ describe('shared editor problems', () => {
     expect(wrapper.findAll('section').map((item) => item.find('strong').text())).toEqual([
       '无法保存 (1)',
       '当前文件提醒 (2)',
-      '来源诊断 (800)',
+      '其他文件中的问题 (800)',
     ]);
     expect(wrapper.findAll('li').map((item) => item.text())).toEqual(['Invalid', '已有 · Missing', '本次修改 · Check']);
     const toggle = wrapper.get('button');

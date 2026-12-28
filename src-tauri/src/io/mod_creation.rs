@@ -22,7 +22,7 @@ pub(crate) fn create_new_mod(
     id: &str,
     mod_info_text: &str,
 ) -> AppResult<PathBuf> {
-    let parent = FsRootBoundary::new(parent_directory, "Mod 父目录")?;
+    let parent = FsRootBoundary::new(parent_directory, "存放 Mod 的目录")?;
     write_recovery::require_writable_directory(parent.root())?;
     ensure_mod_id_is_available(parent.root(), id)?;
     let mod_root = parent.resolve_relative(id, "新建 Mod 目录")?;
@@ -34,7 +34,7 @@ pub(crate) fn create_new_mod(
     }
     fs::create_dir(&mod_root).map_err(|error| {
         AppError::context(
-            format!("创建 Mod 根目录失败 ({})", mod_root.display()),
+            format!("创建 Mod 目录失败 ({})", mod_root.display()),
             error.into(),
         )
     })?;
@@ -49,12 +49,12 @@ pub(crate) fn create_new_mod(
 }
 
 fn populate_mod_template(mod_root: &Path, mod_info_text: &str) -> AppResult<PathBuf> {
-    let boundary = FsRootBoundary::new(mod_root, "新建 Mod 根目录")?;
+    let boundary = FsRootBoundary::new(mod_root, "新建的 Mod 目录")?;
     for relative_directory in TEMPLATE_DIRECTORIES {
         let path = boundary.resolve_relative(relative_directory, "新建 Mod 模板目录")?;
         fs::create_dir_all(&path).map_err(|error| {
             AppError::context(
-                format!("创建 Mod 模板目录失败 ({})", path.display()),
+                format!("创建 Mod 的子目录失败 ({})", path.display()),
                 error.into(),
             )
         })?;
@@ -67,18 +67,18 @@ fn populate_mod_template(mod_root: &Path, mod_info_text: &str) -> AppResult<Path
 fn ensure_mod_id_is_available(parent: &Path, id: &str) -> AppResult<()> {
     for entry in fs::read_dir(parent).map_err(|error| {
         AppError::context(
-            format!("读取 Mod 父目录失败 ({})", parent.display()),
+            format!("无法读取存放 Mod 的目录 ({})", parent.display()),
             error.into(),
         )
     })? {
         let entry = entry.map_err(|error| {
             AppError::context(
-                format!("读取 Mod 目录项失败 ({})", parent.display()),
+                format!("无法列出目录中的 Mod ({})", parent.display()),
                 error.into(),
             )
         })?;
         let path = entry.path();
-        validate_walk_entry(&path, "Mod 父目录")?;
+        validate_walk_entry(&path, "存放 Mod 的目录")?;
         if !path.is_dir() || path.file_name().is_some_and(|name| name == id) {
             continue;
         }
@@ -92,7 +92,7 @@ fn ensure_mod_id_is_available(parent: &Path, id: &str) -> AppResult<()> {
         if mod_id(&info.content.to_json()?).is_some_and(|candidate| candidate == id) {
             return Err(AppError::message(
                 "mod_creation.id_exists",
-                format!("Mod ID 已存在于父目录: {id}"),
+                format!("Mod ID {id} 已被 {} 使用，请换一个 ID", path.display()),
             ));
         }
     }
@@ -185,7 +185,7 @@ mod tests {
             .unwrap_err()
             .to_string();
 
-        assert!(error.contains("Mod ID 已存在"));
+        assert!(error.contains("demo_mod") && error.contains("other_folder"));
         parent.close().unwrap();
     }
 

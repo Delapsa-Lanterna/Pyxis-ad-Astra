@@ -18,7 +18,7 @@ pub fn create_mod(
             (mods_directory, Some(root))
         }
         NewModDestination::Directory { parent_directory } => {
-            let parent = FsRootBoundary::new(Path::new(&parent_directory), "Mod 父目录")?
+            let parent = FsRootBoundary::new(Path::new(&parent_directory), "存放 Mod 的目录")?
                 .root()
                 .to_path_buf();
             (parent, None)

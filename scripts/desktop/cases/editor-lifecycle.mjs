@@ -290,7 +290,7 @@ async function crossEditorLifecycle(app, fixture, check) {
           await dialog.getByLabel('文件原编码').click();
           await page.locator('.n-base-select-option').filter({ hasText: 'Windows-1252' }).click();
         }
-        await dialog.getByRole('button', { name: '转换并写回', exact: true }).click();
+        await dialog.getByRole('button', { name: '转换并保存', exact: true }).click();
         const expected = recovery ? 'café\r\n' : '中文\r\n';
         await page.locator('.app-toast-content').filter({ hasText: '已转码为 UTF-8' }).waitFor();
         assert.equal(await readFile(path, 'utf8'), expected);

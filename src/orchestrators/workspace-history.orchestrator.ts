@@ -94,9 +94,9 @@ async function replayWorkspaceFileHistory(
         result.sessionUpdates.some((update) => update.modRoot === plan.modRoot)
       )
         tables.selectRowByKey(tableTarget, null);
-      feedback.success(`文件历史已${plan.actionText}`, { paths: plan.entry.paths });
+      feedback.success(`已${plan.actionText}文件操作`, { paths: plan.entry.paths });
     } catch (error) {
-      feedback.error(error, `${plan.actionText}文件历史失败`, { paths: plan.entry.paths });
+      feedback.error(error, `${plan.actionText}文件操作失败`, { paths: plan.entry.paths });
     }
   });
   return true;
@@ -113,5 +113,5 @@ function confirmFileHistoryReplay(feedback: AppFeedback, plan: FileHistoryReplay
 
 function renderConfirmContent(entry: FileHistoryEntrySummary, action: string) {
   const paths = entry.paths;
-  return dialogBody(action + ' "' + entry.label + '"，将直接写回以下 ' + paths.length + ' 个路径：', dialogFiles(paths));
+  return dialogBody(action + ' "' + entry.label + '" 会直接改动磁盘上的文件。涉及 ' + paths.length + ' 个路径：', dialogFiles(paths));
 }

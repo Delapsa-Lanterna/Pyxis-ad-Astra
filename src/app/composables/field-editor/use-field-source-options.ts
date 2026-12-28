@@ -93,7 +93,7 @@ export function useFieldSourceOptions(args: {
         },
         error: (error) => {
           loadedOptions.value = [];
-          feedback.error(error, '加载字段来源失败');
+          feedback.error(error, '读取字段的可选值失败');
 
           if (required) throw error;
         },

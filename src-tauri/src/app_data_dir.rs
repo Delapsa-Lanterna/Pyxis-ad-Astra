@@ -45,7 +45,8 @@ pub(crate) fn recovery_directory(_root: &Path) -> AppResult<PathBuf> {
     let local = env::var_os("LOCALAPPDATA")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from);
-    let base = local.ok_or_else(|| AppError::message("recovery.storage", "本机应用目录不可用"))?;
+    let base =
+        local.ok_or_else(|| AppError::message("recovery.storage", "无法访问本机应用数据目录"))?;
     Ok(base.join(&*IDENTIFIER).join("recovery"))
 }
 

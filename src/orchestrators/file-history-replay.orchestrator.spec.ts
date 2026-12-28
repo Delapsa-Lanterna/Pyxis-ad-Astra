@@ -1,6 +1,7 @@
 import type * as FileHistoryServiceModule from '@/services/file-history.service';
 import { savedWriteFixture } from '@/test/fixtures/write-result';
 import { createPinia, setActivePinia } from 'pinia';
+import { mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppFeedback, CommittedFileChange, FileHistoryEntrySummary, WriteResult, FileHistorySnapshot } from '@/shared/types';
 
@@ -160,9 +161,15 @@ describe('authoritative file history replay', () => {
 
   it('rejects changed session and changed history targets before writing', async () => {
     const plan = createFileReplayPlan(project(), 'undo', root)!;
-    await expect(executeFileReplayPlan(plan, project('s2'))).rejects.toMatchObject({ action: 'execute-file-history-replay' });
+    await expect(executeFileReplayPlan(plan, project('s2'))).rejects.toMatchObject({
+      action: 'execute-file-history-replay',
+      message: expect.stringContaining('重新打开文件历史'),
+    });
     useFileHistoryStore().applySnapshot(root, { revision: 2, undoStack: [entry(2)], redoStack: [] });
-    await expect(executeFileReplayPlan(plan, project())).rejects.toMatchObject({ action: 'execute-file-history-replay' });
+    await expect(executeFileReplayPlan(plan, project())).rejects.toMatchObject({
+      action: 'execute-file-history-replay',
+      message: expect.stringContaining('文件历史已更新'),
+    });
     expect(mocks.replayFileChangeSet).not.toHaveBeenCalled();
   });
 
@@ -171,8 +178,14 @@ describe('authoritative file history replay', () => {
     expect(await replayWorkspaceFileUndo(project(), tables(), messages)).toBe(true);
     expect(mocks.loadFileHistory).toHaveBeenCalledWith('s1', root);
     expect(mocks.replayFileChangeSet).not.toHaveBeenCalled();
-    await (messages.confirmWarning as ReturnType<typeof vi.fn>).mock.calls[0]![0].onConfirm();
-    expect(messages.success).toHaveBeenCalledWith('文件历史已撤销', { paths: ['C:/mods/alpha/notes.txt'] });
+    const prompt = (messages.confirmWarning as ReturnType<typeof vi.fn>).mock.calls[0]![0];
+    const dialog = mount({ render: prompt.content });
+    expect(dialog.text()).toContain('saved file');
+    expect(dialog.text()).toContain('磁盘');
+    expect(dialog.findAll('code').map((item) => item.text())).toEqual(entry().paths);
+    dialog.unmount();
+    await prompt.onConfirm();
+    expect(messages.success).toHaveBeenCalledWith('已撤销文件操作', { paths: ['C:/mods/alpha/notes.txt'] });
   });
   it('keeps the requested Mod when navigation changes during the history read', async () => {
     const projects = useProjectStore();
@@ -203,7 +216,7 @@ describe('authoritative file history replay', () => {
     const messages = feedback();
     await replayWorkspaceFileRedo(project(), tables(), messages);
     await (messages.confirmWarning as ReturnType<typeof vi.fn>).mock.calls[0]![0].onConfirm();
-    expect(messages.error).toHaveBeenCalledWith(expect.anything(), '重做文件历史失败', { paths: ['C:/mods/alpha/notes.txt'] });
+    expect(messages.error).toHaveBeenCalledWith(expect.anything(), '重做文件操作失败', { paths: ['C:/mods/alpha/notes.txt'] });
   });
 
   it('finishes the captured replay after switching to a different Mod during confirmation', async () => {
@@ -230,7 +243,7 @@ describe('authoritative file history replay', () => {
     expect(mocks.acceptContent).toHaveBeenCalledWith(root, result, 's1', 'undo');
     expect(table.selectRowByKey).not.toHaveBeenCalled();
     expect(workspace.activeSessionId).toBe('s2');
-    expect(messages.success).toHaveBeenCalledExactlyOnceWith('文件历史已撤销', { paths: ['C:/mods/alpha/notes.txt'] });
+    expect(messages.success).toHaveBeenCalledExactlyOnceWith('已撤销文件操作', { paths: ['C:/mods/alpha/notes.txt'] });
   });
 
   it('uses the backend snapshot to reject a stale empty projection', async () => {

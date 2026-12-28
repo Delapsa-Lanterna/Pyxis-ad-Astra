@@ -50,7 +50,7 @@ export function useAppLifecycleAssembly(feedback: WindowFeedback) {
   });
   const closing = provideWindowCloseState({ requestClose, createParticipant: useAppCloseParticipant });
   const modSave = createModSaveCoordinator(feedback, () => closing.value);
-  void modSave.ready.catch((error) => feedback.error(error, '登记 Mod 保存入口失败'));
+  void modSave.ready.catch((error) => feedback.error(error, '无法启用整个 Mod 的保存功能'));
   useWindowShortcuts({ commands: { saveMod: () => void modSave.saveCurrentMod() } });
   onScopeDispose(modSave.dispose);
   return closing;

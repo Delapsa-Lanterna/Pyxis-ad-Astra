@@ -51,7 +51,7 @@ impl CloseTask {
         {
             return Err(AppError::message(
                 "window.close_save_conflict",
-                "关联目标已在其他窗口打开，请先关闭对应窗口，再保存并关闭。",
+                "另一个窗口正打开关联文件。请先关闭那个窗口，再选择保存全部并关闭。",
             ));
         }
         Ok(())
@@ -75,7 +75,7 @@ pub fn close_displaced(
             return result.and_then(|_| {
                 Err(AppError::message(
                     "window.target_unsaved",
-                    "目标窗口交接已取消",
+                    "已取消切换编辑窗口",
                 ))
             });
         }
@@ -118,7 +118,7 @@ static OPERATIONS: LazyLock<Mutex<BTreeMap<u64, Arc<CloseTask>>>> = LazyLock::ne
 static READY: LazyLock<(Mutex<BTreeMap<String, bool>>, Condvar)> = LazyLock::new(Default::default);
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 fn poisoned() -> AppError {
-    AppError::message("lifecycle.state_poisoned", "关闭状态不可用")
+    AppError::message("lifecycle.state_poisoned", "无法检查窗口能否关闭")
 }
 pub fn ready(label: &str) -> AppResult<()> {
     READY
@@ -342,7 +342,7 @@ fn execute_close(
     if owner != "main" && scope != CloseScope::Window {
         return Err(AppError::message(
             "lifecycle.owner_mismatch",
-            "关闭范围不属于当前窗口",
+            "请从对应的窗口执行关闭操作",
         ));
     }
     if let CloseScope::Sessions { session_ids } = &mut scope {

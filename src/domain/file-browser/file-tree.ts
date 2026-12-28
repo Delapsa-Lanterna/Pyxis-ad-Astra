@@ -17,7 +17,7 @@ const sizeFormat = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
 
 export function fileType(entry: Pick<FileEntry, 'name' | 'kind'>) {
   if (entry.kind === 'directory') return '文件夹';
-  if (entry.kind === 'restricted') return '受限条目';
+  if (entry.kind === 'restricted') return '无法访问';
   const dot = entry.name.lastIndexOf('.');
   return dot > 0 && dot < entry.name.length - 1 ? entry.name.slice(dot + 1).toUpperCase() + ' 文件' : '文件';
 }

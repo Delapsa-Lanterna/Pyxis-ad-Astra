@@ -18,11 +18,11 @@ use std::path::Path;
 const PAGE_BYTES: usize = 4 * 1024 * 1024;
 
 fn invalid() -> AppError {
-    AppError::message("recovery.invalid", "核对参数无效，请重新读取第一页")
+    AppError::message("recovery.invalid", "无法读取这页结果，请从第一页重新检查")
 }
 
 fn stale() -> AppError {
-    AppError::message("recovery.stale", "写入记录或磁盘内容已变化，请重新核对")
+    AppError::message("recovery.stale", "中断记录或文件已变化，请重新检查")
 }
 
 fn digest(value: &str) -> bool {
@@ -367,7 +367,7 @@ pub(crate) fn acknowledge(
     if matches!(first.operation, RecoveryOperation::Unsupported) {
         return Err(AppError::message(
             "recovery.unsupported",
-            "请使用兼容此记录的版本核对",
+            "请用兼容这份中断记录的星界罗盘版本检查文件",
         ));
     }
     approve()?;

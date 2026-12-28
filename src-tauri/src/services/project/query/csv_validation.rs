@@ -310,8 +310,12 @@ pub fn query_csv_validation(
 }
 
 fn archive_classes(bytes: &[u8]) -> AppResult<BTreeSet<Vec<u8>>> {
-    let invalid =
-        || AppError::message("csv.script_archive_invalid", "脚本 JAR 的 ZIP 目录无法解析");
+    let invalid = || {
+        AppError::message(
+            "csv.script_archive_invalid",
+            "无法读取脚本 JAR 中的文件列表",
+        )
+    };
     // Central entry names allow one metadata-only pass without inflating class bytecode.
     let tail = bytes.len().saturating_sub(65557);
     let end = tail

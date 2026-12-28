@@ -241,7 +241,7 @@ impl DirectoryPublication {
         boundary.resolve_absolute(&self.area, "directory cleanup")?;
         if self.displaced && !committed {
             return Err(
-                AppError::message("write.original_retained", "原目录仍保留在临时位置")
+                AppError::message("write.original_retained", "原文件夹仍保存在临时目录中")
                     .at_path(self.area.join("original")),
             );
         }

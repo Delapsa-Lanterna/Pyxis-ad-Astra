@@ -134,8 +134,8 @@ export function useWorkspaceNavigationActions() {
           { modRoot: request.modRoot, page: 'code-location' },
         );
       },
-      (error) => feedback.error(error, '接收代码定位失败'),
-    ).catch((error) => feedback.error(error, '登记代码定位失败'));
+      (error) => feedback.error(error, '无法跳转到代码指定的位置'),
+    ).catch((error) => feedback.error(error, '无法启用从代码跳转到配置的功能'));
     return () => {
       active = false;
       void stop.then((dispose) => dispose?.());

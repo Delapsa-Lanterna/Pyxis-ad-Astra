@@ -249,7 +249,7 @@ fn saves() -> AppResult<MutexGuard<'static, ProjectSaves>> {
     SAVES
         .0
         .lock()
-        .map_err(|_| AppError::message("write.queue_poisoned", "保存队列不可用"))
+        .map_err(|_| AppError::message("write.queue_poisoned", "暂时无法处理保存请求"))
 }
 fn wait_changed(
     guard: MutexGuard<'static, ProjectSaves>,
@@ -257,7 +257,7 @@ fn wait_changed(
     SAVES
         .1
         .wait(guard)
-        .map_err(|_| AppError::message("write.queue_poisoned", "保存队列不可用"))
+        .map_err(|_| AppError::message("write.queue_poisoned", "暂时无法处理保存请求"))
 }
 fn root_key(root: &str) -> AppResult<String> {
     Ok(windows_path_key(
@@ -356,7 +356,7 @@ pub fn enqueue_save(
     if !windows::accepts_save_request(label, session_id, close_operation_id)? {
         return Err(AppError::message(
             "write.scope_closing",
-            "所属窗口或项目正在关闭",
+            "这个窗口或项目正在关闭",
         ));
     }
     register_task(label, request_id, root, session_id, TaskKind::Save)
@@ -440,7 +440,10 @@ pub fn execute_queued<T: Serialize>(
         }
         if saves.progress(task).abandoned {
             saves.finish(&task.root);
-            return Err(AppError::message("write.abandoned", "所属项目保存已结束"));
+            return Err(AppError::message(
+                "write.abandoned",
+                "这个项目的保存操作已结束",
+            ));
         }
         let progress = saves.progress(task);
         (
@@ -634,7 +637,7 @@ fn wait_retry(task: &SaveTask, error: &AppError) -> AppResult<()> {
         saves = wait_changed(saves)?;
     }
     if saves.progress(task).abandoned {
-        let abandoned = AppError::message("write.recovery_abandoned", "已按用户选择结束保存恢复");
+        let abandoned = AppError::message("write.recovery_abandoned", "已停止处理上次未完成的保存");
         return Err(match error.committed_stage() {
             Some(stage) => AppError::Committed {
                 stage,
@@ -696,7 +699,10 @@ fn confirm_sources(task: &SaveTask, paths: Vec<String>) -> AppResult<()> {
     saves.offer_confirmation(task)?;
     loop {
         if saves.progress(task).abandoned {
-            return Err(AppError::message("write.abandoned", "所属项目保存已结束"));
+            return Err(AppError::message(
+                "write.abandoned",
+                "这个项目的保存操作已结束",
+            ));
         }
         if let Some(accepted) = saves
             .progress(task)
@@ -708,7 +714,10 @@ fn confirm_sources(task: &SaveTask, paths: Vec<String>) -> AppResult<()> {
             return if accepted {
                 Ok(())
             } else {
-                Err(AppError::message("write.cancelled", "已取消重建缺失来源"))
+                Err(AppError::message(
+                    "write.cancelled",
+                    "已取消重新创建缺失的文件",
+                ))
             };
         }
         saves = wait_changed(saves)?;
@@ -729,7 +738,7 @@ pub fn resolve_sources(
         if confirmation.responder.as_deref() != Some(label) {
             return Err(AppError::message(
                 "write.confirmation_owner",
-                "来源确认不属于当前请求窗口",
+                "请在发起保存的窗口中确认是否重新创建文件",
             ));
         }
         confirmation.accepted = Some(accepted);

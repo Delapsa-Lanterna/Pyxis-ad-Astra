@@ -113,9 +113,9 @@ async function transcodeReference(
           { label: 'Windows-1252', value: 'windows-1252' },
         ]),
         `按 ${encoding.value === 'gb18030' ? 'GBK / GB18030' : 'Windows-1252'} 读取这个文件，并写回 UTF-8。`,
-        '转换记录进入文件历史，可通过对应文件操作撤销。',
+        '这会替换原文件。转换后可在文件历史中撤销。',
       ),
-    choices: [{ label: '转换并写回', value: 'convert', type: 'warning' }],
+    choices: [{ label: '转换并保存', value: 'convert', type: 'warning' }],
     cancelText: '返回',
   });
   if (choice === null || !accepting()) return;

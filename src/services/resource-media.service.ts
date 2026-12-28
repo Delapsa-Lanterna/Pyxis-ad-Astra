@@ -135,7 +135,7 @@ function dispatch(items: QueuedMedia[]) {
             (item, index) => !sameResourceRef(item, resources[index]!) || (item.dataUrl !== null && typeof item.dataUrl !== 'string'),
           )
         )
-          throw new AppError('资源批量查询返回内容与请求不一致', { action: 'query-resource-data-urls' });
+          throw new AppError('读取结果与所选资源不符，请重新加载', { action: 'query-resource-data-urls' });
         const failures = result.entries.flatMap((item) => (item.error ? [item.error] : []));
         const error = failures.length ? new MediaReadError(failures) : null;
         batch.forEach((item, index) => {

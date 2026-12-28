@@ -15,7 +15,7 @@ export async function pickFileDialog(options: { defaultPath?: string; title: str
 export async function pickEditorSpecFile(): Promise<string | null> {
   const picked = await open({
     multiple: false,
-    title: '选择 spec 文件',
+    title: '选择规格文件',
   });
   if (!picked || Array.isArray(picked)) return null;
   return picked;

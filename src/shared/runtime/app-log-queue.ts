@@ -77,7 +77,7 @@ export function createAppLogQueue() {
   function record(entry: AppLogEntry) {
     if (!enabled(entry.level)) return;
     if (pending.length + sending >= 4096) {
-      stop('日志待写记录达到 4096 条，记录已停止', 1);
+      stop('积压了 4096 条日志，已停止记录。请重启应用以恢复日志记录', 1);
       return;
     }
     pending.push({

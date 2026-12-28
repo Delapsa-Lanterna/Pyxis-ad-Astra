@@ -134,9 +134,9 @@ pub enum AppError {
     JavaAnalysis(#[source] JavaAnalysisError),
     #[error("{}", .0.message)]
     JavaRequest(Box<AnalysisError>),
-    #[error("实体目标已存在")]
+    #[error("同名文件或相同 ID 的记录已存在")]
     EntityTargetExists { target: Box<EntityEditTarget> },
-    #[error("保存来源缺失，需要确认重建")]
+    #[error("原文件已不存在，请确认是否重新创建")]
     SaveSourcesMissing { paths: Vec<String> },
 }
 

@@ -174,7 +174,7 @@ pub fn flush_native_logs(app: &AppHandle) -> AppResult<()> {
         stop_app_log(
             app,
             "native",
-            "日志待写记录达到 4096 条，记录已停止".into(),
+            "积压了 4096 条日志，已停止记录。请重启应用以恢复日志记录".into(),
             dropped,
         )?;
     }
@@ -472,7 +472,7 @@ fn rotate_log_file(log_directory: &Path, settings: &LogSettings) -> AppResult<()
     let destination = log_directory.join(format!("{LOG_FILE}.1"));
     fs::rename(&path, &destination).map_err(|error| {
         AppError::context(
-            format!("轮转日志失败，目标 {}", destination.display()),
+            format!("更换日志文件失败，目标 {}", destination.display()),
             error.into(),
         )
         .at_path(&path)

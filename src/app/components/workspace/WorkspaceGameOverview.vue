@@ -32,9 +32,9 @@
     </div>
 
     <div v-if="overview.mods.length === 0" class="game-overview-empty ui-layout-shrink ui-control-border ui-content-surface ui-layout-grid">
-      <h2 class="game-overview-empty-title ui-text-soft ui-text-reset ui-text-normal ui-text-small">没有发现可识别 Mod</h2>
+      <h2 class="game-overview-empty-title ui-text-soft ui-text-reset ui-text-normal ui-text-small">未找到可打开的 Mod</h2>
       <p class="game-overview-empty-description ui-text-muted ui-text-small ui-text-reset">
-        已打开游戏目录，但 `mods` 目录下没有包含 `mod_info.json` 的 Mod。
+        请检查 mods 目录下的各个 Mod 文件夹是否包含可读取的 mod_info.json。
       </p>
       <div class="game-overview-actions action-group">
         <n-button size="small" @click="$emit('create-mod')">创建新 Mod</n-button>

@@ -50,7 +50,7 @@ impl<'a> HullReferenceResolver<'a> {
             if !seen.insert(current.clone()) {
                 return Err(AppError::message(
                     "skin.base_cycle",
-                    format!("循环船体皮肤引用: {id}"),
+                    format!("舰船皮肤 {id} 的引用形成了循环"),
                 ));
             }
             if field == "hullName"

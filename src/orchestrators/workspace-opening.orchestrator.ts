@@ -114,7 +114,7 @@ export async function openCreatedWorkspaceMod(created: CreatedMod): Promise<Open
 
   const loaded = await openModProject(created.modRoot, created.starsectorRoot, afterOpenView);
   if (!loaded) return null;
-  if (loaded.alreadyLoaded) throw new AppError(`新建 Mod 已意外存在于工作区：${loaded.displayName}`, { action: 'open-created-mod' });
+  if (loaded.alreadyLoaded) throw new AppError(`新建的 Mod 已在工作区中：${loaded.displayName}`, { action: 'open-created-mod' });
   return { modName: loaded.displayName, warnings: loaded.warnings };
 }
 

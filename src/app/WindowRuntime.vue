@@ -39,7 +39,7 @@ watch(
   (message) => {
     if (message)
       feedback.warning({
-        userMessage: '日志记录已停止；下次启动应用后恢复。',
+        userMessage: '日志已停止记录。请检查日志目录和磁盘空间，再重启应用。',
         diagnostic: { code: 'log.recording_stopped', message, location: null },
       });
   },

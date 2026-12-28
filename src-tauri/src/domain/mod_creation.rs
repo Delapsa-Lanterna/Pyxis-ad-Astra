@@ -51,18 +51,22 @@ pub(crate) fn render_initial_mod_info(template: &ValidatedNewModTemplate) -> App
 
 fn normalize_mod_id(value: &str) -> AppResult<String> {
     let normalized = value.trim();
-    if normalized.is_empty()
-        || normalized.len() > MAX_MOD_ID_LENGTH
-        || !normalized
-            .bytes()
-            .enumerate()
-            .all(|(index, byte)| is_mod_id_byte(byte, index == 0))
+    let error = |message: &str| AppError::message("mod_creation.id_invalid", message);
+    if normalized.is_empty() {
+        return Err(error("请填写 Mod ID"));
+    }
+    if normalized.encode_utf16().count() > MAX_MOD_ID_LENGTH {
+        return Err(error(&format!(
+            "Mod ID 最多可填 {MAX_MOD_ID_LENGTH} 个字符"
+        )));
+    }
+    if !normalized
+        .bytes()
+        .enumerate()
+        .all(|(index, byte)| is_mod_id_byte(byte, index == 0))
     {
-        return Err(AppError::message(
-            "mod_creation.id_invalid",
-            format!(
-                "Mod ID 必须以英文或数字开头，只能使用英文、数字、 .、_、-，且不超过 {MAX_MOD_ID_LENGTH} 个字符"
-            ),
+        return Err(error(
+            "Mod ID 请用英文字母或数字开头，后面只能用英文字母、数字、点、下划线和连字符",
         ));
     }
     Ok(normalized.to_string())

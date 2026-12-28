@@ -130,7 +130,8 @@ it('drops expired reads and recovers after a visible failure using the new sessi
   const { value: viewer } = mountSetup(() => useWorkspaceEntityRelations(() => ({ ...entry, sessionId: id.value })));
   await flushPromises();
   try {
-    expect(viewer.status.value).toContain('读取');
+    expect(viewer.status.value).toContain('正在查找关联和使用位置');
+    expect(viewer.failed.value).toBe(false);
     const project = useProjectStore();
     project.removeProjectManifest(own.modRoot);
     project.registerProjectManifest(sessionUpdateFixture('second', own.modRoot).content.manifest);
@@ -138,9 +139,12 @@ it('drops expired reads and recovers after a visible failure using the new sessi
     await flushPromises();
     expect(api.error).toHaveBeenCalledOnce();
     expect(viewer.failed.value).toBe(true);
+    expect(viewer.status.value).toMatch(/查找.*使用位置.*失败/);
     viewer.retry();
     await flushPromises();
     expect(viewer.result.value!.current.project.sessionId).toBe('second');
+    expect(viewer.status.value).toBe('');
+    expect(viewer.failed.value).toBe(false);
     release([]);
     await flushPromises();
     expect(viewer.result.value!.links).toHaveLength(2);

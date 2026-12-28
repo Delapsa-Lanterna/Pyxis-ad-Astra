@@ -73,7 +73,7 @@ export function useWorkspaceFileHistoryViewModel() {
     const context = { paths: [...undoStack.value, ...redoStack.value].flatMap((entry) => entry.paths) };
     feedback.confirmWarning({
       title: '清空文件历史？',
-      content: `清空 ${String(modData.modInfo?.name ?? modData.modRoot)} 的 ${[undoStack.value.length ? undoStack.value.length + ' 条撤销记录' : '', redoStack.value.length ? redoStack.value.length + ' 条重做记录' : ''].filter(Boolean).join('和')}。磁盘文件保留当前内容。\n\n${modData.modRoot}`,
+      content: `清空 ${String(modData.modInfo?.name ?? modData.modRoot)} 的 ${[undoStack.value.length ? undoStack.value.length + ' 条撤销记录' : '', redoStack.value.length ? redoStack.value.length + ' 条重做记录' : ''].filter(Boolean).join('和')}。这些记录清空后无法恢复，磁盘文件会保留当前内容。\n\n${modData.modRoot}`,
       actionText: '清空历史',
       onConfirm: async () => {
         try {

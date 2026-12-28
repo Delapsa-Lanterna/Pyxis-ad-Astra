@@ -49,7 +49,7 @@
           </div>
         </template>
 
-        <div v-else class="nav-empty-hint ui-text-muted ui-text-small">从顶部选择一个 Mod 页签以查看内容。</div>
+        <div v-else class="nav-empty-hint ui-text-muted ui-text-small">选择上方的 Mod 标签即可查看内容。</div>
       </aside>
     </div></Transition
   >

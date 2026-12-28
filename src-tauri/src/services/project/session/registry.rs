@@ -179,7 +179,7 @@ pub(crate) fn ensure_desktop_project(id: &str, root: &str, expected: [u8; 24]) -
     if registered.ownership.as_ref().map(|owner| owner.identity()) != Some(expected) {
         return Err(AppError::message(
             "session.root_changed",
-            "桌面项目与已授权目录不一致，请重新启动桌面协作会话",
+            "桌面打开的项目与授权目录不一致，请重新连接桌面编辑器",
         ));
     }
     ensure_project_session_mod_root(id, root)
@@ -211,7 +211,7 @@ pub(super) fn lock_content_ready_session(
     if session.content_pending {
         return Err(AppError::message(
             "session.content_pending",
-            "项目已写盘，等待会话内容同步",
+            "文件已保存，正在更新编辑器中的内容",
         ));
     }
     Ok(session)

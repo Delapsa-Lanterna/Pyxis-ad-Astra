@@ -48,7 +48,7 @@ pub fn hold_session_openings() -> AppResult<SessionOpeningPause> {
     CLOSING.store(true, Ordering::Release);
     let guard = OPENINGS.write().map_err(|_| {
         CLOSING.store(false, Ordering::Release);
-        AppError::message("session.opening_poisoned", "会话建立状态不可用")
+        AppError::message("session.opening_poisoned", "无法检查项目是否已打开")
     })?;
     Ok(SessionOpeningPause { _guard: guard })
 }
@@ -61,7 +61,7 @@ fn opening_error<T>(error: &TryLockError<T>) -> AppError {
             AppError::message("bridge.busy", "项目正在打开或写入，请稍后再试")
         }
         TryLockError::Poisoned(_) => {
-            AppError::message("session.opening_poisoned", "会话建立状态不可用")
+            AppError::message("session.opening_poisoned", "无法检查项目是否已打开")
         }
     }
 }
@@ -167,7 +167,7 @@ impl NestedProjects {
             {
                 return Err(AppError::message(
                     "project.nested_mod",
-                    "路径涉及已打开的子项目，请先关闭子项目并重新审阅修改",
+                    "这个目录中还有已打开的项目。请先关闭这些项目，再重新检查修改",
                 )
                 .at_path(Path::new(path)));
             }
@@ -256,7 +256,7 @@ fn register_session(
     }
     let _opening = OPENINGS
         .read()
-        .map_err(|_| AppError::message("session.opening_poisoned", "会话建立状态不可用"))?;
+        .map_err(|_| AppError::message("session.opening_poisoned", "无法检查项目是否已打开"))?;
     if CLOSING.load(Ordering::Acquire) {
         return Err(AppError::message(
             "session.application_closing",

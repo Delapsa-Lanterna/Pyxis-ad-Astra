@@ -97,7 +97,8 @@ describe('workspace navigation controls', () => {
     try {
       const summary = () => view.get('.reference-order').text();
       expect(view.get('[role=status]').text()).toBe('引用顺序已生效');
-      expect(summary()).toContain('已加载的项目中暂无依赖方');
+      expect(summary()).toContain('已打开的 Mod 中没有其他 Mod 依赖它');
+      expect(summary()).toMatch(/JSON.*只.*排在.*之前/);
       expect(summary()).toContain('Navigation → one → two → 原版');
       expect(summary()).toContain('原版 → one → Navigation');
       workspace.moveMod('M:/two', 'M:/navigation', false);

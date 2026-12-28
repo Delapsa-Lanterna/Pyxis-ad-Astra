@@ -256,7 +256,7 @@ pub(in crate::services::project) fn accepted_core_versions(
     game: &str,
     paths: &BTreeSet<String>,
 ) -> AppResult<Vec<FileVersion>> {
-    let changed = || AppError::message("reference.changed", "读取期间原版来源已变化，请重新查询");
+    let changed = || AppError::message("reference.changed", "读取时原版文件已变化，请重新查询");
     let key = core_cache_key(game)?;
     let directory = io::project_directory_identity(&core_dir(game)?)?;
     let handle = current_core_cache(&key, directory)?.ok_or_else(changed)?;
@@ -324,7 +324,7 @@ pub(in crate::services::project) fn verified_data_version(
         let path = sources.root().join(relative);
         return Err(AppError::message(
             "write.version_conflict",
-            format!("原版来源已变化，请刷新后重试：{}", path.display()),
+            format!("原版文件已变化，请刷新后重试：{}", path.display()),
         )
         .at_path(&path));
     }

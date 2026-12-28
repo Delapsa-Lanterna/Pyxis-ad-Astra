@@ -15,7 +15,7 @@
         :aria-controls="sourceList"
         @click="expanded = !expanded"
       >
-        <strong>来源诊断 ({{ group.items.length }})</strong>
+        <strong>其他文件中的问题 ({{ group.items.length }})</strong>
         <span class="ui-text-muted">不影响本次保存 · {{ expanded ? '收起' : '展开' }}</span>
       </button>
       <strong v-else>{{ group.kind === 'error' ? '无法保存' : '当前文件提醒' }} ({{ group.items.length }})</strong>
@@ -29,7 +29,7 @@
           :key="fieldProblemKey(issue)"
           role="button"
           tabindex="0"
-          title="点击定位到对应位置"
+          title="点击查看问题位置"
           class="ui-control-pointer"
           @click="$emit('locate', issue)"
           @keydown.enter="$emit('locate', issue)"

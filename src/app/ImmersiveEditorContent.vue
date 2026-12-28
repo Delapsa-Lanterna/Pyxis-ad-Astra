@@ -164,7 +164,7 @@ const closeParticipant = useWindowCloseParticipant({
   dirty,
   title: '关闭沉浸式编辑器？',
   get content() {
-    return label + ' ' + joint.currentTarget.value!.id + ' 有未保存草稿或尚在输入的内容，关闭后将丢弃这些编辑。';
+    return label + ' ' + joint.currentTarget.value!.id + ' 中未保存的修改';
   },
 });
 function closeWindow() {

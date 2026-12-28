@@ -266,7 +266,7 @@ pub(crate) fn execute_save_action(mut action: SaveAction) -> AppResult<WriteResu
         ),
         SaveAction::SaveEditorSpec(input) => (
             json_result(&transaction, content::write_spec_request(&input)?)?,
-            "保存编辑器规格",
+            "保存规格文件",
         ),
         SaveAction::SaveTextFile(input) => (
             json_result(
@@ -277,7 +277,7 @@ pub(crate) fn execute_save_action(mut action: SaveAction) -> AppResult<WriteResu
         ),
         SaveAction::SaveTextBatch(input) => (
             json_result(&transaction, text_file_editing::save_text_batch(input)?)?,
-            "保存文本批次",
+            "批量保存文本文件",
         ),
         SaveAction::TranscodeFileToUtf8(input) => (
             json_result(
@@ -296,20 +296,18 @@ pub(crate) fn execute_save_action(mut action: SaveAction) -> AppResult<WriteResu
         ),
         SaveAction::SaveJointEdit(input) => (
             json_result(&transaction, joint_edit::save_joint_edit(&input)?)?,
-            "联合保存",
+            "保存关联文件",
         ),
         SaveAction::SaveModInfo(input) => (config_entity::save_mod_info(&input)?, "保存 Mod 信息"),
         SaveAction::SaveIndexedConfigEntity(input) => {
-            (config_entity::write_indexed_request(input)?, "保存配置实体")
+            (config_entity::write_indexed_request(input)?, "保存配置项")
         }
-        SaveAction::CreateIndexedConfigEntity(input) => (
-            config_entity::create_indexed_request(input)?,
-            "创建配置实体",
-        ),
-        SaveAction::DeleteIndexedConfigEntity(input) => (
-            config_entity::delete_indexed_request(input)?,
-            "删除配置实体",
-        ),
+        SaveAction::CreateIndexedConfigEntity(input) => {
+            (config_entity::create_indexed_request(input)?, "创建配置项")
+        }
+        SaveAction::DeleteIndexedConfigEntity(input) => {
+            (config_entity::delete_indexed_request(input)?, "删除配置项")
+        }
         SaveAction::SaveVariantEntity(input) => {
             (json_file::write_variant_request(&input)?, "保存装配")
         }
@@ -338,7 +336,7 @@ pub(crate) fn execute_save_action(mut action: SaveAction) -> AppResult<WriteResu
         ),
         SaveAction::RecreateJsonSources(input) => (
             json_result(&transaction, json_recovery::restore_source_request(&input)?)?,
-            "重新创建 JSON 来源",
+            "重建缺失的 JSON 文件",
         ),
         SaveAction::SaveMiscConfig(input) => {
             (misc_config::write_misc_request(&input)?, "保存杂项配置")

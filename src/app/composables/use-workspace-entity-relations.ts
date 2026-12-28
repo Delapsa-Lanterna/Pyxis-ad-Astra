@@ -136,7 +136,7 @@ export function useWorkspaceRecords(getSession: () => string, select: () => Enti
             },
             error: (error) => {
               failed.value = true;
-              feedback.error(error, '读取实体字段失败');
+              feedback.error(error, '查找关联和使用位置失败');
             },
             settled: () => {
               pending.value = false;
@@ -160,9 +160,9 @@ export function useWorkspaceRecords(getSession: () => string, select: () => Enti
       : workspace.referenceStatus === 'pending'
         ? '正在应用引用顺序'
         : pending.value
-          ? '正在读取实体字段'
+          ? '正在查找关联和使用位置'
           : failed.value
-            ? '读取实体字段失败'
+            ? '查找关联和使用位置失败'
             : '',
   );
   return {

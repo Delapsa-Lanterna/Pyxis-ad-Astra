@@ -19,9 +19,9 @@ export function createDefaultNewModTemplate(): NewModTemplate {
 
 export function validateNewModTemplate(template: NewModTemplate): string | null {
   const id = template.id.trim();
-  if (!MOD_ID_RE.test(id) || id.length > MAX_MOD_ID_LENGTH) {
-    return `Mod ID 必须以英文或数字开头，只能使用英文、数字、 .、_、-，且不超过 ${MAX_MOD_ID_LENGTH} 个字符`;
-  }
+  if (!id) return '请填写 Mod ID';
+  if (id.length > MAX_MOD_ID_LENGTH) return `Mod ID 最多可填 ${MAX_MOD_ID_LENGTH} 个字符`;
+  if (!MOD_ID_RE.test(id)) return 'Mod ID 请用英文字母或数字开头，后面只能用英文字母、数字、点、下划线和连字符';
   return (
     validateSingleLineText(template.name, 'Mod 名称', MAX_MOD_NAME_LENGTH) ??
     validateSingleLineText(template.version, 'Mod 版本号', MAX_MOD_VERSION_LENGTH) ??

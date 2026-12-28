@@ -21,7 +21,7 @@ static SOURCES: LazyLock<Mutex<ReferenceSources>> = LazyLock::new(Default::defau
 fn state() -> AppResult<MutexGuard<'static, ReferenceSources>> {
     SOURCES
         .lock()
-        .map_err(|_| AppError::message("reference.lock_poisoned", "引用来源状态不可用"))
+        .map_err(|_| AppError::message("reference.lock_poisoned", "无法读取引用的 Mod 信息"))
 }
 fn advance(state: &mut ReferenceSources, publisher: Option<&str>) {
     // Consecutive writes by one source keep its original input revision. A change of
@@ -167,18 +167,18 @@ impl ReferenceSnapshot {
         snapshot.csv_tables = self
             .tables
             .lock()
-            .map_err(|_| AppError::message("reference.lock_poisoned", "引用表格状态不可用"))?
+            .map_err(|_| AppError::message("reference.lock_poisoned", "无法读取引用的表格信息"))?
             .clone();
         let result = query(&mut snapshot)?;
         if snapshot.source_versions != self.session.source_versions {
             return Err(AppError::message(
                 "reference.changed",
-                "引用来源已变化，请等待同步",
+                "引用的 Mod 已变化，请等同步完成再试",
             ));
         }
         self.tables
             .lock()
-            .map_err(|_| AppError::message("reference.lock_poisoned", "引用表格状态不可用"))?
+            .map_err(|_| AppError::message("reference.lock_poisoned", "无法读取引用的表格信息"))?
             .extend(
                 snapshot
                     .csv_tables

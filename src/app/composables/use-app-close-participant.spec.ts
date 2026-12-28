@@ -175,6 +175,30 @@ describe('window close preparation', () => {
     guard.dispose();
     wrapper.unmount();
   });
+  it.each([true, false])('offers saving only for a group with known paths (can save = %s)', async (canSave) => {
+    const { guard, wrapper } = await setup();
+    const paths = canSave ? ['M:/second/table.csv'] : [];
+    for (const phase of ['hold', 'prepare', 'confirm'] as const)
+      await api.listener({
+        ...intent(phase),
+        scope: { kind: 'sessions', sessionIds: ['first', 'second'] },
+        documents: [
+          { label: 'first', paths: ['M:/first/data.json'] },
+          { label: 'second', paths },
+        ],
+      });
+    const prompt = api.choose.mock.calls[0]![0];
+    expect(prompt.choices.map((choice: { value: string }) => choice.value)).toEqual(canSave ? ['save', 'discard'] : ['discard']);
+    expect(prompt.title).toContain(canSave ? '保存修改' : '放弃');
+    const dialog = mount({ render: prompt.content });
+    expect(dialog.text()).toContain('M:/first/data.json');
+    expect(dialog.text()).toContain('second');
+    expect(dialog.text()).toContain(canSave ? '已经保存' : '继续编辑');
+    dialog.unmount();
+    await api.listener(intent('resume'));
+    guard.dispose();
+    wrapper.unmount();
+  });
   it('refuses a clean handoff of dirty content and a stale discard confirmation', async () => {
     const dirty = ref(true);
     const { guard, wrapper } = await setup(dirty);

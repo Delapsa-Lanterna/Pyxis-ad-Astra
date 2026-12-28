@@ -73,7 +73,7 @@ pub(super) struct Journal {
 fn storage(error: impl Display) -> AppError {
     AppError::message(
         "recovery.storage",
-        format!("无法访问本机的写入核对记录: {error}"),
+        format!("无法访问本机的中断记录: {error}"),
     )
 }
 
@@ -81,7 +81,7 @@ fn pending(root: &Path) -> AppError {
     AppError::message(
         "recovery.pending",
         format!(
-            "上次写入中断，请在此目录核对磁盘结果后再保存: {}",
+            "上次保存中断，请先检查这个目录中的文件再恢复保存: {}",
             root.display()
         ),
     )
@@ -89,10 +89,12 @@ fn pending(root: &Path) -> AppError {
 }
 
 fn record_folder(root: &Path) -> AppResult<PathBuf> {
-    let location = LOCATION.get().ok_or_else(|| storage("未设置核对目录"))?;
+    let location = LOCATION
+        .get()
+        .ok_or_else(|| storage("尚未设置存放中断记录的目录"))?;
     let folder = io::canonical_path(&location(root)?, "recovery storage").map_err(storage)?;
     if root.starts_with(&folder) {
-        return Err(storage("项目与核对记录目录重叠"));
+        return Err(storage("项目目录和中断记录目录不能相同或相互包含"));
     }
     Ok(folder)
 }
@@ -106,7 +108,7 @@ pub(crate) fn require_writable_directory(root: &Path) -> AppResult<()> {
 fn record_path(root: &Path, identity: [u8; 24]) -> AppResult<PathBuf> {
     let folder = record_folder(root)?;
     if folder.starts_with(root) {
-        return Err(storage("项目与核对记录目录重叠"));
+        return Err(storage("项目目录和中断记录目录不能相同或相互包含"));
     }
     Ok(folder.join(format!("{}.json", encode(identity))))
 }
@@ -117,7 +119,7 @@ pub(crate) fn has_record(root: &Path, identity: [u8; 24]) -> AppResult<bool> {
         Ok(metadata) => {
             io::validate_walk_metadata(&path, &metadata, "recovery record").map_err(storage)?;
             if !metadata.is_file() {
-                return Err(storage("核对记录路径不是文件"));
+                return Err(storage("存放中断记录的位置不是文件"));
             }
             Ok(true)
         }
@@ -170,14 +172,17 @@ impl RecordHandle {
             Err(error)
                 if error.kind() == ErrorKind::WouldBlock || error.raw_os_error() == Some(32) =>
             {
-                return Err(AppError::message("project.busy", "项目正在写入或核对中"));
+                return Err(AppError::message(
+                    "project.busy",
+                    "这个项目正在保存或检查文件，请稍后再试",
+                ));
             }
             Err(error) => return Err(storage(error)),
         };
         let meta = handle.file.metadata().map_err(storage)?;
         io::validate_walk_metadata(path, &meta, "recovery record").map_err(storage)?;
         if !meta.is_file() || meta.len() > MAX_RECORD {
-            return Err(storage("核对记录类型或大小异常"));
+            return Err(storage("中断记录的类型或大小异常"));
         }
         Ok(Some(handle))
     }
@@ -189,7 +194,7 @@ impl RecordHandle {
             .read_to_end(&mut bytes)
             .map_err(storage)?;
         if bytes.len() as u64 > MAX_RECORD {
-            return Err(storage("核对记录超出大小限制"));
+            return Err(storage("中断记录过大"));
         }
         Ok(bytes)
     }
@@ -270,12 +275,12 @@ impl Journal {
         };
         let bytes = serde_json::to_vec(&record)?;
         if bytes.len() as u64 > MAX_RECORD {
-            return Err(storage("核对记录超出大小限制"));
+            return Err(storage("中断记录过大"));
         }
         fs::create_dir_all(folder).map_err(storage)?;
         let boundary = FsRootBoundary::new(folder, "recovery storage").map_err(storage)?;
         if boundary.root() != folder {
-            return Err(storage("核对记录目录已变化"));
+            return Err(storage("存放中断记录的目录已变化"));
         }
         let mut handle = match RecordHandle::open(&target, true, true) {
             Ok(handle) => handle,
@@ -289,7 +294,7 @@ impl Journal {
         {
             return Err(match handle.retire() {
                 Ok(()) => storage(error),
-                Err(cleanup) => AppError::context(format!("准备核对记录失败: {error}"), cleanup),
+                Err(cleanup) => AppError::context(format!("创建中断记录失败: {error}"), cleanup),
             });
         }
         // Reserve our root first, then look for overlaps. A competing descendant
@@ -297,7 +302,7 @@ impl Journal {
         if let Err(error) = scope::require_disjoint(root, folder, Some(&target), changes) {
             return Err(match handle.retire() {
                 Ok(()) => error,
-                Err(cleanup) => AppError::context(format!("清理核对记录失败: {cleanup}"), error),
+                Err(cleanup) => AppError::context(format!("清理中断记录失败: {cleanup}"), error),
             });
         }
         Ok(Self {

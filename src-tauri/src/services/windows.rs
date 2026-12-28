@@ -402,7 +402,7 @@ impl WindowRegistry {
             .filter(|pending| pending.message.owner == label || pending.receiver == label)
         {
             pending.result.get_or_insert_with(|| {
-                Err(AppError::message("window.released", "保存窗口已释放").diagnostic())
+                Err(AppError::message("window.released", "处理保存的窗口已关闭").diagnostic())
             });
         }
     }
@@ -426,7 +426,10 @@ impl WindowRegistry {
             .values()
             .any(|held| held.guards_session(&request.target.session_id))
         {
-            return Err(AppError::message("bridge.busy", "项目正在接收外部写入"));
+            return Err(AppError::message(
+                "bridge.busy",
+                "其他程序正在修改这个项目，请稍后再试",
+            ));
         }
         let permitted = match &request.action {
             WindowSaveAction::Batch
@@ -468,14 +471,14 @@ impl WindowRegistry {
             }) {
                 return Err(AppError::message(
                     "window.save_target",
-                    "保存窗口的项目已变化",
+                    "发起保存的窗口已切换项目",
                 ));
             }
         }
         let generation = self
             .save_receivers
             .get(receiver)
-            .ok_or_else(|| AppError::message("window.released", "保存窗口尚未就绪"))?
+            .ok_or_else(|| AppError::message("window.released", "处理保存的窗口尚未准备好"))?
             .0;
         if let WindowSaveAction::Save { participant } = &request.action
             && (participant.handle.receiver != receiver
@@ -483,7 +486,7 @@ impl WindowRegistry {
         {
             return Err(AppError::message(
                 "window.released",
-                "保存窗口已变化，请重新保存",
+                "处理保存的窗口有变化，请检查文件后再保存",
             ));
         }
         self.request_sequence += 1;
@@ -569,7 +572,7 @@ impl WindowRegistry {
         let instance = self
             .instances
             .get(label)
-            .ok_or_else(|| AppError::message("window.released", "窗口已释放"))?;
+            .ok_or_else(|| AppError::message("window.released", "窗口已关闭"))?;
         Ok(ManagedWindowContext {
             kind: instance.input.kind(),
             label: label.into(),
@@ -601,7 +604,7 @@ impl WindowRegistry {
         let instance = self
             .instances
             .get_mut(label)
-            .ok_or_else(|| AppError::message("window.released", "窗口已释放"))?;
+            .ok_or_else(|| AppError::message("window.released", "窗口已关闭"))?;
         if instance.active.is_none()
             && self
                 .requests
@@ -622,7 +625,7 @@ impl WindowRegistry {
         let instance = self
             .instances
             .get_mut(label)
-            .ok_or_else(|| AppError::message("window.released", "窗口已释放"))?;
+            .ok_or_else(|| AppError::message("window.released", "窗口已关闭"))?;
         if instance
             .active
             .as_ref()
@@ -644,7 +647,7 @@ impl WindowRegistry {
     }
     fn fail(&mut self, label: &str, id: u64, diagnostic: ErrorDiagnostic) -> AppResult<()> {
         if !self.instances.contains_key(label) {
-            return Err(AppError::message("window.released", "窗口已释放"));
+            return Err(AppError::message("window.released", "窗口已关闭"));
         }
         if let Some(instance) = self.instances.get_mut(label)
             && instance
@@ -781,7 +784,7 @@ fn registry() -> AppResult<MutexGuard<'static, WindowRegistry>> {
     REGISTRY
         .0
         .lock()
-        .map_err(|_| AppError::message("window.registry_poisoned", "窗口登记状态不可用"))
+        .map_err(|_| AppError::message("window.registry_poisoned", "无法获取已打开的窗口列表"))
 }
 
 pub(crate) fn register_window_request(
@@ -792,7 +795,7 @@ pub(crate) fn register_window_request(
     if !request.input.matches(&request.identity) {
         return Err(AppError::message(
             "window.input_identity_mismatch",
-            "窗口输入与身份不匹配",
+            "要打开的内容与当前窗口不符，请重新打开窗口",
         ));
     }
     authorize_identity(&request.identity)?;
@@ -811,7 +814,7 @@ pub(crate) fn register_window_request(
         }) {
             return Err(AppError::message(
                 "window.scope_closing",
-                "窗口范围正在关闭",
+                "相关窗口正在关闭",
             ));
         }
         if let Some(owner) = state.reservation_owner(&key).cloned() {
@@ -1080,7 +1083,7 @@ pub fn await_window_request(owner: &str, id: u64) -> Result<WindowRequestReceipt
             }
         }
         state = REGISTRY.1.wait(state).map_err(|_| {
-            AppError::message("window.registry_poisoned", "窗口登记状态不可用").diagnostic()
+            AppError::message("window.registry_poisoned", "无法获取已打开的窗口列表").diagnostic()
         })?;
     }
 }
@@ -1156,7 +1159,7 @@ pub fn await_window_save(owner: &str, id: u64) -> Result<WindowSaveReply, ErrorD
             return result;
         }
         state = REGISTRY.1.wait(state).map_err(|_| {
-            AppError::message("window.registry_poisoned", "窗口登记状态不可用").diagnostic()
+            AppError::message("window.registry_poisoned", "无法获取已打开的窗口列表").diagnostic()
         })?;
     }
 }
@@ -1196,7 +1199,7 @@ pub fn update_edit_targets(label: &str, targets: Vec<EditWriteTarget>) -> AppRes
     }
     let mut state = registry()?;
     if label != "main" && !state.instances.contains_key(label) {
-        return Err(AppError::message("window.released", "编辑窗口已释放"));
+        return Err(AppError::message("window.released", "编辑窗口已关闭"));
     }
     if targets.is_empty() {
         state.edit_targets.remove(label);
@@ -1276,7 +1279,7 @@ pub fn reserve_edit_targets(
         focus_window(app, &conflict)?;
         return Err(AppError::message(
             "window.target_unsaved",
-            "编辑目标正在交接",
+            "正在切换编辑的文件，请稍后再试",
         ));
     }
     Ok(())
@@ -1303,7 +1306,7 @@ pub fn reserve_targets(
             focus_window(app, &conflict)?;
             return Err(AppError::message(
                 "window.target_unsaved",
-                "目标窗口有待保存内容，请先完成该窗口的编辑",
+                "另一个窗口有未保存的修改，请先处理那个窗口中的修改",
             ));
         }
         let mut seen = BTreeSet::new();
@@ -1347,7 +1350,7 @@ pub(crate) fn hold_close(
         {
             return Err(AppError::message(
                 "bridge.window_unavailable",
-                "编辑器正在接收项目内容，请稍后再试",
+                "编辑器正在更新项目内容，请稍后再试",
             ));
         }
         held.labels.push(label.clone());
@@ -1376,7 +1379,7 @@ pub(crate) fn hold_close(
     {
         return Err(AppError::message(
             "bridge.busy",
-            "项目正在保存或交接编辑目标",
+            "项目正在保存或切换编辑的文件，请稍后再试",
         ));
     }
     let labels = held.labels.clone();
@@ -1395,10 +1398,9 @@ pub(crate) fn wait_ready(label: &str) -> AppResult<bool> {
         .get(label)
         .is_some_and(|instance| instance.creating)
     {
-        state = REGISTRY
-            .1
-            .wait(state)
-            .map_err(|_| AppError::message("window.registry_poisoned", "窗口登记状态不可用"))?;
+        state = REGISTRY.1.wait(state).map_err(|_| {
+            AppError::message("window.registry_poisoned", "无法获取已打开的窗口列表")
+        })?;
     }
     Ok(state.instances.contains_key(label))
 }
@@ -1410,7 +1412,7 @@ pub fn release_session(session_id: &str) -> AppResult<()> {
         .filter(|pending| pending.message.request.target.session_id == session_id)
     {
         pending.result.get_or_insert_with(|| {
-            Err(AppError::message("session.closed", "保存项目已关闭").diagnostic())
+            Err(AppError::message("session.closed", "要保存的项目已关闭").diagnostic())
         });
     }
     REGISTRY.1.notify_all();
@@ -1436,7 +1438,7 @@ pub fn retarget_window(
     {
         return Err(AppError::message(
             "window.input_identity_mismatch",
-            "窗口输入与身份不匹配",
+            "要打开的内容与当前窗口不符，请重新打开窗口",
         ));
     }
     {

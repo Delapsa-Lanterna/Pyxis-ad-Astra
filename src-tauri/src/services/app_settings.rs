@@ -266,7 +266,7 @@ pub fn save_settings(app_data_dir: &Path, settings: &AppSettings) -> AppResult<(
     })?;
     let path = settings_path(app_data_dir);
     let text = serde_json::to_string_pretty(settings)
-        .map_err(|error| AppError::context("序列化配置文件失败".to_string(), error.into()))?;
+        .map_err(|error| AppError::context("无法将设置转换为配置文件".to_string(), error.into()))?;
     publish_config_file(&path, text)
 }
 

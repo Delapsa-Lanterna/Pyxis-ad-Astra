@@ -27,7 +27,7 @@ export function useWorkspaceModCreation() {
     if (gameRoot) {
       destination.value = { kind: 'game-mods', starsectorRoot: gameRoot };
     } else {
-      const parentDirectory = await pickDirectoryDialog('选择新 Mod 的父目录');
+      const parentDirectory = await pickDirectoryDialog('选择新 Mod 的存放位置');
       if (!parentDirectory) return;
       destination.value = { kind: 'directory', parentDirectory };
     }

@@ -3,6 +3,14 @@ import { createDefaultNewModTemplate, validateNewModTemplate } from './new-mod-t
 import { MOD_INFO_SCHEMA } from '@/domain/schema/mod-info-schema';
 
 describe('createDefaultNewModTemplate', () => {
+  it.each([
+    ['', '请填写 Mod ID'],
+    ['_abc', '开头'],
+    ['a/b', '只能'],
+    ['a'.repeat(65), '64'],
+  ])('explains which part of the Mod ID failed (%s)', (id, reason) => {
+    expect(validateNewModTemplate({ id: id!, name: 'n', version: '1', gameVersion: '1' })).toContain(reason!);
+  });
   it('seeds version and gameVersion from the mod-info schema defaults', () => {
     const template = createDefaultNewModTemplate();
     expect(template.id).toBe('');

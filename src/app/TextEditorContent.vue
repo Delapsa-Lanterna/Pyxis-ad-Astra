@@ -132,7 +132,7 @@ useManagedWindowRequests(async (request) => {
 });
 const showContextMessage = computed(() => Boolean(contextMessage.value && (isErrorContext.value || targetLine.value)));
 const closeParticipant = useWindowCloseParticipant({
-  content: '这个文件有未保存修改，关闭后将丢弃这些修改。',
+  content: '文本编辑器中未保存的修改',
   dirty,
   title: '放弃未保存文件修改？',
 });
@@ -198,7 +198,7 @@ useWindowShortcuts({
 });
 
 onMounted(() => {
-  void closeParticipant.install().catch((error) => feedback.error(error, '登记关闭保护失败'));
+  void closeParticipant.install().catch((error) => feedback.error(error, '无法在关窗前检查未保存的修改'));
 });
 
 watch([targetLine, targetColumn], () => void nextTick(scrollToTargetLine));

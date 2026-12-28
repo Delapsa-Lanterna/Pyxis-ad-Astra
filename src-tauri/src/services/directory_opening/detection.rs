@@ -78,7 +78,7 @@ fn resolve_known_root(
                 code: error.code().to_string(),
                 location: error.location().cloned(),
                 path: root.to_string(),
-                message: format!("已忽略无效 Starsector 根目录: {error}"),
+                message: format!("这个 Starsector 游戏目录无效，已跳过: {error}"),
                 edit_target: None,
             }],
         ),
@@ -166,12 +166,11 @@ mod tests {
         assert_eq!(detected.kind, OpenDirectoryKind::ExternalMod);
         assert_eq!(detected.starsector_root, None);
         assert_eq!(detected.mod_root.as_deref(), Some(expected_mod.as_str()));
-        assert!(
-            detected
-                .warnings
-                .iter()
-                .any(|warning| warning.message.contains("已忽略无效 Starsector 根目录"))
-        );
+        assert!(detected.warnings.iter().any(|warning| {
+            warning
+                .message
+                .contains("这个 Starsector 游戏目录无效，已跳过")
+        }));
         mod_root.close().unwrap();
     }
 

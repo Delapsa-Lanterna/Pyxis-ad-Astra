@@ -102,7 +102,7 @@ pub(crate) fn configure_persistent_index_cache(directory: &Path) -> AppResult<()
     Ok(())
 }
 fn lock_error() -> AppError {
-    AppError::message("source.batch_lock", "来源读取状态不可用")
+    AppError::message("source.batch_lock", "无法检查项目文件的读取进度")
 }
 fn stamp(path: &Path) -> AppResult<Option<(u64, SystemTime)>> {
     if !path.exists() {

@@ -115,7 +115,7 @@ export function useJointEditSession(
     },
     confirmSave: (_root, submitted) => {
       if (!options.validate && jointCsvProblems(session.baselineSnapshot.value!.meta.snapshot, submitted).length)
-        throw new AppError('请先解决联合记录中的字段错误', { action: 'joint-validation' });
+        throw new AppError('请先修正关联文件中的字段错误', { action: 'joint-validation' });
       return true;
     },
     save: async (_root, values, _versions, _original, request) => {
@@ -214,7 +214,7 @@ export function useJointEditSession(
     saving: session.saving,
     waitForSave: session.waitForSave,
     editing: {
-      label: '联合编辑器',
+      label: '沉浸式编辑器',
       reveal: problems.requestFocus,
       targets: computed(() =>
         session.baselineSnapshot.value

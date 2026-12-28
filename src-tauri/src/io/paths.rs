@@ -382,7 +382,7 @@ fn reject_existing_path_links_in(
 fn reject_link_path(path: &Path, label: &str) -> AppResult<()> {
     let metadata = fs::symlink_metadata(path).map_err(|error| {
         AppError::context(
-            format!("读取 {label} 路径元数据失败 ({})", path.display()),
+            format!("读取 {label} 的文件信息失败 ({})", path.display()),
             error.into(),
         )
         .at_path(path)

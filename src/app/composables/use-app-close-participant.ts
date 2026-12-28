@@ -259,7 +259,7 @@ export function useAppCloseParticipant(options: WindowCloseParticipantOptions) {
     let decision: CloseDecision | undefined;
     const dirty = () => options.dirtyForScope?.(intent.scope) ?? options.dirty.value;
     const check = () => {
-      if (!operation.acceptsPreparedContent()) throw new AppError('关闭准备内容已变化，请重新确认', { action: 'close-confirm' });
+      if (!operation.acceptsPreparedContent()) throw new AppError('待关闭的内容已变化，请重新确认', { action: 'close-confirm' });
     };
     try {
       switch (intent.phase) {
@@ -311,11 +311,11 @@ export function useAppCloseParticipant(options: WindowCloseParticipantOptions) {
             content: () =>
               dialogBody(
                 canSave
-                  ? '以下文档有未保存的修改。保存时会逐项检查，遇到问题将保留窗口和已保存的内容。'
-                  : '以下内容有未保存的修改，请返回编辑器处理或选择放弃。',
+                  ? '选择保存全部并关闭后，会依次保存以下内容。遇到错误时窗口会保持打开，已经保存的文件会保留。'
+                  : '这里有修改无法直接保存。选择继续编辑可以返回处理，放弃修改会丢失下面列出的未保存内容。',
                 ...documents.map((item) => dialogGroup(item.label, ...(item.paths.length ? [dialogFiles(item.paths)] : []))),
               ),
-            title: intent.scope.kind === 'sessions' ? '关闭这个 Mod？' : '关闭前保存修改？',
+            title: canSave ? '关闭前保存修改？' : '放弃未保存的修改并关闭？',
           });
           check();
           if (choice === 'save' && canSave) decision = { kind: 'save' };

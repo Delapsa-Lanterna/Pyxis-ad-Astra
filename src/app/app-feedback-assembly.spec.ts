@@ -501,10 +501,12 @@ describe('window recovery completion', () => {
     dialogs.create.mockReturnValue({ destroy: vi.fn() });
     await wrapper!.findAll('button')[1]!.trigger('click');
     const options = dialogs.create.mock.lastCall![0];
-    expect(await selectDialogOption(options, '文件原编码', 'windows-1252')).toContain('按 Windows-1252 读取');
+    const body = await selectDialogOption(options, '文件原编码', 'windows-1252');
+    expect(body).toContain('按 Windows-1252 读取');
+    expect(body).toMatch(/替换原文件.*文件历史.*撤销/);
     expect(mocks.transcode).not.toHaveBeenCalled();
     const buttons = mount({ render: options.action });
-    expect(buttons.findAll('button').map((button) => button.text())).toEqual(['转换并写回', '返回']);
+    expect(buttons.findAll('button').map((button) => button.text())).toEqual(['转换并保存', '返回']);
     if (confirm) {
       mocks.transcode.mockResolvedValueOnce(receipt());
       await buttons.findAll('button')[0]!.trigger('click');

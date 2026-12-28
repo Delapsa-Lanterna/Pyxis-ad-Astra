@@ -366,7 +366,7 @@ pub fn accept_source_recreation(root: &str, paths: Vec<String>) -> AppResult<()>
     *lease
         .recreated_sources
         .lock()
-        .map_err(|_| AppError::message("write.lock_poisoned", "保存来源登记不可用"))? = paths;
+        .map_err(|_| AppError::message("write.lock_poisoned", "无法记录要重新创建的文件"))? = paths;
     Ok(())
 }
 
@@ -607,7 +607,10 @@ impl FileChangeSetBuilder {
         {
             return Err(AppError::message(
                 "plan.path_conflict",
-                format!("计划中的文件或目录重叠：{}、{}", pair[0].1, pair[1].1),
+                format!(
+                    "以下路径相同或相互包含，请分开处理：{}、{}",
+                    pair[0].1, pair[1].1
+                ),
             )
             .at_path(pair[1].1));
         }
@@ -859,7 +862,7 @@ fn apply_transaction_changes(
         if let Err(error) = cleanup {
             unresolved = true;
             result = Err(match result {
-                Ok(()) => AppError::context("目录已发布，清理临时目录失败", error),
+                Ok(()) => AppError::context("文件夹已保存，但未能清理临时目录", error),
                 Err(failure) => AppError::context(format!("清理临时目录失败: {error}"), failure),
             });
         }
@@ -881,7 +884,7 @@ fn apply_transaction_changes(
             // Full rollback is terminal. An interrupted or incomplete rollback keeps the intent.
             return Err(match retry_write(&lease.root, || journal.finish()) {
                 Ok(()) => failure,
-                Err(error) => AppError::context(format!("清理核对记录失败: {error}"), failure),
+                Err(error) => AppError::context(format!("清理中断记录失败: {error}"), failure),
             });
         }
         let mut scope = lease.publication.lock().expect("owned publication");
@@ -1049,7 +1052,7 @@ fn apply_steps(
                                     .collect::<Vec<_>>()
                                     .join("\n");
                                 let progress = format!(
-                                    "写入失败: {error}\n已恢复 {completed_steps}/{total} 个文件步骤:\n{completed}\n待恢复:\n{pending}"
+                                    "保存失败：{error}\n正在恢复原文件，已完成 {completed_steps}/{total} 步。\n已处理的路径：\n{completed}\n仍需恢复的路径：\n{pending}"
                                 );
                                 retry(
                                     &AppError::context(progress.clone(), restore_error)
@@ -1135,12 +1138,16 @@ fn validate_change_root(lease: &RootWriteLease) -> AppResult<FsRootBoundary> {
         .map_err(|error| AppError::from(error).at_path(root_path))?;
     io::validate_walk_metadata(root_path, &metadata, "save root")?;
     if !metadata.is_dir() {
-        return Err(AppError::message("path.not_directory", "保存根目录已变化").at_path(root_path));
+        return Err(AppError::message(
+            "path.not_directory",
+            "保存位置已不再是文件夹，请检查项目目录",
+        )
+        .at_path(root_path));
     }
     if io::project_directory_identity(root_path)? != lease.identity {
         return Err(AppError::message(
             "write.version_conflict",
-            "保存位置已被其他目录替换，请先恢复原项目目录",
+            "项目目录已被替换，请先还原原来的目录",
         )
         .at_path(root_path));
     }
@@ -1281,14 +1288,17 @@ fn with_replacement_path(
     if result.is_ok() {
         fs::remove_file(&previous).map_err(|error| {
             Error::other(format!(
-                "清理替换文件失败 ({}): {error}",
+                "清理替换时留下的文件失败 ({}): {error}",
                 previous.display()
             ))
         })?;
     }
     // A failed restore or an external file must survive cleanup.
     if let Err(error) = fs::remove_dir(&directory) {
-        let cleanup = format!("清理替换目录失败 ({}): {error}", directory.display());
+        let cleanup = format!(
+            "清理替换时留下的目录失败 ({}): {error}",
+            directory.display()
+        );
         return Err(Error::other(match result {
             Ok(()) => cleanup,
             Err(failure) => format!("{failure}，{cleanup}"),
@@ -1369,7 +1379,10 @@ fn publish_bytes(
             && cleanup.kind() != ErrorKind::NotFound
         {
             return Err(AppError::context(
-                format!("清理写入临时文件失败 ({}): {cleanup}", temporary.display()),
+                format!(
+                    "清理保存时创建的临时文件失败 ({}): {cleanup}",
+                    temporary.display()
+                ),
                 failure,
             )
             .at_path(path));

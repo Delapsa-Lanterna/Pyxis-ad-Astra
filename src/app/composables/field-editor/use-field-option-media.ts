@@ -8,7 +8,7 @@ export function useFieldOptionMedia() {
     onError: (error, context) => feedback.error(error, '读取选项贴图失败', context),
     onFailures: (resources, context) =>
       feedback.warning(
-        warningNotice(`读取选项贴图失败：${resources.length} 个资源读取失败`, 'resource.not_found', JSON.stringify(resources)),
+        warningNotice(`有 ${resources.length} 张选项贴图无法读取`, 'resource.not_found', JSON.stringify(resources)),
         context,
       ),
   });
