@@ -18,9 +18,9 @@ pub(crate) fn validate_equipment(
     let map = |entries: &Value, path: &str, single: bool| -> AppResult<()> {
         let items = entries
             .as_object()
-            .ok_or_else(|| invalid(path, "应为槽位到装备 ID 的对象"))?;
+            .ok_or_else(|| invalid(path, "请用 JSON 对象填写装备，键名为槽位 ID，值为装备 ID"))?;
         if single && (items.is_empty() || (preview_id.is_some() && items.len() != 1)) {
-            return Err(invalid(path, "模块数组的每项应包含一个槽位与装配 ID"));
+            return Err(invalid(path, "请为每个模块单独填写一组槽位 ID 和装配 ID"));
         }
         for (slot, value) in items {
             let field = || format!("{path}[{}]", json!(slot));

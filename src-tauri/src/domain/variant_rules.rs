@@ -50,12 +50,20 @@ impl Issues {
         if value.is_some_and(f32::is_finite) {
             return value;
         }
-        let (code, message) = if value.is_none() {
-            ("flux_source", "幅能来源或分配数量无法读取")
+        let field = input["field"].as_str().expect("flux field");
+        if value.is_none() {
+            self.add(
+                "flux_source",
+                field,
+                format!("无法计算幅能，请检查 {field} 的值"),
+            );
         } else {
-            ("flux_overflow", "幅能计算结果超出单精度范围")
-        };
-        self.add(code, input["field"].as_str().expect("flux field"), message);
+            self.add(
+                "flux_overflow",
+                field,
+                format!("按 {field} 计算的幅能超出原版单精度数值范围"),
+            );
+        }
         let issue = self.0.last_mut().expect("added issue");
         for key in ["raw", "source", "physicalPath"] {
             issue[key] = input[key].clone();
@@ -139,7 +147,11 @@ impl<'a> Graph<'a> {
         for key in [&hull.hull_key, hull_row] {
             if self.projection.value(key).is_none() {
                 let path = &self.records[key.as_str()].target.write().rel_path;
-                issues.add("hull_missing", "hullId", format!("船体来源缺失：{path}"));
+                issues.add(
+                    "hull_missing",
+                    "hullId",
+                    format!("找不到装配使用的船体或皮肤数据：{path}"),
+                );
             }
         }
         let field = |name: &str| self.projection.field(&hull.fields[name]);
@@ -166,14 +178,21 @@ impl<'a> Graph<'a> {
         let limit = numbers::flux_limit(size);
         let vents = numbers::allocation(&variant["fluxVents"]);
         let caps = numbers::allocation(&variant["fluxCapacitors"]);
-        for (key, value) in [("fluxVents", vents), ("fluxCapacitors", caps)] {
+        for (key, name, value) in [
+            ("fluxVents", "耗散通道", vents),
+            ("fluxCapacitors", "幅能寄存器", caps),
+        ] {
             if value.is_none() {
-                issues.add("flux_invalid", key, "幅能分配原文无法读取");
+                issues.add(
+                    "flux_invalid",
+                    key,
+                    format!("无法读取{name}数量，请检查 {key} 的值"),
+                );
             } else if value.is_some_and(|count| count > limit) {
                 issues.add(
                     "flux_limit",
                     key,
-                    format!("幅能分配超过船体级别基础上限 {limit}"),
+                    format!("{name}数量超过该舰级的上限 {limit}"),
                 );
             }
         }
@@ -227,21 +246,21 @@ impl<'a> Graph<'a> {
             issues.add(
                 "op_overflow",
                 "variantId",
-                "装配点数超出 32 位有符号整数范围，显示原版回绕结果",
+                "装配点数超出 32 位有符号整数范围。原版计算出的点数可能变成负数",
             );
         }
         if totals.remaining.is_some_and(|balance| balance < 0) {
             issues.add(
                 "op_budget",
                 "variantId",
-                "静态装配点数超过基础预算，未计入脚本对费用的调整",
+                "装配点数超过上限。这里按基础数据计算，尚未计入脚本对费用的调整",
             );
         }
         if totals.remaining.is_none() {
             issues.add(
                 "op_source",
                 "variantId",
-                "装配点数无法计算，请查看船体和装备诊断",
+                "无法计算装配点数，请检查船体和各项装备的点数",
             );
         }
         let slots = hull
@@ -260,7 +279,7 @@ impl<'a> Graph<'a> {
                     issues.located(
                         "module_ignored",
                         format!("modules[{index}][{}]", json!(slot)),
-                        format!("原版按键顺序选用 {selected}，忽略 {slot}"),
+                        format!("同一项里写了多个模块。原版只使用槽位 {selected}，忽略槽位 {slot}"),
                         self.location(
                             &record.key,
                             &["modules".into(), index.to_string(), (*slot).into()],
@@ -291,7 +310,7 @@ impl<'a> Graph<'a> {
                     issues.located(
                         "module_missing",
                         format!("{path}[{}]", json!(module.slot_id)),
-                        "模块装配或槽位来源缺失",
+                        format!("找不到模块槽位 {} 或它使用的装配", module.slot_id),
                         self.location(&record.key, &keys),
                     );
                 }

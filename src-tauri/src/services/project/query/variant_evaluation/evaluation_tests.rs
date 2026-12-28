@@ -317,6 +317,18 @@ fn reports_the_actual_group_for_duplicates_conflicts_and_missing_slots() {
         .unwrap();
     assert_eq!(budget_warning["severity"], "warning");
     assert!(budget_warning["message"].as_str().unwrap().contains("脚本"));
+    let flux = result["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["code"] == "variant.flux_limit")
+        .unwrap();
+    assert!(
+        flux["message"]
+            .as_str()
+            .unwrap()
+            .contains("耗散通道数量超过该舰级的上限 10")
+    );
     for (code, path) in [
         (
             "variant.builtin_weapon_conflict",
@@ -346,6 +358,16 @@ fn reports_the_actual_group_for_duplicates_conflicts_and_missing_slots() {
             .find(|d| d["code"] == code)
             .unwrap_or_else(|| panic!("{code}: {result}"));
         assert_eq!(item["path"], path);
+        if code == "variant.weapon_compatibility" {
+            let weapon = result["weapons"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|weapon| weapon["slot"] == "main")
+                .unwrap();
+            assert_eq!(weapon["reasons"], json!(["mount_type"]));
+            assert!(item["message"].as_str().unwrap().contains("挂载类型不兼容"));
+        }
         assert_eq!(
             item["severity"],
             if code == "variant.builtin_weapon_conflict" {
@@ -650,7 +672,7 @@ fn variant_saved_module_pairs_use_game_order_and_disclose_ignored_slots() {
             report["diagnostics"][0]["message"]
                 .as_str()
                 .unwrap()
-                .contains("starboard")
+                .contains("只使用槽位 starboard，忽略槽位 port")
         );
         let preview = json!({"id":id,"variant":{"variantId":id,"hullId":"base","modules":[pair]}});
         assert_eq!(
@@ -709,6 +731,21 @@ fn variant_missing_weapons_keep_slot_definition_and_charge_independent() {
             json!(["slot_missing", "weapon_missing"])
         );
     }
+    let missing = report["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| {
+            item["code"] == "variant.weapon_compatibility"
+                && item["path"] == r#"builtInWeapons["missing"]"#
+        })
+        .unwrap();
+    assert!(
+        missing["message"]
+            .as_str()
+            .unwrap()
+            .contains("找不到武器 absent 的表格记录或规格文件")
+    );
     assert_eq!(weapon("missing")["cost"], 0);
     assert!(weapon("unknown")["cost"].is_null());
     assert_eq!(weapon("paid")["cost"], 3);

@@ -36,8 +36,12 @@ fn mount_types(slot: &str) -> &'static [&'static str] {
     }
 }
 
-/// Returns independent mount, system-tag and size failures for an attempted installation.
-pub(super) fn weapon_compatibility(slot: &Value, row: &Value, spec: &Value) -> Vec<&'static str> {
+/// Keep each stable API reason beside its explanation for the refit report.
+pub(super) fn weapon_compatibility(
+    slot: &Value,
+    row: &Value,
+    spec: &Value,
+) -> Vec<(&'static str, &'static str)> {
     let kind = slot["type"].as_str().unwrap_or_default();
     let weapon = spec["mountTypeOverride"]
         .as_str()
@@ -55,20 +59,20 @@ pub(super) fn weapon_compatibility(slot: &Value, row: &Value, spec: &Value) -> V
         if ai_system
             || csv::list(row["hints"].as_str().unwrap_or_default()).any(|tag| tag == "SYSTEM")
         {
-            reasons.push("system_weapon");
+            reasons.push(("system_weapon", "这件武器带有 SYSTEM 标记"));
         }
         if !allowed {
-            reasons.push("mount_type");
+            reasons.push(("mount_type", "挂载类型不兼容"));
         }
     }
     let weapon_size = rank(&spec["size"]).unwrap_or(u8::MAX);
     let slot_size = rank(&slot["size"]).unwrap_or(0);
     if weapon_size > slot_size {
-        reasons.push("weapon_size");
+        reasons.push(("weapon_size", "武器尺寸超过槽位"));
     } else if !system && same && slot_size - weapon_size > 1 {
-        reasons.push("size_gap");
+        reasons.push(("size_gap", "同类型武器只能缩小一级挂载"));
     } else if allowed && !same && slot_size != weapon_size {
-        reasons.push("mixed_mount_size");
+        reasons.push(("mixed_mount_size", "混合挂载要求武器与槽位尺寸一致"));
     }
     reasons
 }
@@ -176,7 +180,7 @@ impl Equipment {
                     issues.add(
                         "weapon_slot_duplicate",
                         format!("weaponGroups[{earlier}].weapons[{}]", json!(slot)),
-                        format!("槽位 {slot} 在多个武器组中指定"),
+                        format!("槽位 {slot} 出现在多个武器组中。原版使用最后一次指定的武器"),
                     );
                 }
                 assigned.insert(slot.clone(), Value::String(id.to_owned()));
@@ -211,25 +215,30 @@ impl Equipment {
                     issues.add(
                         "weapon_slot_missing",
                         &path,
-                        format!("武器 {id} 的槽位 {slot} 缺失"),
+                        format!("船体缺少槽位 {slot}，请检查武器 {id} 的安装位置"),
                     );
                 }
                 if row.is_none() || spec.is_none() {
                     reasons.push("weapon_missing");
-                } else if !builtin
-                    && let (Some(mount), Some(data), Some(spec)) = (mounted, row, spec)
-                {
-                    reasons = weapon_compatibility(mount, data, spec);
-                }
-                if reasons.iter().any(|reason| *reason != "slot_missing") {
                     issues.add(
                         "weapon_compatibility",
                         &path,
-                        format!(
-                            "槽位 {slot} 的武器 {id} 无法正常安装：{}",
-                            reasons.join(", ")
-                        ),
+                        format!("槽位 {slot}：找不到武器 {id} 的表格记录或规格文件"),
                     );
+                } else if !builtin
+                    && let (Some(mount), Some(data), Some(spec)) = (mounted, row, spec)
+                {
+                    let failures = weapon_compatibility(mount, data, spec);
+                    if !failures.is_empty() {
+                        let (codes, explanations): (Vec<_>, Vec<_>) = failures.into_iter().unzip();
+                        reasons = codes;
+                        let details = explanations.join("；");
+                        issues.add(
+                            "weapon_compatibility",
+                            &path,
+                            format!("槽位 {slot} 无法安装武器 {id}：{details}"),
+                        );
+                    }
                 }
                 if !builtin && mounted.is_some_and(|mount| mount["type"] == "SYSTEM") {
                     issues.add(
@@ -287,7 +296,7 @@ impl Equipment {
                 row.map(|data| charge(CsvTableKey::Wings, "op cost", data, id, &path, issues))
             };
             if !id.is_empty() && row.is_none() {
-                issues.add("wing_missing", &path, format!("战机联队来源缺失：{id}"));
+                issues.add("wing_missing", &path, format!("战机联队表中找不到 {id}"));
             }
             if !id.is_empty() && !builtin {
                 self.wing_op = add_cost(self.wing_op, cost);
@@ -379,7 +388,7 @@ impl Equipment {
                 }
             };
             if row.is_none() {
-                problem("hullmod_missing", format!("插件来源缺失：{id}"));
+                problem("hullmod_missing", format!("船体插件表中找不到 {id}"));
             } else if category == "normal"
                 && (cost.is_none()
                     || field.is_some_and(|name| {
@@ -392,7 +401,7 @@ impl Equipment {
             {
                 problem(
                     "hullmod_op_invalid",
-                    format!("插件 {id} 的费用原文无效：{}", json!(raw)),
+                    format!("无法读取插件 {id} 的装配点数，原文为 {}", json!(raw)),
                 );
             }
             self.hullmod_op = add_cost(self.hullmod_op, cost);
