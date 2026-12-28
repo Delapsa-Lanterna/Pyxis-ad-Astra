@@ -24,6 +24,7 @@ pub mod text_editor;
 pub mod text_file_editing;
 pub mod windows;
 pub mod workspace_persistence;
+pub(crate) mod write_recovery;
 pub mod write_transactions;
 
 #[cfg(test)]

@@ -6,6 +6,7 @@ use crate::services::project::test_support::project_workspace;
 use crate::test_support::{isolated_test, work_counts};
 use serde_json::{Value, json};
 use std::collections::HashSet;
+use std::sync::atomic::Ordering;
 use std::{fs, slice};
 
 #[test]
@@ -183,6 +184,138 @@ fn reference_pages_and_impact_share_only_the_current_project_index() {
     runtime.close().unwrap();
     work.close().unwrap();
     assert_eq!((initial, local, complete), (1, 2, 6));
+}
+
+#[test]
+fn recovery_requires_explicit_write_access_in_both_contexts() {
+    let apply = Options {
+        access: Access::Apply,
+        ..Options::default()
+    };
+    let acknowledge = capabilities(&apply, false)
+        .into_iter()
+        .find(|tool| tool.name == "recovery_acknowledge")
+        .expect("CLI must publish the acknowledgement route");
+    let input = json!({"reviewId":"9".repeat(64),"confirm":true});
+    for desktop in [false, true] {
+        for persistent in [false, true] {
+            for access in [Access::Read, Access::Propose, Access::Apply] {
+                let options = Options {
+                    desktop,
+                    access,
+                    ..Options::default()
+                };
+                let tools = capabilities(&options, persistent);
+                let status = tools.iter().find(|t| t.name == "recovery_status").unwrap();
+                assert!(status.access == Access::Read);
+                assert_eq!(
+                    tools.iter().any(|t| t.name == acknowledge.name),
+                    access == Access::Apply
+                );
+                // A retained descriptor from a different client must not grant access.
+                let mut runtime = Runtime::new(options, persistent);
+                if access != Access::Apply {
+                    let error = execute(&mut runtime, &acknowledge, &input).unwrap_err().0;
+                    assert_eq!(error["code"], "external.denied");
+                } else {
+                    let error = execute(
+                        &mut runtime,
+                        &acknowledge,
+                        &json!({"reviewId":input["reviewId"]}),
+                    )
+                    .unwrap_err()
+                    .0;
+                    assert_eq!(error["code"], "external.arguments");
+                    runtime.cancelled.store(true, Ordering::Release);
+                    let error = execute(&mut runtime, &acknowledge, &input).unwrap_err().0;
+                    assert_eq!(error["code"], "plan.cancelled");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn recovery_inspection_does_not_parse_the_project_or_accept_an_arbitrary_directory() {
+    if isolated_test() {
+        return;
+    }
+    let work = project_workspace("recovery_scope");
+    let root = work.join("data");
+    fs::create_dir(&root).unwrap();
+    let options = Options {
+        project: Some(root.to_string_lossy().into_owned()),
+        ..Options::default()
+    };
+    let tools = capabilities(&options, true);
+    let mut runtime = Runtime::new(options, true);
+    let mut read = |name: &str| {
+        let tool = tools.iter().find(|tool| tool.name == name).unwrap();
+        execute(&mut runtime, tool, &json!({})).map_err(|error| error.0)
+    };
+    assert_eq!(
+        read("recovery_status").unwrap_err()["code"],
+        "project.descriptor_missing"
+    );
+    let file = root.join("mod_info.json");
+    fs::write(&file, "{").unwrap();
+    assert_eq!(read("recovery_status").unwrap(), json!({"pending":false}));
+    assert!(project::registered_session_ids().unwrap().is_empty());
+    assert!(read("project_inspect").is_err());
+    assert_eq!(read("recovery_status").unwrap(), json!({"pending":false}));
+    assert_eq!(fs::read(&file).unwrap(), b"{");
+    fs::remove_file(&file).unwrap();
+    assert_eq!(
+        read("recovery_status").unwrap_err()["code"],
+        "project.descriptor_missing"
+    );
+    runtime.close().unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn recovery_and_regular_calls_cannot_switch_to_a_replacement_project() {
+    if isolated_test() {
+        return;
+    }
+    let work = project_workspace("recovery_binding");
+    let root = work.join("project");
+    let moved = work.join("moved");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("mod_info.json"), r#"{"id":"original"}"#).unwrap();
+    for (first, second) in [
+        ("project_inspect", "recovery_status"),
+        ("recovery_status", "project_inspect"),
+        ("recovery_status", "recovery_status"),
+    ] {
+        let options = Options {
+            project: Some(root.to_string_lossy().into_owned()),
+            ..Options::default()
+        };
+        let tools = capabilities(&options, true);
+        let mut runtime = Runtime::new(options, true);
+        let mut read = |name: &str| {
+            let tool = tools.iter().find(|tool| tool.name == name).unwrap();
+            execute(&mut runtime, tool, &json!({})).map_err(|error| error.0)
+        };
+        let initial = read(first).unwrap();
+        if first == "project_inspect" {
+            assert_eq!(initial["modId"], "original");
+        } else {
+            assert_eq!(initial, json!({"pending":false}));
+        }
+        fs::rename(&root, &moved).unwrap();
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("mod_info.json"), r#"{"id":"replacement"}"#).unwrap();
+        assert_eq!(read(second).unwrap_err()["code"], "session.root_changed");
+        fs::rename(&root, work.join(format!("{first}-{second}"))).unwrap();
+        fs::rename(&moved, &root).unwrap();
+        for command in ["project_inspect", "recovery_status"] {
+            assert_eq!(read(command).unwrap_err()["code"], "session.root_changed");
+        }
+        runtime.close().unwrap();
+    }
+    work.close().unwrap();
 }
 
 #[test]

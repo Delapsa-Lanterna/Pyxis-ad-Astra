@@ -52,6 +52,18 @@ async function createSessionRequest(modRoot: string, caller: 'main' | 'owner' | 
 }
 
 describe('complete browser workspace fixtures', () => {
+  it('keeps preview samples free of desktop interruption records and rejects unrelated acknowledgements', async () => {
+    const workspace = createBrowserWorkspace();
+    const modRoot = workspaceRoots[0]!;
+    await expect(workspace.invoke('main', 'recovery_status', { modRoot, input: {} })).resolves.toEqual({ pending: false });
+    const reviewId = 'a'.repeat(64);
+    await expect(workspace.invoke('main', 'recovery_status', { modRoot, input: { reviewId, offset: 1 } })).rejects.toMatchObject({
+      code: 'recovery.stale',
+    });
+    await expect(workspace.invoke('main', 'recovery_acknowledge', { modRoot, input: { reviewId, confirm: true } })).rejects.toMatchObject({
+      code: 'recovery.stale',
+    });
+  });
   it('reserves the participant list for the main window and permits only a project-scoped path request', async () => {
     const { workspace, project, label } = await createSessionRequest(workspaceRoots[0]!, 'owner');
     const { sessionId, modRoot } = project.manifest;

@@ -91,6 +91,7 @@ vi.mock('@/services/window.service', () => ({
   releaseSessionWindowClose: vi.fn(async () => {}),
 }));
 vi.mock('@/orchestrators/workspace-navigation.orchestrator', () => ({ navigateToModOverview: vi.fn() }));
+vi.mock('@/orchestrators/write-recovery.orchestrator', () => ({ probeWriteRecovery: vi.fn(async () => {}) }));
 
 import { openWorkspaceMod } from '@/orchestrators/workspace-opening.orchestrator';
 

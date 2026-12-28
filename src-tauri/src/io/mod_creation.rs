@@ -1,4 +1,5 @@
 use crate::errors::{AppError, AppResult};
+use crate::io::write_recovery;
 use crate::io::{FsRootBoundary, read_json_file, validate_walk_entry, write_utf8_no_bom};
 use serde_json::Value;
 use std::fs;
@@ -22,6 +23,7 @@ pub(crate) fn create_new_mod(
     mod_info_text: &str,
 ) -> AppResult<PathBuf> {
     let parent = FsRootBoundary::new(parent_directory, "Mod 父目录")?;
+    write_recovery::require_writable_directory(parent.root())?;
     ensure_mod_id_is_available(parent.root(), id)?;
     let mod_root = parent.resolve_relative(id, "新建 Mod 目录")?;
     if mod_root.exists() {

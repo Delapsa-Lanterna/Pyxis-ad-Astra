@@ -97,7 +97,8 @@ export function errorDiagnosticOf(error: unknown): ErrorDiagnostic {
     return {
       code: error.code ?? source?.code ?? 'ui.action_failed',
       message: source?.message ?? error.message,
-      location: error.location ?? source?.location ?? null,
+      // An editor can add a file location when wrapping a failed save. Only the interrupted operation knows its exact root.
+      location: source?.code === 'recovery.pending' ? source.location : (error.location ?? source?.location ?? null),
       fileTarget: error.fileTarget ?? source?.fileTarget,
       committedStage: source?.committedStage,
     };
@@ -154,6 +155,7 @@ export function warningNotice(userMessage: string, code: string, message: string
 export function extractFileReferenceFromError(error: unknown): FileReference | null {
   const diagnostic = errorDiagnosticOf(error);
   const location = diagnostic.location;
+  if (diagnostic.code === 'recovery.pending') return location?.path ? { path: location.path, message: formatError(error) } : null;
   const path = diagnostic.fileTarget?.path ?? location?.path;
   if (!path) return null;
   return {

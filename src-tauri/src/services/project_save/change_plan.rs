@@ -3,14 +3,11 @@ use crate::errors::{AppError, AppResult, CommittedStage};
 use crate::io::{self, FileChangeSetBuilder, FileReadBatch, FsRootBoundary};
 use crate::models::java_project::JavaDeploy;
 use crate::models::{
-    EntityIdentityChange, FileChangeKind, FileChangeRecord, FileSnapshot, ProjectManifest,
+    EntityIdentityChange, FileChangeKind, FileChangeRecord, ProjectManifest, ReviewedFile,
     WriteResult, windows_path_key,
 };
 use crate::services::java_project::deployment::{self, DEPLOY_LABEL};
 use crate::services::{project, project_save, write_transactions};
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -31,42 +28,6 @@ fn invalid(message: impl Into<String>) -> AppError {
 
 fn digest(bytes: &[u8]) -> String {
     io::sha256_digest(bytes)
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct File {
-    path: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    old_path: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    directory: bool,
-    #[serde(deserialize_with = "Option::<String>::deserialize")]
-    before_hash: Option<String>,
-    #[serde(deserialize_with = "Option::<String>::deserialize")]
-    after_hash: Option<String>,
-}
-
-fn hash(text: Option<&str>, binary: Option<&str>) -> AppResult<Option<String>> {
-    match (text, binary) {
-        (Some(data), None) => Ok(Some(digest(data.as_bytes()))),
-        (None, Some(data)) => Ok(Some(digest(&STANDARD.decode(data)?))),
-        (None, None) => Ok(None),
-        _ => Err(invalid("Ambiguous file content")),
-    }
-}
-
-fn tree_hash(files: &[FileSnapshot]) -> AppResult<String> {
-    let entries = files
-        .iter()
-        .map(|item| {
-            Ok((
-                item.rel_path.replace('\\', "/"),
-                hash(item.text.as_deref(), item.data_base64.as_deref())?,
-            ))
-        })
-        .collect::<AppResult<Vec<_>>>()?;
-    io::directory_review_digest(entries)
 }
 
 fn nested_project() -> AppError {
@@ -92,61 +53,31 @@ fn ensure_owner(root: &Path, file: &Path) -> AppResult<()> {
     Ok(())
 }
 
-impl File {
-    fn from_change(root: &Path, change: &FileChangeRecord) -> AppResult<Self> {
-        let relative = |path: &str| io::forward_slash_relative_path(root, Path::new(path));
-        ensure_owner(root, Path::new(&change.before_path))?;
-        if change.after_path != change.before_path {
-            ensure_owner(root, Path::new(&change.after_path))?;
-        }
-        let directory = matches!(change.kind, FileChangeKind::Directory);
-        if directory
-            && change
-                .before_files
-                .iter()
-                .chain(&change.after_files)
-                .any(|file| {
-                    Path::new(&file.rel_path)
-                        .file_name()
-                        .is_some_and(|name| name.eq_ignore_ascii_case("mod_info.json"))
-                })
-        {
-            return Err(nested_project());
-        }
-        let content =
-            |exists: bool, files: &[FileSnapshot], text: Option<&str>, binary: Option<&str>| {
-                if !exists {
-                    Ok(None)
-                } else if directory {
-                    tree_hash(files).map(Some)
-                } else {
-                    hash(text, binary)
-                }
-            };
-        Ok(Self {
-            path: relative(&change.after_path),
-            old_path: (change.before_path != change.after_path)
-                .then(|| relative(&change.before_path)),
-            directory,
-            before_hash: content(
-                change.before_exists,
-                &change.before_files,
-                change.before_text.as_deref(),
-                change.before_data_base64.as_deref(),
-            )?,
-            after_hash: content(
-                change.after_exists,
-                &change.after_files,
-                change.after_text.as_deref(),
-                change.after_data_base64.as_deref(),
-            )?,
-        })
+fn review_file(root: &Path, change: &FileChangeRecord) -> AppResult<ReviewedFile> {
+    ensure_owner(root, Path::new(&change.before_path))?;
+    if change.after_path != change.before_path {
+        ensure_owner(root, Path::new(&change.after_path))?;
     }
+    let directory = matches!(change.kind, FileChangeKind::Directory);
+    if directory
+        && change
+            .before_files
+            .iter()
+            .chain(&change.after_files)
+            .any(|file| {
+                Path::new(&file.rel_path)
+                    .file_name()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("mod_info.json"))
+            })
+    {
+        return Err(nested_project());
+    }
+    io::reviewed_file(root, change)
 }
 
 struct Staged {
     builder: FileChangeSetBuilder,
-    files: Vec<File>,
+    files: Vec<ReviewedFile>,
     identities: Vec<EntityIdentityChange>,
     sources: String,
     review: Value,
@@ -169,7 +100,7 @@ fn stage(manifest: &ProjectManifest, operations: &[Value]) -> AppResult<Staged> 
     let files = builder
         .staged_changes()
         .iter()
-        .map(|change| File::from_change(builder.root(), change))
+        .map(|change| review_file(builder.root(), change))
         .collect::<AppResult<Vec<_>>>()?;
     // Client serializers may reorder object members between proposal and publication.
     // Sort only the digest input. Array order, rendered file bytes and review details still bind the plan.
@@ -290,7 +221,7 @@ pub(crate) fn apply(
                 "Cancelled before publication",
             ));
         }
-        let mut written = WriteResult::from_changes(builder.apply()?);
+        let mut written = WriteResult::from_changes(builder.apply_reviewed(&files)?);
         written.identity_changes = identities;
         let committed = transaction.commit(written, "应用外部修改")?;
         // Deliver the committed state to all windows even if the independent disk read fails.
@@ -327,7 +258,7 @@ pub(crate) fn deploy(input: &JavaDeploy, cancelled: &AtomicBool) -> AppResult<Va
             // without recording another deployment or marking a receipt failure as committed.
             let (_, bytes) = io::read_authorized_bytes(&target)?;
             let hash = digest(&bytes);
-            let files = [File {
+            let files = [ReviewedFile {
                 path: io::forward_slash_relative_path(root, &target),
                 old_path: None,
                 directory: false,
@@ -346,7 +277,7 @@ pub(crate) fn deploy(input: &JavaDeploy, cancelled: &AtomicBool) -> AppResult<Va
             let files = committed
                 .changes
                 .iter()
-                .map(|change| File::from_change(root, change))
+                .map(|change| review_file(root, change))
                 .collect::<AppResult<Vec<_>>>()?;
             let report = verify_files(&manifest.mod_root, &files)?;
             Ok(
@@ -376,13 +307,14 @@ pub(crate) fn verify(session: &str, input: &Value) -> AppResult<Value> {
                     "Each file must be an object; omit oldPath unless it is a nonempty string",
                 ));
             }
-            serde_json::from_value::<File>(item.clone()).map_err(|err| invalid(err.to_string()))
+            serde_json::from_value::<ReviewedFile>(item.clone())
+                .map_err(|err| invalid(err.to_string()))
         })
         .collect::<AppResult<Vec<_>>>()?;
     verify_files(&manifest.mod_root, &files)
 }
 
-fn verify_files(root: &str, files: &[File]) -> AppResult<Value> {
+fn verify_files(root: &str, files: &[ReviewedFile]) -> AppResult<Value> {
     if !(1..=LIMIT * 8).contains(&files.len()) {
         return Err(invalid(
             "Expected the file list returned with one reviewed plan",
@@ -393,7 +325,7 @@ fn verify_files(root: &str, files: &[File]) -> AppResult<Value> {
     let reader = FileReadBatch::default();
     let mut mismatches = Vec::new();
     let mut paths = BTreeSet::new();
-    let mut check = |name: &str, expected: Option<&str>, file: &File| -> AppResult<()> {
+    let mut check = |name: &str, expected: Option<&str>, file: &ReviewedFile| -> AppResult<()> {
         if !paths.insert(windows_path_key(name))
             || expected.is_some_and(|value| {
                 value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit())

@@ -4,6 +4,7 @@ import { logFields } from '@/shared/lib/log-fields';
 import { cell, formatModVersion } from '@/shared/lib/starsector';
 import type { PersistedMod, PersistedWorkspace, ProjectManifest, FeedbackNotice } from '@/shared/types';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import { acceptGameOverview } from '@/orchestrators/workspace-overview.orchestrator';
 import { formatLoadWarnings } from '@/domain/project/load-diagnostics';
 import { initializeWorkspaceModRuntime, loadWorkspaceModManifest } from '@/orchestrators/workspace-opening.orchestrator';
 import { recordLogBestEffort } from '@/services/app-log.service';
@@ -108,7 +109,7 @@ export async function restorePersistedWorkspace(options: RestoreWorkspaceOptions
   if (persisted.starsectorRoot) {
     const overview = await scanDirectoryGameOverview(persisted.starsectorRoot);
     if (!current()) return;
-    if (workspace.gameOverview?.starsectorRoot === persisted.starsectorRoot) workspace.setGameOverview(overview, false);
+    if (workspace.gameOverview?.starsectorRoot === persisted.starsectorRoot) acceptGameOverview(overview, false);
   }
 
   for (const { mod, generation } of restoreTargets) {

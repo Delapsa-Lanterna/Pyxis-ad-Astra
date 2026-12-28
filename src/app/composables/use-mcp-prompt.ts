@@ -18,6 +18,7 @@ function mcpPrompt(command: string) {
     '先查询，再用 change_plan 生成提案。保留 planId 和原始 operations，列出受影响文件和具体差异。',
     '经我确认并授权后，在相同项目和来源下用 --access apply 启动新进程，将两项一起交给 change_apply。额外权限须单独确认。',
     '等到写入结果返回再关闭连接。用 change_verify 核对提案中的 files 并回读改动。遇到冲突或结果不明确时，先核对文件并报告，避免重复写入。',
+    '写入中断或收到 recovery.pending 时，先用 recovery_status 逐页核对并报告。仅在我明确批准后，用 --access apply 调用 recovery_acknowledge，保留现有文件并恢复写入权限。',
   ].join('\n');
 }
 

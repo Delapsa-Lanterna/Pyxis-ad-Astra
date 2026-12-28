@@ -1,5 +1,5 @@
 use super::{
-    RootWriteLease, changeset_apply_error, rename_source, require_rename_target, reserve_temporary,
+    RootWriteLease, changeset_apply_error, rename_source, require_rename_target, reserve_handoff,
     restore_snapshot_file, retry_write, snapshot_directory, validate_change_root,
     validate_relative_path, version_conflict,
 };
@@ -119,13 +119,19 @@ impl CreatedParents {
         Ok(())
     }
 
-    pub(super) fn rollback(self, lease: &RootWriteLease, failure: AppError) -> AppError {
+    pub(super) fn rollback(
+        self,
+        lease: &RootWriteLease,
+        failure: AppError,
+        unresolved: &mut bool,
+    ) -> AppError {
         let mut errors = Vec::new();
         for parent in self.ordered.into_iter().rev() {
             if let Err(error) = retry_write(&lease.root, || parent.remove_empty(lease)) {
                 errors.push(format!("{}: {error}", parent.path.display()));
             }
         }
+        *unresolved |= !errors.is_empty();
         changeset_apply_error(failure, &errors)
     }
 }
@@ -140,10 +146,10 @@ pub(super) struct DirectoryPublication {
 }
 
 impl DirectoryPublication {
-    pub(super) fn reserve(change: &FileChangeRecord) -> AppResult<Self> {
+    pub(super) fn reserve(change: &FileChangeRecord, area: Option<&Path>) -> AppResult<Self> {
         let path = Path::new(&change.after_path);
-        let (area, ()) = reserve_temporary(path, |path| fs::create_dir(path))
-            .map_err(|error| AppError::from(error).at_path(path))?;
+        let area =
+            reserve_handoff(path, area).map_err(|error| AppError::from(error).at_path(path))?;
         Ok(Self {
             area,
             staged: false,

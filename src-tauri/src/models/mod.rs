@@ -39,6 +39,7 @@ pub mod text_file_editing;
 pub mod window;
 pub mod workspace_persistence;
 pub mod write_commit;
+pub mod write_recovery;
 
 pub use app_log::*;
 pub use app_settings::*;

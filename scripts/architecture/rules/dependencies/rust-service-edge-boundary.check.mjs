@@ -51,6 +51,14 @@ test('Java project assembles session inputs and project sync refreshes analysis 
   assert.deepEqual(rustServiceEdgeBoundaryRule.check(context), []);
 });
 
+test('interruption review shares the project descriptor check without opening a session', () => {
+  const consumer = 'src-tauri/src/services/write_recovery.rs';
+  const check = (/** @type {string} */ name) =>
+    rustServiceEdgeBoundaryRule.check(architectureFixtures({ [consumer]: 'use crate::services::project_session::' + name + ';' }));
+  assert.deepEqual(check('require_descriptor'), []);
+  for (const name of ['resolve_project_session_roots', 'external_mod_root', 'DesktopProject']) assert.equal(check(name).length, 1);
+});
+
 test('project synchronization assembles authorized roots and source watches', () => {
   const context = architectureFixtures({
     'src-tauri/src/services/project_sync.rs':

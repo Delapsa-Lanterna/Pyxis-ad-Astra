@@ -79,7 +79,10 @@ export async function clients({ exe, cwd, env }, project, sdkRoot = process.env.
       } while (cursor);
       for (const name of ['entity_get', 'change_plan', 'change_verify']) assert.ok(names.has(name), name);
       assert.equal(names.has('change_apply'), access === 'apply');
+      assert.ok(names.has('recovery_status'));
+      assert.equal(names.has('recovery_acknowledge'), access === 'apply');
       assert.ok(!names.has('java_build') && !names.has('java_deploy'));
+      assert.deepEqual(await call('recovery_status', {}), { pending: false });
       const current = (await call('entity_get', request)).records[0].fields;
       assert.equal(current.name, '冲量 🌠');
       assert.equal(current.OPs, '8');

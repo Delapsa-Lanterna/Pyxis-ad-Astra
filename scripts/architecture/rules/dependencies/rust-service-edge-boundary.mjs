@@ -72,13 +72,16 @@ export const rustServiceEdgeBoundaryRule = defineRule(
         const parts = edge.target;
         if (parts[0] !== 'services' || parts.length < 2) continue;
         const to = parts[1];
+        const descriptor =
+          file.rel === 'src-tauri/src/services/write_recovery.rs' && parts.join('::') === 'services::project_session::require_descriptor';
         const historyScope =
           file.rel === 'src-tauri/src/services/file_history.rs' &&
           parts.join('::') === 'services::project::ensure_project_session_mod_root';
         const deployHistory =
           file.rel === 'src-tauri/src/services/java_project/deployment.rs' &&
           ['services::file_history::file_writes', 'services::file_history::previous_file'].includes(parts.join('::'));
-        if (historyScope || deployHistory || to === from || allowedServiceEdges.has(from + ' -> ' + to) || rejected.has(to)) continue;
+        if (descriptor || historyScope || deployHistory || to === from || allowedServiceEdges.has(from + ' -> ' + to) || rejected.has(to))
+          continue;
         report(file, edge, 'backend service ' + from + ' must not depend on service ' + to, {
           target: 'crate::' + parts.join('::'),
           expected: from,

@@ -102,6 +102,7 @@
 - `src-tauri/src/services/project_sync/source_changes.rs`：根订阅角色与寿命、来源状态、合并批次、后台排队及 Core 分发。
 - `src-tauri/src/services/windows.rs`：原生窗口能力，拥有身份登记、创建复用、目标占用、实例交接与关闭等待。
 - `src-tauri/src/services/workspace_persistence.rs`：单次目录操作捕获的已持久化工作区物理根。
+- `src-tauri/src/services/write_recovery.rs`：向桌面交付写入中断核对结果和确认通知。
 - `src/app/TextEditorContent.vue`：窗口内容，拥有行号槽、文本域、快捷键与外部文本呈现。
 - `src/app/WeaponFirePreviewContent.vue`：加载状态、稳定预览实例与关闭动作的装配入口。
 - `src/app/app-feedback.ts`：提示、确认、诊断日志及文件动作展示。
@@ -110,6 +111,8 @@
 - `src/app/components/ModNavigation.vue`：当前 Mod 的页面与业务导航。
 - `src/app/components/ModTabsBar.vue`：Mod 页签选择与移除动作展示。
 - `src/app/components/ProjectSyncNotice.vue`：所属未完成交接的显示。
+- `src/app/components/WriteRecoveryDialog.vue`：按本窗口选择的 Mod 根展示中断核对。
+- `src/app/components/WriteRecoveryNotice.vue`：主窗口按项目显示中断核对入口，优先选中当前 Mod。
 - `src/app/components/code-editor/CodeEditorContent.vue`：代码编辑器的多文件窗口内容。
 - `src/app/components/immersive/ImmersiveEditorActions.vue`：共同保存、撤销及外部载入动作展示。
 - `src/app/components/immersive/ImmersiveEditorShell.vue`：共同标题、来源、状态与业务插槽。
@@ -149,6 +152,7 @@
 - `src/app/composables/use-workspace-navigation-actions.ts`：导航输入提交、保存等待和存活草稿交接。
 - `src/app/composables/use-workspace-shell-actions.ts`：主窗口工作区动作及绑定当前窗口关闭能力的来源切换。
 - `src/app/composables/use-workspace-shell-lifecycle.ts`：主窗口恢复、工作区持久化及保存事件生命周期。
+- `src/app/composables/use-write-recovery.ts`：窗口内的核对通知订阅、重新聚焦复核和主动确认。
 - `src/app/performance-monitor.ts`：窗口采集装配、批量交付与采集错误状态。
 - `src/app/runtime-error-monitor.ts`：窗口和 Vue 运行错误的监听、上下文及结构化日志接入。
 - `src/domain/csv-editor/`：表格字段检查、来源上下文与关联规格的纯规则。
@@ -198,6 +202,7 @@
 - `src/stores/save-command.store.ts`：菜单宿主绑定的本窗口保存等待。
 - `src/stores/settings.store.ts`：窗口装配消费的当前编辑历史偏好。
 - `src/stores/workspace.store.ts`：当前 Mod、正式清单与 session 的工作区派生投影。
+- `src/stores/write-recovery.store.ts`：按 Mod 根保留中断摘要和当前核对目标。
 - `src/test/unit/ui-stubs.ts`：应用测试的 Naive UI 控件装配。
 - `src/windows/current.window.ts`：当前窗口生命周期，提供关闭请求、关闭监听、最小化、最大化、拖拽、重载与显示。
 - `src/windows/spec-editor.window.ts`：四类规格的身份、尺寸与结构化窗口请求。
@@ -225,7 +230,7 @@
 - 原生创建、复用与事件归窗口能力，启动入口消费已建立的身份参数。
 - 原生启动为已建立窗口设置后台内存目标，窗口焦点事件向窗口能力交付交互状态。
 - 启动失败由 `#app` 错误容器承载，显示能力使已创建窗口可见。
-- 窗口壳装配 Provider、设置、主题、Core、窗口图片运行态和目标交接生命周期，主窗口内容由主窗口根注入。
+- 窗口壳装配 Provider、设置、主题、Core、窗口图片运行态、目标交接和中断核对生命周期，主窗口内容由主窗口根注入。
 - 窗口反馈装配向反馈工厂交付当前设置的提示时长读取函数，每条提示独立捕获其创建时的时长。
 
 ## 链路
@@ -238,38 +243,33 @@
 
 ### 主窗口启动
 
-1. main.ts 经 IPC 读取 bootstrap，main 种类进入主窗口装配。
-2. 并行异步加载主窗口根组件与 `initializeSettings()`。
-3. settings 校验通过后 `initializeSettingsStore(settings)` 写入初始快照。
-4. 创建 Pinia、装配日志故障监听与动作记录，按本次运行有效开关装配性能监视，再创建 Vue 应用并安装 Naive UI 按需注册。
-5. 挂载主窗口根，以 main 模式装配唯一窗口壳，启动设置持久化、主题 DOM effect 与 Core 根监听。
-6. `showCurrentWindow()` 显示窗口。
+1. main.ts 经 IPC 读取 bootstrap，主窗口并行加载根组件与 `initializeSettings()`，校验通过后由 `initializeSettingsStore(settings)` 写入初始快照。
+2. 创建 Pinia、装配日志故障监听与动作记录，按本次运行有效开关装配性能监视，再创建 Vue 应用并安装 Naive UI 按需注册。
+3. 挂载主窗口根，以 main 模式装配唯一窗口壳，启动设置持久化、主题 DOM effect 与 Core 根监听，经 `showCurrentWindow()` 显示窗口。
 
 ### 子窗口启动
 
-1. main.ts 经 IPC 取得调用窗口的上下文及接收代次，独立读取设置服务正式快照。
-2. 按 editor、text-editor、immersive-editor 或 weapon-fire-preview 种类异步加载对应根。
-3. initializeSettingsStore 接纳完整快照，创建 Vue 应用与 Pinia。
-4. 根组件挂载唯一 child 窗口壳，设置镜像监听后读取最新版本。
-5. 内容挂载所属请求接纳运行态并完成业务输入交接。
-6. showCurrentWindow 显示所属窗口。
+1. main.ts 经 IPC 取得调用窗口的上下文及接收代次，独立读取设置服务正式快照。按 editor、text-editor、immersive-editor、weapon-fire-preview 或 code-editor 种类异步加载对应根。
+2. initializeSettingsStore 接纳完整快照，创建 Vue 应用与 Pinia。
+3. 根组件挂载唯一 child 窗口壳，设置镜像监听后读取最新版本。
+4. 内容挂载所属请求接纳运行态并完成业务输入交接，showCurrentWindow 显示所属窗口。
 
 ### 启动失败
 
 1. `bootstrap()` 任一步骤抛错进入统一失败处理。
-2. 启动失败经当前窗口 IPC 结束待交付请求并保留诊断。
-3. 已挂载应用先卸载，`#app` 挂载独立失败页面，诊断按文本呈现。
-4. 尽力调用显示窗口命令，保证用户能看到失败状态。
+2. 失败时经当前窗口 IPC 结束待交付请求并保留诊断，先卸载已挂载的应用，再向 `#app` 挂载独立失败页面，以文本呈现诊断。
+3. 尽力调用显示窗口命令，保证用户能看到失败状态。
 
 ### 复制 MCP 提示词
 
-1. 主窗口在工作区菜单或标题栏右键菜单选择复制 MCP 提示词，收起菜单并保留当前页面。原生命令返回当前程序完整路径，窗口组装独立与桌面模式、提案交接和写后复核的中文指引与 MCP stdio 参数，写入系统剪贴板后提示实际结果。
+1. 主窗口在工作区菜单或标题栏右键菜单选择复制 MCP 提示词，收起菜单并保留当前页面。原生命令返回当前程序完整路径，窗口组装独立与桌面模式、提案交接、写后复核和中断时逐页核对并取得明确批准的中文指引与 MCP stdio 参数，写入系统剪贴板后提示实际结果。
 
 ### 桌面外部写入
 
 1. 后台请求取得目标项目及其上级项目的编辑窗口占用，在目标根队列内重新准备计划。发布前向主窗口和相关编辑器定向发送 `guardWrite`，携带最终变更的前后路径。
 2. 每个窗口核对命中路径的编辑目标与联合保存组，检查草稿、字段输入、输入法组词和保存状态，等待在途动作完成后复核。通过后按活动会话和文档短暂拦截编辑，保留原焦点、选区和项目保存结果接收通道。
 3. 全部窗口按操作编号回复 `guarded` 后确认调用，复核窗口保护和上级项目目录身份，拒绝、目录更换、重载、失联或超时则取消。各窗口按操作所属会话和编号处理 `releaseWrite`，重叠关闭请求重新取得窗口范围。
+4. 核对确认后，桌面通知各窗口按同一份核对结果移除提示。窗口重新获得焦点时复核仍待处理的目录。
 
 ### 关闭与恢复
 

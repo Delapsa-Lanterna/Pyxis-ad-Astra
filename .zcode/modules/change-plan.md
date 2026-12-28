@@ -15,7 +15,7 @@
 
 - `src-tauri/src/errors.rs`：提交阶段、业务诊断及正式错误。
 - `src-tauri/src/io/file_changes.rs`：实际候选文件及发布动作。
-- `src-tauri/src/io/file_versions.rs`：目录与文件的内容核对。
+- `src-tauri/src/io/file_versions.rs`：候选与中断核对共用的相对路径、原始字节及目录树摘要。
 - `src-tauri/src/io/mod.rs`：受限文件读取、项目占用和内容摘要。
 - `src-tauri/src/io/paths.rs`：物理路径到项目相对路径的转换。
 - `src-tauri/src/io/project_ownership.rs`：提交期间的独占项目租约。

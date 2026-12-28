@@ -126,6 +126,7 @@
 - [修改计划](modules/change-plan.md)：说明可审阅的项目变更、内容摘要、来源核对与写后复核。
 - [项目保存调度](modules/project-save.md)：说明 Mod 保存批次、完整保存请求、业务准备、项目排队及实际结果返回。
 - [保存提交](modules/write-commit.md)：说明公共保存事务、提交记录、保存回执及指定提交恢复。
+- [写入中断核对](modules/write-recovery.md)：说明物理项目的中断识别、磁盘核对、写入暂停与明确确认。
 - [文件历史与回放](modules/file-history.md)：说明已写盘 changeset、按 Mod 隔离的文件级 undo/redo、确认回放与 session refresh。
 - [Spec 编辑器基础](modules/spec-editor.md)：说明规格宿主、基础契约、文档交接与四类实现装配。
 - [画布编辑器骨架](modules/editor-canvas.md)：说明画布交互、选区、镜像、动作提交及唯一共享引擎绘制与运行态。

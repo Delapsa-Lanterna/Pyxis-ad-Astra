@@ -14,9 +14,12 @@ pub(super) fn forward(
         .as_deref()
         .ok_or_else(|| argument("--project is required"))?;
     let body = json!({"version":VERSION,"access":options.access.name(),"name":tool.name,"input":input,"delete":options.delete,"replace":options.replace});
-    let response = runtime
-        .desktop_project
-        .request(path, body, &runtime.cancelled)?;
+    let response = runtime.desktop_project.request(
+        path,
+        body,
+        tool.operation.is_recovery(),
+        &runtime.cancelled,
+    )?;
     if let Some(value) = response.get("result") {
         return Ok(value.clone());
     }

@@ -1,8 +1,10 @@
 use super::super::AFTER_TEXT_STAGE;
-use super::{File, apply, digest, review, verify};
+use super::{apply, digest, review, review_file, verify};
 use crate::errors::{AppError, AppResult, CommittedStage};
 use crate::io::{BLOCK_COMMIT, FileChangeSetBuilder};
+use crate::models::write_recovery::{RecoveryConfirmation, RecoveryQuery};
 use crate::services::project::test_support::project_workspace;
+use crate::services::write_recovery::RecoveryRoot;
 use crate::services::{project, project_sync};
 use crate::test_support::work_counts;
 use serde_json::{Value, json};
@@ -244,7 +246,7 @@ fn an_embedded_mod_is_not_in_the_parent_projects_write_scope() {
         )
         .unwrap();
     assert!(
-        matches!(File::from_change(builder.root(),&builder.staged_changes()[0]),Err(e) if e.code()=="project.nested_mod")
+        matches!(review_file(builder.root(),&builder.staged_changes()[0]),Err(e) if e.code()=="project.nested_mod")
     );
     project_sync::release_project_session(&session).unwrap();
     root.close().unwrap();
@@ -365,7 +367,7 @@ fn a_directory_receipt_covers_names_empty_directories_and_binary_data() {
     builder
         .rename_directory("old", "new", builder.directory_files("old").unwrap())
         .unwrap();
-    let record = File::from_change(builder.root(), &builder.staged_changes()[0]).unwrap();
+    let record = review_file(builder.root(), &builder.staged_changes()[0]).unwrap();
     let input = json!({"files":[record]});
     builder.apply().unwrap();
     assert_eq!(verify(&session, &input).unwrap()["verified"], true);
@@ -520,5 +522,24 @@ fn a_failed_disk_receipt_still_delivers_the_committed_result_to_open_windows() {
         true
     );
     project_sync::release_project_session(session).unwrap();
+    let scope = RecoveryRoot::desktop(&manifest.mod_root).unwrap();
+    let pending = scope.status(&RecoveryQuery::default()).unwrap();
+    let value = serde_json::to_value(pending).unwrap();
+    assert_eq!(value["pending"], true);
+    assert_eq!(value["summary"]["after"], 1);
+    assert_eq!(value["files"][0]["path"], CSV);
+    scope
+        .acknowledge(
+            RecoveryConfirmation {
+                review_id: value["reviewId"].as_str().unwrap().to_owned(),
+                confirm: true,
+            },
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(root.join(CSV)).unwrap(),
+        TABLE.replace(",6", ",9")
+    );
     root.close().unwrap();
 }

@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { flushPromises } from '@vue/test-utils';
 const requestClose = vi.fn(async (scope: CloseScope) => ({
   status: 'closed' as const,
   destroyedWindows: [],
@@ -15,9 +16,11 @@ import {
 import { restorePersistedWorkspace } from '@/orchestrators/workspace-persistence.orchestrator';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { useProjectStore } from '@/stores/project.store';
-import type { ProjectManifest, CloseScope } from '@/shared/types';
+import { useWriteRecoveryStore } from '@/stores/write-recovery.store';
+import type { ProjectManifest, CloseScope, WriteRecoveryStatus } from '@/shared/types';
 
 const mocks = vi.hoisted(() => ({
+  invoke: vi.fn<(command: string, args: object) => Promise<WriteRecoveryStatus>>(async () => ({ pending: false })),
   openProject: vi.fn(),
   closeProjectSession: vi.fn(async () => {}),
   initializeModTables: vi.fn(),
@@ -26,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   detectDirectoryTarget: vi.fn(),
 }));
 
+vi.mock('@/shared/runtime/command.runtime', () => ({ invokeCommand: mocks.invoke }));
 vi.mock('@/services/project-sync.service', () => ({ closeProjectSession: mocks.closeProjectSession }));
 vi.mock('@/services/project-session.service', () => ({
   openProject: mocks.openProject,
@@ -47,6 +51,17 @@ vi.mock('@/stores/csv-editor.store', () => ({
 vi.mock('@/services/app-log.service', () => ({ recordLogBestEffort: vi.fn() }));
 
 const modRoot = 'D:/game/mods/demo';
+const interrupted = {
+  pending: true,
+  reviewId: 'pending',
+  transactionId: null,
+  operation: 'damaged',
+  startedAtMs: null,
+  summary: { total: 0, before: 0, after: 0, unchanged: 0, changed: 0, intermediate: 0, unknown: 0 },
+  offset: 0,
+  nextOffset: null,
+  files: [],
+} satisfies WriteRecoveryStatus;
 
 function manifest(sessionId: string): ProjectManifest {
   return {
@@ -82,6 +97,145 @@ beforeEach(() => {
 });
 
 describe('workspace opening lifecycle', () => {
+  it('checks only unreadable Mod roots from a scan, one at a time, without holding the overview or another Mod open', async () => {
+    const starsectorRoot = 'D:/game',
+      damaged = 'D:/game/mods/broken',
+      omitted = 'D:/game/mods/omitted';
+    const overview = {
+      starsectorRoot,
+      modsDir: starsectorRoot + '/mods',
+      coreAvailable: true,
+      mods: [{ modRoot }],
+      warnings: [
+        { code: 'scan.mod_info_missing', path: omitted, editTarget: null },
+        { code: 'parse.json', path: damaged + '/mod_info.json', editTarget: { modRoot: damaged, path: damaged + '/mod_info.json' } },
+        { code: 'scan.mod_info_missing', path: omitted.toUpperCase(), editTarget: null },
+        { code: 'scan.mod_id_duplicate', path: modRoot, editTarget: { modRoot, path: modRoot + '/mod_info.json' } },
+        { code: 'scan.core_missing', path: starsectorRoot + '/starsector-core', editTarget: null },
+      ],
+    };
+    let finish!: (value: WriteRecoveryStatus) => void;
+    const first = new Promise<WriteRecoveryStatus>((resolve) => {
+      finish = resolve;
+    });
+    onTestFinished(async () => {
+      finish(interrupted);
+      await flushPromises();
+    });
+    mocks.invoke.mockReturnValueOnce(first).mockRejectedValueOnce({ code: 'path.link_rejected', message: 'invalid' });
+    mocks.detectDirectoryTarget.mockResolvedValueOnce({ kind: 'game-root', overview, warnings: overview.warnings });
+    const opened = openWorkspaceDirectory(starsectorRoot, null);
+    await flushPromises();
+    expect(useWorkspaceStore().gameOverview).toEqual(overview);
+    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith('recovery_status', { modRoot: omitted, input: {} });
+    mocks.openProject.mockResolvedValueOnce(manifest('manual'));
+    const loading = openWorkspaceMod(modRoot, starsectorRoot);
+    await flushPromises();
+    expect(useProjectStore().getSessionId(modRoot)).toBe('manual');
+    expect(mocks.invoke).toHaveBeenCalledOnce();
+    finish(interrupted);
+    await expect(opened).resolves.toMatchObject({ type: 'game-overview' });
+    await expect(loading).resolves.toMatchObject({ type: 'mod-loaded' });
+    await flushPromises();
+    expect(mocks.invoke.mock.calls.map(([, args]) => args)).toEqual([
+      { modRoot: omitted, input: {} },
+      { modRoot: damaged, input: {} },
+      { modRoot, input: {} },
+    ]);
+    expect(Array.from(useWriteRecoveryStore().notices.values())).toMatchObject([{ modRoot: omitted, reviewId: 'pending' }]);
+  });
+
+  it('cancels queued checks and discards a late result after closing a workspace', async () => {
+    let finish!: (value: WriteRecoveryStatus) => void;
+    const slow = new Promise<WriteRecoveryStatus>((resolve) => {
+      finish = resolve;
+    });
+    onTestFinished(async () => {
+      finish(interrupted);
+      await flushPromises();
+    });
+    mocks.invoke.mockReturnValueOnce(slow);
+    const other = 'D:/game/mods/other';
+    mocks.openProject.mockResolvedValueOnce(manifest('first')).mockResolvedValueOnce({ ...manifest('second'), modRoot: other });
+    const tasks = Promise.all([openWorkspaceMod(modRoot), openWorkspaceMod(other)]);
+    await flushPromises();
+    expect(useProjectStore().getSessionId(other)).toBe('second');
+    expect(mocks.invoke).toHaveBeenCalledOnce();
+    await closeWorkspaceRuntime(captureWorkspaceCloseTarget(), requestClose);
+    finish(interrupted);
+    await tasks;
+    await flushPromises();
+    expect(mocks.invoke).toHaveBeenCalledOnce();
+    expect(useWriteRecoveryStore().notices.size).toBe(0);
+  });
+
+  it('checks the selected root even when a missing descriptor prevents directory recognition', async () => {
+    mocks.invoke.mockResolvedValueOnce(interrupted);
+    mocks.detectDirectoryTarget.mockResolvedValueOnce({ kind: 'unknown', modRoot: null, warnings: [{ message: '缺少描述文件' }] });
+    await expect(openWorkspaceDirectory(modRoot, null)).resolves.toEqual({ type: 'unknown', message: '缺少描述文件' });
+    expect(Array.from(useWriteRecoveryStore().notices.values())).toMatchObject([{ modRoot, reviewId: 'pending' }]);
+    await closeWorkspaceRuntime(captureWorkspaceCloseTarget(), requestClose);
+    expect(useWriteRecoveryStore().notices.size).toBe(0);
+    expect(mocks.openProject).not.toHaveBeenCalled();
+    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith('recovery_status', { modRoot, input: {} });
+  });
+
+  it('keeps a detection failure visible while checking for an interrupted descriptor write', async () => {
+    mocks.invoke.mockRejectedValueOnce({ code: 'path.not_directory', message: 'root removed' });
+    const failure = new Error('mod_info.json unreadable');
+    mocks.detectDirectoryTarget.mockRejectedValueOnce(failure);
+    await expect(openWorkspaceDirectory(modRoot, null)).rejects.toBe(failure);
+    expect(useWriteRecoveryStore().notices.size).toBe(0);
+    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith('recovery_status', { modRoot, input: {} });
+  });
+
+  it('starts one review before parsing a manually opened Mod without blocking reads', async () => {
+    mocks.detectDirectoryTarget.mockResolvedValueOnce({ kind: 'external-mod', modRoot, warnings: [] });
+    mocks.invoke.mockResolvedValueOnce(interrupted);
+    mocks.openProject.mockResolvedValueOnce(manifest('manual'));
+    await expect(openWorkspaceDirectory(modRoot, null)).resolves.toMatchObject({ type: 'mod-loaded' });
+    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith('recovery_status', { modRoot, input: {} });
+    expect(mocks.invoke).toHaveBeenCalledBefore(mocks.openProject);
+    expect(useProjectStore().getSessionId(modRoot)).toBe('manual');
+    expect(useWriteRecoveryStore().notices.size).toBe(1);
+    await removeLoadedModRuntime(modRoot, requestClose);
+    expect(useWriteRecoveryStore().notices.size).toBe(0);
+  });
+
+  it('checks a restored root even when parsing its descriptor fails', async () => {
+    mocks.loadPersistedWorkspace.mockResolvedValue({
+      mods: [{ modRoot, displayName: 'Demo', version: '' }],
+      starsectorRoot: null,
+      columnWidths: {},
+    });
+    mocks.invoke.mockResolvedValueOnce(interrupted);
+    const failure = new Error('mod_info.json truncated');
+    mocks.openProject.mockRejectedValueOnce(failure);
+    const onModRestoreError = vi.fn();
+    await restorePersistedWorkspace({ onModRestoreError });
+    expect(onModRestoreError).toHaveBeenCalledWith(modRoot, 'Demo', failure);
+    expect(Array.from(useWriteRecoveryStore().notices.values())).toMatchObject([{ modRoot, reviewId: 'pending' }]);
+    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith('recovery_status', { modRoot, input: {} });
+    expect(mocks.invoke).toHaveBeenCalledBefore(mocks.openProject);
+  });
+  it('keeps a manual review available after cleanup of an unreadable manifest', async () => {
+    mocks.invoke.mockResolvedValueOnce(interrupted);
+    mocks.openProject.mockRejectedValueOnce({ code: 'parse.json', message: 'bad descriptor', location: null });
+    await expect(openWorkspaceMod(modRoot)).rejects.toMatchObject({ code: 'parse.json' });
+    expect(useWorkspaceStore().hasLoadedMods).toBe(false);
+    expect(Array.from(useWriteRecoveryStore().notices.values())).toMatchObject([{ modRoot, reviewId: 'pending' }]);
+  });
+
+  it('keeps reading available on interruption storage failure and offers a fresh status check', async () => {
+    mocks.invoke.mockRejectedValueOnce({ code: 'recovery.storage', message: 'unavailable' });
+    mocks.openProject.mockResolvedValueOnce(manifest('read-only'));
+    await expect(openWorkspaceMod(modRoot)).resolves.toMatchObject({ type: 'mod-loaded' });
+    expect(useProjectStore().getSessionId(modRoot)).toBe('read-only');
+    expect(Array.from(useWriteRecoveryStore().notices.values())).toMatchObject([
+      { modRoot, reviewId: null, problem: expect.stringContaining('中断记录') },
+    ]);
+  });
+
   it('releases a late Core session when its last isolated Mod closes', async () => {
     const external = 'A:/detached/demo',
       core = 'B:/game/starsector-core';

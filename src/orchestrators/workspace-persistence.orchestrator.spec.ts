@@ -111,7 +111,7 @@ describe('restorePersistedWorkspace', () => {
       mods: [{ modRoot, displayName: 'Alpha Folder', version: '0.9' }],
       starsectorRoot: 'D:/games/starsector',
     });
-    mocks.scanDirectoryGameOverview.mockResolvedValue({ starsectorRoot: 'D:/games/starsector', mods: [] });
+    mocks.scanDirectoryGameOverview.mockResolvedValue({ starsectorRoot: 'D:/games/starsector', mods: [], warnings: [] });
     mocks.loadWorkspaceModManifest.mockResolvedValue(manifestFixture(modRoot));
     const onWarnings = vi.fn();
     const onError = vi.fn();

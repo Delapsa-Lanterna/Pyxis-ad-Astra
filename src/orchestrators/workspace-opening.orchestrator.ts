@@ -14,6 +14,8 @@ import { recordLogBestEffort } from '@/services/app-log.service';
 import { logFields } from '@/shared/lib/log-fields';
 import { navigateToModOverview } from '@/orchestrators/workspace-navigation.orchestrator';
 import { removeModRuntimeState } from '@/orchestrators/workspace-lifecycle.orchestrator';
+import { probeWriteRecovery } from '@/orchestrators/write-recovery.orchestrator';
+import { acceptGameOverview } from '@/orchestrators/workspace-overview.orchestrator';
 
 const pendingOpenings = new Set<Promise<unknown>>();
 const workspaceOpenings = new WeakMap<ReturnType<typeof useWorkspaceStore>, Map<string, Promise<ProjectManifest | null>>>();
@@ -35,18 +37,22 @@ type AfterOpenView = 'overview' | 'mod';
 export async function openWorkspaceDirectory(path: string, knownStarsectorRoot: string | null): Promise<WorkspaceOpeningOutcome> {
   const workspace = useWorkspaceStore();
   const workspaceGeneration = workspace.getWorkspaceGeneration();
-  const detected = await detectDirectoryTarget(path, knownStarsectorRoot);
+  const current = () => workspace.getWorkspaceGeneration() === workspaceGeneration;
+  const detected = await detectDirectoryTarget(path, knownStarsectorRoot).catch(async (error: unknown) => {
+    if (current()) await probeWriteRecovery(path, current);
+    throw error;
+  });
   if (workspace.getWorkspaceGeneration() !== workspaceGeneration) return { type: 'cancelled', modRoot: detected.modRoot ?? path };
 
   if (detected.kind === 'game-root' && detected.overview) {
     workspace.clearModOpeningFailures();
-    workspace.setGameOverview(detected.overview);
+    acceptGameOverview(detected.overview);
     return { type: 'game-overview', root: detected.overview.starsectorRoot, availableModCount: detected.overview.mods.length };
   }
 
   if (detected.kind === 'mod-in-game' && detected.modRoot) {
     if (detected.overview) {
-      workspace.setGameOverview(detected.overview);
+      acceptGameOverview(detected.overview, true, detected.modRoot);
     }
     const loaded = await openModProject(detected.modRoot, detected.starsectorRoot ?? null, 'overview');
     if (!loaded) return { type: 'cancelled', modRoot: detected.modRoot };
@@ -73,6 +79,9 @@ export async function openWorkspaceDirectory(path: string, knownStarsectorRoot: 
         };
   }
 
+  // An interrupted change can leave the root without a readable mod_info.json.
+  await probeWriteRecovery(path, current);
+  if (!current()) return { type: 'cancelled', modRoot: path };
   return { type: 'unknown', message: detected.warnings[0]?.message ?? '未识别该目录' };
 }
 
@@ -100,7 +109,7 @@ export async function openCreatedWorkspaceMod(created: CreatedMod): Promise<Open
   if (created.starsectorRoot) {
     const overview = await scanDirectoryGameOverview(created.starsectorRoot);
     if (workspace.getWorkspaceGeneration() !== workspaceGeneration) return null;
-    workspace.setGameOverview(overview);
+    acceptGameOverview(overview, true, created.modRoot);
   }
 
   const loaded = await openModProject(created.modRoot, created.starsectorRoot, afterOpenView);
@@ -193,15 +202,18 @@ async function openManifest(
 ): Promise<ProjectManifest | null> {
   const workspace = useWorkspaceStore();
   const project = useProjectStore();
-  if (!accepts() || workspace.getModGeneration(modRoot) !== modGeneration) return null;
+  const current = () => accepts() && workspace.getModGeneration(modRoot) === modGeneration;
+  if (!current()) return null;
+  // A failed manifest leaves the root eligible for review. Explicit removal revokes its check.
+  void probeWriteRecovery(modRoot, accepts);
   let loaded: ProjectManifest;
   try {
     loaded = await openProject(modRoot, starsectorRoot);
   } catch (error) {
-    if (!accepts() || workspace.getModGeneration(modRoot) !== modGeneration) return null;
+    if (!current()) return null;
     throw error;
   }
-  if (!accepts() || workspace.getModGeneration(modRoot) !== modGeneration) {
+  if (!current()) {
     await closeProjectSession(loaded.sessionId);
     return null;
   }

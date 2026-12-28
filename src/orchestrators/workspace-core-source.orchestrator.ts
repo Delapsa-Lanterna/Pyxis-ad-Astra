@@ -46,7 +46,7 @@ export async function switchWorkspaceCoreSource(
       await restorePersistedWorkspace(
         {
           onModRestoreError: async (modRoot, _name, error) => {
-            await removeLoadedModRuntime(modRoot, requestClose);
+            await removeLoadedModRuntime(modRoot, requestClose, 'restore-error');
             workspace.setModOpeningFailure(buildModOpeningFailure(modRoot, error));
           },
         },

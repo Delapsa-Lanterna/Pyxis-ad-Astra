@@ -3,7 +3,7 @@ use crate::io;
 #[cfg(test)]
 use crate::io::csv_files;
 use crate::io::{FsRootBoundary, canonical_path};
-use crate::models::{FileChangeKind, FileChangeRecord, FileVersion};
+use crate::models::{FileChangeKind, FileChangeRecord, FileSnapshot, FileVersion, ReviewedFile};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use hex::encode;
@@ -324,6 +324,67 @@ pub(crate) fn read_changed_bytes(
 pub(crate) struct FileReadBatch {
     #[cfg(windows)]
     waiting: OnceLock<Instant>,
+}
+
+/// The receipt, the interruption record and a fresh disk read must agree on exact bytes.
+pub(crate) fn review_hash(text: Option<&str>, binary: Option<&str>) -> AppResult<Option<String>> {
+    match (text, binary) {
+        (Some(data), None) => Ok(Some(sha256_digest(data.as_bytes()))),
+        (None, Some(data)) => Ok(Some(sha256_digest(&STANDARD.decode(data)?))),
+        (None, None) => Ok(None),
+        _ => Err(AppError::message(
+            "changeset.invalid_data",
+            "Ambiguous file content",
+        )),
+    }
+}
+
+pub(crate) fn reviewed_file(root: &Path, change: &FileChangeRecord) -> AppResult<ReviewedFile> {
+    let relative = |path: &str| {
+        Path::new(path)
+            .strip_prefix(root)
+            .map(io::forward_slash_path)
+            .map_err(|_| AppError::message("path.outside_root", "File is outside the project"))
+    };
+    let directory = matches!(change.kind, FileChangeKind::Directory);
+    let content =
+        |exists: bool, files: &[FileSnapshot], text: Option<&str>, binary: Option<&str>| {
+            if !exists {
+                return Ok(None);
+            }
+            if !directory {
+                return review_hash(text, binary);
+            }
+            let entries = files
+                .iter()
+                .map(|item| {
+                    Ok((
+                        item.rel_path.replace('\\', "/"),
+                        review_hash(item.text.as_deref(), item.data_base64.as_deref())?,
+                    ))
+                })
+                .collect::<AppResult<Vec<_>>>()?;
+            directory_review_digest(entries).map(Some)
+        };
+    Ok(ReviewedFile {
+        path: relative(&change.after_path)?,
+        old_path: (change.before_path != change.after_path)
+            .then(|| relative(&change.before_path))
+            .transpose()?,
+        directory,
+        before_hash: content(
+            change.before_exists,
+            &change.before_files,
+            change.before_text.as_deref(),
+            change.before_data_base64.as_deref(),
+        )?,
+        after_hash: content(
+            change.after_exists,
+            &change.after_files,
+            change.after_text.as_deref(),
+            change.after_data_base64.as_deref(),
+        )?,
+    })
 }
 
 pub(crate) fn directory_review_digest(

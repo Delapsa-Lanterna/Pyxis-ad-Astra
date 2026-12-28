@@ -66,6 +66,7 @@ describe('main window MCP prompt', () => {
     expect(prompt).toMatch(/planId.*operations/);
     expect(prompt).toMatch(/--access apply.*change_apply/);
     expect(prompt).toMatch(/change_verify.*files/);
+    expect(prompt).toMatch(/recovery\.pending.*recovery_status.*逐页.*明确批准.*--access apply.*recovery_acknowledge.*保留现有文件/);
     expect(prompt).toContain('确认');
     expect(JSON.parse(prompt.split('\n').find((line) => line.startsWith('{'))!)).toEqual({
       command: executable,

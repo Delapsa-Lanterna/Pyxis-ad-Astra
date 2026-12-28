@@ -189,6 +189,17 @@ function checkInputs(tools, persistent) {
     { ...inspection, operations: [field], side: 'wrong' },
   );
   example('change_verify', { files: [file] }, { files: [{ ...file, beforeHash: 'broken' }] }, { files: [{ path }] });
+  example('recovery_status', {}, { offset: -1 }, { offset: 1 }, { limit: 0 }, { limit: 201 }, { reviewId: 'broken' });
+  example('recovery_status', { offset: 0 });
+  example('recovery_status', { offset: 1, limit: 200, reviewId: digest });
+  example(
+    'recovery_acknowledge',
+    { reviewId: digest, confirm: true },
+    { reviewId: digest },
+    { reviewId: digest, confirm: false },
+    { confirm: true },
+    { reviewId: 'invalid', confirm: true },
+  );
 
   const ids = Array.from({ length: 501 }, (_, i) => 'id' + i);
   example('file_list', { directory: 'src', recursive: true, limit: 500 }, { offset: -1 }, { limit: 501 });

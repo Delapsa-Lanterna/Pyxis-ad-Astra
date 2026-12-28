@@ -30,6 +30,10 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('@/services/directory.service', () => ({ detectDirectoryTarget: api.detect, scanDirectoryGameOverview: api.scan }));
 vi.mock('@/services/project-session.service', () => ({ openProject: api.open }));
+vi.mock('@/orchestrators/write-recovery.orchestrator', () => ({
+  probeWriteRecovery: vi.fn(async () => {}),
+  releaseWriteRecovery: vi.fn(),
+}));
 vi.mock('@/services/project-sync.service', () => ({ closeProjectSession: vi.fn() }));
 vi.mock('@/services/workspace-state.service', () => ({ savePersistedWorkspace: api.workspaceSave, loadPersistedWorkspace: vi.fn() }));
 vi.mock('@/services/core-assets.service', () => ({ invalidateCoreCacheForRoot: vi.fn(async () => {}) }));

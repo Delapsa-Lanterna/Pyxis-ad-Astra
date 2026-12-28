@@ -18,6 +18,7 @@
 
 ### 消费
 
+- `src-tauri/src/io/write_recovery.rs`：执行前核对所属目录与上层目录的写入暂停状态。
 - `src-tauri/src/models/mod_creation.rs`：新建目的地、模板与正式创建结果。
 - `src-tauri/src/services/project/sources/roots.rs`：新建目标消费的游戏 mods 目录授权与游戏根推断。
 - `src/domain/schema/`：字段与列资产加载、游戏数字解释、来源声明、校验及目标格式准备。
@@ -42,7 +43,7 @@
 ### 后端创建
 
 1. 后端校验游戏目标为有效游戏目录，或父目录为安全已存在目录。
-2. 后端检查目标目录不存在，且同父目录已解析 Mod ID 无冲突。
+2. 后端检查父目录及其上层的[写入暂停状态](write-recovery.md)，再检查目标目录不存在且同父目录已解析 Mod ID 无冲突。
 3. 以 Mod ID 创建目录并生成最小目录骨架。
 4. 以 UTF-8 无 BOM 与 CRLF 写入 `mod_info.json` 模板。
 5. 成功返回 canonical `modRoot` 与已解析的可选游戏根；失败回滚本次创建的根目录。

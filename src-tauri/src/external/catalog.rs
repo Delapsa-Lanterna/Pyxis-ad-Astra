@@ -285,6 +285,16 @@ pub(super) fn entries(persistent: bool) -> Vec<Capability> {
         &["query"],
     );
     text_search["not"] = json!({"required":["paths","directory"]});
+    let mut recovery = object(
+        json!({
+            "offset":bound,
+            "limit":{"type":"integer","minimum":1,"maximum":200,"default":100},
+            "reviewId":digest
+        }),
+        &[],
+    );
+    recovery["if"] = json!({"required":["offset"],"properties":{"offset":{"minimum":1}}});
+    recovery["then"] = json!({"required":["reviewId"]});
     vec![
         read(
             "file_list",
@@ -343,6 +353,22 @@ pub(super) fn entries(persistent: bool) -> Vec<Capability> {
             Operation::Verify,
             object(json!({"files":files}), &["files"]),
         ),
+        read(
+            "recovery_status",
+            "Check an interrupted write against current files. If pending, review every page using nextOffset as offset with the same reviewId. Mod-relative originalPath and stagedPath identify retained originals and staged contents. A damaged record requires independent file checks. Unsupported versions require a compatible executable. Use standalone mode if the Mod cannot open.",
+            Operation::RecoveryStatus,
+            recovery,
+        ),
+        Capability {
+            name: "recovery_acknowledge",
+            description: "Acknowledge the reviewed state and allow new writes. Pass the latest reviewId from recovery_status with confirm=true. Only the private interruption record is cleared. Project files and staged contents stay in place. Review any follow-up changes separately.",
+            operation: Operation::RecoveryAcknowledge,
+            access: Access::Apply,
+            schema: object(
+                json!({"reviewId":digest,"confirm":confirm}),
+                &["reviewId", "confirm"],
+            ),
+        },
         read(
             "variant_evaluate",
             "Inspect a saved variant or complete preview using static costs. Hull mod scripts can change the in-game cost.",

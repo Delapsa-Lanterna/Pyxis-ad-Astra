@@ -1,8 +1,11 @@
 use crate::errors::{AppError, AppResult, CommittedStage};
+use crate::io::write_recovery::{self, Journal};
 use crate::io::{
     FileReadBatch, FsRootBoundary, PathReadBatch, validate_safe_relative_path, validate_walk_entry,
 };
+use crate::models::ReviewedFile;
 use crate::models::file_content::{CsvSource, JsonSource};
+use crate::models::write_recovery::WriteOperation;
 use crate::models::{
     FileChangeKind, FileChangeRecord, FileChangeReplayDirection, FileSnapshot, FileVersion,
 };
@@ -11,6 +14,8 @@ use crate::{io, models};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use std::borrow::Cow;
+#[cfg(test)]
+use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -34,6 +39,9 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 mod directory;
+#[cfg(test)]
+#[path = "file_changes/interruption_tests.rs"]
+mod interruption_tests;
 use directory::{CreatedParents, DirectoryPublication};
 
 static ROOT_WRITE_COORDINATORS: LazyLock<Mutex<BTreeMap<String, Weak<RootWriteCoordinator>>>> =
@@ -54,7 +62,20 @@ thread_local! {
     static ACTIVE_WRITES: RefCell<BTreeMap<String, Weak<RootWriteLease>>> = const { RefCell::new(BTreeMap::new()) };
 }
 
+struct Publication {
+    operation: WriteOperation,
+    journal: Option<Journal>,
+    incomplete: bool,
+}
+
+#[derive(Clone, Copy)]
+enum WriteMode<'a> {
+    Private,
+    Project(Option<&'a [ReviewedFile]>),
+}
+
 struct RootWriteLease {
+    publication: Mutex<Option<Publication>>,
     root: String,
     identity: [u8; 24],
     boundary: FsRootBoundary,
@@ -207,8 +228,38 @@ impl RootWriteLock {
         changes: &[FileChangeRecord],
         direction: FileChangeReplayDirection,
     ) -> AppResult<()> {
-        apply_transaction_changes(changes, direction, &self._lease)
+        apply_transaction_changes(changes, direction, &self._lease, WriteMode::Project(None))
     }
+}
+
+/// Keep the intent live through registration of versions, history and the delivery receipt.
+/// A read-only refresh shares the root queue but never enters this scope.
+pub(crate) fn with_project_publication<T>(
+    root: &str,
+    operation: WriteOperation,
+    action: impl FnOnce() -> AppResult<T>,
+) -> AppResult<T> {
+    let lease = active_write_lease(root).expect("queued publication holds the root lease");
+    write_recovery::require_clear(lease.boundary.root(), lease.identity)?;
+    *lease.publication.lock().expect("owned publication") = Some(Publication {
+        operation,
+        journal: None,
+        incomplete: false,
+    });
+    let result = action();
+    let publication = lease
+        .publication
+        .lock()
+        .expect("owned publication")
+        .take()
+        .expect("publication scope");
+    if result.is_ok()
+        && !publication.incomplete
+        && let Some(journal) = publication.journal
+    {
+        retry_committed(&lease.root, CommittedStage::Cleanup, || journal.finish())?;
+    }
+    result
 }
 
 /// The existing root lease carries recovery for exactly one active write's disk steps.
@@ -274,6 +325,19 @@ pub(crate) fn retry_committed<T>(
             stage,
             source: Box::new(source),
         })
+    })
+    .inspect_err(|_| {
+        // A failed independent receipt still delivers the committed bytes to open windows.
+        // Successful delivery alone must not discard the pending disk review.
+        if let Some(lease) = active_write_lease(root)
+            && let Some(publication) = lease
+                .publication
+                .lock()
+                .expect("owned publication")
+                .as_mut()
+        {
+            publication.incomplete = true;
+        }
     })
 }
 
@@ -383,6 +447,7 @@ fn acquire_root_write_lock_with_retry(
     }
     drop(turns);
     let lease = Arc::new(RootWriteLease {
+        publication: Mutex::new(None),
         root: canonical_root.clone(),
         identity,
         paths: PathReadBatch::new(boundary.root()),
@@ -550,6 +615,17 @@ impl FileChangeSetBuilder {
         Ok(())
     }
 
+    /// Reuse the exact hashes of this builder's staged records after rechecking an external plan.
+    pub(crate) fn apply_reviewed(self, files: &[ReviewedFile]) -> AppResult<Vec<FileChangeRecord>> {
+        apply_transaction_changes(
+            &self.changes,
+            FileChangeReplayDirection::Redo,
+            &self._write_lock._lease,
+            WriteMode::Project(Some(files)),
+        )?;
+        Ok(self.changes)
+    }
+
     pub fn apply(self) -> AppResult<Vec<FileChangeRecord>> {
         self._write_lock
             .apply_changes(&self.changes, FileChangeReplayDirection::Redo)?;
@@ -562,8 +638,12 @@ pub(crate) fn publish_config_file(path: &Path, text: String) -> AppResult<()> {
     let mut builder =
         FileChangeSetBuilder::new(path.parent().expect("configuration file has a parent"))?;
     builder.stage(build_text_change(path, Some(text))?);
-    builder.apply()?;
-    Ok(())
+    apply_transaction_changes(
+        &builder.changes,
+        FileChangeReplayDirection::Redo,
+        &builder._write_lock._lease,
+        WriteMode::Private,
+    )
 }
 
 pub fn resolve_change_paths(
@@ -693,6 +773,7 @@ fn apply_transaction_changes(
     changes: &[FileChangeRecord],
     direction: FileChangeReplayDirection,
     lease: &RootWriteLease,
+    mode: WriteMode<'_>,
 ) -> AppResult<()> {
     let directed: Cow<'_, [FileChangeRecord]> = match direction {
         FileChangeReplayDirection::Redo => Cow::Borrowed(changes),
@@ -705,6 +786,32 @@ fn apply_transaction_changes(
         ),
     };
     let changes = &directed;
+    if changes.is_empty() {
+        return Ok(());
+    }
+    let journal = match mode {
+        WriteMode::Private => None,
+        WriteMode::Project(reviewed) => {
+            let operation = lease
+                .publication
+                .lock()
+                .expect("owned publication")
+                .as_ref()
+                .map(|p| p.operation)
+                .unwrap_or(match direction {
+                    FileChangeReplayDirection::Undo => WriteOperation::Undo,
+                    FileChangeReplayDirection::Redo => WriteOperation::Write,
+                });
+            Some(Journal::prepare(
+                lease.boundary.root(),
+                lease.identity,
+                operation,
+                changes,
+                reviewed,
+            )?)
+        }
+    };
+    let mut unresolved = false;
     let mut directories = BTreeMap::new();
     let mut parents = CreatedParents::default();
     let mut result = (|| {
@@ -716,11 +823,24 @@ fn apply_transaction_changes(
                 parents.prepare(lease, &change.after_path)?;
                 directories
                     .entry(index)
-                    .or_insert(DirectoryPublication::reserve(change)?)
+                    .or_insert(DirectoryPublication::reserve(
+                        change,
+                        journal
+                            .as_ref()
+                            .map(|j| j.handoff(change, index))
+                            .as_deref(),
+                    )?)
                     .prepare(change)?;
             }
         }
-        apply_steps(changes, lease, &mut directories, &mut parents)
+        apply_steps(
+            changes,
+            lease,
+            &mut directories,
+            &mut parents,
+            journal.as_ref(),
+            &mut unresolved,
+        )
     })();
     let committed = result.is_ok();
     for (index, mut directory) in directories {
@@ -737,6 +857,7 @@ fn apply_transaction_changes(
             retry_write(&lease.root, release)
         };
         if let Err(error) = cleanup {
+            unresolved = true;
             result = Err(match result {
                 Ok(()) => AppError::context("目录已发布，清理临时目录失败", error),
                 Err(failure) => AppError::context(format!("清理临时目录失败: {error}"), failure),
@@ -748,11 +869,29 @@ fn apply_transaction_changes(
         if committed {
             error
         } else {
-            parents.rollback(lease, error)
+            parents.rollback(lease, error, &mut unresolved)
         }
     });
     lease.files.lock().expect("owned source capture").clear();
     lease.paths.clear();
+    if let Some(journal) = journal
+        && !unresolved
+    {
+        if let Err(failure) = result {
+            // Full rollback is terminal. An interrupted or incomplete rollback keeps the intent.
+            return Err(match retry_write(&lease.root, || journal.finish()) {
+                Ok(()) => failure,
+                Err(error) => AppError::context(format!("清理核对记录失败: {error}"), failure),
+            });
+        }
+        let mut scope = lease.publication.lock().expect("owned publication");
+        if let Some(publication) = scope.as_mut() {
+            publication.journal = Some(journal);
+        } else {
+            drop(scope);
+            retry_committed(&lease.root, CommittedStage::Cleanup, || journal.finish())?;
+        }
+    }
     result
 }
 
@@ -761,6 +900,8 @@ fn apply_steps(
     lease: &RootWriteLease,
     directories: &mut BTreeMap<usize, DirectoryPublication>,
     parents: &mut CreatedParents,
+    journal: Option<&Journal>,
+    unresolved: &mut bool,
 ) -> AppResult<()> {
     let rollback = changes
         .iter()
@@ -810,6 +951,9 @@ fn apply_steps(
         .collect::<Vec<_>>();
     for (index, change) in changes.iter().enumerate() {
         let mut started = false;
+        let area = journal
+            .filter(|_| change.after_exists && matches!(change.kind, FileChangeKind::File))
+            .map(|journal| journal.handoff(change, index));
         let applied = (|| {
             #[cfg(test)]
             FILE_STEP.with(|step| {
@@ -824,12 +968,19 @@ fn apply_steps(
             if matches!(change.kind, FileChangeKind::File) && change.after_exists {
                 parents.prepare(lease, &change.after_path)?;
             }
-            apply_one(change, directories.get_mut(&index), &mut started, || {
-                parents.verify(&change.after_path)?;
-                verify_step(lease, change, change)
-            })
+            apply_one(
+                change,
+                directories.get_mut(&index),
+                area.as_deref(),
+                &mut started,
+                || {
+                    parents.verify(&change.after_path)?;
+                    verify_step(lease, change, change)
+                },
+            )
         })();
         if let Err(error) = applied {
+            *unresolved = true;
             lease.files.lock().expect("owned source capture").clear();
             lease.paths.clear();
             let rollback = &rollback[..index + usize::from(started)];
@@ -873,7 +1024,7 @@ fn apply_steps(
                                 return Err(version_conflict(&original.after_path));
                             }
                         }
-                        apply_file_change(original, &mut false, || {
+                        apply_file_change(original, None, &mut false, || {
                             verify_step(lease, original, &current)
                         })
                     })();
@@ -917,6 +1068,14 @@ fn apply_steps(
                     }
                 }
             }
+            // A foreign handle may prevent cleanup even after the public file was restored.
+            *unresolved = !restore_errors.is_empty()
+                || area.is_some_and(|area| {
+                    let missing = |path: &Path| {
+                        matches!(fs::symlink_metadata(path), Err(error) if error.kind() == ErrorKind::NotFound)
+                    };
+                    !missing(&area) || !missing(&write_recovery::staged_file(&area))
+                });
             return Err(changeset_apply_error(error, &restore_errors));
         }
     }
@@ -1029,11 +1188,12 @@ fn validate_relative_path(path: &str) -> AppResult<&Path> {
 fn apply_one(
     change: &FileChangeRecord,
     directory: Option<&mut DirectoryPublication>,
+    handoff: Option<&Path>,
     started: &mut bool,
     verify: impl FnOnce() -> AppResult<bool>,
 ) -> AppResult<()> {
     match change.kind {
-        FileChangeKind::File => apply_file_change(change, started, verify),
+        FileChangeKind::File => apply_file_change(change, handoff, started, verify),
         FileChangeKind::Directory => directory
             .expect("directory was staged before publishing")
             .publish(change, started, verify),
@@ -1045,14 +1205,19 @@ fn rename_source(source: &Path, target: &Path) -> AppResult<()> {
     // A name claimed after verification belongs to the other writer. Case-only moves retain the source identity.
     #[cfg(windows)]
     if !same_physical_path(source, target) {
-        return publish_file(source, target, false)
+        return publish_file(source, target, false, None)
             .map_err(|error| AppError::from(error).at_path(target));
     }
     fs::rename(source, target).map_err(|error| AppError::from(error).at_path(target))
 }
 
 #[cfg(windows)]
-fn publish_file(temporary: &Path, target: &Path, replace: bool) -> Result<(), Error> {
+fn publish_file(
+    temporary: &Path,
+    target: &Path,
+    replace: bool,
+    handoff: Option<&Path>,
+) -> Result<(), Error> {
     let wide = |path: &Path| {
         path.as_os_str()
             .encode_wide()
@@ -1073,7 +1238,7 @@ fn publish_file(temporary: &Path, target: &Path, replace: bool) -> Result<(), Er
     }
     // Hold delete access through the entire handoff, including removal of the displaced file.
     let _source = File::options().access_mode(DELETE).open(target)?;
-    with_replacement_path(target, |previous| {
+    with_replacement_path(target, handoff, |previous| {
         let displaced = wide(previous);
         let success = unsafe {
             ReplaceFileW(
@@ -1105,11 +1270,12 @@ fn publish_file(temporary: &Path, target: &Path, replace: bool) -> Result<(), Er
 #[cfg(windows)]
 fn with_replacement_path(
     target: &Path,
+    handoff: Option<&Path>,
     replace: impl FnOnce(&Path) -> Result<(), Error>,
 ) -> Result<(), Error> {
     // ReplaceFileW must rename into a vacant path. Even a shared attributes handle on a
     // placeholder file blocks the rename (ERROR 1175), so reserve its parent instead.
-    let (directory, ()) = reserve_temporary(target, |path| fs::create_dir(path))?;
+    let directory = reserve_handoff(target, handoff)?;
     let previous = directory.join("original");
     let result = replace(&previous);
     if result.is_ok() {
@@ -1132,13 +1298,26 @@ fn with_replacement_path(
 }
 
 #[cfg(not(windows))]
-fn publish_file(temporary: &Path, target: &Path, replace: bool) -> Result<(), Error> {
+fn publish_file(
+    temporary: &Path,
+    target: &Path,
+    replace: bool,
+    _handoff: Option<&Path>,
+) -> Result<(), Error> {
     if replace {
         fs::rename(temporary, target)
     } else {
         fs::hard_link(temporary, target)?;
         fs::remove_file(temporary)
     }
+}
+
+fn reserve_handoff(target: &Path, handoff: Option<&Path>) -> Result<PathBuf, Error> {
+    if let Some(path) = handoff {
+        fs::create_dir(path)?;
+        return Ok(path.to_owned());
+    }
+    reserve_temporary(target, |path| fs::create_dir(path)).map(|(path, ())| path)
 }
 
 fn reserve_temporary<T>(
@@ -1160,17 +1339,29 @@ fn reserve_temporary<T>(
 fn publish_bytes(
     path: &Path,
     bytes: &[u8],
+    handoff: Option<&Path>,
     prepare: impl FnOnce() -> AppResult<bool>,
 ) -> AppResult<()> {
-    let (temporary, mut file) = reserve_temporary(path, |path| File::create_new(path))
-        .map_err(|error| AppError::from(error).at_path(path))?;
+    let (temporary, mut file) = if let Some(area) = handoff {
+        let staged = write_recovery::staged_file(area);
+        File::create_new(&staged).map(|file| (staged, file))
+    } else {
+        reserve_temporary(path, |path| File::create_new(path))
+    }
+    .map_err(|error| AppError::from(error).at_path(path))?;
     let prepared = file.write_all(bytes).and_then(|_| file.sync_all());
     drop(file);
     let published = prepared
         .map_err(|error| AppError::from(error).at_path(path))
-        .and_then(|_| prepare())
+        .and_then(|_| {
+            #[cfg(test)]
+            if let Some(hook) = FILE_PREPARED.with(|step| step.take()) {
+                hook(&temporary, path)
+            }
+            prepare()
+        })
         .and_then(|replace| {
-            publish_file(&temporary, path, replace)
+            publish_file(&temporary, path, replace, handoff)
                 .map_err(|error| AppError::from(error).at_path(path))
         });
     if let Err(failure) = published {
@@ -1190,6 +1381,7 @@ fn publish_bytes(
 
 fn apply_file_change(
     change: &FileChangeRecord,
+    handoff: Option<&Path>,
     started: &mut bool,
     verify: impl FnOnce() -> AppResult<bool>,
 ) -> AppResult<()> {
@@ -1219,7 +1411,7 @@ fn apply_file_change(
             "changeset missing file content",
         ));
     };
-    publish_bytes(path, &bytes, || {
+    publish_bytes(path, &bytes, handoff, || {
         let exists = verify()?;
         if source != path && exists {
             rename_source(source, path)?;
@@ -1414,7 +1606,7 @@ fn restore_snapshot_file(path: &Path, file: &FileSnapshot) -> AppResult<()> {
         return Ok(());
     }
     if let Some(text) = &file.text {
-        publish_bytes(path, text.as_bytes(), || Ok(false))?;
+        publish_bytes(path, text.as_bytes(), None, || Ok(false))?;
         return Ok(());
     }
     let data = file.data_base64.as_deref().ok_or_else(|| {
@@ -1426,15 +1618,19 @@ fn restore_snapshot_file(path: &Path, file: &FileSnapshot) -> AppResult<()> {
     let bytes = STANDARD.decode(data).map_err(|e| {
         AppError::context(format!("解码文件数据失败 ({})", path.display()), e.into())
     })?;
-    publish_bytes(path, &bytes, || Ok(false))?;
+    publish_bytes(path, &bytes, None, || Ok(false))?;
     Ok(())
 }
+
+#[cfg(test)]
+type PreparedStep = fn(&Path, &Path);
 
 #[cfg(test)]
 type FileStep = Box<dyn FnMut(usize, &FileChangeRecord) -> AppResult<()>>;
 
 #[cfg(test)]
 thread_local! {
+    static FILE_PREPARED: Cell<Option<PreparedStep>> = const { Cell::new(None) };
     pub(crate) static FILE_STEP: RefCell<Option<FileStep>> = const { RefCell::new(None) };
 }
 
@@ -1880,11 +2076,11 @@ mod tests {
             change.after_path = after.to_string_lossy().into_owned();
             let mut started = false;
             let mut prepared = directory.then(|| {
-                let mut staged = DirectoryPublication::reserve(&change).unwrap();
+                let mut staged = DirectoryPublication::reserve(&change, None).unwrap();
                 staged.prepare(&change).unwrap();
                 staged
             });
-            let error = apply_one(&change, prepared.as_mut(), &mut started, || {
+            let error = apply_one(&change, prepared.as_mut(), None, &mut started, || {
                 require_change_source(&change)?;
                 fs::write(&after, "external")?;
                 Ok(true)
@@ -1910,7 +2106,7 @@ mod tests {
     fn creation_does_not_replace_an_externally_claimed_name() {
         let root = project_workspace("publish_create_conflict");
         let target = root.join("created.txt");
-        let result = publish_bytes(&target, b"submitted", || {
+        let result = publish_bytes(&target, b"submitted", None, || {
             fs::write(&target, "external")?;
             Ok(false)
         });
@@ -1986,7 +2182,7 @@ mod tests {
         let target = root.join("data.txt");
         fs::write(&target, "before").unwrap();
         let mut observer = None;
-        with_replacement_path(&target, |previous| {
+        with_replacement_path(&target, None, |previous| {
             let parent = previous.parent().unwrap();
             assert_eq!(parent.parent(), Some(root.as_ref()));
             assert!(parent.is_dir());
@@ -2015,7 +2211,7 @@ mod tests {
             let target = root.join("data.txt");
             fs::write(&target, "before").unwrap();
             let mut external = PathBuf::new();
-            let error = with_replacement_path(&target, |previous| {
+            let error = with_replacement_path(&target, None, |previous| {
                 external = previous.with_file_name("other.txt");
                 fs::write(&external, "external")?;
                 if failed {

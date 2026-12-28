@@ -412,6 +412,65 @@ describe('Mod save coordination', () => {
     expect(output.error).not.toHaveBeenCalled();
     expect(requestWindowSave).toHaveBeenCalledOnce();
   });
+  it.each(['M:/a', 'M:/a/nested', 'M:/'])(
+    'opens a blocked root %s after the result dialog releases focus without retrying the save',
+    async (root) => {
+      const output = feedback(),
+        review = vi.fn(),
+        coordinator = coordinatorFixture(output, () => false);
+      const own = editor('data.csv');
+      own.save.mockRejectedValueOnce(
+        new AppError('blocked', { code: 'recovery.pending', location: { path: root, line: null, column: null } }),
+      );
+      vi.mocked(output.fileActions).mockReturnValue([{ label: '核对中断写入', type: 'warning', run: review }]);
+      vi.mocked(output.choose).mockImplementationOnce(async () => {
+        wire.active = 'b';
+        return 'review';
+      });
+      await coordinator.saveCurrentMod();
+      const result = vi.mocked(output.choose).mock.calls[0]![0];
+      expect(result.waitForFocusReturn).toBe(true);
+      expect(result.choices.map((choice) => choice.label)).toEqual(['核对中断写入']);
+      expect(dialogText(result)).toContain(root);
+      expect(output.fileActions).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ path: root }), 'error', 'recovery.pending');
+      expect(review).toHaveBeenCalledOnce();
+      expect(own.save).toHaveBeenCalledOnce();
+      expect(own.dirty.value).toBe(true);
+      expect(output.error).not.toHaveBeenCalled();
+    },
+  );
+
+  it('separates interrupted roots from ordinary file errors and retries in a mixed batch', async () => {
+    const output = feedback(),
+      review = vi.fn(),
+      coordinator = coordinatorFixture(output, () => false);
+    for (const [name, path] of [
+      ['a.txt', 'M:/a'],
+      ['b.txt', 'M:/a/nested'],
+      ['c.txt', 'M:/a'],
+    ] as const)
+      editor(name).save.mockRejectedValueOnce(
+        new AppError('blocked', { code: 'recovery.pending', location: { path, line: null, column: null } }),
+      );
+    editor('other.txt').save.mockRejectedValueOnce(new Error('write failed'));
+    vi.mocked(output.fileActions).mockReturnValue([{ label: '核对中断写入', type: 'warning', run: review }]);
+    vi.mocked(output.choose).mockImplementationOnce(async (options) => {
+      await selectDialogOption(options, '核对目录', 'M:/a/nested');
+      return 'review';
+    });
+    await coordinator.saveCurrentMod();
+    const result = vi.mocked(output.choose).mock.calls[0]![0];
+    expect(result.choices.map((choice) => choice.label)).toEqual(['核对中断写入', '打开文件', '重试失败项 (1)']);
+    expect(output.fileActions).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ path: 'M:/a/nested' }),
+      'error',
+      'recovery.pending',
+    );
+    expect(review).toHaveBeenCalledOnce();
+    expect(output.error).not.toHaveBeenCalled();
+    expect(requestWindowSave).toHaveBeenCalledOnce();
+  });
+
   it('offers only the captured retry for a diagnostic outside the project', async () => {
     const output = feedback(),
       coordinator = coordinatorFixture(output, () => false);

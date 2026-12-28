@@ -1,7 +1,7 @@
 use crate::errors::{AppError, AppResult};
 use crate::io::FsRootBoundary;
 #[cfg(windows)]
-use crate::io::{self, DirectoryId};
+use crate::io::{self, DirectoryId, write_recovery};
 use crate::models::SessionModScope;
 use crate::services::project::configure_persistent_index_cache;
 use crate::services::{app_settings, project};
@@ -54,7 +54,7 @@ pub(crate) fn external_mod_root(path: &str) -> AppResult<PathBuf> {
     Ok(boundary.root().to_path_buf())
 }
 
-fn require_descriptor(root: &Path) -> AppResult<()> {
+pub(crate) fn require_descriptor(root: &Path) -> AppResult<()> {
     if !project::is_mod_root(root) {
         return Err(
             AppError::message("project.descriptor_missing", "项目目录缺少 mod_info.json")
@@ -87,6 +87,7 @@ impl DesktopProject {
         &mut self,
         path: &str,
         mut request: Value,
+        review: bool,
         cancelled: &AtomicBool,
     ) -> AppResult<Value> {
         if matches!(self, Self::Expired) {
@@ -112,7 +113,9 @@ impl DesktopProject {
         if matches!(self, Self::Bound(expected) if *expected != id) {
             return Err(self.expire());
         }
-        require_descriptor(boundary.root())?;
+        if !review || !write_recovery::has_record(boundary.root(), id.bytes())? {
+            require_descriptor(boundary.root())?;
+        }
         *self = Self::Bound(id);
         // Both the endpoint and the receiver's ownership check use the same lookup.
         request["projectIdentity"] = json!(id.bytes());

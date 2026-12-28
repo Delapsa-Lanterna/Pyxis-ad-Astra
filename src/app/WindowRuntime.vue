@@ -1,8 +1,9 @@
 <template>
   <div class="window-runtime ui-layout-contained" :inert="closing || undefined">
     <n-config-provider abstract :namespace="closing ? 'window-runtime-overlays' : undefined"
-      ><ContextMenu :host="menuHost"><slot /></ContextMenu
-    ></n-config-provider>
+      ><ContextMenu :host="menuHost"><slot /></ContextMenu>
+      <WriteRecoveryDialog v-if="recovery.selectedRoot" :key="recovery.selectedRoot" :mod-root="recovery.selectedRoot" />
+    </n-config-provider>
   </div>
 </template>
 <script setup lang="ts">
@@ -13,7 +14,8 @@ import { useMessage } from 'naive-ui/es/message';
 import { createWindowFeedback } from '@/app/app-feedback-assembly';
 import { provideAppFeedback } from '@/app/composables/use-app-feedback';
 import { useEditTargetHandoff } from '@/app/composables/use-edit-target-handoff';
-import { watch } from 'vue';
+import { defineAsyncComponent, watch } from 'vue';
+import { useWriteRecoveryWindow } from '@/app/composables/use-write-recovery';
 import { applicationLogError } from '@/shared/runtime/app-log-queue';
 import { useSettingsStore } from '@/stores/settings.store';
 const props = defineProps<{ whenRootReady: () => Promise<string | null> }>();
@@ -28,6 +30,8 @@ const feedback = createWindowFeedback(
 );
 provideAppFeedback(feedback);
 const closing = useAppLifecycleAssembly(feedback);
+const recovery = useWriteRecoveryWindow(feedback, closing);
+const WriteRecoveryDialog = defineAsyncComponent(() => import('@/app/components/WriteRecoveryDialog.vue'));
 const menuHost = useWindowMenuHost(feedback, closing);
 useEditTargetHandoff(feedback);
 watch(

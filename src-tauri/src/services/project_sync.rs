@@ -2,6 +2,7 @@ use crate::errors::{AppError, AppResult, CommittedStage, ErrorDiagnostic};
 use crate::io::RootWriteLock;
 use crate::models::java_project::JavaProjectChange;
 use crate::models::performance_monitor::PerformanceSample;
+use crate::models::write_recovery::WriteOperation;
 use crate::models::{
     CommittedSessionUpdate, CommittedWriteEvent, EntityIdentityChange, FileVersion,
     ProjectSyncDelivery, ReferenceSources, SourceSyncState, WriteResult, windows_path_key,
@@ -449,7 +450,7 @@ pub fn execute_queued<T: Serialize>(
         )
     };
     let started = Instant::now();
-    let mut run = || {
+    let mut execute = || {
         let mut written = loop {
             match action(&identities, &versions) {
                 Err(AppError::SaveSourcesMissing { paths }) if task.kind == TaskKind::Save => {
@@ -494,6 +495,15 @@ pub fn execute_queued<T: Serialize>(
             io::retry_committed(&task.root, CommittedStage::Delivery, serialize)?
         };
         Ok((written, Some(event)))
+    };
+    let run = || {
+        let operation = match reason {
+            "refresh" => return execute(),
+            "undo" => WriteOperation::Undo,
+            "redo" => WriteOperation::Redo,
+            _ => WriteOperation::Write,
+        };
+        io::with_project_publication(event_root, operation, execute)
     };
     let result = if task.kind == TaskKind::Save {
         let recovery = task.clone();

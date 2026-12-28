@@ -1,7 +1,8 @@
 //! Read only plan-owned candidate bytes. A requested name is a lookup key, never a disk path.
-use super::{File, Staged, digest, hash, invalid};
+use super::{Staged, digest, invalid};
 use crate::errors::AppResult;
-use crate::models::FileSnapshot;
+use crate::io;
+use crate::models::{FileSnapshot, ReviewedFile};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
@@ -37,7 +38,7 @@ fn number(input: &Value, key: &str, default: usize) -> AppResult<usize> {
     }
 }
 
-fn touches(file: &File, change: &Value) -> bool {
+fn touches(file: &ReviewedFile, change: &Value) -> bool {
     let matches = |value: &Value| {
         value
             .as_str()
@@ -69,7 +70,7 @@ fn directory(
     let end = (offset + limit.min(DIRECTORY_PAGE)).min(ordered.len());
     let mut page = Vec::new();
     for (name, saved) in &ordered[offset..end] {
-        page.push(json!({"path":name,"directory":saved.is_directory(),"sha256":hash(saved.text.as_deref(),saved.data_base64.as_deref())?}));
+        page.push(json!({"path":name,"directory":saved.is_directory(),"sha256":io::review_hash(saved.text.as_deref(),saved.data_base64.as_deref())?}));
     }
     report["entries"] = Value::Array(page);
     report["total"] = json!(ordered.len());

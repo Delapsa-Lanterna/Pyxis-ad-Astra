@@ -1,6 +1,20 @@
 use super::serde_fields::deserialize_nullable;
 use serde::{Deserialize, Serialize, Serializer};
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(crate) struct ReviewedFile {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub directory: bool,
+    #[serde(deserialize_with = "Option::<String>::deserialize")]
+    pub before_hash: Option<String>,
+    #[serde(deserialize_with = "Option::<String>::deserialize")]
+    pub after_hash: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileChangeRecord {

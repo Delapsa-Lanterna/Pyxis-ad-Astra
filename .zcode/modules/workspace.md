@@ -32,6 +32,7 @@
 - `src/orchestrators/workspace-lifecycle.orchestrator.ts`：生命周期，拥有关闭目标捕获、所属模块清理用例与工作区关闭。
 - `src/orchestrators/workspace-navigation.orchestrator.ts`：页签与页面导航，同步跨 store 运行态。
 - `src/orchestrators/workspace-opening.orchestrator.ts`：工作区目录识别分流、Mod 打开代次、清单接纳、编辑初始化及失败清理。
+- `src/orchestrators/workspace-overview.orchestrator.ts`：正式游戏概览接纳与跳过的 Mod 目录核对。
 - `src/orchestrators/workspace-persistence.orchestrator.ts`：workspace 快照保存与启动恢复。
 - `src/services/workspace-state.service.ts`：workspace 持久化签名与协议装配。
 - `src/stores/workspace.store.ts`：运行态，拥有当前 Mod、当前清单与 session 投影、全局页、Mod 页面上下文、概览、打开失败状态、列宽与持久化投影。
@@ -62,6 +63,7 @@
 - `src/orchestrators/file-history-replay.orchestrator.ts`：明确目标的回放计划、复核及实际结果。
 - `src/orchestrators/mod-creation.orchestrator.ts`：最小 Mod 骨架的实际创建结果。
 - `src/orchestrators/project-sync.orchestrator.ts`：窗口内保存消费过程和内容维护者交接。
+- `src/orchestrators/write-recovery.orchestrator.ts`：按目录交接后台中断核对和显式关闭时的释放。
 - `src/services/code-editor.service.ts`：捕获正式项目身份并打开或聚焦独立代码窗口。
 - `src/services/core-assets.service.ts`：Core 读取与缓存清理协议。
 - `src/services/directory.service.ts`：目录识别与游戏概览扫描结果。
@@ -119,22 +121,22 @@
 
 ### 加载 Mod 进入运行态
 
-1. 工作区打开动作消费目录识别结果并建立 ProjectSession。
-2. workspace 注册已加载 Mod 条目并激活目标页面。
-3. 导航编排按 `modRoot` 同步 project/tables/editor/history 运行态。
+1. 工作区识别目录。若描述文件缺失或识别失败，仍用所选路径核对中断记录，保留原有目录诊断。游戏目录扫描只补查因描述文件缺失或损坏而未能列出的 Mod，排除已加载及正在单独打开的根。
+2. 手动打开和启动恢复沿用同一清单加载入口。中断核对按根在后台顺序执行，清单和会话独立加载。打开失败清理加载状态时保留所属核对。
+3. 手动打开激活目标页面，导航编排按 `modRoot` 同步 project、tables、editor 和 history 运行态。
 
 ### 移除 Mod
 
 1. 用户发起移除，生命周期编排按会话请求主窗口和所属子窗口等待在途保存。
 2. 发起窗口统一确认修改。保存失败时主窗口按实际目标恢复表格或 JSON 选择及问题定位。
 3. 交接完成后执行所属模块清理用例并撤销目标 Mod 代次。
-4. Rust 完成会话释放，前端在恢复展示和读取前按 releasedSessions 清理所属运行态与缓存。
+4. Rust 完成会话释放，前端在恢复展示和读取前按 releasedSessions 清理所属运行态、缓存和中断提示。
 5. 页签移除后按存活页签决定回退视图。
 
 ### 关闭工作区
 
 1. 用户发起关闭，捕获范围内全部窗口的修改并统一确认。
-2. Rust 稳定会话范围并完成各窗口复核，再统一销毁，前端清理实际释放的 Mod。
+2. Rust 稳定会话范围并完成各窗口复核，再统一销毁，前端清理实际释放的 Mod 和所有中断提示。
 3. 按捕获的游戏根批量失效核心缓存。
 4. 清空概览与失败状态，未保留活动 Mod 时显示总览。
 

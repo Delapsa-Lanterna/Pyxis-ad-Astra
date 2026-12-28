@@ -2,12 +2,14 @@ use super::{
     JAVA, Selection, build, describe, initialize, initialize_project, prepare_deploy,
     preview_deploy, relative, status, task_output,
 };
-use crate::io;
+use crate::errors::AppError;
+use crate::io::{self, FileChangeSetBuilder};
 use crate::models::SaveAction;
 use crate::models::java_project::{
     GradleModel, GradleTask, JavaArtifact, JavaBuildMode, JavaBuildResult, JavaProjectAction,
     JavaProjectSettings, JavaTaskPhase, JavaTaskResult,
 };
+use crate::models::write_recovery::WriteOperation;
 use crate::services::java_project::build::stamp;
 use crate::services::java_project::configuration::fingerprint;
 use crate::services::java_project::environment::selected_java_path;
@@ -381,6 +383,75 @@ fn live_synced_gradle_model_reopens_with_the_same_jdk_under_headless_path_spelli
     );
     fs::write(root.join("settings.gradle"), "rootProject.name='changed'").unwrap();
     assert_eq!(status(&session, &json!({})).unwrap()["stale"], true);
+    release_project_session(&session).unwrap();
+    work.close().unwrap();
+}
+
+#[test]
+fn interrupted_project_can_be_read_but_gradle_cannot_run_in_its_directory() {
+    if test_support::isolated_test() {
+        return;
+    }
+    let work = project_workspace("java_recovery");
+    let root = fixture(&work);
+    let config = work.join("config");
+    let java = work.join("game/jre/bin/java.exe");
+    initialize(&config, Some(&java)).unwrap();
+    let session = open(&root);
+    let current = entry(&session).unwrap();
+    {
+        let mut state = current.state.lock().unwrap();
+        state.stored.settings.build_mode = JavaBuildMode::Gradle;
+        state.stored.model = Some(GradleModel {
+            tasks: vec![GradleTask {
+                path: ":jar".into(),
+                group: None,
+                description: None,
+            }],
+            ..Default::default()
+        });
+        state.stored.fingerprint = fingerprint(
+            &project::current_project_manifest(&session).unwrap(),
+            &selected_java_path(&session).unwrap(),
+            &state.stored.settings,
+            &[],
+        )
+        .unwrap();
+    }
+    let lease = io::acquire_root_write_lock(&root).unwrap();
+    let failed =
+        io::with_project_publication::<()>(root.to_str().unwrap(), WriteOperation::Write, || {
+            let mut batch = FileChangeSetBuilder::new(&root)?;
+            batch.text_file("sample.txt", Some("committed".into()))?;
+            batch.apply()?;
+            Err(AppError::message("test.receipt", "receipt failed"))
+        });
+    assert_eq!(failed.unwrap_err().code(), "test.receipt");
+    drop(lease);
+    let info = status(&session, &json!({})).unwrap();
+    assert_eq!(info["mode"], "gradle");
+    assert_eq!(info["tasks"][0]["path"], ":jar");
+    assert_eq!(info["stale"], false);
+    let configuration = info["configuration"].as_str().unwrap();
+    let input = json!({"configuration":configuration,"confirm":true,"tasks":[":jar"]});
+    let result = build(&session, &input, &AtomicBool::new(false));
+    assert_eq!(result.unwrap_err().code(), "recovery.pending");
+    for action in [
+        JavaProjectAction::Detect,
+        JavaProjectAction::Sync { online: false },
+        JavaProjectAction::Build {
+            tasks: vec![":jar".into()],
+            arguments: Vec::new(),
+            configuration: configuration.into(),
+            online: false,
+        },
+    ] {
+        let result = execute(&session, "owner", action);
+        assert_eq!(result.unwrap_err().code(), "recovery.pending");
+    }
+    assert_eq!(status(&session, &json!({})).unwrap(), info);
+    assert_eq!(fs::read(root.join("sample.txt")).unwrap(), b"committed");
+    assert!(!config.exists());
     release_project_session(&session).unwrap();
     work.close().unwrap();
 }

@@ -8,6 +8,7 @@ test('event transport stays at the actual notification consumers', () => {
   for (const path of [
     'src/services/app-log.service.ts',
     'src/services/app-settings.service.ts',
+    'src/services/write-recovery.service.ts',
     'src/windows/window-context.window.ts',
     'src/app/composables/use-app-close-participant.ts',
   ]) {

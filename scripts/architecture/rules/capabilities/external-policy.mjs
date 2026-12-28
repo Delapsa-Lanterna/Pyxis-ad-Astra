@@ -247,6 +247,13 @@ export const coverage = [
     exception: 'History replay is scoped to desktop undo and redo.',
   },
   {
+    area: 'Interrupted project writes',
+    commands: ['recovery_status', 'recovery_acknowledge'],
+    tools: ['recovery_status', 'recovery_acknowledge'],
+    desktop: 'src/services/write-recovery.service.spec.ts',
+    external: 'scripts/external/recovery.mjs',
+  },
+  {
     area: 'Review and publish',
     tools: ['change_plan', 'change_inspect', 'change_apply', 'change_verify'],
     desktop: 'scripts/desktop/cases/external.mjs',

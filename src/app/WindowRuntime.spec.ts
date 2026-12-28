@@ -5,6 +5,9 @@ import { NConfigProvider } from 'naive-ui/es/config-provider';
 import { NMessageProvider } from 'naive-ui/es/message';
 import { NDialogProvider } from 'naive-ui/es/dialog';
 import { NPopover } from 'naive-ui/es/popover';
+import { NButton } from 'naive-ui/es/button';
+import { NModal } from 'naive-ui/es/modal';
+import { useWriteRecoveryStore } from '@/stores/write-recovery.store';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WindowShell from './WindowShell.vue';
 import ContextMenu from './components/ContextMenu.vue';
@@ -25,6 +28,12 @@ import type * as UseEditTargetHandoffModule from './composables/use-edit-target-
 import type * as UseAppLifecycleAssemblyModule from '@/app/composables/use-app-lifecycle-assembly';
 
 const mocks = vi.hoisted(() => ({ stop: vi.fn(), listen: vi.fn(), register: vi.fn(async () => {}), log: vi.fn() }));
+const recovery = vi.hoisted(() => ({ status: vi.fn(), acknowledge: vi.fn(), release: vi.fn() }));
+vi.mock('@/services/write-recovery.service', () => ({
+  readWriteRecovery: recovery.status,
+  acknowledgeWriteRecovery: recovery.acknowledge,
+  listenWriteRecoveryAcknowledged: async () => recovery.release,
+}));
 vi.mock('./app-feedback-assembly', async (original) => {
   const module = await original<typeof AppFeedbackAssemblyModule>();
   return { ...module, createWindowFeedback: vi.fn(module.createWindowFeedback) };
@@ -64,7 +73,10 @@ function windowHarness(mode: 'main' | 'child' = 'main', title?: string) {
   const wrapper = mount(WindowShell, {
     attachTo: document.body,
     props: { mode, title },
-    global: { components: { NConfigProvider, NMessageProvider, NDialogProvider }, stubs: { TitleBar: true, NPopover: nPopover } },
+    global: {
+      components: { NConfigProvider, NMessageProvider, NDialogProvider, NButton, NModal },
+      stubs: { TitleBar: true, NPopover: nPopover },
+    },
     slots: { default: () => [h(Probe, { key: page.value }), h(Probe, { key: 'peer' })] },
   });
   wrappers.push(wrapper);
@@ -85,6 +97,50 @@ afterEach(async () => {
 });
 
 describe('window-owned feedback', () => {
+  it.each(['main', 'child'] as const)(
+    'uses the %s window feedback action to inspect an interrupted root without a session',
+    async (mode) => {
+      const root = 'M:/nested';
+      const { wrapper } = windowHarness(mode);
+      let ready!: () => void;
+      const requested = new Promise<void>((resolve) => {
+        ready = resolve;
+      });
+      recovery.status.mockImplementationOnce(async () => {
+        ready();
+        return {
+          pending: true,
+          reviewId: 'current',
+          operation: 'damaged',
+          transactionId: null,
+          startedAtMs: null,
+          summary: { total: 0, before: 0, after: 0, unchanged: 0, changed: 0, intermediate: 0, unknown: 0 },
+          offset: 0,
+          nextOffset: null,
+          files: [],
+        };
+      });
+      consumers[0]!.error({ code: 'recovery.pending', message: 'blocked', location: { path: root, line: null, column: null } });
+      await flushPromises();
+      const action = [...document.querySelectorAll<HTMLButtonElement>('.n-message button')].find(
+        (button) => button.textContent?.trim() === '核对中断写入',
+      );
+      expect(action).toBeDefined();
+      action!.click();
+      expect(useWriteRecoveryStore().selectedRoot).toBe(root);
+      await requested;
+      await flushPromises();
+      expect(recovery.status).toHaveBeenCalledExactlyOnceWith(root);
+      expect(document.body.textContent).toContain('无法列出');
+      const cancel = [...document.querySelectorAll<HTMLButtonElement>('.n-dialog button')].find(
+        (button) => button.textContent?.trim() === '暂不处理',
+      );
+      cancel!.click();
+      await flushPromises();
+      expect(wrapper.findComponent(NModal).exists()).toBe(false);
+      expect(recovery.acknowledge).not.toHaveBeenCalled();
+    },
+  );
   it('binds each menu to its own close state, feedback and captured save store', async () => {
     const first = windowHarness();
     const firstWait = vi.spyOn(useSaveCommandStore(), 'waitForSaves').mockResolvedValue(true);

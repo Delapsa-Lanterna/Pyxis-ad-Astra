@@ -23,6 +23,7 @@ import { recordLogBestEffort } from '@/services/app-log.service';
 import { logFields } from '@/shared/lib/log-fields';
 
 import { refreshProjectSourcePaths } from '@/orchestrators/project-sync.orchestrator';
+import { acceptGameOverview } from '@/orchestrators/workspace-overview.orchestrator';
 
 import { useWindowCloseRequest } from '@/app/composables/use-window-close-state';
 import { switchWorkspaceCoreSource } from '@/orchestrators/workspace-core-source.orchestrator';
@@ -161,7 +162,7 @@ export function useWorkspaceShellActions(feedback: AppFeedback) {
       if (!accepts() || workspace.gameOverview?.starsectorRoot !== root) return;
       if (overview) {
         workspace.clearModOpeningFailures();
-        workspace.setGameOverview(overview, false);
+        acceptGameOverview(overview, false);
       }
       for (const target of targets) {
         if (!accepts()) return;

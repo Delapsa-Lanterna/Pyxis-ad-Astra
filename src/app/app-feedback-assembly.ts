@@ -9,6 +9,7 @@ import { errorCodeOf, type FileReference } from '@/shared/lib/errors';
 import type { FeedbackFileTarget, WindowFeedback } from '@/shared/types';
 import { closestRootForPath, gameCoreDirectoryPath, pathBelongsToRoot } from '@/shared/lib/paths';
 import { useProjectStore } from '@/stores/project.store';
+import { useWriteRecoveryStore } from '@/stores/write-recovery.store';
 import { managedWindowContext } from '@/windows/window-context.window';
 import { openTextEditorWindow } from '@/windows/text-editor.window';
 import { transcodeFileToUtf8 } from '@/services/text-editor.service';
@@ -21,10 +22,21 @@ export function createWindowFeedback(
   whenRootReady: () => string | null | Promise<string | null>,
   accepting = () => true,
 ): WindowFeedback {
+  const recovery = useWriteRecoveryStore();
   const feedback = createAppFeedback(
     message,
     dialog,
     (reference, level, code) => {
+      if (code === 'recovery.pending')
+        return [
+          {
+            label: '核对中断写入',
+            type: 'warning',
+            run: () => {
+              if (accepting()) recovery.open(reference.path);
+            },
+          },
+        ];
       const session = reference.target ?? resolveSessionForPath(reference.path);
       if (session === null) return [];
       const actions: FeedbackFileAction[] = [

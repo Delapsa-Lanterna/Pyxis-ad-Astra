@@ -1,11 +1,13 @@
 //! One process has one immutable project grant. Both protocols discover and execute the same operations.
 use crate::errors::{AppError, AppResult};
 use crate::models::ProjectManifest;
+use crate::models::write_recovery::{RecoveryConfirmation, RecoveryQuery};
 use crate::services;
 use crate::services::change_plan::Confirmation;
 use crate::services::code_editor::headless;
 #[cfg(windows)]
 use crate::services::project_session::DesktopProject;
+use crate::services::write_recovery::RecoveryRoot;
 use crate::services::{
     ReferenceIndex, change_plan, misc_config, project, project_session, project_sync,
 };
@@ -40,7 +42,7 @@ const MAX_REQUEST: u64 = 8 * 1024 * 1024;
 const CONTINUATION_BYTES: usize = MAX_REQUEST as usize - 4096;
 const INSPECTION_OVERHEAD: usize = 1024;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const ENVIRONMENT: &str = "  --project DIR       Authorized Mod directory (contains mod_info.json)
+const ENVIRONMENT: &str = "  --project DIR       Authorized Mod directory (recovery can inspect a pending write without mod_info.json)
   --context MODE      standalone (default) | desktop (open editors' saved state and sources)
   --game DIR          Optional Starsector installation for Core
   --reference DIR     Ordered reference Mod (repeatable)
@@ -209,6 +211,7 @@ struct Runtime {
     persistent: bool,
     java_ready: bool,
     sessions: Vec<ProjectManifest>,
+    recovery: Option<RecoveryRoot>,
     reference_index: ReferenceIndex,
     reviews: VecDeque<(String, Vec<Value>)>,
     cancelled: Arc<AtomicBool>,
@@ -223,6 +226,7 @@ impl Runtime {
             persistent,
             java_ready: false,
             sessions: Vec::new(),
+            recovery: None,
             reference_index: ReferenceIndex::default(),
             reviews: VecDeque::new(),
             cancelled: Arc::default(),
@@ -277,6 +281,28 @@ impl Runtime {
             ));
         }
     }
+
+    fn recovery_root(&mut self) -> AppResult<&RecoveryRoot> {
+        let path = self
+            .options
+            .project
+            .as_deref()
+            .ok_or_else(|| argument("--project is required"))?;
+        // A broken descriptor may prevent a normal session from opening. Pin this grant
+        // independently and reject a replacement even if the captured path still parses.
+        let capture = self
+            .recovery
+            .is_none()
+            .then(|| RecoveryRoot::external(path));
+        if let Some(current) = self.sessions.first() {
+            project::ensure_project_session_mod_root(&current.session_id, path)?;
+        }
+        if let Some(root) = capture {
+            self.recovery = Some(root?);
+        }
+        Ok(self.recovery.as_ref().expect("bound recovery grant"))
+    }
+
     fn session(&mut self) -> AppResult<&ProjectManifest> {
         if self.sessions.is_empty() {
             let open = self.open();
@@ -297,6 +323,9 @@ impl Runtime {
             .project
             .as_deref()
             .ok_or_else(|| argument("--project is required"))?;
+        if let Some(root) = &self.recovery {
+            root.ensure_current(path)?;
+        }
         let game = input
             .game
             .as_deref()
@@ -327,6 +356,10 @@ impl Runtime {
             let session =
                 project_sync::open_external_session(&root, game.as_deref(), self.persistent)?;
             self.sessions.push(session);
+        }
+        if let Some(root) = &self.recovery {
+            // A replacement while registering sources cannot become the new grant.
+            root.ensure_current(path)?;
         }
         if self.sessions.len() > 1 {
             let ids: Vec<_> = self.sessions[1..]
@@ -375,6 +408,8 @@ enum Operation {
     PlanDetail,
     Apply,
     Verify,
+    RecoveryStatus,
+    RecoveryAcknowledge,
     List,
     ReadFile,
     TextSearch,
@@ -392,6 +427,13 @@ enum Operation {
     Search,
     Get,
     Compare,
+}
+
+#[cfg(windows)]
+impl Operation {
+    fn is_recovery(self) -> bool {
+        matches!(self, Self::RecoveryStatus | Self::RecoveryAcknowledge)
+    }
 }
 
 struct Capability {
@@ -681,6 +723,29 @@ fn execute_local(
         Operation::TextSearch => headless::search(&session()?, input)?,
         Operation::Schema => services::describe_schema(input)?,
         Operation::Verify => change_plan::verify(&session()?, input)?,
+        Operation::RecoveryStatus => {
+            let query: RecoveryQuery = serde_json::from_value(input.clone())
+                .map_err(|error| argument(error.to_string()))?;
+            serde_json::to_value(runtime.recovery_root()?.status(&query)?)?
+        }
+        Operation::RecoveryAcknowledge => {
+            let approval: RecoveryConfirmation = serde_json::from_value(input.clone())
+                .map_err(|error| argument(error.to_string()))?;
+            let cancelled = Arc::clone(&runtime.cancelled);
+            let result = runtime.recovery_root()?.acknowledge(approval, || {
+                if let Some(confirm) = confirm {
+                    confirm(&[])?;
+                }
+                if cancelled.load(Ordering::Acquire) {
+                    return Err(AppError::message(
+                        "plan.cancelled",
+                        "Request cancelled before acknowledging the review",
+                    ));
+                }
+                Ok(())
+            })?;
+            serde_json::to_value(result)?
+        }
         Operation::Plan | Operation::PlanDetail | Operation::Apply => {
             let operations = input["operations"]
                 .as_array()

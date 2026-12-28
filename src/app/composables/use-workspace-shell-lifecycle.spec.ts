@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { useWriteRecoveryStore } from '@/stores/write-recovery.store';
 vi.mock('@/app/composables/use-window-close-state', () => ({ useWindowCloseRequest: () => vi.fn() }));
 import { useWorkspaceShellLifecycle } from './use-workspace-shell-lifecycle';
 import { initializeSettingsStore } from '@/stores/settings.store';
@@ -57,6 +58,32 @@ function mountShell() {
 }
 
 describe('workspace shell listener lifecycle', () => {
+  it('keeps interruption details after startup removes a Mod with a damaged descriptor', async () => {
+    const root = 'M:/broken';
+    const recovery = useWriteRecoveryStore();
+    mocks.restore.mockImplementationOnce(async ({ onModRestoreError }) => {
+      useWorkspaceStore().registerMod({ modRoot: root, displayName: 'Broken', version: '', status: 'loading' });
+      recovery.accept(root, {
+        pending: true,
+        reviewId: 'startup',
+        transactionId: null,
+        operation: 'damaged',
+        startedAtMs: null,
+        summary: { total: 0, before: 0, after: 0, unchanged: 0, changed: 0, intermediate: 0, unknown: 0 },
+        offset: 0,
+        nextOffset: null,
+        files: [],
+      });
+      await onModRestoreError(root, 'Broken', new Error('mod_info.json'));
+    });
+    const wrapper = mountShell();
+    onTestFinished(() => wrapper.unmount());
+    await flushPromises();
+    expect(useWorkspaceStore().hasLoadedMods).toBe(false);
+    expect(useWorkspaceStore().hasModOpeningFailures).toBe(true);
+    expect(Array.from(recovery.notices.values())).toMatchObject([{ modRoot: root, reviewId: 'startup' }]);
+    expect(feedback.error).toHaveBeenCalledOnce();
+  });
   it.each([
     ['active', false],
     ['active', true],

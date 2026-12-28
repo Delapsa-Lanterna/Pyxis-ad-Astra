@@ -26,6 +26,7 @@
         <div v-if="actions.openingDirectory.value">正在打开目录…</div>
         <div v-if="actions.refreshingWorkspace.value">正在刷新工作区…</div>
       </div>
+      <WriteRecoveryNotice :active-root="workspace.activeModRoot" />
       <ProjectSyncNotice /></template
     ><OverviewPage
       v-if="workspace.currentView === 'overview'"
@@ -95,6 +96,7 @@ import { createModNavigationPanel, modNavigationPanelKey } from '@/app/composabl
 import MainWindowFrame from '@/app/components/MainWindowFrame.vue';
 import TitleBar from '@/app/TitleBar.vue';
 import ProjectSyncNotice from '@/app/components/ProjectSyncNotice.vue';
+import WriteRecoveryNotice from '@/app/components/WriteRecoveryNotice.vue';
 import ModNavigation from '@/app/components/ModNavigation.vue';
 import ModTabsBar from '@/app/components/ModTabsBar.vue';
 import { useSettingsStore } from '@/stores/settings.store';

@@ -3,7 +3,7 @@ use super::snapshot::{describe, refresh_task};
 use super::{JavaProject, artifacts, build, environment, gradle, process, unavailable};
 use crate::diagnostics;
 use crate::errors::{AppError, AppResult};
-use crate::io;
+use crate::io::{self, write_recovery};
 use crate::models::java_project::{JavaProjectOperation, JavaProjectSnapshot, JavaTaskPhase};
 use crate::services::project;
 use serde_json::json;
@@ -144,6 +144,10 @@ pub(super) fn operate(
 ) -> AppResult<JavaProjectSnapshot> {
     let entry = task.entry;
     let snapshot = describe(entry, true)?;
+    // Even Gradle discovery may execute a project wrapper or create a local cache.
+    if snapshot.mode == "gradle" || matches!(operation, JavaProjectOperation::Sync { .. }) {
+        write_recovery::require_writable_directory(Path::new(&snapshot.mod_root))?;
+    }
     let captured = snapshot.configuration.clone();
     let online = match operation {
         JavaProjectOperation::Sync { online } | JavaProjectOperation::Build { online, .. } => {

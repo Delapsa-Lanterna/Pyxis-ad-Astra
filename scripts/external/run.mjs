@@ -15,6 +15,7 @@ import { assertExternalExecutable, invoke, privateEnvironment } from './process.
 import { pagination } from './pagination.mjs';
 import { protocol } from './protocol.mjs';
 import { prepareWeapons, queries } from './queries.mjs';
+import { recovery } from './recovery.mjs';
 import { scope } from './scope.mjs';
 import { startup } from './startup.mjs';
 import { transport } from './transport.mjs';
@@ -36,6 +37,7 @@ if (
     'queries',
     'changes',
     'protocol',
+    'recovery',
     'java',
     'files',
     'entities',
@@ -105,6 +107,7 @@ async function run(work) {
     if (suite === 'changes' || suite === 'all') await changes(edit, execute, modRoot);
   }
   if (suite === 'scope' || suite === 'all') await scope(edit, cwd);
+  const interruption = suite === 'recovery' || suite === 'all' ? await recovery(edit, { exe, cwd, env }) : undefined;
   if (suite === 'transport' || suite === 'all') await transport(edit, cwd);
   if (suite === 'pagination' || suite === 'all') await pagination(edit, cwd);
   if (suite === 'entities' || suite === 'all') await entities(edit, cwd);
@@ -116,7 +119,7 @@ async function run(work) {
     if (suite !== 'clients') hostChecks = await hosts({ exe, cwd, env }, project);
     if (suite !== 'hosts') clientChecks = await clients({ exe, cwd, env }, project);
   }
-  return { checks, java: javaChecks, hosts: hostChecks, clients: clientChecks };
+  return { checks, recovery: interruption, java: javaChecks, hosts: hostChecks, clients: clientChecks };
 }
 
 if (values['dry-run']) console.log(JSON.stringify({ suite, exe, workspaceParent: tmpdir() }));

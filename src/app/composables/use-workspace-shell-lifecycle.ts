@@ -77,7 +77,7 @@ export function useWorkspaceShellLifecycle(
           onModRestoreError: async (modRoot, displayName, error) => {
             if (disposed) return;
             const failure = buildModOpeningFailure(modRoot, error);
-            await removeLoadedModRuntime(modRoot, requestClose);
+            await removeLoadedModRuntime(modRoot, requestClose, 'restore-error');
             if (disposed) return;
             workspace.setModOpeningFailure(failure);
             feedback.error(

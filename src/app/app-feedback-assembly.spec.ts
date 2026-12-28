@@ -11,6 +11,7 @@ import { createWindowFeedback } from './app-feedback-assembly';
 import type { ManagedWindowContext, WriteResult } from '@/shared/types';
 import { AppError, withCause, MediaReadError } from '@/shared/lib/errors';
 import { useProjectStore } from '@/stores/project.store';
+import { useWriteRecoveryStore } from '@/stores/write-recovery.store';
 import { initializeSettingsStore, useSettingsStore } from '@/stores/settings.store';
 import { createSettingsFixture } from '@/test/fixtures/settings';
 import { savedWriteFixture, sessionUpdateFixture } from '@/test/fixtures/write-result';
@@ -390,6 +391,38 @@ describe('feedback diagnostics, file authorization and actions', () => {
     expect(wrapper.text()).toContain('读取任务失败');
     expect(wrapper.text()).toContain('第 2 行');
     expect(mocks.log).toHaveBeenCalledWith(expect.objectContaining({ code: 'parse.json', message: 'Raw scan detail' }));
+  });
+
+  it.each([true, false])('binds the blocked Mod directory to the review action while accepting=%s', async (accepting) => {
+    const { feedback, messages } = feedbackHarness(() => accepting);
+    feedback.error(
+      withCause('保存失败', {
+        code: 'recovery.pending',
+        message: 'Review required',
+        location: { path: 'M:/mod', line: null, column: null },
+      }),
+    );
+    wrapper = mount({ render: messages.error.mock.lastCall![0] });
+    expect(wrapper.findAll('button').map((button) => button.text())).toEqual(['核对中断写入']);
+    await wrapper.get('button').trigger('click');
+    expect(useWriteRecoveryStore().selectedRoot).toBe(accepting ? 'M:/mod' : null);
+    expect(mocks.open).not.toHaveBeenCalled();
+  });
+
+  it('keeps the exact root named by the interrupted operation across an overlapping editor target', async () => {
+    const { feedback, messages } = feedbackHarness();
+    feedback.error(
+      new AppError('保存失败', {
+        cause: { code: 'recovery.pending', message: 'Review required', location: { path: 'M:/mod/nested', line: null, column: null } },
+        location: { path: 'M:/mod/selected.txt', line: 3, column: 4 },
+        fileTarget: { mode: 'session', modRoot: 'M:/mod', sessionId: 's1', path: 'M:/mod/selected.txt' },
+      }),
+    );
+    wrapper = mount({ render: messages.error.mock.lastCall![0] });
+    expect(wrapper.text()).toContain('M:/mod/nested');
+    await wrapper.get('button').trigger('click');
+    expect(useWriteRecoveryStore().selectedRoot).toBe('M:/mod/nested');
+    expect(mocks.open).not.toHaveBeenCalled();
   });
 
   it('offers transcoding by the wrapped stable code and owning session', () => {

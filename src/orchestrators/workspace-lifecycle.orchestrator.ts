@@ -4,6 +4,7 @@ import { useFileHistoryStore } from '@/stores/file-history.store';
 import { useProjectStore } from '@/stores/project.store';
 import { useCsvEditorStore } from '@/stores/csv-editor.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import { releaseWriteRecovery } from '@/orchestrators/write-recovery.orchestrator';
 import { invalidateCoreCacheForRoot } from '@/services/core-assets.service';
 import { invalidateQueryCacheForSession } from '@/services/query-cache.service';
 import { invalidateResourceMediaForSession } from '@/services/resource-media.service';
@@ -73,7 +74,7 @@ export function removeModRuntimeState(modRoot: string) {
   project.removeProjectManifest(modRoot);
 }
 
-export async function removeLoadedModRuntime(modRoot: string, requestClose: RequestClose) {
+export async function removeLoadedModRuntime(modRoot: string, requestClose: RequestClose, reason: 'remove' | 'restore-error' = 'remove') {
   const workspace = useWorkspaceStore(),
     project = useProjectStore();
   // Core is an attached tab when no game overview owns the workspace.
@@ -84,13 +85,18 @@ export async function removeLoadedModRuntime(modRoot: string, requestClose: Requ
       : [modRoot];
   const targets = roots.flatMap((root) => project.getManifest(root) ?? []);
   if (targets.length && !(await closeTargets(targets, requestClose))) return false;
-  for (const root of roots) if (!targets.some((target) => target.modRoot === root)) removeModRuntimeState(root);
+  for (const root of roots)
+    if (!targets.some((target) => target.modRoot === root)) {
+      if (reason === 'remove' || root !== modRoot) releaseWriteRecovery(root);
+      removeModRuntimeState(root);
+    }
   return true;
 }
 
 function removeClosedMod(modRoot: string) {
   const project = useProjectStore();
   const sessionId = project.getSessionId(modRoot);
+  releaseWriteRecovery(modRoot);
 
   if (sessionId) {
     markSessionReady(sessionId);
@@ -121,6 +127,7 @@ export async function closeWorkspaceRuntime(target: WorkspaceCloseTarget, reques
 
   const workspace = useWorkspaceStore();
   workspace.revokeWorkspaceGeneration();
+  releaseWriteRecovery();
   for (const root of target.modRoots) if (!targets.some((manifest) => manifest.modRoot === root)) removeModRuntimeState(root);
   await Promise.all(target.starsectorRoots.map((root) => invalidateCoreCacheForRoot(root)));
   if (workspace.gameOverview?.starsectorRoot === target.gameOverviewRoot) {

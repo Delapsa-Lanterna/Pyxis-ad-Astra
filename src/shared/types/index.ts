@@ -150,6 +150,13 @@ export type {
   CommittedSessionUpdate,
   CommittedWriteEvent,
 } from '@/shared/types/write-commit.types';
+export type {
+  WriteRecoveryQuery,
+  WriteRecoveryStatus,
+  PendingWriteRecovery,
+  WriteRecoveryState,
+  WriteRecoveryFile,
+} from '@/shared/types/write-recovery.types';
 export type { ProjectSyncDelivery, SourceSyncState } from '@/shared/types/project-sync.types';
 export type { JsonEntityFile, JsonFileSave, JsonFileDelete, VariantFile, SkinFile } from '@/shared/types/json-file.types';
 export type {

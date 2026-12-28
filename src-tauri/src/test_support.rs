@@ -1,3 +1,4 @@
+use crate::services::write_recovery;
 #[cfg(windows)]
 use std::ffi::OsString;
 use std::io::{Error, ErrorKind, Result as IoResult};
@@ -49,6 +50,7 @@ impl TestWorkspace {
         &self.path
     }
     pub fn new(label: &str) -> Self {
+        write_recovery::initialize();
         let parent = env::var_os("PYXIS_TEST_ROOT")
             .map(PathBuf::from)
             .unwrap_or_else(env::temp_dir);

@@ -31,6 +31,7 @@ mod text_editor;
 mod text_file_editing;
 mod windows;
 mod workspace_persistence;
+mod write_recovery;
 
 pub use app_config::*;
 pub use app_lifecycle::*;
@@ -63,6 +64,7 @@ pub use text_editor::*;
 pub use text_file_editing::*;
 pub use windows::*;
 pub use workspace_persistence::*;
+pub use write_recovery::*;
 
 mod performance_monitor;
 pub use performance_monitor::*;

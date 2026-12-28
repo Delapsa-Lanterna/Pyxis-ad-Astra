@@ -363,6 +363,11 @@ export function createBrowserWorkspace(
   }
   async function invoke(label: string, command: string, args: Record<string, unknown> = {}): Promise<unknown> {
     calls.push({ window: label, command });
+    if (command === 'recovery_status' || command === 'recovery_acknowledge') {
+      // Preview projects never own a native record, so no prior review can still be current.
+      if (command === 'recovery_status' && !(args.input as T.WriteRecoveryQuery).reviewId) return { pending: false };
+      throw Object.assign(new Error('核对结果已失效'), { code: 'recovery.stale' });
+    }
     if (command === 'java_editor') {
       return javaQueries.invoke(label, args.action as Parameters<typeof javaQueries.invoke>[1]);
     }

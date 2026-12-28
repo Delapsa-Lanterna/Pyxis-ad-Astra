@@ -110,12 +110,17 @@ export function prepareCloseSave(commands: Commands, scope: CloseScope) {
     });
 }
 
-function failedFiles(target: ModSaveTarget, items: WindowSaveItem[]) {
+function failedTargets(target: ModSaveTarget, items: WindowSaveItem[]) {
   const root = normalizeFsPath(target.modRoot);
   const files = new Map<string, FileReference>();
+  const reviews = new Map<string, FileReference>();
   for (const item of items) {
     if (item.status !== 'failed') continue;
     const error = extractFileReferenceFromError(item.diagnostic);
+    if (item.diagnostic?.code === 'recovery.pending') {
+      if (error) reviews.set(normalizeFsPath(error.path), error);
+      continue;
+    }
     const paths = error ? [error.path] : item.retry ? item.paths : [];
     for (const path of paths) {
       if (!pathBelongsToRoot(path, target.modRoot) || normalizeFsPath(path) === root) continue;
@@ -124,7 +129,7 @@ function failedFiles(target: ModSaveTarget, items: WindowSaveItem[]) {
       files.set(label, { ...source, target: { ...target, mode: 'session', path } });
     }
   }
-  return files;
+  return { files, reviews };
 }
 
 export function createModSaveCoordinator(feedback: WindowFeedback, closing: () => boolean) {
@@ -382,17 +387,21 @@ export function createModSaveCoordinator(feedback: WindowFeedback, closing: () =
           else feedback.info('当前 Mod 没有需要保存的修改。', context);
           return;
         }
-        const retry = items.flatMap(({ retry: handle, label, paths }, index) =>
-          handle ? [{ index, participant: { handle, label, paths } }] : [],
+        const retry = items.flatMap(({ retry: handle, label, paths, diagnostic }, index) =>
+          handle && diagnostic?.code !== 'recovery.pending' ? [{ index, participant: { handle, label, paths } }] : [],
         );
-        const files = failedFiles(target, items);
+        const { files, reviews } = failedTargets(target, items);
+        const roots = Array.from(reviews.values(), ({ path }) => ({ label: path, value: path }));
+        const selectedRoot = ref(roots[0]?.value ?? '');
         const fileOptions = [...files.keys()].map((label) => ({ label, value: label }));
         const selected = ref(fileOptions[0]?.value ?? '');
         const choices: ChooseOptions['choices'] = [];
+        if (reviews.size) choices.push({ label: '核对中断写入', value: 'review', type: 'warning' });
         if (files.size) choices.push({ label: '打开文件', value: 'open' });
         if (retry.length) choices.push({ label: '重试失败项 (' + retry.length + ')', value: 'retry', type: 'primary' });
         const choice = await feedback.choose({
           title: 'Mod 保存结果',
+          waitForFocusReturn: reviews.size > 0,
           type: 'warning',
           content: () =>
             dialogBody(
@@ -411,12 +420,18 @@ export function createModSaveCoordinator(feedback: WindowFeedback, closing: () =
                     item.diagnostic ? appendFileReferenceLocation(formatError(item.diagnostic), reference) : '保存已取消。',
                   );
                 }),
+              reviews.size > 1 ? dialogSelect('核对目录', selectedRoot, roots) : null,
               files.size > 1 ? dialogSelect('定位文件', selected, fileOptions) : null,
             ),
           choices,
           cancelText: '关闭',
         });
         if (!choice || disposed || closing()) return;
+        if (choice === 'review') {
+          const review = reviews.get(normalizeFsPath(selectedRoot.value))!;
+          await feedback.fileActions(review, 'error', 'recovery.pending')[0]!.run();
+          return;
+        }
         if (choice === 'open') {
           await feedback.fileActions(files.get(selected.value)!, 'error', '')[0]!.run();
           return;

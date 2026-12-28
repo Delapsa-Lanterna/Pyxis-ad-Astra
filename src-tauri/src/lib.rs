@@ -6,6 +6,7 @@ use crate::services::project_sync::DesktopRequest;
 use crate::services::windows::auxiliary;
 use crate::services::{
     app_lifecycle, app_log, code_editor, java_project, performance_monitor, project_sync, windows,
+    write_recovery,
 };
 use serde_json::json;
 pub use services::java_analysis;
@@ -30,6 +31,7 @@ mod services;
 pub(crate) mod test_support;
 
 pub fn run() -> ExitCode {
+    write_recovery::initialize();
     if let Some(status) = entry::dispatch() {
         return status;
     }
@@ -205,6 +207,8 @@ pub fn run() -> ExitCode {
                     commands::query_entity_identity_intent,
                     commands::clear_file_history,
                     commands::open_project_session,
+                    commands::recovery_status,
+                    commands::recovery_acknowledge,
                     commands::close_project_session,
                     commands::query_csv_table_index,
                     commands::query_csv_validation,

@@ -11,6 +11,7 @@ pub mod paths;
 mod project_bridge;
 mod project_ownership;
 pub mod text;
+pub(crate) mod write_recovery;
 
 pub use csv_files::*;
 pub use faction_index::*;
