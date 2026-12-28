@@ -57,7 +57,10 @@ async function prepareJava(page, source, roaming) {
   return { version: current.jdtVersion, bytes: current.installedBytes };
 }
 
-/** @param {{exe:string,isolatedDesktop?:boolean,preparedJava?:string,performanceMonitor?:boolean,artifacts:string,errors:string[],resources:{released:boolean,desktops:{name:string,pid:number,released:boolean}[]}}} options */
+/** @typedef {{name:string,pid:number,released:boolean,logs:{application:string,process:string,native:string}}} NativeDesktop */
+/** @typedef {{released:boolean,desktops:NativeDesktop[]}} DesktopResources */
+
+/** @param {{exe:string,isolatedDesktop?:boolean,preparedJava?:string,performanceMonitor?:boolean,artifacts:string,errors:string[],resources:DesktopResources}} options */
 export async function startDesktop(options) {
   const config = await desktopConfiguration(options.isolatedDesktop);
   const roaming = resolve(process.env.APPDATA ?? '', config.identifier);
@@ -74,7 +77,14 @@ export async function startDesktop(options) {
   let exited = Promise.resolve();
   /** @type {string[]} */
   const output = [];
-  const nativeDesktop = { name: '', pid: 0, released: false };
+  // Windows can reuse both PIDs in one report. A launch owns its logs even if it fails before spawning.
+  const launch = options.resources.desktops.length + 1;
+  const logs = {
+    application: 'application-' + launch + '.log',
+    process: 'process-' + launch + '.log',
+    native: 'native-' + launch + '.log',
+  };
+  const nativeDesktop = { name: '', pid: 0, released: false, logs };
   options.resources.desktops.push(nativeDesktop);
   async function close() {
     try {
@@ -133,11 +143,8 @@ export async function startDesktop(options) {
       }
       if (child?.pid) {
         try {
-          await writeFile(
-            join(options.artifacts, 'application-' + nativeDesktop.pid + '.log'),
-            await readFile(join(roaming, 'pyxis-ad-astra.log'), 'utf8'),
-            'utf8',
-          );
+          const data = await readFile(join(roaming, 'pyxis-ad-astra.log'));
+          await writeFile(join(options.artifacts, logs.application), data, { flag: 'wx' });
         } catch (error) {
           if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') options.errors.push('Application log: ' + String(error));
         }
@@ -157,7 +164,7 @@ export async function startDesktop(options) {
         options.resources.released = false;
         options.errors.push('Desktop process still owns its test directories: ' + child.pid);
       }
-      await writeFile(join(options.artifacts, 'process-' + (child?.pid ?? 'startup') + '.log'), output.join(''), 'utf8');
+      await writeFile(join(options.artifacts, logs.process), output.join(''), { flag: 'wx' });
     }
   }
   try {
@@ -182,7 +189,7 @@ export async function startDesktop(options) {
         '-Executable',
         options.exe,
         '-Log',
-        join(options.artifacts, 'native-' + Date.now() + '.log'),
+        join(options.artifacts, logs.native),
       ],
       {
         windowsHide: true,

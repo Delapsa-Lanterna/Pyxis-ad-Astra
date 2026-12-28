@@ -71,7 +71,7 @@ else {
   let work;
   let metadata = {};
   let result = {};
-  /** @type {{released:boolean,desktops:{name:string,pid:number,released:boolean}[]}} */
+  /** @type {import('./runtime.mjs').DesktopResources} */
   const resources = { released: true, desktops: [] };
   /** @param {string} name @param {() => Promise<void>} operation */
   async function check(name, operation) {
@@ -148,7 +148,7 @@ else {
     const afterClose = desktopCases[options.suite]?.afterClose;
     if (afterClose && resources.released && resources.desktops[0]?.pid) {
       try {
-        const log = await readFile(join(output.artifacts, 'application-' + resources.desktops[0].pid + '.log'), 'utf8');
+        const log = await readFile(join(output.artifacts, resources.desktops[0].logs.application), 'utf8');
         await afterClose(log, check);
       } catch (error) {
         errors.push(String(error));

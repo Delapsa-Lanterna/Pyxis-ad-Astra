@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { readFile, access, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, readdir, access, writeFile, mkdir } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
@@ -11,7 +11,7 @@ import { TestWorkspace } from '../shared/test-workspace.mjs';
 import { desktopConfiguration } from './config.mjs';
 import { reserveReport } from '../shared/test-output.mjs';
 import { startProcessSampler } from './process-sampler.mjs';
-import { delay, until } from './runtime.mjs';
+import { delay, startDesktop, until } from './runtime.mjs';
 import { connectDesktopCdp } from './cdp-client.mjs';
 import { createServer as createHttpServer } from 'node:http';
 
@@ -259,10 +259,26 @@ for (const isolatedDesktop of desktops)
       const roaming = work.path('roaming');
       const local = work.path('local');
       await Promise.all([mkdir(roaming), mkdir(local)]);
+      // Seed the same artifacts an earlier launch would leave if Windows reused both PIDs.
+      const artifacts = work.path('report-artifacts');
+      const probe = work.path('logs.cjs');
+      await writeFile(
+        probe,
+        `if (process.argv.length === 1) {
+          const { writeFileSync } = require('node:fs');
+          const { join } = require('node:path');
+          const artifacts = ${JSON.stringify(artifacts)};
+          writeFileSync(join(artifacts, 'application-' + process.pid + '.log'), 'previous app', { flag: 'wx' });
+          writeFileSync(join(artifacts, 'process-' + process.ppid + '.log'), 'previous host', { flag: 'wx' });
+          writeFileSync(${JSON.stringify(resolve(roaming, identifier, 'pyxis-ad-astra.log'))}, 'current app', { flag: 'wx' });
+          console.log('current native');
+        }`,
+        'utf8',
+      );
       await assert.rejects(
         execute(process.execPath, [runner, '--exe', process.execPath, '--output', output, ...(isolatedDesktop ? [] : ['--user-desktop'])], {
           windowsHide: true,
-          env: { ...process.env, APPDATA: roaming, LOCALAPPDATA: local },
+          env: { ...process.env, APPDATA: roaming, LOCALAPPDATA: local, NODE_OPTIONS: '--require="' + probe.replaceAll('\\', '/') + '"' },
         }),
         { code: 1 },
       );
@@ -277,6 +293,15 @@ for (const isolatedDesktop of desktops)
       if (isolatedDesktop) assert.match(report.nativeDesktops[0].name, /^PyxisTesting-/);
       else assert.equal(report.nativeDesktops[0].name, '');
       assert.equal(report.nativeDesktops[0].released, true);
+      const { pid, logs } = report.nativeDesktops[0];
+      assert.equal(await readFile(resolve(artifacts, 'application-' + pid + '.log'), 'utf8'), 'previous app');
+      const files = await readdir(artifacts);
+      const prior = files.find((file) => file.startsWith('process-') && file !== logs.process);
+      assert.ok(prior);
+      assert.equal(await readFile(resolve(artifacts, prior), 'utf8'), 'previous host');
+      assert.equal(await readFile(resolve(artifacts, logs.application), 'utf8'), 'current app');
+      assert.match(await readFile(resolve(artifacts, logs.process), 'utf8'), /DESKTOP_START/);
+      assert.match(await readFile(resolve(artifacts, logs.native), 'utf8'), /current native/);
       await absent(resolve(roaming, identifier));
       await absent(resolve(local, identifier));
     } finally {
@@ -299,6 +324,17 @@ test('desktop occupied ports remain owned by the existing listener', async () =>
     assert.ok(report.errors.some((/** @type {string} */ error) => error.includes('EADDRINUSE')));
     assert.equal(server.listening, true);
     assert.equal(report.resourcesReleased, true);
+    const prior = work.path('process-startup.log');
+    await writeFile(prior, 'previous startup', 'utf8');
+    /** @type {Parameters<typeof startDesktop>[0]['resources']} */
+    const resources = { released: true, desktops: [] };
+    for (let i = 0; i < 2; i++) {
+      await assert.rejects(startDesktop({ exe: process.execPath, artifacts: work.root, errors: [], resources }), { code: 'EADDRINUSE' });
+    }
+    assert.equal(await readFile(prior, 'utf8'), 'previous startup');
+    const logs = resources.desktops.map((desktop) => desktop.logs.process);
+    assert.equal(new Set(logs).size, 2);
+    for (const log of logs) assert.equal(await readFile(work.path(log), 'utf8'), '');
   } finally {
     if (server.listening) await new Promise((done) => server.close(done));
     await work.close();

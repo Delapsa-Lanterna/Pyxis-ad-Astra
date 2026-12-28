@@ -115,7 +115,7 @@ export async function javaBuild(context) {
     await context.close(app);
     const completed = await pending;
     assert.ok(['cancelled', 'windowClosed'].includes(completed.phase));
-    const log = await readFile(join(context.artifacts, 'application-' + app.environment.nativeDesktop.pid + '.log'), 'utf8');
+    const log = await readFile(join(context.artifacts, app.environment.nativeDesktop.logs.application), 'utf8');
     assert.match(log, /java_project.task_completed.*"phase":"cancelled"/);
     const records = /** @param {string} code */ (code) =>
       log
