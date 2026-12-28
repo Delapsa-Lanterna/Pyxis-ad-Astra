@@ -114,7 +114,7 @@ pub(in crate::services::project) fn prepare_csv_associated_specs_in(
     changes: &[AssociatedSpecChange],
 ) -> AppResult<Vec<AssociatedSpecPreparation>> {
     let definition = entity_definitions::associated_spec_definition(table)
-        .ok_or_else(|| AppError::message("table.no_associated_spec", "该表没有关联规格"))?;
+        .ok_or_else(|| AppError::message("table.no_associated_spec", "这张表没有关联文件"))?;
     if changes.is_empty() {
         return Ok(Vec::new());
     }

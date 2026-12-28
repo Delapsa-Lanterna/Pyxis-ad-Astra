@@ -28,10 +28,7 @@ fn faction_column(index: &CsvSource) -> AppResult<usize> {
         .iter()
         .position(|key| key == "faction")
         .ok_or_else(|| {
-            AppError::message(
-                "config.index_column_missing",
-                "势力争霸登记表缺少 faction 列",
-            )
+            AppError::message("config.index_column_missing", "势力争霸列表缺少 faction 列")
         })
 }
 

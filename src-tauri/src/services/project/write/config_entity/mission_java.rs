@@ -22,7 +22,7 @@ fn check_name(next: &str) -> AppResult<()> {
     if !lex::identifier(next) || RESERVED.split_whitespace().any(|word| word == next) {
         return Err(AppError::message(
             "config.id_invalid",
-            format!("含 Java 脚本的战役 ID 必须是有效包名：{next}"),
+            format!("战役中有 Java 脚本，战役 ID 必须是有效的包名：{next}"),
         ));
     }
     Ok(())
@@ -53,7 +53,7 @@ impl Source {
                 unresolved(
                     "",
                     0,
-                    "战役 Java 源码需要有效的 UTF-8 或可无损保留的 GBK 编码",
+                    "无法完整读取战役的 Java 源码，请确认文件使用 UTF-8 或 GBK 编码",
                 )
             };
             if text::binary(&bytes) {
@@ -118,7 +118,7 @@ impl Source {
                         && (rest.is_empty() || rest.starts_with('.'))
                     {
                         if !lex::identifier(previous) {
-                            return Err(self.issue(i, "无法将原战役 ID 对应到单个 Java 包名"));
+                            return Err(self.issue(i, "无法根据原战役 ID 确定唯一的 Java 包名"));
                         }
                         destination = Some(format!("data.missions.{next}{rest}"));
                     }

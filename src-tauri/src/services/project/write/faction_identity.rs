@@ -90,7 +90,7 @@ pub(super) fn stage_faction(
     if input.previous_id.is_some() && before.source.is_none() && before.linked_record.is_none() {
         return Err(AppError::message(
             "config.index_row_missing",
-            format!("势力索引不存在: {}", before.id),
+            format!("势力列表中找不到 {}", before.id),
         ));
     }
     let mut after = before.clone();
@@ -219,7 +219,7 @@ pub(super) fn stage_faction_delete(
     if target.linked_record.is_none() {
         return Err(AppError::message(
             "config.index_row_missing",
-            format!("势力索引不存在: {}", target.id),
+            format!("势力列表中找不到 {}", target.id),
         ));
     }
     csv_tables::ensure_session_table_rows(session, "faction-index")?;

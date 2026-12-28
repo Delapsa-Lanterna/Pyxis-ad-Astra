@@ -23,7 +23,7 @@ pub fn query_entity_records(
     if selection.files.contains_key(&EntityKind::Mission) {
         return Err(AppError::message(
             "entity.unsupported_file",
-            "战役由目录和清单共同定义",
+            "读取战役需要战役目录和 mission_list.csv",
         ));
     }
     let mut session = lock_ready_session(&handle)?;
@@ -33,7 +33,7 @@ pub fn query_entity_records(
             .starsector_root
             .clone()
             .filter(|_| session.manifest.core_available)
-            .ok_or_else(|| AppError::message("entity.core_missing", "原版来源未设置"))?;
+            .ok_or_else(|| AppError::message("entity.core_missing", "请先在设置中选择游戏目录"))?;
         drop(session);
         RecordSource::Core(&root).project(selection)
     } else {

@@ -1,6 +1,6 @@
 //! Validate engine indices in physical skin order against the final effective hull graph.
 use super::entities::EffectiveSpecs;
-use crate::domain::schema::{engine_index, removed_engines};
+use crate::domain::schema::{available_indices, engine_index, removed_engines};
 use crate::errors::{AppError, AppResult};
 use crate::models::EntityKind;
 use crate::services::project::model::ProjectSession;
@@ -79,7 +79,10 @@ impl<'a> Engines<'a> {
                             if engine_index(key, count).is_none() {
                                 return Err(AppError::message(
                                     "config.shape_invalid",
-                                    format!("引擎槽索引超出当前船体范围：{key}"),
+                                    format!(
+                                        "找不到引擎槽 {key}。{}",
+                                        available_indices("引擎槽", count)
+                                    ),
                                 )
                                 .at_field(format!("engineSlotChanges[{key:?}]")));
                             }
@@ -96,7 +99,10 @@ impl<'a> Engines<'a> {
                 .to_owned();
             parents.push(parent);
         }
-        Err(AppError::message("skin.base_cycle", "循环船体皮肤引用").at_field("baseHullId"))
+        Err(
+            AppError::message("skin.base_cycle", "舰船皮肤的 baseHullId 形成循环引用")
+                .at_field("baseHullId"),
+        )
     }
 }
 

@@ -80,7 +80,7 @@ fn check_literal_escapes(source: &str, start: usize, length: usize) -> AppResult
             return Err(unresolved(
                 source,
                 offset,
-                "请先核对可能改变 Java 词法结构的 Unicode 转义",
+                "Unicode 转义可能改变 Java 代码的含义，请先检查源文件",
             ));
         }
     }

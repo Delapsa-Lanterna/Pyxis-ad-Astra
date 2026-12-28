@@ -64,10 +64,11 @@ fn verify_sources(snapshot: &JointEditSnapshot) -> AppResult<()> {
         if io::file_version(Path::new(&expected.path))? != *expected
             && !io::source_recreation_allowed(&snapshot.root.mod_root, &expected.path)
         {
-            return Err(
-                AppError::message("write.version_conflict", "联合保存来源内容已变化")
-                    .at_path(&expected.path),
-            );
+            return Err(AppError::message(
+                "write.version_conflict",
+                "关联文件已变化，请重新检查后再保存",
+            )
+            .at_path(&expected.path));
         }
     }
     Ok(())
@@ -98,7 +99,7 @@ fn complete_new_spec(request: &JsonWrite, kind: EntityKind, id: &str) -> AppResu
                 .ok_or_else(|| {
                     AppError::message(
                         "spec.weapon_class_unsupported",
-                        "请选择 projectile 或 beam 规格分支",
+                        "请选择武器类型：弹体武器 (projectile) 或光束武器 (beam)",
                     )
                 })?;
             AssociatedSpecCreateParams::Weapon {
@@ -155,7 +156,7 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
         if !snapshot.records.iter().any(|record| record.key == *key) {
             return Err(AppError::message(
                 "joint.target_changed",
-                "联合保存记录已不属于当前目标",
+                "关联关系已变化，请重新加载后再保存",
             ));
         }
     }
@@ -172,7 +173,7 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
         {
             return Err(AppError::message(
                 "write.version_scope_missing",
-                "联合保存缺少读取版本凭据",
+                "无法确认关联文件是否有变化，请重新加载后再保存",
             )
             .at_path(&required.path));
         }
@@ -354,7 +355,7 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
         {
             return Err(AppError::message(
                 "joint.override_changed",
-                "覆盖创建来源已变化",
+                "原文件已变化，请重新确认要复制到当前 Mod 的内容",
             ));
         }
         if value == Some(&record.value)
@@ -381,7 +382,7 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
                 let request = request.ok_or_else(|| {
                     AppError::message(
                         "joint.document_required",
-                        "联合规格写入缺少完整数据和目标格式",
+                        "保存规格文件需要完整的文件内容和格式",
                     )
                 })?;
                 let request = request.clone();
@@ -524,7 +525,7 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
                         let columns = input.csv_columns.get(&record.key).ok_or_else(|| {
                             AppError::message(
                                 "joint.columns_required",
-                                "联合 CSV 写入缺少修改列范围",
+                                "保存表格时需要指定要修改的列",
                             )
                         })?;
                         // A new override starts with the verified source row. Only the declared edits replace its cells.
@@ -579,7 +580,7 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
                     _ => {
                         return Err(AppError::message(
                             "joint.csv_shape",
-                            "联合 CSV 记录必须为对象",
+                            "表格中的每一行必须是一个对象",
                         ));
                     }
                 }
@@ -607,7 +608,7 @@ pub fn save_joint_edit(input: &JointEditSubmission) -> AppResult<WriteResult<Joi
                 _ => {
                     return Err(AppError::message(
                         "joint.value_shape",
-                        "联合文本记录必须为文字",
+                        "要保存的文本内容必须是字符串",
                     ));
                 }
             },
@@ -916,7 +917,7 @@ pub fn prepare_joint_save(
         {
             return Err(AppError::message(
                 "write.version_conflict",
-                "联合改名影响范围已变化，请重新确认",
+                "改名涉及的文件有变化，请重新确认",
             )
             .at_path(&record.target.write().path));
         }
@@ -995,7 +996,9 @@ pub fn prepare_joint_save(
                         _ => false,
                     }
             })
-            .ok_or_else(|| AppError::message("joint.target_changed", "联合记录已变化"))?;
+            .ok_or_else(|| {
+                AppError::message("joint.target_changed", "关联记录已变化，请重新加载")
+            })?;
         if let Some(value) = input.values.get(&original.key) {
             values.insert(latest.key.clone(), value.clone());
         }

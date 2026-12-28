@@ -15,7 +15,7 @@ use std::path::Path;
 
 pub fn spec_entity_definition(kind: EntityKind) -> AppResult<&'static EntitySpecDefinition> {
     entity_definitions::entity_spec_definition(kind)
-        .ok_or_else(|| AppError::message("spec.kind_unknown", "此实体没有 JSON 规格定义"))
+        .ok_or_else(|| AppError::message("spec.kind_unknown", "这类内容没有对应的 JSON 规格文件"))
 }
 pub fn save_file_entity(input: &JsonFileSave, kind: EntityKind) -> AppResult<WriteResult<Value>> {
     entity_targets::require_entity_version_scope(
@@ -108,7 +108,7 @@ pub fn delete_json_entity_file(input: &JsonFileDelete, kind: EntityKind) -> AppR
     if target.write.rel_path != input.rel_path {
         return Err(AppError::message(
             "spec.target_changed",
-            "所选删除文件已经改变",
+            "要删除的文件已有变化",
         ));
     }
     let mut builder = FileChangeSetBuilder::new(Path::new(&input.mod_root))?;
@@ -134,7 +134,7 @@ pub fn json_file_save_context(
     if let Some(relative) = relative {
         if target.write.rel_path != relative {
             return Err(
-                AppError::message("spec.target_changed", "所选文件与保存来源不一致")
+                AppError::message("spec.target_changed", "所选文件与原先打开的文件不一致")
                     .at_path(Path::new(relative)),
             );
         }
@@ -142,7 +142,7 @@ pub fn json_file_save_context(
     } else if previous.is_some() {
         Err(AppError::message(
             "spec.source_path_required",
-            "编辑实体缺少所选文件路径",
+            "请先选择要编辑的文件",
         ))
     } else {
         Ok(false)

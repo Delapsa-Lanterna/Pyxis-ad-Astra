@@ -47,7 +47,7 @@ pub(in crate::services::project) fn prepare_replace_paths(
         if path == "data/config/settings.json" {
             return Err(AppError::message(
                 "json.replace_unsupported",
-                "settings.json 不支持整体取代",
+                "settings.json 不能加入 replace 列表",
             ));
         }
         if !paths

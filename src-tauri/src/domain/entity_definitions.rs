@@ -172,7 +172,7 @@ pub fn editor_spec_definition(kind: SpecEditorKind) -> AppResult<&'static Entity
         .ok_or_else(|| {
             AppError::message(
                 "spec.kind_unknown",
-                format!("未注册的编辑器 spec 种类: {kind:?}"),
+                format!("规格编辑器不支持此文件类型：{kind:?}"),
             )
         })
 }

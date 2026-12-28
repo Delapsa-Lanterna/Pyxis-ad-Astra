@@ -33,7 +33,11 @@ fn require_version(path: &Path, versions: &[FileVersion]) -> AppResult<()> {
     {
         return Ok(());
     }
-    Err(AppError::message("write.version_scope_missing", "配置文件缺少读取版本凭据").at_path(path))
+    Err(AppError::message(
+        "write.version_scope_missing",
+        "无法确认配置文件是否有变化，请重新加载后再保存",
+    )
+    .at_path(path))
 }
 fn config_schema(kind: MiscConfigKind) -> &'static Value {
     &parsers::bundled_schema(definition::misc_config_schema_id(kind))["root"]

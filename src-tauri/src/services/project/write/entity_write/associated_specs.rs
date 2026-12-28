@@ -77,12 +77,12 @@ pub(in crate::services::project::write) fn stage_associated_spec(
     let resolution = resolution.as_ref();
     let options = batch.options;
     let definition = entity_definitions::associated_spec_definition(table)
-        .ok_or_else(|| AppError::message("table.no_associated_spec", "该表没有关联规格"))?;
+        .ok_or_else(|| AppError::message("table.no_associated_spec", "这张表没有关联文件"))?;
     let next = entity_identity::validate_entity_id(change.id(), definition.invalid_id_message)?;
     if target.kind != definition.entity_kind {
         return Err(AppError::message(
             "table.associated_spec_kind_mismatch",
-            "关联规格目标种类不属于本表",
+            "关联文件的类型与这张表不匹配",
         ));
     }
     let relative = resolution
@@ -99,20 +99,23 @@ pub(in crate::services::project::write) fn stage_associated_spec(
             if create.table() != table {
                 return Err(AppError::message(
                     "table.associated_spec_kind_mismatch",
-                    "关联规格创建参数不属于本表",
+                    "无法为这张表创建此类文件",
                 ));
             }
             let resolution = resolution.ok_or_else(|| {
-                AppError::message("spec.preparation_required", "请重新准备关联文件后保存")
+                AppError::message(
+                    "spec.preparation_required",
+                    "请先确认关联文件的处理方式再保存",
+                )
             })?;
-            definition.validate_rel_path(&relative, "关联规格目标路径无效")?;
+            definition.validate_rel_path(&relative, "关联文件的保存路径无效")?;
             if !io::same_physical_path(
                 Path::new(&resolution.destination.location.root),
                 builder.root(),
             ) {
                 return Err(AppError::message(
                     "path.outside_root",
-                    "关联目标不属于当前 Mod",
+                    "关联文件必须保存在当前 Mod 内",
                 ));
             }
             verify_associated_spec_file(&resolution.destination)?;
@@ -133,12 +136,12 @@ pub(in crate::services::project::write) fn stage_associated_spec(
                 {
                     return Err(AppError::message(
                         "spec.target_changed",
-                        "关联原文件来源已变化",
+                        "用于创建关联文件的原文件已变化",
                     ));
                 }
                 if original.location.source == ResourceSource::Mod {
                     definition
-                        .validate_rel_path(&original.location.rel_path, "关联原文件路径无效")?;
+                        .validate_rel_path(&original.location.rel_path, "关联文件的原路径无效")?;
                     if !io::same_physical_path(Path::new(&original.location.root), builder.root()) {
                         return Err(AppError::message(
                             "path.outside_root",
@@ -162,7 +165,7 @@ pub(in crate::services::project::write) fn stage_associated_spec(
                     if id(&source, definition.id_field, &original.location.path) != target.id {
                         return Err(AppError::message(
                             "spec.target_changed",
-                            "关联原文件 ID 已变化",
+                            "原文件中的 ID 已变化",
                         ));
                     }
                 }
@@ -170,7 +173,7 @@ pub(in crate::services::project::write) fn stage_associated_spec(
                 if id(&source, definition.id_field, &relative) != next {
                     return Err(AppError::message(
                         "spec.path_id_mismatch",
-                        "关联目标 ID 不匹配",
+                        "关联文件的 ID 与表格中的 ID 不一致",
                     ));
                 }
                 local = source.content.to_json()?;
@@ -187,7 +190,7 @@ pub(in crate::services::project::write) fn stage_associated_spec(
                     if id(&source, definition.id_field, &original.location.path) != target.id {
                         return Err(AppError::message(
                             "spec.path_id_mismatch",
-                            "关联规格源 ID 已变化",
+                            "原文件中的 ID 已变化",
                         ));
                     }
                     let prior = content::checked_composition(

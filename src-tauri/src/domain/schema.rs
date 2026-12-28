@@ -591,6 +591,14 @@ pub(crate) fn removed_engines(skin: &Value, count: usize) -> AppResult<HashSet<u
     Ok(removed)
 }
 
+pub(crate) fn available_indices(item: &str, count: usize) -> String {
+    match count {
+        0 => format!("没有可用的{item}"),
+        1 => "可用编号为 0".into(),
+        _ => format!("可用编号为 0 到 {}", count - 1),
+    }
+}
+
 pub(crate) fn engine_index(key: &str, count: usize) -> Option<usize> {
     usize::try_from(key.parse::<i32>().ok()?)
         .ok()

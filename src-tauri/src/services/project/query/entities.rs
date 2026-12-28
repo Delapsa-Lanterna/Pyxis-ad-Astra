@@ -405,7 +405,7 @@ pub(in crate::services::project) fn query_entity_specs(
     {
         return Err(AppError::message(
             "reference.changed",
-            "引用来源已变化，请刷新来源",
+            "读取期间文件或引用的 Mod 有变化，请刷新后重试",
         ));
     }
     Ok(result)

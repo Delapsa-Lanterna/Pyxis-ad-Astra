@@ -59,7 +59,7 @@ pub(in crate::services::project) fn rename_description_row(
     if let Some((_, row)) = originals.next() {
         return Err(AppError::message(
             "entity.ambiguous_id",
-            format!("描述身份不唯一: {previous} / {typ}"),
+            format!("找到多条 ID 为 {previous}、类型为 {typ} 的描述"),
         )
         .at_field("id")
         .at_row(&row.row_key)
@@ -122,7 +122,7 @@ pub(in crate::services::project) fn rename_description_row(
             } else {
                 "weapon.description_target_exists"
             },
-            format!("描述 ID 已存在: {next} / {typ}"),
+            format!("已有 ID 为 {next}、类型为 {typ} 的描述"),
         )
         .at_field("id")
         .at_path(

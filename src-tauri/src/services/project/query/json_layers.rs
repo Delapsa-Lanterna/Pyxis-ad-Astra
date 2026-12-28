@@ -196,9 +196,11 @@ fn source_layer(
         .get(relative)
         .is_some_and(|expected| *expected != version)
     {
-        return Err(
-            AppError::message("reference.changed", "引用来源已变化，请刷新来源").at_path(&path),
-        );
+        return Err(AppError::message(
+            "reference.changed",
+            "读取期间文件或引用的 Mod 有变化，请刷新后重试",
+        )
+        .at_path(&path));
     }
     Ok(Some(JsonSourceLayer {
         source: EntityFileLocation {

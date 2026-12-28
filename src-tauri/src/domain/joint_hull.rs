@@ -119,7 +119,7 @@ impl<'a> JointHullIndex<'a> {
             if !seen.insert(current) {
                 return Err(AppError::message(
                     "skin.base_cycle",
-                    format!("循环船体皮肤引用: {hull_id}"),
+                    format!("舰船皮肤的 baseHullId 形成循环引用：{hull_id}"),
                 ));
             }
             skins.push(skin);

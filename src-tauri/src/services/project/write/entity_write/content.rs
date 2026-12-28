@@ -415,7 +415,10 @@ pub(in crate::services::project) fn stage_validated_entity(
     if current != *target {
         return Err(AppError::message(
             "spec.target_changed",
-            format!("{}目标已变化，请载入外部版本", definition.display_name),
+            format!(
+                "{}文件或关联的表格行已有变化，请载入外部版本",
+                definition.display_name
+            ),
         ));
     }
     let relative = if options.keep_filename || next == target.id {
@@ -475,7 +478,7 @@ pub(in crate::services::project) fn stage_validated_entity(
                 .rows
                 .iter_mut()
                 .find(|row| row.row_key == *row_key)
-                .ok_or_else(|| AppError::message("csv.row_key_unknown", "关联数据行已变化"))?;
+                .ok_or_else(|| AppError::message("csv.row_key_unknown", "关联的表格行已变化"))?;
             row.data_mut()
                 .insert("id".into(), Value::String(next.into()));
             Some((*table, draft))

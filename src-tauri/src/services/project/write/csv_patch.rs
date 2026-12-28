@@ -49,7 +49,7 @@ fn apply_rows(
         match patch.action {
             CsvRowPatchAction::Delete => {
                 positions.remove(&patch.row_key).ok_or_else(|| {
-                    AppError::message("table.row_key_unknown", "删除的 CSV 行已经变化")
+                    AppError::message("table.row_key_unknown", "要删除的表格行已被修改")
                 })?;
             }
             CsvRowPatchAction::Upsert => {
@@ -144,7 +144,12 @@ fn order_rows(
     mapping: &[CsvRowKeyMapping],
     order: &[CsvRowOrderEntry],
 ) -> AppResult<()> {
-    let fail = || AppError::message("table.row_order_invalid", "CSV 行序与当前保存的记录不一致");
+    let fail = || {
+        AppError::message(
+            "table.row_order_invalid",
+            "表格行的顺序已变化，请刷新后重试",
+        )
+    };
     if rows.len() != order.len() {
         return Err(fail());
     }
@@ -197,7 +202,12 @@ pub fn save_csv_patch_snapshot(
             options,
             layers: &mut None,
             validate_template: false,
-            invalid: |_| AppError::message("spec.path_id_mismatch", "关联目标生效的 ID 不匹配"),
+            invalid: |_| {
+                AppError::message(
+                    "spec.path_id_mismatch",
+                    "关联文件合并后的 ID 与表格中的 ID 不一致",
+                )
+            },
         },
         order,
     )?;
@@ -267,7 +277,7 @@ pub(super) fn stage_csv_patch(
         if current.target != spec.target {
             return Err(AppError::message(
                 "spec.target_changed",
-                "关联规格目标已变化",
+                "关联文件已变化，请重新确认",
             ));
         }
         let staged =
@@ -353,10 +363,11 @@ pub fn create_table_file(input: &CsvTableCreate) -> AppResult<WriteResult> {
     if !input.base_versions.iter().any(|version| {
         version.fingerprint.is_none() && io::same_physical_path(Path::new(&version.path), &path)
     }) {
-        return Err(
-            AppError::message("write.version_scope_missing", "创建表格缺少文件版本凭据")
-                .at_path(path),
-        );
+        return Err(AppError::message(
+            "write.version_scope_missing",
+            "无法确认表格文件是否已存在，请刷新后再创建",
+        )
+        .at_path(path));
     }
     let source =
         csv_tables::empty_csv_source(&csv_column_order::standard_csv_columns(input.table))?;
@@ -394,7 +405,7 @@ pub fn write_csv_request(input: CsvSave) -> AppResult<WriteResult<Value>> {
         if !supplied.contains(&windows_path_key(required)) {
             return Err(AppError::message(
                 "write.version_scope_missing",
-                "关联规格缺少读取版本凭据",
+                "无法确认关联文件是否有变化，请重新加载后再保存",
             )
             .at_path(required));
         }

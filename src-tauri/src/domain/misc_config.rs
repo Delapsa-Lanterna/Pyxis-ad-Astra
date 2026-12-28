@@ -102,7 +102,10 @@ fn validate_sound_indices(data: &Value) -> AppResult<()> {
                     {
                         return Err(AppError::message(
                             "config.shape_invalid",
-                            format!("音频索引超出 sounds 列表范围：{name}/{key}/sounds"),
+                            format!(
+                                "{name}/{key}/sounds 中的音频编号 {index} 无效。{}",
+                                schema::available_indices("音频", length)
+                            ),
                         ));
                     }
                 }

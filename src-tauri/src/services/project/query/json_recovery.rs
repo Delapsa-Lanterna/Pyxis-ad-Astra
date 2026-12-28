@@ -72,7 +72,7 @@ pub fn prepare_json_source_recovery(request: JsonRecoveryRequest) -> AppResult<J
             _ => {
                 return Err(AppError::message(
                     "json.recovery_kind_invalid",
-                    "该文档种类不支持来源重建",
+                    "暂时无法补回这类文件",
                 ));
             }
         },
@@ -207,6 +207,9 @@ pub(crate) fn json_recovery_origin(
         })
         .cloned()
         .ok_or_else(|| {
-            AppError::message("json.recovery_target_changed", "重建来源不属于已读取的文档")
+            AppError::message(
+                "json.recovery_target_changed",
+                "找不到先前打开的文件，请核对文件路径和 ID",
+            )
         })
 }

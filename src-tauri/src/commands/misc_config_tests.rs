@@ -564,13 +564,16 @@ fn merged_config_save_validation() {
     save(MiscConfigKind::Sounds, partial.clone()).unwrap();
     let path = f.root.join("data/config/sounds.json");
     assert_eq!(file_formats::read_json_value(&path).unwrap(), partial);
-    assert!(
-        save(
-            MiscConfigKind::Sounds,
-            json!({"sample":{"FRIGATE":{"pitch":1,"volume":1,"sounds":[1]}}})
-        )
-        .is_err()
-    );
+    let invalid = save(
+        MiscConfigKind::Sounds,
+        json!({"sample":{"FRIGATE":{"pitch":1,"volume":1,"sounds":[1]}}}),
+    )
+    .unwrap_err();
+    assert_eq!(invalid.code(), "config.shape_invalid");
+    let message = invalid.to_string();
+    assert!(message.contains("sample/FRIGATE/sounds"));
+    assert!(message.contains("音频编号 1"));
+    assert!(message.contains("可用编号为 0"));
     assert_eq!(file_formats::read_json_value(&path).unwrap(), partial);
     save(
         MiscConfigKind::Sounds,

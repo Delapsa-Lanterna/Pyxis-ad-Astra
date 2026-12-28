@@ -95,7 +95,7 @@ impl SpriteReadBatch {
         if self.revision != reference_revision(Some(&self.session_id))? {
             return Err(AppError::message(
                 "reference.changed",
-                "引用来源已变化，请重新读取",
+                "引用的 Mod 已变化，请重新加载图片",
             ));
         }
         let reference = (resource.source == ResourceSource::Reference)

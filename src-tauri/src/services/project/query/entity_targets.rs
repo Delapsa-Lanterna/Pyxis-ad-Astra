@@ -34,9 +34,9 @@ pub(crate) fn location(root: &str, relative: &str) -> EntityFileLocation {
     }
 }
 pub(in crate::services::project) fn validate_mission_id(id: &str) -> AppResult<&str> {
-    let id = entity_identity::validate_entity_id(id, "无效战役 ID")?;
+    let id = entity_identity::validate_entity_id(id, "战役 ID 无效")?;
     if io::invalid_windows_name(id) {
-        return Err(AppError::message("config.id_invalid", "无效战役目录名").at_field("mission"));
+        return Err(AppError::message("config.id_invalid", "战役目录名无效").at_field("mission"));
     }
     Ok(id)
 }
@@ -110,7 +110,10 @@ fn require_versions(required: &[FileVersion], supplied: &[FileVersion]) -> AppRe
         {
             return Err(AppError::message(
                 "write.version_scope_missing",
-                format!("保存缺少读取版本凭据：{}", version.path),
+                format!(
+                    "无法确认文件是否有变化，请重新加载后再保存：{}",
+                    version.path
+                ),
             ));
         }
     }
@@ -480,7 +483,7 @@ pub(in crate::services::project) fn identity_intent_in(
     if targets.describe(session, &source.id).target != *source {
         return Err(AppError::message(
             "spec.target_changed",
-            "实体目标已变化，请载入外部版本",
+            "文件或对应的表格记录已有变化，请载入外部版本",
         ));
     }
     let definition = entity_definitions::entity_spec_definition(source.kind);

@@ -1438,6 +1438,9 @@ fn engine_dependencies_report_the_physical_skin_on_a_fresh_validation() {
     assert_eq!(issue["path"], "engineSlotChanges[\"0\"]");
     assert_eq!(issue["location"]["path"], SKIN);
     assert_eq!(issue["id"], "paint");
+    let message = issue["message"].as_str().unwrap();
+    assert!(message.contains("引擎槽 0"));
+    assert!(message.contains("没有可用的引擎槽"));
     work.close().unwrap();
 }
 

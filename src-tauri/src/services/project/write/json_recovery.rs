@@ -26,7 +26,7 @@ pub fn restore_source_request(
     {
         return Err(AppError::message(
             "json.recovery_scope_mismatch",
-            "重建计划与项目不匹配",
+            "要补回的内容与当前 Mod 不匹配",
         ));
     }
     let plan = json_recovery::prepare_json_source_recovery(input.plan.request.clone())?;
@@ -35,7 +35,7 @@ pub fn restore_source_request(
     {
         return Err(AppError::message(
             "write.version_conflict",
-            "重建来源已变化，请重新准备",
+            "文件已有变化，请重新确认要补回的内容",
         ));
     }
     let owner = match &plan.request.origin {
@@ -93,7 +93,10 @@ pub fn restore_source_request(
                     .and_then(Value::as_object)
                     .cloned()
                     .ok_or_else(|| {
-                        AppError::message("json.recovery_baseline_invalid", "战役基线缺少索引内容")
+                        AppError::message(
+                            "json.recovery_baseline_invalid",
+                            "上次读取的内容中缺少这条战役记录",
+                        )
                     })?;
                 data.insert("mission".into(), Value::String(owner.id.clone()));
                 table.rows.iter().any(|row| {
@@ -128,7 +131,10 @@ pub fn restore_source_request(
                         .or_else(|| value.get("content").and_then(Value::as_str))
                 })
                 .ok_or_else(|| {
-                    AppError::message("json.recovery_baseline_invalid", "重建文本基线无效")
+                    AppError::message(
+                        "json.recovery_baseline_invalid",
+                        "上次读取的内容中找不到有效的战役文本",
+                    )
                 })?;
             builder.text_file(relative, Some(text.into()))?;
         } else {
@@ -140,7 +146,7 @@ pub fn restore_source_request(
             let request = input.documents.get(key).ok_or_else(|| {
                 AppError::message(
                     "json.recovery_baseline_invalid",
-                    format!("重建请求缺少完整文档：{key}"),
+                    format!("缺少用于补回文件的完整内容：{key}"),
                 )
             })?;
             if let Some(owner) = &owner
@@ -152,7 +158,7 @@ pub fn restore_source_request(
             {
                 return Err(AppError::message(
                     "spec.id_mismatch",
-                    "文件内容 ID 与重建目标不一致",
+                    "文件中的 ID 与要补回的 ID 不一致",
                 ));
             }
             let source = input.originals.get(key).map(|source| JsonSource {

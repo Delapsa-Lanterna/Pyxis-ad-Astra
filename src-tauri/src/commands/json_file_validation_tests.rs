@@ -17,15 +17,16 @@ use std::fs;
 
 #[test]
 fn skin_engine_index_save() {
-    check_engine_count("[{},{},{}]", "[0]");
+    check_engine_count("[{},{},{}]", "[0]", "1", "0");
+    check_engine_count("[{},{},{},{}]", "[]", "3", "0 到 2");
 }
 
 #[test]
 fn joint_engine_validation_uses_the_same_compaction_as_the_editor() {
-    check_engine_count("[{},{},{},{}]", r#"[0.0,"2",0]"#);
+    check_engine_count("[{},{},{},{}]", r#"[0.0,"2",0]"#, "1", "0");
 }
 
-fn check_engine_count(slots: &str, removals: &str) {
+fn check_engine_count(slots: &str, removals: &str, missing: &str, available: &str) {
     let root = project_workspace("skin_engine_validation");
     fs::create_dir_all(root.join("data/hulls/skins")).unwrap();
     fs::write(
@@ -59,11 +60,14 @@ fn check_engine_count(slots: &str, removals: &str) {
             &(json!({"skinHullId":"sample","baseHullId":"middle","removeEngineSlots":[0],"engineSlotChanges":{index:{"width":2.5}}})),
         ),
     };
-    assert_eq!(
-        project_save::execute_save_action(SaveAction::CreateSkinEntity(write("1")))
-            .unwrap_err()
-            .code(),
-        "config.shape_invalid"
+    let invalid = project_save::execute_save_action(SaveAction::CreateSkinEntity(write(missing)))
+        .unwrap_err();
+    assert_eq!(invalid.code(), "config.shape_invalid");
+    assert!(invalid.to_string().contains(&format!("引擎槽 {missing}")));
+    assert!(
+        invalid
+            .to_string()
+            .ends_with(&format!("可用编号为 {available}"))
     );
     let path = root.join("data/hulls/skins/sample.skin");
     assert!(!path.exists());

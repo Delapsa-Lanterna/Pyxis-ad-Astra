@@ -59,7 +59,7 @@ pub(super) fn validate_source_identifier(id: &str) -> AppResult<()> {
     if id.contains(['/', '\\']) || io::invalid_windows_name(id.trim_end_matches(' ')) {
         return Err(AppError::message(
             "joint.invalid_source_id",
-            "联合来源 ID 不能包含路径或保留文件名",
+            "ID 不能包含路径，也不能使用 Windows 保留的文件名",
         ));
     }
     Ok(())
@@ -86,7 +86,7 @@ pub fn query_joint_edit_request(query: &JointEditQuery) -> AppResult<JointEditSn
             JointEditKind::Variant | JointEditKind::Skin => {
                 return Err(AppError::message(
                     "joint.row_kind",
-                    "装配目标没有 CSV 行身份",
+                    "请用文件 ID 指定装配或皮肤",
                 ));
             }
         };
@@ -97,12 +97,14 @@ pub fn query_joint_edit_request(query: &JointEditQuery) -> AppResult<JointEditSn
         let row = rows
             .iter()
             .find(|row| row.row_key == *row_key && !row.is_comment)
-            .ok_or_else(|| AppError::message("joint.row_changed", "来源行已变化"))?;
+            .ok_or_else(|| {
+                AppError::message("joint.row_changed", "表格中找不到原来的行，请刷新后重试")
+            })?;
         root.id = row
             .data
             .get("id")
             .and_then(Value::as_str)
-            .ok_or_else(|| AppError::message("joint.id_missing", "来源行缺少 ID"))?
+            .ok_or_else(|| AppError::message("joint.id_missing", "所选行没有 ID"))?
             .into();
     }
     query_joint_graph(
@@ -244,9 +246,12 @@ pub(in crate::services::project) fn query_joint_graph(
             source.kind,
             EntityKind::Ship | EntityKind::Skin | EntityKind::Variant
         ) {
-            return Err(AppError::message("joint.create_kind", "补全来源类型无效"));
+            return Err(AppError::message(
+                "joint.create_kind",
+                "这里只能创建船体、皮肤或装配文件",
+            ));
         }
-        entity_identity::validate_entity_id(&source.id, "补全来源 ID 无效")?;
+        entity_identity::validate_entity_id(&source.id, "要创建的文件 ID 无效")?;
     }
     let _lease = io::acquire_root_write_lock(Path::new(&root.mod_root))?;
     ensure_project_session_mod_root(&root.session_id, &root.mod_root)?;
@@ -358,7 +363,7 @@ pub(in crate::services::project) fn query_joint_graph(
             if !known.contains(sources.key(&path).as_str()) {
                 return Err(AppError::message(
                     "write.version_conflict",
-                    "装配来源已新增，请刷新后重新确认改名",
+                    "发现新的装配文件，请刷新后重新确认改名",
                 )
                 .at_path(&path));
             }
@@ -1844,7 +1849,7 @@ impl JointGraph<'_> {
             {
                 return Err(AppError::message(
                     "skin.id_conflict",
-                    "已有船体占用此 ID，无法建立 Skin",
+                    "已有船体使用这个 ID，请为皮肤选择其他 ID",
                 ));
             }
             return Ok(true);

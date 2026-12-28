@@ -168,14 +168,14 @@ pub(super) fn stage_mission(
     if owner.is_some_and(|(_, raw)| input.previous_id.is_none() || raw.trim() != previous) {
         return Err(AppError::message(
             "config.entity_exists",
-            format!("战役目录已登记：{previous}"),
+            format!("战役列表中已有这个目录：{previous}"),
         ));
     }
     let position = owner.map(|(index, _)| index);
     if input.previous_id.is_some() && before.source.is_none() && position.is_none() {
         return Err(AppError::message(
             "config.index_row_missing",
-            format!("战役索引不存在: {previous}"),
+            format!("mission_list.csv 中找不到战役 {previous}"),
         ));
     }
     if previous != next
@@ -331,7 +331,7 @@ pub(super) fn stage_mission_delete(
     else {
         return Err(AppError::message(
             "config.index_missing",
-            format!("战役索引不存在: {}", input.id),
+            format!("mission_list.csv 中找不到战役 {}", input.id),
         ));
     };
     index.rows.remove(position);
@@ -904,10 +904,17 @@ mod tests {
             serde_json::json!({"file": {"id": "next"}}),
             false,
         )
-        .unwrap_err()
-        .to_string();
+        .unwrap_err();
 
-        assert!(error.contains("势力索引不存在: missing"));
+        assert_eq!(error.code(), "config.index_row_missing");
+        let message = error.to_string();
+        assert!(message.contains("势力列表"));
+        assert!(message.contains("missing"));
+        assert_eq!(
+            fs::read(root.join("data/world/factions/factions.csv")).unwrap(),
+            b"id,file\r\n"
+        );
+        assert!(!root.join("data/world/factions/next.faction").exists());
         root.close().unwrap();
     }
 
@@ -923,10 +930,16 @@ mod tests {
             "missing",
             false,
         )
-        .unwrap_err()
-        .to_string();
+        .unwrap_err();
 
-        assert!(error.contains("战役索引不存在: missing"));
+        assert_eq!(error.code(), "config.index_missing");
+        let message = error.to_string();
+        assert!(message.contains("mission_list.csv"));
+        assert!(message.contains("missing"));
+        assert_eq!(
+            fs::read(root.join("data/missions/mission_list.csv")).unwrap(),
+            b"mission\r\n"
+        );
         root.close().unwrap();
     }
 

@@ -42,7 +42,9 @@ pub fn query_csv_source_index(
             .iter()
             .find(|view| source.reference.as_deref() == Some(&view.identity))
             .map(|view| view.identity.mod_root.clone())
-            .ok_or_else(|| AppError::message("csv.source_changed", "引用来源已变化"))?,
+            .ok_or_else(|| {
+                AppError::message("csv.source_changed", "引用的 Mod 已变化，请重新加载表格")
+            })?,
     };
     let boundary = FsRootBoundary::new(Path::new(&root), "CSV validation source")?;
     let path = boundary.resolve_relative(model::csv_table_spec(table).rel_path, "CSV source")?;

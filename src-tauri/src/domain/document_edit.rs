@@ -99,7 +99,7 @@ fn at<'a>(
                 let index = fields
                     .iter()
                     .position(|(key, _)| key == part)
-                    .ok_or_else(|| input_error("修改路径不属于当前文档"))?;
+                    .ok_or_else(|| input_error("当前文件中找不到要修改的字段"))?;
                 (&mut fields[index].1, &mut formats[index].1)
             }
             (Value::Array(items), Some(ChildFormats::Array(formats))) => {
@@ -107,10 +107,10 @@ fn at<'a>(
                     .as_str()
                     .and_then(|s| s.parse::<usize>().ok())
                     .filter(|i| *i < items.len())
-                    .ok_or_else(|| input_error("数组位置不属于当前文档"))?;
+                    .ok_or_else(|| input_error("数组中没有要修改的项"))?;
                 (&mut items[index], &mut formats[index])
             }
-            _ => return Err(input_error("修改路径要求对象或数组")),
+            _ => return Err(input_error("只能在对象或数组中修改下级字段")),
         };
     }
     Ok((value, target))
@@ -133,7 +133,7 @@ fn apply(content: &mut Value, target: &mut JsonTarget, edit: &DraftEdit) -> AppR
             let (Value::Array(items), Some(ChildFormats::Array(formats))) =
                 (content, &mut target.children)
             else {
-                return Err(input_error("此操作要求数组"));
+                return Err(input_error("此处需要数组"));
             };
             items.splice(
                 *index..index + delete,
@@ -154,7 +154,7 @@ fn apply(content: &mut Value, target: &mut JsonTarget, edit: &DraftEdit) -> AppR
             let (Value::Object(fields), Some(ChildFormats::Object(formats))) =
                 (content, &mut target.children)
             else {
-                return Err(input_error("此操作要求对象"));
+                return Err(input_error("此处需要对象"));
             };
             fields.splice(
                 *index..index + delete,
@@ -180,7 +180,7 @@ fn apply(content: &mut Value, target: &mut JsonTarget, edit: &DraftEdit) -> AppR
                     reorder(items, order);
                     reorder(formats, order);
                 }
-                _ => return Err(input_error("此操作要求对象或数组")),
+                _ => return Err(input_error("此处需要对象或数组")),
             }
         }
     }

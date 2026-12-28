@@ -40,7 +40,9 @@ pub(in crate::services::project) fn prepare(
         let entry = io::faction_index_entries(&root, &csv)?
             .into_iter()
             .find(|entry| entry.row_index == row_index)
-            .ok_or_else(|| AppError::message("config.index_missing", "势力索引已变化"))?;
+            .ok_or_else(|| {
+                AppError::message("config.index_missing", "factions.csv 已变化，请刷新后重试")
+            })?;
         let data = table.rows[row_index].data_mut();
         data.extend(supplied.clone());
         parsers::update_faction_index_row(data, &entry, id, relative);
