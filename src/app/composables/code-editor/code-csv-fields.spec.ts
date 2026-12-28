@@ -2,6 +2,7 @@ import { it, expect } from 'vitest';
 import { inspectBrowserDraft } from '@/test/browser/inspection';
 import { renderGameCsvCell } from '@/shared/lib/starsector';
 import { codeCsvFields } from './code-csv-fields';
+import { fieldHelp } from './code-field-completion';
 
 function inspect(text: string, relative = 'data/hull_mods.csv') {
   const result = inspectBrowserDraft('csv', text);
@@ -9,6 +10,8 @@ function inspect(text: string, relative = 'data/hull_mods.csv') {
   return codeCsvFields(result, text, relative, [
     ['hullmods', 'data/hull_mods.csv'],
     ['skills', 'data/skills.csv'],
+    ['weapons', 'data/weapons/weapon_data.csv'],
+    ['ships', 'data/hulls/ship_data.csv'],
     ['simOpponents', 'data/sim.csv'],
   ]);
 }
@@ -29,6 +32,22 @@ it('addresses raw data columns across wrapped quotes, trailing empty cells and c
     range: { start: source.length - 1, end: source.length - 1 },
   });
   expect(csv.locate(source.length)).toBeUndefined();
+});
+// "Tags 标签" and "Hints 提示" are fixed UI names. The header and cell tooltip must keep
+// the exact spelling and ASCII space even when the editor also shows the raw column key.
+it.each(['data/hulls/ship_data.csv', 'data/weapons/weapon_data.csv'])('shows bilingual field help in %s', (path) => {
+  const source = 'id,tags,hints\nsample,rare,SYSTEM';
+  const table = inspect(source, path);
+  for (const [key, value, label] of [
+    ['tags', 'rare', 'Tags 标签'],
+    ['hints', 'SYSTEM', 'Hints 提示'],
+  ] as const) {
+    for (const position of [source.indexOf(key), source.indexOf(value)]) {
+      const point = table.locate(position)!;
+      expect(point.path).toBe(key);
+      expect(fieldHelp(point.field!).split(' · ')[0]).toBe(label);
+    }
+  }
 });
 it('keeps duplicate columns, nonbusiness rows and unknown files distinct', () => {
   const source = 'id,script,script\ns,first,last\ns2,only\n,none';

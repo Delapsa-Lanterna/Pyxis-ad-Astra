@@ -19,7 +19,7 @@ const labels = {
   'path-image': '图片路径',
   path: '路径',
   'string-array': '文字列表',
-  'tag-select': '标签',
+  'tag-select': '多选',
   object: '对象',
   array: '数组',
   json: 'JSON',

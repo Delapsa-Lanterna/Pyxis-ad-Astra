@@ -107,6 +107,20 @@ it('edits only the tag under the cursor and preserves commas, quotes, order, spa
   const empty = await target('id,tags\na,"one, |, two"', 'hull.csv');
   expect(empty.accept('three').rendered).toBe('id,tags\na,"one, three, two"');
 });
+// Keep the fixed bilingual names in completion details. The raw key is what belongs on disk.
+it.each([
+  ['ta', 'tags', 'Tags 标签 · 多选'],
+  ['addHi', 'addHints', '添加 Hints 提示 · 文字列表'],
+  ['removeHi', 'removeHints', '移除 Hints 提示 · 文字列表'],
+])('shows the exact name for skin field %s without renaming the key', async (start, key, label) => {
+  const source = '{"' + start + '|"}';
+  const { match, accept } = await target(source, 'sample.skin');
+  const context = new CompletionContext(EditorState.create({ doc: source.replace('|', '') }), source.indexOf('|'), true);
+  const option = fieldOptions(context, match!, false, () => true)!.options.find((item) => item.label === key)!;
+  expect(option.detail).toBe(label);
+  expect(option.info).toEqual(expect.stringContaining(label));
+  expect(Object.keys(JSON.parse(accept(key).rendered))).toEqual([key]);
+});
 it('ranks schema keys by typed prefix and inserts the value placeholder in one undoable transaction', async () => {
   const source = '{"id":"a", "spe|"}';
   const { match } = await target(source);
