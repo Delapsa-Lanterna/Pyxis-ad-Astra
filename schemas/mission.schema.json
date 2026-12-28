@@ -2,7 +2,7 @@
   "$schema": "pyxis-ad-astra/field-schema/v1",
   "id": "mission",
   "displayName": "战役",
-  "description": "Starsector 战役配置，聚合 mission_list.csv、descriptor.json 和 mission_text.txt",
+  "description": "同时编辑战役列表 mission_list.csv、战役信息 descriptor.json 和任务文本 mission_text.txt。",
   "sources": [
     {
       "id": "list",
@@ -25,33 +25,33 @@
   "sections": [
     {
       "id": "list",
-      "label": "列表项",
+      "label": "战役列表",
       "fields": [
         {
           "key": "list.mission",
           "type": "string",
-          "label": "mission",
-          "description": "战役 ID，同时作为 data/missions 下的目录名",
+          "label": "战役 ID",
+          "description": "游戏也会用它为 data/missions 下的战役文件夹命名。",
           "required": true,
-          "danger": "修改 mission 会改变保存目标目录"
+          "danger": "修改战役 ID 后，战役会保存到新 ID 对应的文件夹。"
         }
       ]
     },
     {
       "id": "descriptor",
-      "label": "描述文件",
+      "label": "战役信息",
       "fields": [
         {
           "key": "descriptor.title",
           "type": "string",
-          "label": "title",
-          "description": "战役标题"
+          "label": "标题",
+          "description": "填写游戏中显示的战役名称。"
         },
         {
           "key": "descriptor.difficulty",
           "type": "string",
-          "label": "difficulty",
-          "description": "战役难度"
+          "label": "难度",
+          "description": "填写给玩家看的难度说明。"
         },
         {
           "key": "descriptor.icon",
@@ -60,8 +60,8 @@
             "."
           ],
           "pathBase": "mission",
-          "label": "icon",
-          "description": "战役图标，通常位于 data/missions/{mission}/"
+          "label": "图标",
+          "description": "图标路径相对于战役目录 data/missions/{mission}/。"
         },
         {
           "key": "descriptor.background",
@@ -69,8 +69,8 @@
           "imageDirectories": [
             "graphics/backgrounds"
           ],
-          "label": "background",
-          "description": "战役背景图"
+          "label": "背景图",
+          "description": "战役界面使用的背景图片。"
         }
       ]
     },

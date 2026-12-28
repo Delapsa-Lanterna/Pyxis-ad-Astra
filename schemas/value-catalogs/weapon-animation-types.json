@@ -4,7 +4,7 @@
   "values": {
     "NONE": {
       "label": "无炮口动画",
-      "description": "采用无预设炮口动画的类型。"
+      "description": "不播放预设的炮口动画。"
     },
     "GLOW": {
       "label": "辉光",

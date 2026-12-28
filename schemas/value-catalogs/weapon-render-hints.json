@@ -20,7 +20,7 @@
     },
     "SUSPEND_RECOIL": {
       "label": "暂停后坐",
-      "description": "后坐跟踪器按暂停后坐的规则处理炮管运动。"
+      "description": "暂停炮管的后坐动画。"
     },
     "NEVER_RENDER_IN_CAMPAIGN": {
       "label": "仅战斗中绘制",

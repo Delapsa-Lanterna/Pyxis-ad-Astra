@@ -50,7 +50,7 @@
         },
         {
           "key": "restrictToSpecifiedMountType",
-          "label": "限定指定挂载类型",
+          "label": "限制挂载方式",
           "type": "boolean",
           "default": false,
           "visibleWhen": {

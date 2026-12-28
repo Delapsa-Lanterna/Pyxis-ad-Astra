@@ -4,19 +4,19 @@
   "values": {
     "NONE": {
       "label": "无护盾",
-      "description": "采用无常规护盾的舰船配置。"
+      "description": "舰船没有常规护盾。"
     },
     "FRONT": {
       "label": "前盾",
-      "description": "护盾朝向跟随舰船前方。"
+      "description": "护盾始终朝向舰首。"
     },
     "OMNI": {
       "label": "全向护盾",
-      "description": "护盾朝向可独立于舰船朝向调整。"
+      "description": "可以单独调整护盾朝向。"
     },
     "PHASE": {
       "label": "相位线圈",
-      "description": "采用相位线圈或其它特殊系统规则。"
+      "description": "使用相位线圈或其他特殊系统。"
     }
   }
 }

@@ -4,15 +4,15 @@
   "values": {
     "codex_unlockable": {
       "label": "数据百科待解锁",
-      "description": "该内容在数据百科中的锁定状态由玩家是否接触或获得相关内容决定。"
+      "description": "玩家能否解锁这条数据百科，取决于是否接触或获得过相关内容。"
     },
     "hide_in_codex": {
       "label": "不显示在数据百科中",
-      "description": "数据百科建立相应类别的目录时会跳过带有此标记的内容。"
+      "description": "数据百科不会把此项列入对应分类的目录。"
     },
     "invisible_in_codex": {
       "label": "在数据百科目录中隐藏",
-      "description": "该条目不会出现在常规目录中，但仍可由游戏直接打开。"
+      "description": "游戏仍能直接打开此条目，常规目录中不会列出。"
     },
     "battlestation": {
       "label": "战斗空间站",
@@ -48,15 +48,15 @@
     },
     "important": {
       "label": "优先建造",
-      "description": "建造列表会优先排列带有此标记的设施，再比较设施顺序值。"
+      "description": "建造列表会把这类设施排在前面，再按顺序值排序。"
     },
     "industrial": {
       "label": "工业殖民地",
-      "description": "殖民地类型判断会根据工业设施标记将殖民地归为工业型。"
+      "description": "游戏会据此把殖民地归为工业型。"
     },
     "industry": {
       "label": "工业设施",
-      "description": "将该殖民地设施归入占用工业槽位的类别。"
+      "description": "这类设施会占用工业槽位。"
     },
     "lightindustry": {
       "label": "轻工业设施",
@@ -88,7 +88,7 @@
     },
     "rural": {
       "label": "乡村殖民地",
-      "description": "殖民地类型判断会根据乡村设施标记将殖民地归为乡村型。"
+      "description": "游戏会据此把殖民地归为乡村型。"
     },
     "spaceport": {
       "label": "太空港",
@@ -124,11 +124,11 @@
     },
     "urban": {
       "label": "城市殖民地",
-      "description": "殖民地类型判断会根据城市设施标记将殖民地归为城市型。"
+      "description": "游戏会据此把殖民地归为城市型。"
     },
     "uses_blueprints": {
       "label": "可劫掠蓝图的设施",
-      "description": "标记可用于劫掠蓝图的设施；具体可获得的蓝图由所属势力的知识决定。"
+      "description": "可以从该设施劫掠蓝图，能获得哪些蓝图取决于所属势力掌握的蓝图。"
     },
     "waystation": {
       "label": "中转站",

@@ -4,15 +4,15 @@
   "values": {
     "codex_unlockable": {
       "label": "数据百科待解锁",
-      "description": "该内容在数据百科中的锁定状态由玩家是否接触或获得相关内容决定。"
+      "description": "玩家能否解锁这条数据百科，取决于是否接触或获得过相关内容。"
     },
     "hide_in_codex": {
       "label": "不显示在数据百科中",
-      "description": "数据百科建立相应类别的目录时会跳过带有此标记的内容。"
+      "description": "数据百科不会把此项列入对应分类的目录。"
     },
     "invisible_in_codex": {
       "label": "在数据百科目录中隐藏",
-      "description": "该条目不会出现在常规目录中，但仍可由游戏直接打开。"
+      "description": "游戏仍能直接打开此条目，常规目录中不会列出。"
     },
     "burn+": {
       "label": "提高航速",

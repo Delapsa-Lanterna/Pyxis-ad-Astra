@@ -4,15 +4,15 @@
   "values": {
     "BALLISTIC": {
       "label": "实弹",
-      "description": "实弹武器类别；实弹槽位接纳对应类别的武器。"
+      "description": "实弹槽位可安装实弹武器。"
     },
     "ENERGY": {
       "label": "能量",
-      "description": "能量武器类别；能量槽位接纳对应类别的武器。"
+      "description": "能量槽位可安装能量武器。"
     },
     "MISSILE": {
       "label": "导弹",
-      "description": "导弹武器类别；导弹槽位接纳对应类别的武器。"
+      "description": "导弹槽位可安装导弹武器。"
     },
     "HYBRID": {
       "label": "混合",
@@ -32,7 +32,7 @@
     },
     "BUILT_IN": {
       "label": "内置",
-      "description": "用于由舰船配置固定提供的内置武器。"
+      "description": "武器由舰船配置固定提供。"
     },
     "DECORATIVE": {
       "label": "装饰",

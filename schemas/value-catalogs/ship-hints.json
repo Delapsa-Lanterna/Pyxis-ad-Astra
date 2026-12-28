@@ -4,11 +4,11 @@
   "values": {
     "ALWAYS_PANIC": {
       "label": "AI 始终处于恐慌状态",
-      "description": "舰船 AI 始终按恐慌状态处理，并会更频繁地使用导弹武器。"
+      "description": "舰船 AI 始终处于恐慌状态，使用导弹也会更频繁。"
     },
     "CARRIER": {
       "label": "航母",
-      "description": "将舰船归为航母，供舰船角色识别和自动护航判断使用。"
+      "description": "判断舰船角色和自动护航目标时，游戏会把它视为航母。"
     },
     "CIVILIAN": {
       "label": "民用舰船",
@@ -20,7 +20,7 @@
     },
     "FREIGHTER": {
       "label": "货船",
-      "description": "将舰船归为货船，供舰队生成和自动装配识别其用途。"
+      "description": "生成舰队和自动装配时，游戏把这艘船视为货船。"
     },
     "HIDE_IN_CODEX": {
       "label": "不显示在数据百科中",
@@ -28,7 +28,7 @@
     },
     "LINER": {
       "label": "客船",
-      "description": "将舰船归为客船，供舰队生成和自动装配识别其用途。"
+      "description": "生成舰队和自动装配时，游戏把这艘船视为客船。"
     },
     "MODULE": {
       "label": "舰船模块",
@@ -36,7 +36,7 @@
     },
     "NEVER_DODGE_MISSILES": {
       "label": "不躲避导弹",
-      "description": "舰船 AI 不会执行针对导弹的规避动作。"
+      "description": "舰船 AI 不会主动躲避导弹。"
     },
     "NO_AUTO_ESCORT": {
       "label": "不会自动护航",
@@ -44,7 +44,7 @@
     },
     "SHIP_WITH_MODULES": {
       "label": "带有舰船模块",
-      "description": "舰船会建立并更新其附属模块。"
+      "description": "游戏会为这艘舰船创建并更新附属模块。"
     },
     "STATION": {
       "label": "空间站",
@@ -52,11 +52,11 @@
     },
     "TANKER": {
       "label": "油船",
-      "description": "将舰船归为油船，供舰队生成和自动装配识别其用途。"
+      "description": "生成舰队和自动装配时，游戏把这艘船视为油船。"
     },
     "TRANSPORT": {
       "label": "运输舰",
-      "description": "将舰船归为运输舰，供舰队生成和自动装配识别其用途。"
+      "description": "生成舰队和自动装配时，游戏把这艘船视为运输舰。"
     },
     "UNBOARDABLE": {
       "label": "无法回收",
@@ -84,7 +84,7 @@
     },
     "RENDER_ENGINES_BELOW_HULL": {
       "label": "引擎绘制在船体下方",
-      "description": "舰船贴图绘制完成后，引擎显示在船体贴图下层。"
+      "description": "引擎显示在船体贴图下方。"
     },
     "MISSILE_HARDPOINTS_ROTATE": {
       "label": "导弹固定槽可以转向",
@@ -92,7 +92,7 @@
     },
     "NO_NEURAL_LINK": {
       "label": "不能安装神经接口",
-      "description": "神经接口和神经整合器的安装条件会排除此舰船。"
+      "description": "这艘舰船无法安装神经接口或神经整合器。"
     },
     "PHASE": {
       "label": "相位舰",
@@ -104,7 +104,7 @@
     },
     "DO_NOT_TURN_TO_ARMOR": {
       "label": "保持装甲朝向",
-      "description": "舰船 AI 保持正常战斗朝向；不会根据装甲状态调整朝向。"
+      "description": "舰船 AI 保持正常战斗朝向，不随装甲状态转向。"
     }
   }
 }

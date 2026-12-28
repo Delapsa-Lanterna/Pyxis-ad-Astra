@@ -112,7 +112,7 @@
         },
         {
           "key": "blockActionsWhileChargingDown",
-          "label": "充能降低时阻止动作",
+          "label": "系统渐出时禁止动作",
           "type": "boolean"
         },
         {
@@ -200,7 +200,7 @@
         },
         {
           "key": "vulnerableChargedown",
-          "label": "充能降低时保持实体状态",
+          "label": "系统渐出时保持实体状态",
           "type": "boolean",
           "default": false,
           "visibleWhen": {
@@ -212,7 +212,7 @@
         },
         {
           "key": "fadeActivationSoundOnChargedown",
-          "label": "充能降低时淡出音效",
+          "label": "系统渐出时淡出音效",
           "type": "boolean"
         },
         {
@@ -389,7 +389,7 @@
         },
         {
           "key": "jitterCopies",
-          "label": "抖动副本数",
+          "label": "抖动残影数量",
           "type": "float"
         },
         {
@@ -421,7 +421,7 @@
         },
         {
           "key": "jitterUnderCopies",
-          "label": "底层副本数",
+          "label": "底层残影数量",
           "type": "float"
         },
         {
@@ -480,7 +480,7 @@
         },
         {
           "key": "phaseChargedownVulnerabilityFraction",
-          "label": "相位充能降低易伤比例",
+          "label": "相位渐出时的易伤比例",
           "type": "float",
           "default": 0,
           "visibleWhen": {
@@ -631,7 +631,7 @@
     },
     {
       "id": "damage",
-      "label": "伤害 (AI 理解用)",
+      "label": "供 AI 估算的伤害",
       "fields": [
         {
           "key": "empDamage",

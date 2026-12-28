@@ -173,14 +173,14 @@
           "type": "float",
           "required": true,
           "label": "尾迹速度倍数",
-          "description": "控制尾迹运动速度，按引擎样式使用该倍数。"
+          "description": "调整该引擎样式的尾迹移动速度。"
         },
         {
           "key": "contrailAngularVelocityMult",
           "type": "float",
           "required": true,
           "label": "尾迹角速度倍数",
-          "description": "控制尾迹旋转速度的倍数。"
+          "description": "调整该引擎样式的尾迹旋转速度。"
         },
         {
           "key": "type",

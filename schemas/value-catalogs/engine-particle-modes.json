@@ -4,7 +4,7 @@
   "values": {
     "NONE": {
       "label": "无尾迹",
-      "description": "采用无尾迹的显示模式。"
+      "description": "关闭尾迹。"
     },
     "PARTICLES": {
       "label": "粒子尾迹",

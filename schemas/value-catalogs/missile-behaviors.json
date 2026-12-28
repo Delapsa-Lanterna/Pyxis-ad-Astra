@@ -12,7 +12,7 @@
     },
     "CUSTOM": {
       "label": "自定义",
-      "description": "采用自定义行为实现。"
+      "description": "自行指定导弹的行为。"
     }
   }
 }

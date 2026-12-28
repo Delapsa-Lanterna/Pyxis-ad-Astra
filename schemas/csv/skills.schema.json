@@ -70,7 +70,7 @@
     {
       "key": "tags",
       "summary": true,
-      "label": "Tags 标签",
+      "label": "标签",
       "control": "tags",
       "source": "csv:skills.tags",
       "optionCatalog": "skill-tags",

@@ -32,14 +32,14 @@
                 "key": "source",
                 "type": "string",
                 "label": "音乐来源",
-                "description": "音乐目录或 music.bin 路径，相对 Mod 根。",
+                "description": "填写音乐目录或 music.bin 的路径，路径相对于 Mod 根目录。",
                 "required": true
               },
               {
                 "key": "file",
                 "type": "string",
                 "label": "音乐文件",
-                "description": "相对 source 的文件名；存在时优先于 files。",
+                "description": "填写相对于 source 的文件名。指定后，游戏会优先使用这个文件，忽略 files 列表。",
                 "requiredWhen": {
                   "files": {
                     "missing": true
@@ -50,7 +50,7 @@
                 "key": "files",
                 "type": "array",
                 "label": "文件列表",
-                "description": "相对 source 的文件名列表。",
+                "description": "文件名相对于 source 指定的位置。",
                 "item": {
                   "key": "filename",
                   "type": "string",
@@ -113,7 +113,7 @@
             "key": "file",
             "type": "path",
             "label": "音频文件",
-            "description": "相对 Mod 根的音频路径。",
+            "description": "音频文件路径相对于 Mod 根目录。",
             "required": true,
             "allowEmptyString": true
           },
@@ -151,7 +151,7 @@
                 "key": "file",
                 "type": "path",
                 "label": "音频文件",
-                "description": "相对 Mod 根的音频路径。",
+                "description": "音频文件路径相对于 Mod 根目录。",
                 "required": true,
                 "allowEmptyString": true
               },
@@ -196,7 +196,7 @@
                     "key": "file",
                     "type": "path",
                     "label": "音频文件",
-                    "description": "相对 Mod 根的音频路径。",
+                    "description": "音频文件路径相对于 Mod 根目录。",
                     "required": true,
                     "allowEmptyString": true
                   },
@@ -234,7 +234,7 @@
                 "key": "sounds",
                 "type": "array",
                 "label": "音频索引",
-                "description": "对应 sounds 列表的零起始下标；省略时使用整个音频列表。",
+                "description": "填写音频在 sounds 列表中的序号，从 0 开始。留空时使用整个列表。",
                 "item": {
                   "key": "index",
                   "type": "integer",

@@ -154,7 +154,7 @@
     {
       "key": "tags",
       "summary": true,
-      "label": "Tags 标签",
+      "label": "标签",
       "control": "tags",
       "source": "csv:shipSystems.tags",
       "optionCatalog": "ship-system-tags",

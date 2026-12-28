@@ -78,12 +78,12 @@
         {
           "key": "removeHints",
           "type": "string-array",
-          "label": "移除 Hints 标记"
+          "label": "移除行为标记"
         },
         {
           "key": "addHints",
           "type": "string-array",
-          "label": "添加 Hints 标记"
+          "label": "添加行为标记"
         },
         {
           "key": "restoreToBaseHull",
@@ -134,8 +134,8 @@
         {
           "key": "parts/dmod",
           "type": "integer",
-          "label": "单项 D 类损伤修复零件",
-          "description": "覆盖每项 D 类损伤的修复零件数。继承链尚未显式设置费用时，费用按当前基础价值重新计算，首次显式设置至少为 1。",
+          "label": "修复每项 D 类损伤所需零件",
+          "description": "如果此前没有指定过零件数，游戏会按当前基础价值重新计算。首次指定时，至少按 1 个零件计算。",
           "min": -2147483648,
           "max": 2147483647
         },
@@ -143,7 +143,7 @@
           "key": "salary",
           "type": "integer",
           "label": "固定船员月薪",
-          "description": "覆盖整艘舰船的固定基础船员月薪。此层同时设置维护消耗或工资倍率时，优先采用此固定工资。",
+          "description": "直接指定整艘舰船每月的基础船员工资。此皮肤同时填写维护消耗或工资倍率时，以固定工资为准。",
           "min": -2147483648,
           "max": 2147483647
         },
@@ -152,7 +152,7 @@
           "type": "float",
           "label": "船员工资倍率",
           "step": 0.05,
-          "description": "覆盖基础工资倍率。此层设置 salMult 或 suppliesPerMonth 时，工资按对应舰级的工资系数、维护消耗和倍率重新计算；salary 具有优先权。"
+          "description": "在此皮肤中填写 salMult 或 suppliesPerMonth 后，游戏会按舰级工资系数、维护消耗和倍率重新计算月薪。同时填写 salary 时，以 salary 为准。"
         },
         {
           "key": "suppliesToRecover",
@@ -215,7 +215,7 @@
           "valueSchema": {
             "key": "weaponId",
             "type": "enum",
-            "label": "weapon",
+            "label": "武器 ID",
             "source": "csv:weapons.id"
           },
           "allowExtraFields": true
@@ -238,7 +238,7 @@
           "valueSchema": {
             "key": "slot",
             "type": "object",
-            "label": "slot",
+            "label": "武器槽",
             "nested": [
               {
                 "key": "type",
@@ -340,11 +340,11 @@
         {
           "key": "removeEngineSlots",
           "type": "array",
-          "label": "移除引擎槽",
+          "label": "移除引擎槽 (按移除前的顺序)",
           "item": {
             "key": "engineSlotIndex",
             "type": "integer",
-            "label": "引擎槽索引",
+            "label": "引擎槽序号 (从 0 开始)",
             "min": 0,
             "default": 0
           }
@@ -352,11 +352,11 @@
         {
           "key": "engineSlotChanges",
           "type": "object",
-          "label": "改变引擎槽",
+          "label": "修改引擎槽 (按移除后的顺序)",
           "valueSchema": {
             "key": "engine",
             "type": "object",
-            "label": "engine",
+            "label": "引擎",
             "nested": [
               {
                 "key": "style",
@@ -382,7 +382,7 @@
           },
           "keySchema": {
             "key": "index",
-            "label": "引擎槽索引",
+            "label": "引擎槽序号 (从 0 开始)",
             "type": "integer",
             "min": 0,
             "default": 0

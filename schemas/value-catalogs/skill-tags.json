@@ -4,19 +4,19 @@
   "values": {
     "codex_unlockable": {
       "label": "数据百科待解锁",
-      "description": "该内容在数据百科中的锁定状态由玩家是否接触或获得相关内容决定。"
+      "description": "玩家能否解锁这条数据百科，取决于是否接触或获得过相关内容。"
     },
     "show_in_codex": {
       "label": "显示在数据百科中",
-      "description": "参与船体插件、武器、技能或市场条件的数据百科收录判断；最终是否显示还取决于其它条件。"
+      "description": "允许数据百科收录这项船体插件、武器、技能或市场条件。实际显示还需满足其他条件。"
     },
     "hide_in_codex": {
       "label": "不显示在数据百科中",
-      "description": "数据百科建立相应类别的目录时会跳过带有此标记的内容。"
+      "description": "数据百科不会把此项列入对应分类的目录。"
     },
     "invisible_in_codex": {
       "label": "在数据百科目录中隐藏",
-      "description": "该条目不会出现在常规目录中，但仍可由游戏直接打开。"
+      "description": "游戏仍能直接打开此条目，常规目录中不会列出。"
     },
     "phase": {
       "label": "相位技能",

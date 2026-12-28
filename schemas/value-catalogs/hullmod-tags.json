@@ -4,15 +4,15 @@
   "values": {
     "codex_unlockable": {
       "label": "数据百科待解锁",
-      "description": "该内容在数据百科中的锁定状态由玩家是否接触或获得相关内容决定。"
+      "description": "玩家能否解锁这条数据百科，取决于是否接触或获得过相关内容。"
     },
     "dweller": {
       "label": "渊幕原种",
-      "description": "标记渊幕原种相关的舰船、武器或船体插件；专属 AI、物品兑换和其它相关规则会据此处理。"
+      "description": "渊幕原种的专属 AI 和物品兑换会通过这个标签识别舰船、武器和船体插件。"
     },
     "fragment": {
       "label": "碎片单位",
-      "description": "标记碎片势力相关的舰船、武器或船体插件；具体效果由相应内容决定。"
+      "description": "标明舰船、武器或船体插件属于碎片势力。具体效果取决于标记的对象。"
     },
     "merc": {
       "label": "雇佣兵装备",
@@ -20,11 +20,11 @@
     },
     "threat": {
       "label": "威胁势力",
-      "description": "标记威胁势力相关的舰船、武器、船体插件或特殊物品；舰船还会使用该势力对应的 AI。"
+      "description": "标明舰船、武器、船体插件或特殊物品属于威胁势力。舰船还会使用该势力的 AI。"
     },
     "no_drop": {
       "label": "不会作为常规战利品出现",
-      "description": "所属类型的常规战利品生成会排除带有此标记的内容；具体规则因内容类型而异。"
+      "description": "生成常规战利品时会跳过此项。其他掉落规则取决于物品类型。"
     },
     "no_drop_salvage": {
       "label": "不会出现在打捞物中",
@@ -32,15 +32,15 @@
     },
     "hide_in_codex": {
       "label": "不显示在数据百科中",
-      "description": "数据百科建立相应类别的目录时会跳过带有此标记的内容。"
+      "description": "数据百科不会把此项列入对应分类的目录。"
     },
     "invisible_in_codex": {
       "label": "在数据百科目录中隐藏",
-      "description": "该条目不会出现在常规目录中，但仍可由游戏直接打开。"
+      "description": "游戏仍能直接打开此条目，常规目录中不会列出。"
     },
     "civ": {
       "label": "可用于民用舰战损",
-      "description": "该插件可以进入民用舰的随机战损候选；其它适用条件仍会继续筛选。"
+      "description": "生成民用舰的随机战损时，满足其他条件的此类插件也有机会被选中。"
     },
     "civOnly": {
       "label": "仅用于民用舰",
@@ -56,7 +56,7 @@
     },
     "damage": {
       "label": "可随机成为战损插件",
-      "description": "随机战损会从带有此标记的插件中挑选候选。"
+      "description": "游戏随机分配战损时可能选中这个插件。"
     },
     "damageStruct": {
       "label": "结构损伤类 D 插",
@@ -64,11 +64,11 @@
     },
     "destroyedDamageAlways": {
       "label": "舰船被摧毁时可选作战损",
-      "description": "生成摧毁类战损时，会将该插件加入候选，再按适用条件筛选并随机选择。"
+      "description": "舰船被摧毁时，如果满足其他条件，就有可能获得这项战损。"
     },
     "dmod": {
       "label": "受损船体插件",
-      "description": "标记 D 插，供 D 插数量统计和相关舰船规则识别。"
+      "description": "游戏会把它视为 D 插，并计入 D 插总数。"
     },
     "engines": {
       "label": "引擎类插件",
@@ -76,11 +76,11 @@
     },
     "fighterBayDamage": {
       "label": "有战机甲板时可成为战损",
-      "description": "舰船具有战机甲板时，该插件可以进入随机战损候选。"
+      "description": "有战机甲板的舰船可能随机获得这项战损。"
     },
     "no_build_in": {
       "label": "不作为内置插件候选",
-      "description": "随机内置和自动装配不会把该插件选作内置插件；已有装配中的内置设置不受此标记控制。"
+      "description": "随机内置和自动装配时，游戏会跳过此插件。已有装配仍可内置它。"
     },
     "non_phase": {
       "label": "相位舰不自动安装",
@@ -96,7 +96,7 @@
     },
     "peak_time": {
       "label": "短峰值时间舰船战损",
-      "description": "随机战损只会在舰船的峰值时间低于原版判定值时选择此插件。"
+      "description": "只有峰值时间低于游戏设定值的舰船，才可能随机获得这项战损。"
     },
     "phase": {
       "label": "相位舰插件",
@@ -104,7 +104,7 @@
     },
     "phaseDamage": {
       "label": "相位舰可选战损",
-      "description": "相位舰产生随机战损时，该插件可以进入候选。"
+      "description": "相位舰可能随机获得这项战损。"
     },
     "phase_brawler": {
       "label": "相位舰近战 AI",
@@ -144,15 +144,15 @@
     },
     "carrierDamageAlways": {
       "label": "航母可选战损",
-      "description": "舰船被归为航母时，该插件可以进入随机战损候选。"
+      "description": "航母可能随机获得这项战损。"
     },
     "do_not_apply_hullmod_during_autofit": {
       "label": "自动装配时不应用插件效果",
       "description": "玩家在装配界面使用自动装配时，不会应用该插件的效果。"
     },
     "DO_can_not_add": {
-      "label": "D 类损伤重排时排除新增",
-      "description": "Derelict Operations (derelict_contingent) 技能重排 D 类损伤时，将此插件排除在新增候选之外。"
+      "label": "重排 D 类损伤时不会新增",
+      "description": "Derelict Operations (derelict_contingent) 技能重排 D 类损伤时，不会新增此插件。"
     },
     "DO_can_not_remove": {
       "label": "D 类损伤重排时保留",

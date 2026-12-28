@@ -4,15 +4,15 @@
   "values": {
     "restricted": {
       "label": "受限内容",
-      "description": "用于标记受特殊规则限制的内容；生产、候选筛选和数据百科收录会按所属类型处理。"
+      "description": "限制生产、可选范围或数据百科收录。具体限制取决于所标记的对象。"
     },
     "hide_in_codex": {
       "label": "不显示在数据百科中",
-      "description": "数据百科建立相应类别的目录时会跳过带有此标记的内容。"
+      "description": "数据百科不会把此项列入对应分类的目录。"
     },
     "invisible_in_codex": {
       "label": "在数据百科目录中隐藏",
-      "description": "该条目不会出现在常规目录中，但仍可由游戏直接打开。"
+      "description": "游戏仍能直接打开此条目，常规目录中不会列出。"
     },
     "defensive": {
       "label": "防御类",

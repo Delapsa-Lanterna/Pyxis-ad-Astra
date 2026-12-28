@@ -12,7 +12,7 @@
     },
     "HIDDEN": {
       "label": "隐藏",
-      "description": "用于隐藏挂载的武器槽位。"
+      "description": "隐藏式武器槽使用此项。"
     }
   }
 }

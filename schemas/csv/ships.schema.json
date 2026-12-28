@@ -220,10 +220,10 @@
     },
     {
       "key": "parts/dmod",
-      "label": "单项 D 类损伤修复零件",
+      "label": "修复每项 D 类损伤所需零件",
       "control": "number",
       "step": 1,
-      "description": "每项 D 类损伤消耗的零件数。空白时，按基础价值除以 defaultDModRepairPartsBaseValueDivisor 四舍五入，并应用对应舰级的最低费用；加载后的基础船体至少为 1。"
+      "description": "留空时，游戏用基础价值除以 defaultDModRepairPartsBaseValueDivisor，四舍五入后取该值和舰级最低费用中较高的一项。基础船体至少消耗 1 个零件。"
     },
     {
       "key": "cr %/day",
@@ -267,14 +267,14 @@
       "label": "固定船员月薪",
       "control": "number",
       "step": 1,
-      "description": "整艘舰船的固定基础船员月薪。空白时，按 shipSalaryBySize 对应舰级的数值 × supplies/mo × salMult 四舍五入计算。"
+      "description": "整艘舰船每月的基础船员工资。留空时，游戏用 shipSalaryBySize 中对应舰级的数值乘以 supplies/mo 和 salMult，再四舍五入。"
     },
     {
       "key": "salMult",
       "label": "船员工资倍率",
       "control": "number",
       "step": 0.05,
-      "description": "自动计算基础船员月薪时使用的倍率，默认 1。salary 显式填写时采用该固定工资。"
+      "description": "自动计算船员月薪时使用，默认 1。填写 salary 后，以 salary 为准。"
     },
     {
       "key": "c/s",
@@ -314,7 +314,7 @@
     },
     {
       "key": "hints",
-      "label": "Hints 标记",
+      "label": "行为标记",
       "control": "tags",
       "source": "csv:ships.hints",
       "options": [
@@ -349,7 +349,7 @@
     },
     {
       "key": "tags",
-      "label": "Tags 标签",
+      "label": "标签",
       "control": "tags",
       "source": "csv:ships.tags",
       "optionCatalog": "ship-tags",

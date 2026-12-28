@@ -12,7 +12,7 @@
     },
     "MOTE": {
       "label": "微粒",
-      "description": "采用微粒导弹类别，供对应的行为实现使用。"
+      "description": "使用微粒导弹的行为。"
     },
     "FLARE_JAMMER": {
       "label": "干扰热诱弹",
@@ -20,7 +20,7 @@
     },
     "ROCKET": {
       "label": "火箭弹",
-      "description": "采用火箭弹的直线飞行行为。"
+      "description": "火箭弹沿直线飞行。"
     },
     "MISSILE": {
       "label": "制导导弹",
@@ -28,47 +28,47 @@
     },
     "MISSILE_TWO_STAGE_SECOND_UNGUIDED": {
       "label": "二段无制导导弹",
-      "description": "采用第二阶段转为无制导飞行的两阶段导弹行为。"
+      "description": "导弹进入第二阶段后停止制导。"
     },
     "HEATSEEKER": {
       "label": "热追踪导弹",
-      "description": "采用追踪目标引擎的导弹行为。"
+      "description": "导弹追踪目标的引擎。"
     },
     "CIRCLE_TARGET": {
       "label": "绕行目标",
-      "description": "采用绕行目标的导弹行为。"
+      "description": "导弹会绕着目标飞行。"
     },
     "MIRV": {
       "label": "分导弹头",
-      "description": "采用释放子弹体的分导弹头行为，并读取行为配置。"
+      "description": "导弹按行为配置释放子弹体。"
     },
     "TORPEDO": {
       "label": "鱼雷",
-      "description": "鱼雷类型标识，飞行和制导由规格及所属行为实现决定。"
+      "description": "标明这是鱼雷，飞行和制导方式取决于鱼雷规格和行为设置。"
     },
     "BOMB": {
       "label": "炸弹",
-      "description": "采用炸弹类型；提供行为配置时按对应的近炸规则处理。"
+      "description": "若填写了行为配置，炸弹会按其中的近炸规则引爆。"
     },
     "BOMB_WITH_SLOW": {
       "label": "减速炸弹",
-      "description": "采用带减速行为的炸弹类型。"
+      "description": "炸弹飞行时会减速。"
     },
     "BOMB_WITH_ACCEL": {
       "label": "加速炸弹",
-      "description": "采用带加速行为的炸弹类型。"
+      "description": "炸弹飞行时会加速。"
     },
     "PHASE_CHARGE": {
       "label": "相位炸弹",
-      "description": "采用读取行为配置的相位近炸行为。"
+      "description": "相位炸弹按行为配置中的近炸条件引爆。"
     },
     "PHASE_MINE": {
       "label": "相位地雷",
-      "description": "采用读取行为配置的相位制导近炸行为。"
+      "description": "相位地雷会制导，并按配置中的近炸条件引爆。"
     },
     "NO_AI": {
       "label": "无预设制导",
-      "description": "采用无预设导弹 AI 的类型，由其它配置或脚本决定行为。"
+      "description": "不使用预设导弹 AI。飞行行为由其他配置或脚本决定。"
     }
   }
 }

@@ -3,7 +3,7 @@
   "id": "mod-info",
   "fileType": "mod_info.json",
   "displayName": "Mod 信息",
-  "description": "Mod 的基本元数据定义文件，包含 ID、名称、版本、依赖等信息",
+  "description": "设置 Mod 的 ID、名称、版本和依赖项。",
   "sections": [
     {
       "id": "__all",
@@ -13,10 +13,10 @@
           "key": "file.id",
           "type": "string",
           "label": "Mod ID",
-          "description": "Mod 的唯一标识符，用于依赖引用和内部识别",
+          "description": "游戏和其他 Mod 通过这个 ID 识别你的 Mod。",
           "required": true,
           "editable": true,
-          "danger": "修改 ID 会导致存档不兼容"
+          "danger": "修改 ID 后，使用旧 ID 的存档将不再兼容。"
         },
         {
           "key": "file.name",
@@ -38,7 +38,7 @@
           "key": "file.version",
           "type": "string",
           "label": "版本号",
-          "description": "支持版本字符串或包含 major、minor、patch 的对象；对象中的各部分保留原有的数字或文字类型。",
+          "description": "可以填写版本字符串，也可以分别填写 major、minor 和 patch。分开填写时，数字和文本会保留原有类型。",
           "required": true,
           "editable": true,
           "default": "1.0.0",
@@ -165,7 +165,7 @@
           "script": true,
           "type": "string",
           "label": "Mod 插件类",
-          "description": "Mod 的主插件类全限定名 (Java class path)",
+          "description": "填写主插件的完整 Java 类名，包括包名。",
           "required": false,
           "editable": true
         },
@@ -173,7 +173,7 @@
           "key": "file.jars",
           "type": "string-array",
           "label": "JAR 文件",
-          "description": "Mod 需要加载的 JAR 文件路径列表 (相对于 mod 根目录)",
+          "description": "填写需要加载的 JAR 文件路径，路径相对于 Mod 根目录。",
           "required": false,
           "editable": true,
           "default": []
@@ -275,17 +275,17 @@
           "key": "file.totalConversion",
           "type": "boolean",
           "label": "完全独立",
-          "description": "是否为完全独立 Mod (会禁用一切非工具类 Mod)",
+          "description": "完全独立的 Mod 只能与工具类 Mod 一起启用。",
           "required": false,
           "editable": true,
           "default": false,
-          "warning": "启用后该 Mod 将排斥一切非工具类 Mod"
+          "warning": "开启后，游戏会禁用其他所有非工具类 Mod。"
         },
         {
           "key": "file.utility",
           "type": "boolean",
           "label": "工具类 Mod",
-          "description": "是否为工具类 Mod (可与完全独立 Mod 共存)",
+          "description": "工具类 Mod 可以与完全独立的 Mod 一起启用。",
           "required": false,
           "editable": true,
           "default": false
@@ -294,11 +294,11 @@
           "key": "file.replace",
           "type": "string-array",
           "label": "替换文件",
-          "description": "需要完全替换 (而非合并) 的文件路径列表",
+          "description": "列出需要整份替换的文件路径。游戏会跳过这些文件的合并。",
           "required": false,
           "editable": true,
           "default": [],
-          "warning": "替换文件会覆盖原版内容，可能导致与其他 Mod 冲突"
+          "warning": "游戏加载时会覆盖这些文件的原版内容，可能与其他 Mod 冲突。"
         }
       ]
     }

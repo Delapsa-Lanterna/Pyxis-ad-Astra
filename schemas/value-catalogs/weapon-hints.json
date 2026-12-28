@@ -24,7 +24,7 @@
     },
     "CONSERVE_ALL": {
       "label": "尽量保留全部弹药",
-      "description": "武器 AI 会把剩余弹药都纳入保留判断；满足其它开火条件时仍可能射击。"
+      "description": "武器 AI 会尽量保留剩余弹药。满足其他开火条件时，仍可能射击。"
     },
     "CONSERVE_FOR_ANTI_ARMOR": {
       "label": "为反装甲目标留弹",
@@ -32,7 +32,7 @@
     },
     "DANGEROUS": {
       "label": "视为危险武器",
-      "description": "敌方 AI 会把该武器当作打击威胁评估。"
+      "description": "敌方 AI 会将这件武器视为打击威胁。"
     },
     "DIRECT_AIM": {
       "label": "导弹直线追踪目标",
@@ -56,7 +56,7 @@
     },
     "GUIDED_POOR": {
       "label": "制导能力有限",
-      "description": "武器 AI 会按制导能力有限的武器处理，并根据舰船朝向和发射角度放宽部分瞄准要求。"
+      "description": "武器 AI 视其为制导能力有限的武器，会根据舰船朝向和发射角度放宽部分瞄准要求。"
     },
     "HEATSEEKER": {
       "label": "追踪目标引擎",
@@ -64,7 +64,7 @@
     },
     "IMPORTANT": {
       "label": "优先交由玩家控制",
-      "description": "自动驾驶选择玩家直接控制的武器组时，会提高含有此武器的武器组优先级。"
+      "description": "自动驾驶会优先把包含此武器的武器组交给玩家控制。"
     },
     "MISSILE_SPREAD": {
       "label": "导弹采用散开航线",
@@ -108,7 +108,7 @@
     },
     "USE_LESS_VS_SHIELDS": {
       "label": "减少对护盾开火",
-      "description": "武器 AI 会提高攻击护盾的代价判断，并结合剩余弹药和伤害效率减少开火。"
+      "description": "武器 AI 更倾向于节省弹药，面对护盾时会根据剩余弹药和伤害效率减少射击。"
     },
     "USE_VS_FRIGATES": {
       "label": "可攻击护卫舰",

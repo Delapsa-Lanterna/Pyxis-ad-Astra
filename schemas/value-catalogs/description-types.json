@@ -12,7 +12,7 @@
     },
     "CUSTOM": {
       "label": "自定义",
-      "description": "供按自定义类型查询的说明文本使用。"
+      "description": "使用自定义类型查找这条说明。"
     },
     "FACTION": {
       "label": "势力",

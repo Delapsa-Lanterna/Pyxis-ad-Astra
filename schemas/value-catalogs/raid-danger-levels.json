@@ -4,27 +4,27 @@
   "values": {
     "NONE": {
       "label": "无",
-      "description": "劫掠或破坏行动采用无危险等级。"
+      "description": "劫掠或破坏时没有危险。"
     },
     "MINIMAL": {
       "label": "极低",
-      "description": "劫掠或破坏行动采用极低危险等级。"
+      "description": "劫掠或破坏时的危险程度为极低。"
     },
     "LOW": {
       "label": "低",
-      "description": "劫掠或破坏行动采用低危险等级。"
+      "description": "劫掠或破坏时的危险程度为低。"
     },
     "MEDIUM": {
       "label": "中等",
-      "description": "劫掠或破坏行动采用中等危险等级。"
+      "description": "劫掠或破坏时的危险程度为中等。"
     },
     "HIGH": {
       "label": "高",
-      "description": "劫掠或破坏行动采用高危险等级。"
+      "description": "劫掠或破坏时的危险程度为高。"
     },
     "EXTREME": {
       "label": "极高",
-      "description": "劫掠或破坏行动采用极高危险等级。"
+      "description": "劫掠或破坏时的危险程度为极高。"
     }
   }
 }

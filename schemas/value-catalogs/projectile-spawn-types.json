@@ -20,11 +20,11 @@
     },
     "MISSILE": {
       "label": "导弹",
-      "description": "采用导弹的生成方式。"
+      "description": "生成导弹。"
     },
     "OTHER": {
       "label": "其它",
-      "description": "用于其它弹体生成类别。"
+      "description": "用于其余弹体生成方式。"
     }
   }
 }
