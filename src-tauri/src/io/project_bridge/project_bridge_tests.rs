@@ -4,7 +4,7 @@ use crate::io::{self, ProjectBridge};
 use crate::test_support::TestWorkspace;
 use serde_json::{Value, json};
 use std::fs::{self, File, OpenOptions};
-use std::io::{ErrorKind, Read, Result as IoResult, Write};
+use std::io::{Error, ErrorKind, Read, Result as IoResult, Write};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
@@ -15,8 +15,9 @@ use std::time::{Duration, Instant};
 use std::{env, process, thread};
 use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
 use windows_sys::Win32::Storage::FileSystem::{
-    DELETE, FILE_FLAG_DELETE_ON_CLOSE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_DATA,
-    FILE_SHARE_READ, FILE_WRITE_DATA, SYNCHRONIZE,
+    DELETE, FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
+    FILE_DISPOSITION_INFO_EX, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_DATA, FILE_SHARE_READ,
+    FILE_WRITE_DATA, FileDispositionInfoEx, SYNCHRONIZE, SetFileInformationByHandle,
 };
 use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
 
@@ -221,24 +222,39 @@ fn sizes_are_bounded_on_both_sides_and_invalid_input_never_reaches_the_handler()
     work.close().unwrap();
 }
 
-// The child has exited. Windows can still have a non-delete-sharing reader of its image.
-// Request DELETE without excluding readers that already share deletion. Only a sharing conflict can wait.
+// The helper has already exited, but a background reader can keep its image open.
+// Wait for DELETE access only. POSIX unlink releases our test directory immediately
+// while allowing compatible readers to finish using their own handles.
 fn retire_probe(image: &Path, mut wait: impl FnMut() -> bool) -> IoResult<()> {
     let mut options = File::options();
     options
         .access_mode(DELETE)
-        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT);
-    loop {
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    let file = loop {
         match options.open(image) {
             Err(error)
                 if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) && wait() => {}
-            result => return result.map(drop),
+            result => break result?,
         }
+    };
+    let info = FILE_DISPOSITION_INFO_EX {
+        Flags: FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
+    };
+    if unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileDispositionInfoEx,
+            (&raw const info).cast(),
+            size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
+        )
+    } == 0
+    {
+        return Err(Error::last_os_error());
     }
+    Ok(())
 }
 
-// A delete-pending image may reject metadata opens with ERROR_ACCESS_DENIED. Its directory
-// entry remains visible until the final handle closes, even when that reader shares DELETE.
+// Observing the directory distinguishes a successful unlink from a pending deletion.
 fn probe_listed(image: &Path) -> IoResult<bool> {
     let name = image.file_name().unwrap();
     for entry in fs::read_dir(image.parent().unwrap())? {
@@ -292,9 +308,10 @@ fn probe_cleanup_accepts_a_reader_that_shares_delete_access() {
     let mut bytes = Vec::new();
     observer.read_to_end(&mut bytes).unwrap();
     assert_eq!(bytes, b"probe");
-    if !probe_listed(&image).unwrap() {
-        assert!(!image.try_exists().unwrap());
-    }
+    assert!(
+        !probe_listed(&image).unwrap(),
+        "a cooperative reader must not hold the workspace open"
+    );
     drop(observer);
     assert!(!probe_listed(&image).unwrap());
     assert!(!image.try_exists().unwrap());
@@ -337,20 +354,16 @@ fn a_different_executable_cannot_read_the_greeting_or_send_a_request() {
     assert!(calls.try_recv().is_err());
     drop(bridge);
     drop(owner);
-    // Windows may defer the unlink until the final reader closes. Separate this cleanup
-    // deadline from the IPC timeout. The child and the bridge exchange each run exactly once.
     let deadline = Instant::now() + Duration::from_secs(60);
-    let wait = || {
+    retire_probe(&copy, || {
         if Instant::now() >= deadline {
             return false;
         }
         thread::sleep(Duration::from_millis(20));
         true
-    };
-    retire_probe(&copy, wait).unwrap();
-    while probe_listed(&copy).unwrap() {
-        assert!(wait(), "probe image still awaiting deletion: {copy:?}");
-    }
+    })
+    .unwrap();
+    assert!(!probe_listed(&copy).unwrap());
     work.close().unwrap();
 }
 
