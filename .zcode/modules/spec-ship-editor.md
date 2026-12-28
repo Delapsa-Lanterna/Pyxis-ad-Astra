@@ -19,6 +19,7 @@
 - `src/app/components/field-editor/`：字段、集合与标量输入的展示和提交。
 - `src/app/components/spec-editor/SpecFieldList.vue`：同构字段、默认值展示和辅助动作事件。
 - `src/app/components/spec-editor/SpecFieldSearch.vue`：规格检查器的字段检索、范围选择及定位。
+- `src/app/components/spec-editor/SpecPointTail.vue`：坐标数组末尾单独横坐标的提示及纵坐标补填。
 - `src/app/components/spec-editor/SpecProblems.vue`：固定顶部红黄框及全部问题计数。
 - `src/app/composables/canvas/`：画布表面、视口、导航、选择、指针与展示运行态。
 - `src/app/composables/editors/use-editor-document.ts`：工作值、动作起点、提交快照、字段与手势边界及历史交接。
@@ -121,7 +122,7 @@
 - 舰船新建与关联创建必须消费共享模板构造；ID 与 `hullName` 由明确创建参数装配，builtInWeapons 保留全部原始槽位键。
 - 舰船槽位 ID 修改必须在输入处检查现有槽位和对应内置武器记录。原槽与目标均有记录时保留两者并提示改名冲突；原槽未装武器时允许恢复到已有记录的空闲 ID。槽位与所属记录共同撤销、重做。
 - 自动分配武器槽与甲板 ID 必须避开所有槽位和留存的内置武器键。删除最后一个同 ID 槽位时同步移除它的内置武器，镜像删除与移除最后一个起降口遵循相同规则。
-- 碰撞轮廓仅按完整顶点进行选取与移动。原文末尾缺少纵坐标时，插入顶点必须保留末尾单独的数值。
+- 碰撞轮廓和起降口只按完整坐标对进行选取与移动。插入、移动、删除及移动中心均保留末尾未成对的横坐标，武器槽移动保留附加点。检查器提供纵坐标补填入口。
 - 船体样式、内置武器、内置插件、内置战机联队与命名引擎样式消费正式引用字段及来源目录，内置武器键归所属槽位 ID，已有值与手填 ID 原样保留。
 - 贴图浏览只允许选择 Mod 根内 PNG，并把授权相对路径原样提交为 `spriteName`；路径与加载后的几何更新必须分别消费普通编辑动作。
 - 锁定起降口必须保留战机甲板下标与起降口下标；输入校验失败保留原输入、所属目标与锁定身份。

@@ -18,6 +18,7 @@ export function weaponFieldLocations(weapon: RowData) {
   for (const mode of ['turret', 'hardpoint'] as const) {
     const section = mode + 'Barrels';
     const { offsets } = projectWeaponBarrels(weapon, mode);
+    if (offsets.length % 2) results.push({ section, path: weaponOffsetsKey(mode), label: '发射点 · 补齐 Y 坐标' });
     for (let index = 0; index < Math.floor(offsets.length / 2); index++) {
       const label = '发射点 ' + (index + 1);
       for (const [i, axis] of ['X', 'Y'].entries())

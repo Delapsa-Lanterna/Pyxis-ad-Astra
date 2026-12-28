@@ -74,6 +74,11 @@
               @update="actions.setProperty"
             />
             <template v-if="section.name === 'turretBarrels' || section.name === 'hardpointBarrels'">
+              <SpecPointTail
+                :path="section.name === 'turretBarrels' ? 'turretOffsets' : 'hardpointOffsets'"
+                :values="section.name === 'turretBarrels' ? document.turretOffsets : document.hardpointOffsets"
+                @update="actions.setProperty"
+              />
               <div class="item-list ui-layout-grid">
                 <button
                   v-for="(_, index) in actions.barrelCountFor(section.name === 'turretBarrels' ? 'turret' : 'hardpoint')"
@@ -173,6 +178,7 @@ import NCollapse from '@/app/components/editors/common/EditorCollapse.vue';
 import NCollapseItem from '@/app/components/editors/common/EditorCollapseItem.vue';
 import SpecFieldList from '../SpecFieldList.vue';
 import SpecProblems from '../SpecProblems.vue';
+import SpecPointTail from '../SpecPointTail.vue';
 import SpecFieldSearch from '../SpecFieldSearch.vue';
 import FieldRow from '@/shared/ui/FieldRow.vue';
 import FieldHints from '@/shared/ui/FieldHints.vue';

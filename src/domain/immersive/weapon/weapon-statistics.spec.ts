@@ -16,6 +16,7 @@ describe('original weapon base statistics', () => {
     ['ALTERNATING', [10, 0, 20, 0], 100],
     ['DUAL', [10, 0], 200],
     ['LINKED', [10, 0, 20, 0, 30, 0], 300],
+    ['LINKED', [10, 0, 20, 0, 30], 200],
   ])('uses %s firing barrels with ammo regeneration', (barrelMode, turretOffsets, expected) => {
     const stats = weaponStatistics(
       { 'damage/shot': '100', chargedown: '2', 'burst size': '2', 'burst delay': '0.5', ammo: '20', 'ammo/sec': '1' },

@@ -12,6 +12,13 @@ import {
 } from '@/domain/spec-editor/weapon/spec-weapon-editing';
 
 describe('weapon barrel geometry', () => {
+  it.each(['turret', 'hardpoint'] as const)('inserts complete %s barrels before unfinished coordinates', (mode) => {
+    const weapon = normalizeWeaponSpec({ [mode + 'Offsets']: [15, 8, 42.5], [mode + 'AngleOffsets']: [45] });
+    expect(addWeaponBarrel(weapon, mode, { x: 20, y: 7 }, true)).toEqual({ i: 1, pair: 2 });
+    expect(projectWeaponBarrels(weapon, mode)).toEqual({ offsets: [15, 8, 20, 7, 20, -7, 42.5], angles: [45, 0, 0] });
+    deleteWeaponBarrel(weapon, mode, 1, true);
+    expect(projectWeaponBarrels(weapon, mode)).toEqual({ offsets: [15, 8, 42.5], angles: [45] });
+  });
   it.each(['turret', 'hardpoint'] as const)(
     'mirrors %s points above and below the horizontal axis through add, drag, rotate and delete',
     (mode) => {

@@ -165,6 +165,19 @@ describe('SpecWeaponEditor', () => {
     await editor.get('[data-field-path="smokeSpec.particleSizeMin"] input').setValue('7');
     expect(editor.emitted('draft-changed')!.at(-1)![0]).toHaveProperty('smokeSpec', { particleSizeMin: 7, extension: true });
   });
+  it('picks only the complete barrel on a damaged weapon, leaving its unfinished X unchanged', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 500));
+    const editor = mountEditor({ id: 'railgun', specClass: 'projectile', turretOffsets: [30, 20, 91], turretAngleOffsets: [0] });
+    Object.assign(editor.get('.editor-scroll').element, { getAnimations: () => [], scrollTo: vi.fn() });
+    await editor.setProps({ editContext: { targetKey: 'weapon', baselineGeneration: 1, handoff: 'load' } });
+    const canvas = editor.get('canvas');
+    await canvas.trigger('mousedown', { button: 0, clientX: 310, clientY: 210 });
+    await canvas.trigger('mousemove', { buttons: 1, clientX: 330, clientY: 220 });
+    await canvas.trigger('mouseup', { button: 0, clientX: 330, clientY: 220 });
+    await flushPromises();
+    expect(editor.emitted('draft-changed')?.at(-1)?.[0]).toMatchObject({ turretOffsets: [40, 15, 91] });
+    expect(editor.findAll('[data-name="turretBarrels"] .item-list-button')).toHaveLength(1);
+  });
   it('creates an above-below pair through the real pointer and deletes the pair as one reversible action', async () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
       x: 0,

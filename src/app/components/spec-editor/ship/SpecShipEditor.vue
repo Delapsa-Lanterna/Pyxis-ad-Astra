@@ -119,6 +119,12 @@
                     />
                   </template>
                 </SpecFieldList>
+                <SpecPointTail
+                  v-if="view.mode === 'launchBay' || (Array.isArray(view.selectedSlot.locations) && view.selectedSlot.locations.length > 2)"
+                  :path="'weaponSlots[' + view.selected + '].locations'"
+                  :values="view.selectedSlot.locations"
+                  @update="actions.setProperty"
+                />
                 <div v-if="view.mode === 'launchBay'" class="port-rows ui-layout-grid">
                   <div class="port-list-header coordinate-list-header ui-layout-grid ui-text-meta ui-text-muted">
                     <span>起降口</span><span>X</span><span>Y</span><span>操作</span>
@@ -217,6 +223,7 @@
               </div>
             </template>
             <template v-if="section.name === 'bounds'">
+              <SpecPointTail path="bounds" :values="view.bounds" @update="actions.setProperty" />
               <div class="bounds-list ui-layout-grid">
                 <div class="coordinate-list-header ui-layout-grid ui-text-meta ui-text-muted">
                   <span>顶点</span><span>X</span><span>Y</span>
@@ -294,6 +301,7 @@ import SchemaValueInput from '@/app/components/field-editor/SchemaValueInput.vue
 import SchemaScalarInput from '@/app/components/field-editor/SchemaScalarInput.vue';
 import SpecFieldList from '../SpecFieldList.vue';
 import SpecProblems from '../SpecProblems.vue';
+import SpecPointTail from '../SpecPointTail.vue';
 import SpecFieldSearch from '../SpecFieldSearch.vue';
 import EditorFooter from '@/app/components/editors/common/EditorFooter.vue';
 import EditorHeader from '@/app/components/editors/common/EditorHeader.vue';

@@ -274,6 +274,85 @@ function mountSpecEditor(kind: SpecEditorKind, vm: ReturnType<typeof createViewM
 }
 
 describe('specification action history', () => {
+  it.each(['bounds', 'bay', 'slot', 'turret', 'hardpoint'] as const)(
+    'completes only the trailing %s Y on commit and undoes it',
+    async (field) => {
+      vi.clearAllMocks();
+      installCanvas2DStub();
+      const sourceQuery = vi.spyOn(sourceOptions, 'querySourceOptionCatalog').mockResolvedValue([]);
+      const weapon = field === 'turret' || field === 'hardpoint';
+      const kind = weapon ? 'weapon' : 'ship';
+      const key = weapon ? field + 'Offsets' : field === 'bounds' ? 'bounds' : 'weaponSlots[0].locations';
+      const section = weapon ? field + 'Barrels' : field === 'bounds' ? 'bounds' : field === 'bay' ? 'launchBays' : 'weapons';
+      const coords = [1, 2, 17.25];
+      const spec: RowData = {
+        ...(weapon ? createWeaponSpec('XY', 'projectile') : createShipSpec('XY')),
+        spriteName: 'graphics/sample.png',
+        moduleAnchor: [0, 0],
+        turretSprite: 'sample.png',
+        hardpointSprite: 'sample.png',
+        ...(weapon || field === 'bounds'
+          ? { [key]: coords }
+          : {
+              weaponSlots: [
+                {
+                  id: 'SHIP',
+                  type: field === 'bay' ? 'LAUNCH_BAY' : 'BALLISTIC',
+                  size: 'LARGE',
+                  mount: 'HIDDEN',
+                  angle: 0,
+                  arc: 360,
+                  locations: coords,
+                },
+              ],
+            }),
+      };
+      const vm = await initializedViewModel(kind, { kind, target: entityTargetFixture(kind, 'XY'), spec, baseVersions: [], isNew: false });
+      const wrapper = mountSpecEditor(kind, vm);
+      try {
+        const doc = vm.schemaRuntimeContext.value!.document!;
+        const start = doc.root;
+        const group = wrapper.get(`[data-name="${section}"]`);
+        if (field === 'bay' || field === 'slot') {
+          await group.get('.item-list-button').trigger('click');
+          await flushPromises();
+        }
+        const place = `[data-field-path="${key}"]`;
+        const row = group.get(place);
+        expect(row.text()).toContain('17.25');
+        const input = row.get('input');
+        // setValue dispatches change too, which commits the field after each partial number.
+        const type = async (text: string) => {
+          input.element.value = text;
+          await input.trigger('input');
+          expect(doc.root).toBe(start);
+        };
+        await type('-');
+        expect(vm.inputs.errors.value.length).toBeGreaterThan(0);
+        await type('-12');
+        await type('-12.75');
+        if (field === 'bay') await input.trigger('change');
+        else if (field === 'turret') await input.trigger('blur');
+        else await vm.commitInputs();
+        await flushPromises();
+        const path = weapon || field === 'bounds' ? [key] : ['weaponSlots', '0', 'locations'];
+        expect(doc.node([...path, '2']).source).toEqual([...path, '2']);
+        expect(doc.node([...path, '3']).source).toBeNull();
+        const data = vm.draftValue.value;
+        expect(weapon || field === 'bounds' ? data[key] : (data.weaponSlots as RowData[])[0]!.locations).toEqual([...coords, -12.75]);
+        expect(group.find(place).exists()).toBe(false);
+        expect(mocks.feedback.error).not.toHaveBeenCalled();
+        expect(vm.actionHistory.replay('undo')).toEqual(spec);
+        expect(doc.root).toBe(start);
+        expect(vm.draftDirty.value).toBe(false);
+      } finally {
+        wrapper.unmount();
+        sourceQuery.mockRestore();
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
   it.each(['engine', 'extended', 'inherited', 'clear', 'projectile', 'bound', 'bay', 'turret', 'hardpoint'] as const)(
     'deletes the selected member and keeps the exact other copy for %s',
     async (variant) => {

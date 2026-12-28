@@ -36,6 +36,8 @@ export function shipFieldLocations(ship: RowData) {
       owner,
     ))
       results.push(field);
+    if (Array.isArray(slot.locations) && slot.locations.length % 2 && (bay || slot.locations.length > 2))
+      results.push({ section: bay ? 'launchBays' : 'weapons', path: prefix + 'locations', label: owner + '补齐 Y 坐标' });
     if (bay)
       bayPorts(slot.locations).forEach((_, port) => {
         for (const [axis, label] of ['X', 'Y'].entries())
@@ -46,13 +48,14 @@ export function shipFieldLocations(ship: RowData) {
           });
       });
   });
-  (ship.bounds as number[]).forEach((_, index) =>
+  const bounds = ship.bounds as number[];
+  for (let index = 0; index < bounds.length - (bounds.length % 2); index++)
     results.push({
       section: 'bounds',
       path: 'bounds[' + index + ']',
       label: '边界顶点 ' + Math.floor(index / 2) + (index % 2 ? ' Y' : ' X'),
-    }),
-  );
+    });
+  if (bounds.length % 2) results.push({ section: 'bounds', path: 'bounds', label: '边界顶点 · 补齐 Y 坐标' });
   return results;
 }
 

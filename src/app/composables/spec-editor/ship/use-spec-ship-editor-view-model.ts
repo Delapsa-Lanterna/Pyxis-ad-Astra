@@ -548,13 +548,15 @@ export function useSpecShipEditorViewModel(
       removeBayPortAt: (port: number) =>
         document.command((ship) => {
           const i = state.selected.value!,
+            slots = ship.weaponSlots as RowData[],
+            slot = slots[i]!,
             next = removeShipPort(ship, i, port);
-          if (next === null) {
+          if (slots[i] !== slot) {
             document.removed?.(['weaponSlots'], i, 1);
             state.reset();
           } else {
             document.removed?.(['weaponSlots', String(i), 'locations'], port * 2, 2);
-            state.selectPort(Math.min(state.selectedPort.value ?? 0, bayPorts((ship.weaponSlots as RowData[])[i]!.locations).length - 1));
+            state.selectPort(next === null ? null : Math.min(state.selectedPort.value ?? 0, bayPorts(slot.locations).length - 1));
           }
         }),
       addBayPortFromPanel,

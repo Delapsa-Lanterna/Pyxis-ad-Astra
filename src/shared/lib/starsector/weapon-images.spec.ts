@@ -61,6 +61,23 @@ describe('shared static weapon projections', () => {
       ).loadedMissile,
     ).toBeNull();
   });
+  it('draws only complete coordinate pairs and keeps each missile aligned with its own angle', () => {
+    const damaged = { ...spec, turretOffsets: [10, 2, 20, 4, 99], hardpointOffsets: [1, 2, 3] };
+    expect(weaponLoadedMissile(damaged, projectile, resources, 'turret')?.offsets).toEqual([10, 2, 20, 4]);
+    expect(weaponLoadedMissile(damaged, projectile, resources, 'hardpoint')?.offsets).toEqual([1, 2]);
+    expect(weaponLoadedMissile(damaged, projectile, resources, 'hidden')?.offsets).toEqual([5, 1]);
+    expect(weaponLoadedMissile({ ...spec, turretOffsets: [9] }, projectile, resources, 'turret')).toBeNull();
+    const gap = weaponLoadedMissile({ ...spec, turretOffsets: [10, null, 20, 4, 40, 8] }, projectile, resources, 'turret');
+    expect(gap).toMatchObject({ offsets: [20, 4, 40, 8], angles: [30, 45] });
+    const gaps = weaponLoadedMissile(
+      { ...spec, turretOffsets: [10, null, 20, 4, null, 8, 40, 7], turretAngleOffsets: [15, 30, 45, 60, 75] },
+      projectile,
+      resources,
+      'turret',
+    );
+    expect(gaps).toMatchObject({ offsets: [20, 4, 40, 7], angles: [30, 60, 75] });
+    expect(damaged.turretOffsets).toEqual([10, 2, 20, 4, 99]);
+  });
   it('preserves the missing projectile projection for diagnostics', () => {
     expect(weaponLoadedMissile(spec, {}, {}, 'turret')).toBeNull();
     expect(weaponLoadedMissile({ ...spec, specClass: 'beam' }, projectile, resources, 'turret')).toBeNull();

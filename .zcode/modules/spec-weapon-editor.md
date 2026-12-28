@@ -21,6 +21,7 @@
 - `schemas/spec-defaults.json`：关联武器分支推断的共享字段清单。
 - `src/app/components/spec-editor/SpecFieldList.vue`：同构字段、默认值展示和辅助动作事件。
 - `src/app/components/spec-editor/SpecFieldSearch.vue`：规格检查器的字段检索、范围选择及定位。
+- `src/app/components/spec-editor/SpecPointTail.vue`：坐标数组末尾单独横坐标的提示及纵坐标补填。
 - `src/app/components/spec-editor/SpecProblems.vue`：固定顶部红黄框及全部问题计数。
 - `src/app/composables/canvas/`：画布表面、视口、导航、选择、指针与展示运行态。
 - `src/app/composables/editors/use-editor-document.ts`：工作值、动作起点、提交快照、字段与手势边界及历史交接。
@@ -87,6 +88,7 @@
 
 - 光效开关归窗口运行态，重新打开窗口初始关闭；保存、撤销及外部载入保留当前选择。
 - 光效在开关开启、当前 glow 贴图就绪及 alpha 大于 0 时绘制并运行帧循环。
+- 炮塔与固定炮口的显示、拾取和预览只消费完整坐标对。新增炮口插在末尾落单的横坐标之前，检查器提供纵坐标补填入口。
 - 发射点拖动坐标消费所属吸附步长，角度偏移整数化。键盘微调按当前挂载视图从原坐标累积位移，保持未操作轴精度并沿用按键起点的镜像配对。
 - 发射点显式锁定覆盖 T 键与列表点击，炮塔与固定发射点分别定位所选发射点的 X 坐标字段编辑区。
 - 发射点集合必须消费 spec-weapon 资产的共同保存约束，turretOffsets 与 hardpointOffsets 各包含至少一个发射点；前端红框与后端保存共同消费该声明。

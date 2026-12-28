@@ -57,6 +57,22 @@ const input = (patch: Partial<CanvasInput> = {}): CanvasInput => ({
 });
 
 describe('ship edit operations', () => {
+  it('preserves other locations and unpaired values on a slot move and a center move', () => {
+    const source = ship();
+    const slots = source.weaponSlots as RowData[];
+    slots[0]!.locations = [30, 40, 12, 14, 51];
+    slots[1]!.locations = [30, -40, 12, -14, 52];
+    slots[2]!.locations = [7, 8, 53];
+    shipTargetMove(source, { kind: 'weapon', i: 0 }, true)!(2, 3);
+    expect((slots[0]!.locations as number[]).slice(2)).toEqual([12, 14, 51]);
+    expect((slots[1]!.locations as number[]).slice(2)).toEqual([12, -14, 52]);
+    moveShipCenter(source, [11, 22]);
+    expect((slots[0]!.locations as number[]).slice(2)).toEqual([10, 15, 51]);
+    expect((slots[1]!.locations as number[]).slice(2)).toEqual([10, -13, 52]);
+    expect(slots[2]!.locations).toEqual([5, 9, 53]);
+    removeShipPort(source, 2, 0);
+    expect(slots[2]!.locations).toEqual([53]);
+  });
   it('draws and inserts only whole outline points without swallowing a damaged tail', () => {
     const source = ship();
     source.bounds = [1, 2, 3, 4, 5, 6, 77];

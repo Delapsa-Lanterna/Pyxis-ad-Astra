@@ -43,16 +43,25 @@ export function weaponLoadedMissile(
     center = pair(projectile.center),
     source = spec[weaponOffsetsKey(mode === 'hidden' ? 'turret' : mode)],
     directions = spec[weaponAnglesKey(mode === 'hidden' ? 'turret' : mode)];
-  let offsets = Array.isArray(source) ? source.filter((value): value is number => typeof value === 'number') : [];
-  const angles = Array.isArray(directions) ? directions.filter((value): value is number => typeof value === 'number') : [];
-  // BaseWeaponSpec uses half turret offsets for HIDDEN; WeaponSpriteRenderer counts hardpoint offsets.
-  if (mode === 'hidden') {
-    const count = Array.isArray(spec.hardpointOffsets) ? spec.hardpointOffsets.length : 0;
-    offsets = offsets.slice(0, count).map((value) => Math.fround(Math.fround(value) * 0.5));
+  if (!visible || !resources.sprite || !size || !center || !Array.isArray(source)) return null;
+  const angles = Array.isArray(directions) ? directions.map((value) => (typeof value === 'number' ? value : 0)) : [];
+  // Hidden missiles use half turret offsets and the hardpoint count. Never join axes from different points.
+  const hardpoint = Array.isArray(spec.hardpointOffsets) ? spec.hardpointOffsets.length : 0;
+  const count = mode === 'hidden' ? Math.min(source.length, hardpoint) : source.length;
+  const offsets: number[] = [];
+  const pairs = Math.floor(count / 2);
+  let kept = 0;
+  for (let i = 0; i < pairs; i++) {
+    const x = source[2 * i],
+      y = source[2 * i + 1];
+    if (typeof x !== 'number' || typeof y !== 'number') continue;
+    if (i < angles.length) angles[kept++] = angles[i]!;
+    if (mode === 'hidden') offsets.push(Math.fround(Math.fround(x) * 0.5), Math.fround(Math.fround(y) * 0.5));
+    else offsets.push(x, y);
   }
-  return visible && resources.sprite && size && center && offsets.length
-    ? { resource: resources.sprite, size, center, offsets, angles }
-    : null;
+  // Compact in one pass, preserving extra angles outside the visible barrel range.
+  angles.splice(kept, pairs - kept);
+  return offsets.length ? { resource: resources.sprite, size, center, offsets, angles } : null;
 }
 
 export interface MountedWeaponImages {

@@ -293,11 +293,16 @@ function moveShipRelative(g: ReturnType<typeof shipCollections>, ship: RowData, 
       const other = g.slots[pair.i]!;
       other.locations = updateBayPort(other.locations, pair.port!, mirrorBayPort(relative));
     }
+  } else if (kind === 'weapon') {
+    const move = (slot: RowData, point: number[]) => {
+      const previous = slot.locations;
+      slot.locations = Array.isArray(previous) ? [...point, ...previous.slice(2)] : point;
+    };
+    move(slot!, relative);
+    if (pair) move(g.slots[pair.i]!, mirrorOffsetPoint(relative));
   } else {
-    const source = kind === 'weapon' ? slot! : engine!,
-      key = kind === 'weapon' ? 'locations' : 'location';
-    source[key] = relative;
-    if (pair) (kind === 'weapon' ? g.slots : g.engines)[pair.i]![key] = mirrorOffsetPoint(relative);
+    engine!.location = relative;
+    if (pair) g.engines[pair.i]!.location = mirrorOffsetPoint(relative);
   }
 }
 export function updateShipOperation(ship: RowData, gesture: ShipGesture, absolute: number[]) {
@@ -396,7 +401,7 @@ export function removeShipPort(ship: RowData, slotIndex: number, port: number) {
   const remaining = removeBayPort(slot.locations, port);
   if (remaining.length) slot.locations = remaining;
   else removeSlot(ship, slotIndex);
-  return remaining.length ? Math.min(port, bayPorts(remaining).length - 1) : null;
+  return remaining.length >= 2 ? Math.min(port, Math.floor(remaining.length / 2) - 1) : null;
 }
 export function shipTargets(g: ShipGeometry, mode: ShipEditorMode, toCanvas: (loc: number[]) => Point) {
   const targets: Array<EditorTarget & { point: Point; radius: number }> = [];
@@ -450,9 +455,7 @@ export function launchBayWithDefaults(source: RowData, id: string, locations: nu
   };
 }
 
-/// A launch bay's ports are the coordinate pairs inside `locations` (the game
-/// ships bays with one pair per launch position); an odd trailing number is
-/// dropped so pairs stay intact.
+// Only complete pairs are selectable. Edits preserve an unmatched final X until the author supplies its Y.
 export function bayPorts(locations: unknown): number[][] {
   const source = Array.isArray(locations) ? locations : [];
   const ports: number[][] = [];
@@ -463,23 +466,21 @@ export function bayPorts(locations: unknown): number[][] {
 }
 
 export function appendBayPort(locations: unknown, coord: number[]): number[] {
-  const ports = bayPorts(locations);
-  ports.push([coord[0] || 0, coord[1] || 0]);
-  return ports.flat();
+  const values: number[] = Array.isArray(locations) ? locations.slice() : [];
+  values.splice(values.length - (values.length % 2), 0, coord[0] || 0, coord[1] || 0);
+  return values;
 }
 
 export function updateBayPort(locations: unknown, portIndex: number, coord: number[]): number[] {
-  const ports = bayPorts(locations);
-  if (!ports[portIndex]) return ports.flat();
-  ports[portIndex] = [coord[0] || 0, coord[1] || 0];
-  return ports.flat();
+  const values: number[] = Array.isArray(locations) ? locations.slice() : [];
+  if (portIndex >= 0 && portIndex * 2 + 1 < values.length) values.splice(portIndex * 2, 2, coord[0] || 0, coord[1] || 0);
+  return values;
 }
 
 export function removeBayPort(locations: unknown, portIndex: number): number[] {
-  const ports = bayPorts(locations);
-  if (!ports[portIndex]) return ports.flat();
-  ports.splice(portIndex, 1);
-  return ports.flat();
+  const values: number[] = Array.isArray(locations) ? locations.slice() : [];
+  if (portIndex >= 0 && portIndex * 2 + 1 < values.length) values.splice(portIndex * 2, 2);
+  return values;
 }
 
 export function engineWithDefaults(source: RowData, location: number[]): RowData {
@@ -505,13 +506,12 @@ export function formatLaunchBayId(index: number): string {
 }
 
 export function shiftRelativePosition(value: RowData[string] | undefined, dxAbsolute: number, dyAbsolute: number) {
-  // Multi-port launch bays keep every coordinate pair in `locations`; only an
-  // odd trailing number is dropped.
   const source = Array.isArray(value) ? value : [];
   const shifted: number[] = [];
   for (let index = 0; index + 1 < source.length; index += 2) {
     shifted.push(snapToStep((Number(source[index]) || 0) - dyAbsolute), snapToStep((Number(source[index + 1]) || 0) + dxAbsolute));
   }
+  if (source.length % 2) shifted.push(source.at(-1) as number);
   if (!shifted.length) return [snapToStep(-dyAbsolute), snapToStep(dxAbsolute)];
   return shifted;
 }

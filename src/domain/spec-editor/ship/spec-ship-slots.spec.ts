@@ -25,6 +25,14 @@ describe('launch bay ports', () => {
     expect(removeBayPort([10, 20], 5)).toEqual([10, 20]);
   });
 
+  it('preserves an unfinished coordinate across append, drag and explicit removal', () => {
+    const old = [10, 20, 17.25];
+    expect(appendBayPort(old, [30, 40])).toEqual([10, 20, 30, 40, 17.25]);
+    expect(updateBayPort(old, 0, [-5, 6])).toEqual([-5, 6, 17.25]);
+    expect(removeBayPort(old, 0)).toEqual([17.25]);
+    expect(removeBayPort(old, 1)).toEqual(old);
+    expect(old).toEqual([10, 20, 17.25]);
+  });
   it('removing the last port leaves an empty locations array', () => {
     expect(removeBayPort([10, 20], 0)).toEqual([]);
   });

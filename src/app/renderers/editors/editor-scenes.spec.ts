@@ -300,6 +300,18 @@ describe('editor scene rendering', () => {
     expect(recording.calls('fill').at(-1)!.alpha).toBe(0.8);
     expect(recording.calls('fillText').at(-1)!.alpha).toBe(1);
     expect(recording.calls('fillText').at(-1)!.args[0]).toBe('1');
+    const damaged = createCanvasRecorder();
+    renderSpecWeaponEditorScene(damaged.ctx, {
+      ...scene,
+      offsets: [13, 20, 99],
+      mirrorMode: true,
+      preview: { kind: 'add', coord: { x: 15, y: 5 } },
+    });
+    expect(damaged.calls('fillText').map((op) => op.args)).toEqual([
+      ['1', 263, 230],
+      ['2', 265, 245],
+      ['3', 265, 255],
+    ]);
   });
 
   it('renders the cursor at sixteen pixels on each side of its supplied position', () => {

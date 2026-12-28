@@ -25,14 +25,14 @@ function renderPreview(ctx: CanvasRenderingContext2D, scene: SpecWeaponEditorSce
   if (preview.kind === 'add') {
     drawBarrelVisual(ctx, {
       angle: 0,
-      index: scene.offsets.length / 2,
+      index: Math.floor(scene.offsets.length / 2),
       point: toWeaponCanvas(scene, preview.coord.x, preview.coord.y),
       style: barrelStyle(scene.base.palette, true, true, false),
     });
     if (scene.mirrorMode && Math.abs(preview.coord.y) > MIRROR_EPSILON) {
       drawBarrelVisual(ctx, {
         angle: 0,
-        index: scene.offsets.length / 2 + 1,
+        index: Math.floor(scene.offsets.length / 2) + 1,
         point: toWeaponCanvas(scene, preview.coord.x, mirrorLateral(preview.coord.y)),
         style: barrelStyle(scene.base.palette, true, true, false),
       });
@@ -55,7 +55,7 @@ export function renderSpecWeaponEditorScene(ctx: CanvasRenderingContext2D, scene
   drawCrossMarker(ctx, scene.base.center, centerMarkerStyle(scene.base.palette, false, false));
   const target = scene.selected ?? (scene.hovered?.kind === 'barrel' ? scene.hovered.i : null);
   const twin = scene.mirrorMode && target !== null ? findMirrorBarrelIndex(scene.offsets, target) : null;
-  for (let i = 0; i < scene.offsets.length / 2; i++) {
+  for (let i = 0; i < Math.floor(scene.offsets.length / 2); i++) {
     drawBarrelVisual(ctx, {
       angle: scene.angles[i] || 0,
       index: i,

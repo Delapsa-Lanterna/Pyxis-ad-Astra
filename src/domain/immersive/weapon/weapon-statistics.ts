@@ -13,7 +13,7 @@ export function weaponStatistics(csv: Readonly<RowData>, spec: Readonly<RowData>
   const barrels =
     spec.barrelMode === 'LINKED'
       ? Array.isArray(spec.turretOffsets)
-        ? spec.turretOffsets.length / 2
+        ? Math.floor(spec.turretOffsets.length / 2)
         : 0
       : spec.barrelMode === 'DUAL'
         ? 2

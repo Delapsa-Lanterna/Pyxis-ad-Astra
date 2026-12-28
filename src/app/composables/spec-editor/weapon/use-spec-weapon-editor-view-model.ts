@@ -144,12 +144,15 @@ export function useSpecWeaponEditorViewModel(
     viewport,
     state,
     hooks: {
-      targets: (x, y) =>
-        Array.from({ length: Math.floor(barrels.value.offsets.length / 2) }, (_, index) => {
-          const i = barrels.value.offsets.length / 2 - 1 - index,
-            p = toCanvas(barrels.value.offsets[i * 2] || 0, barrels.value.offsets[i * 2 + 1] || 0);
+      targets: (x, y) => {
+        const { offsets } = barrels.value;
+        const length = Math.floor(offsets.length / 2);
+        return Array.from({ length }, (_, index) => {
+          const i = length - 1 - index,
+            p = toCanvas(offsets[i * 2] || 0, offsets[i * 2 + 1] || 0);
           return { kind: 'barrel', i, distance: Math.hypot(x - p.x, y - p.y) };
-        }),
+        });
+      },
       radius: () => 26,
       begin: (input, pick) => {
         const point = fromCanvas(input.point.x, input.point.y),

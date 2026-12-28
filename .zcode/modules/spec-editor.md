@@ -12,6 +12,7 @@ Spec 编辑器基础模块提供规格窗口宿主、共同输入契约和业务
 - `src-tauri/src/services/spec_editor.rs`：正式外部规格导入及保存链路的测试适配。
 - `src/app/components/spec-editor/SpecFieldList.vue`：同构字段、默认值展示和辅助动作事件。
 - `src/app/components/spec-editor/SpecFieldSearch.vue`：规格检查器的字段检索、范围选择及定位。
+- `src/app/components/spec-editor/SpecPointTail.vue`：坐标数组末尾单独横坐标的提示及纵坐标补填。
 - `src/app/components/spec-editor/SpecProblems.vue`：固定顶部红黄框及全部问题计数。
 - `src/app/composables/spec-editor/spec-editor.types.ts`：目标、响应式输入及规格定义契约。
 - `src/app/composables/spec-editor/spec-schema-context.ts`：同一规格目标的字段来源与动作历史交付。
@@ -40,6 +41,7 @@ Spec 编辑器基础模块提供规格窗口宿主、共同输入契约和业务
 - `src/app/components/editors/common/EditorHeader.vue`：编辑与预览共用的标题、dirty、外部基线及动作插槽。
 - `src/app/components/editors/common/EditorInspector.vue`：编辑与预览共用的属性区标题及独立滚动容器。
 - `src/app/components/editors/common/LocationDialog.vue`：定位结果分页、键盘选择与滚动。
+- `src/app/components/field-editor/SchemaScalarInput.vue`：补齐纵坐标时提交完整的数值输入。
 - `src/app/components/field-editor/SchemaValueInput.vue`：声明来源的规格引用字段控件。
 - `src/app/composables/editors/use-editor-document.ts`：工作值、动作起点、提交快照、字段与手势边界及历史交接。
 - `src/app/composables/use-app-feedback.ts`：窗口反馈的提供与消费入口。

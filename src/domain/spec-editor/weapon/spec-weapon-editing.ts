@@ -30,12 +30,12 @@ export function weaponBarrelAngle(offsets: number[], i: number, point: Point) {
 export function addWeaponBarrel(weapon: RowData, mode: WeaponViewMode, point: Point, mirror: boolean) {
   const { offsets, angles } = projectWeaponBarrels(weapon, mode),
     i = Math.floor(offsets.length / 2);
-  offsets.push(point.x, point.y);
-  angles.push(0);
+  offsets.splice(i * 2, 0, point.x, point.y);
+  angles.splice(i, 0, 0);
   const paired = mirror && Math.abs(point.y) > MIRROR_EPSILON;
   if (paired) {
-    offsets.push(point.x, mirrorLateral(point.y));
-    angles.push(0);
+    offsets.splice((i + 1) * 2, 0, point.x, mirrorLateral(point.y));
+    angles.splice(i + 1, 0, 0);
   }
   return { i, pair: paired ? i + 1 : null };
 }
