@@ -142,7 +142,7 @@ export async function verifySourceActions(page, output) {
   await editor.getByRole('button', { name: 'Java 操作', exact: true }).click();
   await editor.getByRole('button', { name: '整理导入', exact: true }).click();
   await editor.getByRole('region', { name: '修改预览' }).locator('.n-select').click();
-  const choose = editor.getByRole('button', { name: '接纳导入选择' });
+  const choose = editor.getByRole('button', { name: '预览导入修改' });
   assert.equal(await choose.isDisabled(), true);
   await editor.getByText('java.util.List', { exact: true }).click();
   assert.equal(await choose.isEnabled(), true);
@@ -160,7 +160,7 @@ export async function verifySourceActions(page, output) {
   await method.press('Enter');
   await editor.getByLabel('修改后', { exact: true }).filter({ hasText: 'private int doubled' }).waitFor();
   assert.equal(await surface.innerText(), expression);
-  await editor.getByRole('button', { name: '接纳整批修改', exact: true }).click();
+  await editor.getByRole('button', { name: '应用全部修改', exact: true }).click();
   await surface.filter({ hasText: 'return doubled(x)' }).waitFor();
   await surface.press('Control+z');
   assert.equal(await surface.innerText(), expression);
@@ -195,9 +195,10 @@ export async function verifySourceActions(page, output) {
     await impact.getByRole('button', { name: '展开配置引用' }).click();
   }
   await showImpact(1);
+  await editor.getByText(/应用后可一次撤销，保存时才写入文件/).waitFor();
   await impact.getByRole('button', { name: /plugins.*mover.*settings\.json/ }).waitFor();
   assert.equal(await impact.locator('button.code-result-entry').count(), 1);
-  await editor.getByRole('button', { name: '接纳整批修改', exact: true }).click();
+  await editor.getByRole('button', { name: '应用全部修改', exact: true }).click();
   await surface.filter({ hasText: 'package alpha;' }).waitFor();
   await surface.press('Control+z');
   assert.equal(await surface.innerText(), 'class Third {}');
@@ -210,13 +211,13 @@ export async function verifySourceActions(page, output) {
   assert.equal(await surface.innerText(), 'class Orbit {int n;}');
   await editor.getByRole('button', { name: '取消', exact: true }).click();
   await surface.press('Control+Alt+l');
-  const apply = editor.getByRole('button', { name: '接纳整批修改', exact: true });
+  const apply = editor.getByRole('button', { name: '应用全部修改', exact: true });
   await editor.getByRole('button', { name: '行 1，列 14', exact: true }).waitFor();
   assert.equal(await apply.isEnabled(), true);
   assert.equal(await surface.innerText(), 'class Orbit {int n;}');
   await surface.press('End');
   await surface.press('Space');
-  await editor.getByText('来源已变化，请重新生成预览').waitFor();
+  await editor.getByText('源码或工程已变化，请重新预览').waitFor();
   assert.equal(await apply.isDisabled(), true);
   await editor.getByRole('button', { name: '取消', exact: true }).click();
   await surface.fill('class Orbit { static class Effect {} }\r\n');

@@ -105,7 +105,7 @@ export async function verifyCodeWorkspace(page, output) {
   await omissions.waitFor();
   await dialog.getByRole('button', { name: '确认替换 2 处' }).click();
   await dialog.waitFor({ state: 'hidden' });
-  await projectSearch.getByText(/已修改 2 个草稿/).waitFor();
+  await projectSearch.getByText(/已在 2 个文件中替换 2 处.*未保存.*撤销/).waitFor();
   await surface.press('Control+z');
   await surface.filter({ hasText: 'Changed text' }).waitFor();
   await surface.press('Control+y');
@@ -143,7 +143,7 @@ export async function verifyCodeWorkspace(page, output) {
   await tail.waitFor();
   assert.equal(await tail.getAttribute('aria-checked'), 'false');
   await subset.click();
-  await dialog.getByText(/320 处候选 · 已选 319 处/).waitFor();
+  await dialog.getByText(/320 处匹配 · 已选 319 处/).waitFor();
   await dialog.getByRole('button', { name: '取消' }).click();
   await dialog.waitFor({ state: 'hidden' });
   await find.press('Enter');
@@ -154,14 +154,14 @@ export async function verifyCodeWorkspace(page, output) {
   await surface.press('Control+t');
   await quick.getByRole('combobox').fill('#Outside');
   await quick.getByRole('option').filter({ hasText: 'Outside.java' }).first().click();
-  await editor.getByRole('status').filter({ hasText: '源码根之外' }).waitFor();
+  await editor.getByRole('status').filter({ hasText: '不在 Java 分析的源码目录中' }).waitFor();
   await surface.press('Alt+ArrowLeft');
   await surface.filter({ hasText: 'Edited' }).waitFor();
   await surface.press('Control+p');
   await quick.getByRole('combobox', { name: '快速打开文件' }).fill('Out:1:7');
   await quick.getByRole('option').filter({ hasText: 'Outside.java' }).waitFor();
   await quick.getByRole('combobox').press('Enter');
-  await editor.getByRole('status').filter({ hasText: '源码根之外' }).waitFor();
+  await editor.getByRole('status').filter({ hasText: '不在 Java 分析的源码目录中' }).waitFor();
   assert.equal(await javaCalls(), 0);
   await surface.press('Control+Shift+o');
   await quick.getByRole('combobox', { name: '查找当前文件符号' }).fill('@Out');

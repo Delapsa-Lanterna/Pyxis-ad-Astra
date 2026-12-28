@@ -2,12 +2,12 @@
   <section v-if="snapshot" class="panel-card ui-layout-shrink ui-control-border ui-content-surface ui-layout-grid ui-layout-stretch">
     <h3 class="panel-section-title">工程配置</h3>
     <FieldRow readonly label="工程 Java">
-      <span v-if="snapshot.javaPath" class="ui-code ui-text-wrap">{{ snapshot.javaPath }}</span><span v-else>请在设置中选择 Java</span>
-      <template #hint><FieldHints description="在主窗口设置中配置。" /></template>
+      <span v-if="snapshot.javaPath" class="ui-code ui-text-wrap">{{ snapshot.javaPath }}</span><span v-else>尚未选择 Java</span>
+      <template #hint><FieldHints description="可在主窗口设置的 Java 分析中选择 java.exe。" /></template>
     </FieldRow>
-    <FieldRow v-if="snapshot.mode !== 'gradle' || snapshot.choices.length" readonly label="生成的字节码"
+    <FieldRow v-if="snapshot.mode !== 'gradle' || snapshot.choices.length" readonly label="目标 Java 版本"
       ><span>Java {{ snapshot.target }}</span>
-      <template #hint><FieldHints description="生成供游戏加载的代码，编译版本由当前游戏版本确定。" /></template>
+      <template #hint><FieldHints description="编辑器根据游戏版本确定编译目标。" /></template>
     </FieldRow>
     <template v-if="snapshot.mode === 'manual'">
       <FieldRow label="源码目录"
@@ -54,7 +54,7 @@
       ><div class="ui-layout-grid">
         <span v-for="path in snapshot.gameJars" :key="path" class="ui-code ui-text-wrap">{{ path }}</span>
       </div>
-      <template #hint><FieldHints description="游戏从 mod_info.json 声明的位置加载代码。" /></template
+      <template #hint><FieldHints description="以下路径取自 mod_info.json 的 jars 数组。" /></template
     ></FieldRow>
     <FieldHints
       v-if="snapshot.mode !== 'gradle' && snapshot.missing.length"

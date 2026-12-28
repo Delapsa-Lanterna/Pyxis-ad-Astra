@@ -85,7 +85,7 @@
             "
           />
         </label>
-        <p class="ui-notice" v-if="actions.stale.value">来源已变化，请重新选择范围</p>
+        <p class="ui-notice" v-if="actions.stale.value">源码或工程已变化，请重新选择要修改的代码</p>
         <div class="action-group">
           <n-button size="small" :disabled="!actions.canSubmit.value" :loading="actions.preparing.value" @click="run(actions.submit)"
             >预览修改</n-button
@@ -105,7 +105,7 @@
           :disabled="!actions.canApply.value"
           :loading="actions.applying.value"
           @click="run(actions.apply)"
-          >接纳整批修改</n-button
+          >应用全部修改</n-button
         >
         <n-button :disabled="actions.applying.value" @click="actions.cancel">取消</n-button>
       </footer>
@@ -226,7 +226,7 @@ const roles: Record<string, string> = {
 };
 function locationLabel(entry: JavaLocation) {
   return [
-    entry.line ? '行 ' + entry.line + ', 列 ' + entry.column : '字符 ' + entry.range.start + '–' + entry.range.end,
+    entry.line ? '行 ' + entry.line + '，列 ' + entry.column : '字符 ' + entry.range.start + '–' + entry.range.end,
     entry.role ? roles[entry.role] : '',
     entry.context,
     entry.origin,

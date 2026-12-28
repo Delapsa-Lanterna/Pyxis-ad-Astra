@@ -93,7 +93,7 @@ it('reviews only selected local hits, retains mixed endings and links undo acros
   search.review.value = true;
   await search.apply();
   await flushPromises();
-  expect(search.message.value).toContain('2 个草稿，共 2 处');
+  expect(search.message.value).toMatch(/2 个文件.*替换 2 处.*未保存.*撤销/);
   const contents = () => host.documents.map((item) => writeTextContent(item.document.content.value));
   const after = ['草稿🪐\r\nafter\rbefore\n', 'after'];
   expect(contents()).toEqual(after);

@@ -30,7 +30,7 @@ const reserved = new Set(
 );
 export function javaTarget(target: string, roots: string[]) {
   const root = closestRootForPath(roots, target);
-  if (!root) throw new AppError('请选择 Java 源码根下的路径，可在代码总览中设置源码根');
+  if (!root) throw new AppError('请选择 Java 源码目录下的路径。可以在代码总览的工程配置中设置源码目录');
   const parts = relativePathFromRoot(root, target)
     .replace(/\.java$/u, '')
     .split('/');

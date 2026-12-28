@@ -46,9 +46,9 @@ async function collectClasses(host: ScanHost, signal: AbortSignal) {
   const first = progress.problems[0];
   const warnings = [
     host.project.catalog.problem('local'),
-    first && progress.problems.length + ' 份读取失败，' + first.path + ' · ' + first.message,
-    progress.large.length && '超限文件 ' + progress.large.length + ' 份',
-    progress.binary.length && '二进制文件 ' + progress.binary.length + ' 份',
+    first && progress.problems.length + ' 个文件读取失败：' + first.path + ' · ' + first.message,
+    progress.large.length && '已跳过 ' + progress.large.length + ' 个超过 4 MiB 的文件',
+    progress.binary.length && '已跳过 ' + progress.binary.length + ' 个二进制文件',
   ].filter(Boolean);
   return { result, warning: warnings.join('，') };
 }

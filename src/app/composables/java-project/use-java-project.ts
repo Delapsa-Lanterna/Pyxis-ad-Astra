@@ -144,8 +144,8 @@ export function useJavaProject(host: JavaProjectHost) {
           if (
             targets.length &&
             !(await choose({
-              title: '构建将更新游戏加载文件',
-              content: targets.join('\n'),
+              title: '构建可能覆盖游戏加载的 JAR',
+              content: '以下路径也是构建输出位置。继续构建可能直接覆盖这些文件。\n' + targets.join('\n'),
               choices: [{ label: '继续构建', value: 'build', type: 'primary' }],
               cancelText: '返回',
             }))
@@ -180,9 +180,9 @@ export function useJavaProject(host: JavaProjectHost) {
           value.buildFiles.some((file) => normalizeFsPath(path) === normalizeFsPath(file)),
       );
     return [
-      value.build.inputsChanged ? '构建输入已变化。' : '',
+      value.build.inputsChanged ? '上次构建使用的文件或设置已变化。' : '',
       pending ? '源码或构建文件还有未保存的修改。' : '',
-      value.build.inputsChanged || pending ? '请重新构建以包含最新修改。' : '',
+      pending ? '要使用最新修改，请先保存再重新构建。' : value.build.inputsChanged ? '请重新构建后再部署。' : '',
     ].join('');
   });
   const runner = useBuildRunner(snapshot, busy, run);
@@ -199,7 +199,7 @@ export function useJavaProject(host: JavaProjectHost) {
   onScopeDispose(() => {
     alive = false;
     reads.revoke();
-    if (busy.value) void cancel().catch((error) => feedback.error(error, '释放工程任务失败'));
+    if (busy.value) void cancel().catch((error) => feedback.error(error, '停止 Java 工程任务失败'));
   });
   return {
     snapshot,
@@ -267,11 +267,13 @@ export function useJavaProject(host: JavaProjectHost) {
             content: [
               restoring ? '文件历史 #' + artifact.entryId + ' 的替换前内容' : preview.source.path,
               preview.source.bytes + ' 字节 · ' + preview.source.fingerprint,
-              '目标文件 ' + file.path,
+              (preview.exists ? '当前文件 ' : '新文件 ') + file.path,
               preview.exists ? '覆盖 ' + preview.targetBytes + ' 字节 · ' + file.fingerprint : '新建文件',
-              preview.declared ? 'mod_info.json 已声明该加载路径。' : '当前主 JAR 未列入 mod_info.json 的 jars 数组。',
+              preview.declared
+                ? 'mod_info.json 已列出这个 JAR。'
+                : '当前主 JAR 未列入 mod_info.json 的 jars 数组。此操作不会改动加载列表。',
               !restoring ? buildWarning.value : '',
-              '文件替换将记入本次会话的历史。',
+              '这次操作会记入文件历史，关闭项目后历史会清空。',
             ]
               .filter(Boolean)
               .join('\n'),

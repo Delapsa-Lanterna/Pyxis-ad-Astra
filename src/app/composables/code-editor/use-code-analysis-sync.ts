@@ -53,7 +53,7 @@ export function useCodeAnalysisSync(
       if (disposed) release();
       else stop = release;
     })
-    .catch((error) => feedback.error(error, '监听 Java 来源失败'));
+    .catch((error) => feedback.error(error, '无法跟踪 Java 源码和依赖的变化'));
   onScopeDispose(() => {
     disposed = true;
     stop?.();

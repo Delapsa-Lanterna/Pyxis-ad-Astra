@@ -15,7 +15,7 @@
       </div>
     </div>
     <details v-if="problems.length" class="ui-text-wrap code-warning">
-      <summary>有 {{ problems.length }} 处未能解析，结果可能不完整</summary>
+      <summary>有 {{ problems.length }} 处配置无法读取或解析，结果可能不完整</summary>
       <p v-for="(message, i) in problems" :key="i">{{ message }}</p>
     </details>
     <JavaReferenceRows v-if="!Array.isArray(name) || expanded" :items="matches" v-slot="{ item }">
@@ -25,7 +25,7 @@
             ><strong>{{ label(item) }}</strong> · {{ item.field }}<template v-if="names.length > 1"> · {{ item.type }}</template></span
           >
           <span class="ui-text-muted"
-            >{{ item.record.source.label }} · {{ item.record.draft ? '本窗草稿 · ' : '' }}{{ states[item.state] }}</span
+            >{{ item.record.source.label }} · {{ item.record.draft ? '本窗口未保存的修改 · ' : '' }}{{ states[item.state] }}</span
           >
           <span class="ui-text-path ui-text-muted"
             ><template v-for="(part, position) in item.record.relative.split(/(?<=[/\\])/)" :key="position"
@@ -58,7 +58,13 @@ const names = computed(() => (typeof name === 'string' ? [name] : name));
 const expanded = ref(false);
 const count = computed(() => names.value.reduce((total, type) => total + (index.value?.get(type)?.length ?? 0), 0));
 const matches = computed(() => names.value.flatMap((type) => (index.value?.get(type) ?? []).map((item) => ({ ...item, type }))));
-const states = { active: '生效', hidden: '已覆盖', external: '后序引用', duplicate: '同层重号', unknown: '组合失败' };
+const states = {
+  active: '生效',
+  hidden: '已覆盖',
+  external: '不参与当前项目的合并',
+  duplicate: '同一张表中有重复 ID',
+  unknown: '合并失败，无法判断是否生效',
+};
 function label({ record }: ScriptUse) {
   const target = record.target;
   return 'id' in target ? [...new Set([record.name, target.id].filter(Boolean))].join(' · ') : record.name;

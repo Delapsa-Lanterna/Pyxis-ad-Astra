@@ -268,7 +268,7 @@ export async function verifyJavaBuild(context, app, page, manifest) {
       await dialog.getByRole('button', { name: '保存并构建', exact: true }).click();
       await page
         .getByRole('dialog')
-        .filter({ hasText: '构建将更新游戏加载文件' })
+        .filter({ hasText: '构建可能覆盖游戏加载的 JAR' })
         .getByRole('button', { name: '继续构建', exact: true })
         .click();
       await until(

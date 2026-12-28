@@ -27,7 +27,7 @@
           <n-checkbox v-model:checked="errors">仅错误和异常</n-checkbox>
           <n-checkbox v-model:checked="follow">跟随末尾</n-checkbox>
           <n-select v-model:value="encoding" aria-label="日志编码" size="small" :options="logEncodings" />
-          <span class="ui-text-muted ui-text-small">仅保留最近 128 KiB，点击堆栈定位源码。</span>
+          <span class="ui-text-muted ui-text-small">只显示日志末尾的 128 KiB。点击堆栈中的链接可打开源码。</span>
           <span v-if="tail" class="ui-text-path ui-text-small">{{ tail.path }}</span>
         </section>
       </n-popover>

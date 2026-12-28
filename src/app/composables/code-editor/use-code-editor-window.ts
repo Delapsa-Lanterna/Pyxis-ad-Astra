@@ -12,7 +12,7 @@ import { useTextFiles } from '@/app/composables/text-file-editing/use-text-files
 import { useJavaEditor } from '@/app/composables/java-analysis/use-java-editor';
 import { useJavaActions } from '@/app/composables/java-analysis/use-java-actions';
 import { useCodeSnapshots } from './use-code-snapshots';
-import { useCodeFileActions } from './use-code-file-actions';
+import { codeFileIssue, useCodeFileActions } from './use-code-file-actions';
 import { useGameAssistance } from './use-game-assistance';
 import { useCodeProject } from './use-code-project';
 import { useWindowContext } from '@/windows/window-context.window';
@@ -103,7 +103,7 @@ export function useCodeEditorWindow(view: () => EditorView | undefined, layout: 
     async ({ path, field, readOnly }) => {
       await project.ready;
       const local = pathBelongsToRoot(path, context.identity.modRoot);
-      if (readOnly ? local || !project.catalog.reference(path) : !local) throw new AppError('配置已不在当前工程的指定来源中，' + path);
+      if (readOnly ? local || !project.catalog.reference(path) : !local) throw new AppError('在指定来源中找不到这份配置：' + path);
       await analysis.visit({ file: path });
       if (!field.length || host.isDisposed()) return;
       const file = host.active.value;
@@ -111,8 +111,8 @@ export function useCodeEditorWindow(view: () => EditorView | undefined, layout: 
       const content = file.document.content.value;
       const doc = await language.read();
       if (host.isDisposed() || file !== host.active.value || content !== file.document.content.value) return;
-      if (host.modified(file) || file.problem.value || file.pendingPath.value || file.session.hasPendingExternalValue.value)
-        throw new AppError('请先处理原文的修改或外部变化');
+      const issue = codeFileIssue(file, host.modified(file));
+      if (issue) throw new AppError(issue);
       const fields = doc && language.snapshot.value === doc && doc.content === content ? doc.fields : undefined;
       const range = fields?.kind === 'csv' ? fields.indexCell(field) : fields?.positions.field(field);
       if (!range) throw new AppError('已打开文件，未能在原文中定位字段 ' + field.join('.'));

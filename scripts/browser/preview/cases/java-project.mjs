@@ -78,12 +78,12 @@ export async function verifyJavaProject(page, output) {
   await editor.getByRole('button', { name: '使用 javac 编译并生成 JAR', exact: true }).click();
   await deployment.getByText('产物与目标文件内容不同。').waitFor();
   await decide('部署', true);
-  await deployment.getByText(/本次会话 2 次/).waitFor();
+  await deployment.getByText(/本次打开项目后共 2 条记录/).waitFor();
   await decide('恢复上一版', false);
-  await deployment.getByText(/本次会话 2 次/).waitFor();
+  await deployment.getByText(/本次打开项目后共 2 条记录/).waitFor();
   await decide('恢复上一版', true);
   await deployment.getByText('目标文件 842 字节 · preview-artifact', { exact: true }).waitFor();
-  await deployment.getByText(/本次会话 3 次/).waitFor();
+  await deployment.getByText(/本次打开项目后共 3 条记录/).waitFor();
   assert.equal((await calls()).slice(start).filter(/** @param {string} command */ (command) => command === 'save_project').length, 3);
   const main = page.frameLocator('iframe[data-window="main"]');
   await main.getByRole('button', { name: '工作区菜单', exact: true }).click();

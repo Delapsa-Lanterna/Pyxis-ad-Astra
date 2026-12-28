@@ -15,7 +15,7 @@ it('keeps file ownership checks separate from saving', async () => {
   expect(await pendingCodePaths(target)).toEqual(paths);
   expect(request).toHaveBeenCalledWith('main', { target, action: { kind: 'pendingPaths' } });
   request.mockResolvedValueOnce({ kind: 'participants', participants: [] });
-  await expect(pendingCodePaths(target)).rejects.toThrow('无效的路径清单');
+  await expect(pendingCodePaths(target)).rejects.toThrow('主窗口未返回待保存的文件列表');
 });
 
 it('requires a successful preparation followed by a local content handoff', async () => {
@@ -26,9 +26,9 @@ it('requires a successful preparation followed by a local content handoff', asyn
   expect(await run()).toBe(false);
   expect(request).toHaveBeenLastCalledWith('main', { target, action: { kind: 'prepare', preparation } });
   request.mockResolvedValueOnce({ kind: 'results', items: [{ ...item, status: 'failed' }] });
-  await expect(run()).rejects.toThrow('操作前保存失败');
+  await expect(run()).rejects.toThrow('未能保存当前修改');
   request.mockResolvedValueOnce({ kind: 'paths', paths });
-  await expect(run()).rejects.toThrow('保存回执类型错误');
+  await expect(run()).rejects.toThrow('主窗口未返回保存结果');
   expect(settleSavedContent).not.toHaveBeenCalled();
   request.mockResolvedValueOnce({ kind: 'results', items: [{ ...item, status: 'saved' }] });
   expect(await run()).toBe(true);

@@ -9,6 +9,7 @@ import { initializeSettingsStore } from '@/stores/settings.store';
 import { createSettingsFixture } from '@/test/fixtures/settings';
 import { projectChangeFixture } from '@/test/unit/project-changes';
 import { useTextFiles } from '@/app/composables/text-file-editing/use-text-files';
+import { readTextContent } from '@/shared/runtime/text-content';
 import { scanCodeFiles, scanInputs, scanProgress } from './use-code-scan';
 import { useCodeSnapshots } from './use-code-snapshots';
 import { useCodeFileActions } from './use-code-file-actions';
@@ -820,6 +821,7 @@ it('reserves original and resulting paths and refuses main window changes in a s
   mocks.pending.mockResolvedValueOnce(['m:/SAMPLE/src/unrelated.json']);
   await actions.apply();
   expect(actions.message.value).toContain('主窗口');
+  expect(actions.message.value).toContain('m:/SAMPLE/src/unrelated.json');
   expect(mocks.write).not.toHaveBeenCalled();
   expect(actions.confirm.value).toBe(false);
   actions.refresh();
@@ -836,6 +838,7 @@ it('reserves original and resulting paths and refuses main window changes in a s
   );
   expect(mocks.settle).toHaveBeenCalledOnce();
   expect(actions.editing.value).toBeNull();
+  expect(mocks.feedback).toHaveBeenCalledWith(expect.stringContaining('已重命名'));
 });
 it('rechecks drafts after asynchronously listing other windows and closes a deleted clean tab without remembering it', async () => {
   const { actions, host } = await setup();
@@ -852,12 +855,63 @@ it('rechecks drafts after asynchronously listing other windows and closes a dele
   expect(actions.message.value).toContain('Entry.java');
   actions.refresh();
   await vi.waitFor(() => expect(actions.issue.value).toContain('Entry.java'));
+  expect(actions.issue.value).toContain('未保存');
   expect(actions.confirm.value).toBe(false);
   file.setText('sample');
   await actions.apply();
   expect(mocks.write).toHaveBeenCalledOnce();
   expect(host.documents).toHaveLength(0);
   expect(host.closed).toHaveLength(0);
+});
+it('flags the real reason an open file prevents a folder operation without writing anything', async () => {
+  const { actions, host } = await setup();
+  const path = 'M:/sample/src/Entry.java';
+  await host.openFiles([{ path }]);
+  const file = host.active.value!;
+  actions.begin('delete', 'src', true);
+  await vi.waitFor(() => expect(actions.confirm.value).toBe(true));
+  const blocked = (reason: string, target = path) => {
+    expect(actions.issue.value).toContain(target);
+    expect(actions.issue.value).toContain(reason);
+    expect(actions.confirm.value).toBe(false);
+    expect(actions.apply()).toBeUndefined();
+  };
+  file.session.saving.value = true;
+  blocked('正在保存');
+  file.session.saving.value = false;
+  file.problem.value = { code: 'text.missing', message: 'missing', location: null };
+  blocked('找不到文件');
+  file.problem.value = { code: 'read', message: 'locked', location: null };
+  blocked('读取失败');
+  file.problem.value = null;
+  file.pendingPath.value = 'M:/sample/src/New.java';
+  blocked('路径', file.pendingPath.value);
+  file.pendingPath.value = null;
+  expect(actions.confirm.value).toBe(true);
+  file.setText('unsaved');
+  const original = file.session.baselineSnapshot.value!;
+  file.session.applyExternalForTarget({ ...original, value: readTextContent('external') });
+  expect(file.session.hasPendingExternalValue.value).toBe(true);
+  blocked('外部');
+  expect(file.document.content.value.text.toString()).toBe('unsaved');
+  expect(mocks.write).not.toHaveBeenCalled();
+});
+it('identifies a completed deletion even if refreshing the window fails', async () => {
+  const { actions } = await setup();
+  actions.begin('delete', 'src', true);
+  await vi.waitFor(() => expect(actions.confirm.value).toBe(true));
+  mocks.settle.mockRejectedValueOnce(new Error('refresh stopped'));
+  await actions.apply();
+  expect(mocks.write).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ operation: { kind: 'delete', source: 'src' } }), {
+    id: 'fixture-save',
+  });
+  expect(mocks.feedback).toHaveBeenCalledWith(
+    expect.objectContaining({ message: 'refresh stopped' }),
+    expect.stringMatching(/已删除.*刷新失败/),
+  );
+  expect(actions.editing.value).toBeNull();
+  expect(actions.apply()).toBeUndefined();
+  expect(mocks.write).toHaveBeenCalledOnce();
 });
 it('revokes a stale preview after edits and surfaces write and acceptance failures separately', async () => {
   const { actions } = await setup();
@@ -890,7 +944,10 @@ it('revokes a stale preview after edits and surfaces write and acceptance failur
   mocks.settle.mockRejectedValueOnce(new Error('cannot refresh'));
   await actions.apply();
   expect(actions.editing.value).toBeNull();
-  expect(mocks.feedback).toHaveBeenCalledWith(expect.any(Error), '文件已写入，接纳变化失败');
+  expect(mocks.feedback).toHaveBeenCalledWith(
+    expect.objectContaining({ message: 'cannot refresh' }),
+    expect.stringMatching(/已新建文件.*刷新失败/),
+  );
   expect(actions.apply()).toBeUndefined();
   expect(mocks.write).toHaveBeenCalledTimes(2);
 });

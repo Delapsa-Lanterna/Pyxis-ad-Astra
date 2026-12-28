@@ -38,7 +38,7 @@
       </template>
       <div v-if="link" class="ui-text-wrap">
         <div>{{ link.field }} · {{ link.previous || '空' }} → {{ generated?.name ?? '待填写' }}</div>
-        <span class="ui-text-muted">创建文件后将类名填回原字段草稿，保存配置时生效。</span>
+        <span class="ui-text-muted">创建文件后，编辑器会把类名填回原字段。保存配置后才会写入文件。</span>
       </div>
       <div v-if="message || issue" role="alert" class="ui-notice ui-text-wrap">{{ message || issue }}</div>
       <span v-else-if="reading" role="status">{{ editing.kind === 'java' ? '正在核对类型与源码…' : '正在检查文件…' }}</span>
@@ -62,9 +62,9 @@
             >
           </div>
         </div>
-        <div v-if="editing.kind === 'delete'" class="ui-text-wrap">将从磁盘删除以上内容。当前会话可在文件历史中撤销。</div>
+        <div v-if="editing.kind === 'delete'" class="ui-text-wrap">将从磁盘删除以上内容。可在文件历史中撤销，关闭项目后历史会清空。</div>
         <div v-if="editing.kind === 'move' || editing.kind === 'copy'" class="ui-text-muted ui-text-wrap">
-          保留文件正文和包声明。要同步 Java 引用，请在 Java 操作中选择移动当前类型到包或重命名。
+          这项操作会保留文件内容和包声明。要同时更新 Java 引用，请改用 Java 操作中的 "移动当前类型到包" 或 "重命名符号"。
         </div>
       </template>
       <div class="action-group">

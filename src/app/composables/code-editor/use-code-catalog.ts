@@ -117,17 +117,17 @@ export function useCodeCatalog(sources: ShallowRef<CodeEditorSources | null>) {
   }
   async function readSource(source: CodeFileRoot, path: string, optional: boolean) {
     const result = (await queryCodeDocuments(source.sessionId, [relativePathFromRoot(source.modRoot, path)]))[0]!;
-    if (!roots.value.includes(source)) throw new AppError('引用已变化，请重新打开文件，' + path);
+    if (!roots.value.includes(source)) throw new AppError('引用已变化，请重新打开文件：' + path);
     if (result.kind === 'text') return result.text;
     if (result.kind === 'problem') {
       if (optional && result.diagnostic.code === 'text.missing') return null;
       throw new AppError(result.diagnostic.message, { cause: result.diagnostic });
     }
-    throw new AppError((result.kind === 'binary' ? '该文件为二进制内容' : '引用正文超过 4 MiB') + '，' + path);
+    throw new AppError((result.kind === 'binary' ? '该文件为二进制内容' : '引用的文件超过 4 MiB') + '：' + path);
   }
   async function readReference(path: string) {
     const source = reference(path);
-    if (!source) throw new AppError('文件已不在当前引用范围内，' + path);
+    if (!source) throw new AppError('文件已不在当前引用范围内：' + path);
     return (await readSource(source, path, false))!;
   }
   const scripts = {
@@ -141,7 +141,7 @@ export function useCodeCatalog(sources: ShallowRef<CodeEditorSources | null>) {
       for (const root of roots.value) {
         const file = joinRootRelativePath(root.modRoot, relative).replaceAll('\\', '/');
         const source = live(file) ?? (await readSource(root, file, true));
-        if (epoch !== generation.value) throw new AppError('来源已变化，请重新查找脚本，' + name);
+        if (epoch !== generation.value) throw new AppError('脚本来源已变化，请重新查找：' + name);
         if (source !== null) return { file, source };
       }
       return null;

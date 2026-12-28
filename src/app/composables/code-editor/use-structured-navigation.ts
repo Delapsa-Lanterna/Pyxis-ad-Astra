@@ -4,6 +4,7 @@ import { AppError } from '@/shared/lib/errors';
 import { sourceOffset } from '@/shared/runtime/text-content';
 import { codeDocumentLocation, structuredEditorLabel } from './code-document-location';
 import { prepareCodeSave } from './code-save';
+import { codeFileIssue } from './use-code-file-actions';
 import type { useCodeLanguage } from './use-code-language';
 import type { useTextFiles } from '@/app/composables/text-file-editing/use-text-files';
 
@@ -30,8 +31,8 @@ export function useStructuredNavigation(
     const content = file.document.content.value;
     const offset = sourceOffset(content, file.document.state.value.selection.main.head);
     const checkSource = () => {
-      if (file.problem.value || file.pendingPath.value || file.session.hasPendingExternalValue.value)
-        throw new AppError('请先处理当前文件的路径或外部变化');
+      const issue = codeFileIssue(file);
+      if (issue) throw new AppError(issue);
     };
     busy.value = true;
     try {

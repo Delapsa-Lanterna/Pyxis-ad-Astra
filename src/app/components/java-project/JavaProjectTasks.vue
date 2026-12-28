@@ -30,7 +30,7 @@
     </template>
     <FieldHints v-if="snapshot.error" :warning="snapshot.error.message" />
     <div v-if="compact || project.outputShown.value" class="ui-layout-grid ui-layout-stretch">
-      <p v-if="snapshot.locations.length >= 500" class="ui-text-muted ui-text-reset">显示前 500 个位置，完整输出见任务日志。</p>
+      <p v-if="snapshot.locations.length >= 500" class="ui-text-muted ui-text-reset">只显示前 500 个位置。完整输出请查看任务日志。</p>
       <section v-for="[path, group] in project.locations.value" :key="path" class="ui-layout-shrink">
         <h4 class="code-result-file ui-text-path" :title="group.entries[0]!.path">{{ group.label }} · {{ group.entries.length }}</h4>
         <button
@@ -49,7 +49,7 @@
         </button>
       </section>
       <pre ref="output" class="java-project-output ui-code ui-text-wrap" @scroll="followOutput">{{
-        snapshot.output || '当前没有操作输出'
+        snapshot.output || '这个任务没有输出'
       }}</pre>
       <span v-if="snapshot.logPath" class="ui-text-muted ui-text-small ui-text-path ui-text-wrap">任务日志 · {{ snapshot.logPath }}</span>
     </div>

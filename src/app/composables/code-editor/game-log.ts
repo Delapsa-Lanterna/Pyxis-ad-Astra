@@ -35,7 +35,7 @@ export function acceptLogChunk(previous: GameLogTail | undefined, chunk: GameLog
 
 export function decodeLog(tail: GameLogTail, encoding: string) {
   const start = tail.clippedLine ? tail.bytes.indexOf(10) + 1 : 0;
-  if (tail.clippedLine && !start) return { text: '', problem: '保留范围内仅有被截断的长行，等待下一行。' };
+  if (tail.clippedLine && !start) return { text: '', problem: '日志末尾有超长行，最近 128 KiB 内没有换行。正在等待下一行。' };
   try {
     const decoder = new TextDecoder(encoding, { fatal: true });
     // The next read can complete a trailing character while the writer is still active.

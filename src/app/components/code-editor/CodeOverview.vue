@@ -41,10 +41,10 @@ const statistics = computed(() => [
   { label: '未保存文件', value: props.files.filter((file) => file.dirty.value).length },
   { label: '只读文件', value: props.files.filter((file) => file.readOnly).length },
   { label: '引用来源', value: props.sources?.sources.filter((source) => source.readOnly).length ?? 0 },
-  { label: '分析源码根', value: props.sources?.analysisRoots.length ?? 0 },
+  { label: 'Java 分析的源码目录', value: props.sources?.analysisRoots.length ?? 0 },
   { label: 'Java 分析', value: props.status },
   { label: 'Java 源码文件', value: props.engineering?.snapshot.value?.sourceCount ?? 0 },
-  { label: '错误 (已分析打开文件)', value: props.diagnostics.filter((entry) => entry.severity === 'error').length },
-  { label: '警告 (已分析打开文件)', value: props.diagnostics.filter((entry) => entry.severity === 'warning').length },
+  { label: '打开文件中的错误', value: props.diagnostics.filter((entry) => entry.severity === 'error').length },
+  { label: '打开文件中的警告', value: props.diagnostics.filter((entry) => entry.severity === 'warning').length },
 ]);
 </script>

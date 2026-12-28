@@ -12,7 +12,7 @@
       :input-props="{ 'aria-label': '筛选大纲' }"
       @keydown.enter="first"
     />
-    <p v-if="stale" class="ui-text-muted" role="status">上次大纲 · 待更新</p>
+    <p v-if="stale" class="ui-text-muted" role="status">文件已变化，仍显示上次的大纲</p>
     <p v-else-if="!entries.length" class="ui-text-muted">{{ status }}</p>
     <p v-else-if="!filtered.length" class="ui-text-muted">没有匹配项</p>
     <CodeRows ref="rows" :items="filtered" :height="26" class="ui-content-fill" v-slot="{ item: entry }">

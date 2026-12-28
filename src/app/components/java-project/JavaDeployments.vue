@@ -1,7 +1,7 @@
 <template>
   <FieldRow v-if="build" readonly label="最近成功任务">
     <span class="ui-text-path ui-text-wrap"
-      >{{ build.task }} · {{ build.milliseconds.toFixed(0) }} ms · {{ build.inputsChanged ? '输入已变化' : '任务完成' }}</span
+      >{{ build.task }} · {{ build.milliseconds.toFixed(0) }} ms · {{ build.inputsChanged ? '需要重新构建' : '任务完成' }}</span
     >
     <template #hint><FieldHints v-if="project.buildWarning.value" :warning="project.buildWarning.value" /></template>
   </FieldRow>
@@ -14,7 +14,7 @@
       :input-props="{ 'aria-label': '部署目标', role: 'combobox' }"
       :options="targets.map((value) => ({ label: value, value }))"
       :render-label="renderCodeLabel"
-      placeholder="选择游戏加载 JAR"
+      placeholder="选择目标 JAR"
     />
     <template #actions
       ><n-button size="small" :loading="checking" :disabled="!target || checking || project.busy.value" @click="refresh"
@@ -25,8 +25,8 @@
       <p v-if="checking && !state" role="status" class="ui-text-muted ui-text-reset">正在核对文件…</p>
       <FieldHints v-else-if="problem" :danger="problem" />
       <div v-else-if="state" class="ui-text-wrap">
-        <FieldHints v-if="!state.declared" warning="当前主 JAR 未列入 mod_info.json 的 jars 数组。" />
-        <p v-else class="ui-text-muted ui-text-reset">mod_info.json 已声明该加载路径</p>
+        <FieldHints v-if="!state.declared" warning="当前主 JAR 未列入 mod_info.json 的 jars 数组。部署不会把它加到加载列表中。" />
+        <p v-else class="ui-text-muted ui-text-reset">mod_info.json 已列出这个 JAR</p>
         <div class="ui-code">{{ state.target.path }}</div>
         <div v-if="state.target.fingerprint" class="ui-text-small ui-text-muted">
           目标文件 {{ state.bytes }} 字节 · {{ state.target.fingerprint }}
@@ -59,7 +59,7 @@
         <FieldHints v-if="state.changedArtifacts.includes(artifact.id)" warning="构建产物已被修改或移除，请重新构建。" />
         <FieldHints
           v-else-if="normalizeFsPath(artifact.path) === normalizeFsPath(state.target.path)"
-          description="构建产物直接位于所选目标路径。"
+          description="构建结果已经写在这个位置。"
         />
         <FieldHints v-else-if="state.target.fingerprint === artifact.fingerprint" description="产物与目标文件内容一致。" />
         <FieldHints v-else-if="state.target.fingerprint" warning="产物与目标文件内容不同。" />
@@ -68,7 +68,9 @@
   </FieldRow>
   <FieldRow v-if="state?.history.length" readonly label="部署历史">
     <details class="ui-layout-shrink ui-text-wrap">
-      <summary>本次会话 {{ state.history.length }} 次 · 最近 {{ new Date(state.history[0]!.timestamp).toLocaleString() }}</summary>
+      <summary>
+        本次打开项目后共 {{ state.history.length }} 条记录 · 最近 {{ new Date(state.history[0]!.timestamp).toLocaleString() }}
+      </summary>
       <p v-for="entry in state.history" :key="entry.id" class="ui-text-muted ui-text-reset">
         #{{ entry.id }} · {{ new Date(entry.timestamp).toLocaleString() }} · {{ entry.label }}
       </p>

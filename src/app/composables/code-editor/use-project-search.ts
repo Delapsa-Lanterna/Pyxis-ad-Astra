@@ -220,7 +220,7 @@ export function useProjectSearch(host: Pick<ReturnType<typeof useCodeEditorWindo
       });
       review.value = false;
       search(true);
-      message.value = '已修改 ' + request.files.length + ' 个草稿，共 ' + amount + ' 处，可一次撤销';
+      message.value = '已在 ' + request.files.length + ' 个文件中替换 ' + amount + ' 处，尚未保存。可一次撤销。';
     } catch (error) {
       review.value = false;
       problem.value = errorDiagnosticOf(error).message;

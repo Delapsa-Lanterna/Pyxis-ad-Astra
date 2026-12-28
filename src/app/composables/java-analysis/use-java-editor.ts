@@ -414,7 +414,7 @@ export function useJavaEditor(
       return file ? writeTextContent(file.document.content.value) : undefined;
     });
     if (!current()) return;
-    if (!found || javaPath(found.file)) throw new AppError('当前源码与类路径中找不到声明：' + name);
+    if (!found || javaPath(found.file)) throw new AppError('在源码和依赖中找不到声明：' + name);
     const { file, source } = found;
     const result = await sessionRequest(() => inspectJavaEditor(file, 0, 'document', source), 2);
     if (!current()) return;
@@ -504,7 +504,7 @@ export function useJavaEditor(
     }
     if (document && host.documents.includes(document)) {
       if (location.source !== undefined && writeTextContent(document.document.content.value) !== location.source)
-        throw new AppError('脚本内容已变化，请重新定位，' + location.file);
+        throw new AppError('脚本内容已变化，请重新定位：' + location.file);
       host.activate(document.path.value, temporary);
       if (!location.range) return document;
       const offset = displayOffset(document.document.content.value, location.range.start),

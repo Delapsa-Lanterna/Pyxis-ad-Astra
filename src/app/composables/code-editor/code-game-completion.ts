@@ -44,7 +44,9 @@ export function describeChoice(target: GameTarget, item: GameChoice) {
     gameLabel(target) + ' · ' + label,
     item.summary,
     '来源 · ' + item.owner.label,
-    record ? (item.owner === record.source ? '' : record.source.label + ' · ') + record.relative + (record.draft ? ' · 本窗草稿' : '') : '',
+    record
+      ? (item.owner === record.source ? '' : record.source.label + ' · ') + record.relative + (record.draft ? ' · 本窗口未保存的修改' : '')
+      : '',
     item.covered.length ? '覆盖 · ' + item.covered.join('、') : '',
   ]
     .filter(Boolean)

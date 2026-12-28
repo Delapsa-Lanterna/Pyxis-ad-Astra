@@ -374,7 +374,7 @@ it.each(['not_started', 'session_unknown', 'session_closed'])(
     expect(analysis.isReady()).toBe(false);
     expect(analysis.canQuery.value).toBe(false);
     expect(analysis.current.value).toBeUndefined();
-    expect(analysis.problem.value).toContain('重试');
+    expect(analysis.problem.value).toContain('重试分析');
     expect(api.problem.value).toBe('');
     expect(api.retained.value).toBe(false);
     expect(api.ready.value).toBe(false);
@@ -1179,7 +1179,9 @@ it('filters direct siblings from a verified project and switches to live diagnos
   const scans = () => mocks.inspect.mock.calls.filter(([, , purpose]) => purpose === 'diagnostics').length;
   expect(scans()).toBe(1);
   expect(problems.matches.value.map((item) => item.message)).toEqual(['Current', 'Asset', 'Sibling']);
-  expect(problems.status.value).toContain('同级源码');
+  expect(problems.status.value).toContain('当前目录');
+  expect(problems.status.value).toContain('项目检查');
+  expect(problems.status.value).toContain('当前配置');
   await problems.setScope('project');
   expect(problems.matches.value).toHaveLength(5);
   await problems.setScope('directory');

@@ -172,7 +172,7 @@ export async function codeWorkspace({ launch, fixture, options, check, artifacts
   });
   await check('outside sources keep text editing and source-root Java starts one shared JVM', async () => {
     await tree.getByText('Outside.java', { exact: true }).dblclick();
-    await page.getByRole('status').filter({ hasText: '源码根之外' }).waitFor();
+    await page.getByRole('status').filter({ hasText: '不在 Java 分析的源码目录中' }).waitFor();
     assert.equal((await management()).instances, 0);
     await main.evaluate(() =>
       Reflect.get(globalThis, '__TAURI_INTERNALS__').invoke('manage_java_analysis', {

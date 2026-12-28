@@ -139,5 +139,5 @@ it('shows the effective draft for a configuration projectile and keeps every dec
   expect(ids).toEqual(['shot', 'changed', 'drafting']);
   const choice = data.choices.get('changed')!;
   expect(choice.record).toBe(draft);
-  expect(describeChoice('projectile', choice)).toContain('changed.proj · 本窗草稿');
+  expect(describeChoice('projectile', choice)).toContain('changed.proj · 本窗口未保存的修改');
 });

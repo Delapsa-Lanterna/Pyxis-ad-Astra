@@ -39,12 +39,12 @@ export function useCodeReading(
               : project.catalog.roots.value.find(
                   (source) => source.readOnly && normalizeFsPath(source.modRoot) === normalizeFsPath(tab.reference!),
                 )?.modRoot;
-          if (!root) throw new AppError('引用已移除，' + tab.reference);
+          if (!root) throw new AppError('引用已移除：' + tab.reference);
           const path = joinRootRelativePath(root, tab.path).replaceAll('\\', '/');
           let source: string | undefined;
           if (tab.reference !== null) {
             const reference = project.catalog.reference(path);
-            if (reference?.modRoot !== root) throw new AppError('文件的引用来源已变化，' + path);
+            if (reference?.modRoot !== root) throw new AppError('文件的引用来源已变化：' + path);
             source = await project.catalog.readReference(path);
           }
           const result = await host.preload(path, source);
@@ -117,8 +117,8 @@ export function useCodeReading(
     } catch (error) {
       const decision = await feedback.choose({
         title: '未能保存代码编辑器布局',
-        content: errorDiagnosticOf(error).message + '\n本次跳过后，下次打开仍使用上次保存的布局和文件位置。',
-        choices: [{ label: '跳过布局并关闭', value: 'skip', type: 'warning' }],
+        content: errorDiagnosticOf(error).message + '\n如果跳过，下次打开时仍使用上次保存的布局和文件位置。',
+        choices: [{ label: '跳过保存布局并关闭', value: 'skip', type: 'warning' }],
         cancelText: '返回编辑器',
       });
       if (decision !== 'skip') throw error;

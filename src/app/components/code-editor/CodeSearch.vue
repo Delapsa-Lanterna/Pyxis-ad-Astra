@@ -80,10 +80,10 @@
     <span v-if="problem" class="ui-notice" role="alert">{{ problem }}</span>
     <CodeSkippedFiles :progress="progress" />
     <details v-if="progress.problems.length" class="ui-text-small ui-content-scroll">
-      <summary>{{ progress.problems.length }} 份读取失败</summary>
+      <summary>{{ progress.problems.length }} 个文件读取失败</summary>
       <p v-for="issue in progress.problems" :key="issue.path" class="ui-text-wrap">{{ issue.path }} · {{ issue.message }}</p>
     </details>
-    <p v-if="!options.term" class="ui-text-muted">输入关键词，优先查找已打开的正文。引用和 Core 只读。</p>
+    <p v-if="!options.term" class="ui-text-muted">输入关键词即可搜索。已打开的文件按编辑器中的内容搜索。引用的 Mod 和 Core 只读。</p>
     <CodeRows v-else ref="list" class="ui-content-fill" :items="results.rows" :height="26" v-slot="{ item: { group, hit, heading } }">
       <div v-if="heading" class="code-hit-row ui-control-row">
         <n-checkbox
@@ -106,7 +106,7 @@
         </button>
       </div>
       <div v-else-if="!hit" class="ui-text-muted ui-text-small ui-text-path ui-text-truncate" :title="group.file.path">
-        {{ group.draft ? '草稿 · ' : group.file.source.readOnly ? '只读 · ' : '' }}{{ group.file.source.label }} /
+        {{ group.draft ? '未保存 · ' : group.file.source.readOnly ? '只读 · ' : '' }}{{ group.file.source.label }} /
         {{ group.file.relative }}
       </div>
       <div v-else class="code-hit-row ui-control-row">

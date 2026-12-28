@@ -22,7 +22,7 @@ export const problemLabel = (issue: CodeProblem) =>
   (levels.find((item) => item.value === issue.severity)?.label ?? '提示') +
   ' · 行 ' +
   issue.line +
-  (issue.column ? ', 列 ' + issue.column : '') +
+  (issue.column ? '，列 ' + issue.column : '') +
   ' · ' +
   issue.message;
 function problemOrder() {
@@ -98,16 +98,16 @@ export function useCodeProblems(
     if (directory.value) {
       if (scanDirectory.value && analysis.scanning.value) return '正在检查 Java 源码';
       const coverage = directoryReport.value
-        ? '项目检查的同级源码 · 仅 Java'
+        ? '当前目录 · Java 项目检查结果' + (supplemental?.issues.value.length ? '和当前配置' : '')
         : scanDirectory.value
-          ? '同级已打开的 Java 文件 · 刷新可检查未打开源码'
-          : '同级已分析标签与当前配置';
+          ? '当前目录中已打开的 Java 文件 · 刷新后可检查未打开的源码'
+          : '当前目录中已分析的 Java 文件和当前配置';
       if (supplemental?.pending.value) return coverage + ' · 正在检查当前文件';
-      if (!directoryReport.value && scopeIssues.value.some(stale)) return coverage + ' · 上次诊断待更新';
+      if (!directoryReport.value && scopeIssues.value.some(stale)) return coverage + ' · 文件已变化，仍显示上次的诊断';
       return coverage;
     }
     const coverage = scope.value === 'open' ? '已打开的 Java 源码 · 配置仅检查当前文件' : '';
-    const state = supplemental?.pending.value ? '正在检查当前文件' : scopeIssues.value.some(stale) ? '上次诊断 · 待更新' : '';
+    const state = supplemental?.pending.value ? '正在检查当前文件' : scopeIssues.value.some(stale) ? '文件已变化，仍显示上次的诊断' : '';
     return [coverage, state].filter(Boolean).join(' · ');
   });
   const empty = computed(() => {

@@ -62,7 +62,7 @@ export function useCodeSymbols(host: ReturnType<typeof useCodeEditorWindow>, ena
                     name: symbol.name,
                     detail,
                     keywords: detail + ' ' + symbol.kind,
-                    hint: (draft ? '草稿 · ' : file.source.readOnly ? '只读 · ' : '') + '第 ' + symbol.line + ' 行',
+                    hint: (draft ? '未保存 · ' : file.source.readOnly ? '只读 · ' : '') + '第 ' + symbol.line + ' 行',
                     run: () => host.analysis.visit({ file: file.path, range: symbol.range }),
                   });
                 }
@@ -84,9 +84,9 @@ export function useCodeSymbols(host: ReturnType<typeof useCodeEditorWindow>, ena
             items.value = entries;
             const messages: string[] = [];
             if (entries.length === limit) messages.push('已显示前 ' + limit + ' 项');
-            if (progress.large.length) messages.push('轻量或超限文件 ' + progress.large.length + ' 份');
+            if (progress.large.length) messages.push('已跳过 ' + progress.large.length + ' 个过大或含超长行的文件');
             const first = progress.problems[0];
-            if (first) messages.push(progress.problems.length + ' 份读取失败，' + first.path + ' · ' + first.message);
+            if (first) messages.push(progress.problems.length + ' 个文件读取失败：' + first.path + ' · ' + first.message);
             const catalogProblem = host.project.catalog.problem(request.scope);
             if (catalogProblem) messages.push(catalogProblem);
             problem.value = messages.join('，');

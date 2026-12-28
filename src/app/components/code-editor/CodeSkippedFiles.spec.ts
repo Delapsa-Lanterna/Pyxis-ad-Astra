@@ -22,9 +22,9 @@ it('shows each skipped path once across the size and binary boundary and resets 
     expect(rows()).toHaveLength(1);
     expect(next().attributes('disabled')).toBeDefined();
     all.push(...rows());
-    expect(all).toEqual([...large.map((path) => path + ' · 超过 4 MiB'), ...binary.map((path) => path + ' · 二进制')]);
+    expect(all).toEqual([...large.map((path) => path + ' · 超过 4 MiB'), ...binary.map((path) => path + ' · 二进制文件')]);
     await wrapper.setProps({ progress: { large: [], binary: ['D:/new.wav'], processed: 1, problems: [] } });
-    expect(rows()).toEqual(['D:/new.wav · 二进制']);
+    expect(rows()).toEqual(['D:/new.wav · 二进制文件']);
     expect(wrapper.find('button').exists()).toBe(false);
   } finally {
     wrapper.unmount();

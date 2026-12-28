@@ -18,10 +18,7 @@
         ></FieldRow
       >
       <template v-if="snapshot.mode === 'gradle'">
-        <FieldHints
-          v-if="snapshot.mode === 'gradle' && snapshot.stale"
-          warning="构建配置尚未读取或已变化。请点击同步项目配置，读取源码目录、依赖和构建任务。"
-        />
+        <FieldHints v-if="snapshot.mode === 'gradle' && snapshot.stale" warning="请先同步项目配置，更新源码目录、依赖和构建任务。" />
 
         <FieldRow v-if="snapshot.sources.length" readonly label="源码目录"
           ><div class="ui-layout-grid">
@@ -126,7 +123,7 @@
             type="textarea"
             size="small"
             :autosize="{ minRows: 1, maxRows: 4 }"
-            placeholder="其他任务路径或参数，每行一项，原样传给 Gradle"
+            placeholder="每行填写一个任务路径或参数，内容会原样传给 Gradle"
             :input-props="{ 'aria-label': 'Gradle 任务参数' }"
         /></FieldRow>
       </template>
@@ -209,7 +206,7 @@ const selectedTasks = computed(() => snapshot.value?.tasks.filter((task) => task
 const taskEmptyMessage = computed(() => {
   const project = snapshot.value!;
   if (project.active && project.operation?.kind === 'sync') return '正在读取项目任务，请稍候。';
-  if (project.stale) return '任务列表尚未加载或需要更新，请点击同步项目配置。';
+  if (project.stale) return '请先同步项目配置，更新任务列表。';
   return project.tasks.length ? '没有匹配的任务，请调整搜索内容。' : '已读取项目配置，当前项目没有可用任务。';
 });
 const taskOptions = computed(() =>

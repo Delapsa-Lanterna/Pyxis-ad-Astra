@@ -7,7 +7,7 @@
       <n-button size="tiny" :disabled="(page + 1) * size >= total" aria-label="未搜索文件下一页" @click="page++">下一页</n-button>
     </div>
     <p v-for="path in large" :key="path" class="ui-text-path ui-text-wrap">{{ path }} · 超过 4 MiB</p>
-    <p v-for="path in binary" :key="path" class="ui-text-path ui-text-wrap">{{ path }} · 二进制</p>
+    <p v-for="path in binary" :key="path" class="ui-text-path ui-text-wrap">{{ path }} · 二进制文件</p>
   </details>
 </template>
 

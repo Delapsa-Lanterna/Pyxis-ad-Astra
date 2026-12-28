@@ -213,7 +213,7 @@ const items = computed(() => matches.value.items);
 const empty = computed(() => {
   if (current.value.document && !file.value) return '请先打开文件';
   if (current.value.prefix === ':') return '请输入 1 到 ' + file.value!.document.state.value.doc.lines + ' 之间的行号，可追加列号';
-  if (current.value.prefix === '@' && file.value?.document.lightweight.value) return '轻量显示已暂停大纲';
+  if (current.value.prefix === '@' && file.value?.document.lightweight.value) return '文件中有超长行，已暂停显示大纲';
   if (quick.value && !query.value) return '当前位置没有可用修复或生成操作';
   return '没有匹配项';
 });

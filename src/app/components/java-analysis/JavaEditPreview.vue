@@ -3,13 +3,14 @@
     <div class="action-group">
       <strong>{{ actions.title.value }}</strong>
       <span>{{ plan.files.length }} 个文件 · {{ items.length }} 处修改</span>
+      <span v-if="actions.canApply.value" class="ui-text-muted">应用后可一次撤销，保存时才写入文件</span>
       <span v-if="plan.affectedTypes?.length" class="ui-text-muted">本次只修改 Java 源码，配置和字符串中的类名需手动更新</span>
-      <span v-if="plan.purpose === 'implement'" class="ui-text-muted">生成方法骨架，请按插件逻辑填写方法体</span>
-      <span v-if="actions.stale.value" class="ui-notice" role="status">来源已变化，请重新生成预览</span>
+      <span v-if="plan.purpose === 'implement'" class="ui-text-muted">请按插件逻辑补全新方法的方法体</span>
+      <span v-if="actions.stale.value" class="ui-notice" role="status">源码或工程已变化，请重新预览</span>
     </div>
     <slot v-if="plan.affectedTypes?.length" name="configuration" :type-name="plan.affectedTypes" />
     <template v-if="plan.parameters?.length">
-      <span class="ui-text-muted">按新顺序排列参数。修改范围为当前工程中已解析的声明与调用，请另外核对外部使用者。</span>
+      <span class="ui-text-muted">调整参数顺序后，请预览声明和调用处的改动。工程外的调用和未识别的引用需要手动核对。</span>
       <div v-for="(id, index) in actions.order.value" :key="id" class="action-group">
         <span class="ui-content-fill ui-text-path ui-text-wrap">{{ index + 1 }} · {{ plan.parameters[id] }}</span>
         <n-button
@@ -52,7 +53,7 @@
       :disabled="actions.stale.value || !actions.complete.value"
       :loading="actions.preparing.value"
       @click="run(actions.confirmImports)"
-      >接纳导入选择</n-button
+      >预览导入修改</n-button
     >
     <div v-if="items.length > size" class="action-group">
       <n-button size="tiny" :disabled="!page" @click="page--">上一页</n-button>

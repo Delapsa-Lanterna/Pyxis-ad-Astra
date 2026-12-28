@@ -201,7 +201,7 @@ export async function verifyJavaQueries(page, output) {
   await editor.locator('.code-problem-scope').click();
   await editor.getByText('当前目录', { exact: true }).click();
   const diagnostics = editor.locator('.code-problem-list');
-  await diagnostics.getByText(/项目检查的同级源码/).waitFor();
+  await diagnostics.getByText(/当前目录 · Java 项目检查结果/).waitFor();
   assert.equal(await diagnostics.getByRole('button', { name: /示例警告/ }).count(), 1);
   await editor.locator('.code-problem-scope').click();
   await editor.getByText('Java 项目', { exact: true }).click();
@@ -248,7 +248,7 @@ export async function verifyJavaQueries(page, output) {
   await editor.locator('.code-editor-status').filter({ hasText: '行 3，列 7' }).waitFor();
   const method = surface.getByRole('button', { name: 'Orbit.run() · 1 处引用', exact: true });
   await method.click();
-  await editor.getByRole('button', { name: /行 1, 列 7 · 调用 · Library.value/ }).waitFor();
+  await editor.getByRole('button', { name: /行 1，列 7 · 调用 · Library.value/ }).waitFor();
   assert.match(await status.innerText(), /行 3，列 7/);
   await surface.press('Control+a');
   const copied = await surface.evaluate((el) => {
@@ -259,7 +259,7 @@ export async function verifyJavaQueries(page, output) {
   assert.equal(copied.replaceAll('\r\n', '\n'), source.replaceAll('\r\n', '\n') + ' ');
   await surface.press('Shift+F8');
   await editor.getByRole('button', { name: '查看 run 的 1 处引用', exact: true }).click();
-  await editor.getByRole('button', { name: /行 1, 列 7 · 调用 · Library.value/ }).waitFor();
+  await editor.getByRole('button', { name: /行 1，列 7 · 调用 · Library.value/ }).waitFor();
   for (const [key, label] of /** @type {const} */ ([
     ['Alt+F12', '预览声明'],
     ['Control+F12', '查找实现'],
@@ -479,11 +479,11 @@ async function verifyReferenceWindow(page, editor) {
   if (await show.count()) await show.click();
   await editor.getByRole('button', { name: '查看 shots 的 1024 处引用' }).click();
   const results = editor.locator('.code-results-content[aria-label="诊断与引用"]');
-  const declaration = results.getByRole('button', { name: /行 2, 列 6 · 声明/ });
+  const declaration = results.getByRole('button', { name: /行 2，列 6 · 声明/ });
   await declaration.waitFor();
   assert.ok((await results.locator('.code-result-entry').count()) < 100);
   await declaration.press('End');
-  const end = results.getByRole('button', { name: /行 1027, 列 5 · 写入/ });
+  const end = results.getByRole('button', { name: /行 1027，列 5 · 写入/ });
   await end.waitFor();
   assert.equal(await end.evaluate((el) => el === el.ownerDocument.activeElement), true);
   await end.press('Home');

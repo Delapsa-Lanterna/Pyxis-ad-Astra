@@ -12,7 +12,7 @@
     @update:show="!$event && !applying && (review = false)"
   >
     <div class="dialog-body ui-content-column">
-      <p role="status">{{ total }} 处候选 · 已选 {{ selected }} 处。确认后生成关联草稿，可以一起撤销或保存。</p>
+      <p role="status">共 {{ total }} 处匹配 · 已选 {{ selected }} 处。替换后可一次撤销，保存时才写入文件。</p>
       <CodeSkippedFiles :progress="progress" />
       <div class="ui-content-scroll code-review" ref="list">
         <div v-for="{ group, hit } of pageItems" :key="group.file.key + ':' + hit.from">

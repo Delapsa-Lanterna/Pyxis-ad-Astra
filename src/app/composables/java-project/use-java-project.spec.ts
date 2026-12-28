@@ -310,6 +310,8 @@ it('cancels an outstanding output confirmation and releases its waiter', async (
   const building = mounted.value.build();
   await flushPromises();
   expect(mocks.choose).toHaveBeenCalledOnce();
+  expect(mocks.choose.mock.calls[0]![0].title).toMatch(/可能.*覆盖/);
+  expect(mocks.choose.mock.calls[0]![0].content).toContain('M:/sample/jars/sample.jar');
   await mounted.value.settle();
   await building;
   decide('build');
@@ -627,6 +629,8 @@ it('names the exact reviewed versions, separates unsaved inputs and confirms eac
   expect(value.buildWarning.value).toBe('');
   dirty.value = ['m:/sample/src/Change.java'];
   expect(value.buildWarning.value).toContain('未保存');
+  expect(value.buildWarning.value).toContain('先保存');
+  expect(value.buildWarning.value).toContain('重新构建');
   dirty.value = ['M:/sample/build.gradle'];
   value.snapshot.value!.build!.inputsChanged = true;
   mocks.choose.mockResolvedValueOnce(null);
@@ -639,6 +643,8 @@ it('names the exact reviewed versions, separates unsaved inputs and confirms eac
   expect(prompt.title).toBe('恢复上一版 Java 产物？');
   expect(prompt.content).toMatch(/#17.*\n150 字节 · before\n.*sample.jar\n覆盖 160 字节 · after/);
   expect(prompt.content).not.toContain('未保存');
+  expect(prompt.content).toContain('文件历史');
+  expect(prompt.content).toContain('当前文件');
   expect(saved).not.toHaveBeenCalled();
   mocks.choose.mockResolvedValueOnce('deploy');
   await value.deploy(key, target);

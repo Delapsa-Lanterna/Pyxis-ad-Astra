@@ -34,8 +34,8 @@ function read(doc: FieldDocument, selection: Omit<EntityRecordSelection, 'core'>
 }
 
 function tableLocation(doc: FieldDocument, fields: CsvFields, point?: CsvPoint): Location {
-  if (!point?.id || !point.path) throw new AppError('请将光标放在有 ID 的数据行单元格中');
-  if (point.shadowed) throw new AppError('同名列覆盖了这一格，请选择该行最后一列同名字段');
+  if (!point?.id || !point.path) throw new AppError('请把光标放在有 ID 的数据行里');
+  if (point.shadowed) throw new AppError('有多个同名列，请选择最右边的同名列');
   const { id, path: field, value } = point,
     table = fields.table!;
   return {
@@ -79,7 +79,7 @@ export function codeDocumentLocation(doc: FieldDocument, offset: number): Locati
       const rows = await read(doc, { id: id || undefined, tables: {}, files: { [kind]: [] } });
       const relative = normalizeFsPath(doc.relative);
       const row = rows.find((item) => item.kind === 'file' && normalizeFsPath(item.relPath) === relative);
-      if (row?.kind !== 'file') throw new AppError('未找到与此路径和 ID 一致的配置，请检查文件位置及来源');
+      if (row?.kind !== 'file') throw new AppError('找不到路径和 ID 都匹配的配置，请检查文件位置和引用来源');
       return { kind: 'file', entityKind: kind, id: row.id, relPath: row.relPath };
     },
   };

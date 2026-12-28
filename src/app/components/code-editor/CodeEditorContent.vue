@@ -307,7 +307,7 @@
       <template #text>
         <div v-if="active" class="code-text-area ui-layout-row ui-layout-stack ui-layout-contained">
           <p v-if="!active.readOnly && active.path.value.endsWith('.java') && !analysis.supports(active)" class="ui-notice" role="status">
-            当前文件位于分析源码根之外：{{ project?.analysisRoots.value.join('，') || '当前项目没有 src 源码目录' }}
+            这个文件不在 Java 分析的源码目录中。当前范围：{{ project?.analysisRoots.value.join('，') || '尚未设置源码目录' }}
           </p>
           <TextEditorSurface
             class="ui-content-fill"
@@ -724,7 +724,7 @@ const outlineStatus = computed(() =>
       ? '当前文件没有类或方法'
       : analysis.status.value
     : active.value?.document.lightweight.value
-      ? '轻量显示已暂停大纲'
+      ? '文件中有超长行，已暂停显示大纲'
       : '当前文件没有可定位的条目',
 );
 function locateSymbol(range: CodeSymbol['range']) {

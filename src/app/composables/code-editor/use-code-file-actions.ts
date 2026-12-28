@@ -33,6 +33,13 @@ type ScriptPlan = { kind: 'script'; template: GameTemplate; target: string; name
 type Host = ReturnType<typeof useTextFiles>;
 type Project = ReturnType<typeof useCodeProject>;
 export const codeFileParent = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
+export function codeFileIssue(file: Host['documents'][number], modified = false) {
+  const path = file.path.value;
+  if (file.problem.value) return (file.problem.value.code === 'text.missing' ? '找不到文件：' : '文件读取失败：') + path;
+  if (file.session.hasPendingExternalValue.value) return '文件已在外部修改，请先核对内容：' + path;
+  if (file.pendingPath.value) return '新路径尚未保存，请先保存或撤销：' + path;
+  return modified ? '有未保存的修改，请先保存或撤销：' + path : '';
+}
 export function useCodeFileActions(
   host: Host,
   project: Project,
@@ -69,7 +76,7 @@ export function useCodeFileActions(
   function createScript(request: CodeScriptRequest) {
     if (editing.value || applying.value) throw new AppError('请先完成代码窗口中正在进行的文件操作');
     if (host.isDisposed() || !owner.value) throw new AppError('当前项目不可编辑');
-    if (!roots.value.length) throw new AppError('请先在代码总览中设置项目的 Java 源码根');
+    if (!roots.value.length) throw new AppError('请先在代码总览的工程配置中设置 Java 源码目录');
     begin('java');
     template.value = request.template;
     link.value = request;
@@ -185,20 +192,15 @@ export function useCodeFileActions(
   function localIssue(item: CodeFilePreview) {
     const { operation } = item.request;
     for (const file of affected(conflicts(item))) {
-      if (
-        host.modified(file) ||
-        file.pendingPath.value ||
-        file.session.hasPendingExternalValue.value ||
-        file.session.savingStatus.value ||
-        file.problem.value
-      )
-        return '请先处理此文件的修改或读取问题 ' + file.path.value;
+      if (file.session.savingStatus.value) return '正在保存，请稍候：' + file.path.value;
+      const problem = codeFileIssue(file, host.modified(file));
+      if (problem) return problem;
       if (
         'target' in operation &&
         pathBelongsToRoot(file.path.value, absolute(operation.target)) &&
         !(operation.kind === 'move' && pathBelongsToRoot(file.path.value, absolute(operation.source)))
       )
-        return '目标文件已打开 ' + file.path.value;
+        return '请先关闭已打开的目标文件：' + file.path.value;
     }
     return '';
   }
@@ -216,6 +218,14 @@ export function useCodeFileActions(
       }
     } else for (const path of item.files) reservations.add(absolute(path));
     const script = generated.value;
+    const done =
+      operation.kind === 'move'
+        ? codeFileParent(normalizeRelPath(operation.source)) === codeFileParent(normalizeRelPath(operation.target))
+          ? '已重命名'
+          : '已移动'
+        : operation.kind === 'copy'
+          ? '已复制'
+          : '已' + labels[operation.kind];
     let committed = false;
     try {
       if (script) {
@@ -227,7 +237,7 @@ export function useCodeFileActions(
         [...reservations].map((path) => ({ sessionId, modRoot, path })),
         async () => {
           const pending = (await mainPendingPaths()).find((path) => overlaps(paths, path));
-          if (pending) throw new AppError('请先处理主窗口中的修改 ' + pending);
+          if (pending) throw new AppError('主窗口中有未保存的修改，请先保存或撤销：' + pending);
           const problem = localIssue(item);
           if (problem || host.isDisposed() || preview.value !== item) throw new AppError(problem || '文件操作已失效，请重新预览');
           await beginSavedWrite(
@@ -248,11 +258,11 @@ export function useCodeFileActions(
         if (opened?.diagnostic) feedback.error(opened.diagnostic, '已新建文件，打开失败');
         if (script && link.value) complete([{ path: absolute(script.target), javaType: script.name, diagnostic: null }]);
       } else await project.reveal(absolute(operation.target), true);
-      feedback.success('已完成' + (operation.kind === 'copy' ? '复制' : labels[operation.kind]) + '，可从文件历史撤销');
+      feedback.success(done + '，可在文件历史中撤销');
     } catch (error) {
       if (committed) {
         if (script && link.value) complete([]);
-        feedback.error(error, '文件已写入，接纳变化失败' + (script ? ' · ' + script.target : ''));
+        feedback.error(error, done + '，窗口刷新失败 · ' + (operation.kind === 'delete' ? operation.source : operation.target));
       } else {
         message.value = formatError(error);
         preview.value = undefined;

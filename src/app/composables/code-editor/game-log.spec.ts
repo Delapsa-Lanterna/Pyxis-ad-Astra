@@ -39,7 +39,12 @@ describe('bounded game log', () => {
     expect(state.bytes.length).toBe(8);
     expect(decodeLog(state, 'utf-8').text).toBe('new\n');
     state = acceptLogChunk(state, chunk(11, 'a', false, 10, true));
-    expect(decodeLog(state, 'utf-8').problem).toContain('长行');
+    const clipped = decodeLog(state, 'utf-8');
+    expect(clipped.problem).toContain('长行');
+    expect(clipped.problem).toContain('下一行');
+    expect(clipped.text).toBe('');
+    state = acceptLogChunk(state, chunk(15, '\nok\n', true, 10, true));
+    expect(decodeLog(state, 'utf-8')).toEqual({ text: 'ok\n', problem: '' });
     state = acceptLogChunk(state, chunk(4, 'next'));
     expect(decodeLog(state, 'utf-8').text).toBe('next');
     state = acceptLogChunk(state, { ...chunk(0, ''), cursor: null });

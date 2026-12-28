@@ -7,34 +7,34 @@ import type { JavaEditorFiles } from './java-editor-files';
 import type { useJavaEditor } from './use-java-editor';
 
 const conflictLabels: Record<string, string> = {
-  binary_override_contract: '该方法实现了依赖库中的方法约定，无法共同改名',
+  binary_override_contract: '这个方法覆写了依赖库中的方法。无法同时修改库中的声明，请保留原名',
   field_name_collision: '所属类型已存在同名字段',
   inherited_field_collision: '继承关系中存在同名字段',
   local_name_collision: '变量作用范围内已存在同名变量',
   record_component_collision: '记录类型已存在同名成员',
-  method_signature_collision: '所属类型已存在同名且参数相同的方法',
+  method_signature_collision: '所属类型中已有同名且参数类型相同的方法',
   type_file_collision: '目标源码文件已存在',
-  rename_binding: '改名会改变已有字段或类型引用指向的声明',
+  rename_binding: '改名后，现有引用会指向其他字段或类型',
   rename_override: '改名会改变父类或接口中的方法覆写关系',
-  method_binding_changed: '修改会改变已有调用的方法选择',
+  method_binding_changed: '修改后，现有调用会指向另一个方法',
   edit_compilation_changed: '修改会引入新的编译错误，请检查类型选择与源码',
   edit_comments_changed: '修改会影响原有注释，请手动调整',
   extract_selection: '请选择一段完整的表达式，提取方法也可选中同一代码块内连续的语句',
-  extract_order: '无法在原位之前安全计算选区，请选择完整的表达式或提取方法',
-  extract_flow: '选区会改变外部变量或控制流，请缩小范围或将写入留在调用处',
-  extract_output: '选区声明的变量仍在外部使用，请将声明留在调用处',
+  extract_order: '提取为局部变量可能改变求值顺序，请选择完整的表达式或改用提取方法',
+  extract_flow: '选中的代码会修改外部变量或改变执行流程，请缩小选区或把赋值留在原方法中',
+  extract_output: '选区外仍在使用这里声明的变量。请把声明留在原方法中',
   invalid_identifier: '请输入有效的 Java 标识符',
   move_package_name: '请输入有效的目标包名，例如 data.scripts.weapons',
   move_top_level: '请打开与文件同名且只声明一个顶层类型的 Java 文件',
   move_same_package: '当前类型已在该包中',
-  move_package_path: '请先在同一源码根下新建目标包目录，并核对名称与大小写',
+  move_package_path: '请先在同一个源码目录下创建目标包，核对包名和大小写',
   move_visibility: '移动会引入编译错误，请检查包内可见性和相关导入',
   move_binding: '移动可能改变类型、成员或覆写关系，请先检查同名类型与继承关系',
-  signature_target: '请将光标放在当前工程中普通方法的名称上，至少需要两个固定参数',
-  signature_order: '参数顺序需要包含原方法的全部参数且各出现一次',
-  signature_effect: '调用中存在可能改变求值顺序的实参，请先将其提取为局部变量',
+  signature_target: '请把光标放在当前工程的方法名上。方法至少需要两个固定参数',
+  signature_order: '请保留所有参数，每个参数只能出现一次',
+  signature_effect: '调整参数可能改变求值顺序，请先把调用处的实参提取为局部变量',
   signature_override: '调整会影响继承关系，请检查父类与实现类中的同名方法',
-  signature_reference: '该方法被用作方法引用，请先检查对应的函数接口并改用显式调用',
+  signature_reference: '代码中使用了方法引用，请检查对应的函数式接口并改用显式调用',
   signature_comments: '参数或实参中有注释，请先核对它们与各参数的对应关系',
   import_name_conflict: '同名类型已存在，请在源码中使用完整限定名',
   no_import_at_cursor: '请将光标放在需要导入的类型或静态调用的类名上',
@@ -175,7 +175,7 @@ export function useJavaEdits(
     const extracting = purpose === 'extractLocal' || purpose === 'extractMethod';
     if (accept) {
       if (stale.value || origin.value !== file || (prompt.value ? !canSubmit.value : !complete.value))
-        throw new AppError('来源已变化，请返回原文件重新预览');
+        throw new AppError('源码或工程已变化，请返回原文件重新预览');
     } else {
       cancel();
       position = file.document.state.value.selection.main.from;
@@ -236,7 +236,7 @@ export function useJavaEdits(
     try {
       await applyEdits({ files: captured.files }, async () => {
         const checked = await analysis.assist('validate', undefined, null, {}, captured.revision);
-        if (!checked || stale.value) throw new AppError('预览来源已变化，请重新生成修改', { action: 'code-refactor' });
+        if (!checked || stale.value) throw new AppError('源码或工程已变化，请重新预览', { action: 'code-refactor' });
       });
       plan.value = null;
       origin.value = null;

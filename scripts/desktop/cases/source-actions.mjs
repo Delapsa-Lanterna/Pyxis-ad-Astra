@@ -139,7 +139,7 @@ export async function sourceActions(context) {
       }, 'rename preview');
       return preview;
     };
-    const accept = page.getByRole('button', { name: '接纳整批修改', exact: true });
+    const accept = page.getByRole('button', { name: '应用全部修改', exact: true });
     /** @param {string} name */
     const applyRename = async (name) => {
       await accept.click();
@@ -192,8 +192,8 @@ export async function sourceActions(context) {
       await page.getByRole('button', { name: '整理导入', exact: true }).click();
       await page.locator('.code-analysis-results .n-select').click();
       await page.getByText('java.util.List', { exact: true }).click();
-      await page.getByRole('button', { name: '接纳导入选择', exact: true }).click();
-      await page.getByRole('button', { name: '接纳整批修改', exact: true }).click();
+      await page.getByRole('button', { name: '预览导入修改', exact: true }).click();
+      await page.getByRole('button', { name: '应用全部修改', exact: true }).click();
       await until(async () => (await surface.innerText()).includes('import java.util.List;'), 'import draft accepted');
       assert.equal(await readFile(file, 'utf8'), original);
       await reset();

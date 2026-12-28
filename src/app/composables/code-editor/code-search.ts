@@ -50,7 +50,7 @@ function substitute(replacement: string, match: RegExpMatchArray) {
   return replacement.replace(/\$(?:[$&]|\d{1,2}|<[^>]+>)|\\[nrt\\]/g, (token) => {
     const value = capture(token);
     length += value.length;
-    if (length > 4 * 1024 * 1024) throw new Error('单次替换展开过长，请缩小搜索范围');
+    if (length > 4 * 1024 * 1024) throw new Error('一处替换的内容过长，请缩短替换文字或调整正则表达式');
     return value;
   });
 }
