@@ -172,6 +172,30 @@ describe('CsvRowDetails', () => {
     initializeSettingsStore(createSettingsFixture());
   });
 
+  // Product requirement: the shared list control must never replace the fixed field names with a generic label.
+  it.each(EDIT_MODES)('keeps Tags and Hints distinct in the weapon row details in %s mode', (mode) => {
+    const { tables } = activateProject();
+    useSettingsStore().setEditMode(mode);
+    const target = { sessionId: 'sess-1', modRoot: 'M:/mod', table: 'weapons' as const };
+    tables.switchTab(target.modRoot, target.table);
+    const data = { id: 'probe', tags: 'sample_bp', hints: 'PD' };
+    tables.applyTableIndex(
+      target,
+      csvTableIndex([{ rowKey: 'probe', isComment: false, data }], { table: 'weapons', header: Object.keys(data), totalRows: 1 }),
+    );
+    tables.selectRowByKey(target, 'probe');
+    const rows = mountPane().findAll('.schema-preview-row');
+    for (const [key, label, token] of [
+      ['tags', 'Tags 标签', 'sample_bp'],
+      ['hints', 'Hints 提示', 'PD'],
+    ] as const) {
+      const matched = rows.filter((row) => row.get('.schema-preview-label').attributes('title')?.split('\n')[0] === key);
+      expect(matched).toHaveLength(1);
+      expect(matched[0]!.get('.schema-preview-label').text()).toBe(label);
+      expect(matched[0]!.get('.schema-preview-tag').text()).toBe(token);
+    }
+  });
+
   it('renders the display id and module label of the selected row', async () => {
     activateProject();
     const tables = useCsvEditorStore();

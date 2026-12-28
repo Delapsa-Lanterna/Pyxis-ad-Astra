@@ -86,6 +86,17 @@ describe('ship built-in source reads', () => {
       projectile: { id: 'chaingun_shot' },
     });
   });
+  // Product requirement: failures must name the exact "Hints 提示" field that the author can find in the ship table.
+  it('names the failed Hints field without losing available built-in weapons', async () => {
+    mocks.queryJointCandidate.mockImplementation(async (root: JointEditRoot) => {
+      if (root.kind === 'ship') throw new Error('舰船表读取失败');
+      return weaponJointFixture();
+    });
+    const read = await querySpecShipWeaponSources(shipJointFixture().root, { builtInWeapons: { A: 'good' } });
+    expect(read.diagnostic).toContain('Hints 提示');
+    expect(read.diagnostic).toContain('舰船表读取失败');
+    expect(read.weapons.good!.spec).toMatchObject({ id: 'chaingun' });
+  });
   it('returns per-weapon failures alongside available equipment and missing records', async () => {
     mocks.queryJointCandidate.mockImplementation(async (root: JointEditRoot) => {
       if (root.kind === 'ship') return shipJointFixture();

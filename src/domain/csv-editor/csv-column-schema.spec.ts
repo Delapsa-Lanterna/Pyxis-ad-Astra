@@ -113,6 +113,7 @@ describe('control classification', () => {
     expect(csvColumnControlLabel('boolean')).toBe('布尔');
     expect(csvColumnControlLabel('enum')).toBe('枚举');
     expect(csvColumnControlLabel('reference')).toBe('引用');
+    // This names the control shared by tags, hints and uiTags. CsvRowDetails must use the bilingual schema labels for fields.
     expect(csvColumnControlLabel('tags')).toBe('标签');
     expect(csvColumnControlLabel('multi')).toBe('多值');
     expect(csvColumnControlLabel('path-image')).toBe('图片路径');
