@@ -18,7 +18,7 @@ export function useWriteRecoveryWindow(feedback: Pick<AppFeedback, 'error'>, clo
       let active = true;
       let release: (() => void) | undefined;
       const failed = (error: unknown) => {
-        if (active) feedback.error(error, '接收中断核对通知失败');
+        if (active) feedback.error(error, '无法自动更新检查结果，请手动刷新');
       };
       void listenWriteRecoveryAcknowledged(store.acknowledged, failed)
         .then((stop) => {
@@ -63,7 +63,7 @@ export function useWriteRecoveryReview(modRoot: string) {
     problem.value = formatError(error);
     page.value = null;
     store.reportProblem(modRoot, problem.value);
-    feedback.error(error, '核对中断写入失败');
+    feedback.error(error, '检查文件失败');
   }
 
   async function load(input?: WriteRecoveryQuery, history: number[] = [], stale = false) {
@@ -78,7 +78,7 @@ export function useWriteRecoveryReview(modRoot: string) {
           page.value = status;
           previous.value = history;
           problem.value = '';
-        } else feedback.info('当前目录已没有待核对的中断记录。');
+        } else feedback.info('这个 Mod 没有待检查的文件。');
         store.accept(modRoot, status);
       },
       error: (error) => {
@@ -112,7 +112,7 @@ export function useWriteRecoveryReview(modRoot: string) {
       if (!current()) return;
       if (!status.pending) {
         store.acknowledged(reviewId);
-        feedback.success('已确认核对结果，允许新的写入。当前文件保持原样。');
+        feedback.success('现在可以继续保存了。文件保持原样。');
       }
     } catch (error) {
       if (!current()) return;

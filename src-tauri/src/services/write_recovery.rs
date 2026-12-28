@@ -47,7 +47,7 @@ impl RecoveryRoot {
 
     fn expire(&self) -> AppError {
         self.expired.store(true, Ordering::Release);
-        AppError::message("session.root_changed", "项目目录已更换，请重新启动核对会话")
+        AppError::message("session.root_changed", "项目目录已更换，请重新打开项目并检查文件")
     }
 
     pub(crate) fn ensure_current(&self, path: &str) -> AppResult<()> {

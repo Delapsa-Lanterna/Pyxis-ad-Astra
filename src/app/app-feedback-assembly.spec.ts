@@ -403,7 +403,7 @@ describe('feedback diagnostics, file authorization and actions', () => {
       }),
     );
     wrapper = mount({ render: messages.error.mock.lastCall![0] });
-    expect(wrapper.findAll('button').map((button) => button.text())).toEqual(['核对中断写入']);
+    expect(wrapper.findAll('button').map((button) => button.text())).toEqual(['检查文件']);
     await wrapper.get('button').trigger('click');
     expect(useWriteRecoveryStore().selectedRoot).toBe(accepting ? 'M:/mod' : null);
     expect(mocks.open).not.toHaveBeenCalled();

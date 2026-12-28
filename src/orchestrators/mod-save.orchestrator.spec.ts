@@ -422,7 +422,7 @@ describe('Mod save coordination', () => {
       own.save.mockRejectedValueOnce(
         new AppError('blocked', { code: 'recovery.pending', location: { path: root, line: null, column: null } }),
       );
-      vi.mocked(output.fileActions).mockReturnValue([{ label: '核对中断写入', type: 'warning', run: review }]);
+      vi.mocked(output.fileActions).mockReturnValue([{ label: '检查文件', type: 'warning', run: review }]);
       vi.mocked(output.choose).mockImplementationOnce(async () => {
         wire.active = 'b';
         return 'review';
@@ -430,7 +430,7 @@ describe('Mod save coordination', () => {
       await coordinator.saveCurrentMod();
       const result = vi.mocked(output.choose).mock.calls[0]![0];
       expect(result.waitForFocusReturn).toBe(true);
-      expect(result.choices.map((choice) => choice.label)).toEqual(['核对中断写入']);
+      expect(result.choices.map((choice) => choice.label)).toEqual(['检查文件']);
       expect(dialogText(result)).toContain(root);
       expect(output.fileActions).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ path: root }), 'error', 'recovery.pending');
       expect(review).toHaveBeenCalledOnce();
@@ -453,14 +453,14 @@ describe('Mod save coordination', () => {
         new AppError('blocked', { code: 'recovery.pending', location: { path, line: null, column: null } }),
       );
     editor('other.txt').save.mockRejectedValueOnce(new Error('write failed'));
-    vi.mocked(output.fileActions).mockReturnValue([{ label: '核对中断写入', type: 'warning', run: review }]);
+    vi.mocked(output.fileActions).mockReturnValue([{ label: '检查文件', type: 'warning', run: review }]);
     vi.mocked(output.choose).mockImplementationOnce(async (options) => {
-      await selectDialogOption(options, '核对目录', 'M:/a/nested');
+      await selectDialogOption(options, '要检查的 Mod', 'M:/a/nested');
       return 'review';
     });
     await coordinator.saveCurrentMod();
     const result = vi.mocked(output.choose).mock.calls[0]![0];
-    expect(result.choices.map((choice) => choice.label)).toEqual(['核对中断写入', '打开文件', '重试失败项 (1)']);
+    expect(result.choices.map((choice) => choice.label)).toEqual(['检查文件', '打开文件', '重试失败项 (1)']);
     expect(output.fileActions).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ path: 'M:/a/nested' }),
       'error',

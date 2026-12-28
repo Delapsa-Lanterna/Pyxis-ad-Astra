@@ -123,7 +123,7 @@ describe('window-owned feedback', () => {
       consumers[0]!.error({ code: 'recovery.pending', message: 'blocked', location: { path: root, line: null, column: null } });
       await flushPromises();
       const action = [...document.querySelectorAll<HTMLButtonElement>('.n-message button')].find(
-        (button) => button.textContent?.trim() === '核对中断写入',
+        (button) => button.textContent?.trim() === '检查文件',
       );
       expect(action).toBeDefined();
       action!.click();

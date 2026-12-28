@@ -2,7 +2,7 @@
   <n-modal
     :show="true"
     preset="dialog"
-    title="核对中断写入"
+    title="检查文件"
     :show-icon="false"
     class="app-dialog"
     :closable="busy !== 'acknowledging'"
@@ -23,14 +23,14 @@
       </div>
       <p v-if="problem" role="alert">{{ problem }}</p>
       <template v-if="page">
-        <p v-if="changed" class="ui-notice" role="alert">文件或记录已变化，请重新核对当前结果。</p>
-        <p v-if="page.operation === 'unsupported'" role="alert">当前版本无法读取该记录。请使用兼容的星界罗盘版本核对后再继续写入。</p>
+        <p v-if="changed" class="ui-notice" role="alert">检查期间文件或记录有变化，请重新检查。</p>
+        <p v-if="page.operation === 'unsupported'" role="alert">当前版本无法读取上次的操作记录。请使用兼容的星界罗盘版本。</p>
         <template v-else-if="page.operation === 'damaged'">
-          <p role="alert">中断记录损坏，无法列出受影响的文件。请先自行检查这个 Mod 的内容。</p>
-          <p>清除后将无法再次查看这条记录。确认只会解除写入暂停，保留当前文件，也保留原件和暂存内容。</p>
+          <p role="alert">上次操作的记录已损坏，无法列出受影响的文件。请先检查这个 Mod 的文件。</p>
+          <p>清除后可以继续保存，不会更改文件。清除的记录无法找回。</p>
         </template>
         <template v-else>
-          <p>这个 Mod 暂停写入，仍可查看文件。确认只会解除写入暂停，保留当前文件，也保留原件和暂存内容。需要补写的内容请另行提交。</p>
+          <p>上次操作中断。请检查哪些修改需要重新保存。确认后可以继续保存，不会更改文件。</p>
           <div class="action-group" role="status">
             <strong>共 {{ page.summary.total }} 项</strong>
             <span v-for="(label, state) in states" :key="state">{{ label }} {{ page.summary[state] }}</span>
@@ -45,11 +45,11 @@
             :start="page.offset + 1"
             class="recovery-files ui-content-scroll ui-control-border"
             tabindex="0"
-            aria-label="中断写入的文件和目录"
+            aria-label="上次操作涉及的文件和文件夹"
           >
             <li v-for="file in page.files" :key="file.index">
-              <strong>{{ states[file.state] }}</strong>
-              <span v-if="file.directory"> · 目录</span>
+              <strong>{{ outcome(file) }}</strong>
+              <span v-if="file.directory"> · 文件夹</span>
               <p v-if="file.oldPath">
                 原路径 <code class="ui-code">{{ file.oldPath }}</code>
               </p>
@@ -57,27 +57,28 @@
                 <template v-if="file.oldPath">新路径 </template><code class="ui-code">{{ file.path }}</code>
               </p>
               <p v-if="file.originalPath">
-                移交的原件 <code class="ui-code">{{ file.originalPath }}</code>
+                {{ file.directory ? '原文件夹现在位于' : '原文件现在位于' }} <code class="ui-code">{{ file.originalPath }}</code>
               </p>
               <p v-if="file.stagedPath">
-                暂存位置 <code class="ui-code">{{ file.stagedPath }}</code>
+                {{ file.directory ? '临时文件夹' : '临时文件' }} <code class="ui-code">{{ file.stagedPath }}</code>
               </p>
-              <p v-if="file.reason">
-                {{ commandErrorCopy(file.reason) }} <code class="ui-code ui-text-muted">{{ file.reason }}</code>
-              </p>
-              <details v-if="file.beforeHash || file.afterHash || file.actualHash || file.oldActualHash">
-                <summary>查看校验值</summary>
+              <p v-if="file.reason">{{ commandErrorCopy(file.reason) ?? '无法检查这一项，请查看详情。' }}</p>
+              <details v-if="file.reason || file.beforeHash || file.afterHash || file.actualHash || file.oldActualHash">
+                <summary>查看详情</summary>
+                <p v-if="file.reason">
+                  原因代码 <code class="ui-code">{{ file.reason }}</code>
+                </p>
                 <p v-if="file.beforeHash">
-                  写入前 <code class="ui-code">{{ file.beforeHash }}</code>
+                  操作前的校验值 <code class="ui-code">{{ file.beforeHash }}</code>
                 </p>
                 <p v-if="file.afterHash">
-                  计划写入 <code class="ui-code">{{ file.afterHash }}</code>
+                  预期校验值 <code class="ui-code">{{ file.afterHash }}</code>
                 </p>
                 <p v-if="file.actualHash">
-                  当前 <code class="ui-code">{{ file.actualHash }}</code>
+                  当前校验值 <code class="ui-code">{{ file.actualHash }}</code>
                 </p>
                 <p v-if="file.oldActualHash">
-                  原路径当前 <code class="ui-code">{{ file.oldActualHash }}</code>
+                  原路径下的校验值 <code class="ui-code">{{ file.oldActualHash }}</code>
                 </p>
               </details>
             </li>
@@ -94,7 +95,7 @@
           :disabled="!!busy"
           :loading="busy === 'acknowledging'"
           @click="confirm"
-          >{{ page.operation === 'damaged' ? '清除损坏记录并允许写入' : '已核对，允许写入' }}</n-button
+          >{{ page.operation === 'damaged' ? '清除记录并恢复保存' : '我已检查，恢复保存' }}</n-button
         >
       </div>
     </template>
@@ -103,16 +104,33 @@
 <script setup lang="ts">
 import { useWriteRecoveryReview } from '@/app/composables/use-write-recovery';
 import { commandErrorCopy } from '@/shared/lib/error-messages';
+import type { WriteRecoveryFile } from '@/shared/types';
 
 const props = defineProps<{ modRoot: string }>();
 const { page, previous, changed, problem, busy, refresh, next, back, close, confirm } = useWriteRecoveryReview(props.modRoot);
-const operations = { write: '写入', undo: '撤销', redo: '重做', damaged: '记录损坏', unsupported: '记录版本不兼容' };
+const operations = { write: '修改文件', undo: '撤销', redo: '重做', damaged: '记录损坏', unsupported: '记录版本不兼容' };
 const states = {
-  after: '已写入',
-  before: '未写入',
-  unchanged: '内容相同',
+  after: '符合预期',
+  before: '保持原状',
+  unchanged: '前后相同',
   changed: '已有其他改动',
-  intermediate: '中间状态',
+  intermediate: '只完成了一部分',
   unknown: '无法判断',
 };
+
+function outcome(file: WriteRecoveryFile) {
+  if (file.state !== 'before' && file.state !== 'after') return states[file.state];
+  const done = file.state === 'after';
+  if (file.afterHash === null) return done ? '已删除' : '未删除';
+  if (file.beforeHash === null) return done ? '已创建' : '未创建';
+  if (file.oldPath) {
+    if (!done) return '仍在原路径';
+    const change =
+      file.path.slice(0, file.path.lastIndexOf('/') + 1) === file.oldPath.slice(0, file.oldPath.lastIndexOf('/') + 1)
+        ? '已改名'
+        : '已移至新路径';
+    return file.beforeHash === file.afterHash ? change : change + '，内容已更新';
+  }
+  return done ? '已更新' : '未更新';
+}
 </script>

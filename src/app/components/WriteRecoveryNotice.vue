@@ -1,20 +1,20 @@
 <template>
   <div v-if="entry" class="ui-notice" role="status">
-    <span v-if="entry.problem" class="ui-text-wrap">无法核对上次写入。{{ entry.problem }}</span>
+    <span v-if="entry.problem" class="ui-text-wrap">无法检查上次操作。{{ entry.problem }}</span>
     <span v-else
-      >上次写入中断，已暂停写入。仍可查看文件。<template v-if="entry.total">共 {{ entry.total }} 项。</template></span
+      >上次操作中断。这个 Mod 仍可查看，暂时无法保存。<template v-if="entry.total">共 {{ entry.total }} 项。</template></span
     >
     <n-select
       v-if="options.length > 1"
       class="recovery-mod"
       size="small"
-      aria-label="选择待核对的 Mod"
+      aria-label="选择要检查的 Mod"
       :value="entry.modRoot"
       :options="options"
       @update:value="selected = $event"
     />
     <code v-else class="recovery-mod ui-code ui-text-truncate" :title="entry.modRoot">{{ entry.modRoot }}</code>
-    <n-button size="small" @click="store.open(entry.modRoot)">核对中断写入</n-button>
+    <n-button size="small" @click="store.open(entry.modRoot)">检查文件</n-button>
   </div>
 </template>
 <script setup lang="ts">

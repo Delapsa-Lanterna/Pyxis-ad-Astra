@@ -30,7 +30,7 @@ export function createWindowFeedback(
       if (code === 'recovery.pending')
         return [
           {
-            label: '核对中断写入',
+            label: '检查文件',
             type: 'warning',
             run: () => {
               if (accepting()) recovery.open(reference.path);

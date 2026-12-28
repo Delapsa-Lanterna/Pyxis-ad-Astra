@@ -396,7 +396,7 @@ export function createModSaveCoordinator(feedback: WindowFeedback, closing: () =
         const fileOptions = [...files.keys()].map((label) => ({ label, value: label }));
         const selected = ref(fileOptions[0]?.value ?? '');
         const choices: ChooseOptions['choices'] = [];
-        if (reviews.size) choices.push({ label: '核对中断写入', value: 'review', type: 'warning' });
+        if (reviews.size) choices.push({ label: '检查文件', value: 'review', type: 'warning' });
         if (files.size) choices.push({ label: '打开文件', value: 'open' });
         if (retry.length) choices.push({ label: '重试失败项 (' + retry.length + ')', value: 'retry', type: 'primary' });
         const choice = await feedback.choose({
@@ -420,7 +420,7 @@ export function createModSaveCoordinator(feedback: WindowFeedback, closing: () =
                     item.diagnostic ? appendFileReferenceLocation(formatError(item.diagnostic), reference) : '保存已取消。',
                   );
                 }),
-              reviews.size > 1 ? dialogSelect('核对目录', selectedRoot, roots) : null,
+              reviews.size > 1 ? dialogSelect('要检查的 Mod', selectedRoot, roots) : null,
               files.size > 1 ? dialogSelect('定位文件', selected, fileOptions) : null,
             ),
           choices,
