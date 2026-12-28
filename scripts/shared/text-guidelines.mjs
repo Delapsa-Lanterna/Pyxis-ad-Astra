@@ -1,3 +1,5 @@
+import ts from 'typescript';
+import { parse } from '@vue/compiler-dom';
 import { stripRustCommentsAndStrings, stripRustTestBlocks } from './rust-source.mjs';
 
 const CJK = '\\p{Script=Han}';
@@ -34,7 +36,8 @@ function extractCandidates(rel, text) {
   const extension = rel.slice(rel.lastIndexOf('.'));
   if (extension === '.md') return [{ start: 0, text: text.replace(/```[\s\S]*?```|`[^`]*`/g, mask), strictOuter: true }];
   if (extension === '.json') return jsonValueCandidates(text);
-  if (extension === '.vue') return vueCandidates(text);
+  if (extension === '.vue' || extension === '.html') return markupCandidates(text, extension === '.vue');
+  if (extension === '.ts' || extension === '.js' || extension === '.mjs') return scriptCandidates(text);
   return quotedCandidates(text);
 }
 
@@ -46,7 +49,7 @@ function jsonValueCandidates(text) {
   for (const match of text.matchAll(/"([^"\\]+)"\s*:\s*"((?:\\.|[^"\\])*)"/gu)) {
     const start = match.index ?? 0;
     candidates.push({
-      start: start + match[0].indexOf(/** @type {string} */ (match[2])),
+      start: start + match[0].length - 1 - /** @type {string} */ (match[2]).length,
       text: /** @type {string} */ (match[2]),
       strictOuter: visibleKey.test(/** @type {string} */ (match[1])),
     });
@@ -54,48 +57,56 @@ function jsonValueCandidates(text) {
   return candidates;
 }
 
-/** @param {string} text @returns {TextCandidate[]} */
-function vueCandidates(text) {
-  const scriptStart = text.indexOf('<script');
-  const template = scriptStart < 0 ? text : text.slice(0, scriptStart);
+/** @param {string} text @param {number} [base] @returns {TextCandidate[]} */
+function scriptCandidates(text, base = 0) {
+  if (!/[\p{Script=Han}“”‘’（）]/u.test(text)) return [];
+  const source = ts.createSourceFile('visible.ts', text, ts.ScriptTarget.Latest, true);
+  /** @type {TextCandidate[]} */
   const candidates = [];
-  let cursor = 0;
-  let tagStart = -1;
-  let quote = '';
-  for (let index = 0; index < template.length; index += 1) {
-    const character = template[index];
-    if (tagStart < 0) {
-      if (character === '<') tagStart = index;
-      continue;
+  /** @param {import('typescript').Node} node */
+  function visit(node) {
+    if (ts.isStringLiteral(node) || ts.isTemplateLiteralToken(node)) {
+      // A set of characters used by the line breaker is data, even when it contains restricted punctuation.
+      if (ts.isStringLiteral(node) && /^[\p{P}\p{S}]+$/u.test(node.text)) {
+        const call = node.parent;
+        const owner = ts.isCallExpression(call) && call.expression.getText(source) === 'Array.from' ? call.parent : call;
+        if (ts.isNewExpression(owner) && owner.expression.getText(source) === 'Set') return;
+      }
+      const start = node.getStart(source) + 1;
+      const end = node.end - (node.kind === ts.SyntaxKind.TemplateHead || node.kind === ts.SyntaxKind.TemplateMiddle ? 2 : 1);
+      candidates.push({ start: base + start, text: text.slice(start, end).replace(/\\[\s\S]/gu, mask) });
     }
-    if (quote) {
-      if (character === quote && template[index - 1] !== '\\') quote = '';
-      continue;
-    }
-    if (character === '"' || character === "'") {
-      quote = character;
-      continue;
-    }
-    if (character !== '>') continue;
-    const tag = template.slice(tagStart, index + 1);
-    const plain = template.slice(cursor, tagStart).replace(/{{[\s\S]*?}}/g, mask);
-    if (plain.trim()) candidates.push({ start: cursor, text: plain, strictOuter: true });
-    for (const attribute of tag.matchAll(/(?<![:\w-])(?:title|aria-label|alt|placeholder|label|text|content)\s*=\s*(["'])([\s\S]*?)\1/gu)) {
-      candidates.push({
-        start: tagStart + (attribute.index ?? 0) + attribute[0].indexOf(/** @type {string} */ (attribute[2])),
-        text: /** @type {string} */ (attribute[2]),
-        strictOuter: true,
-      });
-    }
-    cursor = index + 1;
-    tagStart = -1;
+    ts.forEachChild(node, visit);
   }
-  const tail = template.slice(cursor).replace(/{{[\s\S]*?}}/g, mask);
-  if (tail.trim()) candidates.push({ start: cursor, text: tail, strictOuter: true });
-  if (scriptStart >= 0)
-    candidates.push(
-      ...quotedCandidates(text.slice(scriptStart)).map((item) => ({ ...item, start: item.start + scriptStart, strictOuter: false })),
-    );
+  visit(source);
+  return candidates;
+}
+
+/** @param {string} text @param {boolean} sfc @returns {TextCandidate[]} */
+function markupCandidates(text, sfc) {
+  /** @type {TextCandidate[]} */
+  const candidates = [];
+  /** @param {import('@vue/compiler-dom').RootNode | import('@vue/compiler-dom').TemplateChildNode} node */
+  function visit(node) {
+    if (node.type === 2) candidates.push({ start: node.loc.start.offset, text: node.loc.source, strictOuter: true });
+    if (node.type === 5) candidates.push(...scriptCandidates(node.content.loc.source, node.content.loc.start.offset));
+    if (node.type === 1) {
+      if (node.tag === 'style') return;
+      if (node.tag === 'script') {
+        for (const child of node.children) candidates.push(...scriptCandidates(child.loc.source, child.loc.start.offset));
+        return;
+      }
+      for (const prop of node.props) {
+        if (prop.type === 7 && prop.exp) candidates.push(...scriptCandidates(prop.exp.loc.source, prop.exp.loc.start.offset));
+        if (prop.type !== 6 || !prop.value) continue;
+        const { source, start } = prop.value.loc;
+        const quoted = /^['"]/u.test(source);
+        candidates.push({ start: start.offset + Number(quoted), text: quoted ? source.slice(1, -1) : source, strictOuter: true });
+      }
+    }
+    if (node.type === 0 || node.type === 1) for (const child of node.children) visit(child);
+  }
+  visit(parse(text, { parseMode: sfc ? 'sfc' : 'html' }));
   return candidates;
 }
 
@@ -118,6 +129,16 @@ function quotedCandidates(text) {
 
 /** @param {string} rel @param {string} source @param {TextCandidate} candidate @param {string[]} failures */
 function scanCandidate(rel, source, candidate, failures) {
+  let previous = '';
+  let start = 0;
+  for (const end of candidate.text.matchAll(/[。！？\n\r]/gu)) {
+    const stop = end.index + 1;
+    const sentence = candidate.text.slice(start, stop).trimStart();
+    if (sentence === previous && /\p{Script=Han}/u.test(sentence) && !sentence.includes(MASK_CHAR))
+      report(rel, source, candidate.start + stop - sentence.length, 'text.repeated-sentence', '相邻两句完全相同，请删除重复提示', failures);
+    previous = sentence;
+    start = stop;
+  }
   for (const match of candidate.text.matchAll(BANNED_PUNCTUATION)) {
     report(
       rel,

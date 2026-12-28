@@ -125,7 +125,7 @@ describe('settings limit controls', () => {
       expect(button.props('tertiary')).toBe(false);
       expect(button.attributes('aria-pressed')).toBe('true');
     }
-    expect(section.text()).toContain('操作涉及非原版文件时显示全部提示，全部文件属于原版时按所选级别显示；警告和错误仍写入日志。');
+    expect(section.text()).toContain('只操作原版文件时，按所选级别显示提示。操作涉及 Mod 文件时，显示全部提示。警告和错误仍记入日志。');
     wrapper.unmount();
   });
   it('keeps the color draft at its declared string output', async () => {
@@ -156,7 +156,7 @@ describe('settings limit controls', () => {
     expect(wrapper.find('.color-picker-palette .field-description').exists()).toBe(true);
     await wrapper
       .findAll('button')
-      .find((button) => button.text() === '重置为默认配置')!
+      .find((button) => button.text() === '恢复默认设置')!
       .trigger('click');
     expect(color.props('modelValue')).toBe(useSettingsStore().customAccent);
     expect(wrapper.find('.color-picker-palette .field-description').exists()).toBe(false);
@@ -171,7 +171,7 @@ describe('settings limit controls', () => {
     const select = config.get('select');
     await config
       .findAll('button')
-      .find((button) => button.text() === '重置为默认配置')!
+      .find((button) => button.text() === '恢复默认设置')!
       .trigger('click');
     expect(logUi.reset).toHaveBeenCalledOnce();
     expect(config.text()).toContain('本次运行已停止记录');
@@ -185,10 +185,10 @@ describe('settings limit controls', () => {
       .trigger('click');
     expect(logUi.refresh).toHaveBeenCalledTimes(2);
     expect(select.findAll('option').map((option) => option.text())).toEqual([
-      '详细（DEBUG）',
-      '常规（INFO）',
-      '警告（WARNING）',
-      '错误（ERROR）',
+      '详细 (DEBUG)',
+      '常规 (INFO)',
+      '警告 (WARNING)',
+      '错误 (ERROR)',
     ]);
     for (const level of APP_LOG_LEVELS) {
       await select.setValue(JSON.stringify(level));
@@ -220,11 +220,13 @@ describe('settings limit controls', () => {
     ]);
     expect(useSettingsStore().performanceMonitorEnabled).toBe(false);
     expect(monitor.text()).toContain('修改后重启应用生效');
+    expect(monitor.text()).toContain('未录制');
+    expect(monitor.text()).not.toContain('idle');
     expect(monitor.text()).toContain('已关闭');
     await monitor.get('.n-switch-stub').trigger('click');
     expect(useSettingsStore().performanceMonitorEnabled).toBe(true);
     expect(monitor.text()).toContain('已关闭');
-    expect(monitor.text()).toContain('重启后应用新设置');
+    expect(monitor.text()).toContain('重启后生效');
     expect(
       monitor
         .findAll('.action-group button')
@@ -244,11 +246,11 @@ describe('settings limit controls', () => {
     expect(sections.map((section) => section.get('h3').text()).slice(1, 6)).toEqual(['外观', '字体', '编辑', '缓存限制', '提示时长']);
     const editing = sections[3]!;
     expect(editing.findAll('.field-label').map((label) => label.text())).toEqual([
-      '引用式编辑',
-      '展开字段解析',
+      '引用字段输入方式',
+      '展开字段说明',
       '允许编辑原版',
       '忽略编辑警告',
-      'JSON 原结构保存',
+      '保留 JSON 格式',
     ]);
     expect(useSettingsStore().expandFieldDescriptions).toBe(false);
     await editing.get('.n-switch-stub').trigger('click');
@@ -271,7 +273,7 @@ describe('settings limit controls', () => {
     expect(useSettingsStore().ignoreEditorWarnings).toBe(false);
     useSettingsStore().setStarsectorRoot('D:/fixture');
     await wrapper.vm.$nextTick();
-    expect(sections[0]!.get('.field-description').text()).toBe('已设置: D:/fixture');
+    expect(sections[0]!.get('.field-description').text()).toBe('已设置 D:/fixture');
     const immersive = sections[2]!;
     expect(immersive.findAll('.schema-field > .field-label').map((label) => label.text())).toEqual([
       '界面字体',
@@ -335,10 +337,10 @@ describe('settings limit controls', () => {
     expect(history.text()).toContain('文件保存历史步数');
     expect(history.text()).toContain('编辑撤销步数');
     expect(history.text()).toContain('独立');
-    expect(history.text()).toContain('立即裁剪');
-    expect(config.text().indexOf('日志轮转大小（MiB）')).toBeGreaterThan(config.text().indexOf('日志级别'));
+    expect(history.text()).toMatch(/立即删除.*撤销记录/);
+    expect(config.text().indexOf('日志多大时备份 (MiB)')).toBeGreaterThan(config.text().indexOf('日志级别'));
     expect(config.text()).toContain('日志备份份数');
-    expect(config.text()).toContain('下次轮转');
+    expect(config.text()).toMatch(/下次备份.*删除.*旧备份/);
     const cached = wrapper.findAllComponents(nInputNumber).slice(2, 19);
     expect(cached.map((control) => control.props('value'))).toEqual([
       2048, 64, 1024, 96, 2048, 32, 512, 64, 16, 128, 80, 240, 400, 128, 128, 128, 1024,

@@ -20,12 +20,11 @@ import type { AppLogStatus, PerformanceMonitorStatus } from '@/shared/types';
 export function useSettingsViewModel(changeSource: SettingsSourceChange, onReset?: () => void) {
   const settings = useSettingsStore();
   const feedback = useAppFeedback();
-  const logSizeBytes = ref(0);
-  const logPath = ref('');
   const logStatus = ref<AppLogStatus | null>(null);
-  const formattedLogSize = computed(() => formatBytes(logSizeBytes.value));
+  const logPath = computed(() => logStatus.value?.path ?? '');
+  const formattedLogSize = computed(() => (logStatus.value ? formatBytes(logStatus.value.sizeBytes) : '—'));
   const logDirectory = computed(() => settings.logDirectory ?? logPath.value.replace(/[^\\/]+$/, ''));
-  const logPathHint = computed(() => (logPath.value ? `Log 文件: ${logPath.value}` : 'Log 文件尚未创建。'));
+  const logPathHint = computed(() => (logPath.value ? `日志文件 ${logPath.value}` : '尚未获取日志路径。'));
   const configActions = useAppConfigActions();
   const reads = useQueryReadOwner();
   const monitorStatus = ref<PerformanceMonitorStatus | null>(null);
@@ -120,27 +119,25 @@ export function useSettingsViewModel(changeSource: SettingsSourceChange, onReset
     await reads.consume('log-status', {}, loadLogStatus, {
       ready: (status) => {
         logStatus.value = status;
-        logSizeBytes.value = status.sizeBytes;
-        logPath.value = status.path;
       },
-      error: (error) => feedback.error(error, '读取 log 状态失败'),
+      error: (error) => feedback.error(error, '读取日志状态失败'),
     });
   }
 
   function confirmResetSettings() {
     feedback.confirmDanger({
-      title: '恢复默认配置？',
+      title: '恢复默认设置？',
       content:
-        '工作区资源、外观、字体、编辑偏好、缓存、日志及性能调试设置将恢复默认值。\n\n工作区记录、Mod 内容和已有日志继续保留。\n\n性能监视开关在重启后生效。',
-      actionText: '恢复默认配置',
+        '所有设置都将恢复默认值，包括路径、外观和编辑偏好。\n\n工作区记录、Mod 内容和已有日志继续保留。\n\n性能监视开关在重启后生效。',
+      actionText: '恢复默认设置',
       onConfirm: async () => {
         try {
           if (!(await resetSettings(changeSource))) return;
           if (active) onReset?.();
-          feedback.success('已重置为默认配置');
+          feedback.success('已恢复默认设置');
           if (active) await refreshLogStatus();
         } catch (error) {
-          feedback.error(error, '重置配置失败');
+          feedback.error(error, '恢复默认设置失败');
         }
       },
       cancelText: '取消',
@@ -150,7 +147,7 @@ export function useSettingsViewModel(changeSource: SettingsSourceChange, onReset
   function confirmClearLog() {
     feedback.confirmDanger({
       title: '清空日志？',
-      content: '清空这个日志文件中的全部记录。后续日志仍会继续写入。\n\n' + logPath.value,
+      content: '将清空当前日志文件，保留已有备份。此操作无法撤销。' + (logPath.value ? '\n\n' + logPath.value : ''),
       actionText: '清空日志',
       onConfirm: async () => {
         try {
@@ -158,13 +155,11 @@ export function useSettingsViewModel(changeSource: SettingsSourceChange, onReset
           const status = await clearLog();
           if (active) {
             reads.revoke('consumer', 'log-status');
-            logSizeBytes.value = status.sizeBytes;
-            logPath.value = status.path;
             logStatus.value = status;
           }
-          feedback.success('log 文件已清除');
+          feedback.success('已清空日志');
         } catch (error) {
-          feedback.error(error, '清除 log 文件失败');
+          feedback.error(error, '清空日志失败');
         }
       },
       cancelText: '取消',

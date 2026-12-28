@@ -184,13 +184,13 @@ export function projectShipPanel(
         recordKey: key,
         inheritOnEmpty: true,
         handoff: true,
-        schema: { key: 'descriptionId', type: 'enum', source: 'csv:descriptions.id', label: '皮肤描述引用（空白采用皮肤 ID）' },
+        schema: { key: 'descriptionId', type: 'enum', source: 'csv:descriptions.id', label: '皮肤描述 ID (留空时使用皮肤 ID)' },
       },
       {
         id: 'skin/' + index + '/descriptionPrefix',
         recordKey: key,
         inheritOnEmpty: true,
-        schema: { key: 'descriptionPrefix', type: 'text', label: '皮肤描述前缀（空白继承）' },
+        schema: { key: 'descriptionPrefix', type: 'text', label: '皮肤描述前缀 (留空继承)' },
       },
     );
   }
@@ -472,7 +472,7 @@ export function projectShipPanel(
     }
     const weaponCounts = new Map<string, number>();
     for (const weapon of variant.weapons.filter((weapon) => weapon.id)) {
-      const name = weapon.name + (weapon.builtin ? '（内置）' : '');
+      const name = weapon.name + (weapon.builtin ? ' (内置)' : '');
       weaponCounts.set(name, (weaponCounts.get(name) ?? 0) + 1);
     }
     panel.equipment = [

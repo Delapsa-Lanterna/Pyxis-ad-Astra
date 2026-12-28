@@ -23,7 +23,7 @@ export function mergeSchemaWithCoreFields(schema: FileSchema, discoveredFields: 
       key: coreSourceId ? `${coreSourceId}.${df.key}` : df.key,
       type: 'json',
       label: df.key,
-      description: '来自 starsector-core（自动发现）',
+      description: '在 starsector-core 中找到的字段',
     }));
 
   if (newFields.length === 0) return schema;

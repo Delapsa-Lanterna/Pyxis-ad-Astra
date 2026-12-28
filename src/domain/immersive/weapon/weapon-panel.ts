@@ -211,7 +211,7 @@ export function projectWeaponPanel(
         [...damageFields, cf('ammo'), cf('ammo/sec')],
         stats.beam
           ? '光束伤害按充能、持续、衰减与冷却周期计算；持续光束使用 damage/second。'
-          : 'DPS = damage/shot × 发射数量 ÷（chargeup + chargedown + burst delay × (burst size − 1)）。',
+          : 'DPS = damage/shot × 发射数量 ÷ (chargeup + chargedown + burst delay × (burst size − 1))。',
       ),
     );
   if (empSource > 0) {
@@ -315,7 +315,7 @@ export function projectWeaponPanel(
   const branch = stat('branch', '规格分支', schemaStringValue(spec.specClass) || '请选择规格分支', [sf('specClass', '规格分支')]);
   const projectileStat = stats.beam
     ? null
-    : stat('projectile', '弹体来源', schemaStringValue(spec.projectileSpecId) || '引用未提供', [sf('projectileSpecId', '弹体引用')]);
+    : stat('projectile', '弹体来源', schemaStringValue(spec.projectileSpecId) || '未填写 ID', [sf('projectileSpecId', '弹体引用')]);
   const hints = Array.isArray(spec.renderHints) ? spec.renderHints : [];
   const layers = weaponImageLayers(
     spec,

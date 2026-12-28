@@ -121,10 +121,12 @@ describe('useSettingsViewModel', () => {
 
   it('hints about the log path once a status is loaded', async () => {
     const { value: viewModel } = mountSetup(() => useSettingsViewModel(mocks.changeSource));
-    expect(viewModel.logPathHint.value).toContain('尚未创建');
+    expect(viewModel.logStatus.value).toBeNull();
+    expect(viewModel.formattedLogSize.value).toBe('—');
+    expect(viewModel.logPathHint.value).toContain('尚未获取日志路径');
     mocks.loadLogStatus.mockResolvedValue({ path: 'C:/log/app.log', sizeBytes: 10 });
     await viewModel.refreshLogStatus();
-    expect(viewModel.logPathHint.value).toBe('Log 文件: C:/log/app.log');
+    expect(viewModel.logPathHint.value).toBe('日志文件 C:/log/app.log');
   });
 
   it('passes a picked starsector root to the source switching action', async () => {
@@ -207,7 +209,7 @@ describe('useSettingsViewModel', () => {
     finish(true);
     await resetting;
     expect(mocks.resetSettings).toHaveBeenCalledOnce();
-    expect(mocks.feedback.success).toHaveBeenCalledWith('已重置为默认配置');
+    expect(mocks.feedback.success).toHaveBeenCalledWith('已恢复默认设置');
     expect(onReset).not.toHaveBeenCalled();
     expect(mocks.loadLogStatus).not.toHaveBeenCalled();
   });
@@ -216,7 +218,7 @@ describe('useSettingsViewModel', () => {
     viewModel.confirmResetSettings();
     await mocks.feedback.confirmDanger.mock.calls[0]![0].onConfirm();
     expect(mocks.resetSettings).toHaveBeenCalledOnce();
-    expect(viewModel.logPathHint.value).toBe('Log 文件: C:/log/app.log');
+    expect(viewModel.logPathHint.value).toBe('日志文件 C:/log/app.log');
     wrapper.unmount();
   });
   it('reports a settings reset failure', async () => {
@@ -224,7 +226,7 @@ describe('useSettingsViewModel', () => {
     const { value: viewModel, wrapper } = mountSetup(() => useSettingsViewModel(mocks.changeSource));
     viewModel.confirmResetSettings();
     await mocks.feedback.confirmDanger.mock.calls[0]![0].onConfirm();
-    expect(mocks.feedback.error).toHaveBeenCalledExactlyOnceWith(expect.any(Error), '重置配置失败');
+    expect(mocks.feedback.error).toHaveBeenCalledExactlyOnceWith(expect.any(Error), '恢复默认设置失败');
     expect(mocks.feedback.success).not.toHaveBeenCalled();
     wrapper.unmount();
   });
@@ -232,10 +234,16 @@ describe('useSettingsViewModel', () => {
   it('clears the log file behind a danger confirmation', async () => {
     mocks.clearLog.mockResolvedValue({ path: 'C:/log/app.log', sizeBytes: 0 });
     const { value: viewModel } = mountSetup(() => useSettingsViewModel(mocks.changeSource));
+    await viewModel.refreshLogStatus();
     viewModel.confirmClearLog();
-    await mocks.feedback.confirmDanger.mock.calls[0]![0].onConfirm();
+    const dialog = mocks.feedback.confirmDanger.mock.calls[0]![0];
+    expect(dialog.content).toContain('C:/log/app.log');
+    expect(dialog.content).toMatch(/保留.*备份/);
+    expect(dialog.content).toContain('无法撤销');
+    expect(mocks.clearLog).not.toHaveBeenCalled();
+    await dialog.onConfirm();
     expect(mocks.clearLog).toHaveBeenCalledTimes(1);
-    expect(mocks.feedback.success).toHaveBeenCalledWith('log 文件已清除');
+    expect(mocks.feedback.success).toHaveBeenCalledWith('已清空日志');
     expect(viewModel.formattedLogSize.value).toBe('0 B');
   });
 
@@ -296,7 +304,8 @@ describe('useSettingsViewModel', () => {
     expect(mocks.feedback.success).toHaveBeenCalledTimes(outcome === 'success' ? 1 : 0);
     expect(mocks.feedback.error).toHaveBeenCalledTimes(outcome === 'failure' ? 1 : 0);
     expect(mocks.loadLogStatus).not.toHaveBeenCalled();
-    expect(vm.logPathHint.value).toContain('尚未创建');
+    expect(vm.logStatus.value).toBeNull();
+    expect(vm.logPathHint.value).toContain('尚未获取日志路径');
   });
 
   it('keeps clear-log completion at the window while ending older status reads', async () => {

@@ -393,7 +393,7 @@ const categories = [
 onScopeDispose(
   inputs.register({
     key: prefix,
-    label: '插件引用ID',
+    label: '插件 ID',
     dirty: computed(() => Boolean(manualId.value)),
     commit: () => null,
     cancel: () => {

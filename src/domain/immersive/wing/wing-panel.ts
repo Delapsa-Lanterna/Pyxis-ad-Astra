@@ -240,36 +240,36 @@ export function projectWingPanel(
     { text: count + '× ', color: '#ffd200' },
     { text: weaponNames.get(id) || id, color: '#dcdcdc' },
   ]);
-  const variantReference = wf('variant', '装配引用');
+  const variantReference = wf('variant', '装配 ID');
   variantReference.handoff = true;
   variantReference.schema.required = true;
-  const sources = [stat('variant-reference', '装配', schemaStringValue(wing.variant) || '引用未提供', [variantReference])];
+  const sources = [stat('variant-reference', '装配', schemaStringValue(wing.variant) || '未填写 ID', [variantReference])];
   if (variantKey) {
-    const hullReference = field(variantKey, 'hullId', '船体/Skin引用', 'enum');
+    const hullReference = field(variantKey, 'hullId', '船体或皮肤 ID', 'enum');
     hullReference.schema.source = 'hull:ids';
     hullReference.schema.required = true;
     hullReference.handoff = true;
-    sources.push(stat('hull-reference', '船体/Skin', schemaStringValue(variant.hullId) || '引用未提供', [hullReference]));
+    sources.push(stat('hull-reference', '船体或皮肤', schemaStringValue(variant.hullId) || '未填写 ID', [hullReference]));
   }
   const selectedHull = snapshot.records.find((record) => record.key === snapshot.bindings.hull);
   let defaultDescription: ImmersiveField | null = null;
   if (selectedHull?.target.kind === 'spec' && selectedHull.target.target.kind === 'skin') {
-    const base = field(selectedHull.key, 'baseHullId', '基础船体/Skin', 'enum');
+    const base = field(selectedHull.key, 'baseHullId', '基础船体或皮肤 ID', 'enum');
     base.schema.source = 'hull:ids';
     base.schema.required = true;
     base.handoff = true;
-    sources.push(stat('skin-base-reference', 'Skin 基础', schemaStringValue(data(selectedHull.key).baseHullId) || '引用未提供', [base]));
-    const descriptor = field(selectedHull.key, 'descriptionId', '描述引用', 'enum');
+    sources.push(stat('skin-base-reference', '皮肤基于', schemaStringValue(data(selectedHull.key).baseHullId) || '未填写 ID', [base]));
+    const descriptor = field(selectedHull.key, 'descriptionId', '描述 ID', 'enum');
     descriptor.schema.source = 'csv:descriptions.id';
     descriptor.schema.required = true;
     descriptor.handoff = true;
     sources.push(
       stat(
         'skin-description-reference',
-        '描述引用',
+        '描述 ID',
         data(selectedHull.key).descriptionId === undefined
           ? '默认：' + selectedHull.target.target.id
-          : schemaStringValue(data(selectedHull.key).descriptionId) || '描述引用为空',
+          : schemaStringValue(data(selectedHull.key).descriptionId) || '未填写描述 ID',
         [descriptor],
       ),
     );

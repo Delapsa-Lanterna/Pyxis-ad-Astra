@@ -26,7 +26,7 @@ export async function verifyJavaAnalysis(page, artifacts) {
       await page.evaluate(() => Reflect.get(globalThis, 'browserWorkspace').javaAnalysis.publish({ installation: 'incompatible' }));
       const install = card.getByRole('button', { name: '安装匹配版本', exact: true });
       await install.waitFor();
-      await card.getByText(/组件清单与当前要求不一致/).waitFor();
+      await card.getByText(/组件版本不匹配/).waitFor();
       assert.ok(await install.isEnabled());
       assert.ok(await card.getByRole('button', { name: '移除组件', exact: true }).isDisabled());
       assert.ok(await card.getByRole('button', { name: '环境自检', exact: true }).isDisabled());

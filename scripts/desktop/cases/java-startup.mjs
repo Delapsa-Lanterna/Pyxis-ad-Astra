@@ -167,7 +167,7 @@ export async function javaStartup({ launch, fixture, options, check, artifacts }
     await main.getByRole('button', { name: '工作区菜单', exact: true }).click();
     await main.getByText('设置', { exact: true }).click();
     await card.getByText(/目标版本 JDT|已安装版本 JDT/).waitFor();
-    assert.match(await card.innerText(), /组件清单与当前要求不一致/);
+    assert.match(await card.innerText(), /组件版本不匹配/);
     assert.ok(await install.isEnabled());
     await card.getByText('0 个 JVM · 0 个项目', { exact: true }).waitFor();
     assert.ok(await card.getByRole('button', { name: '移除组件' }).isDisabled());

@@ -48,7 +48,7 @@ export function hullNumberNote(source: ReturnType<typeof hullNumberSource>, reco
   return [
     path,
     input.path + ' · 原文 ' + JSON.stringify(raw),
-    value != null ? '原版读取 ' + value + (reading?.status === 'default' ? '（缺省）' : '') : '',
+    value != null ? '原版读取 ' + value + (reading?.status === 'default' ? ' (默认值)' : '') : '',
     reading?.rule,
   ]
     .filter(Boolean)
@@ -66,7 +66,7 @@ export function hullFieldInputs(inputs: Inputs, key: string, label: string): Imm
       inheritOnEmpty: Boolean(index),
       column: skin ? undefined : base,
       schema: skin
-        ? { ...skin, required: false, label: skin.label + ' · 皮肤值（空白继承）' }
+        ? { ...skin, required: false, label: skin.label + ' · 皮肤值 (留空继承)' }
         : {
             ...csvFieldSchema(base),
             key: input.path,

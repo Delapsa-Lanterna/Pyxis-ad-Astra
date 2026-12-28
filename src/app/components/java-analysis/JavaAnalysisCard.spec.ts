@@ -98,7 +98,7 @@ describe('Java component management card', () => {
     const other = snapshot({ revision: 2, installation: 'incompatible' });
     receive(other);
     await flushPromises();
-    expect(wrapper.text()).toContain('组件清单与当前要求不一致');
+    expect(wrapper.text()).toContain('组件版本不匹配');
     expect(wrapper.text()).toContain('目标版本 JDT 3.47.0');
     expect(button('移除组件').props('disabled')).toBe(true);
     expect(button('环境自检').props('disabled')).toBe(true);

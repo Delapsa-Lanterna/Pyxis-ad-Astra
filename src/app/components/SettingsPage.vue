@@ -10,7 +10,7 @@
       <h3 class="panel-section-title">工作区资源</h3>
       <FieldRow label="Starsector 安装路径"
         ><div class="ui-field-actions ui-layout-stretch action-group">
-          <n-input :value="settings.starsectorRoot ?? ''" size="small" placeholder="自动推断或手动指定" readonly />
+          <n-input :value="settings.starsectorRoot ?? ''" size="small" placeholder="自动查找或手动选择" readonly />
           <n-button size="small" @click="pickStarsectorRoot">选择目录</n-button>
           <n-button v-if="settings.starsectorRoot" size="small" quaternary @click="changeStarsectorRoot(null)">清除</n-button>
         </div>
@@ -18,8 +18,8 @@
           <FieldHints
             :description="
               settings.starsectorRoot
-                ? '已设置: ' + settings.starsectorRoot
-                : '未设置时使用工作区游戏目录，孤立 Mod 则从其位置推断。指定目录覆盖全部 Mod 的原版来源，切换时会重新打开已加载 Mod。'
+                ? '已设置 ' + settings.starsectorRoot
+                : '默认使用工作区的游戏目录。单独打开 Mod 时，会从它所在的位置查找游戏。手动指定后，所有 Mod 都会使用这里的原版文件。切换目录会重新打开已加载的 Mod。'
             "
           /> </template
       ></FieldRow>
@@ -104,12 +104,12 @@
             >清除</n-button
           >
         </div>
-        <template #hint><FieldHints description="选择直接存放游戏同名 .fnt 文件及配套图片的目录。" /></template>
+        <template #hint><FieldHints description="请选择存放 .fnt 文件和配套图片的文件夹，文件名须与游戏中的一致。" /></template>
       </FieldRow>
     </section>
     <section class="panel-card ui-layout-shrink ui-control-border ui-content-surface ui-layout-grid ui-layout-stretch">
       <h3 class="panel-section-title">编辑</h3>
-      <FieldRow label="引用式编辑"
+      <FieldRow label="引用字段输入方式"
         ><n-switch
           class="tool-switch"
           :value="settings.editMode === 'smart'"
@@ -118,13 +118,12 @@
           <template #checked>增强控件</template>
           <template #unchecked>纯文本</template> </n-switch
         ><template #hint
-          ><FieldHints
-            description="纯文本模式下，CSV 表格和其它引用型编辑入口都只使用文本编辑。增强控件模式下，将引入更直观的编辑界面。" /></template
+          ><FieldHints description="选择增强控件时，可以从列表中选择武器、图片等。选择纯文本时，直接填写 ID 或路径。" /></template
       ></FieldRow>
-      <FieldRow label="展开字段解析">
+      <FieldRow label="展开字段说明">
         <n-switch class="tool-switch" :value="settings.expandFieldDescriptions" @update:value="settings.setExpandFieldDescriptions" />
         <template #hint>
-          <FieldHints description="完全展开解析，关闭时字段解析将收入悬浮框。" />
+          <FieldHints description="开启后在字段旁显示说明。关闭后，鼠标悬停时才显示。" />
         </template>
       </FieldRow>
       <FieldRow label="允许编辑原版">
@@ -137,15 +136,15 @@
         <n-switch class="tool-switch" :value="settings.ignoreEditorWarnings" @update:value="settings.setIgnoreEditorWarnings" />
         <template #hint><FieldHints description="隐藏编辑警告，并跳过保存前的警告确认。" /></template>
       </FieldRow>
-      <FieldRow label="JSON 原结构保存"
+      <FieldRow label="保留 JSON 格式"
         ><n-switch class="tool-switch" :value="settings.preserveStructure" @update:value="settings.setPreserveStructure" /><template #hint
-          ><FieldHints description="保留空格、Tab、换行和注释位置，仅调整编辑所需的局部结构。" /></template
+          ><FieldHints description="只调整修改的部分，保留其他位置的空格、制表符、换行和注释。" /></template
       ></FieldRow>
     </section>
     <section class="settings-cache-panel panel-card ui-layout-shrink ui-control-border ui-content-surface ui-layout-grid ui-layout-stretch">
       <h3 class="panel-section-title">缓存限制</h3>
       <h4 class="panel-section-title">撤销与历史</h4>
-      <FieldHints description="工作区的全局撤销，与表格的局部撤销。" />
+      <FieldHints description="分别设置保存文件和编辑草稿时可以撤销多少步。" />
       <FieldRow v-for="(row, key) in HISTORY_FIELDS" :key="key" :label="row[0]"
         ><n-input-number
           class="ui-field-number"
@@ -157,7 +156,7 @@
           @update:value="settings[row[2]]($event ?? settings[key])" /><template #hint><FieldHints :description="row[1]" /></template
       ></FieldRow>
       <h4 class="panel-section-title">图片与媒体</h4>
-      <FieldHints description="0 表示不保留相应缓存；较久未用的内容优先清理，正在使用的图片继续保留。" />
+      <FieldHints description="设为 0 时，图片用完即释放。空间不足时优先清理最久未使用的图片。" />
       <FieldRow v-for="(row, key) in MEDIA_CACHES" :key="key" :label="row[0]">
         <div class="action-group">
           <label v-for="unit in ['entries', 'MiB'] as const" :key="unit" class="action-group">
@@ -175,7 +174,7 @@
         <template #hint><FieldHints :description="row[1]" /></template>
       </FieldRow>
       <h4 class="panel-section-title">查询结果</h4>
-      <FieldHints description="保留已读取的查询结果，减少重复加载；0 表示不保留。" />
+      <FieldHints description="缓存查询结果可减少重复加载。设为 0 时不保留结果。" />
       <div class="settings-query-grid ui-layout-grid">
         <FieldRow v-for="(row, key) in QUERY_CACHES" :key="key" :label="row[0]">
           <label class="action-group"
@@ -205,7 +204,7 @@
               "
             />条／图集</label
           >
-          <template #hint><FieldHints description="每张原版字体图集闲置保留的着色字形成品数量，正在展示的文字独立持有字形。" /></template>
+          <template #hint><FieldHints description="每张原版字体图集可以缓存的彩色字形数量。正在显示的文字不计入上限。" /></template>
         </FieldRow>
       </div>
     </section>
@@ -239,7 +238,7 @@
           >
         </div>
         <template #hint
-          ><FieldHints description="操作涉及非原版文件时显示全部提示，全部文件属于原版时按所选级别显示；警告和错误仍写入日志。"
+          ><FieldHints description="只操作原版文件时，按所选级别显示提示。操作涉及 Mod 文件时，显示全部提示。警告和错误仍记入日志。"
         /></template>
       </FieldRow>
     </section>
@@ -267,7 +266,7 @@
           @update:value="settings[row[3]]($event ?? settings[key])" /><template #hint><FieldHints :description="row[1]" /></template
       ></FieldRow>
 
-      <FieldRow readonly label="Log 文件大小"
+      <FieldRow readonly label="当前日志大小"
         ><strong class="ui-emphasis">{{ formattedLogSize }}</strong></FieldRow
       >
       <FieldRow readonly label="日志状态"
@@ -277,15 +276,17 @@
               ? '本次运行已停止记录'
               : logStatus?.recording === 'active'
                 ? '正在记录'
-                : '尚未初始化'
+                : logStatus
+                  ? '尚未开始记录'
+                  : '尚未获取日志状态'
           }}{{ logStatus ? ` · ${logStatus.level.toUpperCase()} · 待写 ${logStatus.pending} 条` : '' }}</span
         ></FieldRow
       >
       <div class="ui-field-actions action-group">
         <n-button size="small" @click="openConfigFolderAction">打开配置目录</n-button>
         <n-button size="small" @click="refreshLogStatus">刷新日志状态</n-button>
-        <n-button size="small" type="error" secondary @click="confirmResetSettings">重置为默认配置</n-button>
-        <n-button size="small" type="error" secondary @click="confirmClearLog">清除 log 文件</n-button>
+        <n-button size="small" type="error" secondary @click="confirmResetSettings">恢复默认设置</n-button>
+        <n-button size="small" type="error" secondary @click="confirmClearLog">清空日志</n-button>
       </div>
       <FieldHints
         :description="`${logPathHint}${logStatus?.dropped ? ` 未写入 ${logStatus.dropped} 条。` : ''}`"
@@ -301,8 +302,8 @@
       </FieldRow>
       <FieldRow readonly label="本次运行"
         ><span
-          >{{ monitorStatus?.enabled ? '已开启' : '已关闭'
-          }}{{ monitorStatus && monitorStatus.enabled !== settings.performanceMonitorEnabled ? '（重启后应用新设置）' : '' }}</span
+          >{{ !monitorStatus ? '尚未获取状态' : monitorStatus.enabled ? '已开启' : '已关闭'
+          }}{{ monitorStatus && monitorStatus.enabled !== settings.performanceMonitorEnabled ? ' (重启后生效)' : '' }}</span
         ></FieldRow
       >
       <FieldRow label="详细录制时长">
@@ -314,7 +315,7 @@
           :step="1"
           :disabled="!monitorStatus?.enabled || !monitorStatus.traceAvailable || traceBusy"
         />
-        <template #hint><FieldHints description="秒；默认 15 秒，范围 1–60 秒。" /></template>
+        <template #hint><FieldHints description="可录制 1–60 秒，默认 15 秒。" /></template>
       </FieldRow>
       <div class="action-group">
         <n-button size="small" @click="monitorAction('status')">刷新状态</n-button>
@@ -331,7 +332,7 @@
       <FieldHints
         :description="
           monitorStatus
-            ? `记录 ${monitorStatus.records} 条，覆盖 ${monitorStatus.overwritten} 条。${monitorStatus.path} 详细录制：${monitorStatus.traceState}`
+            ? `已记录 ${monitorStatus.records} 条，已覆盖 ${monitorStatus.overwritten} 条旧记录。详细录制：${monitorStatus.traceAvailable ? TRACE_STATES[monitorStatus.traceState] : '当前系统不支持'}${monitorStatus.path ? `。报告位置：${monitorStatus.path}` : ''}`
             : ''
         "
         :warning="performanceMonitorError || monitorStatus?.traceError"
@@ -355,29 +356,37 @@ import type { CacheLimits } from '@/shared/types';
 
 const props = defineProps<{ changeSource: SettingsSourceChange }>();
 
+const TRACE_STATES = {
+  idle: '未录制',
+  starting: '正在准备',
+  recording: '正在录制',
+  finishing: '正在结束录制',
+  ready: '录制完成',
+  failed: '录制失败',
+};
 const TOAST_LEVELS = { success: '成功', info: '信息', warning: '警告', error: '错误' } as const;
 const MEDIA_CACHES = {
   mediaData: ['媒体数据', '每个窗口保留的图片数据，可减少重复读取与传输。'],
   decodedImages: ['解码图片', '每个窗口保留的已解码原图，可减少重复解码。'],
-  thumbnails: ['缩略图与成品', '每个窗口保留的缩略图和静态绘制成品。'],
-  backendMedia: ['后端媒体', '应用共享的图片读取结果，可减少重复文件读取与编码。'],
+  thumbnails: ['缩略图与预览图', '每个窗口缓存的缩略图和已绘制的静态预览图。'],
+  backendMedia: ['共享图片缓存', '各窗口共享已读取的图片，减少重复读取和编码。'],
 } satisfies Record<Exclude<keyof CacheLimits, 'queries' | 'fonts'>, [string, string]>;
 const QUERY_CACHES = {
-  'joint-edit-catalog': ['联合编辑目录', '保留候选目录，减少重复加载列表。'],
-  'joint-edit-candidate': ['联合编辑候选', '保留候选关联数据，便于切换和预览。'],
+  'joint-edit-catalog': ['联合编辑列表', '保留可选项列表，减少重复加载。'],
+  'joint-edit-candidate': ['联合编辑候选', '保留选项的详细信息，便于切换和预览。'],
   'csv-table-window': ['CSV 表格索引', '保留表头和行索引，便于再次打开表格。'],
   'csv-source-options': ['CSV 来源选项', '保留下拉框的来源选项，减少重复查询。'],
   'csv-row-preview': ['CSV 行预览', '保留行详情，便于再次查看。'],
   'hull-references': ['船体引用', '保留船体名称和引用选项。'],
-  'entity-detail': ['实体详情', '保留规格或配置详情，便于重复访问。'],
-  'entity-list': ['实体列表', '保留规格或配置列表，便于切换页面。'],
+  'entity-detail': ['条目详情', '保留规格或配置详情，便于重复访问。'],
+  'entity-list': ['条目列表', '保留规格或配置列表，便于切换页面。'],
 } satisfies Record<keyof CacheLimits['queries'], [string, string]>;
 
 const LOG_LEVEL_OPTIONS: { label: string; value: LogLevel }[] = [
-  { label: '详细（DEBUG）', value: 'debug' },
-  { label: '常规（INFO）', value: 'info' },
-  { label: '警告（WARNING）', value: 'warning' },
-  { label: '错误（ERROR）', value: 'error' },
+  { label: '详细 (DEBUG)', value: 'debug' },
+  { label: '常规 (INFO)', value: 'info' },
+  { label: '警告 (WARNING)', value: 'warning' },
+  { label: '错误 (ERROR)', value: 'error' },
 ];
 const FONT_FIELDS = {
   interfaceFont: ['界面字体', '选择本机已安装字体。默认字体组合为 Inter、Segoe UI、Microsoft YaHei。', 'setInterfaceFont'],
@@ -394,21 +403,17 @@ const FONT_FIELDS = {
   canvasEditorFont: ['画布编辑器字体', '用于画布内的文字。默认使用系统 sans-serif 字体。', 'setCanvasEditorFont'],
 } as const;
 const HISTORY_FIELDS = {
-  fileHistoryLimit: [
-    '文件保存历史步数',
-    '每个 Mod 独立保留已保存文件的撤销历史。降低步数会立即裁剪较早的 undo 记录。',
-    'setFileHistoryLimit',
-  ],
-  editHistoryLimit: ['编辑撤销步数', '各表格及编辑会话独立保留草稿撤销历史。降低步数会立即裁剪较早的 undo 记录。', 'setEditHistoryLimit'],
+  fileHistoryLimit: ['文件保存历史步数', '每个 Mod 独立记录保存历史。超出新上限时，会立即删除最早的撤销记录。', 'setFileHistoryLimit'],
+  editHistoryLimit: ['编辑撤销步数', '各表格和编辑器独立记录修改。超出新上限时，会立即删除最早的撤销记录。', 'setEditHistoryLimit'],
 } as const;
 const LOG_FIELDS = {
   logRotationSizeMiB: [
-    '日志轮转大小（MiB）',
-    '当前日志达到该大小时，在下一次追加前轮转。',
+    '日志多大时备份 (MiB)',
+    '达到这个大小后，下次写日志时会先备份当前文件，再新建日志文件。',
     MAX_LOG_ROTATION_SIZE_MIB,
     'setLogRotationSizeMiB',
   ],
-  logBackupCount: ['日志备份份数', '保留最近的已轮转日志。降低份数在下次轮转时整理已有备份。', MAX_LOG_BACKUP_COUNT, 'setLogBackupCount'],
+  logBackupCount: ['日志备份份数', '减少份数后，下次备份时会删除多余的旧备份。', MAX_LOG_BACKUP_COUNT, 'setLogBackupCount'],
 } as const;
 
 function updateLogLevel(value: string) {

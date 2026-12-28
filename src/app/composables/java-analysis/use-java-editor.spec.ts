@@ -446,7 +446,7 @@ it('does not issue API queries while the initial draft upload fails and resends 
 
 it.each([
   ['dependencies_missing', '尚未安装', '下载安装'],
-  ['dependencies_mismatch', '组件清单与当前要求不一致', '安装匹配版本'],
+  ['dependencies_mismatch', '组件版本不匹配', '安装匹配版本'],
   ['dependencies_damaged', '损坏', '检查并修复'],
   ['game_missing', '游戏目录', '设置'],
   ['game_root_required', '游戏目录', '设置'],

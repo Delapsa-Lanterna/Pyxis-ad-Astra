@@ -40,15 +40,15 @@ export function projectShipWeapons(
   const diagnostics: string[] = sources.diagnostic ? [sources.diagnostic] : [];
   const slots = Array.isArray(ship.weaponSlots) ? ship.weaponSlots.filter(isRowData) : [];
   for (const [slotId, value] of Object.entries(isRowData(ship.builtInWeapons) ? ship.builtInWeapons : {})) {
-    const id = str(value),
-      label = `槽位 ${slotId} · 武器 ${id || '（空引用）'}`;
+    const id = str(value);
+    if (!id) {
+      diagnostics.push(`槽位 ${slotId} 的内置武器 ID 为空或无效`);
+      continue;
+    }
+    const label = `槽位 ${slotId} · 武器 ${id}`;
     const slotIndex = slots.findIndex((slot) => slot.id === slotId),
       slot = slots[slotIndex];
     const source = sources.weapons[id];
-    if (!id) {
-      diagnostics.push(label + '：武器引用为空或无效');
-      continue;
-    }
     if (!slot) {
       diagnostics.push(label + '：槽位缺失');
       continue;

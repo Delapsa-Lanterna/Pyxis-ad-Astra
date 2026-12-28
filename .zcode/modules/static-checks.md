@@ -32,7 +32,7 @@
 - `scripts/check-rust-imports.mjs`：检查 Rust 跨模块顶部导入及使用点模块路径。
 - `scripts/check-rust-module-boundaries.mjs`：检查业务模块转导出来源、层数与跨模块类型导入。
 - `scripts/check-styles.mjs`：检查展示依赖、语法、声明与变量来源。
-- `scripts/check-text-guidelines.mjs`：可见文字来源、标点与间距检查入口。
+- `scripts/check-text-guidelines.mjs`：可见文字来源、重复句、标点与间距检查入口。
 - `scripts/test-rust-paths.ps1`：验证 Windows 长路径与实际 8.3 短路径。
 - `scripts/test-rust.mjs`：Rust 测试运行、能力探测、工作区释放及结果记录。
 - `scripts/types/`：维护检查依赖的类型声明。
@@ -119,6 +119,7 @@
 - 跨环境消费的 JavaScript 实现必须通过源码 JSDoc 交付类型，严禁使用同名声明文件覆盖实现推导。
 - 展示依赖、语法及变量检查必须排除路径段为 test 的目录内源码；正式展示依赖检查严禁消费测试目录中的定义。
 - 字体来源检查必须覆盖全部样式，按实际样式及脚本导入验证文字继承入口，字段和编辑正文角色分别消费对应字体设置。
+- 文案检查按前端语法区分可见文字、注释与表达式，保留原始位置。连续重复的完整中文句子按第二句起点报告。
 - 规则登记稳定编号、现行依据和实现来源。
 - 内部函数职责按实际声明、绑定和调用确定，外部能力按已解析的标准库与依赖接口识别。
 - Tauri 命令按原生注册、所属命令声明和前端顶层入参逐项核对；注入参数由 Tauri 提供，展开参数消费 TypeScript 类型。

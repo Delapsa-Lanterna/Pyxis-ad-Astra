@@ -125,7 +125,7 @@ export function useSpecShipEditorViewModel(
   const footerNote = computed(
     () =>
       '右键 拖动画布 | 滚轮 缩放 | Ctrl+Z 撤销 | Ctrl+Shift+Z 重做' +
-      (state.mirrorMode.value ? '（镜像模式）' : '') +
+      (state.mirrorMode.value ? ' (镜像模式)' : '') +
       '\n' +
       modeFooterNotes[mode.value] +
       ' | 空格 ' +

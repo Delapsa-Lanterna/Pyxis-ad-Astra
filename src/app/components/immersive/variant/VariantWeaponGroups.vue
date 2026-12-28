@@ -234,7 +234,7 @@ const hoveredWeapon = ref<VariantWeapon | null>(null),
   hoveredGroup = ref<number | null>(null),
   shiftHeld = ref(false);
 const autofireHint = '开战时该组自动开火。自动开火时各武器独立发射，开火模式不影响自动开火。';
-const assignmentHint = '点击分配武器组；Shift点击将同型号、同挂载方式的武器一起分配。';
+const assignmentHint = '点击选择武器组。按住 Shift 点击，可同时分配型号和挂载方式都相同的武器。';
 const modeHint = '点击非空组切换齐射／交替。幅能为持续射击每秒幅能，统计采用基础配置。';
 const mountLabel = (weapon: VariantWeapon) =>
   weapon.slot.type === 'BUILT_IN'

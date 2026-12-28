@@ -207,7 +207,7 @@ function rawText(item: FieldSourceValue) {
 function readingText(item: FieldSourceValue) {
   const reading = item.reading!;
   if (reading.value !== null)
-    return (Object.is(reading.value, -0) ? '-0' : String(reading.value)) + (reading.status === 'default' ? '（缺省）' : '');
+    return (Object.is(reading.value, -0) ? '-0' : String(reading.value)) + (reading.status === 'default' ? ' (默认值)' : '');
   return { conditional: '取决于规格或设置', invalid: '无法读取', unused: '跳过', unknown: '规则未确认', default: '缺省', loaded: '' }[
     reading.status
   ];

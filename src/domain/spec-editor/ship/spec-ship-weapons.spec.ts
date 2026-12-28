@@ -51,7 +51,7 @@ describe('ship built-in rendering membership', () => {
     expect(result.diagnostics).toEqual([
       '槽位 B · 武器 missing：武器规格缺失',
       '槽位 C · 武器 gun：槽位缺失',
-      '槽位 D · 武器 （空引用）：武器引用为空或无效',
+      '槽位 D 的内置武器 ID 为空或无效',
     ]);
   });
 });

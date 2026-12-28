@@ -67,7 +67,7 @@ describe('ship original configuration projection', () => {
     expect(panel.combat.find((stat) => stat.id === 'flux dissipation')!.display).toBe('820');
     expect(panel.combat.find((stat) => stat.id === 'shield upkeep')!.display).toBe('400');
     expect(panel.logistics[0]!.find((stat) => stat.id === 'ordnance points')!.display).toBe('30 / 165');
-    expect(panel.equipment.find((row) => row.label === '军备详情')!.text).toBe('1× Assault Chaingun（内置），1× Assault Chaingun');
+    expect(panel.equipment.find((row) => row.label === '军备详情')!.text).toBe('1× Assault Chaingun (内置)，1× Assault Chaingun');
     expect(panel.equipment.find((row) => row.label === '战机联队')!.text).toContain('战机甲板 1');
     expect(panel.equipment.find((row) => row.label === '船体插件')!.text).toBe('Safety Overrides (永久)');
     expect(jointObject(snapshot.records.find((record) => record.key === 'variant')!.value).fluxCapacitors).toBe(4);

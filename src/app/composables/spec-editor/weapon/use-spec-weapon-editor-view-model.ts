@@ -289,7 +289,7 @@ export function useSpecWeaponEditorViewModel(
       footerNote: computed(
         () =>
           '右键 拖动画布 | 滚轮缩放 | Ctrl+Z 撤销 | Ctrl+Shift+Z 重做' +
-          (state.mirrorMode.value ? '（镜像模式）' : '') +
+          (state.mirrorMode.value ? ' (镜像模式)' : '') +
           '\n左键 拖动发射点 | Shift+左键 添加发射点 | Ctrl+左键 设置角度 | 退格 删除发射点 | T 打开' +
           (viewMode.value === 'turret' ? '炮塔' : '固定') +
           '发射点 | 空格 ' +

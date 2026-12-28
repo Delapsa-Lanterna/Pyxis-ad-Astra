@@ -29,7 +29,7 @@ const PHASES: Record<string, string> = {
 const INSTALLATIONS = {
   unchecked: '尚未检查',
   missing: '尚未安装',
-  incompatible: '组件清单与当前要求不一致',
+  incompatible: '组件版本不匹配',
   installed: '已安装',
   damaged: '需要修复',
 };
