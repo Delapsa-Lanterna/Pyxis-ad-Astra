@@ -34,7 +34,8 @@ describe('Spec problem ownership', () => {
     const problems = createSpecProblems(createFieldInputs());
     const error = new AppError('写入失败', { code: 'io.denied', location: { path: 'M:/sample.ship', line: null, column: null } });
     const displayed = problems.mapSaveError(error);
-    expect(formatError(displayed)).toBe('请先解决顶部错误后再保存');
+    expect(formatError(displayed)).toContain('写入失败');
+    expect(formatError(displayed)).not.toContain('字段');
     expect(errorDiagnosticOf(displayed).code).toBe('io.denied');
     expect(problems.issues.value).toMatchObject([
       { severity: 'error', code: 'io.denied', path: 'M:/sample.ship', message: '写入失败 · M:/sample.ship' },

@@ -232,7 +232,7 @@ export async function javaQueries(
     }
     const moved = join(fixture.mod, 'src/Moved.java');
     await rename(file, moved);
-    await page.getByRole('button', { name: '保留文本并跟随', exact: true }).click();
+    await page.getByRole('button', { name: '保留修改并继续', exact: true }).click();
     await page.getByRole('tab').filter({ hasText: 'Moved.java' }).waitFor();
     await until(async () => {
       try {

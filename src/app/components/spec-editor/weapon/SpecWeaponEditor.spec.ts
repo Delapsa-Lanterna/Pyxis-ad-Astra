@@ -218,7 +218,9 @@ describe('SpecWeaponEditor', () => {
     const buttons = editor.findAll('button').map((button) => button.text());
     expect(buttons).toContain('关闭');
     expect(buttons).toContain('保存');
-    expect(editor.get('[data-name="anim"] .field-description').text()).toBe('原版帧图片使用 _00.png、_01.png 等独立序列文件。');
+    const description = editor.get('[data-name="anim"] .field-description').text();
+    expect(description).toContain('每帧使用一张图片');
+    expect(description).toMatch(/_00\.png.*_01\.png/);
   });
 
   it('switches the weapon type through the type select', async () => {

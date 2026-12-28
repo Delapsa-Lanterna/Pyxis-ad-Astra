@@ -36,7 +36,7 @@
           <path d="M12 7v6m0 3v1" />
         </svg>
         <h1 id="startup-error-title" class="page-title ui-text-reset">启动失败</h1>
-        <p class="ui-text-reset ui-text-soft">窗口未能完成初始化。你可以重试启动，或复制诊断信息后退出。</p>
+        <p class="ui-text-reset ui-text-soft">窗口未能打开。请重试，或复制诊断信息后退出。</p>
         <div class="action-group">
           <button class="startup-error-button primary ui-button" :disabled="busy" @click="perform(reloadCurrentWindow)">重试启动</button>
           <button class="startup-error-button ui-button" :disabled="busy" @click="perform(copy)">复制诊断</button>

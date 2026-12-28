@@ -312,7 +312,8 @@ describe('code editor document host', () => {
     result.baseVersions = [{ path, fingerprint: null }];
     await dispatchProjectChangeFixture(committedChangeFixture(result, owner.sessionId, owner.modRoot));
     await flushPromises();
-    expect(wrapper.get('.code-editor-status').text()).toContain('已删除');
+    expect(wrapper.get('.code-editor-status').text()).toContain('磁盘上找不到文件');
+    expect(wrapper.findAll('[role="tab"]')[1]!.attributes('aria-description')).toContain('磁盘上找不到文件');
     expect(wrapper.get('.code-editor-status').text()).not.toContain('已保存');
     expect(surface.props('document').state.value.doc.toString()).toBe('class Sample {}\n');
   });
@@ -517,6 +518,11 @@ describe('code editor document host', () => {
       },
       owner.modRoot,
     );
+    const confirmation = mocks.feedback.choose.mock.lastCall![0];
+    expect(confirmation.content).toContain('M:/sample/A.java');
+    expect(confirmation.content).toContain('M:/sample/sub/C.java');
+    expect(confirmation.content).toContain('下次保存');
+    expect(confirmation.choices[0]!.label).toBe('保留修改并继续');
     expect(first.path.value).toBe('M:/sample/sub/C.java');
     expect(writeTextContent(first.session.draftValue.value)).toBe('draft');
     expect(first.problem.value).toBeNull();

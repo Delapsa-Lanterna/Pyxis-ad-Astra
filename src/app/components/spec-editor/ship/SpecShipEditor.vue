@@ -72,7 +72,9 @@
               <FieldRow label="实际图片尺寸"
                 ><span>{{ view.spriteSize.width }} × {{ view.spriteSize.height }}</span></FieldRow
               >
-              <FieldHints description="中心赋值保持附属相对坐标；画布拖动中心会补偿武器槽、甲板、引擎、护盾和边界坐标。" />
+              <FieldHints
+                description="直接填写中心坐标时，武器槽、甲板、引擎、护盾和碰撞边界会随中心移动。在画布上拖动中心时，它们在图片上的位置不变。"
+              />
               <div v-if="spriteError" class="editor-resource-diagnostics ui-text-wrap">{{ spriteError }}</div>
               <div class="action-group">
                 <n-button :disabled="!view.canSyncSpriteSize" @click="actions.syncShipCenter">中心设为图片中心</n-button>
@@ -211,7 +213,7 @@
                   @update="actions.setProperty"
                 />
                 <FieldHints
-                  description="CUSTOM 优先使用 styleId；内联样式支持 PARTICLES 与 QUAD_STRIP。contrailSize 的 128、256 为原版特殊标记。"
+                  description="CUSTOM 优先使用 styleId。内联样式支持 PARTICLES 和 QUAD_STRIP。原版会特殊处理 contrailSize 的 128 和 256。"
                 />
               </div>
               <div class="action-group">
@@ -272,7 +274,7 @@
                   :runtime-context="schemaRuntime"
                   @update="$event.kind === 'set' && actions.builtInWeaponsUpdated($event.value as RowData)"
                 />
-                <template #hint><FieldHints description="可安装内置武器的武器槽会在此处显示对应的内置武器配置项。" /></template>
+                <template #hint><FieldHints description="这里列出可安装内置武器的槽位。" /></template>
               </FieldRow>
               <SpecFieldList
                 :content="document"

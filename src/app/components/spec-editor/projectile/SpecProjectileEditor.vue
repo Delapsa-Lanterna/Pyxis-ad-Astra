@@ -63,7 +63,10 @@
                 <n-button :disabled="!view.canSyncSprite" @click="actions.syncCenter">中心设为图片中心</n-button>
               </div>
             </template>
-            <FieldHints v-if="section.name === 'flight'" description="此处为 .proj 参数；装备后的速度与飞行时间由武器 CSV 对应值覆盖。" />
+            <FieldHints
+              v-if="section.name === 'flight'"
+              description="这里编辑的是 .proj 文件。装备后，速度和飞行时间以武器表 (CSV) 为准。"
+            />
             <template v-if="section.name === 'slots'">
               <div v-for="(slot, index) in view.engineSlots" :key="entryKey('engine-slot', slot, index)" class="ui-field-stack">
                 <SpecFieldList
@@ -81,7 +84,7 @@
                   @remove="actions.removeField"
                   @update="actions.setProperty"
                 />
-                <FieldHints v-if="slot.style === 'CUSTOM'" description="styleId 优先；内联样式支持 PARTICLES 与 QUAD_STRIP。" />
+                <FieldHints v-if="slot.style === 'CUSTOM'" description="优先使用 styleId。内联样式支持 PARTICLES 和 QUAD_STRIP。" />
                 <div class="action-group">
                   <n-button @click="actions.removeEngineSlot(index)">删除</n-button>
                   <n-button @click="actions.createInlineStyle(index)">创建内联样式</n-button>
@@ -104,7 +107,7 @@
               />
             </template>
             <template v-if="section.name === 'scripts'">
-              <FieldHints description="behavior 支持 PROXIMITY_FUSE、MIRV、CUSTOM；对象参数交给对应 AI 或脚本消费。" />
+              <FieldHints description="behavior 支持 PROXIMITY_FUSE、MIRV、CUSTOM。其余参数由对应的 AI 或脚本读取。" />
               <div v-if="document.behaviorSpec" class="action-group">
                 <n-button @click="actions.removeProperty('behaviorSpec')">删除</n-button>
               </div>

@@ -150,7 +150,7 @@
                 />
               </div>
             </div>
-            <FieldHints v-if="section.name === 'anim'" description="原版帧图片使用 _00.png、_01.png 等独立序列文件。" />
+            <FieldHints v-if="section.name === 'anim'" description="原版动画每帧使用一张图片，文件名依次以 _00.png、_01.png 等结尾。" />
             <div v-if="section.name === 'proj'" class="action-group">
               <n-button @click="actions.editProjectile">编辑弹体</n-button><n-button @click="actions.preview">开火预览</n-button>
             </div>

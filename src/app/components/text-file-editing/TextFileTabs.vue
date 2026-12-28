@@ -76,10 +76,10 @@ const emit = defineEmits<{
   move: [file: TextFile, target: TextFile, after: boolean];
 }>();
 function notice(file: TextFile) {
-  if (file.problem.value) return file.problem.value.code === 'text.missing' ? '已删除' : '读取异常';
+  if (file.problem.value) return file.problem.value.code === 'text.missing' ? '磁盘上找不到文件' : '读取失败';
   if (file.session.hasPendingExternalValue.value) return '外部更新';
-  if (file.pendingPath.value) return '待改名';
-  if (file.group.value?.saveGroup()) return '关联修改';
+  if (file.pendingPath.value) return '保存时改名';
+  if (file.group.value?.saveGroup()) return '一起保存';
   return '';
 }
 function description(file: TextFile) {

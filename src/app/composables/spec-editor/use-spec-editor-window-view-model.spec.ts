@@ -7,7 +7,7 @@ import SchemaReferenceInput from '@/app/components/field-editor/SchemaReferenceI
 import SchemaValueInput from '@/app/components/field-editor/SchemaValueInput.vue';
 import type * as SpecEditorServiceModule from '@/services/spec-editor.service';
 import type * as SpecEditorIdentityModule from '@/orchestrators/spec-editor-identity.orchestrator';
-import { selectDialogOption } from '@/test/unit/dialog-text';
+import { dialogText, selectDialogOption } from '@/test/unit/dialog-text';
 import { retargetEntityWindow } from '@/orchestrators/spec-editor-identity.orchestrator';
 import { releaseNativeWindowTargets, reserveNativeWindowTargets } from '@/services/window.service';
 import { savedWriteFixture, sessionUpdateFixture } from '@/test/fixtures/write-result';
@@ -755,6 +755,10 @@ describe('useSpecEditorWindowViewModel save gating', () => {
     result.identityChanges = [{ before: bundle.target, after: renamed.target }];
     await mocks.identityHandler!(committedChangeFixture(result, 's1', 'M:/mod'));
     expect(vm.currentTarget.value?.id).toBe('next');
+    const confirmation = mocks.feedback.choose.mock.lastCall![0];
+    expect(confirmation.content).toContain(bundle.target.write.path);
+    expect(confirmation.content).toContain(renamed.target.write.path);
+    expect(confirmation.choices[0]!.label).toBe('保留修改并继续');
     expect(vm.draftValue.value).toEqual({ ...next, ...edits });
     expect(vm.actionHistory.replay('undo')).toEqual(next);
     expect(vm.draftDirty.value).toBe(false);
@@ -943,7 +947,7 @@ describe('Spec common save checks', () => {
     expect(vm.problems.issues.value.some((issue) => issue.path === key)).toBe(true);
     await vm.saveEditorData();
     expect(mocks.saveSpecEditorSpec).not.toHaveBeenCalled();
-    expect(formatError(mocks.feedback.error.mock.calls.at(-1)![0])).toBe('请先解决顶部错误后再保存');
+    expect(formatError(mocks.feedback.error.mock.calls.at(-1)![0])).toContain('修正标出的字段');
     vm.updateEditorDraft(original);
     expect(vm.problems.issues.value).toEqual([]);
     await vm.saveEditorData();
@@ -1372,6 +1376,9 @@ describe('useSpecEditorWindowViewModel missing specs', () => {
     mocks.querySpecEditorData.mockResolvedValue(shipBundleFixture(true));
     mocks.feedback.choose.mockImplementation(async (options) => {
       await selectDialogOption(options, '内容来源', 'import');
+      const summary = dialogText(options);
+      expect(summary).toContain('M:/mod/data/hulls/XY.ship');
+      expect(summary).toContain('保存时才会创建');
       return 'continue';
     });
     mocks.pickEditorSpecFile.mockResolvedValue('C:/imports/XY.ship');

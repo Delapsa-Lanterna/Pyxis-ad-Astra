@@ -12,7 +12,6 @@ import type {
   DeepReadonly,
   EntityData,
   EntityTargetSnapshot,
-  SpecEditorKind,
   ProjectSessionId,
   ResourceRef,
   RowData,
@@ -34,10 +33,10 @@ export async function queryWeaponSpecData(
   weaponOverride?: RowData,
   signal?: AbortSignal,
 ): Promise<Omit<WeaponData, 'weaponSpriteData'>> {
-  const weapon = requireEditorEntity(await querySessionEntity(sessionId, 'weapon', id, signal), 'weapon', id);
+  const weapon = requireEditorEntity(await querySessionEntity(sessionId, 'weapon', id, signal), id);
   const weaponEntity = requireRowData(weapon.data, `武器 ${id} 数据无效`);
-  const savedWeaponSpec = requireRowData(weaponEntity.spec, `武器 ${id} spec 数据无效`);
-  const weaponCsvRow = requireRowData(weaponEntity.csvRow, `武器 ${id} CSV 数据无效`);
+  const savedWeaponSpec = requireRowData(weaponEntity.spec, `武器 ${id} 的规格文件内容无效`);
+  const weaponCsvRow = requireRowData(weaponEntity.csvRow, `武器表中 ${id} 的数据无效`);
   const isNew = Object.keys(savedWeaponSpec).length === 0;
   const weaponSpec = weaponOverride ?? (isNew ? createWeaponSpec(id, inferWeaponSpecClass(weaponCsvRow)) : savedWeaponSpec);
   const resourceRefs = weaponOverride
@@ -89,7 +88,7 @@ export async function queryWeaponSprites(
     }),
   );
 }
-function requireEditorEntity(entity: DeepReadonly<EntityData> | null, kind: SpecEditorKind, id: string): EntityData {
+function requireEditorEntity(entity: DeepReadonly<EntityData> | null, id: string): EntityData {
   if (entity) return cloneQuerySnapshot<EntityData>(entity);
-  throw new AppError(`找不到 ${id} 的 ${kind} 数据。`, { action: 'query-editor-entity' });
+  throw new AppError(`找不到武器 ${id}。`, { action: 'query-editor-entity' });
 }

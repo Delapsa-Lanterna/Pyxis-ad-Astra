@@ -1,5 +1,6 @@
 import { computed, onScopeDispose, shallowReactive, shallowRef, watch } from 'vue';
 import { createTextFile, type TextFile } from '@/app/composables/text-file-editing/use-text-file';
+import { confirmTextRename } from './use-text-file-state';
 import { textFilesAccepted } from './use-text-file-batch';
 import { useAppFeedback } from '@/app/composables/use-app-feedback';
 import { useFieldInputActions } from '@/app/composables/use-field-input-actions';
@@ -208,7 +209,9 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
         const paths = changes.flatMap((file) => file.group.value?.paths() ?? [file.path.value]);
         const choice = await feedback.choose({
           title: files.length === 1 ? '关闭文件？' : '关闭 ' + files.length + ' 个文件？',
-          content: paths.join('\n') + '\n保存或放弃操作将共同处理以上文件的全部未保存修改。',
+          content:
+            paths.join('\n') +
+            (paths.length > 1 ? '\n\n这些文件的修改会一起保存或放弃，包括其他标签里未保存的修改。' : '\n\n这个文件还有未保存的修改。'),
           choices: [
             { label: '保存并关闭', value: 'save', type: 'primary' },
             { label: '放弃修改并关闭', value: 'discard', type: 'warning' },
@@ -250,12 +253,7 @@ export function useTextFiles(owner: Pick<FileTextTarget, 'sessionId' | 'modRoot'
         const path = renamedPath(target.path, moves);
         if (path) {
           if (document.session.dirty.value) {
-            const choice = await feedback.choose({
-              title: '跟随文件改名？',
-              content: `${target.path}\n${path}\n跟随后保留当前文本。`,
-              choices: [{ label: '保留文本并跟随', value: 'follow', type: 'primary' }],
-              cancelText: '稍后处理',
-            });
+            const choice = await confirmTextRename(feedback, target.path, path);
             if (choice !== 'follow') continue;
           }
           const loaded = await loadTextFile(owner.sessionId, owner.modRoot, path);

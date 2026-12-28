@@ -121,7 +121,7 @@ async function editorState(text, code, path, content, deleted = false) {
     await until(
       async () =>
         (await title.getAttribute('title'))?.endsWith(basename(path)) &&
-        (await status.innerText()).includes(deleted ? '已删除' : '已保存') &&
+        (await status.innerText()).includes(deleted ? '磁盘上找不到文件' : '已保存') &&
         (await lines.allTextContents()).join('\n') === content,
       kind + ' editor reflects ' + path + (deleted ? ' deletion' : ' contents'),
     );

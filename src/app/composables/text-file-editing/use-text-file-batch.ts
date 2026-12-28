@@ -65,13 +65,17 @@ export function useTextFileBatch(host: TextFiles, owner: { sessionId: string; mo
       return true;
     }
     const members = batches.get(link);
-    if (!members) throw error('整批操作的关联文件已关闭，请重新打开文件后生成修改');
+    if (!members) throw error('关联文件已关闭，无法一起撤销或重做');
     const open = new Set(host.documents);
     const prepared = members.map(({ file: ref, before, after }) => {
       const document = ref.deref();
-      if (!document || !open.has(document)) throw error('整批操作的关联文件已关闭，请重新打开文件后生成修改');
+      if (!document || !open.has(document)) throw error('关联文件已关闭，无法一起撤销或重做');
       const next = document === file ? step : document.document.prepareHistory(backwards);
-      if (pending || next?.link !== link) throw error('关联文件已继续编辑，请先撤销后续修改再撤销整批操作');
+      if (pending) throw error('正在保存文件，请等保存完成后再试');
+      if (next?.link !== link)
+        throw error(
+          (backwards ? '无法一起撤销，请先检查这个文件的后续修改：' : '无法一起重做，此文件的编辑记录已经变化：') + document.path.value,
+        );
       return { document, transaction: next.transaction, target: backwards && after ? before : after };
     });
     checkTargets(prepared);
@@ -178,8 +182,8 @@ export function useTextFileBatch(host: TextFiles, owner: { sessionId: string; mo
       baseVersions: readonly FileVersion[];
     }[] = [];
     for (const change of plan.files) {
-      if (!pathBelongsToRoot(change.file, owner.modRoot) || (change.target && !pathBelongsToRoot(change.target, owner.modRoot)))
-        throw error('修改包含只读引用来源');
+      if (!pathBelongsToRoot(change.file, owner.modRoot)) throw error('只能修改当前 Mod 内的文件：' + change.file);
+      if (change.target && !pathBelongsToRoot(change.target, owner.modRoot)) throw error('文件只能移到当前 Mod 内：' + change.target);
       const key = normalizeFsPath(change.file);
       let document = host.documents.find((file) => file.pathKey.value === key);
       if (!document) {
@@ -188,12 +192,12 @@ export function useTextFileBatch(host: TextFiles, owner: { sessionId: string; mo
         document = host.documents.find((file) => file.pathKey.value === key)!;
       }
       await document.document.waitForInput();
+      if (document.readOnly) throw error('只读文件无法修改：' + change.file);
       if (
-        document.readOnly ||
         document.session.hasPendingExternalValue.value ||
         !sameTextContent(document.document.content.value, readTextContent(change.source))
       )
-        throw error('草稿已变化，请重新生成修改');
+        throw error('文件 ' + change.file + ' 已变化，请重新生成预览');
       selected.push({
         document,
         change,
@@ -213,7 +217,7 @@ export function useTextFileBatch(host: TextFiles, owner: { sessionId: string; mo
         document.session.hasPendingExternalValue.value ||
         !sameTextContent(document.document.content.value, readTextContent(change.source))
       )
-        throw error('草稿已变化，请重新生成修改');
+        throw error('文件 ' + change.file + ' 已变化，请重新生成预览');
     checkTargets(selected.map(({ document, change }) => ({ document, target: change.target })));
     const files = new Set(selected.map(({ document }) => document));
     const link = {};

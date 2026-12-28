@@ -257,7 +257,7 @@
     </header>
     <div v-if="!showOverview && active && (active.session.hasPendingExternalValue.value || active.problem.value)">
       <div v-if="active.session.hasPendingExternalValue.value" class="ui-notice" role="status">
-        外部文本已更新，当前草稿已保留。<n-button size="small" @click="loadExternal(active)">载入外部文本</n-button>
+        外部文本已更新。未保存的修改仍在这里。<n-button size="small" @click="loadExternal(active)">载入外部文本</n-button>
       </div>
       <div v-if="active.problem.value" class="ui-notice" role="status">{{ active.problem.value.message }}</div>
     </div>
@@ -666,8 +666,8 @@ const documentStatus = computed(() => {
   const file = active.value;
   if (!file || file.readOnly) return '只读';
   if (file.session.savingStatus.value) return '保存中';
-  if (file.problem.value?.code === 'text.missing') return file.dirty.value ? '已删除 · 未保存' : '已删除';
-  if (file.problem.value) return '读取异常';
+  if (file.problem.value?.code === 'text.missing') return file.dirty.value ? '磁盘上找不到文件 · 未保存' : '磁盘上找不到文件';
+  if (file.problem.value) return '读取失败';
   return file.dirty.value ? '未保存' : '已保存';
 });
 const fileStatus = computed(() => {

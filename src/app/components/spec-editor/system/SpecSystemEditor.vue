@@ -34,7 +34,7 @@
         </n-collapse-item>
       </n-collapse>
     </EditorInspector>
-    <EditorFooter note="结构化 JSON 写回，完整保留业务字段。" />
+    <EditorFooter note="Ctrl+F 查找字段 | Ctrl+S 保存" />
   </div>
 </template>
 <script setup lang="ts">

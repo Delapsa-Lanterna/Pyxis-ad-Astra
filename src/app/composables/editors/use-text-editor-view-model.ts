@@ -12,7 +12,7 @@ import { loadTextFile } from '@/services/text-file-editing.service';
 import { followTextIdentity } from '@/services/text-editor.service';
 import { committedFileText, committedTextVersions, deletedTextFile } from '@/domain/project-sync/committed-text';
 import { isAbsoluteFsPath, joinRootRelativePath, normalizeFsPath, pathBelongsToRoot, renamedPath } from '@/shared/lib/paths';
-import { useTextFileState, type TextFileState } from '@/app/composables/text-file-editing/use-text-file-state';
+import { confirmTextRename, useTextFileState, type TextFileState } from '@/app/composables/text-file-editing/use-text-file-state';
 import { readTextContent, writeTextContent } from '@/shared/runtime/text-document';
 import { useFieldInputActions } from '@/app/composables/use-field-input-actions';
 import { useSaveCommandStore } from '@/stores/save-command.store';
@@ -69,7 +69,7 @@ export function useTextEditorViewModel(params: TextEditorViewModelParams) {
         missing.value = errorCodeOf(error) === 'text.missing';
         contextMessage.value =
           errorCodeOf(error) === 'text.invalid_utf8'
-            ? '无法读取文件：请选择文件当前使用的编码，将其转换为 UTF-8 后重试。'
+            ? '无法按 UTF-8 读取文件。请点击 "转码为 UTF-8" 并选择文件原编码，或在其他编辑器中转换后重试。'
             : formatError(error);
         feedback.error(error, '读取文件失败');
       },
@@ -136,7 +136,7 @@ export function useTextEditorViewModel(params: TextEditorViewModelParams) {
   const isWarningContext = computed(() => contextSeverity.value === 'warning');
   const hasPendingExternalText = computed(() => draftSession.hasPendingExternalValue.value || identityNotice.value !== '');
   const externalTextNotice = computed(
-    () => identityNotice.value || (draftSession.hasPendingExternalValue.value ? '外部文本已更新，当前未保存草稿已保留。' : ''),
+    () => identityNotice.value || (draftSession.hasPendingExternalValue.value ? '外部文本已更新。未保存的修改仍在这里。' : ''),
   );
 
   let setup: Promise<void> | null = null;
@@ -172,15 +172,14 @@ export function useTextEditorViewModel(params: TextEditorViewModelParams) {
 
   async function loadFile() {
     const target = textEditorTarget();
-    if (!target) throw new AppError('文件目标不可用', { action: 'accept-window' });
+    if (!target) throw new AppError('找不到要打开的文件', { action: 'accept-window' });
     if (draftSession.ready.value) await draftSession.refreshTarget(target);
     else await draftSession.loadTarget(target);
   }
 
   async function saveFile() {
     if (useProjectSyncStore().isWaiting(params.modRoot)) return;
-    const target = textEditorTarget();
-    if (!target) return;
+    if (!textEditorTarget()) return;
     if (draftSession.saving.value) {
       await draftSession.waitForSave();
       return;
@@ -196,7 +195,7 @@ export function useTextEditorViewModel(params: TextEditorViewModelParams) {
       }
       const saved = await draftSession.saveDraft();
       if (!saved || disposed) return;
-      feedback.success('文件已保存', { paths: [target.path] });
+      feedback.success('文件已保存', { paths: [saved.target.path] });
     } catch (error) {
       const location = errorDiagnosticOf(error).location;
       if (location?.line) {
@@ -270,19 +269,10 @@ export function useTextEditorViewModel(params: TextEditorViewModelParams) {
     if (disposed || textEditorTargetKey(target) !== draftSession.currentTargetKey.value) return;
     const preserve = draftSession.dirty.value;
     if (preserve && !pendingIdentity) {
-      const choice = await feedback.choose({
-        title: change.before.write.path === change.after.write.path ? '跟随文件中的 ID 修改？' : '跟随文件改名？',
-        content:
-          (change.before.write.path === change.after.write.path
-            ? '这份文件中的实体 ID 已由 ' + change.before.id + ' 改为 ' + change.after.id + '。\n\n' + change.after.write.path
-            : '当前文件已被重命名。\n\n原路径：\n' + change.before.write.path + '\n\n新路径：\n' + change.after.write.path) +
-          '\n\n跟随后保留当前文本，按新的文件身份继续编辑。',
-        choices: [{ label: '保留文本并跟随', value: 'follow', type: 'primary' }],
-        cancelText: '稍后处理',
-      });
+      const choice = await confirmTextRename(feedback, change.before.write.path, change.after.write.path, change);
       if (disposed || textEditorTargetKey(target) !== draftSession.currentTargetKey.value) return;
       if (choice !== 'follow')
-        throw new AppError('文件身份交接尚未确认', { code: 'write.identity_pending', action: 'follow-saved-identity' });
+        throw new AppError('请先确认是否保留修改并继续编辑', { code: 'write.identity_pending', action: 'follow-saved-identity' });
     }
     pendingIdentity = { change, nextPath: change.after.write.path, target, preserve };
     await followPendingIdentity(true);
@@ -319,7 +309,10 @@ export function useTextEditorViewModel(params: TextEditorViewModelParams) {
       identityNotice.value = '';
     } catch (error) {
       if (disposed || sequence !== identitySequence || pending !== pendingIdentity) return;
-      identityNotice.value = '实体已重命名，当前文本已保留；修正文本后接纳新身份。';
+      identityNotice.value =
+        pending.preserve && pending.change && errorCodeOf(error).startsWith('parse.')
+          ? '修改已保留。请修正文本，编辑器会自动重试。'
+          : (pending.preserve ? '修改已保留。' : '') + '无法打开更新后的文件，请检查下方错误后重试。';
       contextMessage.value = formatError(error);
       contextSeverity.value = 'error';
       const position = errorDiagnosticOf(error).location;
@@ -347,14 +340,9 @@ export function useTextEditorViewModel(params: TextEditorViewModelParams) {
         async () => {
           const preserve = draftSession.dirty.value;
           if (preserve) {
-            const choice = await feedback.choose({
-              title: '跟随文件改名？',
-              content: `原文件：\n${target.path}\n\n新文件：\n${nextPath}\n\n跟随后保留当前文本。`,
-              choices: [{ label: '保留文本并跟随', value: 'follow', type: 'primary' }],
-              cancelText: '稍后处理',
-            });
+            const choice = await confirmTextRename(feedback, target.path, nextPath);
             if (disposed || textEditorTargetKey(target) !== draftSession.currentTargetKey.value) return;
-            if (choice !== 'follow') throw new AppError('文件身份交接尚未确认', { code: 'write.identity_pending' });
+            if (choice !== 'follow') throw new AppError('请先确认是否保留修改并继续编辑', { code: 'write.identity_pending' });
           }
           pendingIdentity = { nextPath, target, preserve };
           await followPendingIdentity(true);
@@ -433,6 +421,7 @@ export function useTextEditorViewModel(params: TextEditorViewModelParams) {
       () => !useProjectSyncStore().isWaiting(params.modRoot) && draftSession.ready.value && (dirty.value || draftSession.saving.value),
     ),
     hasPendingExternalText,
+    renamePending: computed(() => identityNotice.value !== ''),
     externalTextNotice,
     canUndo,
     canRedo,
@@ -460,11 +449,11 @@ export function useTextEditorViewModel(params: TextEditorViewModelParams) {
       return null;
     }
     if (!params.modRoot) {
-      feedback.error('缺少文件读取根目录');
+      feedback.error('找不到文件所在的 Mod 目录');
       return null;
     }
     if (params.mode === 'session' && !params.sessionId) {
-      feedback.error('缺少文本编辑器 session');
+      feedback.error('无法连接到当前 Mod，请重新打开这个文件');
       return null;
     }
     return { path: currentPath.value, mode: params.mode, modRoot: params.modRoot, sessionId: params.sessionId };

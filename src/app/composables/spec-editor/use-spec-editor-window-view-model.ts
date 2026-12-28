@@ -261,6 +261,7 @@ export function useSpecEditorWindowViewModel(
       title: '找不到规格文件',
       content: () =>
         dialogBody(
+          '可以使用默认内容，也可以从其他文件导入。保存时才会创建以下文件。',
           dialogFiles([data.target.write.path]),
           dialogSelect('内容来源', source, [
             { label: '使用默认内容', value: 'create' },
@@ -423,7 +424,7 @@ export function useSpecEditorWindowViewModel(
     saving,
     waitForSave,
     editing: {
-      label: '专项编辑器',
+      label: '规格编辑器',
       reveal: problems.requestFocus,
       dirty: draftDirty,
       draftSession: {
@@ -466,13 +467,18 @@ export function useSpecEditorWindowViewModel(
     if (
       draftDirty.value &&
       (await feedback.choose({
-        title: '跟随规格改名？',
-        content: '保留当前编辑并采用新文件：\n' + change.after.write.path,
-        choices: [{ label: '保留编辑并跟随', value: 'follow', type: 'primary' }],
+        title: '在改名后继续编辑？',
+        content:
+          (change.before.id === change.after.id ? '文件已改名。' : 'ID 已从 ' + change.before.id + ' 改为 ' + change.after.id + '。') +
+          '未保存的修改会保留。\n\n' +
+          (change.before.write.path === change.after.write.path
+            ? change.after.write.path
+            : '原路径：\n' + change.before.write.path + '\n\n新路径：\n' + change.after.write.path),
+        choices: [{ label: '保留修改并继续', value: 'follow', type: 'primary' }],
         cancelText: '稍后处理',
       })) !== 'follow'
     )
-      throw new AppError('规格改名尚未确认', { code: 'write.identity_pending' });
+      throw new AppError('请先确认是否在改名后继续编辑', { code: 'write.identity_pending' });
     const next = await definition.read(target.sessionId, change.after.id);
     if (disposed) return;
     await retargetEntityWindow(target.sessionId, target.modRoot, target.kind, next.target.id);
@@ -549,7 +555,7 @@ export function useSpecEditorWindowViewModel(
     draftSaving: computed(() => saving.value || !!accepting.value?.()),
     handoffLocked: computed(() => false),
     canSaveSpec: computed(() => baseline.value !== null && !useProjectSyncStore().isWaiting(params.modRoot)),
-    externalUpdateNotice: computed(() => (pending.value ? '外部版本已更新，当前未保存草稿已保留。' : '')),
+    externalUpdateNotice: computed(() => (pending.value ? '外部版本已更新。未保存的修改仍在这里。' : '')),
     missingEditorText: computed(() => `找不到 ${currentTarget.value?.id ?? ''} 的规格文件。`),
     waitForSave,
     initializeEditorWindow,

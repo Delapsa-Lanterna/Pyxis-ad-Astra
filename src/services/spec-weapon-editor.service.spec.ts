@@ -60,7 +60,7 @@ describe('weapon editor queries', () => {
   });
   it('preserves the missing weapon query diagnostic', async () => {
     mocks.entity.mockResolvedValue(null);
-    await expect(querySpecWeaponEditorData('s1', 'ghost')).rejects.toThrow('找不到 ghost 的 weapon 数据');
+    await expect(querySpecWeaponEditorData('s1', 'ghost')).rejects.toThrow('找不到武器 ghost');
   });
   it('resolves authorized images from the submitted weapon references', async () => {
     const draft = { id: 'railgun', turretSprite: 'graphics/draft.png' };

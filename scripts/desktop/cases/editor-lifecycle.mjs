@@ -256,7 +256,7 @@ async function crossEditorLifecycle(app, fixture, check) {
       await rename(middle, moved);
       await code.getByRole('button', { name: '返回编辑', exact: true }).press('Enter');
       decisions.push('cancel old save');
-      await code.getByRole('button', { name: '保留文本并跟随', exact: true }).press('Enter');
+      await code.getByRole('button', { name: '保留修改并继续', exact: true }).press('Enter');
       decisions.push('follow');
       await until(async () => {
         return (

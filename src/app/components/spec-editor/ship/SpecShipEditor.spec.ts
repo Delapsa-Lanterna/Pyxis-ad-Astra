@@ -495,7 +495,9 @@ describe('ship pointer and inspector actions', () => {
     const buttons = editor.findAll('[data-name="sprite"] .action-group button');
     expect(editor.get('[data-name="advanced"] [data-field-path="coversColor"]').classes()).not.toContain('field-group');
     expect(editor.findAll('[data-name="bounds"] .action-group button').map((button) => button.text())).toEqual(['添加', '删除']);
-    expect(editor.get('[data-name="sprite"] .field-description').text()).toContain('中心赋值保持附属相对坐标');
+    const description = editor.get('[data-name="sprite"] .field-description').text();
+    expect(description).toMatch(/直接填写中心坐标.*武器槽.*碰撞边界.*随中心移动/);
+    expect(description).toMatch(/拖动中心.*在图片上的位置不变/);
     expect(editor.find('[data-name="engines"] .field-description').exists()).toBe(false);
     expect(buttons.map((button) => button.text())).toEqual(['中心设为图片中心', '按图片更新宽高']);
     expect(buttons.every((button) => button.attributes('disabled') !== undefined)).toBe(true);

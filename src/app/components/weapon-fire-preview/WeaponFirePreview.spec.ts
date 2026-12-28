@@ -216,6 +216,7 @@ describe('preview playback and media lifecycle', () => {
   it('finishes a running trial when equivalent input snapshots arrive after the first shot', async () => {
     const scene = observeScene(),
       editor = open();
+    expect(button('试射 5 秒').attributes('title')).toContain('模拟时间达到 5 秒');
     await button('试射 5 秒').trigger('click');
     const tick = vi.mocked(requestAnimationFrame).mock.calls.at(-1)![0];
     tick(1000);

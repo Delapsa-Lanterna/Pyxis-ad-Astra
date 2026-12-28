@@ -52,7 +52,7 @@ export function useSpecEditorDraftImages<TImageData>(
         },
         error: (error) => {
           errorText.value = formatError(error);
-          if (options.errorPresentation !== 'inline') feedback.error(error, '读取草稿贴图失败');
+          if (options.errorPresentation !== 'inline') feedback.error(error, '读取当前修改使用的贴图失败');
 
           if (required) throw error;
         },

@@ -108,7 +108,7 @@ const vm = useImmersiveEditorViewModel(root);
 const feedback = useAppFeedback();
 provideFieldInputs(vm.joint.inputs);
 useManagedWindowRequests(async (request) => {
-  if (!(await vm.joint.waitForSave())) throw new Error('所属保存尚未完成');
+  if (!(await vm.joint.waitForSave())) throw new Error('当前文件尚未保存成功');
   if (request.kind === 'immersive-editor') await vm.initialize(request.input.rowKey);
 });
 const label = vm.label;
@@ -139,7 +139,7 @@ async function locateProblem(issue: FieldProblem) {
       if (reference) {
         const open = feedback.fileActions(reference, issue.severity, issue.code)[0];
         if (open) await open.run();
-        else feedback.info(`来源位于当前项目之外：${reference.path}`);
+        else feedback.info(`这个文件位于当前 Mod 之外：${reference.path}`);
       }
       return;
     }
@@ -152,7 +152,7 @@ async function locateProblem(issue: FieldProblem) {
     input?.scrollIntoView({ block: 'nearest' });
     input?.focus();
   } catch (error) {
-    feedback.error(error, '定位联合字段失败');
+    feedback.error(error, '找不到关联文件中的字段');
   }
 }
 const { savingStatus: saving, loading, ready, handoffLocked, externalUpdateNotice } = joint;

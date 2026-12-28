@@ -117,7 +117,8 @@ it('invalidates a review on typing or source invalidation, including between ope
   search.review.value = true;
   mocks.load.mockImplementationOnce(async (_s, _r, path) => ({ path, text: 'changed on disk', entity: null, baseVersions: [] }));
   await search.apply();
-  expect(search.problem.value).toContain('草稿已变化');
+  expect(search.problem.value).toContain('other.txt');
+  expect(search.problem.value).toContain('重新生成预览');
   expect(host.documents.every((doc) => !doc.group.value)).toBe(true);
   expect(file.document.content.value.text.toString()).toBe('changed before');
 });

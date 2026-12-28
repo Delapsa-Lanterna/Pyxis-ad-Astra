@@ -28,9 +28,11 @@
       </div>
       <div class="text-editor-actions action-group">
         <n-button :disabled="!contentReady || loading" @click="surface?.search()">查找与替换</n-button>
-        <n-button v-if="hasPendingExternalText" secondary type="warning" @click="loadExternalText">载入外部文本</n-button>
+        <n-button v-if="hasPendingExternalText" secondary type="warning" @click="loadExternalText">{{
+          renamePending ? '保留修改并重试' : '载入外部文本'
+        }}</n-button>
         <n-button v-if="isErrorContext && !contentReady" @click="retryFile">重试</n-button>
-        <n-button :disabled="!dirty || saving" @click="cancelFileChanges">取消</n-button>
+        <n-button :disabled="!dirty || saving" @click="cancelFileChanges">放弃修改</n-button>
         <n-button type="primary" :loading="saving" :disabled="!canSave" @click="saveFile">保存</n-button>
       </div>
     </header>
@@ -102,6 +104,7 @@ const {
   dirty,
   canSave,
   hasPendingExternalText,
+  renamePending,
   externalTextNotice,
   isErrorContext,
   isWarningContext,
@@ -134,13 +137,14 @@ const showContextMessage = computed(() => Boolean(contextMessage.value && (isErr
 const closeParticipant = useWindowCloseParticipant({
   content: '文本编辑器中未保存的修改',
   dirty,
-  title: '放弃未保存文件修改？',
+  title: '关闭文本编辑器？',
 });
 const fileStatusText = computed(() => {
   if (loading.value || (!contentReady.value && !contextMessage.value)) return '正在读取文件…';
   if (saving.value) return '保存中';
-  if (missing.value) return dirty.value ? '已删除 · 未保存' : '已删除';
+  if (missing.value) return dirty.value ? '磁盘上找不到文件 · 未保存' : '磁盘上找不到文件';
   if (isErrorContext.value && !contentReady.value) return '读取失败';
+  if (renamePending.value) return '改名后未能载入';
   if (hasPendingExternalText.value) return '外部文本已更新';
   return dirty.value ? '未保存' : '已保存';
 });

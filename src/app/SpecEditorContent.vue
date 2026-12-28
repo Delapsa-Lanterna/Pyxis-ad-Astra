@@ -8,7 +8,7 @@
   >
     <div v-if="loading && !contentReady" class="editor-window-status ui-text-muted ui-layout-grid ui-layout-stretch">
       <strong class="editor-window-status-value ui-emphasis ui-text-normal">正在加载</strong>
-      <span>{{ target?.id ?? '缺少目标 id' }}</span>
+      <span>{{ target?.id ?? '缺少要编辑的 ID' }}</span>
     </div>
     <div
       v-else-if="errorText && !contentReady"
@@ -212,7 +212,7 @@ const source = useFormSource(
 const locateField = provideSpecFieldLocator(source.open);
 useManagedWindowRequests(async (request) => {
   await windowModel.initializeEditorWindow();
-  if (!(await windowModel.waitForSave())) throw new Error('所属保存尚未完成');
+  if (!(await windowModel.waitForSave())) throw new Error('当前文件尚未保存成功');
   if (request.kind === 'editor' && request.input.field) await locateField(request.input.field);
 });
 const closeParticipant = useWindowCloseParticipant({
@@ -220,7 +220,7 @@ const closeParticipant = useWindowCloseParticipant({
     return '这份' + { ship: '舰船', weapon: '武器', projectile: '弹体', system: '战术系统' }[kind] + '规格中未保存的修改';
   },
   dirty: draftDirty,
-  title: '放弃未保存编辑？',
+  title: '关闭规格编辑器？',
 });
 
 function closeWindow() {

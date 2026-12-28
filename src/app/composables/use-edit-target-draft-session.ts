@@ -408,7 +408,7 @@ export function useEditTargetDraftSession<TValue, TTarget, TMeta = unknown>(
     hasPendingExternalValue: computed(() => pendingSnapshot.value !== null),
     pendingExternalValue: computed(() => pendingSnapshot.value?.value ?? null),
     externalUpdateNotice: computed(() =>
-      pendingSnapshot.value ? (options.externalNotice ?? '外部版本已更新，当前未保存草稿已保留。') : '',
+      pendingSnapshot.value ? (options.externalNotice ?? '外部版本已更新。未保存的修改仍在这里。') : '',
     ),
     applyExternalForTarget,
     adoptIdentity,

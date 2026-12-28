@@ -11,12 +11,12 @@ export function createSpecProblems(inputs: FieldInputs | null, validate?: () => 
   return {
     ...problems,
     mapSaveError(error: unknown) {
-      if (!(error instanceof AppError && ['spec-validation', 'commit-field-inputs'].includes(error.action ?? '')))
-        problems.recordFailure(error);
-      return new AppError('Spec 保存失败', {
+      const invalid = error instanceof AppError && ['spec-validation', 'commit-field-inputs'].includes(error.action ?? '');
+      if (!invalid) problems.recordFailure(error);
+      return new AppError('保存规格文件失败', {
         cause: error,
         action: error instanceof AppError ? error.action : undefined,
-        userMessage: '请先解决顶部错误后再保存',
+        userMessage: invalid ? '请先修正标出的字段再保存' : undefined,
       });
     },
   };

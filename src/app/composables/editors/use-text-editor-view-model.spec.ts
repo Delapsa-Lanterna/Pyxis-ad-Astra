@@ -53,7 +53,7 @@ const mocks = vi.hoisted(() => ({
     error: vi.fn(),
     confirmDanger: vi.fn<AppFeedback['confirmDanger']>(),
     confirmWarning: vi.fn<AppFeedback['confirmWarning']>(),
-    choose: vi.fn(async () => null as string | null),
+    choose: vi.fn<AppFeedback['choose']>(async () => null),
   },
 }));
 
@@ -239,7 +239,8 @@ describe('useTextEditorViewModel loading', () => {
     await expect(initializeViewModel(paramsFixture())).rejects.toThrow('unreadable');
   });
   it('refuses to operate without a file path', async () => {
-    await expect(initializeViewModel(paramsFixture({ filePath: null }))).rejects.toThrow('文件目标不可用');
+    await expect(initializeViewModel(paramsFixture({ filePath: null }))).rejects.toThrow('找不到要打开的文件');
+    expect(mocks.loadTextFile).not.toHaveBeenCalled();
     expect(mocks.feedback.error).toHaveBeenCalledWith('缺少文件路径');
   });
 });
@@ -466,6 +467,13 @@ describe('useTextEditorViewModel external text', () => {
     );
     expect(vm.filePath.value).toBe(after);
     expect(vm.text.value).toBe(dirty ? 'unfinished text' : 'baseline');
+    if (dirty) {
+      const confirmation = mocks.feedback.choose.mock.lastCall![0];
+      expect(confirmation.content).toContain(before);
+      expect(confirmation.content).toContain(after);
+      expect(confirmation.content).toContain('下次保存');
+      expect(confirmation.choices[0]!.label).toBe('保留修改并继续');
+    } else expect(mocks.feedback.choose).not.toHaveBeenCalled();
     expect(vm.dirty.value).toBe(dirty);
     if (dirty) {
       vm.undoEdit();
@@ -490,6 +498,39 @@ describe('useTextEditorViewModel external text', () => {
     expect(vm.text.value).toBe('external');
     vm.dispose();
   });
+  it('reports the path actually written when saving also finishes a pending rename', async () => {
+    const before = entityTargetFixture('ship', 'old');
+    const after = entityTargetFixture('ship', 'new');
+    const renamed = '{hullId:"new", extra: 2}';
+    mocks.loadTextFile.mockResolvedValueOnce(
+      textFileFixture("{hullId:'old'}", { path: before.write.path, entity: { target: before, baseVersions: [] } }),
+    );
+    const vm = await initializeViewModel(paramsFixture({ modRoot: 'M:/mod', filePath: before.write.path }));
+    try {
+      vm.updateText("{hullId:'old', extra: 2}");
+      mocks.feedback.choose.mockResolvedValueOnce('follow');
+      mocks.followIdentity.mockResolvedValueOnce(renamed).mockResolvedValueOnce(renamed);
+      mocks.loadTextFile
+        .mockRejectedValueOnce(new Error('locked'))
+        .mockResolvedValueOnce(textFileFixture('{hullId:"new"}', { path: after.write.path, entity: { target: after, baseVersions: [] } }));
+      const result = savedWriteFixture();
+      result.identityChanges = [{ before, after }];
+      await expect(
+        mocks.identityHandler!({ originWindowLabel: 'peer', reason: 'save', sessionId: 's1', modRoot: 'm:/MOD/', result }),
+      ).rejects.toThrow('locked');
+      expect(vm.renamePending.value).toBe(true);
+      expect(vm.contextMessage.value).toContain('locked');
+      expect(mocks.saveTextFile).not.toHaveBeenCalled();
+      mocks.saveTextFile.mockResolvedValueOnce(savedTextFixture(after.write.path, renamed));
+      await vm.saveFile();
+      expect(vm.contextMessage.value).toBe('');
+      expect(vm.renamePending.value).toBe(false);
+      expect(mocks.saveTextFile).toHaveBeenCalledExactlyOnceWith('s1', 'M:/mod', after.write.path, renamed, [], { id: 'fixture-save' });
+      expect(mocks.feedback.success).toHaveBeenCalledExactlyOnceWith('文件已保存', { paths: [after.write.path] });
+    } finally {
+      vm.dispose();
+    }
+  });
   it('keeps unfinished text and follows its new identity after parsing becomes possible', async () => {
     const before = entityTargetFixture('ship', 'old');
     const after = entityTargetFixture('ship', 'new');
@@ -512,7 +553,15 @@ describe('useTextEditorViewModel external text', () => {
     ).rejects.toMatchObject({ code: 'parse.json_syntax' });
     expect(vm.text.value).toBe('{hullId:');
     expect(vm.filePath.value).toBe(before.write.path);
+    const confirmation = mocks.feedback.choose.mock.lastCall![0];
+    expect(confirmation.content).toContain(before.write.path);
+    expect(confirmation.content).toContain(after.write.path);
+    expect(confirmation.content).toContain('ID 将从 old 改为 new');
+    expect(confirmation.content).toContain('其余修改会保留');
+    expect(vm.externalTextNotice.value).toContain('修改已保留');
     expect(vm.externalTextNotice.value).toContain('修正文本');
+    expect(vm.externalTextNotice.value).toContain('重试');
+    expect(vm.renamePending.value).toBe(true);
     expect(vm.targetColumn.value).toBe(9);
     mocks.followIdentity.mockResolvedValueOnce('{hullId:"new", extra: 2}');
     mocks.loadTextFile.mockResolvedValueOnce(
@@ -521,6 +570,7 @@ describe('useTextEditorViewModel external text', () => {
     vm.updateText("{hullId:'old', extra: 2}");
     await vi.waitFor(() => expect(vm.filePath.value).toBe(after.write.path));
     expect(vm.text.value).toBe('{hullId:"new", extra: 2}');
+    expect(vm.renamePending.value).toBe(false);
     expect(vm.dirty.value).toBe(true);
     expect(vm.externalTextNotice.value).toBe('');
     expect(vm.canUndo.value).toBe(false);
@@ -623,7 +673,8 @@ it('renders reading, encoding failure, and a successful retry with line navigati
   pending.reject(error);
   await expect(opening).rejects.toEqual(error);
   await flushPromises();
-  expect(wrapper.get('.text-editor-message.danger').text()).toContain('请选择文件当前使用的编码');
+  expect(wrapper.get('.text-editor-message.danger').text()).toContain('转码为 UTF-8');
+  expect(wrapper.get('.text-editor-message.danger').text()).toContain('原编码');
   expect(wrapper.findAll('button').map((button) => button.text())).toContain('重试');
   expect(mocks.feedback.error).toHaveBeenLastCalledWith(error, '读取文件失败');
   mocks.loadTextFile.mockRejectedValueOnce(error);
@@ -651,7 +702,7 @@ it('renders reading, encoding failure, and a successful retry with line navigati
   result.baseVersions = [{ path, fingerprint: null }];
   await dispatchProjectChangeFixture(committedChangeFixture(result, 's1', 'C:/mods/alpha'));
   await flushPromises();
-  expect(wrapper.get('.text-editor-status').text()).toBe('已删除');
+  expect(wrapper.get('.text-editor-status').text()).toBe('磁盘上找不到文件');
   expect(wrapper.getComponent(TextEditorSurface).props('document').state.value.doc.toString()).toBe('first\nsecond');
 });
 

@@ -223,14 +223,14 @@ describe('SpecProjectileEditor', () => {
   it('hides projectile-only sections for missiles', async () => {
     const editor = mountEditor({ id: 'proj1', specClass: 'missile' });
     expect(editor.html()).not.toContain('弹体外观');
-    expect(editor.get('[data-name="flight"] .field-description').text()).toContain('装备后的速度与飞行时间由武器 CSV 对应值覆盖');
+    expect(editor.get('[data-name="flight"] .field-description').text()).toContain('装备后，速度和飞行时间以武器表 (CSV) 为准');
     expect(editor.get('[data-name="scripts"] .field-description').text()).toContain('behavior 支持 PROXIMITY_FUSE、MIRV、CUSTOM');
     expect(editor.find('[data-name="slots"] .field-description').exists()).toBe(false);
     await editor.setProps({
       projectile: { id: 'proj1', specClass: 'missile', engineSlots: [{ id: 'engine', style: 'CUSTOM' }] },
       editContext: { targetKey: 'proj1', baselineGeneration: 1, handoff: 'load' },
     });
-    expect(editor.get('[data-name="slots"] .field-description').text()).toBe('styleId 优先；内联样式支持 PARTICLES 与 QUAD_STRIP。');
+    expect(editor.get('[data-name="slots"] .field-description').text()).toBe('优先使用 styleId。内联样式支持 PARTICLES 和 QUAD_STRIP。');
   });
 
   it('adds game-loadable engines with unique ids after deletion', async () => {

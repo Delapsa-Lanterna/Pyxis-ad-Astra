@@ -168,7 +168,7 @@ describe('editor window refresh lifetime', () => {
     expect(document.activeElement?.closest('[data-field-path]')?.getAttribute('data-field-path')).toBe('hullId');
     await expect(reveal('notAField')).rejects.toThrow(/notAField/);
     vm.waitForSave.mockResolvedValueOnce(false);
-    await expect(reveal('width')).rejects.toThrow('所属保存尚未完成');
+    await expect(reveal('width')).rejects.toThrow('当前文件尚未保存成功');
   });
   it('keeps the same editor, focus, viewport and working document while refreshing and after external acceptance', async () => {
     const { vm, inputs, recording, wrapper } = setupWindow();

@@ -17,7 +17,26 @@ import { beginSavedWrite } from '@/orchestrators/project-sync.orchestrator';
 import { loadTextFile, saveTextFile } from '@/services/text-file-editing.service';
 import { waitForRead } from '@/shared/runtime/read-request';
 import { useSettingsStore } from '@/stores/settings.store';
-import type { LoadTextFilePayload, EntityTargetSnapshot, WriteResult } from '@/shared/types';
+import type { AppFeedback, EntityIdentityChange, LoadTextFilePayload, EntityTargetSnapshot, WriteResult } from '@/shared/types';
+
+export function confirmTextRename(feedback: AppFeedback, before: string, after: string, change?: EntityIdentityChange) {
+  const pathChanged = before !== after;
+  let edits = '未保存的修改会保留。';
+  if (change) {
+    const update = change.before.id === change.after.id ? '设为 ' : '从 ' + change.before.id + ' 改为 ';
+    edits = '文本中的 ID 将' + update + change.after.id + '，其余修改会保留。';
+  }
+  return feedback.choose({
+    title: pathChanged ? '在新路径继续编辑？' : '用新 ID 继续编辑？',
+    content:
+      (pathChanged ? '原路径：\n' + before + '\n\n新路径：\n' + after : after) +
+      '\n\n' +
+      edits +
+      (pathChanged ? '下次保存会写入新路径。' : ''),
+    choices: [{ label: '保留修改并继续', value: 'follow', type: 'primary' }],
+    cancelText: '稍后处理',
+  });
+}
 
 export interface TextFileMeta {
   entity: EntityTargetSnapshot | null;

@@ -157,10 +157,10 @@ export async function sourceSync(app, fixture, check, artifacts) {
   await check('Text window follows a reliable native rename and retains its draft', async () => {
     await textPage.getByRole('textbox', { name: '文件内容' }).fill('Local text draft');
     await writeFile(notes, 'External text', 'utf8');
-    await textPage.getByText('外部文本已更新，当前未保存草稿已保留。', { exact: true }).waitFor();
+    await textPage.getByText('外部文本已更新。未保存的修改仍在这里。', { exact: true }).waitFor();
     assert.equal(await textPage.getByRole('textbox', { name: '文件内容' }).innerText(), 'Local text draft');
     await rename(notes, join(mod, 'renamed.txt'));
-    await textPage.getByRole('button', { name: '保留文本并跟随', exact: true }).click();
+    await textPage.getByRole('button', { name: '保留修改并继续', exact: true }).click();
     await until(
       async () => (await textPage.locator('.text-editor-path').getAttribute('title'))?.endsWith('renamed.txt'),
       'native rename target handoff',

@@ -1,7 +1,7 @@
 import { computed, shallowRef, type Ref } from 'vue';
 import { createEditSessionValue, type EditSessionValueOptions } from '@/domain/edit-session';
 
-const DEFAULT_EXTERNAL_NOTICE = '外部版本已更新，当前未保存草稿已保留。';
+const DEFAULT_EXTERNAL_NOTICE = '外部版本已更新。未保存的修改仍在这里。';
 
 export interface DraftSessionOptions<T> extends EditSessionValueOptions<T> {
   externalNotice?: string;

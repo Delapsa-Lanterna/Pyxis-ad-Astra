@@ -142,7 +142,7 @@ it('accepts and undoes the entire multi-file edit, saves once and follows the fi
 it('rejects changed sources and stale previews before mutating any document', async () => {
   const { host, batch } = await setup();
   host.documents[1]!.setText('later');
-  await expect(batch.apply(plan(), async () => {})).rejects.toThrow('草稿已变化');
+  await expect(batch.apply(plan(), async () => {})).rejects.toThrow(/B\.java.*重新生成预览/);
   expect(writeTextContent(host.documents[0]!.document.content.value)).toBe(sources.get('M:/sample/A.java'));
   host.documents[1]!.setText(sources.get('M:/sample/B.java')!);
   await expect(
@@ -165,6 +165,8 @@ it('keeps the batch saving until the project queue finishes its delivery', async
   const saving = host.documents[0]!.save();
   await flushPromises();
   expect(host.documents.every((document) => document.session.saving.value)).toBe(true);
+  expect(() => host.documents[1]!.undo()).toThrow('正在保存');
+  expect(host.documents[0]!.path.value).toBe('M:/sample/Beacon.java');
   release();
   await saving;
   expect(host.documents.every((document) => !document.session.saving.value)).toBe(true);
@@ -268,6 +270,8 @@ it('lists every discarded file and rechecks all associated drafts after confirma
   await host.close(second!);
   const prompt = mocks.choose.mock.calls.at(-1)![0];
   expect(prompt.content).toContain(first!.path.value);
+  expect(prompt.content).toContain('一起保存或放弃');
+  expect(prompt.content).toContain('其他标签');
   expect(prompt.content).toContain(second!.path.value);
   expect(writeTextContent(first!.document.content.value)).toBe(sources.get('M:/sample/A.java'));
   expect(first!.group.value).toBeNull();
@@ -323,7 +327,7 @@ it('opens a missing member once and refuses a read-only member before changing o
       },
       async () => {},
     ),
-  ).rejects.toThrow('草稿已变化');
+  ).rejects.toThrow(/只读.*Readonly\.java/);
   expect(host.documents[0]!.document.content.value).toBe(before);
 });
 
@@ -373,7 +377,7 @@ it.each(['identity', 'version'])('rechecks the captured file %s before accepting
         'identity',
       );
     }),
-  ).rejects.toThrow('草稿已变化');
+  ).rejects.toThrow(/A\.java.*重新生成预览/);
   expect(first.document.content.value).toBe(original);
   expect(host.documents[1]!.dirty.value).toBe(false);
 });
@@ -565,7 +569,7 @@ it('distinguishes a new local redo from an abandoned rename at the same cursor i
   expect(writeTextContent(a.document.content.value)).toBe('class A { int x; }\r\n');
   expect(a.path.value).toBe('M:/sample/A.java');
   expect(writeTextContent(b.document.content.value)).toBe('class B {A a;}\r\n');
-  expect(() => b.redo()).toThrow('关联文件已继续编辑');
+  expect(() => b.redo()).toThrow(/无法.*重做.*A\.java/);
   expect(writeTextContent(b.document.content.value)).toBe('class B {A a;}\r\n');
 });
 

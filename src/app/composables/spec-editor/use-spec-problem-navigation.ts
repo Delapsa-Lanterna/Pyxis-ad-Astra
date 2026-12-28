@@ -63,7 +63,7 @@ export function useSpecProblemNavigation(options: {
       );
       if (!exact) selectors.push('.n-collapse-item--active');
       pending = scrollEditorTarget(options.root.value!, selectors, current).then((target) => {
-        if (exact && (!target || !current())) throw new AppError('当前规格未显示字段 ' + path);
+        if (exact && (!target || !current())) throw new AppError('当前页面找不到这个字段 ' + path);
         if ((!sectionName && !exact) || !target || !current()) return;
         const control = target.querySelector<HTMLElement>(
           'input:not([disabled]),textarea:not([disabled]),select:not([disabled]),button:not([disabled]),[tabindex="0"]',

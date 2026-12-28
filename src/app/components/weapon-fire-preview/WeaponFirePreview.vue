@@ -74,7 +74,7 @@
             <n-button
               secondary
               :disabled="!view.hasWeaponSpec"
-              title="从头开火，每秒固定推进 60 步，使用相同随机序列，5 秒后暂停"
+              title="每次从头开火，使用相同的随机数。模拟时间达到 5 秒后自动暂停。"
               @click="actions.runTrial"
               >{{ view.trial ? '重新试射 5 秒' : '试射 5 秒' }}</n-button
             >
