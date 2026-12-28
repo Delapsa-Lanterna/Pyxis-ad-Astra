@@ -6,11 +6,13 @@
     @pointerdown.capture="source.track"
   >
     <div v-if="definition.kind === 'mod-info' && document.sourceMissing.value" class="ui-notice">
-      <span>来源已删除</span><n-button size="small" @click="document.recreateSources">重新创建来源</n-button>
+      <span>找不到 mod_info.json。未保存的修改仍在这里。</span
+      ><n-button size="small" @click="document.recreateSources">补回缺失文件</n-button>
     </div>
     <JsonTargetNotice
       v-else
       :label="definition.label"
+      :indexed="hasJsonListEntry(document.record.value.target)"
       :deleted-target="deletedTarget || document.sourceMissing.value"
       :recreate-sources="document.recreateSources"
       :actions-locked="actionsLocked"
@@ -82,7 +84,7 @@
     />
     <div class="editor-fields ui-content-scroll">
       <p v-if="schemaRuntimeContext.composition" class="ui-text-muted ui-text-small ui-text-reset">
-        {{ schemaRuntimeContext.partial ? '待组合文件' : '完整定义文件' }}
+        {{ schemaRuntimeContext.partial ? '可省略必填字段' : '需要填齐必填字段' }}
       </p>
       <div
         v-show="!filtering && Object.values(previews).some(Boolean)"
@@ -145,6 +147,7 @@ import { useJsonDocumentView } from '@/app/composables/json-editor/use-json-docu
 import type { JsonDocumentSession } from '@/app/composables/json-editor/use-json-document-session';
 import type { JsonEditorHost } from '@/app/composables/json-editor/json-editor-context';
 import {
+  hasJsonListEntry,
   jsonDocumentContent,
   jsonFormSource,
   type JsonDocumentDefinition,
@@ -246,7 +249,7 @@ async function revealField(
       !path?.startsWith('file[');
     await view.locate(path ? { ...issue, path: wrapped ? `file.${path}` : path } : issue, view.$el.parentElement, current);
   } catch (error) {
-    feedback.error(error, '定位 JSON 字段失败');
+    feedback.error(error, '找不到 JSON 字段的位置');
   }
 }
 const title = computed(() => {
@@ -259,7 +262,7 @@ async function replay(direction: 'undo' | 'redo') {
   try {
     await props.document[direction]();
   } catch (error) {
-    feedback.error(error, 'JSON 历史操作失败');
+    feedback.error(error, direction === 'undo' ? '撤销修改失败' : '重做修改失败');
   }
 }
 async function confirmDelete() {
@@ -267,14 +270,13 @@ async function confirmDelete() {
     target = record.target,
     removeSource = ref(false);
   const missing = Boolean(props.definition.file && props.document.sourceMissing.value);
-  const indexed = !missing && (target.kind === 'mission' || (target.kind === 'faction' && target.entity!.linkedRecord?.kind === 'index'));
+  const indexed = !missing && hasJsonListEntry(target);
   const path = target.entity?.write.path ?? target.modRoot + '/' + miscConfigDefinition(target.id).path;
   const companionPath = record.nexerelin ? target.modRoot + '/' + nexerelinFactionPath(target.id) : undefined;
   const label = props.definition.label,
     item = target.kind === 'misc-config' ? '配置文件' : target.kind === 'skin' ? '皮肤' : label + (target.kind === 'faction' ? '文件' : '');
-  const removeAction = indexed ? (target.kind === 'mission' ? '目录' : '文件') : item;
   const choice = await feedback.choose({
-    title: missing ? '放弃这份文档的编辑？' : indexed ? '移除这个' + label + '的登记？' : '删除这个' + item + '？',
+    title: missing ? '放弃这份文档的编辑？' : indexed ? '从列表移除这个' + label + '？' : '删除这个' + item + '？',
     content: () =>
       indexed
         ? h(JsonDeleteSourceDialog, {
@@ -292,13 +294,12 @@ async function confirmDelete() {
             },
           })
         : dialogBody(
-            missing
-              ? '这份文档的源文件已缺失。继续后放弃保留的草稿与历史，并移除当前编辑目标。'
-              : `删除 ${label} ${target.id} 的文件，并放弃当前草稿和草稿历史。`,
+            missing ? '找不到原文件。放弃后会清除未保存的修改和撤销记录。' : '删除下列文件，同时清除未保存的修改和撤销记录。',
             dialogFiles(companionPath ? [path, companionPath] : [path]),
+            ...(!missing && target.kind === 'faction' ? ['如果本 Mod 的势力争霸列表中有这个势力，也会将它移除。'] : []),
             ...(!missing && props.document.composition.value?.layers.length
               ? [
-                  '删除后，这个路径继续采用基础来源提供的内容。',
+                  '删除后，游戏将使用以下文件中的内容。',
                   ...props.document.composition.value.layers.map((layer) => dialogFiles([layer.source.path])),
                 ]
               : []),
@@ -306,11 +307,10 @@ async function confirmDelete() {
     choices: [
       {
         get label() {
-          return missing
-            ? '放弃编辑'
-            : indexed
-              ? '移除登记' + (removeSource.value ? '并删除' + removeAction : '')
-              : '删除' + (target.kind === 'faction' ? '文件' : item);
+          if (missing) return '放弃编辑';
+          if (!indexed) return '删除' + (target.kind === 'faction' ? '文件' : item);
+          if (!removeSource.value) return '仅从列表移除';
+          return target.kind === 'mission' ? '移除并删除整个目录' : '移除并删除文件';
         },
         value: 'delete',
         type: 'warning',

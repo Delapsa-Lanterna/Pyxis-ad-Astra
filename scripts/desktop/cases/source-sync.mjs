@@ -358,7 +358,7 @@ export async function sourceSync(app, fixture, check, artifacts) {
       .getByRole('button', { name: '建立此来源的 Mod 覆盖', exact: true })
       .click();
     await until(async () => {
-      const confirm = page.locator('[role="dialog"]').getByRole('button', { name: /^(保存|创建本地覆盖|仍然保存)$/ });
+      const confirm = page.locator('[role="dialog"]').getByRole('button', { name: /^(保存|保存到当前 Mod|仍然保存)$/ });
       await confirm.evaluateAll((buttons) => {
         const button = /** @type {HTMLButtonElement[]} */ (buttons).find((node) => !node.disabled && node.getClientRects().length);
         button?.click();
@@ -371,7 +371,7 @@ export async function sourceSync(app, fixture, check, artifacts) {
     await page.getByRole('button', { name: '提交', exact: true }).click();
     await page.getByRole('button', { name: '保存', exact: true }).click();
     await until(async () => {
-      const confirm = page.locator('[role="dialog"]').getByRole('button', { name: /^(保存|创建本地覆盖|仍然保存)$/ });
+      const confirm = page.locator('[role="dialog"]').getByRole('button', { name: /^(保存|保存到当前 Mod|仍然保存)$/ });
       await confirm.evaluateAll((buttons) => {
         const button = /** @type {HTMLButtonElement[]} */ (buttons).find((node) => !node.disabled && node.getClientRects().length);
         button?.click();

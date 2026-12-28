@@ -522,7 +522,8 @@ describe('complete JSON document runtime', () => {
     finish(late);
     await flushPromises();
     expect(effective()).toMatchObject({ displayName: 'new', fluxVents: 7 });
-    expect(doc.externalUpdateNotice.value).toContain('外部');
+    expect(doc.externalUpdateNotice.value).toContain('外部版本');
+    expect(doc.externalUpdateNotice.value).toContain('未保存的修改');
     expect(doc.record.value.baseVersions).toEqual(previous);
     entity.baseVersions = previous;
     await change();
@@ -891,43 +892,54 @@ describe('complete JSON document runtime', () => {
   it.each(
     definitions
       .filter((definition) => definition.kind !== 'mod-info')
-      .flatMap((definition) => [false, true].map((dirty) => ({ definition, dirty }))),
-  )('$definition.kind accepts background rename with dirty=$dirty and preserves mapped history', async ({ definition, dirty }) => {
-    const doc = document(definition);
-    doc.setActive(false);
-    if (dirty) edit(doc, definition, 'Local');
-    const before = entities.get('s1:' + definition.kind + ':a')!,
-      after = jsonEntityFixture(definition.kind as 'faction' | 'mission' | 'variant' | 'skin', 'next', 'External');
-    const file = definition.kind === 'mission' ? ((after.data as RowData).descriptor as RowData) : (after.data as RowData);
-    file.peer = { value: 73, list: [9, 8] };
-    entities.set('s1:' + definition.kind + ':next', after);
-    const result = receipt(before, after);
-    await Promise.all(
-      [...mocks.listeners].map((listener) =>
-        listener({ originWindowLabel: 'peer', reason: 'save', sessionId: 's1', modRoot: 'M:/one', result }),
-      ),
-    );
-    if (dirty) {
-      expect(doc.target.value!.id).toBe('next');
-      vi.mocked(feedback.choose).mockResolvedValueOnce('follow');
-      doc.setActive(true);
+      .flatMap((definition) => [false, true].flatMap((dirty) => [false, true].map((active) => ({ definition, dirty, active })))),
+  )(
+    '$definition.kind accepts a rename with dirty=$dirty and active=$active, preserving mapped history',
+    async ({ definition, dirty, active }) => {
+      const doc = document(definition);
+      doc.setActive(active);
       await flushPromises();
+      if (dirty) edit(doc, definition, 'Local');
+      vi.mocked(feedback.choose).mockResolvedValueOnce('follow');
+      const before = entities.get('s1:' + definition.kind + ':a')!,
+        after = jsonEntityFixture(definition.kind as 'faction' | 'mission' | 'variant' | 'skin', 'next', 'External');
+      const file = definition.kind === 'mission' ? ((after.data as RowData).descriptor as RowData) : (after.data as RowData);
+      file.peer = { value: 73, list: [9, 8] };
+      entities.set('s1:' + definition.kind + ':next', after);
+      const result = receipt(before, after);
+      await Promise.all(
+        [...mocks.listeners].map((listener) =>
+          listener({ originWindowLabel: 'peer', reason: 'save', sessionId: 's1', modRoot: 'M:/one', result }),
+        ),
+      );
+      if (dirty) {
+        expect(doc.target.value!.id).toBe('next');
+        doc.setActive(true);
+        await flushPromises();
 
-      expect(doc.dirty.value).toBe(true);
-      const local = deepClone(doc.draftValue.value);
-      expect(jsonDocumentContent(definition.kind, local).peer).toEqual(file.peer);
-      const field = definition.kind === 'mission' ? 'title' : definition.kind === 'skin' ? 'hullName' : 'displayName';
-      expect(jsonDocumentContent(definition.kind, local)[field]).toBe('Local');
-      expect(await doc.undo()).toBe(true);
-      expect(jsonDocumentId(definition, doc.draftValue.value)).toBe('next');
-      expect(jsonDocumentContent(definition.kind, doc.draftValue.value)).toEqual(file);
-      expect(doc.dirty.value).toBe(false);
-      expect(await doc.redo()).toBe(true);
-      expect(doc.draftValue.value).toEqual(local);
-    }
-    expect(doc.target.value!.entity).toEqual(after.target);
-    expect(doc.target.value!.id).toBe('next');
-  });
+        expect(doc.dirty.value).toBe(true);
+        if (active) {
+          expect(feedback.choose).toHaveBeenCalledOnce();
+          const confirmation = vi.mocked(feedback.choose).mock.lastCall![0];
+          expect(confirmation.content).toContain('next');
+          expect(confirmation.content).toContain('撤销');
+          expect(confirmation.choices[0]!.label).toBe('保留修改并继续');
+        } else expect(feedback.choose).not.toHaveBeenCalled();
+        const local = deepClone(doc.draftValue.value);
+        expect(jsonDocumentContent(definition.kind, local).peer).toEqual(file.peer);
+        const field = definition.kind === 'mission' ? 'title' : definition.kind === 'skin' ? 'hullName' : 'displayName';
+        expect(jsonDocumentContent(definition.kind, local)[field]).toBe('Local');
+        expect(await doc.undo()).toBe(true);
+        expect(jsonDocumentId(definition, doc.draftValue.value)).toBe('next');
+        expect(jsonDocumentContent(definition.kind, doc.draftValue.value)).toEqual(file);
+        expect(doc.dirty.value).toBe(false);
+        expect(await doc.redo()).toBe(true);
+        expect(doc.draftValue.value).toEqual(local);
+      }
+      expect(doc.target.value!.entity).toEqual(after.target);
+      expect(doc.target.value!.id).toBe('next');
+    },
+  );
   it('retries synchronization through the saved receipt with one identity acceptance and no repeated write', async () => {
     const doc = document();
     edit(doc, JSON_DOCUMENT_DEFINITIONS.variants, 'Draft', 'next');
@@ -942,6 +954,30 @@ describe('complete JSON document runtime', () => {
     expect(mocks.saveFile).toHaveBeenCalledOnce();
     expect(doc.dirty.value).toBe(true);
     expect(feedback.success).toHaveBeenCalledOnce();
+  });
+  it.each([true, false])('distinguishes a missing mission row from a missing list file (exists=%s)', async (exists) => {
+    const doc = document(JSON_DOCUMENT_DEFINITIONS.mission);
+    const path = 'data/missions/mission_list.csv';
+    const current = await prepare({
+      sessionId: 's1',
+      modRoot: 'M:/one',
+      origin: {
+        kind: 'entity',
+        target: {
+          kind: 'mission',
+          id: 'a',
+          relPath: doc.record.value.target.entity!.write.relPath,
+        },
+      },
+    });
+    mocks.prepare.mockResolvedValueOnce({ ...current, missingPaths: [path], currentSources: exists ? { index: { rows: [] } } : {} });
+    vi.mocked(feedback.choose).mockResolvedValueOnce(null);
+    expect(await doc.recreateSources()).toBe(false);
+    const content = vi.mocked(feedback.choose).mock.lastCall![0].content;
+    expect(content).toContain(path);
+    expect(content).toContain(exists ? '补回列表中的记录' : '重新创建列表文件');
+    expect(content).not.toContain(exists ? '重新创建列表文件' : '补回列表中的记录');
+    expect(mocks.recreate).not.toHaveBeenCalled();
   });
   it.each(definitions)('$kind recreates the original baseline and path while retaining draft identity and history', async (definition) => {
     const doc = document(definition);
@@ -988,6 +1024,12 @@ describe('complete JSON document runtime', () => {
     mocks.recreate.mockResolvedValue(result);
     expect(await doc.recreateSources()).toBe(true);
     expect(mocks.recreate.mock.lastCall![0]).toMatchObject({ plan, baseline: baseline.value });
+    const confirmation = vi.mocked(feedback.choose).mock.lastCall![0];
+    for (const path of plan.missingPaths) expect(confirmation.content).toContain(path);
+    expect(confirmation.content).toContain('未保存的修改');
+    const message = vi.mocked(feedback.success).mock.lastCall![0];
+    expect(message).toContain('已补回');
+    expect(message).not.toContain('已保存');
     expect(doc.target.value).toEqual(baseline.target);
     expect(doc.dirty.value).toBe(true);
     expect(doc.record.value!.value).toEqual(baseline.value);
@@ -1037,7 +1079,8 @@ describe('complete JSON document runtime', () => {
       });
       await flushPromises();
       expect(doc.sourceMissing.value).toBe(false);
-      expect(doc.externalUpdateNotice.value).toContain('外部');
+      expect(doc.externalUpdateNotice.value).toContain('外部版本');
+      expect(doc.externalUpdateNotice.value).toContain('未保存的修改');
       expect(doc.record.value).toEqual(baseline);
       await doc.loadPendingExternal();
       expect(doc.dirty.value).toBe(false);

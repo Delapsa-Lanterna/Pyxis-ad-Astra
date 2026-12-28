@@ -30,7 +30,7 @@
       </li>
       <li v-if="items.length && !filteredItems.length" class="json-entity-list-empty ui-text-small">没有匹配项</li>
       <li v-if="!items.length && !loading && !loadFailed" class="json-entity-list-empty ui-text-small">
-        {{ '未找到 ' + definition.directory + ' 下的' + definition.label + '。' }}
+        {{ '未找到' + definition.label + '。请检查目录 ' + definition.directory + '。' }}
       </li>
       <li
         v-for="item in filteredItems"
@@ -58,10 +58,10 @@
         <span class="json-entity-text ui-layout-grid ui-layout-shrink"
           ><span class="json-entity-name json-entity-text-value ui-text-truncate ui-layout-shrink">{{ item.title }}</span
           ><small class="json-entity-text-meta ui-text-truncate ui-text-muted ui-layout-shrink"
-            >{{ item.filename || item.id }}<span v-if="item.dirty"> · 未保存</span><span v-if="item.missing"> · 来源缺失</span
+            >{{ item.filename || item.id }}<span v-if="item.dirty"> · 未保存</span><span v-if="item.missing"> · {{ item.missing }}</span
             ><span v-else-if="item.state === 'missing'"> · 未创建</span><span v-else-if="item.state === 'present'"> · 已创建</span
             ><span v-if="item.state === 'error'"> · 读取失败</span
-            ><span v-if="selectingId === item.key" role="status"> · 正在交接…</span></small
+            ><span v-if="selectingId === item.key" role="status"> · 正在切换…</span></small
           ></span
         >
       </li>

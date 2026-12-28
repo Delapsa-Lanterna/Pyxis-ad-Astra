@@ -161,15 +161,15 @@ export function useJsonDocumentView(
           }
           const linked = snapshot.target.linkedRecord;
           if (!linked || linked.kind !== 'csv' || linked.table !== 'ships')
-            throw new AppError('船体缺少可定位的舰船表格行', { action: 'navigate-skin-hull' });
+            throw new AppError('舰船表中找不到这个船体', { action: 'navigate-skin-hull' });
           locateBaseHull(target, { id, rowKey: linked.rowKey });
         },
         error: (error) => {
-          if (current()) feedback.error(error, '跳转皮肤基础船体失败');
+          if (current()) feedback.error(error, '跳转到船体失败');
         },
       });
     } catch (error) {
-      if (current()) feedback.error(error, '跳转皮肤基础船体失败');
+      if (current()) feedback.error(error, '跳转到船体失败');
     }
   }
   async function openImmersive() {

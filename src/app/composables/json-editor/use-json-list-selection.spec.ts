@@ -93,7 +93,8 @@ function mutation(
         sessionId: 's1',
         modRoot: 'M:/mod',
         changesTarget: options.changesTarget ?? true,
-        label: 'Created mission',
+        action: '创建战役',
+        result: '战役已创建',
         write,
         accept,
       }),
@@ -182,7 +183,7 @@ describe('config list selection and action boundaries', () => {
     expect(await selection.discardMissing('a')).toBe(true);
     expect(selection.selectedId.value).toBe('b');
     expect(mocks.feedback.confirmWarning).not.toHaveBeenCalled();
-    expect(mocks.feedback.success).toHaveBeenCalledExactlyOnceWith('战役 "a" 已移除，源文件已不存在', { paths: ['M:/mod'] });
+    expect(mocks.feedback.success).toHaveBeenCalledExactlyOnceWith('已放弃对战役 "a" 的修改', { paths: ['M:/mod'] });
   });
 
   it.each(['discard', 'delete'] as const)('reports a failed save wait during %s', async (action) => {
@@ -194,7 +195,7 @@ describe('config list selection and action boundaries', () => {
       waitForSave: async () => false,
     });
     await (action === 'discard' ? selection.discardDeleted() : selection.discardMissing('a'));
-    expect(mocks.feedback.info).toHaveBeenCalledExactlyOnceWith('当前编辑目标正在保存或交接，请稍后重试');
+    expect(mocks.feedback.info).toHaveBeenCalledExactlyOnceWith('暂时无法放弃修改。请检查当前输入和保存结果后重试。');
     expect(selection.selectedId.value).toBe('a');
     expect(mocks.feedback.confirmWarning).not.toHaveBeenCalled();
     expect(mocks.feedback.success).not.toHaveBeenCalled();
@@ -258,7 +259,15 @@ describe('config list selection and action boundaries', () => {
         }),
     );
     const accept = vi.fn(async () => true);
-    const pending = selection.mutate({ sessionId: 's1', modRoot: 'M:/mod', changesTarget: true, label: 'Create', write, accept });
+    const pending = selection.mutate({
+      sessionId: 's1',
+      modRoot: 'M:/mod',
+      changesTarget: true,
+      action: 'Create',
+      result: 'Created',
+      write,
+      accept,
+    });
     await flushPromises();
     expect(write).toHaveBeenCalledOnce();
     expect(mocks.feedback.confirmWarning).not.toHaveBeenCalled();
@@ -372,7 +381,15 @@ describe('config list selection and action boundaries', () => {
         }),
     );
     const accept = vi.fn(async () => true);
-    const pending = selection.mutate({ sessionId: 's1', modRoot: 'M:/mod', changesTarget: true, label: 'Create', write, accept });
+    const pending = selection.mutate({
+      sessionId: 's1',
+      modRoot: 'M:/mod',
+      changesTarget: true,
+      action: 'Create',
+      result: 'Created',
+      write,
+      accept,
+    });
     await flushPromises();
     sessionId.value = 's2';
     finish(savedWriteFixture());

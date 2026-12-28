@@ -38,14 +38,14 @@ export function useJsonDocumentIdentity<TValue, TTarget extends { sessionId: str
         const previousPaths = session.baselineSnapshot.value!.baseVersions.map((version) => version.path).join('\n');
         const nextPaths = handoff.snapshot.baseVersions.map((version) => version.path).join('\n');
         const choice = await feedback.choose({
-          title: '跟随文档改名？',
-          content: `这个${identity!.label}已在其他编辑入口保存为 ${handoff.nextId}，原 ID 是 ${handoff.previousId}。\n\n${previousPaths === nextPaths ? nextPaths : '原文件：\n' + previousPaths + '\n\n新文件：\n' + nextPaths}\n\n跟随后保留当前草稿、输入和草稿历史。`,
-          choices: [{ label: '保留编辑并跟随', value: 'follow', type: 'primary' }],
+          title: '在改名后继续编辑？',
+          content: `${identity!.label}${handoff.previousId === handoff.nextId ? ' ' + handoff.nextId + ' 的文件已改名' : ' ID 已从 ' + handoff.previousId + ' 改为 ' + handoff.nextId}。\n\n${previousPaths === nextPaths ? nextPaths : '原文件：\n' + previousPaths + '\n\n新文件：\n' + nextPaths}\n\n继续编辑会保留未保存的修改和撤销记录。`,
+          choices: [{ label: '保留修改并继续', value: 'follow', type: 'primary' }],
           cancelText: '稍后处理',
         });
         if (disposed || pending.value !== handoff || !active.value) return;
         if (choice !== 'follow')
-          throw new AppError('文档身份交接尚未确认', { code: 'write.identity_pending', action: 'follow-saved-identity' });
+          throw new AppError('请先确认是否在改名后继续编辑', { code: 'write.identity_pending', action: 'follow-saved-identity' });
       }
       await adopt(handoff);
     } finally {
@@ -90,7 +90,7 @@ export function useJsonDocumentIdentity<TValue, TTarget extends { sessionId: str
         if (session.dirty.value && active.value) await acceptPending();
         else await adopt(handoff);
       } catch (error) {
-        if (!disposed) feedback.error(error, '同步文档重命名失败');
+        if (!disposed) feedback.error(error, '更新改名后的文件失败');
         throw error;
       } finally {
         reading.value--;
@@ -101,11 +101,11 @@ export function useJsonDocumentIdentity<TValue, TTarget extends { sessionId: str
         else stop = listener;
       })
       .catch((error: unknown) => {
-        if (!disposed) feedback.error(error, '监听 JSON 文档身份失败');
+        if (!disposed) feedback.error(error, '无法自动检测文件改名和 ID 变化');
       });
   }
   watch(active, () => {
-    void acceptPending().catch((error: unknown) => feedback.error(error, '跟随文档重命名失败'));
+    void acceptPending().catch((error: unknown) => feedback.error(error, '打开改名后的文件失败'));
   });
   onScopeDispose(() => {
     disposed = true;

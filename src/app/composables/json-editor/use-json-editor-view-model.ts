@@ -16,6 +16,7 @@ import { createJsonDocument, deleteJsonDocument, loadJsonDocument } from './json
 import { useJsonEditorStore, type JsonDocumentState, type JsonSearchField } from '@/stores/json-editor.store';
 import { useSettingsStore } from '@/stores/settings.store';
 import {
+  hasJsonListEntry,
   jsonDocumentRecord,
   jsonDocumentMedia,
   jsonDocumentSummary,
@@ -127,7 +128,7 @@ export function useJsonEditorViewModel(definition: JsonDocumentDefinition, conte
     filename: string;
     state: string;
     dirty: boolean;
-    missing: boolean;
+    missing: string;
     resource: ReturnType<typeof jsonDocumentMedia>;
   };
   const items = computed<Item[]>((previous) => {
@@ -144,7 +145,7 @@ export function useJsonEditorViewModel(definition: JsonDocumentDefinition, conte
         state: '',
         ...jsonDocumentSummary(definition, record, document?.draftValue.value, hullNames.value),
         dirty: document?.dirty.value ?? false,
-        missing: document?.sourceMissing.value ?? false,
+        missing: document?.sourceMissing.value ? (hasJsonListEntry(record.target) ? '缺少文件或记录' : '缺少文件') : '',
         resource: jsonDocumentMedia(record),
       });
     });
@@ -163,7 +164,7 @@ export function useJsonEditorViewModel(definition: JsonDocumentDefinition, conte
             file.kind === 'corvusSpawnpoints'
               ? tables.hasTableDirtyChanges({ sessionId: sessionId.value!, modRoot: modRoot.value!, table: file.kind })
               : (row?.dirty ?? false),
-          missing: row?.missing ?? false,
+          missing: row?.missing ?? '',
           state: fileError.value && selectedId.value === file.kind ? 'error' : (entry?.state ?? ''),
           companion: '',
         });
@@ -352,7 +353,8 @@ export function useJsonEditorViewModel(definition: JsonDocumentDefinition, conte
       sessionId: target.sessionId,
       modRoot: target.modRoot,
       changesTarget: true,
-      label: definition.label + ' "' + id + '" 已创建',
+      action: '创建' + definition.label,
+      result: definition.label + ' "' + id + '" 已创建',
       write: async (request) => {
         const csv = kind === 'misc-config' && miscCsvFile(id);
         if (!csv) return createJsonDocument(definition, target, id, companion, request);
@@ -371,7 +373,7 @@ export function useJsonEditorViewModel(definition: JsonDocumentDefinition, conte
     const versions = [...tables.getCsvModState(target.modRoot)!.documents[target.table].baseVersions];
     const choice = await feedback.choose({
       title: '删除配置文件？',
-      content: file.path + ' 将被删除，当前表格草稿也将丢弃。',
+      content: file.path + ' 将被删除。表格中未保存的修改也会丢失。',
       choices: [{ label: '删除文件', value: 'delete', type: 'warning' }],
       cancelText: '取消',
     });
@@ -379,7 +381,8 @@ export function useJsonEditorViewModel(definition: JsonDocumentDefinition, conte
     await selection.mutate({
       ...target,
       changesTarget: true,
-      label: file.filename + ' 已删除',
+      action: '删除 ' + file.filename,
+      result: file.filename + ' 已删除',
       write: (request) =>
         deleteMiscConfig({ sessionId: target.sessionId, modRoot: target.modRoot, kind: file.kind, baseVersions: versions }, request),
       accept: async () => {
@@ -395,11 +398,14 @@ export function useJsonEditorViewModel(definition: JsonDocumentDefinition, conte
       current.value.target.value?.id === record.target.id
     )
       return selection.discardMissing(record.target.id);
+    const listOnly = !deleteSource && hasJsonListEntry(record.target);
+    const name = definition.label + ' "' + record.target.id + '"';
     return selection.mutate({
       sessionId: record.target.sessionId,
       modRoot: record.target.modRoot,
       changesTarget: selectedId.value === record.target.id,
-      label: definition.label + ' "' + record.target.id + '" 已删除',
+      action: listOnly ? '从列表移除' + definition.label : '删除' + definition.label,
+      result: listOnly ? '已从列表移除' + name + (kind === 'mission' ? '，战役目录已保留' : '，势力文件已保留') : name + ' 已删除',
       write: (request) => deleteJsonDocument(record.target, record.baseVersions, deleteSource, request),
       accept: async () => {
         if (current.value?.target.value?.id === record.target.id) {

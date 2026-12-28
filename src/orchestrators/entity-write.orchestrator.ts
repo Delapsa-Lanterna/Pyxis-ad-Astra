@@ -28,9 +28,9 @@ export function entityIdPresenceChanged({ target, before, after }: EntityIdChang
 function baseSources(composition: JsonComposition | undefined, field: string) {
   return (composition?.layers ?? []).map(({ source, data }) =>
     dialogBody(
-      source.source === 'core' ? '原版文件：' : '基础来源：' + (source.reference?.modRoot ?? source.root),
+      source.source === 'core' ? '原版文件：' : '引用的 Mod：' + (source.reference?.modRoot ?? source.root),
       dialogFiles([source.path]),
-      '提供的 ID：' + String(data[field] ?? '尚未提供'),
+      data[field] ? 'ID：' + String(data[field]) : '未填写 ID',
     ),
   );
 }
@@ -38,27 +38,24 @@ export function entityChangeContent({ target, before, after, composition }: Enti
   const field = entityContentIdField(target.kind),
     previous = trimmedEntityStringField(before, field),
     next = trimmedEntityStringField(after, field),
-    baseId = composeJson({}, composition)[field];
+    baseId = trimmedEntityStringField(composeJson({}, composition), field),
+    effectiveId = after[field] === '' ? trimmedEntityStringField(composeJson({ [field]: '' }, composition), field) : baseId;
   const name = target.write.relPath.split('/').at(-1)!,
     stem = name.replace(/\.[^.]+$/, '');
   return dialogBody(
-    after[field] === ''
-      ? `将这份文件的 ${field} 保存为空字符串。`
-      : next
-        ? `为这份文件填写本地 ID ${next}，保存后按自持文件检查必填内容。`
-        : `删除这份文件中的本地 ID ${previous}，${baseId ? '沿用基础来源提供的 ' + String(baseId) + '，' : ''}作为局部覆盖保存。`,
+    next
+      ? `将 ${field} 设为 ${next}。保存前需要填齐必填字段。`
+      : after[field] === ''
+        ? `将 ${field} 保存为空字符串。${baseId && !effectiveId ? '空字符串会覆盖 ID ' + baseId + '。' : ''}`
+        : `从这份文件中删除 ID ${previous}。`,
     dialogFiles([target.write.path]),
     ...(!next
       ? [
-          after[field] === ''
-            ? `空字符串会写入文件，并覆盖基础来源中的 ID ${baseId ?? '尚未提供'}。工具使用文件名 ${stem} 定位这份文件。`
-            : !baseId
-              ? `当前基础来源也没有提供${entityNames[target.kind]} ID。工具将使用文件名 ${stem} 定位这份文件。`
-              : '',
-          '必填字段可以省略，填写的内容仍会检查类型和取值。',
-        ].filter(Boolean)
+          effectiveId ? `沿用 ID ${effectiveId}。` : `编辑器会用文件名 ${stem} 识别这份文件。`,
+          '可省略必填字段。已填写的内容仍需符合类型和取值要求。',
+        ]
       : []),
-    '文件名保持 ' + name + '。',
+    '文件名为 ' + name + '。',
     ...baseSources(composition, field),
   );
 }
@@ -101,25 +98,24 @@ export async function chooseEntityFilename(
   const registration =
     source.kind === 'faction'
       ? source.linkedRecord?.kind === 'index'
-        ? ['同时更新本地 factions.csv 中的现有登记：', '原登记：' + source.write.relPath, '保存后：' + intent.nextWrite.relPath]
-        : ['在本地 factions.csv 新增这份文件的登记。']
+        ? ['同时更新当前 Mod 的 factions.csv。', '原路径：' + source.write.relPath, '保存后：' + intent.nextWrite.relPath]
+        : ['将文件路径加入当前 Mod 的 factions.csv。']
       : [];
   const handling = ref(intent.filenameTaken ? 'keep' : 'rename');
   const choice = await feedback.choose({
-    title: intent.filenameTaken ? '目标文件名已被占用' : '保存' + entityNames[source.kind] + '修改？',
+    title: intent.filenameTaken ? '已有同名文件' : '保存' + entityNames[source.kind] + '修改？',
     cancelText: '返回编辑',
     content: () =>
       filenameChoice
         ? dialogBody(
             change && !trimmedEntityStringField(change.after, field)
-              ? (change.after[field] === ''
-                  ? '将本地身份字段保存为空字符串，覆盖基础来源提供的 ID。'
-                  : '删除文件中的本地 ID，沿用基础来源提供的身份。') + '作为局部覆盖保存；必填字段可以省略，填写的内容仍会检查类型和取值。'
-              : '将本地 ID ' + source.id + ' 改为 ' + intent.nextId + '。',
+              ? (change.after[field] === '' ? '将 ' + field + ' 保存为空字符串。' : '从当前文件中删除 ' + field + '。') +
+                  '可省略必填字段。已填写的内容仍需符合类型和取值要求。'
+              : '将 ID ' + source.id + ' 改为 ' + intent.nextId + '。',
             '当前文件：',
             dialogFiles([source.write.path]),
             ...(intent.filenameTaken
-              ? ['目标文件名已经存在：', dialogFiles([intent.nextWrite.path]), '本次保留当前文件名。']
+              ? ['以下文件已存在，保存时会保留它。', dialogFiles([intent.nextWrite.path])]
               : [
                   dialogSelect('文件名处理', handling, [
                     { label: '更改文件名', value: 'rename' },
@@ -131,13 +127,13 @@ export async function chooseEntityFilename(
                   '保存到：',
                   dialogFiles([intent.nextWrite.path]),
                   ...registration,
-                  ...(intent.inherits ? ['原来的 ' + source.id + ' 恢复使用基础来源。'] : []),
-                  '新文件需要满足新路径下的必填要求。',
+                  ...(intent.inherits ? ['原路径将恢复使用原版或其他 Mod 提供的内容。'] : []),
+                  '保存前会按新路径检查必填字段。',
                 ]
               : [
-                  `继续保存到当前文件，${entityNames[source.kind]} ID 使用 ${keptId}。`,
-                  ...(intent.inherits ? ['继续沿用该路径的基础内容。'] : []),
-                  ...(source.kind === 'faction' ? ['继续沿用当前路径的登记关系。'] : []),
+                  `文件名不变，${entityNames[source.kind]} ID 为 ${keptId}。`,
+                  ...(intent.inherits ? ['同一路径下的原版或其他 Mod 文件仍会参与合并。'] : []),
+                  ...(source.kind === 'faction' ? ['factions.csv 中的文件路径不变。'] : []),
                 ]),
             ...baseSources(content?.composition, field),
           )

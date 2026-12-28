@@ -33,6 +33,9 @@ export interface ConfigDocumentTarget {
   id: string;
   entity: EntityEditTarget | null;
 }
+export function hasJsonListEntry(target: ConfigDocumentTarget) {
+  return target.kind === 'mission' || (target.kind === 'faction' && target.entity?.linkedRecord?.kind === 'index');
+}
 export interface JsonDocumentRecord {
   target: ConfigDocumentTarget;
   value: RowData;

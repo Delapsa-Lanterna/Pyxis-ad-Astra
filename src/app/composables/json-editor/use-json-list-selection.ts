@@ -74,7 +74,7 @@ export function useJsonListSelection(options: {
       confirmations.add(finish);
       feedback.confirmWarning({
         title: '放弃当前编辑？',
-        content: `${options.label} ${selectedId.value} 的来源已缺失。\n\n${jsonEditors.active?.target.value?.entity?.write.path ?? ''}\n\n继续后放弃当前草稿和输入，${ids.length ? '并转到下一条可用记录。' : '并结束这份文档的编辑。'}`,
+        content: `找不到${options.label} ${selectedId.value} 的文件或列表记录。\n\n${jsonEditors.active?.target.value?.entity?.write.path ?? ''}\n\n未保存的修改和撤销记录会丢失。${ids.length ? '随后打开列表中的第一项。' : '随后关闭这份文档。'}`,
         actionText: '放弃编辑并继续',
         onConfirm: () => {
           finish(true);
@@ -93,7 +93,7 @@ export function useJsonListSelection(options: {
     try {
       if (!current()) return false;
       if (!(await prepare())) {
-        if (current()) feedback.info('当前编辑目标正在保存或交接，请稍后重试');
+        if (current()) feedback.info('暂时无法放弃修改。请检查当前输入和保存结果后重试。');
         return false;
       }
       if (!current() || (confirm && !(await confirmDiscard())) || !current()) return false;
@@ -138,7 +138,8 @@ export function useJsonListSelection(options: {
     sessionId: string;
     modRoot: string;
     changesTarget: boolean;
-    label: string;
+    action: string;
+    result: string;
     write: (request: SaveCommandRequest) => Promise<WriteResult<unknown>>;
     accept: () => Promise<boolean>;
   }): Promise<boolean> {
@@ -147,7 +148,7 @@ export function useJsonListSelection(options: {
     try {
       if (!(await prepare())) return false;
     } catch (error) {
-      if (current()) feedback.error(error, `${params.label}失败`);
+      if (current()) feedback.error(error, `${params.action}失败`);
       return false;
     }
     locked.value = params.changesTarget;
@@ -157,17 +158,17 @@ export function useJsonListSelection(options: {
         const save = beginSavedWrite(params.write, () => [], {
           targets: [(): Promise<void> => releaseNativeWindowTargets(save.id)],
           refresh: async () => {
-            if (current() && !(await params.accept())) throw new AppError('列表内容交接尚未完成', { code: 'write.content_incomplete' });
+            if (current() && !(await params.accept())) throw new AppError('文件已更新，列表尚未刷新', { code: 'write.content_incomplete' });
           },
         });
         currentRequestId.value = save.id;
         await save.result;
         if (!current()) return false;
-        feedback.success(params.label, { paths: [params.modRoot] });
+        feedback.success(params.result, { paths: [params.modRoot] });
         return true;
       } catch (error) {
         currentRequestId.value = null;
-        if (current() && !isReadInvalidated(error)) feedback.error(error, `${params.label}失败`);
+        if (current() && !isReadInvalidated(error)) feedback.error(error, `${params.action}失败`);
         return false;
       } finally {
         locked.value = false;
@@ -232,7 +233,7 @@ export function useJsonListSelection(options: {
     discardMissing: async (id: string) => {
       const context = { paths: options.modRoot.value ? [options.modRoot.value] : [] };
       const discarded = await discardTarget(id, false);
-      if (discarded) feedback.success(`${options.label} "${id}" 已移除，源文件已不存在`, context);
+      if (discarded) feedback.success(`已放弃对${options.label} "${id}" 的修改`, context);
       return discarded;
     },
   };

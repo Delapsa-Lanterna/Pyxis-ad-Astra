@@ -566,12 +566,12 @@ describe('JSON common workspace and form', () => {
     });
     vi.spyOn(useJsonEditorStore().active!.inputs, 'commit').mockReturnValueOnce(wait);
     await list.get('[data-entity-id="b"]').trigger('click');
-    expect(list.get('[data-entity-id="b"]').text()).toContain('正在交接');
+    expect(list.get('[data-entity-id="b"]').text()).toContain('正在切换');
     expect(wrapper!.getComponent(JsonDocumentEditor).vm.$.uid).toBe(editor.vm.$.uid);
     expect(list.props('selectedId')).toBe('a');
     finish(true);
     await flushPromises();
-    expect(list.text()).not.toContain('正在交接');
+    expect(list.text()).not.toContain('正在切换');
     expect(list.props('selectedId')).toBe('b');
   });
   it.each(pages)('%s retains editor, form, input, focus and scroll through ordinary edits', async (page) => {
@@ -1388,6 +1388,22 @@ describe('JSON common workspace and form', () => {
     await runtime.querySourceOptions!(source);
     expect(mocks.slots).toHaveBeenLastCalledWith('s1', 'selected_hull', undefined, kind);
   });
+  it('describes a failed list edit without claiming that the mission was deleted', async () => {
+    await mountPage('mission');
+    await nameInput().setValue('Local');
+    const failed = new Error('index busy');
+    mocks.remove.mockRejectedValueOnce(failed);
+    await wrapper!
+      .findAll('.editor-actions button')
+      .find((button) => button.text() === '删除')!
+      .trigger('click');
+    await flushPromises();
+    expect(mocks.remove.mock.lastCall![0]).toMatchObject({ id: 'a', deleteTarget: false });
+    expect(mocks.feedback.error).toHaveBeenCalledExactlyOnceWith(failed, expect.stringContaining('从列表移除'));
+    expect(mocks.feedback.error.mock.lastCall![1]).not.toMatch(/已删除|已移除/);
+    expect(mocks.feedback.success).not.toHaveBeenCalled();
+    expect((nameInput().element as HTMLInputElement).value).toBe('Local');
+  });
   it.each(['factions', 'mission'] as const)('%s combines source-removal policy with the draft deletion confirmation', async (page) => {
     await mountPage(page);
     await nameInput().setValue('Local');
@@ -1416,8 +1432,19 @@ describe('JSON common workspace and form', () => {
       const content = mount({ render: confirmation.content as () => VNode }, { global: { stubs: editorUiStubs } });
       const selection = content.get('select');
       await selection.setValue(JSON.stringify(removeSource ? 'delete' : 'keep'));
+      expect(content.text()).toContain(page === 'mission' ? 'mission_list.csv' : 'factions.csv');
+      expect(content.text()).toContain('未保存的修改');
+      expect(content.text()).toContain('撤销记录');
+      expect(
+        content
+          .findAll('p')
+          .map((line) => line.text())
+          .join(' '),
+      ).toContain(
+        removeSource ? (page === 'mission' ? '删除整个战役目录' : '删除势力文件') : page === 'mission' ? '保留战役目录' : '保留势力文件',
+      );
       expect(confirmation.choices[0]!.label).toBe(
-        removeSource ? (page === 'mission' ? '移除登记并删除目录' : '移除登记并删除文件') : '移除登记',
+        removeSource ? (page === 'mission' ? '移除并删除整个目录' : '移除并删除文件') : '仅从列表移除',
       );
       finish('delete');
       await flushPromises();
@@ -1426,38 +1453,46 @@ describe('JSON common workspace and form', () => {
     }
     editor.unmount();
   });
-  it.each(pages.filter((page) => page !== 'mod-info'))(
-    '%s keeps a visited missing source in the rebuilt list with its draft',
-    async (page) => {
-      await mountPage(page);
-      await nameInput().setValue('Local');
-      const document = wrapper!.getComponent(JsonDocumentEditor).props('document'),
-        baseline = document.record.value;
-      const navigation = useWorkspaceNavigationActions();
-      navigation.showSettings();
-      await flushPromises();
-      entities.delete(key('s1', JSON_DOCUMENT_DEFINITIONS[page].kind, 'a'));
-      mocks.prepare.mockImplementation(async (request: JsonRecoveryRequest) => ({
-        request,
-        baseVersions: [],
-        currentSources: {},
-        documents: {},
-        composition: null,
-        resourceRefs: {},
-        missingPaths: request.origin.kind === 'entity' && request.origin.target.id === 'a' ? ['source.json'] : [],
-      }));
-      navigation.navigateToModJson('M:/one', page);
-      await flushPromises();
-      expect(wrapper!.getComponent(JsonDocumentEditor).props('document')).toBe(document);
-      const selected = wrapper!.get('.json-entity-list-item.active');
-      expect(selected.text()).toContain('Local');
-      expect(selected.text()).toContain('未保存');
-      expect(selected.text()).toContain('来源缺失');
-      expect(wrapper!.text()).toContain('重新创建来源');
-      expect(document.record.value).toEqual(baseline);
-      expect(await document.undo()).toBe(true);
-    },
-  );
+  it.each(
+    pages
+      .filter((page) => page !== 'mod-info')
+      .flatMap((page) => (page === 'factions' ? [true, false] : [page === 'mission']).map((indexed) => ({ page, indexed }))),
+  )('$page keeps a missing source and its draft in the rebuilt list with indexed=$indexed', async ({ page, indexed }) => {
+    if (indexed && page === 'factions')
+      entities.get(key('s1', 'faction', 'a'))!.target.linkedRecord = {
+        kind: 'index',
+        path: 'data/world/factions/factions.csv',
+        rowIndex: 0,
+      };
+    await mountPage(page);
+    await nameInput().setValue('Local');
+    const document = wrapper!.getComponent(JsonDocumentEditor).props('document'),
+      baseline = document.record.value;
+    const navigation = useWorkspaceNavigationActions();
+    navigation.showSettings();
+    await flushPromises();
+    entities.delete(key('s1', JSON_DOCUMENT_DEFINITIONS[page].kind, 'a'));
+    mocks.prepare.mockImplementation(async (request: JsonRecoveryRequest) => ({
+      request,
+      baseVersions: [],
+      currentSources: {},
+      documents: {},
+      composition: null,
+      resourceRefs: {},
+      missingPaths: request.origin.kind === 'entity' && request.origin.target.id === 'a' ? ['source.json'] : [],
+    }));
+    navigation.navigateToModJson('M:/one', page);
+    await flushPromises();
+    expect(wrapper!.getComponent(JsonDocumentEditor).props('document')).toBe(document);
+    const selected = wrapper!.get('.json-entity-list-item.active');
+    expect(selected.text()).toContain('Local');
+    expect(selected.text()).toContain('未保存');
+    expect(selected.text()).toContain('缺少文件');
+    expect(selected.text().includes('或记录')).toBe(indexed);
+    expect(wrapper!.text()).toContain(indexed ? '补回缺失内容' : '补回缺失文件');
+    expect(document.record.value).toEqual(baseline);
+    expect(await document.undo()).toBe(true);
+  });
   it.each(
     (['skins', 'variants'] as const).flatMap((page) =>
       (['discard', 'delete'] as const).flatMap((action) => [false, true].map((empty) => ({ page, action, empty }))),
@@ -1490,7 +1525,7 @@ describe('JSON common workspace and form', () => {
     await flushPromises();
     expect(mocks.prepare.mock.lastCall?.[0].origin).toMatchObject({ kind: 'entity', target: { kind, id: 'a' } });
     expect(wrapper!.getComponent(JsonDocumentEditor).props('document').sourceMissing.value).toBe(true);
-    expect(wrapper!.text()).toContain('来源不完整');
+    expect(wrapper!.text()).toContain('找不到');
     mocks.feedback.confirmWarning.mockImplementation(() => {});
     const error = new Error('list unavailable');
     mocks.list.mockRejectedValueOnce(error);
@@ -1512,7 +1547,7 @@ describe('JSON common workspace and form', () => {
       await flushPromises();
       void mocks.feedback.confirmWarning.mock.lastCall![0].onConfirm();
     } else {
-      expect(dialogText(mocks.feedback.choose.mock.lastCall![0])).toContain('源文件已缺失');
+      expect(dialogText(mocks.feedback.choose.mock.lastCall![0])).toContain('找不到原文件');
       await flushPromises();
       expect(mocks.feedback.confirmWarning).not.toHaveBeenCalled();
     }
@@ -1568,6 +1603,13 @@ describe('JSON common workspace and form', () => {
       await flushPromises();
       expect(mocks.feedback.choose).toHaveBeenCalledOnce();
       expect(mocks.remove).toHaveBeenCalledOnce();
+      const message = mocks.feedback.success.mock.lastCall![0];
+      if (page === 'mission') {
+        expect(mocks.remove.mock.lastCall![0]).toMatchObject({ id: 'created', deleteTarget: false });
+        expect(message).toContain('从列表移除');
+        expect(message).toContain('保留');
+        expect(message).not.toContain('删除');
+      } else if (page === 'skins' || page === 'variants') expect(message).toContain('已删除');
       expect(
         useJsonEditorStore()
           .documentStates('s1')
@@ -1737,7 +1779,7 @@ describe('composed JSON detail adoption', () => {
     const renderer = wrapper!.getComponent(SchemaFormRenderer);
     expect(renderer.props('runtimeContext')!.partial).toBe(true);
     expect(wrapper!.get('.editor-header .page-path').text()).toBe(entity.target.write.relPath);
-    expect(wrapper!.get('.editor-fields > .ui-text-muted').text()).toBe('待组合文件');
+    expect(wrapper!.get('.editor-fields > .ui-text-muted').text()).toBe('可省略必填字段');
     await nameInput().setValue('Saved override');
     expect((await doc.save()).status).toBe('saved');
     expect(projectJsonValue(mocks.saveIndexed.mock.lastCall![0].document.content)).toEqual({
@@ -1749,9 +1791,9 @@ describe('composed JSON detail adoption', () => {
     expect(renderer.props('runtimeContext')!.composition).toBeDefined();
     await wrapper!.findAll('.schema-section input')[1]!.setValue('local');
     await doc.inputs.commit();
-    expect(wrapper!.get('.editor-fields > .ui-text-muted').text()).toBe('完整定义文件');
+    expect(wrapper!.get('.editor-fields > .ui-text-muted').text()).toBe('需要填齐必填字段');
     await doc.undo();
-    expect(wrapper!.get('.editor-fields > .ui-text-muted').text()).toBe('待组合文件');
+    expect(wrapper!.get('.editor-fields > .ui-text-muted').text()).toBe('可省略必填字段');
   });
 });
 

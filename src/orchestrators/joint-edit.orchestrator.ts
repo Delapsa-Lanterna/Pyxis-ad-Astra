@@ -133,12 +133,14 @@ export async function submitJointEdit(
         branch = branches.find((branch) => branch.record === record);
       return dialogBody(
         ...(change ? [entityChangeContent(change)] : []),
-        ...(overrides.includes(record) ? ['将来源内容保存到当前 Mod：', dialogFiles([record.source!.path, path])] : [dialogFiles([path])]),
-        ...(replaced.has(record) ? ['这份文件将整体取代基础内容。保存时会把它的路径写入 mod_info.json 的 replace 列表。'] : []),
-        ...(record.referencedBy.length > 1 ? ['保存后会影响以下对象：', dialogFiles(record.referencedBy)] : []),
+        ...(overrides.includes(record)
+          ? ['原文件：', dialogFiles([record.source!.path]), '保存到当前 Mod：', dialogFiles([path])]
+          : [dialogFiles([path])]),
+        ...(replaced.has(record) ? ['游戏将用这份文件替换同一路径的全部内容。保存时会把文件路径加入 mod_info.json 的 replace 列表。'] : []),
+        ...(record.referencedBy.length > 1 ? ['以下内容也会受到影响：', dialogFiles(record.referencedBy)] : []),
         ...(branch
           ? [
-              dialogSelect('武器分支', branch.selected, [
+              dialogSelect('武器类型', branch.selected, [
                 { label: '弹体武器', value: 'projectile' },
                 { label: '光束武器', value: 'beam' },
               ]),
@@ -146,7 +148,7 @@ export async function submitJointEdit(
           : []),
       );
     }),
-    branches.length ? '创建本地覆盖' : '保存',
+    branches.length ? '保存到当前 Mod' : '保存',
   );
   infoLog('joint.targets_decided', () => ({ ...snapshot.root, status: confirmed ? 'confirmed' : 'cancelled' }));
   if (!confirmed) return null;
@@ -176,14 +178,14 @@ export async function submitJointEdit(
       )
     : jointCsvProblems(snapshot, candidate);
   if (issues.some((issue) => issue.severity === 'error'))
-    throw new AppError('请先解决联合文件中的错误', { action: 'joint-validation', issues });
+    throw new AppError('请先修正关联文件中的错误', { action: 'joint-validation', issues });
   const warnings = issues.filter((issue) => issue.severity === 'warning');
   if (
     warnings.length &&
     !useSettingsStore().ignoreEditorWarnings &&
     (await feedback.choose({
       title: '仍要保存吗？',
-      content: () => dialogBody(`联合文件有 ${warnings.length} 条保存提醒：`, ...warnings.map((issue) => issue.message)),
+      content: () => dialogBody(`关联文件有 ${warnings.length} 条提醒：`, ...warnings.map((issue) => issue.message)),
       choices: [{ label: '仍然保存', value: 'save', type: 'warning' }],
       cancelText: '返回编辑',
     })) !== 'save'

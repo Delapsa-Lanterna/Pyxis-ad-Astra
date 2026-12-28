@@ -45,10 +45,15 @@ export function useJsonSourceRecovery(options: {
           await options.save(async (_target, _draft, _versions, _original, _capture, request) => {
             const prepared = await refresh();
             if (!prepared?.missingPaths.length) return;
+            const items = prepared.missingPaths.map((path) => {
+              if (path === 'data/missions/mission_list.csv' || path === 'data/world/factions/factions.csv')
+                return (prepared.currentSources.index ? '补回列表中的记录' : '重新创建列表文件，只补回当前这一项') + '\n' + path;
+              return '重新创建文件\n' + path;
+            });
             const choice = await feedback.choose({
-              title: '重新创建来源文件？',
-              content: '使用最后保存的内容重新创建以下文件，当前编辑继续保留。\n\n' + prepared.missingPaths.join('\n'),
-              choices: [{ label: '重新创建', value: 'recreate', type: 'primary' }],
+              title: '补回缺失内容？',
+              content: '将使用上次读取的内容。未保存的修改会留在编辑器中，需要另行保存。\n\n' + items.join('\n\n'),
+              choices: [{ label: '补回', value: 'recreate', type: 'primary' }],
               cancelText: '返回编辑',
             });
             if (choice !== 'recreate') return;
@@ -84,7 +89,7 @@ export function useJsonSourceRecovery(options: {
         ).status === 'saved'
       );
     } catch (error) {
-      feedback.error(error, '重新创建 JSON 来源失败');
+      feedback.error(error, '补回缺失内容失败');
       return false;
     }
   }

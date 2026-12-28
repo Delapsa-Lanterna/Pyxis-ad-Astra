@@ -1,7 +1,7 @@
 import { dialogText, selectDialogOption } from '@/test/unit/dialog-text';
 import { describe, it, expect, vi } from 'vitest';
 import { entityTargetFixture } from '@/test/fixtures/entity-target';
-import type { AppFeedback, EntityIdentityIntent } from '@/shared/types';
+import type { AppFeedback, EntityIdentityIntent, RowData } from '@/shared/types';
 import { confirmEntityIdChanges, chooseEntityFilename } from './entity-write.orchestrator';
 
 function intent(nextId: string, flags: Pick<EntityIdentityIntent, 'filenameTaken' | 'inherits'> = {}) {
@@ -17,7 +17,7 @@ describe('identity filename choice', () => {
   });
   it.each([
     [{ filenameTaken: true }, 'next.faction'],
-    [{ inherits: true }, '基础内容'],
+    [{ inherits: true }, '同一路径'],
   ] as const)('asks to keep the file name for %o', async (flags, reason) => {
     const source = entityTargetFixture('faction', 'sample');
     for (const [choice, expected] of [
@@ -76,6 +76,19 @@ describe('local identity presence confirmation', () => {
       expect(await confirmEntityIdChanges(feedback, [change])).toBe(false);
     }
   });
+  it.each([false, true])('explains the filename fallback without inventing an inherited ID (empty=%s)', async (empty) => {
+    const after: RowData = empty ? { id: '' } : {};
+    const choose = vi.fn<AppFeedback['choose']>(async () => 'save');
+    const feedback = { choose } as Pick<AppFeedback, 'choose'> as AppFeedback;
+    const target = entityTargetFixture('faction', 'sample');
+    await confirmEntityIdChanges(feedback, [{ target, before: { id: 'local' }, after }]);
+    const message = dialogText(choose.mock.lastCall![0]);
+    expect(message).toContain('文件名 sample');
+    expect(message).toContain('可省略必填字段');
+    expect(message).not.toMatch(/沿用 ID|覆盖 ID|尚未提供/);
+    if (empty) expect(message).toContain('空字符串');
+    else expect(message).toContain('删除');
+  });
   it('reports inherited and explicitly empty identities from the composed contents', async () => {
     const choose = vi.fn<AppFeedback['choose']>(async () => 'save');
     const feedback = { choose } as Pick<AppFeedback, 'choose'> as AppFeedback;
@@ -93,8 +106,8 @@ describe('local identity presence confirmation', () => {
       replace: false,
     };
     await confirmEntityIdChanges(feedback, [{ target, before: { id: 'sample' }, after: {}, composition }]);
-    expect(dialogText(choose.mock.lastCall![0])).toContain('沿用基础来源提供的 base');
+    expect(dialogText(choose.mock.lastCall![0])).toContain('沿用 ID base');
     await confirmEntityIdChanges(feedback, [{ target, before: { id: 'sample' }, after: { id: '' }, composition }]);
-    expect(dialogText(choose.mock.lastCall![0])).toContain('空字符串会写入文件，并覆盖基础来源中的 ID base');
+    expect(dialogText(choose.mock.lastCall![0])).toContain('空字符串会覆盖 ID base');
   });
 });

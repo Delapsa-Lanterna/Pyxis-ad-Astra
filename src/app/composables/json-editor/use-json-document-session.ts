@@ -152,7 +152,7 @@ function createSession(
   };
   const projection = computed(() => {
     void revision.value;
-    return requireRowData(document.projection, 'JSON 文档根对象无效');
+    return requireRowData(document.projection, 'JSON 文件的最外层应为对象');
   });
   const dirty = computed(() => {
     void revision.value;
@@ -382,7 +382,8 @@ function createSession(
       submittedRequestId = task.id;
       accepting.value = task.isAccepting;
       const snapshot = await task.result;
-      if (snapshot) feedback.success('当前 JSON 文档已保存', { paths: snapshot.baseVersions.map((version) => version.path) });
+      if (snapshot)
+        feedback.success(preserveDraft ? '已补回缺失内容' : '文件已保存', { paths: snapshot.baseVersions.map((version) => version.path) });
       return snapshot ?? null;
     })()
       .catch((error) => {
@@ -571,7 +572,7 @@ function createSession(
       document.apply(edit);
       touch();
     },
-    externalUpdateNotice: computed(() => (pendingSnapshot.value ? '外部版本已更新，当前未保存草稿已保留。' : '')),
+    externalUpdateNotice: computed(() => (pendingSnapshot.value ? '外部版本已更新。未保存的修改仍在这里。' : '')),
     sourceMissing,
     sourceTarget: computed(() => identity.pending.value?.snapshot.target ?? currentTarget.value!),
     recreateSources: recovery.recreate,

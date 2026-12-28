@@ -414,9 +414,11 @@ describe('merged weapon override review', () => {
         { global: { stubs: { ...editorUiStubs, Select: nSelect } } },
       );
       expect(body.text()).toContain(record.source!.path);
+      expect(body.text()).toContain('武器类型');
+      expect(body.text()).toContain('保存到');
       expect(body.text()).toContain('assembly-a');
       expect(body.text()).toContain('assembly-b');
-      expect(options.choices[0]!.label).toBe('创建本地覆盖');
+      expect(options.choices[0]!.label).toBe('保存到当前 Mod');
       if (branch) await body.get('select').setValue(JSON.stringify(branch));
       body.unmount();
       return branch ? 'save' : null;

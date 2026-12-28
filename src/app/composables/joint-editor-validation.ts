@@ -112,7 +112,7 @@ export async function validateJointFiles(
   for (const record of snapshot.records) {
     const expected = baseline.records.find((entry) => entry.key === record.key)?.sourceVersion;
     if (expected && record.sourceVersion && !stableDeepEqual(expected, record.sourceVersion))
-      readFailure(expected.path, new AppError('文件来源已变化，请刷新联合内容', { code: 'write.version_conflict' }));
+      readFailure(expected.path, new AppError('文件已有变化，请重新加载关联文件', { code: 'write.version_conflict' }));
   }
   for (const record of snapshot.records) {
     if (record.target.kind !== 'spec' || current[record.key]?.state !== 'present') continue;
@@ -151,7 +151,7 @@ export async function validateJointFiles(
       );
       if (targets.length && targets.every((entry) => current[entry.key]?.state === 'missing'))
         for (const issue of locate(record, [
-          { severity: 'error', code: 'config.reference_missing', path: key, message: `引用 ${id} 的文件缺失` },
+          { severity: 'error', code: 'config.reference_missing', path: key, message: `找不到 ID 为 ${id} 的文件` },
         ]))
           issues.push(issue);
     }
@@ -193,7 +193,7 @@ export async function validateJointFiles(
       for (const actual of index.baseVersions) {
         const expected = baseline.baseVersions.find((version) => pathKey(version.path) === pathKey(actual.path));
         if (expected && expected.fingerprint !== actual.fingerprint)
-          throw new AppError('表格来源已变化，请刷新联合内容', { code: 'write.version_conflict' });
+          throw new AppError('表格已有变化，请重新加载关联文件', { code: 'write.version_conflict' });
       }
       const rows = cloneQuerySnapshot<CsvDraftRow[]>(index.validationRows);
       for (const record of records) {

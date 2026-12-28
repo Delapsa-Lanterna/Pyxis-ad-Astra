@@ -6,8 +6,9 @@ import { captureJsonEdits } from '@/shared/lib/json-edits';
 import { deepClone } from '@/shared/lib/starsector';
 import { isRowData } from '@/shared/lib/row-data';
 
-export const REPLACE_NOTICE = '已修改继承内容，当前文件改为整体取代基础内容。保存时会将路径写入 mod_info.json 的 replace，可撤销。';
-const REPLACE_UNSUPPORTED = 'settings.json 不支持整体取代，无法修改继承列表中的已有项。';
+export const REPLACE_NOTICE =
+  '你修改了从其他文件继承的内容。保存后，游戏会使用这份文件替换同一路径的全部内容。文件路径会加入 mod_info.json 的 replace 列表。可撤销本次修改。';
+const REPLACE_UNSUPPORTED = 'settings.json 只能在继承的列表后追加内容。';
 
 /** Only paths declared by the owning mod can replace an entire composable document. */
 export function jsonReplacementPaths(manifest: RowData | null) {
@@ -47,14 +48,14 @@ function mergeJson(target: RowData, source: RowData, excluded: string[]) {
     if (excluded.includes(key)) continue;
     if (Array.isArray(value)) {
       const current = target[key] === undefined ? [] : target[key];
-      if (!Array.isArray(current)) throw new AppError(`合并字段 ${key} 需要数组`, { code: 'json.merge_type' });
+      if (!Array.isArray(current)) throw new AppError(`无法合并字段 ${key}，原值应为数组`, { code: 'json.merge_type' });
       // Only the leading instruction in a supplemental source is consumed by LoadingUtils.
       if (arrayReplaces(key, current.length, value)) current.length = 0;
       for (let i = arrayStart(value); i < value.length; i++) current.push(deepClone(value[i]!));
       target[key] = current;
     } else if (isRowData(value)) {
       const current = target[key] === undefined ? (Object.create(null) as RowData) : target[key];
-      if (!isRowData(current)) throw new AppError(`合并字段 ${key} 需要对象`, { code: 'json.merge_type' });
+      if (!isRowData(current)) throw new AppError(`无法合并字段 ${key}，原值应为对象`, { code: 'json.merge_type' });
       target[key] = current;
       mergeJson(current, value, excluded);
     } else target[key] = value;

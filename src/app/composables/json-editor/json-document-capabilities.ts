@@ -72,7 +72,7 @@ export async function loadJsonDocument(target: ConfigDocumentTarget, signal?: Ab
   const { sessionId, kind } = target;
   if (kind === 'mod-info') {
     const file = await readJsonDocument(sessionId, 'mod_info.json');
-    if (!file) throw new AppError('Mod 信息来源已删除', { code: 'json.source_missing' });
+    if (!file) throw new AppError('找不到 mod_info.json', { code: 'json.source_missing' });
     return {
       target,
       value: jsonDocumentValue(kind, requireRowData(projectJsonValue(file.document.content), 'Mod 信息内容无效')),
@@ -82,7 +82,7 @@ export async function loadJsonDocument(target: ConfigDocumentTarget, signal?: Ab
   }
   if (kind === 'misc-config') {
     const file = await queryMiscConfigFile(sessionId, target.modRoot, miscConfigDefinition(target.id).kind, signal);
-    if (!file) throw new AppError('杂项配置来源已删除', { code: 'json.source_missing' });
+    if (!file) throw new AppError('找不到杂项配置文件', { code: 'json.source_missing' });
     const document = cloneQuerySnapshot<JsonFileContent>(file.document);
     return {
       target,
@@ -92,7 +92,7 @@ export async function loadJsonDocument(target: ConfigDocumentTarget, signal?: Ab
     };
   }
   const entity = await querySessionEntity(sessionId, kind, target.id, signal);
-  if (!entity) throw new AppError('JSON 文档来源已删除', { code: 'json.source_missing' });
+  if (!entity) throw new AppError('找不到对应的文件或列表记录', { code: 'json.source_missing' });
   const record = jsonDocumentRecord(sessionId, target.modRoot, entity);
   const companion = kind === 'faction' ? await readJsonDocument(sessionId, nexerelinFactionPath(target.id)) : null;
   return {
