@@ -6,7 +6,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Error, Read, Seek, SeekFrom};
 #[cfg(windows)]
 use std::os::windows::{
-    io::AsRawHandle,
+    io::{AsRawHandle, FromRawHandle, OwnedHandle},
     process::{ChildExt, CommandExt},
 };
 use std::path::Path;
@@ -19,14 +19,19 @@ use std::time::Duration;
 use tauri::Url;
 #[cfg(windows)]
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HANDLE},
+    Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, HANDLE, WAIT_OBJECT_0},
     System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
-        QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
+        AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob,
+        JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_BASIC_PROCESS_ID_LIST,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicAccountingInformation,
+        JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation, QueryInformationJobObject,
+        SetInformationJobObject, TerminateJobObject,
     },
-    System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED, ResumeThread},
+    System::Threading::{
+        CREATE_NO_WINDOW, CREATE_SUSPENDED, INFINITE, OpenProcess,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, ResumeThread, WaitForSingleObject,
+    },
 };
 pub(super) const JAVA_ENCODING: [&str; 5] = [
     "-Dfile.encoding=UTF-8",
@@ -59,18 +64,18 @@ pub(super) fn run(task: Task<'_>, command: &mut Command, log: &Path) -> AppResul
     let result = loop {
         if task.cancelled() {
             #[cfg(windows)]
-            job.terminate()?;
+            job.finish()?;
             #[cfg(not(windows))]
             child.kill()?;
             break child.wait();
         }
         if let Some(status) = child.try_wait()? {
+            #[cfg(windows)]
+            job.finish()?;
             break Ok(status);
         }
         thread::sleep(Duration::from_millis(30));
     };
-    #[cfg(windows)]
-    job.finish()?;
     result.map_err(Into::into)
 }
 
@@ -228,11 +233,21 @@ impl Job {
             return Err(Error::last_os_error().into());
         }
         let owned = Self(job);
+        owned.limits(false)?;
+        Ok(owned)
+    }
+    fn limits(&self, closing: bool) -> AppResult<()> {
         let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // In a private job a new child needs a live parent. At shutdown, prevent
+        // the last worker from forking another process during enumeration.
+        if closing {
+            limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+            limits.BasicLimitInformation.ActiveProcessLimit = 1;
+        }
         if unsafe {
             SetInformationJobObject(
-                job,
+                self.0,
                 JobObjectExtendedLimitInformation,
                 (&raw const limits).cast(),
                 size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
@@ -241,7 +256,7 @@ impl Job {
         {
             return Err(Error::last_os_error().into());
         }
-        Ok(owned)
+        Ok(())
     }
     fn start(&self, child: &Child) -> AppResult<()> {
         // Assign the suspended launcher before its first instruction. Even a short-lived
@@ -253,7 +268,7 @@ impl Job {
         }
         Ok(())
     }
-    fn active(&self) -> AppResult<bool> {
+    fn active(&self) -> AppResult<u32> {
         let mut status = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
         if unsafe {
             QueryInformationJobObject(
@@ -267,21 +282,80 @@ impl Job {
         {
             return Err(Error::last_os_error().into());
         }
-        Ok(status.ActiveProcesses > 0)
+        Ok(status.ActiveProcesses)
     }
-    fn finish(&self) -> AppResult<()> {
-        // The launcher has exited. No owned helper may retain the task log or workspace.
-        if self.active()? {
-            self.terminate()?;
-            while self.active()? {
-                thread::sleep(Duration::from_millis(10));
+    fn members(&self, capacity: u32) -> AppResult<Vec<OwnedHandle>> {
+        // The Windows structure has a trailing array of pointer-sized process ids.
+        // Use aligned storage for its header and the complete list in one query.
+        const HEADER: usize = std::mem::offset_of!(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList)
+            / size_of::<usize>();
+        let mut list = vec![0usize; HEADER + capacity as usize];
+        let size = size_of_val(list.as_slice()) as u32;
+        if unsafe {
+            QueryInformationJobObject(
+                self.0,
+                JobObjectBasicProcessIdList,
+                list.as_mut_ptr().cast(),
+                size,
+                ptr::null_mut(),
+            )
+        } == 0
+        {
+            return Err(Error::last_os_error().into());
+        }
+        // The nonzero capacity includes the first element declared by the Win32 type.
+        let header = unsafe { &*list.as_ptr().cast::<JOBOBJECT_BASIC_PROCESS_ID_LIST>() };
+        if header.NumberOfProcessIdsInList != header.NumberOfAssignedProcesses {
+            return Err(Error::other("Incomplete build process list").into());
+        }
+        let mut members = Vec::new();
+        for &id in &list[HEADER..HEADER + header.NumberOfProcessIdsInList as usize] {
+            let raw = unsafe {
+                OpenProcess(
+                    PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+                    0,
+                    id as u32,
+                )
+            };
+            if raw.is_null() {
+                let error = Error::last_os_error();
+                // A helper may have exited between enumeration and opening its handle.
+                if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {
+                    continue;
+                }
+                return Err(error.into());
+            }
+            let owned = unsafe { OwnedHandle::from_raw_handle(raw) };
+            let mut member = 0;
+            if unsafe { IsProcessInJob(raw, self.0, &mut member) } == 0 {
+                return Err(Error::last_os_error().into());
+            }
+            // Never wait for an unrelated process reusing an old worker's PID.
+            if member != 0 {
+                members.push(owned);
             }
         }
-        Ok(())
+        Ok(members)
     }
-    fn terminate(&self) -> AppResult<()> {
+    fn finish(&self) -> AppResult<()> {
+        if self.active()? == 0 {
+            return Ok(());
+        }
+        self.limits(true)?;
+        let count = self.active()?;
+        if count == 0 {
+            return Ok(());
+        }
+        // Job accounting can drop to zero before the workers release their files.
+        // Retain the actual processes before termination and wait for every exit signal.
+        let members = self.members(count)?;
         if unsafe { TerminateJobObject(self.0, 1) } == 0 {
             return Err(Error::last_os_error().into());
+        }
+        for process in members {
+            if unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) } != WAIT_OBJECT_0 {
+                return Err(Error::last_os_error().into());
+            }
         }
         Ok(())
     }

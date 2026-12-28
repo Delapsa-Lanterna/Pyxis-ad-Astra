@@ -569,6 +569,122 @@ fn request_cancellation_waits_for_the_build_descendant_to_release_its_file() {
     work.close().unwrap();
 }
 
+#[cfg(windows)]
+#[test]
+fn build_completion_releases_all_workers_on_cancel_and_on_launcher_exit() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::time::Instant;
+    use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
+
+    const GROUP: &str = "PYXIS_TEST_WORKERS";
+    const INDEX: &str = "PYXIS_TEST_WORKER_INDEX";
+    const WORKERS: usize = 10;
+    let helper = || {
+        let mut command = Command::new(env::current_exe().unwrap());
+        command.args(["--exact", thread::current().name().unwrap(), "--nocapture"]);
+        command
+    };
+    let until = |ready: &dyn Fn() -> bool| {
+        let start = Instant::now();
+        while !ready() {
+            assert!(start.elapsed() < Duration::from_secs(25), "worker setup");
+            thread::sleep(Duration::from_millis(10));
+        }
+    };
+    if let Some(root) = env::var_os(GROUP) {
+        let root = PathBuf::from(root);
+        if let Ok(index) = env::var(INDEX) {
+            let index: usize = index.parse().unwrap();
+            let _guard = File::options()
+                .share_mode(0)
+                .create_new(true)
+                .write(true)
+                .open(root.join(format!("{index}.lock")))
+                .unwrap();
+            fs::write(root.join(format!("{index}.ready")), []).unwrap();
+            thread::sleep(Duration::from_secs(45));
+            panic!("the build left a worker running");
+        }
+        // The launcher leaves a live pool behind, as a build tool can when it returns.
+        let children: Vec<_> = (0..WORKERS)
+            .map(|i| helper().env(INDEX, i.to_string()).spawn().unwrap())
+            .collect();
+        let ids: Vec<_> = children.iter().map(std::process::Child::id).collect();
+        fs::write(root.join("ids.json"), serde_json::to_vec(&ids).unwrap()).unwrap();
+        fs::write(root.join("started"), []).unwrap();
+        until(&|| root.join("finish").exists());
+        return;
+    }
+
+    for cancel in [true, false] {
+        let work = TestWorkspace::new("java_worker_pool");
+        let root = work.as_path();
+        let entry = fixture(root);
+        let log = root.join("operation.log");
+        let request = AtomicBool::new(false);
+        let (result, observed) = thread::scope(|scope| {
+            let mut command = helper();
+            command.env(GROUP, root);
+            let owned = Task::external(&entry, &request);
+            let task = scope.spawn(move || tasks::run_process(owned, &mut command, &log));
+            until(&|| {
+                root.join("started").exists()
+                    && (0..WORKERS).all(|i| root.join(format!("{i}.ready")).exists())
+            });
+            let ids: Vec<u32> =
+                serde_json::from_slice(&fs::read(root.join("ids.json")).unwrap()).unwrap();
+            assert_eq!(ids.len(), WORKERS);
+            let workers: Vec<_> = ids
+                .iter()
+                .map(|id| {
+                    // Keep the original identities alive across termination. A fresh PID lookup
+                    // after completion would not distinguish exit from identifier reuse.
+                    let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, *id) };
+                    assert!(!raw.is_null());
+                    assert_eq!(unsafe { WaitForSingleObject(raw, 0) }, WAIT_TIMEOUT);
+                    unsafe { OwnedHandle::from_raw_handle(raw) }
+                })
+                .collect();
+            let locks: Vec<_> = (0..WORKERS)
+                .map(|i| root.join(format!("{i}.lock")))
+                .collect();
+            for lock in &locks {
+                assert_eq!(File::open(lock).unwrap_err().raw_os_error(), Some(32));
+            }
+            if cancel {
+                request.store(true, Ordering::Release);
+            } else {
+                fs::write(root.join("finish"), []).unwrap();
+            }
+            let result = task.join().unwrap();
+            let observed: Vec<_> = workers
+                .iter()
+                .zip(&locks)
+                .map(|(worker, lock)| {
+                    let signal = unsafe { WaitForSingleObject(worker.as_raw_handle(), 0) };
+                    (signal, File::open(lock).err().map(|err| err.raw_os_error()))
+                })
+                .collect();
+            (result, observed)
+        });
+        assert_eq!(
+            observed,
+            vec![(WAIT_OBJECT_0, None); WORKERS],
+            "cancel={cancel}"
+        );
+        if cancel {
+            assert_eq!(result.unwrap_err().code(), "java_project.cancelled");
+        } else {
+            result.unwrap();
+        }
+        work.close().unwrap();
+    }
+}
+
 #[test]
 fn cached_description_reuses_source_counts_and_invalidates_resource_versions() {
     let work = project_workspace("java_project_cached_inputs");
