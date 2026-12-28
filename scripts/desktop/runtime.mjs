@@ -60,7 +60,7 @@ async function prepareJava(page, source, roaming) {
 /** @typedef {{name:string,pid:number,released:boolean,logs:{application:string,process:string,native:string}}} NativeDesktop */
 /** @typedef {{released:boolean,desktops:NativeDesktop[]}} DesktopResources */
 
-/** @param {{exe:string,isolatedDesktop?:boolean,preparedJava?:string,performanceMonitor?:boolean,artifacts:string,errors:string[],resources:DesktopResources}} options */
+/** @param {{exe:string,isolatedDesktop?:boolean,localAppData?:string,preparedJava?:string,performanceMonitor?:boolean,artifacts:string,errors:string[],resources:DesktopResources}} options */
 export async function startDesktop(options) {
   const config = await desktopConfiguration(options.isolatedDesktop);
   const roaming = resolve(process.env.APPDATA ?? '', config.identifier);
@@ -194,7 +194,11 @@ export async function startDesktop(options) {
       {
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe'],
-        env: { ...process.env, WEBVIEW2_USER_DATA_FOLDER: join(directories[1], 'profile-' + Date.now()) },
+        env: {
+          ...process.env,
+          LOCALAPPDATA: options.localAppData ?? directories[1],
+          WEBVIEW2_USER_DATA_FOLDER: join(directories[1], 'profile-' + Date.now()),
+        },
       },
     );
     assert.ok(child.stdout);

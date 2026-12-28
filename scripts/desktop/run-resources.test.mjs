@@ -271,6 +271,7 @@ for (const isolatedDesktop of desktops)
           writeFileSync(join(artifacts, 'application-' + process.pid + '.log'), 'previous app', { flag: 'wx' });
           writeFileSync(join(artifacts, 'process-' + process.ppid + '.log'), 'previous host', { flag: 'wx' });
           writeFileSync(${JSON.stringify(resolve(roaming, identifier, 'pyxis-ad-astra.log'))}, 'current app', { flag: 'wx' });
+          writeFileSync(join(process.env.LOCALAPPDATA, 'local-probe'), 'owned local state', { flag: 'wx' });
           console.log('current native');
         }`,
         'utf8',
@@ -304,6 +305,7 @@ for (const isolatedDesktop of desktops)
       assert.match(await readFile(resolve(artifacts, logs.native), 'utf8'), /current native/);
       await absent(resolve(roaming, identifier));
       await absent(resolve(local, identifier));
+      assert.deepEqual(await readdir(local), [], 'the native process must write only under the private run directory');
     } finally {
       await work.close();
     }

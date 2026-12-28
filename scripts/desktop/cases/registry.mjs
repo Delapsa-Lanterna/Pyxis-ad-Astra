@@ -15,7 +15,7 @@ import { codeWorkspace } from './code-workspace.mjs';
 import { codePerformance } from './code-performance.mjs';
 import { javaProject } from './java-project.mjs';
 import { javaBuild } from './java-project-build.mjs';
-/** @typedef {{launch:()=>ReturnType<typeof import('../runtime.mjs').startDesktop>,close:(app:Awaited<ReturnType<typeof import('../runtime.mjs').startDesktop>>)=>Promise<void>,fixture:Awaited<ReturnType<typeof import('../sample.mjs').prepareSample>>,check:(name:string,operation:()=>Promise<void>)=>Promise<void>,options:{exe:string,mod?:string,game?:string,soak:number,count:number,bytes:number,shape?:string,rounds:number,warmup:number,phase:string,screenshots:boolean},artifacts:string,runs:import('../../shared/test-report.mjs').TestRun[]}} DesktopCase */
+/** @typedef {{launch:(localAppData?:string)=>ReturnType<typeof import('../runtime.mjs').startDesktop>,close:(app:Awaited<ReturnType<typeof import('../runtime.mjs').startDesktop>>)=>Promise<void>,fixture:Awaited<ReturnType<typeof import('../sample.mjs').prepareSample>>,check:(name:string,operation:()=>Promise<void>)=>Promise<void>,options:{exe:string,mod?:string,game?:string,soak:number,count:number,bytes:number,shape?:string,rounds:number,warmup:number,phase:string,screenshots:boolean},artifacts:string,runs:import('../../shared/test-report.mjs').TestRun[]}} DesktopCase */
 /** @type {Record<string,{run:(context:DesktopCase)=>Promise<Record<string,unknown>>,afterClose?:(log:string,check:DesktopCase['check'])=>Promise<void>}>} */
 export const desktopCases = {
   external: { run: external },

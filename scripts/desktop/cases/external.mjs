@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { assertExternalExecutable, invoke, privateEnvironment } from '../../external/process.mjs';
 import { transfer } from '../../external/transport.mjs';
@@ -166,9 +166,11 @@ export async function external({ launch, close, fixture, options, check }) {
   await prepareMod(other, 'other');
   const cwd = dirname(game);
   const { env } = await privateEnvironment(cwd);
+  const local = env.LOCALAPPDATA;
+  assert.equal(local, join(cwd, 'local'));
   const child = { exe: options.exe, cwd, env };
   const client = externalClient(child, fixture);
-  const app = await launch();
+  const app = await launch(local);
   const { main } = app;
   // Only the desktop publication path can deliver this change when file watching is off.
   await main.evaluate(stores + '.get("settings").setWatchFileChanges(false);' + stores + '.get("settings").setEditMode("plain")');
@@ -211,6 +213,9 @@ export async function external({ launch, close, fixture, options, check }) {
   await check('CLI reviews, publishes and verifies a change visible in the open desktop table', async () => {
     await client.cli('First', 'From CLI', 'desktop');
     await visible('From CLI');
+    // The desktop owns the publication. Its journal lives with its CLI and MCP peers.
+    const recovery = join(local, 'com.delapsa-lanterna.pyxis-ad-astra', 'recovery');
+    assert.deepEqual(await readdir(recovery), []);
   });
   await check('CLI preserves uncommitted CSV text, selection and focus while reading the saved version', async () => {
     await name.dblclick();

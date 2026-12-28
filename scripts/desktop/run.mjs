@@ -84,8 +84,10 @@ else {
       checks.push({ name, milliseconds: performance.now() - started, pass });
     }
   }
-  async function launch() {
+  /** @param {string} [localAppData] */
+  async function launch(localAppData) {
     const app = await startDesktop({
+      localAppData,
       exe: options.exe,
       isolatedDesktop: options.isolatedDesktop,
       preparedJava: options.preparedJava,
