@@ -180,7 +180,7 @@ impl ScalarRule {
             },
             ScalarKind::Integer | ScalarKind::Float => {
                 let (raw, parsed) =
-                    field_number(input).ok_or_else(|| input_error("请输入完整有效数字"))?;
+                    field_number(input).ok_or_else(|| input_error("请输入完整的数字"))?;
                 if self.minimum.is_some_and(|min| parsed < min)
                     || self.maximum.is_some_and(|max| parsed > max)
                 {
@@ -188,8 +188,11 @@ impl ScalarRule {
                 }
                 match self.kind {
                     ScalarKind::Integer => {
-                        let integer = field_integer(raw, parsed)
-                            .ok_or_else(|| input_error("请输入整数范围内的整数"))?;
+                        let integer = field_integer(raw, parsed).ok_or_else(|| {
+                            input_error(
+                                "请填写 -9223372036854775808 到 9223372036854775807 之间的整数",
+                            )
+                        })?;
                         (FileValue::Integer(integer), OutputFormat::Integer)
                     }
                     ScalarKind::Float => (
@@ -572,8 +575,11 @@ pub(crate) fn removed_engines(skin: &Value, count: usize) -> AppResult<HashSet<u
     if let Some(items) = skin["removeEngineSlots"].as_array() {
         for (position, value) in items.iter().enumerate() {
             let index = game_number::json_integer(value).ok_or_else(|| {
-                AppError::message("config.shape_invalid", "引擎槽移除索引无法读取")
-                    .at_field(format!("removeEngineSlots[{position}]"))
+                AppError::message(
+                    "config.shape_invalid",
+                    "请填写要移除的引擎槽序号，从 0 开始",
+                )
+                .at_field(format!("removeEngineSlots[{position}]"))
             })?;
             if let Ok(index) = usize::try_from(index)
                 && index < count
@@ -1006,22 +1012,23 @@ fn inspect(
                 if entry.as_object().is_some_and(|object| object.len() == 1) {
                     inspect(&item, Some(entry), &at, complete, root, issues);
                 } else {
-                    issues.push(problem(field, &at, "每个条目应包含一个键值"));
+                    issues.push(problem(field, &at, "每一项只能填写一对名称和值"));
                 }
             }
         }
         "object" => {
             let object = value.as_object().expect("object shape");
             count(field, path, object.len(), complete, issues);
-            if complete
-                && field["exclusiveKeys"].as_array().is_some_and(|keys| {
-                    keys.iter()
-                        .filter(|k| object.contains_key(k.as_str().expect("exclusive key")))
-                        .count()
-                        != 1
-                })
-            {
-                issues.push(problem(field, path, "应设置一个互斥字段"));
+            if complete && let Some(keys) = field["exclusiveKeys"].as_array() {
+                let keys = keys.iter().map(|key| key.as_str().expect("exclusive key"));
+                if keys.clone().filter(|key| object.contains_key(*key)).count() != 1 {
+                    let names = keys.collect::<Vec<_>>().join("、");
+                    issues.push(problem(
+                        field,
+                        path,
+                        &format!("请在 {names} 中选择一项填写"),
+                    ));
+                }
             }
             let nested = field["nested"].as_array();
             for child in nested.into_iter().flatten() {
@@ -1162,12 +1169,21 @@ fn count(field: &Value, path: &str, length: usize, complete: bool, issues: &mut 
     } else {
         &field["minEntries"]
     };
-    if minimum.as_u64().is_some_and(|min| (length as u64) < min)
-        || field["maxEntries"]
-            .as_u64()
-            .is_some_and(|max| (length as u64) > max)
+    if let Some(min) = minimum.as_u64().filter(|&min| (length as u64) < min) {
+        issues.push(problem(
+            field,
+            path,
+            &format!("至少需要 {min} 项，当前有 {length} 项"),
+        ));
+    } else if let Some(max) = field["maxEntries"]
+        .as_u64()
+        .filter(|&max| (length as u64) > max)
     {
-        issues.push(problem(field, path, "条目数量不符合要求"));
+        issues.push(problem(
+            field,
+            path,
+            &format!("最多允许 {max} 项，当前有 {length} 项"),
+        ));
     }
 }
 

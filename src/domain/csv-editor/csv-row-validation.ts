@@ -19,7 +19,7 @@ interface CheckedRows {
 function unavailable(context: DeepReadonly<CsvValidationContext>, key: string, message: string) {
   const sources = context.excludedSpecs?.[key];
   return sources?.length
-    ? `规格 ${JSON.stringify(key.slice(key.indexOf(':') + 1))} 仅在后置引用 ${sources.join('、')} 中找到，未参与当前项目的组合。`
+    ? `规格 ${JSON.stringify(key.slice(key.indexOf(':') + 1))} 只在 ${sources.join('、')} 中找到。提供规格的 Mod 排在当前 Mod 之后，这份规格在这里无法使用。`
     : message;
 }
 
@@ -87,7 +87,7 @@ export function checkCsvRows(
   }
   for (const column of definitions)
     if ((column.requiredColumn || column.required) && !header.includes(column.key))
-      add('error', 'column_missing', column.key, `缺少必读列 ${column.key}。`);
+      add('error', 'column_missing', column.key, `表头缺少游戏需要的列 ${column.key}。`);
   rows.forEach((row, index) => {
     if (!business[index]) return;
     const data = row.data,
@@ -123,7 +123,7 @@ export function checkCsvRows(
       if (!sourceValues(source, context).has(text(key)))
         problem(
           key,
-          `引用 ${JSON.stringify(text(key))} 在当前来源中未找到。`,
+          `引用 ${JSON.stringify(text(key))} 在已加载的文件中找不到。`,
           context.complete ? severity : 'warning',
           'reference_missing',
         );
@@ -142,11 +142,11 @@ export function checkCsvRows(
         ((column.warningMin !== undefined && num(column.key) < column.warningMin) ||
           (column.warningMax !== undefined && num(column.key) > column.warningMax))
       )
-        problem(column.key, `当前值 ${value} 超出通常用途范围，请确认。`, 'warning', 'number_range');
+        problem(column.key, `当前值 ${value} 超出常用范围，请检查数值和单位。`, 'warning', 'number_range');
       if (column.script && value && context && context.classes[value] !== true)
         problem(
           column.key,
-          `脚本类 ${JSON.stringify(value)} 尚未在当前来源的 Java、class 或已声明 JAR 中找到，请确认依赖与接口。`,
+          `脚本类 ${JSON.stringify(value)} 在 Java 源码、class 文件和已声明的 JAR 中都找不到。请检查类名和依赖。`,
           'warning',
           'script_missing',
         );
@@ -154,11 +154,11 @@ export function checkCsvRows(
         if (value && context && context.files[value] !== true)
           problem(
             column.key,
-            `图片 ${JSON.stringify(value)} 在当前来源中未找到。`,
+            `图片 ${JSON.stringify(value)} 在已加载的文件中找不到。`,
             context.complete ? 'error' : 'warning',
             'image_missing',
           );
-        if (!value) problem(column.key, '图标为空，请确认预期显示或默认图标。', 'warning', 'image_empty');
+        if (!value) problem(column.key, '未指定图标。请检查游戏中的显示效果。', 'warning', 'image_empty');
       }
       if (column.control === 'reference' && column.source && column.source !== 'csv:variants.variantId' && value)
         reference(
@@ -169,7 +169,7 @@ export function checkCsvRows(
             : 'error',
         );
     }
-    if (id && id !== id.trim()) problem('id', 'ID 包含首尾空白，游戏按原值区分身份。', 'warning', 'identity_whitespace');
+    if (id && id !== id.trim()) problem('id', 'ID 开头或结尾有空白。游戏会把这些空白算进 ID。', 'warning', 'identity_whitespace');
     if (hasName && !text('name') && (table !== 'ships' || !text('designation')))
       problem('name', table === 'ships' ? '名称与定位均为空，请确认显示效果。' : '名称为空，请确认显示效果。', 'warning', 'name_empty');
     const ownKind = CSV_SPEC_KINDS[table];
@@ -180,7 +180,7 @@ export function checkCsvRows(
         unavailable(
           context,
           `${ownKind}:${id}`,
-          `规格 ${JSON.stringify(id)} 在当前来源中未找到。${table === 'skills' ? '请在关联规格保存中创建、导入或确认来源。' : '游戏会警告并跳过此行；如需启用，请补充规格。'}`,
+          `规格 ${JSON.stringify(id)} 在已加载的文件中找不到。${table === 'skills' ? '保存时请创建或导入关联规格，或检查引用的 Mod。' : '游戏会警告并跳过此行。补上规格后，这一行才能生效。'}`,
         ),
         table === 'skills' && context.complete && !deferredSpecs.has(id) ? 'error' : 'warning',
         'spec_missing',
@@ -191,20 +191,20 @@ export function checkCsvRows(
         ['minPieces', 'maxPieces'],
       ] as const)
         if (text(a) && text(b) && num(a) > num(b)) problem(a, `${a} 大于 ${b}。`, 'warning', 'range_order');
-      pair('WEAPONS_FRONT_TO_BACK', 'WEAPONS_BACK_TO_FRONT', '两种排序同时存在，游戏优先采用 WEAPONS_FRONT_TO_BACK。');
+      pair('WEAPONS_FRONT_TO_BACK', 'WEAPONS_BACK_TO_FRONT', '同时设置了两种武器绘制顺序，游戏优先采用 WEAPONS_FRONT_TO_BACK。');
       if (text('shield type') === 'PHASE' && !text('defense id') && text('system id') && text('system id') !== 'phasecloak')
-        problem('system id', '当前相位防御配置会将系统 ID 设置为 phasecloak。', 'warning', 'phase_system');
+        problem('system id', '相位舰未填写 defense id，游戏会把 system id 改为 phasecloak。', 'warning', 'phase_system');
       if (context && text('codex variant id') && !context.entities[`variant:${text('codex variant id')}`])
         problem(
           'codex variant id',
-          unavailable(context, `variant:${text('codex variant id')}`, '数据百科装配引用尚未找到。'),
+          unavailable(context, `variant:${text('codex variant id')}`, '找不到要在数据百科中展示的装配。'),
           'warning',
           'codex_variant',
         );
       if (spec) {
         const slots = Array.isArray(spec.weaponSlots) ? spec.weaponSlots.filter(isRowData) : [];
         if (hints.has('PLAY_FIGHTER_OVERLOAD_SOUNDS') && spec.hullSize !== 'FIGHTER')
-          hintProblem('PLAY_FIGHTER_OVERLOAD_SOUNDS', '当前非战机船体默认已经播放过载声音。');
+          hintProblem('PLAY_FIGHTER_OVERLOAD_SOUNDS', '这艘船默认就会播放过载音效。PLAY_FIGHTER_OVERLOAD_SOUNDS 只对战机有用。');
         if (
           hints.has('MISSILE_HARDPOINTS_ROTATE') &&
           !slots.some(
@@ -214,45 +214,50 @@ export function checkCsvRows(
               Math.abs(readGameNumber(cell(slot.angle)) ?? NaN) < 90,
           )
         )
-          hintProblem('MISSILE_HARDPOINTS_ROTATE', '当前船体缺少符合转动条件的导弹固定槽。');
+          hintProblem('MISSILE_HARDPOINTS_ROTATE', '没有可转动的导弹固定槽。槽位须能安装导弹，且朝向与舰首的夹角小于 90 度。');
         if (hints.has('INDEPENDENT_ROTATION'))
-          hintProblem('INDEPENDENT_ROTATION', '独立旋转在父舰子模块位置更新流程生效，请确认实际模块用途。');
+          hintProblem('INDEPENDENT_ROTATION', '只有把这艘船装到另一艘船上作为模块时，独立旋转才会生效。');
         if (hints.has('CARRIER') && num('fighter bays') <= 0 && !slots.some((slot) => slot.type === 'LAUNCH_BAY'))
-          hintProblem('CARRIER', '当前基础甲板为零，请确认模块、船插或脚本提供的舰载机能力。');
+          hintProblem('CARRIER', '标记为航母，但船体没有自带的甲板或起降口。请检查模块、船体插件或脚本是否提供了甲板。');
       }
     }
     if (table === 'weapons') {
       if (text('min spread') && text('max spread') && num('min spread') > num('max spread'))
         problem('min spread', '最小散布大于最大散布。', 'warning', 'spread_order');
       if (hints.has('PD_ALSO') && !hints.has('PD') && !hints.has('PD_ONLY'))
-        hintProblem('PD_ALSO', 'PD_ALSO 的兼用点防御行为需要相应点防御配置，请确认。');
+        hintProblem('PD_ALSO', 'PD_ALSO 需要搭配 PD 或 PD_ONLY。要兼顾对舰和点防御，请搭配 PD。');
       for (const [a, b, message] of [
-        ['PD_ONLY', 'PD_ALSO', '点防御专用条件仍限制常规舰船目标，请确认兼用用途。'],
-        ['RANGE_FROM_TARGETING_OVAL', 'RANGE_FROM_SHIP_RADIUS', 'AI 测距优先采用目标轮廓方式，请确认半径方式的用途。'],
-        ['GROUP_LINKED', 'GROUP_ALTERNATING', '两种默认编组偏好同时存在，齐射维度会影响最终分组模式。'],
-        ['IMPORTANT', 'NO_MANUAL_FIRE', '手控优先加权受到手控排除条件覆盖。'],
+        ['PD_ONLY', 'PD_ALSO', '即使勾选了 PD_ALSO，PD_ONLY 仍会让武器跳过常规舰船目标。'],
+        [
+          'RANGE_FROM_TARGETING_OVAL',
+          'RANGE_FROM_SHIP_RADIUS',
+          'AI 优先按目标轮廓测距。要按舰船半径测距，请取消 RANGE_FROM_TARGETING_OVAL。',
+        ],
+        ['GROUP_LINKED', 'GROUP_ALTERNATING', '同时指定了默认齐射和交替开火。请保留希望使用的编组方式。'],
+        ['IMPORTANT', 'NO_MANUAL_FIRE', '选中 NO_MANUAL_FIRE 后，即使选中 IMPORTANT，自动驾驶通常也不会优先把这组武器交给玩家控制。'],
       ])
         pair(a!, b!, message!);
       const conserve = ['CONSERVE_1', 'CONSERVE_2', 'CONSERVE_3', 'CONSERVE_4', 'CONSERVE_5', 'CONSERVE_ALL'].filter((hint) =>
         hints.has(hint),
       );
-      if (conserve.length > 1) hintProblem('CONSERVE_LEVELS', `多个保留档位同时存在，游戏优先采用 ${conserve[0]}。`);
-      if (conserve.length && hints.has('DO_NOT_CONSERVE')) hintProblem('DO_NOT_CONSERVE', 'DO_NOT_CONSERVE 会跳过多项弹药保留判断。');
+      if (conserve.length > 1) hintProblem('CONSERVE_LEVELS', `指定了多种弹药保留量，游戏优先采用 ${conserve[0]}。`);
+      if (conserve.length && hints.has('DO_NOT_CONSERVE'))
+        hintProblem('DO_NOT_CONSERVE', 'DO_NOT_CONSERVE 会让武器 AI 跳过部分弹药保留判断。');
       if (
         hints.has('SHOW_IN_CODEX') &&
         text('tags')
           .split(',')
           .some((tag) => tag.trim() === 'hide_in_codex')
       )
-        hintProblem('SHOW_IN_CODEX', 'hide_in_codex 标签先于系统武器显示条件生效。');
+        hintProblem('SHOW_IN_CODEX', 'hide_in_codex 会隐藏这件武器，即使勾选 SHOW_IN_CODEX 也不会显示在数据百科中。');
       if (spec) {
         const beam = spec.specClass === 'beam',
           missile = spec.type === 'MISSILE';
         if (conserve.length && (beam || !text('ammo') || num('ammo') >= 2147483647))
-          hintProblem('CONSERVE_BRANCH', '保留档位计算要求使用弹药并进入实弹规格分支，请确认。');
+          hintProblem('CONSERVE_BRANCH', '只有弹药有限的弹体武器才会按这些标记保留弹药。');
         for (const hint of ['DIRECT_AIM', 'MISSILE_SPREAD', 'RESET_BARREL_INDEX_ON_BURST'])
           if (hints.has(hint) && (!missile || (hint === 'RESET_BARREL_INDEX_ON_BURST' && num('burst size') <= 1)))
-            hintProblem(hint, `${hint} 的原生导弹运行条件尚未满足，请确认具体弹体 AI。`);
+            hintProblem(hint, !missile ? `${hint} 只对导弹武器生效。` : `${hint} 需要一次连射多枚导弹。请将 burst size 设为大于 1 的值。`);
         const ignored = beam
           ? [
               'damage/shot',
@@ -268,8 +273,7 @@ export function checkCsvRows(
             ]
           : ['damage/second', 'beam speed'];
         for (const key of ignored)
-          if (num(key) > 0)
-            problem(key, `当前 ${beam ? '光束' : '实弹'} 读取分支使用另一组字段，请确认该值的用途。`, 'warning', 'branch_field');
+          if (num(key) > 0) problem(key, `这件${beam ? '光束' : '弹体'}武器不会用到这一列。`, 'warning', 'branch_field');
         if (!beam && spec.projectileSpecId && context && !context.entities[`projectile:${cell(spec.projectileSpecId)}`])
           problem(
             'id',
@@ -297,17 +301,18 @@ export function checkCsvRows(
         const hull =
           context.entities[`ship:${cell(variant.hullId)}`] ?? (skin?.hullSize ? skin : context.entities[`ship:${cell(skin?.baseHullId)}`]);
         if (hull && hull.hullSize && hull.hullSize !== 'FIGHTER')
-          problem('variant', '当前装配基础船体属于非战机类型，请确认联队用途。', 'warning', 'wing_hull');
+          problem('variant', '这套装配使用的船体不是战机。请检查联队的 variant。', 'warning', 'wing_hull');
       }
     }
     if (table === 'shipSystems') {
       if (yes('noDissipation') && yes('noHardDissipation'))
-        problem('noHardDissipation', '禁止全部耗散已经覆盖硬幅能耗散限制。', 'warning', 'dissipation_flags');
-      if (text('max uses') && num('max uses') === 0) problem('max uses', '基础可用次数为零，请确认脚本覆盖。', 'warning', 'uses_zero');
+        problem('noHardDissipation', 'noDissipation 已禁止所有幅能耗散，无需再勾选 noHardDissipation。', 'warning', 'dissipation_flags');
+      if (text('max uses') && num('max uses') === 0)
+        problem('max uses', '可用次数为 0。请检查脚本是否会增加使用次数。', 'warning', 'uses_zero');
     }
     if (table === 'hullmods') {
       if (yes('hiddenEverywhere') && (yes('unlocked') || num('base value') > 0))
-        problem('hiddenEverywhere', '完全隐藏与解锁、出售用途同时声明，请确认。', 'warning', 'hidden_flags');
+        problem('hiddenEverywhere', '已设为处处隐藏，同时又设置了解锁或售价。请检查是否要让玩家获得这个插件。', 'warning', 'hidden_flags');
       for (const key of ['desc', 'sModDesc']) {
         const error = formatStringError(text(key));
         if (error) problem(key, error, 'error', 'format_invalid');
@@ -320,7 +325,7 @@ export function checkCsvRows(
     if (table === 'skills' && spec && context?.sources[`aptitudeEffect:${cell(spec.governingAptitude)}`]?.includes(id))
       for (const key of ['name', 'description', 'tier', 'reqPoints', 'reqPointsPerExtraSkill'])
         if (['name', 'description'].includes(key) ? text(key) : num(key) > 0)
-          problem(key, '类别效果技能由天赋类别定义接管此内容。', 'warning', 'aptitude_override');
+          problem(key, '这项技能代表整个天赋类别的效果。游戏使用天赋类别里的设置，会忽略这里的值。', 'warning', 'aptitude_override');
     if (table === 'specialItems' && context && text('plugin') === 'com.fs.starfarer.api.campaign.impl.items.GenericSpecialItemPlugin')
       for (const value of text('plugin params')
         .split(',')
@@ -342,7 +347,7 @@ export function checkCsvRows(
         if (!blueprintTags.has(tag))
           problem(
             'plugin params',
-            `蓝图包标签 ${JSON.stringify(tag)} 在当前舰船、武器和联队来源中未找到。`,
+            `蓝图包标签 ${JSON.stringify(tag)} 在已加载的舰船、武器和联队中都找不到。`,
             'warning',
             'blueprint_tag.' + JSON.stringify(tag),
           );
@@ -353,19 +358,24 @@ export function checkCsvRows(
       else if (!context.entities[`variant:${value}`])
         problem(
           'variant id',
-          unavailable(context, `variant:${value}`, '按当前后缀查找的舰船装配未找到。'),
+          unavailable(context, `variant:${value}`, '找不到这套舰船装配。如果要填战机联队，请使用以 _wing 结尾的联队 ID。'),
           context.complete ? 'error' : 'warning',
           'variant_missing',
         );
     }
     if (table === 'descriptions') {
       if ((!id || !text('type')) && ['text1', 'text2', 'text3', 'text4', 'text5'].some((key) => text(key)))
-        problem('id', '正文已有内容而身份不完整，游戏会跳过该描述。', 'warning', 'description_identity');
+        problem('id', '缺少 id 或 type，游戏会跳过这条描述。请补齐这两列。', 'warning', 'description_identity');
       if (id && text('type') && !['text1', 'text2', 'text3', 'text4', 'text5'].some((key) => text(key)))
-        problem('text1', '五个正文均为空，请确认描述显示。', 'warning', 'description_empty');
+        problem('text1', 'text1 到 text5 都为空。这条描述还没有正文。', 'warning', 'description_empty');
       const kinds = DESCRIPTION_KINDS.get(text('type'));
       if (id && kinds && context && !kinds.some((kind) => context.entities[`${kind}:${id}`]))
-        problem('id', '当前类型的同名实体未找到，请确认 descriptionId 或脚本对该描述的引用。', 'warning', 'description_reference');
+        problem(
+          'id',
+          '找不到类型和 ID 都匹配的内容。请检查是否通过 descriptionId 或脚本使用这条描述。',
+          'warning',
+          'description_reference',
+        );
     }
     if (issues.length > start) byRow[index] = issues.slice(start);
   });
@@ -378,7 +388,7 @@ function formatStringError(text: string): string | null {
   for (let index = 0; index < text.length; index++)
     if (text[index] === '%') {
       const match = /^%(?:(\d+)\$)?([-#+ 0,(<]*)(\d+)?(?:\.(\d+))?([a-zA-Z%])/.exec(text.slice(index));
-      if (!match) return '格式占位符无法解析，文字百分号应写为 %% 。';
+      if (!match) return '无法识别百分号后的格式。要显示一个百分号，请写成 %%。';
       index += match[0].length - 1;
       if (['%', 'n'].includes(match[5]!)) continue;
       const position = match[1] ? Number(match[1]) : match[2]!.includes('<') ? previous : ++used;
@@ -390,7 +400,7 @@ function formatStringError(text: string): string | null {
         /[^\-<]/.test(match[2]!) ||
         (match[2]!.includes('-') && !match[3])
       )
-        return '描述格式需要匹配提供的 10 个字符串参数，请核对占位符及索引。';
+        return '游戏只提供 10 个文本参数。请检查占位符的格式和编号，例如 %s 或 %1$s。';
     }
   return null;
 }

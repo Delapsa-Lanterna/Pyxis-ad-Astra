@@ -20,9 +20,12 @@ export function adjustCsvNumbers(rows: CsvNumberRow[], columns: CsvColumnSchema[
   const multiple = input.multiple ? readGameNumber(input.multiple) : 0;
   const minimum = input.minimum ? readGameNumber(input.minimum) : -Infinity;
   const maximum = input.maximum ? readGameNumber(input.maximum) : Infinity;
-  if (factor === null || offset === null) return { error: '请输入有效的倍数和增减值。' };
+  if (factor === null) return { error: '倍数应填写数字。' };
+  if (offset === null) return { error: '增减值应填写数字。' };
   if (multiple === null || (input.multiple && multiple <= 0)) return { error: '取整间隔应为正数。' };
-  if (minimum === null || maximum === null || minimum > maximum) return { error: '请检查下限与上限。' };
+  if (minimum === null) return { error: '下限应填写数字，也可以留空。' };
+  if (maximum === null) return { error: '上限应填写数字，也可以留空。' };
+  if (minimum > maximum) return { error: '下限不能大于上限。' };
 
   let count = 0,
     sum = 0,
@@ -38,7 +41,8 @@ export function adjustCsvNumbers(rows: CsvNumberRow[], columns: CsvColumnSchema[
       const column = columns[index]!;
       const parsed = parseCsvValue(column, raw);
       const label = row.id + ' / ' + (column.label ?? column.key);
-      if (parsed.kind !== 'value' || typeof parsed.value !== 'number') return { error: label + ' 的原值无效。' };
+      if (parsed.kind !== 'value' || typeof parsed.value !== 'number')
+        return { error: label + ' 的原值 ' + JSON.stringify(raw) + ' 不是可用的数值。' };
       const value = parsed.value;
       count++;
       sum += value;
@@ -52,7 +56,7 @@ export function adjustCsvNumbers(rows: CsvNumberRow[], columns: CsvColumnSchema[
       const output = String(Number(adjusted.toPrecision(15)));
       if (Number(output) === value) continue;
       const checked = parseCsvValue(column, output);
-      if (checked.kind === 'error') return { error: label + ' 调整结果无效。' + checked.message + '。' };
+      if (checked.kind === 'error') return { error: label + ' 调整后的数值为 ' + output + '。' + checked.message + '。' };
       next[index] = prepareCsvValue(column, output);
       changed++;
       if (examples.length < 5) examples.push(label + '　' + raw + ' → ' + next[index]);

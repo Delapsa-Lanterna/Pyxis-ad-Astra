@@ -656,10 +656,8 @@ export const useCsvEditorStore = defineStore('csv-editor', () => {
       saving: computed(() => runtime.saving || (runtime.saveActions?.saving.value ?? false)),
       canUndo: computed(() => canUndoCsvTable(target.modRoot, target.table) || inputs.dirty.value),
       canRedo: computed(() => canRedoCsvTable(target.modRoot, target.table) || inputs.dirty.value),
-      undoTitle: computed(() => (inputs.dirty.value ? '提交当前输入后撤销' : csvHistoryTitle(peekUndoEntry(runtime.history), 'undo'))),
-      redoTitle: computed(() =>
-        inputs.dirty.value ? '提交当前输入后重做可用的编辑' : csvHistoryTitle(peekRedoEntry(runtime.history), 'redo'),
-      ),
+      undoTitle: computed(() => (inputs.dirty.value ? '确认当前输入后撤销' : csvHistoryTitle(peekUndoEntry(runtime.history), 'undo'))),
+      redoTitle: computed(() => (inputs.dirty.value ? '确认当前输入后尝试重做' : csvHistoryTitle(peekRedoEntry(runtime.history), 'redo'))),
       undo: () => replay('undo'),
       redo: () => replay('redo'),
     }));

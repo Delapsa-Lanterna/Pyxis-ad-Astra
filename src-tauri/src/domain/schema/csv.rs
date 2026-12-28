@@ -84,8 +84,8 @@ impl<'a> Column<'a> {
             "number" if self.value_type == Some("integer") => {
                 (ScalarKind::Integer, "请输入有效整数")
             }
-            "number" => (ScalarKind::Float, "请输入完整有效数字"),
-            "boolean" => (ScalarKind::Boolean, "请输入有效布尔值"),
+            "number" => (ScalarKind::Float, "请输入完整的数字"),
+            "boolean" => (ScalarKind::Boolean, "请输入 true 或 false"),
             _ => return Ok(None),
         };
         let value = ScalarRule {
@@ -98,7 +98,7 @@ impl<'a> Column<'a> {
         match value.value {
             FileValue::Integer(number) => i32::try_from(number)
                 .map(|n| Some(f64::from(n)))
-                .map_err(|_| "请输入 32 位有符号整数范围内的整数"),
+                .map_err(|_| "请填写 -2147483648 到 2147483647 之间的整数"),
             FileValue::Float(number) => Ok(Some(number)),
             FileValue::Bool(_) => Ok(None),
             _ => unreachable!("CSV scalar declaration"),

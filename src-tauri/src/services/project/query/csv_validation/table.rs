@@ -263,7 +263,7 @@ impl<'a> Table<'a> {
                     field: column.key,
                     severity: "error",
                     code: "csv.column_missing".into(),
-                    message: format!("缺少必读列 {}。", column.key),
+                    message: format!("表头缺少游戏需要的列 {}。", column.key),
                     related_id: None,
                     count: 1,
                     excluded_sources: Vec::new(),
@@ -285,7 +285,7 @@ impl<'a> Table<'a> {
                 checks.warning(
                     "id",
                     "identity_whitespace",
-                    "ID 包含首尾空白，游戏按原值区分身份。",
+                    "ID 开头或结尾有空白。游戏会把这些空白算进 ID。",
                 );
             }
             if has_name
@@ -305,9 +305,9 @@ impl<'a> Table<'a> {
             {
                 let skill = self.key == CsvTableKey::Skills;
                 let explanation = if skill {
-                    "请在关联规格保存中创建、导入或确认来源。"
+                    "保存时请创建或导入关联规格，或检查引用的 Mod。"
                 } else {
-                    "游戏会警告并跳过此行；如需启用，请补充规格。"
+                    "游戏会警告并跳过此行。补上规格后，这一行才能生效。"
                 };
                 checks.missing_entity(
                     "id",
@@ -315,7 +315,10 @@ impl<'a> Table<'a> {
                     skill && context.complete,
                     kind,
                     row.id(),
-                    &format!("规格 {} 在当前来源中未找到。{explanation}", json!(row.id())),
+                    &format!(
+                        "规格 {} 在已加载的文件中找不到。{explanation}",
+                        json!(row.id())
+                    ),
                 );
             }
             if self.key == CsvTableKey::Descriptions {
@@ -328,7 +331,7 @@ impl<'a> Table<'a> {
                     checks.warning(
                         "id",
                         "description_reference",
-                        "当前类型的同名实体未找到，请确认 descriptionId 或脚本对该描述的引用。",
+                        "找不到类型和 ID 都匹配的内容。请检查是否通过 descriptionId 或脚本使用这条描述。",
                     );
                 }
             }
@@ -389,7 +392,7 @@ impl Checks<'_, '_> {
         let excluded = context.excluded_specs.get(&entity_key(kind, id));
         let detail = excluded.map(|sources| {
             format!(
-                "规格 {} 仅在后置引用 {} 中找到，未参与当前项目的组合。",
+                "规格 {} 只在 {} 中找到。提供规格的 Mod 排在当前 Mod 之后，这份规格在这里无法使用。",
                 json!(id),
                 sources.join("、")
             )
@@ -416,7 +419,7 @@ impl Checks<'_, '_> {
                 field,
                 "reference_missing",
                 required && self.references.data.complete,
-                &format!("引用 {} 在当前来源中未找到。", json!(value)),
+                &format!("引用 {} 在已加载的文件中找不到。", json!(value)),
             );
         }
     }
@@ -439,24 +442,24 @@ impl Checks<'_, '_> {
                 self.warning(
                     key,
                     "number_range",
-                    &format!("当前值 {value} 超出通常用途范围，请确认。"),
+                    &format!("当前值 {value} 超出常用范围，请检查数值和单位。"),
                 );
             }
             _ => {}
         }
         let context = self.references.data;
         if column.script && context.classes.get(value) != Some(&true) {
-            self.warning(key, "script_missing", &format!("脚本类 {} 尚未在当前来源的 Java、class 或已声明 JAR 中找到，请确认依赖与接口。", json!(value)));
+            self.warning(key, "script_missing", &format!("脚本类 {} 在 Java 源码、class 文件和已声明的 JAR 中都找不到。请检查类名和依赖。", json!(value)));
         }
         if column.control == "path-image" {
             if value.is_empty() {
-                self.warning(key, "image_empty", "图标为空，请确认预期显示或默认图标。");
+                self.warning(key, "image_empty", "未指定图标。请检查游戏中的显示效果。");
             } else if context.files.get(value) != Some(&true) {
                 self.problem(
                     key,
                     "image_missing",
                     context.complete,
-                    &format!("图片 {} 在当前来源中未找到。", json!(value)),
+                    &format!("图片 {} 在已加载的文件中找不到。", json!(value)),
                 );
             }
         }

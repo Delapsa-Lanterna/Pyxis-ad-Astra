@@ -51,12 +51,12 @@ describe('CSV declared types and complete row rules', () => {
     ctx.entities = {};
     ctx.excludedSpecs = { 'weapon:entry': ['peer'], 'projectile:later': ['second'] };
     const missing = (code: string) => check('weapons', {}, ctx).find((i) => i.code === code)?.message;
-    expect(missing('csv.spec_missing')).toContain('后置引用 peer');
+    expect(missing('csv.spec_missing')).toMatch(/"entry".*peer.*排在当前 Mod 之后/);
     ctx.entities['weapon:entry'] = { projectileSpecId: 'later' };
-    expect(missing('csv.projectile_missing')).toContain('后置引用 second');
+    expect(missing('csv.projectile_missing')).toMatch(/"later".*second.*排在当前 Mod 之后/);
     ctx.entities['weapon:entry'] = { projectileSpecId: 'gone' };
     expect(missing('csv.projectile_missing')).toContain('"gone"');
-    expect(missing('csv.projectile_missing')).not.toContain('后置引用');
+    expect(missing('csv.projectile_missing')).not.toContain('排在当前 Mod 之后');
   });
   it('keeps disabled skill records outside checks and dependency requests', () => {
     const row = { rowKey: 'archived', isComment: false, data: { id: '#archived', order: '' } };
@@ -165,7 +165,9 @@ describe('CSV declared types and complete row rules', () => {
   it('accepts finite Java-style numbers, boolean case and the full damage enum', () => {
     expect(csvValueError({ key: 'amount', control: 'number', valueType: 'integer' }, '2e2')).toBeNull();
     expect(csvValueError({ key: 'amount', control: 'number', valueType: 'float' }, '1.5f')).toBeNull();
-    expect(csvValueError({ key: 'amount', control: 'number', valueType: 'integer' }, '2147483648')).toContain('32 位');
+    expect(csvValueError({ key: 'amount', control: 'number', valueType: 'integer' }, '2147483648')).toMatch(/-2147483648.*2147483647/);
+    for (const raw of ['-2147483648', '2147483647'])
+      expect(csvValueError({ key: 'amount', control: 'number', valueType: 'integer' }, raw)).toBeNull();
     expect(csvValueError({ key: 'flag', control: 'boolean' }, 'FALSE')).toBeNull();
     expect(check('weapons', { type: 'OTHER' }).filter((i) => i.severity === 'error')).toEqual([]);
     for (const type of ['TOGGLE', 'DURATION', 'custom'])
@@ -211,15 +213,36 @@ describe('CSV declared types and complete row rules', () => {
     ).toEqual([]);
   });
   it.each([
-    ['PD_ALSO', '兼用点防御'],
-    ['PD_ONLY,PD_ALSO', '专用条件'],
-    ['CONSERVE_2,CONSERVE_4', '优先采用 CONSERVE_2'],
-    ['CONSERVE_3,DO_NOT_CONSERVE', '跳过多项'],
-    ['RANGE_FROM_TARGETING_OVAL,RANGE_FROM_SHIP_RADIUS', '目标轮廓'],
-    ['GROUP_LINKED,GROUP_ALTERNATING', '编组偏好'],
-    ['IMPORTANT,NO_MANUAL_FIRE', '手控排除'],
-  ])('warns about the actual hint combination %s', (hints, message) => {
-    expect(check('weapons', { hints }).some((i) => i.severity === 'warning' && i.message.includes(message!))).toBe(true);
+    ['PD_ALSO', 'PD_ALSO', /PD_ALSO.*PD 或 PD_ONLY/],
+    ['PD_ONLY,PD_ALSO', 'PD_ONLY.PD_ALSO', /PD_ONLY.*常规舰船/],
+    ['CONSERVE_2,CONSERVE_4', 'CONSERVE_LEVELS', /保留.*优先采用 CONSERVE_2/],
+    ['CONSERVE_3,DO_NOT_CONSERVE', 'DO_NOT_CONSERVE', /DO_NOT_CONSERVE.*跳过.*弹药/],
+    ['RANGE_FROM_TARGETING_OVAL,RANGE_FROM_SHIP_RADIUS', 'RANGE_FROM_TARGETING_OVAL.RANGE_FROM_SHIP_RADIUS', /目标轮廓.*半径/],
+    ['GROUP_LINKED,GROUP_ALTERNATING', 'GROUP_LINKED.GROUP_ALTERNATING', /齐射.*交替开火/],
+    ['IMPORTANT,NO_MANUAL_FIRE', 'IMPORTANT.NO_MANUAL_FIRE', /NO_MANUAL_FIRE.*IMPORTANT.*玩家/],
+  ] as const)('identifies the effect of %s independently of the echoed input', (hints, code, effect) => {
+    const issue = check('weapons', { hints }).find((i) => i.code === 'csv.hint.' + code);
+    expect(issue?.severity).toBe('warning');
+    expect(issue?.message.split('：').at(-1)).toMatch(effect);
+    for (const option of hints.split(',')) {
+      const remaining = hints
+        .split(',')
+        .filter((value) => value !== option)
+        .join(',');
+      expect(check('weapons', { hints: remaining }).map((i) => i.code)).not.toContain('csv.hint.' + code);
+    }
+  });
+  it('distinguishes a single missile per shot from a weapon that does not launch missiles', () => {
+    const hints = 'RESET_BARREL_INDEX_ON_BURST';
+    const ctx = context('weapons', { hints });
+    const reason = (burst: string) =>
+      check('weapons', { hints, 'burst size': burst }, ctx).find((i) => i.code === 'csv.hint.' + hints)?.message;
+    ctx.entities['weapon:entry'] = { specClass: 'projectile', type: 'MISSILE' };
+    expect(reason('1')).toMatch(/burst size.*大于 1/);
+    expect(reason('2')).toBeUndefined();
+    ctx.entities['weapon:entry'] = { specClass: 'projectile', type: 'ENERGY' };
+    expect(reason('2')).toContain('导弹武器');
+    expect(reason('2')).not.toContain('burst size');
   });
   it('allows USE_VS_FRIGATES on its own', () => {
     expect(check('weapons', { hints: 'USE_VS_FRIGATES' })).toEqual([]);

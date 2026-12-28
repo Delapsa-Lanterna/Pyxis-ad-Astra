@@ -58,7 +58,7 @@ pub(super) fn check(table: CsvTableKey, checks: &mut Checks<'_, '_>, spec: Optio
                 checks.warning(
                     "variant",
                     "wing_hull",
-                    "当前装配基础船体属于非战机类型，请确认联队用途。",
+                    "这套装配使用的船体不是战机。请检查联队的 variant。",
                 );
             }
         }
@@ -67,14 +67,14 @@ pub(super) fn check(table: CsvTableKey, checks: &mut Checks<'_, '_>, spec: Optio
                 checks.warning(
                     "noHardDissipation",
                     "dissipation_flags",
-                    "禁止全部耗散已经覆盖硬幅能耗散限制。",
+                    "noDissipation 已禁止所有幅能耗散，无需再勾选 noHardDissipation。",
                 );
             }
             if !row.text("max uses").is_empty() && number(row.text("max uses")) == 0.0 {
                 checks.warning(
                     "max uses",
                     "uses_zero",
-                    "基础可用次数为零，请确认脚本覆盖。",
+                    "可用次数为 0。请检查脚本是否会增加使用次数。",
                 );
             }
         }
@@ -84,7 +84,7 @@ pub(super) fn check(table: CsvTableKey, checks: &mut Checks<'_, '_>, spec: Optio
                 checks.warning(
                     "hiddenEverywhere",
                     "hidden_flags",
-                    "完全隐藏与解锁、出售用途同时声明，请确认。",
+                    "已设为处处隐藏，同时又设置了解锁或售价。请检查是否要让玩家获得这个插件。",
                 );
             }
             for key in ["desc", "sModDesc"] {
@@ -126,7 +126,7 @@ pub(super) fn check(table: CsvTableKey, checks: &mut Checks<'_, '_>, spec: Optio
                         checks.warning(
                             key,
                             "aptitude_override",
-                            "类别效果技能由天赋类别定义接管此内容。",
+                            "这项技能代表整个天赋类别的效果。游戏使用天赋类别里的设置，会忽略这里的值。",
                         );
                     }
                 }
@@ -147,7 +147,7 @@ pub(super) fn check(table: CsvTableKey, checks: &mut Checks<'_, '_>, spec: Optio
                         (
                             "blueprint_tag",
                             format!(
-                                "蓝图包标签 {} 在当前舰船、武器和联队来源中未找到。",
+                                "蓝图包标签 {} 在已加载的舰船、武器和联队中都找不到。",
                                 json!(value)
                             ),
                         )
@@ -171,7 +171,7 @@ pub(super) fn check(table: CsvTableKey, checks: &mut Checks<'_, '_>, spec: Optio
                     refs.data.complete,
                     EntityKind::Variant,
                     row.id(),
-                    "按当前后缀查找的舰船装配未找到。",
+                    "找不到这套舰船装配。如果要填战机联队，请使用以 _wing 结尾的联队 ID。",
                 );
             }
         }
@@ -183,13 +183,13 @@ pub(super) fn check(table: CsvTableKey, checks: &mut Checks<'_, '_>, spec: Optio
                 checks.warning(
                     "id",
                     "description_identity",
-                    "正文已有内容而身份不完整，游戏会跳过该描述。",
+                    "缺少 id 或 type，游戏会跳过这条描述。请补齐这两列。",
                 );
             } else if !row.text("type").is_empty() && !content {
                 checks.warning(
                     "text1",
                     "description_empty",
-                    "五个正文均为空，请确认描述显示。",
+                    "text1 到 text5 都为空。这条描述还没有正文。",
                 );
             }
         }
@@ -217,7 +217,7 @@ fn ships(checks: &mut Checks<'_, '_>, spec: Option<&Value>) {
         checks.warning(
             "hints",
             "hint.WEAPONS_FRONT_TO_BACK.WEAPONS_BACK_TO_FRONT",
-            "两种排序同时存在，游戏优先采用 WEAPONS_FRONT_TO_BACK。",
+            "同时设置了两种武器绘制顺序，游戏优先采用 WEAPONS_FRONT_TO_BACK。",
         );
     }
     if row.text("shield type") == "PHASE"
@@ -227,7 +227,7 @@ fn ships(checks: &mut Checks<'_, '_>, spec: Option<&Value>) {
         checks.warning(
             "system id",
             "phase_system",
-            "当前相位防御配置会将系统 ID 设置为 phasecloak。",
+            "相位舰未填写 defense id，游戏会把 system id 改为 phasecloak。",
         );
     }
     let variant = row.text("codex variant id");
@@ -243,7 +243,7 @@ fn ships(checks: &mut Checks<'_, '_>, spec: Option<&Value>) {
             false,
             EntityKind::Variant,
             variant,
-            "数据百科装配引用尚未找到。",
+            "找不到要在数据百科中展示的装配。",
         );
     }
     let Some(spec) = spec else {
@@ -257,7 +257,7 @@ fn ships(checks: &mut Checks<'_, '_>, spec: Option<&Value>) {
         checks.warning(
             "hints",
             "hint.PLAY_FIGHTER_OVERLOAD_SOUNDS",
-            "当前非战机船体默认已经播放过载声音。",
+            "这艘船默认就会播放过载音效。PLAY_FIGHTER_OVERLOAD_SOUNDS 只对战机有用。",
         );
     }
     if has("MISSILE_HARDPOINTS_ROTATE")
@@ -278,14 +278,14 @@ fn ships(checks: &mut Checks<'_, '_>, spec: Option<&Value>) {
         checks.warning(
             "hints",
             "hint.MISSILE_HARDPOINTS_ROTATE",
-            "当前船体缺少符合转动条件的导弹固定槽。",
+            "没有可转动的导弹固定槽。槽位须能安装导弹，且朝向与舰首的夹角小于 90 度。",
         );
     }
     if has("INDEPENDENT_ROTATION") {
         checks.warning(
             "hints",
             "hint.INDEPENDENT_ROTATION",
-            "独立旋转在父舰子模块位置更新流程生效，请确认实际模块用途。",
+            "只有把这艘船装到另一艘船上作为模块时，独立旋转才会生效。",
         );
     }
     if has("CARRIER")
@@ -295,7 +295,7 @@ fn ships(checks: &mut Checks<'_, '_>, spec: Option<&Value>) {
         checks.warning(
             "hints",
             "hint.CARRIER",
-            "当前基础甲板为零，请确认模块、船插或脚本提供的舰载机能力。",
+            "标记为航母，但船体没有自带的甲板或起降口。请检查模块、船体插件或脚本是否提供了甲板。",
         );
     }
 }
@@ -314,29 +314,29 @@ fn weapons(checks: &mut Checks<'_, '_>, spec: Option<&Value>) {
         checks.warning(
             "hints",
             "hint.PD_ALSO",
-            "PD_ALSO 的兼用点防御行为需要相应点防御配置，请确认。",
+            "PD_ALSO 需要搭配 PD 或 PD_ONLY。要兼顾对舰和点防御，请搭配 PD。",
         );
     }
     for (a, b, message) in [
         (
             "PD_ONLY",
             "PD_ALSO",
-            "点防御专用条件仍限制常规舰船目标，请确认兼用用途。",
+            "即使勾选了 PD_ALSO，PD_ONLY 仍会让武器跳过常规舰船目标。",
         ),
         (
             "RANGE_FROM_TARGETING_OVAL",
             "RANGE_FROM_SHIP_RADIUS",
-            "AI 测距优先采用目标轮廓方式，请确认半径方式的用途。",
+            "AI 优先按目标轮廓测距。要按舰船半径测距，请取消 RANGE_FROM_TARGETING_OVAL。",
         ),
         (
             "GROUP_LINKED",
             "GROUP_ALTERNATING",
-            "两种默认编组偏好同时存在，齐射维度会影响最终分组模式。",
+            "同时指定了默认齐射和交替开火。请保留希望使用的编组方式。",
         ),
         (
             "IMPORTANT",
             "NO_MANUAL_FIRE",
-            "手控优先加权受到手控排除条件覆盖。",
+            "选中 NO_MANUAL_FIRE 后，即使选中 IMPORTANT，自动驾驶通常也不会优先把这组武器交给玩家控制。",
         ),
     ] {
         if has(a) && has(b) {
@@ -359,14 +359,14 @@ fn weapons(checks: &mut Checks<'_, '_>, spec: Option<&Value>) {
             checks.warning(
                 "hints",
                 "hint.CONSERVE_LEVELS",
-                &format!("多个保留档位同时存在，游戏优先采用 {first}。"),
+                &format!("指定了多种弹药保留量，游戏优先采用 {first}。"),
             );
         }
         if has("DO_NOT_CONSERVE") {
             checks.warning(
                 "hints",
                 "hint.DO_NOT_CONSERVE",
-                "DO_NOT_CONSERVE 会跳过多项弹药保留判断。",
+                "DO_NOT_CONSERVE 会让武器 AI 跳过部分弹药保留判断。",
             );
         }
     }
@@ -374,7 +374,7 @@ fn weapons(checks: &mut Checks<'_, '_>, spec: Option<&Value>) {
         checks.warning(
             "hints",
             "hint.SHOW_IN_CODEX",
-            "hide_in_codex 标签先于系统武器显示条件生效。",
+            "hide_in_codex 会隐藏这件武器，即使勾选 SHOW_IN_CODEX 也不会显示在数据百科中。",
         );
     }
     let Some(spec) = spec else {
@@ -388,7 +388,7 @@ fn weapons(checks: &mut Checks<'_, '_>, spec: Option<&Value>) {
         checks.warning(
             "hints",
             "hint.CONSERVE_BRANCH",
-            "保留档位计算要求使用弹药并进入实弹规格分支，请确认。",
+            "只有弹药有限的弹体武器才会按这些标记保留弹药。",
         );
     }
     for hint in [
@@ -400,11 +400,12 @@ fn weapons(checks: &mut Checks<'_, '_>, spec: Option<&Value>) {
             && (!missile
                 || hint == "RESET_BARREL_INDEX_ON_BURST" && number(row.text("burst size")) <= 1.0)
         {
-            checks.warning(
-                "hints",
-                &format!("hint.{hint}"),
-                &format!("{hint} 的原生导弹运行条件尚未满足，请确认具体弹体 AI。"),
-            );
+            let message = if !missile {
+                format!("{hint} 只对导弹武器生效。")
+            } else {
+                format!("{hint} 需要一次连射多枚导弹。请将 burst size 设为大于 1 的值。")
+            };
+            checks.warning("hints", &format!("hint.{hint}"), &message);
         }
     }
     let ignored: &[&str] = if beam {
@@ -425,11 +426,11 @@ fn weapons(checks: &mut Checks<'_, '_>, spec: Option<&Value>) {
     };
     for &key in ignored {
         if number(row.text(key)) > 0.0 {
-            let branch = if beam { "光束" } else { "实弹" };
+            let branch = if beam { "光束" } else { "弹体" };
             checks.warning(
                 key,
                 "branch_field",
-                &format!("当前 {branch} 读取分支使用另一组字段，请确认该值的用途。"),
+                &format!("这件{branch}武器不会用到这一列。"),
             );
         }
     }
@@ -455,8 +456,8 @@ fn weapons(checks: &mut Checks<'_, '_>, spec: Option<&Value>) {
 // The game passes ten strings to the Java formatter. Explicit indices do not
 // advance the implicit counter, and '<' refers to the previously selected index.
 fn check_format(mut text: &str) -> Result<(), &'static str> {
-    const SYNTAX: &str = "格式占位符无法解析，文字百分号应写为 %% 。";
-    const ARGUMENT: &str = "描述格式需要匹配提供的 10 个字符串参数，请核对占位符及索引。";
+    const SYNTAX: &str = "无法识别百分号后的格式。要显示一个百分号，请写成 %%。";
+    const ARGUMENT: &str = "游戏只提供 10 个文本参数。请检查占位符的格式和编号，例如 %s 或 %1$s。";
     let mut used = 0;
     let mut previous = 0;
     let digits = |c: char| c.is_ascii_digit();

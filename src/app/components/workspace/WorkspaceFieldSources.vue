@@ -37,14 +37,14 @@
             <n-button size="tiny" @click="emit('locate', result.context.location, result.context.key)">查看规格</n-button>
           </div>
           <p>
-            字段保存检查 · <strong v-if="result.current.error" role="alert">{{ result.current.error }}</strong><span
+            保存检查 · <strong v-if="result.current.error" role="alert">{{ result.current.error }}</strong><span
               v-else
               class="ui-text-soft"
               >{{ definition ? '通过' : '自定义列，保留原文' }}</span
             >
           </p>
-          <p v-if="result.ambiguous" role="alert">当前项目有多个同 ID 的匹配行，需先处理冲突。</p>
-          <p v-if="document?.externalUpdatePending" role="alert">文件已在外部更新。当前显示工作区接纳的版本。</p>
+          <p v-if="result.ambiguous" role="alert">当前 Mod 有多行使用相同的 ID。请先检查重复行。</p>
+          <p v-if="document?.externalUpdatePending" role="alert">文件已在外部更新。这里仍显示更新前的内容。</p>
         </div>
         <div v-if="result.baseline" class="reference-item ui-control-between">
           <div class="ui-content-column ui-text-wrap">
@@ -53,7 +53,7 @@
           </div>
           <n-button size="tiny" v-if="result.baseline.present" @click="open(result.baseline, true)">查看原文</n-button>
         </div>
-        <p class="ui-text-soft">工作区按下列顺序查找首个匹配行。引用使用已保存内容，留空的字段仍按所在行读取。</p>
+        <p class="ui-text-soft">按下列顺序查找，整行以第一个匹配项为准。空白列也保留原样。引用的 Mod 只读取已保存的内容。</p>
         <section v-for="(group, index) in result.groups" :key="group.project.modRoot" class="dialog-group ui-text-wrap">
           <div class="reference-item ui-control-between">
             <strong>{{ index + 1 }}. {{ group.project.name }} · {{ groupLabel(index, group.rows) }}</strong>
@@ -71,7 +71,7 @@
             </div>
           </div>
         </section>
-        <p v-if="result.lowerConflict" role="alert">下一来源有多条匹配行，无法确定移除后的值。</p>
+        <p v-if="result.lowerConflict" role="alert">排在下一位的来源有多条匹配记录，移除本地行后无法确定会用哪一条。</p>
         <template v-if="result.canRemove">
           <div class="reference-order ui-control-border ui-content-surface-muted dialog-group">
             <p>
@@ -79,7 +79,8 @@
             </p>
             <div v-if="removing === result" class="dialog-group">
               <p role="alert">
-                这会在当前表格草稿中删除 {{ subject.entry.id }} 的整行，其他列也会改用下一来源。可以撤销，保存时仍按表格流程处理关联规格。
+                将从表格草稿中移除 {{ subject.entry.id }}。整行都会改用
+                {{ result.inherited!.location.project.name }} 的内容。保存前可以撤销。
               </p>
               <div class="action-group">
                 <n-button size="small" type="error" :disabled="!removable" @click="remove">确认移除整行</n-button>
@@ -87,11 +88,13 @@
               </div>
             </div>
             <div v-else class="action-group">
-              <n-button size="small" :disabled="!removable" @click="removing = result">移除本地覆盖…</n-button>
+              <n-button size="small" :disabled="!removable" @click="removing = result">移除本地整行…</n-button>
             </div>
           </div>
         </template>
-        <p v-else-if="result.inherited && !result.ambiguous" class="ui-text-soft">当前草稿改变了记录身份，请先处理改名或类型变化。</p>
+        <p v-else-if="result.inherited && !result.ambiguous" class="ui-text-soft">
+          这行的 ID 或类型已修改。请先保存或撤销修改，再移除本地整行。
+        </p>
       </template>
     </div>
   </n-modal>
@@ -199,16 +202,16 @@ function groupLabel(index: number, rows: FieldSourceValue[]) {
   if (!rows.length) return '未找到';
   if (rows.length > 1) return '同 ID 匹配 ' + rows.length + ' 行';
   if (index === 0) return rows[0]!.location.draft ? '本地草稿' : '已保存';
-  return rows[0] === result.value?.inherited ? '下一匹配行' : '被覆盖';
+  return rows[0] === result.value?.inherited ? '移除后使用' : '被覆盖';
 }
 function rawText(item: FieldSourceValue) {
-  return !item.present ? '缺列' : item.raw ? JSON.stringify(item.raw) : '空值';
+  return !item.present ? '没有这一列' : item.raw ? JSON.stringify(item.raw) : '空值';
 }
 function readingText(item: FieldSourceValue) {
   const reading = item.reading!;
   if (reading.value !== null)
     return (Object.is(reading.value, -0) ? '-0' : String(reading.value)) + (reading.status === 'default' ? ' (默认值)' : '');
-  return { conditional: '取决于规格或设置', invalid: '无法读取', unused: '跳过', unknown: '规则未确认', default: '缺省', loaded: '' }[
+  return { conditional: '取决于规格或设置', invalid: '无法读取', unused: '跳过', unknown: '规则未确认', default: '默认值', loaded: '' }[
     reading.status
   ];
 }

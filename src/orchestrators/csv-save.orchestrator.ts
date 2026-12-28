@@ -84,9 +84,10 @@ export async function saveCsvChanges(options: TableSaveOptions): Promise<CsvSave
       if (!current()) return { status: 'noop' };
       tables.applyTableIndex(identity, index);
     }
-    if (document.externalUpdatePending) throw new AppError('CSV 文件已更新，请先处理外部版本', { code: 'csv.external_update' });
+    if (document.externalUpdatePending)
+      throw new AppError('CSV 文件已在别处更新。请先核对未保存的修改，再载入外部版本', { code: 'csv.external_update' });
     const refuse = () => {
-      throw new AppError(`${MODULE_LABELS[table]}存在校验错误`, { action: 'csv-validation' });
+      throw new AppError(`${MODULE_LABELS[table]}表格中还有错误，请修正后再保存`, { action: 'csv-validation' });
     };
     const snapshot = problems.validation.value!;
     // Source checks only add issues. Isolate local errors before refreshing a possibly stale source.
@@ -167,7 +168,7 @@ export async function saveCsvChanges(options: TableSaveOptions): Promise<CsvSave
             !context.entities[`${kind}:${id}`] &&
             !associated.some((write) => write.change.action !== 'delete' && write.change.create.id === id)
           )
-            throw new AppError(`${MODULE_LABELS[table]}规格 ${JSON.stringify(id)} 尚未准备，请选择关联规格后保存`, {
+            throw new AppError(`${MODULE_LABELS[table]}规格 ${JSON.stringify(id)} 缺失。请在保存时勾选对应的规格文件`, {
               code: 'csv.spec_missing',
             });
         }

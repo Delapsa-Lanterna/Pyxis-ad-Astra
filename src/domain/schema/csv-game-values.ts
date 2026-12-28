@@ -146,7 +146,7 @@ const rules: Partial<Record<CsvTableKey, Record<string, Rule>>> = {
   marketConditions: { order: float(20) },
 };
 const beam: Record<string, Rule> = {
-  'burst size': float(0, '光束取正值为连射持续时间。'),
+  'burst size': float(0, '对于光束武器，正数表示连射持续时间。'),
   'beam speed': float(1400),
   'damage/second': float(0),
 };
@@ -157,20 +157,24 @@ const projectile: Record<string, Rule> = {
   'max spread': float(0),
   'spread/shot': float(0),
   'spread decay/sec': float(0),
-  'proj speed': float(0, '装载速度另受弹体类型和设置影响。'),
+  'proj speed': float(0, '实际速度还取决于弹体类型和游戏设置。'),
   'damage/shot': float(0),
   'launch speed': float(0, '用于导弹。'),
   'proj hitpoints': float(1),
   'flight time': float(1, '用于导弹。'),
 };
 
-const formats = { integer: '双精度转 32 位整数', float: '双精度转单精度', integerFloat: '双精度转 32 位整数，再转单精度' };
+const formats = {
+  integer: '游戏舍去小数部分，按 32 位整数读取',
+  float: '游戏按单精度读取数值，末尾几位可能有舍入误差',
+  integerFloat: '游戏先舍去小数部分，再把 32 位整数转为单精度数',
+};
 const hullSizes = ['DEFAULT', 'FIGHTER', 'FRIGATE', 'DESTROYER', 'CRUISER', 'CAPITAL_SHIP'];
 
 function read(rule: Rule, raw: string): CsvGameReading {
   const parsed = rule.format === 'float' ? readGameDouble(raw) : readGameInt32(raw);
   const value = parsed ?? rule.fallback;
-  const fallback = rule.fallback === undefined ? '必读' : `缺省 ${rule.fallback}`;
+  const fallback = rule.fallback === undefined ? '需要填写' : `无法读取时使用 ${rule.fallback}`;
   return {
     value: value === undefined ? null : rule.format === 'integer' ? value : Math.fround(value),
     status: value === undefined ? 'invalid' : parsed === null ? 'default' : 'loaded',
@@ -191,10 +195,10 @@ export function weaponFieldNeedsSpec(key: string) {
 function weaponReading(key: string, raw: string, specClass?: string): CsvGameReading {
   const light = Object.hasOwn(beam, key) ? beam[key] : undefined;
   const round = Object.hasOwn(projectile, key) ? projectile[key] : undefined;
-  if (specClass === 'beam') return light ? read(light, raw) : unused('光束规格跳过此弹体字段。');
-  if (specClass === 'projectile') return round ? read(round, raw) : unused('弹体规格跳过此光束字段。');
+  if (specClass === 'beam') return light ? read(light, raw) : unused('光束武器不使用这一列。');
+  if (specClass === 'projectile') return round ? read(round, raw) : unused('弹体武器不使用这一列。');
   const options = [light && `光束读作 ${read(light, raw).value}`, round && `弹体读作 ${read(round, raw).value}`];
-  return conditional(`需要确认武器 specClass。${options.filter(Boolean).join('，')}。`);
+  return conditional(`请查看武器规格中的 specClass。${options.filter(Boolean).join('，')}。`);
 }
 
 // Integer.parseInt accepts signed decimal digits, including BMP decimal scripts, but no whitespace or fractions.
@@ -238,17 +242,18 @@ export function readCsvGameValue(
   if ((table === 'commodities' || table === 'specialItems') && key === 'base price' && !raw) return unused('留空时跳过基础价格。');
   if (table === 'commodities') {
     if (key === 'sell price mult' && Array.from(raw).every((char) => char.charCodeAt(0) <= 32)) return unused('空白时跳过售价倍率。');
-    if (key === 'export value' && !raw) return { value: 0, status: 'default', rule: '留空取 0，填写后必读双精度并转为单精度。' };
+    if (key === 'export value' && !raw)
+      return { value: 0, status: 'default', rule: '留空时取 0。填写后，游戏按单精度读取数值，末尾几位可能有舍入误差。' };
   }
   const group = rules[table];
   const rule = group && Object.hasOwn(group, key) ? group[key] : undefined;
-  if (!rule) return { status: 'unknown', value: null, rule: '尚未确认此列的独立读取规则。' };
+  if (!rule) return { status: 'unknown', value: null, rule: '尚不清楚游戏如何读取这一列。' };
   if (table === 'ships' && key === 'cr %/day') {
     const size = hullSizes.indexOf(context?.hullSize ?? '');
     if (size >= 0) return read(float(30 - size * 5, rule.note), raw);
     const value = readGameDouble(raw);
-    if (value === null) return conditional('缺省值为 30 减去舰体等级序号的 5 倍，需要确认 hullSize。');
-    return { value: Math.fround(value), status: 'loaded', rule: '双精度转单精度，缺省按舰体等级计算。' };
+    if (value === null) return conditional('默认值取决于 hullSize，用 30 减去舰体等级序号的 5 倍。');
+    return { value: Math.fround(value), status: 'loaded', rule: '游戏按单精度读取数值，默认值取决于舰体等级。' };
   }
   const result = read(rule, raw);
   if (table === 'ships' && key === 'armor rating') result.value = Math.max(1, result.value!);

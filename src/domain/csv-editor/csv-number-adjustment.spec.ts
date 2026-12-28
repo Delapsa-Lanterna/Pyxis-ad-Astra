@@ -32,6 +32,17 @@ describe('CSV numeric selection', () => {
     expect(preview.changed).toBe(80);
   });
   it.each([
+    [{ minimum: 'bad' }, /下限.*数字/],
+    [{ maximum: 'bad' }, /上限.*数字/],
+    [{ maximum: '10', minimum: '11' }, /下限不能大于上限/],
+    [{ factor: '1e' }, /倍数.*数字/],
+    [{ offset: '2x' }, /增减值.*数字/],
+  ])('points to the adjustment that needs correcting (%j)', (options, reason) => {
+    const result = adjustCsvNumbers([{ id: 'row', cells: ['5'] }], [integer], { ...input, ...options });
+    expect(result.error).toMatch(reason);
+    expect(result.values).toBeUndefined();
+  });
+  it.each([
     ['invalid', input],
     ['1', { ...input, factor: '0.5' }],
     ['1', { ...input, factor: '...' }],

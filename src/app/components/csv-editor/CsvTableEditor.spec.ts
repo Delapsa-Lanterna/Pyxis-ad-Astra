@@ -145,7 +145,7 @@ describe('CsvTableEditor', () => {
 
   it('explains tables whose rows are hidden by filters', () => {
     const mounted = mountTable(tableVmFixture({ tables: { rows: [{}], totalRowCount: 1, filteredRowCount: 0, visibleColumns: ['id'] } }));
-    expect(mounted.get('.table-empty-note').text()).toContain('被搜索隐藏');
+    expect(mounted.get('.table-empty-note').text()).toMatch(/1 行.*清空搜索和筛选/);
   });
 
   it('explains tables without any displayable columns', () => {

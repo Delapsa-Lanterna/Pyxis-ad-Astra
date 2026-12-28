@@ -41,29 +41,31 @@ export function schemaFieldIssues(
   if (value === null) return fail('内容类型不符合字段定义');
   if (!field.required && value === '' && ['string', 'text', 'enum', 'path', 'path-image'].includes(field.type)) return [];
   const minimum = partial ? field.minEntries : (field.minEntriesWhenComplete ?? field.minEntries);
+  const countIssues = (count: number, rule?: string) => {
+    if (minimum !== undefined && count < minimum) return fail(`至少需要 ${minimum} 项，当前有 ${count} 项`, rule);
+    if (field.maxEntries !== undefined && count > field.maxEntries)
+      return fail(`最多允许 ${field.maxEntries} 项，当前有 ${count} 项`, rule);
+    return [];
+  };
   if (field.type === 'object') {
     if (typeof value !== 'object' || (Array.isArray(value) && field.format !== 'array-of-entries')) return fail('应为对象');
-    const countIssues = (count: number) =>
-      (minimum !== undefined && count < minimum) || (field.maxEntries !== undefined && count > field.maxEntries)
-        ? fail('条目数量不符合要求', 'entry_count')
-        : [];
     if (Array.isArray(value)) {
       const item = { ...field, minEntries: undefined, minEntriesWhenComplete: undefined, maxEntries: undefined };
       const issues = value.flatMap((entry: unknown, index) => {
         const at = `${path}[${index}]`;
         return entry && typeof entry === 'object' && !Array.isArray(entry) && Object.keys(entry).length === 1
           ? schemaFieldIssues(item, entry, at, partial, root)
-          : fail('每个条目应包含一个键值', 'field_invalid', at);
+          : fail('每一项只能填写一对名称和值', 'field_invalid', at);
       });
-      return [...countIssues(value.length), ...issues];
+      return [...countIssues(value.length, 'entry_count'), ...issues];
     }
     const entries = schemaKeyValueEntries(value, field.format),
       content = Object.fromEntries(entries.map(({ key, val }) => [key, val]));
     const complete = !partial;
     const shape = [
-      ...countIssues(entries.length),
+      ...countIssues(entries.length, 'entry_count'),
       ...(complete && field.exclusiveKeys && field.exclusiveKeys.filter((key) => Object.hasOwn(content, key)).length !== 1
-        ? fail('应设置一个互斥字段', 'exclusive_keys')
+        ? fail(`请在 ${field.exclusiveKeys.join('、')} 中选择一项填写`, 'exclusive_keys')
         : []),
     ];
     const errors = (field.nested ?? []).flatMap((child) =>
@@ -99,8 +101,8 @@ export function schemaFieldIssues(
     if (!Array.isArray(value)) return fail('应为列表');
     if (field.coordinate === 'points' && value.length % 2)
       return fail(value.length === 1 ? '请补齐这个点的纵坐标' : '请补齐最后一个点的纵坐标，或删除多出的数值', 'coordinate_invalid');
-    if ((minimum !== undefined && value.length < minimum) || (field.maxEntries !== undefined && value.length > field.maxEntries))
-      return fail('条目数量不符合要求');
+    const count = countIssues(value.length);
+    if (count.length) return count;
     if (
       field.type.startsWith('color-') &&
       (value.length !== (field.type === 'color-rgb' ? 3 : 4) ||

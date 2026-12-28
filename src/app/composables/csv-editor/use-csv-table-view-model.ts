@@ -75,7 +75,7 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost,
     view.hasCurrentTableFilter
       ? '清空搜索和筛选后可调整行序'
       : view.currentTableLocked
-        ? '身份交接期间无法调整行序'
+        ? '关联规格更新完成后可调整行序'
         : searchPending.value || !windowReady.value
           ? '数据准备完成后可调整行序'
           : '',
@@ -121,7 +121,7 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost,
           validationFailed = true;
           tables.getTableProblems(captured).recordFailure(error);
           if (required) throw error;
-          feedback.error(error, '读取 CSV 校验来源失败');
+          feedback.error(error, '无法读取检查表格所需的文件');
         },
       },
     );
@@ -288,7 +288,7 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost,
       for (let offset = 0; offset < keys.length; offset += batchSize) {
         const read = await queryTableRows(captured.sessionId, captured.table, keys.slice(offset, offset + batchSize), signal);
         if (!stableDeepEqual(read.baseVersions, index.baseVersions))
-          throw new AppError('CSV 文件已更新，请重新同步表格', { code: 'csv.external_update' });
+          throw new AppError('CSV 文件已更新，请重新载入表格', { code: 'csv.external_update' });
         for (const row of read.rows) rows.push(row);
       }
       current = { ...index, rows };
@@ -570,7 +570,7 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost,
           },
           error: (error) => {
             if (host.entityLocation.value === location && targetKey.value === JSON.stringify(captured))
-              feedback.error(error, '加载定位记录失败');
+              feedback.error(error, '无法读取要跳转的行');
           },
         },
       );
@@ -765,7 +765,7 @@ export function useCsvTableViewModel(model: CsvEditorModel, host: CsvEditorHost,
           lockColumnWidthsForLoadedModel();
         },
         error: (error) => {
-          feedback.error(error, '加载来源选项失败');
+          feedback.error(error, '加载候选项失败');
           if (required) throw error;
         },
       },

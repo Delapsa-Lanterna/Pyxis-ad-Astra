@@ -307,6 +307,41 @@ fn relationships_use_the_matching_ship_weapon_and_skill_branches() {
             assert!(problems.iter().any(|p| p.code == *code), "{table:?} {code}");
         }
     }
+    for (kind, burst, reason) in [
+        ("MISSILE", 1, Some("burst size")),
+        ("MISSILE", 2, None),
+        ("ENERGY", 2, Some("导弹武器")),
+    ] {
+        context.entities.insert(
+            "weapon:w".into(),
+            json!({"type":kind, "specClass":"projectile"}),
+        );
+        let saved = document(&format!(
+            "id,name,burst size,hints\nw,Gun,{burst},RESET_BARREL_INDEX_ON_BURST\n"
+        ));
+        let problems = Table::staged(CsvTableKey::Weapons, &saved).problems(&context, None);
+        let hint = problems
+            .iter()
+            .find(|p| p.code == "csv.hint.RESET_BARREL_INDEX_ON_BURST");
+        match reason {
+            Some(expected) => assert!(hint.unwrap().message.contains(expected)),
+            None => assert!(hint.is_none()),
+        }
+    }
+    for (desc, invalid) in [
+        ("%1$s and %%", false),
+        ("%10$s", false),
+        ("%11$s", true),
+        ("30%", true),
+    ] {
+        let saved = document(&format!("id,desc\naddon,{desc}\n"));
+        let problems = Table::staged(CsvTableKey::Hullmods, &saved).problems(&context, None);
+        assert_eq!(
+            problems.iter().any(|p| p.code == "csv.format_invalid"),
+            invalid,
+            "{desc}"
+        );
+    }
     let saved = document("id,type,text1\npaint,SHIP,Sample\n");
     assert!(
         Table::staged(CsvTableKey::Descriptions, &saved)
@@ -884,6 +919,10 @@ fn validation_distinguishes_later_specs_from_missing_projectiles() {
         if scope == "following" {
             assert_eq!(other["code"], "csv.spec_missing");
             assert_eq!(other["excludedSources"], json!(["peer"]));
+            let reason = other["message"].as_str().unwrap();
+            for fragment in ["other", "peer", "排在当前 Mod 之后"] {
+                assert!(reason.contains(fragment), "{reason}");
+            }
             assert_eq!(issue("own")["excludedSources"], json!(["peer"]));
             assert!(
                 issue("base")["message"]

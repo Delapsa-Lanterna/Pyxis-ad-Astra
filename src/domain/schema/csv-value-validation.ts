@@ -53,7 +53,7 @@ function parseColumnValue(
   if (typeof value !== 'number' && typeof value !== 'string' && typeof value !== 'boolean')
     throw new Error('CSV scalar schema produces a scalar');
   if (column.valueType === 'integer' && typeof value === 'number' && (value < -2147483648 || value > 2147483647))
-    return { kind: 'error', message: '请输入 32 位有符号整数范围内的整数' };
+    return { kind: 'error', message: '请填写 -2147483648 到 2147483647 之间的整数' };
   if (column.options && (column.control === 'tags' ? csvListValues(raw) : [raw]).some((v) => !column.options!.includes(v)))
     return { kind: 'error', message: '值不在允许范围内' };
   return { kind: 'value', raw, value };

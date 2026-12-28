@@ -94,7 +94,7 @@ export function convertSchemaScalarInput(raw: string, field: FieldSchema): Schem
   if (!raw.trim()) return field.required ? error('必填字段不能为空') : { kind: 'remove' };
   const value = field.type === 'boolean' ? parseSchemaPlainBoolean(raw) : parseSchemaPlainNumber(raw, field.type === 'integer');
   if (typeof value === 'string')
-    return error(field.type === 'boolean' ? '请输入有效布尔值' : invalidNumberMessage(field.type === 'integer'));
+    return error(field.type === 'boolean' ? '请输入 true 或 false' : invalidNumberMessage(field.type === 'integer'));
   if (field.coordinate && typeof value === 'number' && !Number.isFinite(Math.fround(value))) return error('坐标超出游戏数值范围');
   if (typeof value === 'number' && ((field.min !== undefined && value < field.min) || (field.max !== undefined && value > field.max)))
     return error('数值超出字段允许范围');

@@ -121,7 +121,7 @@ export function detailActionLabel(action: TableDetailAction): string {
 }
 
 export function detailActionHint(action: TableDetailAction): string {
-  if (action.type === 'script' && action.mode === 'create') return '预览船体插件类并将类名填入当前行的 script 草稿';
+  if (action.type === 'script' && action.mode === 'create') return '预览船体插件类，确认后把类名填入当前行的 script 列';
   if (action.type === 'script') return '定位 Java 类 ' + action.javaType;
   if (action.type === 'wing-navigation') {
     if (action.disabled) return '请先为战机联队指定装配';

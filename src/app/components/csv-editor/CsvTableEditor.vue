@@ -8,7 +8,7 @@
     <n-button v-if="csvTable.readError.value" size="tiny" :loading="csvTable.reading.value" @click="csvTable.retryRead">重试</n-button>
   </div>
   <div v-if="view.currentTableLocked" class="table-external-update-note ui-control-between ui-text-note">
-    <span>规格身份正在交接，本表稍后恢复编辑。</span>
+    <span>正在更新关联规格，完成后可继续编辑表格。</span>
   </div>
   <div v-if="view.hasCurrentTableExternalUpdate" class="table-external-update-note ui-control-between ui-text-note">
     <span>当前 CSV 文件已在外部更新，未保存修改已保留。</span>
@@ -34,10 +34,10 @@
     @redo="$emit('redo')"
   />
   <div v-if="view.filteredRowCount > 0 && view.visibleColumns.length === 0" class="table-empty-note ui-text-small">
-    当前表有 {{ view.filteredRowCount }} 行，但没有可显示列。请检查 CSV 表头。
+    共匹配 {{ view.filteredRowCount }} 行，但没有可显示列。请检查 CSV 表头。
   </div>
   <div v-else-if="view.totalRowCount > 0 && view.filteredRowCount === 0" class="table-empty-note ui-text-small">
-    当前表有 {{ view.totalRowCount }} 行，但被搜索隐藏。
+    表中共 {{ view.totalRowCount }} 行，没有符合条件的行。清空搜索和筛选即可查看全部。
   </div>
 </template>
 

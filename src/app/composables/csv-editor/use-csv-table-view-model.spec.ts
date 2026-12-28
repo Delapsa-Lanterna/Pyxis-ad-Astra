@@ -695,7 +695,8 @@ describe('CSV index and keyed content owner', () => {
     mocks.rows.mockRejectedValueOnce(new Error('Unreadable target'));
     useWorkspaceStore().entityLocation = { ...target, kind: 'table', id: 'id-900', rowKey: 'key-900' };
     await flushPromises();
-    expect(mocks.error).toHaveBeenCalledWith(expect.any(Error), '加载定位记录失败');
+    expect(mocks.error).toHaveBeenCalledWith(expect.objectContaining({ message: 'Unreadable target' }), '无法读取要跳转的行');
+    expect(csvEditorView(target).selectedRowKey).toBeNull();
   });
   it.each(['system id', 'defense id', 'travel drive'])('loads ship-system options when %s is the only column', async (key) => {
     mocks.index.mockResolvedValue(csvTableIndex([csvDraftRow({ [key]: '' }, 'key-0')], { header: [key] }));

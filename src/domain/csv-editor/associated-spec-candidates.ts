@@ -37,7 +37,7 @@ export function getAssociatedSpecCandidates(state: CsvTableState, associatedSpec
     candidates.push({
       key: JSON.stringify([table, change.action, previousId, id]),
       table,
-      label: previousId ? `更改规格文件名 ${previousId} 为 ${id}` : `创建${MODULE_LABELS[table]}规格 ${id}`,
+      label: previousId ? `更改${MODULE_LABELS[table]}规格 ID ${previousId} → ${id}` : `关联${MODULE_LABELS[table]}规格 ${id}`,
       change,
     });
   }

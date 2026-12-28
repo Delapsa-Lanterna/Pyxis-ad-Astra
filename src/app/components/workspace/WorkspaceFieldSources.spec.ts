@@ -81,7 +81,7 @@ it('explains current input, disk and Core separately and navigates to the select
   ]);
   await button('关联与使用位置')!.trigger('click');
   expect(wrapper.emitted('inspect')).toEqual([[subject]]);
-  await button('移除本地覆盖…')!.trigger('click');
+  await button('移除本地整行…')!.trigger('click');
   await wrapper.get('select').setValue(JSON.stringify('hitpoints'));
   await flushPromises();
   expect(wrapper.text()).toContain('读取 800');
@@ -93,13 +93,13 @@ it('invalidates an earlier confirmation when contents, selection or availability
   const { tables, button, doc } = await setup();
   const ask = async () => {
     await flushPromises();
-    await button('移除本地覆盖…')!.trigger('click');
+    await button('移除本地整行…')!.trigger('click');
     expect(button('确认移除整行')).toBeDefined();
   };
   const reset = async (disabled = true) => {
     await flushPromises();
     expect(button('确认移除整行')).toBeUndefined();
-    expect(button('移除本地覆盖…')!.element.disabled).toBe(disabled);
+    expect(button('移除本地整行…')!.element.disabled).toBe(disabled);
     expect(doc.rows.row!.data[armor]).toBe('750.5');
   };
   await ask();
@@ -130,11 +130,11 @@ it('invalidates an earlier confirmation when contents, selection or availability
 
 it('only deletes the whole local draft after confirmation and undoes to the exact prior row', async () => {
   const { tables, wrapper, button, doc } = await setup();
-  await button('移除本地覆盖…')!.trigger('click');
+  await button('移除本地整行…')!.trigger('click');
   await button('取消')!.trigger('click');
   expect(doc.rows.row!.data[armor]).toBe('750.5');
-  await button('移除本地覆盖…')!.trigger('click');
-  expect(wrapper.text()).toContain('其他列也会改用下一来源');
+  await button('移除本地整行…')!.trigger('click');
+  expect(wrapper.text()).toContain('整行都会改用');
   await button('确认移除整行')!.trigger('click');
   expect(wrapper.emitted('close')).toHaveLength(1);
   expect(doc.rows.row).toBeUndefined();

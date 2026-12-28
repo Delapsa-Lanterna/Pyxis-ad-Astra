@@ -134,12 +134,12 @@ export function useCsvEditorActions(model: CsvEditorModel, host: CsvEditorHost, 
             host.locateWingReference(action, { kind, id: target.id, ...(target.rowKey ? { rowKey: target.rowKey } : {}) });
           },
           error: (error) => {
-            if (current()) feedback.error(error, '跳转联队引用失败');
+            if (current()) feedback.error(error, '无法跳转到联队使用的装配或船体');
           },
         },
       );
     } catch (error) {
-      if (current()) feedback.error(error, '跳转联队引用失败');
+      if (current()) feedback.error(error, '无法跳转到联队使用的装配或船体');
     }
   }
   let codeRequest = 0;
@@ -254,7 +254,7 @@ export function useCsvEditorActions(model: CsvEditorModel, host: CsvEditorHost, 
             path: info.target.write.path,
           }),
         )
-        .catch((error) => feedback.error(error, '读取规格文件目标失败'));
+        .catch((error) => feedback.error(error, '查找规格文件失败'));
     } else {
       openRequestedEditorWindow(action);
     }

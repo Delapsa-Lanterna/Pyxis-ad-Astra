@@ -201,6 +201,10 @@ it('checks game-read keys and empty collections in complete bundled definitions'
   expect(schemaFieldIssues(voices, {})).toHaveLength(3);
   expect(schemaFieldIssues(voices, { LOW: {}, MEDIUM: {}, HIGH: {} })).toEqual([]);
   const track = getSchema('sounds')!.root!.nested![0]!.valueSchema!.item!;
-  expect(schemaFieldIssues(track, { source: 'sounds/music', files: [] })).toHaveLength(1);
+  const both = schemaFieldIssues(track, { source: 'sounds/music', file: 'a.ogg', files: ['b.ogg'] });
+  expect(both.map((issue) => issue.message)).toEqual([expect.stringMatching(/file、files.*一项/)]);
+  const empty = schemaFieldIssues(track, { source: 'sounds/music', files: [] });
+  expect(empty).toHaveLength(1);
+  expect(empty[0]!.message).toMatch(/至少.*1.*当前.*0/);
   expect(schemaFieldIssues(track, { source: 'sounds/music', files: ['sample.ogg'] })).toEqual([]);
 });

@@ -43,6 +43,9 @@ describe('CSV associated spec selection', () => {
       await flushPromises();
       expect(wrapper.findAllComponents(AppSelect)).toHaveLength(fingerprint ? 1 : 0);
       expect(wrapper.text()).toContain(original.location.path);
+      expect(wrapper.text()).toContain('删除原文件');
+      if (fingerprint) expect(wrapper.text()).toContain('保留目标文件的现有内容');
+      else expect(wrapper.text()).toContain('更新 ID');
       expect(wrapper.text()).toContain(target.write.path);
       expect(options.choices.map((choice) => choice.label)).toEqual(['保存']);
       wrapper.unmount();
@@ -72,10 +75,23 @@ describe('CSV associated spec selection', () => {
         const selections = () => wrapper.findAllComponents(AppSelect).map((select) => select.findComponent(NSelect));
         expect(selections()[0]!.props('value')).toBe('read');
         expect(selections()).toHaveLength(2);
+        expect(wrapper.text()).toContain('已选 2 项');
+        expect(wrapper.text()).not.toContain('覆盖目标文件');
         selections()[0]!.vm.$emit('update:value', 'overwrite');
         await flushPromises();
         expect(selections()[0]!.props('value')).toBe('overwrite');
         expect(selections()).toHaveLength(3);
+        expect(wrapper.text()).toContain('覆盖目标文件');
+        const first = wrapper.findAllComponents(NCheckbox)[0]!;
+        first.vm.$emit('update:checked', false);
+        wrapper.findAllComponents(NCheckbox)[1]!.vm.$emit('update:checked', false);
+        await flushPromises();
+        expect(wrapper.text()).toContain('只保存 CSV');
+        expect(wrapper.text()).not.toContain('覆盖目标文件');
+        first.vm.$emit('update:checked', true);
+        await flushPromises();
+        expect(wrapper.text()).toContain('已选 1 项');
+        expect(wrapper.text()).toContain('覆盖目标文件');
         wrapper.findAllComponents(NCheckbox)[1]!.vm.$emit('update:checked', false);
       } finally {
         wrapper.unmount();
