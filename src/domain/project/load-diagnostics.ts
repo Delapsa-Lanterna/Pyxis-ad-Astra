@@ -33,7 +33,7 @@ export function modOpeningFailureNotice(failure: ModOpeningFailure): FeedbackNot
     diagnostic: {
       ...failure.diagnostic,
       location: failure.file
-        ? { path: failure.file.path, line: failure.file.line ?? null, column: failure.file.column ?? null }
+        ? { ...failure.diagnostic.location, path: failure.file.path, line: failure.file.line ?? null, column: failure.file.column ?? null }
         : failure.diagnostic.location,
       fileTarget: failure.file ? { mode: 'recovery', sessionId: null, modRoot: failure.modRoot, path: failure.file.path } : undefined,
     },

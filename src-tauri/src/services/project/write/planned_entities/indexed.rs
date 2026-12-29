@@ -104,11 +104,9 @@ impl Batch {
     }
 
     fn check_faction_index(&self, target: &EntityEditTarget, destination: &str) -> AppResult<()> {
-        let table =
-            csv_tables::read_retained_csv(&self.session, "data/world/factions/factions.csv")?;
         let source = Path::new(&target.write.path);
         let mut matches = 0;
-        for entry in io::faction_index_entries(&self.root, &table)? {
+        for entry in csv_tables::retained_faction_index(&self.session, &self.root)? {
             if io::same_physical_path(&entry.path, source) {
                 matches += 1;
             } else if io::same_physical_path(&entry.path, Path::new(destination)) {

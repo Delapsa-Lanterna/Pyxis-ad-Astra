@@ -37,7 +37,7 @@ pub(in crate::services::project) fn prepare(
     let row_index = if let Some(EntityLinkedRecord::Index { row_index, .. }) = target.linked_record
     {
         let csv = project_csv(&table.source, &root.root().join(INDEX));
-        let entry = io::faction_index_entries(&root, &csv)?
+        let entry = io::faction_index_entries(&root, &csv, Some(&table.source))?
             .into_iter()
             .find(|entry| entry.row_index == row_index)
             .ok_or_else(|| {

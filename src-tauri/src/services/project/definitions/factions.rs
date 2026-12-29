@@ -160,11 +160,66 @@ mod tests {
         )
         .unwrap();
 
-        let error = load_faction_files(&root).unwrap_err().to_string();
+        let error = load_faction_files(&root).unwrap_err();
+        let diagnostic = error.diagnostic();
 
-        assert!(error.contains("factions.csv"));
-        assert!(error.contains("row 2"));
-        assert!(error.contains("missing faction id"));
+        assert_eq!(diagnostic.code, "faction.id_missing");
+        assert!(diagnostic.message.contains("factions.csv"));
+        assert!(diagnostic.message.contains("第 2 行"));
+        assert!(diagnostic.message.contains("missing faction id"));
+        let at = diagnostic.location.unwrap();
+        assert!(
+            Path::new(at.path.as_deref().unwrap()).ends_with("data/world/factions/factions.csv")
+        );
+        assert_eq!(at.field.as_deref(), Some("id"));
+        assert_eq!((at.line, at.column), (Some(2), Some(1)));
+        root.close().unwrap();
+    }
+
+    #[test]
+    fn missing_faction_id_locates_the_actual_cell_after_multiline_records() {
+        let root = project_workspace("faction_physical_location");
+        let dir = root.join("data/world/factions");
+        fs::create_dir_all(&dir).unwrap();
+        // Quoted extra columns are absent from the projected row but still advance the editor's line count.
+        let source = "file,factionId\r\n#note,\r\na.faction,a,\"1\r\n2\"\r\n\r\n星🚀.faction, \r\n";
+        let path = dir.join("factions.csv");
+        write_utf8_no_bom(&path, source).unwrap();
+        let error = load_faction_files(&root).unwrap_err();
+        let at = error.location().unwrap();
+        assert_eq!(error.code(), "faction.id_missing");
+        assert!(error.to_string().contains("第 6 行"));
+        assert_eq!(at.field.as_deref(), Some("factionId"));
+        assert_eq!(at.line, Some(6));
+        assert_eq!(at.column, Some("星🚀.faction,".encode_utf16().count() + 1));
+        assert_eq!(fs::read(&path).unwrap(), source.as_bytes());
+        root.close().unwrap();
+    }
+
+    #[test]
+    fn missing_faction_id_handles_short_rows_and_repeated_column_names() {
+        let root = project_workspace("faction_missing_cell");
+        let dir = root.join("data/world/factions");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("factions.csv");
+        for (header, row, at) in [
+            ("file,id", "demo.faction", 1),
+            (
+                "id,file,id",
+                "demo,demo.faction,",
+                "demo,demo.faction,".len() + 1,
+            ),
+        ] {
+            write_utf8_no_bom(&path, &format!("{header}\n{row}\n")).unwrap();
+            let error = load_faction_files(&root).unwrap_err();
+            let location = error.location().unwrap();
+            assert_eq!(error.code(), "faction.id_missing");
+            assert_eq!(location.field.as_deref(), Some("id"));
+            assert_eq!((location.line, location.column), (Some(2), Some(at)));
+        }
+        // A short row uses the last column actually present, not a nonexistent duplicate.
+        write_utf8_no_bom(&path, "id,file,id\ndemo,demo.faction\n").unwrap();
+        load_faction_files(&root).unwrap();
         root.close().unwrap();
     }
 

@@ -1,5 +1,6 @@
 use super::FsRootBoundary;
 use crate::errors::AppResult;
+use crate::models::file_content::CsvSource;
 use crate::models::{CsvTable, FactionIndexEntry};
 use crate::parsers::parse_faction_index;
 #[cfg(test)]
@@ -30,14 +31,15 @@ pub fn read_faction_index(root: &Path) -> AppResult<Vec<FactionIndexEntry>> {
     let table = read_csv_data(
         &boundary.resolve_relative("data/world/factions/factions.csv", "faction index")?,
     )?;
-    faction_index_entries(&boundary, &table)
+    faction_index_entries(&boundary, &table, None)
 }
 
 pub fn faction_index_entries(
     boundary: &FsRootBoundary,
     table: &CsvTable,
+    source: Option<&CsvSource>,
 ) -> AppResult<Vec<FactionIndexEntry>> {
-    parse_faction_index(table)?
+    parse_faction_index(table, source.map(|source| &source.document))?
         .into_iter()
         .map(|row| {
             let reference = row.reference.replace('\\', "/");

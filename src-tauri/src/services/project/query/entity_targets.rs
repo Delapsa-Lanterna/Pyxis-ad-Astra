@@ -222,8 +222,7 @@ pub(in crate::services::project) fn prepare_entity_targets(
         io::record_faction_index_read();
         let path = "data/world/factions/factions.csv";
         let boundary = FsRootBoundary::new(Path::new(&root), "faction index")?;
-        let table = csv_tables::read_retained_csv(session, path)?;
-        let entries = io::faction_index_entries(&boundary, &table)?;
+        let entries = csv_tables::retained_faction_index(session, &boundary)?;
         for (id, source) in &sources {
             if let Some(entry) = entries
                 .iter()

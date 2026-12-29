@@ -120,7 +120,11 @@ pub(in crate::services::project) fn load_faction_files_from(
     let index = reader.csv(&path)?;
     let mut records =
         load_spec_records_from(reader, &["data/world/factions"], "faction", "id", source)?;
-    for entry in io::faction_index_entries(&boundary, &index)? {
+    let original = reader
+        .csv_sources
+        .get(&reader.key(&path))
+        .map(AsRef::as_ref);
+    for entry in io::faction_index_entries(&boundary, &index, original)? {
         if entry.path.exists() {
             let record = LoadedSpecRecord::read(reader, &entry.path, "id", source)?;
             records.insert(record.id.clone(), record);

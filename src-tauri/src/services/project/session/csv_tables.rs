@@ -123,49 +123,63 @@ fn missing_source<'a>(
     Ok(retained)
 }
 pub(crate) fn read_retained_csv(session: &ProjectSession, relative: &str) -> AppResult<CsvTable> {
-    if let Some(table) = session
+    with_retained_csv(session, relative, |table, _| Ok(table))
+}
+
+pub(in crate::services::project) fn retained_faction_index(
+    session: &ProjectSession,
+    root: &io::FsRootBoundary,
+) -> AppResult<Vec<crate::models::FactionIndexEntry>> {
+    let path = &session_table(session, "faction-index")?.path;
+    with_retained_csv(session, path, |table, source| {
+        io::faction_index_entries(root, &table, source)
+    })
+}
+
+fn with_retained_csv<T>(
+    session: &ProjectSession,
+    relative: &str,
+    use_table: impl FnOnce(CsvTable, Option<&CsvSource>) -> AppResult<T>,
+) -> AppResult<T> {
+    let path = Path::new(&session.manifest.mod_root).join(relative);
+    let retained = session
         .csv_tables
         .values()
-        .find(|table| table.path == relative && table.rows.is_some())
-    {
+        .find(|table| table.path == relative);
+    if let Some(table) = retained.filter(|table| table.rows.is_some()) {
         #[cfg(test)]
         io::record_csv_row_copies(table.rows.as_ref().expect("loaded CSV rows").len());
-        return Ok(CsvTable {
-            header: table.header.clone(),
-            rows: loaded_csv_rows(table, relative)?
-                .iter()
-                .map(|row| CsvRow {
-                    data: row.data.as_ref().clone(),
-                    is_comment: row.is_comment,
-                })
-                .collect(),
-            path: Path::new(&session.manifest.mod_root)
-                .join(relative)
-                .to_string_lossy()
-                .into_owned(),
-        });
+        return use_table(
+            CsvTable {
+                header: table.header.clone(),
+                rows: loaded_csv_rows(table, relative)?
+                    .iter()
+                    .map(|row| CsvRow {
+                        data: row.data.as_ref().clone(),
+                        is_comment: row.is_comment,
+                    })
+                    .collect(),
+                path: path.to_string_lossy().into_owned(),
+            },
+            table.source.as_deref(),
+        );
     }
-    if let Some(source) = session
-        .csv_tables
-        .values()
-        .find(|table| table.path == relative)
-        .and_then(|table| table.source.as_ref())
-    {
-        return Ok(project_csv(
-            source,
-            &Path::new(&session.manifest.mod_root).join(relative),
-        ));
+    if let Some(source) = retained.and_then(|table| table.source.as_deref()) {
+        return use_table(project_csv(source, &path), Some(source));
     }
-    let path = Path::new(&session.manifest.mod_root).join(relative);
     if !path.exists() {
         missing_source(session, relative)?;
-        return Ok(CsvTable {
-            header: Vec::new(),
-            rows: Vec::new(),
-            path: path.to_string_lossy().into_owned(),
-        });
+        return use_table(
+            CsvTable {
+                header: Vec::new(),
+                rows: Vec::new(),
+                path: path.to_string_lossy().into_owned(),
+            },
+            None,
+        );
     }
-    Ok(project_csv(&io::read_csv_data(&path)?, &path))
+    let source = io::read_csv_data(&path)?;
+    use_table(project_csv(&source, &path), Some(&source))
 }
 pub(crate) fn ensure_registered_table_rows(
     session: &mut ProjectSession,
@@ -354,6 +368,40 @@ mod tests {
     use serde_json::{Map, Value};
     use std::collections::{BTreeMap, HashMap};
     use std::fs;
+
+    #[test]
+    fn faction_index_uses_the_retained_document_until_the_table_is_released() {
+        let root = project_workspace("faction_index_positions");
+        let path = root.join("data/world/factions/factions.csv");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        write_utf8_no_bom(&path, "id,file\nold,old.faction\n").unwrap();
+        let boundary = io::FsRootBoundary::new(&root, "factions").unwrap();
+        let mut trace = super::super::PerformanceTrace::new("project.openSession");
+        let mut session = super::super::build_project_session(&root, None, &mut trace).unwrap();
+        // The replacement is not the version that supplied the open table.
+        let replacement = "id,file\n#note,\"a\nb\"\n,new.faction\n";
+        write_utf8_no_bom(&path, replacement).unwrap();
+        csv_files::take_csv_work();
+        for _ in 0..2 {
+            let entries = retained_faction_index(&session, &boundary).unwrap();
+            assert_eq!(entries.len(), 1);
+            assert!(entries[0].path.ends_with("old.faction"));
+            session_table_mut(&mut session, "faction-index")
+                .unwrap()
+                .rows = None;
+        }
+        assert_eq!(csv_files::take_csv_work(), (0, 0, 1));
+        session_table_mut(&mut session, "faction-index")
+            .unwrap()
+            .source = None;
+        let error = retained_faction_index(&session, &boundary).unwrap_err();
+        let at = error.location().unwrap();
+        assert_eq!(error.code(), "faction.id_missing");
+        assert_eq!((at.line, at.column), (Some(4), Some(1)));
+        assert_eq!(csv_files::take_csv_work(), (1, 1, 0));
+        assert_eq!(fs::read(&path).unwrap(), replacement.as_bytes());
+        root.close().unwrap();
+    }
 
     #[test]
     fn ensure_session_table_rows_rejects_unknown_table() {

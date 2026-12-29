@@ -36,8 +36,7 @@ fn indexed_factions(
     {
         return Ok(BTreeSet::new());
     }
-    let table = csv_tables::read_retained_csv(session, FACTION_INDEX)?;
-    Ok(io::faction_index_entries(boundary, &table)?
+    Ok(csv_tables::retained_faction_index(session, boundary)?
         .into_iter()
         .map(|entry| io::forward_slash_relative_path(boundary.root(), &entry.path))
         .collect())

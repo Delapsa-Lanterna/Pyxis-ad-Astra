@@ -1,9 +1,14 @@
 use crate::errors::{AppError, AppResult};
+use crate::models::file_content::CsvDocument;
+use crate::models::file_value::text_position;
 use crate::models::{CsvTable, FactionIndexEntry, FactionIndexRow};
 use serde_json::{Map, Value};
 use std::path::Path;
 
-pub fn parse_faction_index(table: &CsvTable) -> AppResult<Vec<FactionIndexRow>> {
+pub fn parse_faction_index(
+    table: &CsvTable,
+    document: Option<&CsvDocument>,
+) -> AppResult<Vec<FactionIndexRow>> {
     let Some((id_column, file_column)) = faction_index_columns(&table.header) else {
         return Ok(Vec::new());
     };
@@ -19,11 +24,25 @@ pub fn parse_faction_index(table: &CsvTable) -> AppResult<Vec<FactionIndexRow>> 
         }
         let parsed = parse_row(&row.data, &id_column, file_column.as_deref(), row_index).map_err(
             |error| {
-                AppError::context(
-                    format!("无法读取 factions.csv 的第 {} 行", row_index + 2),
-                    error,
-                )
-                .at_path(&table.path)
+                let error = error.at_field(&id_column).at_path(&table.path);
+                let Some(doc) = document else {
+                    return AppError::context(
+                        format!("无法读取 factions.csv 的第 {} 条记录", row_index + 1),
+                        error,
+                    );
+                };
+                // A CSV record may span lines. Use the original cell span, including columns the table projection omits.
+                let record = &doc.records[row_index];
+                let start = table
+                    .header
+                    .iter()
+                    .zip(&record.cells)
+                    .rev()
+                    .find(|(name, _)| *name == &id_column)
+                    .map_or(record.span.start, |(_, cell)| cell.start);
+                let (line, column) = text_position(&doc.source[..start]);
+                AppError::context(format!("无法读取 factions.csv 的第 {line} 行"), error)
+                    .at_position(line, Some(column))
             },
         )?;
         rows.push(parsed);

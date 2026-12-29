@@ -80,7 +80,7 @@ pub fn restore_source_request(
                     data.insert(column, Value::String(owner.write.rel_path.clone()));
                 }
                 let current = project_csv(&table.source, &boundary.root().join(relative));
-                io::faction_index_entries(&boundary, &current)?
+                io::faction_index_entries(&boundary, &current, Some(&table.source))?
                     .iter()
                     .any(|entry| io::same_physical_path(&entry.path, Path::new(&owner.write.path)))
             } else {

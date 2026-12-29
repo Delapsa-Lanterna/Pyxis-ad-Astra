@@ -103,7 +103,7 @@ pub fn prepare_json_source_recovery(request: JsonRecoveryRequest) -> AppResult<J
             let (version, source) = read_versioned_csv(&path)?;
             let table = project_csv(&source, &path);
             current.insert(key.to_string(), serde_json::to_value(&table)?);
-            index = Some(table);
+            index = Some((table, source));
             version
         } else if json {
             let (version, source) = read_versioned_json(&path)?;
@@ -141,9 +141,11 @@ pub fn prepare_json_source_recovery(request: JsonRecoveryRequest) -> AppResult<J
             EntityKind::Mission => Some("data/missions/mission_list.csv"),
             _ => None,
         };
-        if owns_index && let (Some(index_path), Some(table)) = (index_path, index.as_ref()) {
+        if owns_index
+            && let (Some(index_path), Some((table, source))) = (index_path, index.as_ref())
+        {
             let linked = if target.kind == EntityKind::Faction {
-                io::faction_index_entries(&boundary, table)?
+                io::faction_index_entries(&boundary, table, Some(source))?
                     .iter()
                     .any(|entry| io::same_physical_path(&entry.path, Path::new(&target.write.path)))
             } else {
