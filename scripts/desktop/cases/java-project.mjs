@@ -162,7 +162,8 @@ export async function javaProject(context) {
       'distributionUrl=https\\://example.invalid/gradle-pyxis-test-bin.zip\n',
     );
     const offline = await action({ kind: 'sync', online: false });
-    assert.match(offline.error.message, /Gradle 缓存/);
+    assert.equal(offline.error.code, 'java_project.wrapper_download');
+    assert.match(offline.error.message, /Gradle.*允许下载.*重试/);
     assert.equal(offline.phase, 'offlineFailed');
     await writeFile(join(root, 'gradlew.bat'), '@echo off\r\npowershell.exe -NoProfile -Command "Start-Sleep -Seconds 30"\r\n');
     const pending = action({ kind: 'sync', online: true });

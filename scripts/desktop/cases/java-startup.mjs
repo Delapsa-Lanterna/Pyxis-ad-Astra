@@ -119,7 +119,8 @@ export async function javaStartup({ launch, fixture, options, check, artifacts }
   };
   await check('one API click on a different component set leaves one stable alert across typing and category changes', async () => {
     await page.getByRole('button', { name: '游戏 API 浏览器', exact: true }).click();
-    await failed(1, '清单与当前要求不一致');
+    await failed(1, '组件版本不匹配');
+    assert.match(await alert.innerText(), /安装匹配版本/);
     const bounds = await panel.boundingBox();
     assert.ok(bounds);
     for (const label of ['包', '方法', '类型']) await panel.getByRole('button', { name: label, exact: true }).click();
