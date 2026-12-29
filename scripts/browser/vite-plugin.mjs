@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { resolve, sep } from 'node:path';
 import { readdir, readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 
@@ -21,7 +22,15 @@ export function browserTestPlugin(mode = 'preview') {
     configResolved(config) {
       base = config.base;
     },
-    async config(_config, environment) {
+    async config(config, environment) {
+      // The checkout itself may live under a different worktree's ignored directory.
+      const checkout = resolve(config.root ?? root);
+      const excluded = [resolve(checkout, 'src-tauri/target'), resolve(checkout, '.zcode/plans')];
+      /** @param {string} file */
+      function ignored(file) {
+        const path = resolve(checkout, file);
+        return excluded.some((directory) => path === directory || path.startsWith(directory + sep));
+      }
       const paths = [];
       const media = [];
       for (const folder of ['src', 'schemas', 'scripts/browser', 'scripts/shared']) {
@@ -70,7 +79,7 @@ export function browserTestPlugin(mode = 'preview') {
       ].join('');
       return {
         cacheDir: root + 'node_modules/.cache/browser/vite-' + mode,
-        server: { watch: { ignored: ['**/src-tauri/target/**', '**/.zcode/plans/**'] } },
+        server: { watch: { ignored: [ignored] } },
         define: { __BROWSER_FONT_CHARS__: JSON.stringify(characters) },
         resolve: {
           alias: [
