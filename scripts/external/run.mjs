@@ -126,25 +126,12 @@ if (values['dry-run']) console.log(JSON.stringify({ suite, exe, workspaceParent:
 else {
   await assertExternalExecutable(exe);
   const work = await TestWorkspace.create(tmpdir(), 'pyxis-external');
-  /** @type {unknown[]} */
-  const errors = [];
-  let results;
-  try {
-    results = await run(work);
-  } catch (error) {
-    errors.push(error);
-  }
-  try {
-    await work.close();
-  } catch (error) {
-    errors.push(error);
-  }
-  if (errors.length) throw new AggregateError(errors, 'External suite failed: ' + work.root);
+  const results = await work.run(run);
   const status = {
-    javaAnalysis: acceptance('java', results?.java?.analysis),
-    javaBuildAndDeploy: acceptance('java', results?.java?.buildAndDeploy),
-    clients: acceptance('clients', results?.clients?.result),
-    hosts: acceptance('hosts', results?.hosts?.result),
+    javaAnalysis: acceptance('java', results.java?.analysis),
+    javaBuildAndDeploy: acceptance('java', results.java?.buildAndDeploy),
+    clients: acceptance('clients', results.clients?.result),
+    hosts: acceptance('hosts', results.hosts?.result),
   };
   const pass = !Object.values(status).includes('restricted');
   console.log(JSON.stringify({ suite, exe, ...results, acceptance: status, resourcesReleased: true, pass }));

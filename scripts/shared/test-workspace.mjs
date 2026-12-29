@@ -28,6 +28,24 @@ export class TestWorkspace {
     return join(this.root, relative);
   }
 
+  /** @template T @param {(work: TestWorkspace) => Promise<T>} operation */
+  async run(operation) {
+    let result;
+    try {
+      result = await operation(this);
+    } catch (error) {
+      // A finally block would replace the real test failure when the directory is still in use.
+      try {
+        await this.close();
+      } catch (cleanup) {
+        throw new AggregateError([error, cleanup], 'Test and cleanup failed: ' + this.root, { cause: cleanup });
+      }
+      throw error;
+    }
+    await this.close();
+    return result;
+  }
+
   async close() {
     const errors = await removeTestTree(this.root);
     if (errors.length) throw new AggregateError(errors, `Test workspace cleanup failed: ${this.root}`);

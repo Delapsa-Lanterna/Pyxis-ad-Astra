@@ -46,3 +46,33 @@ test('cleanup releases a junction while preserving its external target', async (
     await outside.close();
   }
 });
+
+test('a locked workspace reports both the failed operation and the cleanup path', { skip: process.platform !== 'win32' }, async () => {
+  const work = await TestWorkspace.create(tmpdir(), 'pyxis-owned-workspace');
+  const failure = Error('fixture process timed out');
+  // Windows keeps an active working directory open even when every file has been closed.
+  const original = process.cwd();
+  try {
+    await assert.rejects(
+      work.run(async () => {
+        process.chdir(work.root);
+        throw failure;
+      }),
+      (error) => {
+        assert.ok(error instanceof AggregateError);
+        assert.equal(error.errors.length, 2);
+        assert.equal(error.errors[0], failure);
+        const cleanup = error.errors[1];
+        assert.ok(cleanup instanceof AggregateError);
+        assert.equal(error.cause, cleanup);
+        assert.ok(cleanup.message.includes(work.root));
+        assert.equal(cleanup.errors[0].cause.code, 'EBUSY');
+        return true;
+      },
+    );
+  } finally {
+    process.chdir(original);
+    await work.close();
+  }
+  await assert.rejects(access(work.root), { code: 'ENOENT' });
+});

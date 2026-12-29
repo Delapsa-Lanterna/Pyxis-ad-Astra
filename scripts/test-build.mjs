@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { runTestProcess } from './shared/test-process.mjs';
 import { windowsShellEnvironment } from './shared/test-shell.mjs';
 import { TestWorkspace } from './shared/test-workspace.mjs';
 
@@ -59,7 +59,7 @@ for (const entry of ['build.ps1', 'build.bat', 'npm run build']) {
   for (const scenario of ['denied', 'scan', 'timeout', 'restart', 'empty', 'running', ...(frontend ? [] : ['npm', 'missing'])]) {
     test(entry + ' release build with ' + scenario, { skip: process.platform !== 'win32' }, async () => {
       const work = await TestWorkspace.create(tmpdir(), scenario === 'empty' ? 'release [test] 中文' : 'release 中文');
-      try {
+      await work.run(async () => {
         const image = 'fixture-' + randomUUID();
         const output = join('src-tauri', 'target', 'release', image + '.exe');
         await mkdir(work.path('src-tauri/target/release'), { recursive: true });
@@ -111,21 +111,21 @@ for (const entry of ['build.ps1', 'build.bat', 'npm run build']) {
           batch || frontend
             ? ['/d', '/s', '/c', frontend ? build : entry]
             : ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', entry];
-        const result = spawnSync(batch || frontend ? command : join(shell, 'powershell.exe'), args, {
-          cwd: work.root,
-          windowsHide: true,
-          encoding: 'utf8',
-          timeout: 15000,
-          env: {
-            ...environment,
-            PATH: [work.root, environment.PATH, dirname(process.execPath)].join(';'),
-            PATHEXT: '.COM;.EXE;.BAT;.CMD',
-            BUILD_CASE: scenario,
-            BUILD_IMAGE: image,
+        const result = await runTestProcess(
+          {
+            exe: batch || frontend ? command : join(shell, 'powershell.exe'),
+            cwd: work.root,
+            env: {
+              ...environment,
+              PATH: [work.root, environment.PATH, dirname(process.execPath)].join(';'),
+              PATHEXT: '.COM;.EXE;.BAT;.CMD',
+              BUILD_CASE: scenario,
+              BUILD_IMAGE: image,
+            },
           },
-        });
-        if (result.error) throw result.error;
-        const log = result.stdout + result.stderr;
+          args,
+        );
+        const log = result.stdout.toString() + result.stderr.toString();
         assert.match(log, /^BUILD_SCRIPT_STARTED$/m, log);
         assert.match(log, /^BUILD_ENVIRONMENT_READY$/m, log);
         const stopped = ['empty', 'running', 'npm', 'missing'].includes(scenario);
@@ -164,9 +164,39 @@ for (const entry of ['build.ps1', 'build.bat', 'npm run build']) {
               log,
             );
         }
-      } finally {
-        await work.close();
-      }
+      });
     });
   }
 }
+
+// Match the cmd -> node -> nested tool chain used by beforeBuildCommand.
+test('a timed out build preserves both streams and releases the working directory', { skip: process.platform !== 'win32' }, async (t) => {
+  const work = await TestWorkspace.create(tmpdir(), 'release timeout 中文');
+  t.after(() => work.close());
+  const system = process.env.SystemRoot;
+  assert.ok(system);
+  const env = await windowsShellEnvironment(work.root, join(system, 'System32', 'WindowsPowerShell', 'v1.0'));
+  await writeFile(
+    work.path('wrapper.cjs'),
+    "require('node:child_process').execFileSync(process.execPath, ['tool.cjs'], { stdio: 'inherit', windowsHide: true });",
+  );
+  await writeFile(
+    work.path('tool.cjs'),
+    "process.stdout.write('tool-started\\n'); process.stderr.write('tool-pid=' + process.pid + '\\n'); setTimeout(() => {}, 10000);",
+  );
+  const launch = { exe: env.ComSpec, cwd: work.root, env: { ...env, TEST_BUILD: '"' + process.execPath + '" wrapper.cjs' } };
+  await assert.rejects(runTestProcess(launch, ['/d', '/s', '/c', '%TEST_BUILD%'], { timeoutMs: 3000 }), (error) => {
+    assert.ok(error instanceof AggregateError, String(error));
+    assert.match(error.message, /Timed out after 3000 ms/);
+    assert.match(error.message, /tool-started/);
+    assert.match(error.message, /cmd\.exe\[\d+\]/i);
+    assert.doesNotMatch(error.message, /Could not stop process tree|spawnSync pwsh/);
+    const pid = /tool-pid=(\d+)/.exec(error.message);
+    assert.ok(pid, error.message);
+    assert.ok(error.message.toLowerCase().includes('node.exe[' + pid[1] + ']'), error.message);
+    assert.throws(() => process.kill(Number(pid[1]), 0), { code: 'ESRCH' });
+    return true;
+  });
+  await work.close();
+  assert.ok(!existsSync(work.root));
+});

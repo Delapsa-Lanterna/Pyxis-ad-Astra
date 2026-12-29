@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { buffer } from 'node:stream/consumers';
+import { runTestProcess } from '../shared/test-process.mjs';
 
-/** @typedef {{exe:string,cwd:string,env:NodeJS.ProcessEnv}} Launch */
-/** @typedef {import('node:child_process').ChildProcessWithoutNullStreams} Child */
+/** @typedef {import('../shared/test-process.mjs').Launch} Launch */
+/** @typedef {import('../shared/test-process.mjs').Child} Child */
 
 /** @typedef {{input?:object,rawInput?:Buffer,invalid?:boolean,expectedExit?:number,expectedError?:string,timeoutMs?:number,mcp?:(session:Awaited<ReturnType<typeof initializeMcp>>)=>Promise<void>}} Options */
 /** @typedef {(args:string[],options?:Options)=>Promise<string>} Run */
@@ -38,68 +37,28 @@ export async function privateEnvironment(cwd) {
 }
 
 /** @param {Launch} launch @param {string[]} args @param {Options} [options] */
-export async function invoke(
-  { exe, cwd, env },
-  args,
-  { input, rawInput, invalid, expectedExit, expectedError, timeoutMs = 15000, mcp } = {},
-) {
-  const child = spawn(exe, args, { cwd, env, windowsHide: true, stdio: 'pipe' });
-  const closed = new Promise((done) => child.once('close', done));
-  const command = [exe, ...args].join(' ');
-  /** @type {unknown[]} */
-  const failures = [];
-  /** @param {unknown} error */
-  function stop(error) {
-    failures.push(error);
-    if (failures.length > 1) return;
-    if (child.pid && child.exitCode === null && child.signalCode === null) {
-      // A host may be waiting for a nested CLI that still owns the workspace and the pipes.
-      if (process.platform === 'win32') {
-        const script = join(import.meta.dirname, 'stop.ps1');
-        const result = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-File', script, String(child.pid)], {
-          windowsHide: true,
-          timeout: 15000,
-        });
-        if (result.status !== 0) {
-          failures.push(result.error ?? Error('Could not stop process tree ' + child.pid + ': ' + result.stderr));
-          child.kill('SIGKILL');
+export async function invoke(launch, args, { input, rawInput, invalid, expectedExit, expectedError, timeoutMs, mcp } = {}) {
+  const result = await runTestProcess(launch, args, {
+    timeoutMs,
+    input: rawInput ?? (input ? JSON.stringify(input) + '\n' : undefined),
+    interact: mcp
+      ? async (child) => {
+          const session = await initializeMcp(child);
+          await mcp(session);
+          await session.close();
         }
-      } else child.kill('SIGKILL');
-    }
-    child.stdin.destroy();
-    child.stdout.destroy();
-    child.stderr.destroy();
-  }
-  child.on('error', stop);
-  child.stdin.on('error', stop);
-  child.stderr.on('error', stop);
-  const timeout = setTimeout(() => stop(Error('Timed out after ' + timeoutMs + ' ms: ' + command)), timeoutMs);
-  /** @type {Buffer[]} */
-  const diagnostics = [];
-  child.stderr.on('data', (part) => diagnostics.push(part));
-  let stdout = '';
-  try {
-    if (mcp) {
-      const session = await initializeMcp(child);
-      await mcp(session);
-      await session.close();
-    } else {
-      child.stdin.end(rawInput ?? (input ? JSON.stringify(input) + '\n' : undefined));
-      stdout = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await buffer(child.stdout));
-    }
-  } catch (error) {
-    stop(error);
-  }
-  const code = await closed;
-  clearTimeout(timeout);
-  const stderr = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.concat(diagnostics));
-  const message = command + ' exited with ' + code + '\n' + stderr;
-  if (failures.length) throw new AggregateError(failures, [message, ...failures.map(String)].join('\n'));
+      : undefined,
+  });
+  const code = result.status;
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  const stdout = decoder.decode(result.stdout);
+  const stderr = decoder.decode(result.stderr);
+  const message = result.command + ' exited with ' + code + '\n' + stderr;
   if (expectedExit !== undefined) assert.equal(code, expectedExit, message);
   if (invalid || expectedError !== undefined) {
     assert.ok(typeof code === 'number' && code !== 0, message);
     assert.equal(stdout, '', message);
-    assert.ok(stderr.trim(), 'Missing diagnostic for ' + command);
+    assert.ok(stderr.trim(), 'Missing diagnostic for ' + result.command);
     if (expectedError !== undefined) assert.equal(JSON.parse(stderr).code, expectedError, message);
     return stderr;
   }
