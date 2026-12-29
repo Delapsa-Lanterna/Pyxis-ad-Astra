@@ -4,9 +4,11 @@ use super::super::model::{
 use super::super::sources::{SourceReader, core, project_csv};
 use crate::domain::csv_column_order;
 use crate::errors::{AppError, AppResult};
-use crate::io;
+use crate::io::{self, FsRootBoundary};
 use crate::models::file_content::{CsvContent, CsvSource};
-use crate::models::{CsvRow, CsvTable, CsvTableKey, EntitySummaries, FileVersion};
+use crate::models::{
+    CsvRow, CsvTable, CsvTableKey, EntitySummaries, FactionIndexEntry, FileVersion,
+};
 use crate::parsers::game;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -128,8 +130,8 @@ pub(crate) fn read_retained_csv(session: &ProjectSession, relative: &str) -> App
 
 pub(in crate::services::project) fn retained_faction_index(
     session: &ProjectSession,
-    root: &io::FsRootBoundary,
-) -> AppResult<Vec<crate::models::FactionIndexEntry>> {
+    root: &FsRootBoundary,
+) -> AppResult<Vec<FactionIndexEntry>> {
     let path = &session_table(session, "faction-index")?.path;
     with_retained_csv(session, path, |table, source| {
         io::faction_index_entries(root, &table, source)
@@ -365,6 +367,7 @@ mod tests {
     use crate::io::write_utf8_no_bom;
     use crate::models::{EntitySummaries, ProjectManifest};
     use crate::services::project::test_support::project_workspace;
+    use crate::services::project::{PerformanceTrace, session};
     use serde_json::{Map, Value};
     use std::collections::{BTreeMap, HashMap};
     use std::fs;
@@ -375,9 +378,9 @@ mod tests {
         let path = root.join("data/world/factions/factions.csv");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         write_utf8_no_bom(&path, "id,file\nold,old.faction\n").unwrap();
-        let boundary = io::FsRootBoundary::new(&root, "factions").unwrap();
-        let mut trace = super::super::PerformanceTrace::new("project.openSession");
-        let mut session = super::super::build_project_session(&root, None, &mut trace).unwrap();
+        let boundary = FsRootBoundary::new(&root, "factions").unwrap();
+        let mut trace = PerformanceTrace::new("project.openSession");
+        let mut session = session::build_project_session(&root, None, &mut trace).unwrap();
         // The replacement is not the version that supplied the open table.
         let replacement = "id,file\n#note,\"a\nb\"\n,new.faction\n";
         write_utf8_no_bom(&path, replacement).unwrap();
