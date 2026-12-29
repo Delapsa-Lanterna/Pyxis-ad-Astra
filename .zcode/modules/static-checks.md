@@ -33,6 +33,7 @@
 - `scripts/check-rust-module-boundaries.mjs`：检查业务模块转导出来源、层数与跨模块类型导入。
 - `scripts/check-styles.mjs`：检查展示依赖、语法、声明与变量来源。
 - `scripts/check-text-guidelines.mjs`：可见文字来源、重复句、标点与间距检查入口。
+- `scripts/ci/`：维护共用检查步骤和 GitHub 作业汇总。
 - `scripts/test-rust-paths.ps1`：验证 Windows 长路径与实际 8.3 短路径。
 - `scripts/test-rust.mjs`：Rust 测试运行、能力探测、工作区释放及结果记录。
 - `scripts/types/`：维护检查依赖的类型声明。
@@ -41,6 +42,7 @@
 
 - `.nvmrc`：消费应用运行模块维护的正式 Node.js 运行版本。
 - `rust-toolchain.toml`：消费应用运行模块维护的正式 Rust 工具链版本。
+- `scripts/shared/ci-frontend.mjs`：核对当前提交与打包所用前端文件的摘要。
 - `scripts/shared/files.mjs`：提供统一仓库遍历与路径清单。
 - `scripts/shared/font-source.mjs`：核对字体声明、样式入口继承来源和文字角色。
 - `scripts/shared/frontend-source.mjs`：提供 Vue 脚本、绑定、调用与语法树。
@@ -94,9 +96,11 @@
 4. 架构入口对真实仓库执行全部正式规则。
 5. 展示与标识符入口完成所属检查。
 6. typecheck 依次检查应用、单元测试、Vite 配置、工程脚本、浏览器脚本、桌面脚本、外部接口脚本与审计工具。
-7. GitHub 在安装 npm 和 Java 工具链前，用独立用户目录检查 Windows PowerShell 启动、内置模块加载、路径与输出并记录分段时间。`ci:full` 依次执行 `ci:java-analysis` 和 `ci:base`。GitHub 作业按同一顺序调用这两个入口。Java 专项在临时目录重建并比对已提交的四份宿主资源，逐项确认 JVM 和应用集成测试已执行，将核验后的离线依赖包交给基础检查。基础检查由 typecheck:tools 检查测试和工具，由 Tauri 的前端构建入口检查应用并交付打包资源。
-8. 发布程序验收使用 `JAVA_PROJECT_TEST_JAVA` 和 `JAVA_ANALYSIS_TEST_JAVA` 指向同一 JDK，消费 Java 专项作业核验的依赖包和 `PYXIS_MCP_SDK_ROOT` 下独立安装的两代官方客户端。CLI 由 Node、Python、两代 PowerShell 和 cmd 调用，桌面协作在独立测试版本中验收。
-9. 外部接口验收分别报告已执行、未选中和环境受限。已选中的能力受限时返回失败，完整验收要求全部执行。
+7. `ci:full` 依次执行 `ci:java-analysis` 和 `ci:base`。本地和 GitHub 共用步骤清单，每步交付用时与退出码。GitHub 并行运行静态检查、前端测试、Rust 检查、Java 专项和应用前端构建。Java 专项在安装项目工具前验证 Windows PowerShell 启动和内置模块，在临时目录重建并比对四份宿主资源，逐项确认 JVM 和应用集成测试已执行。
+8. 两项 Tauri 构建分别执行进程清理和版本同步，核对前端的提交、相对路径及全部文件内容。正式版沿用发布配置，桌面功能测试使用独立配置。Rust 缓存按调试、发布和桌面功能测试分开，Java 专项只读取 Rust 检查生成的调试缓存。
+9. 发布程序验收先核对同次构建的程序摘要，使用 `JAVA_PROJECT_TEST_JAVA` 和 `JAVA_ANALYSIS_TEST_JAVA` 指向同一 JDK，消费 Java 专项作业核验的依赖包和 `PYXIS_MCP_SDK_ROOT` 下独立安装的两代官方客户端。CLI 由 Node、Python、两代 PowerShell 和 cmd 调用，桌面协作在独立测试版本中验收。
+10. 外部接口验收分别报告已执行、未选中和环境受限。已选中的能力受限时返回失败，完整验收要求全部执行。
+11. `check` 要求全部前置作业成功。耗时汇总按本次执行分别计算起止跨度与各作业用时之和，列出缓存命中和步骤链接，对照同分支、同触发方式的成功运行。计时服务受限时保留作业结果并报告缺少的计时。
 
 ## 规范
 

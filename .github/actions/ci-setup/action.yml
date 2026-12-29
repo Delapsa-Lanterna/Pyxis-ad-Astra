@@ -1,0 +1,87 @@
+name: Prepare Windows CI
+description: Install the pinned project tools and restore only the caches used by this job
+inputs:
+  rust:
+    description: Rust target group (format, debug, release or desktop)
+    default: ''
+  java:
+    description: Java role (build or runtime)
+    default: ''
+outputs:
+  cache:
+    description: Dependency cache matches for the job summary
+    value: ${{ steps.cache.outputs.matches }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      id: node
+      with:
+        node-version-file: .nvmrc
+        cache: npm
+        cache-dependency-path: |
+          package-lock.json
+          ${{ inputs.java == 'runtime' && '.github/workflows/ci.yml' || '' }}
+    - name: Check Windows PowerShell startup before installing build tools
+      if: inputs.java == 'build'
+      shell: pwsh
+      run: node --test scripts/shared/test-shell.check.mjs
+    - name: Install project npm
+      shell: bash
+      run: npm install --global --ignore-scripts --prefer-offline "$(node -p 'require("./package.json").packageManager')"
+    - name: Read Java build toolchain
+      if: inputs.java != ''
+      id: java-build
+      shell: pwsh
+      run: node -e "const fs=require('node:fs');const versions=require('./src-tauri/java-analysis/versions.json');fs.appendFileSync(process.env.GITHUB_OUTPUT,'version='+versions.buildJdk+'\n')"
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      if: inputs.java != ''
+      id: jdk
+      with:
+        distribution: zulu
+        java-version: ${{ steps.java-build.outputs.version }}
+        cache-jdk: true
+        cache: ${{ inputs.java == 'build' && 'maven' || '' }}
+        cache-path: src-tauri/target/java-analysis/cache
+        cache-dependency-path: |
+          src-tauri/java-analysis/java/pom.xml
+          src-tauri/java-analysis/versions.json
+          src-tauri/java-analysis/resources/dependencies.lock.json
+          scripts/java-analysis/check.mjs
+    - name: Read Rust toolchain
+      if: inputs.rust != ''
+      id: rust-toolchain
+      shell: pwsh
+      run: |
+        $version = (Select-String -LiteralPath rust-toolchain.toml -Pattern '^channel = "([^"]+)"$').Matches[0].Groups[1].Value
+        "version=$version" >> $env:GITHUB_OUTPUT
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      if: inputs.rust != ''
+      with:
+        toolchain: ${{ steps.rust-toolchain.outputs.version }}
+        components: rustfmt, clippy, rust-src
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      if: inputs.rust != '' && inputs.rust != 'format'
+      id: rust
+      with:
+        shared-key: pyxis-${{ inputs.rust }}-v1
+        workspaces: ${{ inputs.rust == 'desktop' && 'src-tauri -> target/desktop-testing' || 'src-tauri' }}
+        cache-bin: 'false'
+        save-if: ${{ inputs.java != 'build' }}
+    - name: Record dependency cache matches
+      id: cache
+      shell: pwsh
+      env:
+        NPM_HIT: ${{ steps.node.outputs.cache-hit }}
+        RUST_HIT: ${{ steps.rust.outputs.cache-hit }}
+        MAVEN_HIT: ${{ steps.jdk.outputs.cache-hit }}
+        USE_RUST: ${{ steps.rust.outcome == 'success' }}
+        USE_MAVEN: ${{ inputs.java == 'build' }}
+      run: |
+        $cacheStatus = @("npm=$($env:NPM_HIT -eq 'true')")
+        if ($env:USE_RUST -eq 'true') { $cacheStatus += "Rust=$($env:RUST_HIT -eq 'true')" }
+        if ($env:USE_MAVEN -eq 'true') { $cacheStatus += "Maven=$($env:MAVEN_HIT -eq 'true')" }
+        "matches=$($cacheStatus -join ', ')" >> $env:GITHUB_OUTPUT
+    - name: Install project dependencies
+      shell: pwsh
+      run: npm ci --prefer-offline

@@ -5,104 +5,240 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  java-analysis:
+  quality:
     runs-on: windows-latest
+    outputs:
+      cache: ${{ steps.tools.outputs.cache }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./.github/actions/ci-setup
+        id: tools
         with:
-          node-version-file: .nvmrc
-      - name: Check Windows PowerShell startup before installing build tools
-        run: node --test scripts/shared/test-shell.check.mjs
-      - name: Install project npm
-        shell: bash
-        run: npm install --global --ignore-scripts "$(node -p 'require("./package.json").packageManager')"
-      - name: Read Java build toolchain
-        id: java-build
-        run: node -e "const fs=require('node:fs');const versions=require('./src-tauri/java-analysis/versions.json');fs.appendFileSync(process.env.GITHUB_OUTPUT,'version='+versions.buildJdk+'\n')"
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+          rust: format
+      - name: Prettier and rustfmt
+        run: node scripts/ci/run.mjs format
+      - name: Typed ESLint
+        run: node scripts/ci/run.mjs eslint
+      - name: Architecture, imports, styles and text
+        run: node scripts/ci/run.mjs architecture
+      - name: Test and tool types
+        run: node scripts/ci/run.mjs types
+      - name: Checker and build regressions
+        run: node scripts/ci/run.mjs checkers
+      - name: Working tree whitespace
+        run: node scripts/ci/run.mjs diff
+
+  frontend:
+    runs-on: windows-latest
+    outputs:
+      cache: ${{ steps.tools.outputs.cache }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/ci-setup
+        id: tools
+      - name: Browser and native resource ownership
+        env:
+          PYXIS_TEST_USER_DESKTOP: '1'
+        run: node scripts/ci/run.mjs resources
+      - name: Frontend unit tests
+        run: node scripts/ci/run.mjs frontend
+      - name: Production demo locations
+        run: node scripts/ci/run.mjs demo
+
+  rust:
+    runs-on: windows-latest
+    outputs:
+      cache: ${{ steps.tools.outputs.cache }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/ci-setup
+        id: tools
         with:
-          distribution: zulu
-          java-version: ${{ steps.java-build.outputs.version }}
-      - name: Read Rust toolchain
-        id: rust-toolchain
-        shell: pwsh
-        run: |
-          $rustToolchainVersion = (Select-String -LiteralPath rust-toolchain.toml -Pattern '^channel = "([^"]+)"$').Matches[0].Groups[1].Value
-          "version=$rustToolchainVersion" >> $env:GITHUB_OUTPUT
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+          rust: debug
+      - name: Clippy
+        run: node scripts/ci/run.mjs clippy
+      - name: Rust tests on long, short and beyond 260 character paths
+        run: node scripts/ci/run.mjs rust
+
+  java-analysis:
+    runs-on: windows-latest
+    outputs:
+      cache: ${{ steps.tools.outputs.cache }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/ci-setup
+        id: tools
         with:
-          toolchain: ${{ steps.rust-toolchain.outputs.version }}
-          components: rustfmt, clippy, rust-src
-      - run: npm ci
-      - run: npm run ci:java-analysis
-      - name: Share verified JDT dependencies with release acceptance
+          java: build
+          rust: debug
+      - name: Rebuild and verify Java resources
+        run: node scripts/ci/run.mjs java-resources
+      - name: Java formatting and packaging checks
+        run: node scripts/ci/run.mjs java-archive
+      - name: Real JVM and application integration
+        run: node scripts/ci/run.mjs java-live
+      - name: Share verified JDT dependencies
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jdt-dependencies
           path: src-tauri/target/java-analysis/jdt-dependencies.zip
           if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 1
 
-  check:
-    needs: java-analysis
+  assets:
     runs-on: windows-latest
+    outputs:
+      cache: ${{ steps.tools.outputs.cache }}
+      sha256: ${{ steps.digest.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - name: Install project npm
-        shell: bash
-        run: npm install --global --ignore-scripts "$(node -p 'require("./package.json").packageManager')"
-
-      - name: Read Rust toolchain
-        id: rust-toolchain
-        shell: pwsh
+      - uses: ./.github/actions/ci-setup
+        id: tools
+      - name: Typecheck the application and build the shared frontend
+        run: npm run build
+      - name: Bind the frontend to this revision
+        id: digest
         run: |
-          $rustToolchainVersion = (Select-String -LiteralPath rust-toolchain.toml -Pattern '^channel = "([^"]+)"$').Matches[0].Groups[1].Value
-          "version=$rustToolchainVersion" >> $env:GITHUB_OUTPUT
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+          $hash = node scripts/shared/ci-frontend.mjs hash
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          toolchain: ${{ steps.rust-toolchain.outputs.version }}
-          components: rustfmt, clippy, rust-src
+          name: frontend-dist
+          path: dist
+          if-no-files-found: error
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 1
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+  release:
+    needs: assets
+    runs-on: windows-latest
+    outputs:
+      cache: ${{ steps.tools.outputs.cache }}
+      sha256: ${{ steps.digest.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/ci-setup
+        id: tools
         with:
-          workspaces: src-tauri
-
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Read Java build toolchain
-        id: java-build
-        run: node -e "const fs=require('node:fs');const versions=require('./src-tauri/java-analysis/versions.json');fs.appendFileSync(process.env.GITHUB_OUTPUT,'version='+versions.buildJdk+'\n')"
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+          rust: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          distribution: zulu
-          java-version: ${{ steps.java-build.outputs.version }}
-      - name: Restore verified JDT dependencies
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+          name: frontend-dist
+          path: dist
+      - name: Build the production executable
+        env:
+          PYXIS_FRONTEND_SHA256: ${{ needs.assets.outputs.sha256 }}
+        run: node scripts/ci/run.mjs release --prepared
+      - name: Record the release digest
+        id: digest
+        run: |
+          $hash = (Get-FileHash -LiteralPath src-tauri/target/release/pyxis-ad-astra.exe -Algorithm SHA256).Hash
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-executable
+          path: src-tauri/target/release/pyxis-ad-astra.exe
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  desktop:
+    needs: assets
+    runs-on: windows-latest
+    outputs:
+      cache: ${{ steps.tools.outputs.cache }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/ci-setup
+        id: tools
+        with:
+          rust: desktop
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: frontend-dist
+          path: dist
+      - name: Build the isolated desktop test executable
+        env:
+          PYXIS_FRONTEND_SHA256: ${{ needs.assets.outputs.sha256 }}
+        run: npm run build:desktop -- --ci
+      - name: Verify authorized cooperation with an open desktop project
+        id: cooperation
+        run: npm run test:desktop -- --suite external --isolated-desktop --output "$env:RUNNER_TEMP/pyxis-desktop/report.json"
+      - name: Retain the desktop failure and process logs
+        if: failure() && steps.cooperation.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-failure-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/pyxis-desktop/report.json
+            ${{ runner.temp }}/pyxis-desktop/report.md
+            ${{ runner.temp }}/pyxis-desktop/report-artifacts/*.log
+          if-no-files-found: warn
+          retention-days: 7
+
+  external:
+    needs: [release, java-analysis]
+    runs-on: windows-latest
+    outputs:
+      cache: ${{ steps.tools.outputs.cache }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/ci-setup
+        id: tools
+        with:
+          java: runtime
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-executable
+          path: src-tauri/target/release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: jdt-dependencies
           path: src-tauri/target/java-analysis
-
-      - name: Run base checks and release acceptance
-        shell: pwsh
+      - name: Check the release digest
         env:
-          PYXIS_TEST_USER_DESKTOP: '1'
+          EXPECTED: ${{ needs.release.outputs.sha256 }}
         run: |
-          $env:JAVA_PROJECT_TEST_JAVA = Join-Path $env:JAVA_HOME 'bin/java.exe'
-          $env:JAVA_ANALYSIS_TEST_JAVA = $env:JAVA_PROJECT_TEST_JAVA
-          $env:PYXIS_MCP_SDK_ROOT = Join-Path $env:RUNNER_TEMP ('pyxis-sdk-' + [guid]::NewGuid())
-          npm install --prefix $env:PYXIS_MCP_SDK_ROOT --ignore-scripts --no-save --package-lock=false --no-fund --no-audit '@modelcontextprotocol/sdk@1.32.3' '@modelcontextprotocol/client@2.6.0'
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          npm run ci:base
+          $actual = (Get-FileHash -LiteralPath src-tauri/target/release/pyxis-ad-astra.exe -Algorithm SHA256).Hash
+          if ($actual -ne $env:EXPECTED) { throw 'The release executable differs from the build output' }
+      - name: Prepare both MCP clients and the JDK
+        run: |
+          $java = Join-Path $env:JAVA_HOME 'bin/java.exe'
+          "JAVA_PROJECT_TEST_JAVA=$java" >> $env:GITHUB_ENV
+          "JAVA_ANALYSIS_TEST_JAVA=$java" >> $env:GITHUB_ENV
+          $sdk = Join-Path $env:RUNNER_TEMP ('pyxis-sdk-' + [guid]::NewGuid())
+          "PYXIS_MCP_SDK_ROOT=$sdk" >> $env:GITHUB_ENV
+          npm install --prefix $sdk --prefer-offline --ignore-scripts --no-save --package-lock=false --no-fund --no-audit '@modelcontextprotocol/sdk@1.32.3' '@modelcontextprotocol/client@2.6.0'
+      - name: CLI, MCP and Java release acceptance
+        run: node scripts/ci/run.mjs external
 
-      - name: Build the isolated desktop test executable
-        run: npm run build:desktop
-
-      - name: Verify authorized cooperation with an open desktop project
-        run: npm run test:desktop -- --suite external --isolated-desktop
+  check:
+    if: ${{ !cancelled() }}
+    needs: [quality, frontend, rust, java-analysis, assets, release, desktop, external]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Report job and step durations and require every job to pass
+        env:
+          CI_JOBS: ${{ toJSON(needs) }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/ci/summary.mjs

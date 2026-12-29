@@ -6,22 +6,32 @@ import { test } from 'node:test';
 const manifest = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'));
 const workflow = await readFile(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
 
-test('local and hosted CI run Java verification before consuming the archive in the base suite', () => {
+test('the Java group verifies its archive and real JVM before handing dependencies to release acceptance', async () => {
   const scripts = manifest.scripts;
   assert.equal(scripts['ci:full'], 'npm run ci:java-analysis && npm run ci:base');
-  assert.deepEqual(scripts['ci:java-analysis'].split(' && '), [
-    'npm run build:java-analysis -- --verify',
-    'npm run check:java-analysis',
-    'node scripts/java-analysis/ci.mjs',
-  ]);
-  const java = workflow.slice(0, workflow.indexOf('\n  check:'));
+  assert.equal(scripts['ci:java-analysis'], 'node scripts/ci/run.mjs java-analysis');
+  const plan = spawnSync(process.execPath, ['scripts/ci/run.mjs', 'java-analysis', '--dry-run'], { encoding: 'utf8', windowsHide: true });
+  assert.equal(plan.status, 0, plan.stderr);
+  assert.deepEqual(
+    JSON.parse(plan.stdout).map((/** @type {{command:string[]}} */ step) => step.command.join(' ')),
+    ['npm run build:java-analysis -- --verify', 'npm run check:java-analysis', 'node scripts/java-analysis/ci.mjs'],
+  );
+  const setup = await readFile('.github/actions/ci-setup/action.yml', 'utf8');
   assert.match(
-    java,
+    setup,
     /actions\/setup-node@[\da-f]{40}[\s\S]+run: node --test scripts\/shared\/test-shell\.check\.mjs\s+- name: Install project npm/,
   );
-  assert.match(java, /run: npm run ci:java-analysis[\s\S]+actions\/upload-artifact@/);
-  assert.match(workflow, /actions\/download-artifact@[\s\S]+npm run ci:base/);
-  assert.ok(!scripts['ci:base'].includes('ci:java-analysis'));
+  assert.match(setup, /versions\.buildJdk[\s\S]+actions\/setup-java@[\da-f]{40}/);
+  assert.match(setup, /cache-path: src-tauri\/target\/java-analysis\/cache/);
+  const java = workflow.split('\n  java-analysis:\n')[1]?.split(/\n {2}[\w-]+:\n/)[0];
+  assert.ok(java, 'java-analysis job');
+  assert.match(java, /java: build[\s\S]+java-live[\s\S]+actions\/upload-artifact@[\s\S]+name: jdt-dependencies/);
+  const client = workflow.split('\n  external:\n')[1]?.split(/\n {2}[\w-]+:\n/)[0];
+  assert.ok(client, 'external job');
+  assert.match(
+    client,
+    /needs: \[release, java-analysis\][\s\S]+actions\/download-artifact@[\s\S]+name: jdt-dependencies[\s\S]+run: node scripts\/ci\/run\.mjs external/,
+  );
 });
 
 // Drive the real entry point with Cargo output for a missing filter, a failure and a complete run.

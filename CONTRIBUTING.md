@@ -70,7 +70,7 @@ npm.cmd run test:desktop -- --suite external --isolated-desktop
 
 ## 提交前检查
 
-日常开发按改动范围选择检查。发布前运行 `npm.cmd run ci:full`，按顺序执行以下两组检查。GitHub Actions 在两个作业中使用相同入口，随后用独立测试版验收桌面协作。
+日常开发按改动范围选择检查。发布前运行 `npm.cmd run ci:full`，按顺序执行以下两组检查。本地和 GitHub Actions 使用相同的检查步骤。
 
 | 命令                           | 用途                                                                                                              |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
@@ -78,6 +78,10 @@ npm.cmd run test:desktop -- --suite external --isolated-desktop
 | `npm.cmd run ci:base`          | 执行格式、静态检查、类型检查、各类测试、发布构建和 CLI 与 MCP 验收。单独运行时需要已核验的离线依赖包。            |
 
 运行 `ci:full` 或 `ci:base` 前，按上文的桌面、CLI 与 MCP 验收说明准备 `JAVA_PROJECT_TEST_JAVA` 和 `PYXIS_MCP_SDK_ROOT`，并保存所有已打开的草稿。Java 资源有意变更时，先运行 `npm.cmd run build:java-analysis`，核对后将资源和源码一起提交。
+
+GitHub Actions 并行检查代码、前端、Rust 和 Java，同时生成桌面程序共用的前端文件。正式版与桌面测试版分别编译并核对前端摘要。CLI 和 MCP 验收核对正式程序的摘要后，使用同次运行的 Java 离线包。桌面协作使用单独编译的功能测试版，性能测量仍用默认的 `build:desktop`。
+
+打开 Actions 的 `check` 摘要可查看各作业的结果、用时、缓存和步骤链接。桌面协作失败时，日志会列出失败的检查和错误，`desktop-failure-*` 附件保留本次隔离测试报告和进程日志 7 天。同一分支或拉取请求推送新提交会取消正在运行的旧检查。
 
 涉及交互、主题、文件保存或游戏目录的改动，请结合真实 Mod 和 GUI 验证，并在 Pull Request 中分别说明自动化检查与手动验证结果。
 
