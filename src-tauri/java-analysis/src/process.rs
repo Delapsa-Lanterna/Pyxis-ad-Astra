@@ -8,7 +8,6 @@ use crate::versions::REQUIRED_JAVA;
 use crate::{Result, invalid};
 use reqwest::Url;
 use serde_json::json;
-use std::env::join_paths;
 use std::fs::{self, File};
 use std::io::Result as IoResult;
 use std::io::{BufRead, BufReader, BufWriter, Write};
@@ -107,28 +106,23 @@ impl Engine {
             .arg("-Xms32m")
             .arg("-Xmx512m")
             .arg("-Dfile.encoding=UTF-8")
-            .arg(format!(
-                "-Dpyxis.vineflower={}",
-                java_path(&package.join(relative(&host.decompiler)?)).display()
-            ))
-            .arg("-cp")
-            .arg(
-                join_paths([
-                    java_path(&builtin.join(&host.launcher)),
-                    java_path(&package.join(&host.framework)),
-                ])
-                .map_err(|error| invalid(error.to_string()))?,
-            )
-            .arg("com.delapsalanterna.pyxis.javaanalysis.Launcher")
-            .arg("-configuration")
-            .arg(java_path(&configuration))
-            .arg("-data")
-            .arg(java_path(&workspace.join("data")))
-            .arg("-nosplash")
-            .current_dir(
-                java.parent()
-                    .ok_or_else(|| invalid("Java executable must have a parent directory"))?,
-            )
+            // JDK 17 decodes Windows command arguments through the ANSI code page.
+            // The module loader can open the relative JAR even in a non-BMP directory.
+            .current_dir(java_path(&builtin))
+            .env_remove("CLASSPATH")
+            .arg("--module-path")
+            .arg(&host.launcher)
+            .args(["--module", "launcher"]);
+        for path in [
+            package.join(&host.framework),
+            package.join(relative(&host.decompiler)?),
+            configuration,
+            workspace.join("data"),
+        ] {
+            let url = Url::from_file_path(&path).map_err(|_| invalid("Invalid Java host URL"))?;
+            command.arg(url.as_str());
+        }
+        command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(stderr);

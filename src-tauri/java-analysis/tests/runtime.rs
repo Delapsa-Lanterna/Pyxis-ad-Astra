@@ -118,7 +118,8 @@ fn live_runtime_releases_instances_workspaces_and_preserves_logs() {
     let archive =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/java-analysis/jdt-dependencies.zip");
     let work = TestWorkspace::new();
-    let root = work.0.join("configuration");
+    // Neither the launcher nor the OSGi configuration may rely on the Windows ANSI code page.
+    let root = work.0.join("configuration 日本語 Я 🪐");
     let events = Arc::new(Mutex::new(Vec::new()));
     let captured = events.clone();
     let runtime = AnalysisRuntime::new(
