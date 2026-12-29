@@ -2088,7 +2088,10 @@ mod tests {
         let owner = "refresh-observer";
         let root = project_workspace("unchanged_refresh");
         let path = root.to_string_lossy();
-        let receive = window(owner);
+        let global = window(owner);
+        let scoped = "refresh-project-observer";
+        let receive = subscribe(scoped, Some(root_key(&path).unwrap()), true);
+        let other = project_workspace("unrelated_save");
         let refresh = enqueue(owner, "refresh-unchanged".into(), &path, None).unwrap();
         let save = enqueue(owner, "save-after-refresh".into(), &path, None).unwrap();
         let encoded = Cell::new(false);
@@ -2102,15 +2105,32 @@ mod tests {
         })
         .unwrap();
         assert!(!encoded.get());
+        // The main window can receive a different project's save between these two requests.
+        save_empty(owner, "unrelated-save", &other.to_string_lossy());
+        let saved = global
+            .try_iter()
+            .filter(|event| event["kind"] == "saved")
+            .collect::<Vec<_>>();
+        assert!(
+            saved
+                .iter()
+                .any(|event| event["requestId"] == "unrelated-save")
+        );
+        assert!(saved.iter().all(|event| event["requestId"] != refresh.id));
         assert!(receive.try_iter().all(|event| event["kind"] != "saved"));
         execute_queued(&save, &path, None, "save", |_, _| {
             Ok(WriteResult::<()>::from_changes(Vec::new()))
         })
         .unwrap();
-        let delivery = delivery_for_request(&receive, "saved", "save-after-refresh");
-        assert_eq!(delivery["event"]["reason"], "save");
+        for observer in [&global, &receive] {
+            let delivery = delivery_for_request(observer, "saved", &save.id);
+            assert_eq!(delivery["event"]["reason"], "save");
+            assert_eq!(delivery["event"]["modRoot"], path.as_ref());
+        }
         assert_project_idle(&path);
+        release_window(scoped).unwrap();
         release_window(owner).unwrap();
+        other.close().unwrap();
         root.close().unwrap();
     }
 
