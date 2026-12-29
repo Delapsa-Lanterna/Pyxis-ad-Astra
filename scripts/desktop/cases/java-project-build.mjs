@@ -96,7 +96,7 @@ export async function javaBuild(context) {
     await writeFile(join(context.fixture.mod, 'build.gradle'), "plugins { id 'java' }");
     await writeFile(
       join(context.fixture.mod, 'gradlew.bat'),
-      '@echo off\r\npowershell.exe -NoProfile -Command "Start-Sleep -Seconds 30"\r\n',
+      '@echo off\r\npowershell.exe -NoProfile -NonInteractive -Command "[Threading.Thread]::Sleep(30000)"\r\n',
     );
     const pending = page
       .evaluate(() => Reflect.get(globalThis, '__TAURI_INTERNALS__').invoke('java_project', { action: { kind: 'sync', online: true } }))

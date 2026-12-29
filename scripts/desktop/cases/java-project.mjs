@@ -165,7 +165,10 @@ export async function javaProject(context) {
     assert.equal(offline.error.code, 'java_project.wrapper_download');
     assert.match(offline.error.message, /Gradle.*允许下载.*重试/);
     assert.equal(offline.phase, 'offlineFailed');
-    await writeFile(join(root, 'gradlew.bat'), '@echo off\r\npowershell.exe -NoProfile -Command "Start-Sleep -Seconds 30"\r\n');
+    await writeFile(
+      join(root, 'gradlew.bat'),
+      '@echo off\r\npowershell.exe -NoProfile -NonInteractive -Command "[Threading.Thread]::Sleep(30000)"\r\n',
+    );
     const pending = action({ kind: 'sync', online: true });
     await until(async () => (await action({ kind: 'read' })).active, 'owned synchronization');
     const cancelled = await action({ kind: 'cancel' });

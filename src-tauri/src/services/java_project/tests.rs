@@ -35,7 +35,7 @@ use std::time::Duration;
 #[cfg(windows)]
 use std::time::Instant;
 #[cfg(windows)]
-use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+use windows_sys::Win32::Foundation::{ERROR_SHARING_VIOLATION, WAIT_OBJECT_0, WAIT_TIMEOUT};
 #[cfg(windows)]
 use windows_sys::Win32::System::Threading::{
     OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
@@ -532,7 +532,7 @@ fn cancellation_waits_for_owned_process_and_bounded_log() {
             Command::new("powershell.exe").args([
                 "-NoProfile",
                 "-Command",
-                "Write-Output started; Start-Sleep -Seconds 30",
+                "[Console]::WriteLine('started'); [Threading.Thread]::Sleep(30000)",
             ]),
             &log,
         )
@@ -556,10 +556,12 @@ fn request_cancellation_waits_for_the_build_descendant_to_release_its_file() {
     let log = work.join("operation.log");
     let lock = work.join("child.lock");
     let request = AtomicBool::new(false);
+    // The signal must depend only on acquiring the lock, not on discovering shell modules.
     let command = concat!(
         "& powershell.exe -NoProfile -NonInteractive -Command '",
+        "$PSModuleAutoLoadingPreference = ''None''; $ErrorActionPreference = ''Stop''; ",
         "$file = [System.IO.File]::Open($env:PYXIS_LOCK, [System.IO.FileMode]::CreateNew); ",
-        "Write-Output ready; Start-Sleep -Seconds 15; $file.Dispose()'",
+        "[Console]::WriteLine(''ready''); [Threading.Thread]::Sleep(15000); $file.Dispose()'",
     );
     let (ready, result) = thread::scope(|scope| {
         let child = scope.spawn(|| {
@@ -573,7 +575,10 @@ fn request_cancellation_waits_for_the_build_descendant_to_release_its_file() {
         });
         let ready = (0..500).any(|_| {
             thread::sleep(Duration::from_millis(20));
-            fs::read_to_string(&log).is_ok_and(|output| output.contains("ready"))
+            fs::read_to_string(&log).is_ok_and(|output| output.lines().any(|line| line == "ready"))
+                && File::open(&lock).is_err_and(|error| {
+                    error.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32)
+                })
         });
         request.store(true, Ordering::Release);
         (ready, child.join().unwrap())
