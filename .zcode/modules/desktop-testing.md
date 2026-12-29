@@ -20,6 +20,7 @@
 - `package.json`：可执行文件版本和验收入口。
 - `schemas/spec-defaults.json`：沉浸式性能样本的规格默认内容。
 - `scripts/java-analysis/runtime.mjs`：Java 检查所用的 JDK 工具和本地依赖构建目录。
+- `scripts/shared/ci-frontend.mjs`：核对共享前端的提交和文件内容，保留构建前进程检查。
 - `scripts/shared/performance-samples.mjs`：与浏览器一致的 CSV、文本、候选及联合编辑文件样本。
 - `scripts/shared/performance-scenarios.mjs`：共同场景身份与沉浸式编辑目标。
 - `scripts/shared/sample-statistics.mjs`：正式测量的统一统计。
@@ -58,7 +59,7 @@
 
 ### 构建与执行
 
-1. 构建入口读取桌面测试配置并交付独立 Cargo 产物。
+1. 构建入口读取桌面测试配置并交付独立 Cargo 产物。`build:desktop -- --ci` 专用于持续集成的功能测试，复用已校验的前端，单独关闭 LTO 并启用并行代码生成。性能测试使用默认构建。
 2. 执行入口预留报告并建立样本工作区。
 3. 运行基础核对调试端口并排他创建工具及 WebView 目录。
 4. 原生宿主按运行参数在当前用户桌面或独立 Windows 桌面启动应用，驱动连接真实窗口并等待应用就绪。
