@@ -15,6 +15,10 @@ test('local and hosted CI run Java verification before consuming the archive in 
     'node scripts/java-analysis/ci.mjs',
   ]);
   const java = workflow.slice(0, workflow.indexOf('\n  check:'));
+  assert.match(
+    java,
+    /actions\/setup-node@[\da-f]{40}[\s\S]+run: node --test scripts\/shared\/test-shell\.check\.mjs\s+- name: Install project npm/,
+  );
   assert.match(java, /run: npm run ci:java-analysis[\s\S]+actions\/upload-artifact@/);
   assert.match(workflow, /actions\/download-artifact@[\s\S]+npm run ci:base/);
   assert.ok(!scripts['ci:base'].includes('ci:java-analysis'));
