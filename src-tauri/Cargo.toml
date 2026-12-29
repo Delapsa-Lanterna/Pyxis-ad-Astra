@@ -62,6 +62,9 @@ syn = "3.0.10"
 
 [profile.release]
 trim-paths = "object"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
 
 [lib]
 name = "pyxis_ad_astra_lib"
