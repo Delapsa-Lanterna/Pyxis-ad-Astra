@@ -17,7 +17,9 @@ export async function desktopConfiguration(isolatedDesktop = true) {
   return {
     identifier: String(config.identifier),
     port,
-    endpoint: 'http://127.0.0.1:' + port,
+    get endpoint() {
+      return 'http://127.0.0.1:' + this.port;
+    },
     isolation: isolatedDesktop ? 'win32-desktop' : 'user-desktop',
   };
 }

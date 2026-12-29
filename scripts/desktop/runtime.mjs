@@ -57,10 +57,10 @@ async function prepareJava(page, source, roaming) {
   return { version: current.jdtVersion, bytes: current.installedBytes };
 }
 
-/** @typedef {{name:string,pid:number,released:boolean,logs:{application:string,process:string,native:string}}} NativeDesktop */
+/** @typedef {{name:string,pid:number,port:number,released:boolean,logs:{application:string,process:string,native:string}}} NativeDesktop */
 /** @typedef {{released:boolean,desktops:NativeDesktop[]}} DesktopResources */
 
-/** @param {{exe:string,isolatedDesktop?:boolean,localAppData?:string,preparedJava?:string,performanceMonitor?:boolean,artifacts:string,errors:string[],resources:DesktopResources}} options */
+/** @param {{exe:string,port?:number,isolatedDesktop?:boolean,localAppData?:string,preparedJava?:string,performanceMonitor?:boolean,artifacts:string,errors:string[],resources:DesktopResources}} options */
 export async function startDesktop(options) {
   const config = await desktopConfiguration(options.isolatedDesktop);
   const roaming = resolve(process.env.APPDATA ?? '', config.identifier);
@@ -84,7 +84,7 @@ export async function startDesktop(options) {
     process: 'process-' + launch + '.log',
     native: 'native-' + launch + '.log',
   };
-  const nativeDesktop = { name: '', pid: 0, released: false, logs };
+  const nativeDesktop = { name: '', pid: 0, port: options.port ?? config.port, released: false, logs };
   options.resources.desktops.push(nativeDesktop);
   async function close() {
     try {
@@ -171,7 +171,12 @@ export async function startDesktop(options) {
     const port = createServer();
     await new Promise((done, reject) => {
       port.once('error', reject);
-      port.listen(config.port, '127.0.0.1', () => port.close(done));
+      port.listen(nativeDesktop.port, '127.0.0.1', () => {
+        const address = port.address();
+        assert.ok(address && typeof address !== 'string');
+        config.port = nativeDesktop.port = address.port;
+        port.close(done);
+      });
     });
     for (const directory of directories) {
       await mkdir(directory);

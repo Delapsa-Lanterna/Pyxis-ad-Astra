@@ -59,7 +59,10 @@ if (values['dry-run'])
       normalClose: 'request_close(application)',
     }),
   );
-else {
+else if (import.meta.main) await runDesktop();
+
+/** @param {number} [port] Loopback port for in-process resource probes. */
+export async function runDesktop(port) {
   const output = await reserveReport(options.output, join(cacheDirectory, 'reports'));
   /** @type {string[]} */
   const errors = [];
@@ -89,6 +92,7 @@ else {
     const app = await startDesktop({
       localAppData,
       exe: options.exe,
+      port,
       isolatedDesktop: options.isolatedDesktop,
       preparedJava: options.preparedJava,
       performanceMonitor: options.suite === 'workspace-opening',

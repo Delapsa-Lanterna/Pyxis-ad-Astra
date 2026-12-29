@@ -250,6 +250,23 @@ test('desktop preparation failures retain matching JSON and Markdown diagnostics
   }
 });
 
+// The startup probe runs Node, which never starts WebView2. Keep its real sockets
+// independent of the fixed port of any concurrent native acceptance run.
+/** @param {number} port @param {string} output @param {boolean} [isolated] */
+function probeArgs(port, output, isolated = true) {
+  return [
+    '--input-type=module',
+    '-e',
+    `import { runDesktop } from './scripts/desktop/run.mjs'; await runDesktop(${port});`,
+    '--',
+    '--exe',
+    process.execPath,
+    '--output',
+    output,
+    ...(isolated ? [] : ['--user-desktop']),
+  ];
+}
+
 for (const isolatedDesktop of desktops)
   test(`desktop startup failure releases the ${isolatedDesktop ? 'isolated' : 'user'} desktop run and private directories`, async () => {
     const work = await TestWorkspace.create(tmpdir(), 'desktop-startup');
@@ -277,11 +294,11 @@ for (const isolatedDesktop of desktops)
         'utf8',
       );
       await assert.rejects(
-        execute(process.execPath, [runner, '--exe', process.execPath, '--output', output, ...(isolatedDesktop ? [] : ['--user-desktop'])], {
+        execute(process.execPath, probeArgs(0, output, isolatedDesktop), {
           windowsHide: true,
           env: { ...process.env, APPDATA: roaming, LOCALAPPDATA: local, NODE_OPTIONS: '--require="' + probe.replaceAll('\\', '/') + '"' },
         }),
-        { code: 1 },
+        { code: 1, stdout: /"pass":false/, stderr: '' },
       );
       const report = JSON.parse(await readFile(output, 'utf8'));
       assert.equal(report.pass, false);
@@ -291,6 +308,8 @@ for (const isolatedDesktop of desktops)
         report.errors.join('\n'),
       );
       assert.equal(report.nativeDesktops.length, 1);
+      assert.ok(report.nativeDesktops[0].port > 0);
+      assert.notEqual(report.nativeDesktops[0].port, 9233);
       if (isolatedDesktop) assert.match(report.nativeDesktops[0].name, /^PyxisTesting-/);
       else assert.equal(report.nativeDesktops[0].name, '');
       assert.equal(report.nativeDesktops[0].released, true);
@@ -313,25 +332,34 @@ for (const isolatedDesktop of desktops)
 
 test('desktop occupied ports remain owned by the existing listener', async () => {
   const work = await TestWorkspace.create(tmpdir(), 'desktop-port');
-  const config = await desktopConfiguration();
   const server = createServer();
   try {
     await new Promise((done, reject) => {
       server.once('error', reject);
-      server.listen(config.port, '127.0.0.1', () => done(undefined));
+      server.listen(0, '127.0.0.1', () => done(undefined));
     });
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const { port } = address;
     const output = work.path('report.json');
-    await assert.rejects(execute(process.execPath, [runner, '--exe', process.execPath, '--output', output]), { code: 1 });
+    await assert.rejects(execute(process.execPath, probeArgs(port, output)), { code: 1, stdout: /"pass":false/, stderr: '' });
     const report = JSON.parse(await readFile(output, 'utf8'));
-    assert.ok(report.errors.some((/** @type {string} */ error) => error.includes('EADDRINUSE')));
+    assert.ok(
+      report.errors.some((/** @type {string} */ error) => error.includes('EADDRINUSE')),
+      report.errors.join('\n'),
+    );
     assert.equal(server.listening, true);
+    assert.equal(report.nativeDesktops[0].port, port);
+    assert.ok(report.errors.some((/** @type {string} */ error) => error.includes('127.0.0.1:' + port)));
     assert.equal(report.resourcesReleased, true);
     const prior = work.path('process-startup.log');
     await writeFile(prior, 'previous startup', 'utf8');
     /** @type {Parameters<typeof startDesktop>[0]['resources']} */
     const resources = { released: true, desktops: [] };
     for (let i = 0; i < 2; i++) {
-      await assert.rejects(startDesktop({ exe: process.execPath, artifacts: work.root, errors: [], resources }), { code: 'EADDRINUSE' });
+      await assert.rejects(startDesktop({ exe: process.execPath, artifacts: work.root, errors: [], resources, port }), {
+        code: 'EADDRINUSE',
+      });
     }
     assert.equal(await readFile(prior, 'utf8'), 'previous startup');
     const logs = resources.desktops.map((desktop) => desktop.logs.process);
