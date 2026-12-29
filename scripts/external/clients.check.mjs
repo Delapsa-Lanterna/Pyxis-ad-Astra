@@ -9,7 +9,7 @@ import { invoke, privateEnvironment } from './process.mjs';
 
 /** @param {import('node:test').TestContext} t */
 async function harness(t) {
-  const work = await TestWorkspace.create(tmpdir(), 'pyxis-hosts');
+  const work = await TestWorkspace.create(tmpdir(), 'pyxis-hosts [test] 中文');
   t.after(() => work.close());
   const { env } = await privateEnvironment(work.root);
   const launch = { exe: process.execPath, cwd: work.root, env };
@@ -32,6 +32,7 @@ test(
         "const assert = require('node:assert/strict');",
         "const fs = require('node:fs');",
         "const path = require('node:path');",
+        'assert.equal(fs.realpathSync.native(process.cwd()), fs.realpathSync.native(' + JSON.stringify(work.root) + '));',
         'const shell = process.env.PSModulePath;',
         'if (shell) {',
         "  assert.ok(process.env.ProgramFiles && !shell.includes('%ProgramFiles%'), shell);",

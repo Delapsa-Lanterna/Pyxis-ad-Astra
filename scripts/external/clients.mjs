@@ -122,6 +122,8 @@ export async function hosts({ exe, cwd, env }, project) {
     '-NonInteractive',
     '-Command',
     '$OutputEncoding = [Console]::InputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false);' +
+      // Windows PowerShell can start in PSHOME when the working directory contains brackets.
+      'Set-Location -LiteralPath $env:PYXIS_CWD -ErrorAction Stop;' +
       '[Console]::In.ReadToEnd() | & $env:PYXIS_EXE ' +
       executable +
       ' $env:PYXIS_PROJECT ' +
@@ -170,7 +172,9 @@ export async function hosts({ exe, cwd, env }, project) {
       continue;
     }
     const hostEnv =
-      name === 'powershell' || name === 'pwsh' ? { ...environment, ...(await windowsShellEnvironment(cwd, dirname(host))) } : environment;
+      name === 'powershell' || name === 'pwsh'
+        ? { ...environment, ...(await windowsShellEnvironment(cwd, dirname(host))), PYXIS_CWD: cwd }
+        : environment;
     const response = JSON.parse(await invoke({ exe: host, cwd, env: hostEnv }, parameters, { input: request }));
     assert.equal(response.records.length, 1, name);
     assert.deepEqual(response.records[0].fields, { id: 'w', name: '冲量 🌠', OPs: '8' }, name);
