@@ -129,6 +129,8 @@ export function buildThemeOverrides(
       suffixTextColor: textSoft,
     },
     Message: {
+      // Leave the first and last toolbar actions reachable while a long path is displayed.
+      maxWidth: 'min(720px, 75vw)',
       color: panel,
       colorInfo: panel,
       colorSuccess: panel,

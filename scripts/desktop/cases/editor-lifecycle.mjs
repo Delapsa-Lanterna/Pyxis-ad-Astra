@@ -284,17 +284,36 @@ async function crossEditorLifecycle(app, fixture, check) {
     const page = await open('text', [path], recovery);
     try {
       await check((recovery ? 'recovery' : 'session') + ' encoding conversion, edit history and disk save', async () => {
-        await page.getByRole('button', { name: '转码为 UTF-8', exact: true }).first().click();
+        const transcode = page.getByRole('button', { name: '转码为 UTF-8', exact: true });
+        const retry = page.getByRole('button', { name: '重试', exact: true });
+        const history = () =>
+          app.main.evaluate((payload) => Reflect.get(globalThis, '__TAURI_INTERNALS__').invoke('query_file_history', { payload }), {
+            sessionId: manifest.sessionId,
+            modRoot: manifest.modRoot,
+          });
+        const original = await history();
+        await transcode.first().waitFor();
+        // A persistent error must not make the recovery action unreachable, even with a long Windows path.
+        await retry.click({ trial: true });
+        await transcode.first().click();
         const dialog = page.getByRole('dialog');
         if (recovery) {
           await dialog.getByLabel('文件原编码').click();
           await page.locator('.n-base-select-option').filter({ hasText: 'Windows-1252' }).click();
         }
+        assert.match(await dialog.innerText(), recovery ? /无法.*文件历史.*撤销.*备份/ : /可在文件历史中撤销/);
         await dialog.getByRole('button', { name: '转换并保存', exact: true }).click();
         const expected = recovery ? 'café\r\n' : '中文\r\n';
         await page.locator('.app-toast-content').filter({ hasText: '已转码为 UTF-8' }).waitFor();
         assert.equal(await readFile(path, 'utf8'), expected);
-        if (recovery) await page.getByRole('button', { name: '重试', exact: true }).click();
+        await transcode.waitFor({ state: 'detached' });
+        const after = await history();
+        if (recovery) assert.deepEqual(after, original);
+        else {
+          assert.ok(after.revision > original.revision);
+          assert.equal(after.undoStack.at(-1).label, '转换文本编码');
+        }
+        if (recovery) await retry.click();
         await until(async () => (await text(page)) === expected.replace('\r\n', '\n'), 'converted text opened');
         await dialog.waitFor({ state: 'hidden' });
         await page.locator('.text-editor-body[aria-busy="false"]').waitFor();

@@ -55,6 +55,7 @@ function feedbackHarness(
   whenRootReady: Parameters<typeof createWindowFeedback>[4] = () => useSettingsStore().savedStarsectorRoot,
 ) {
   const messages = { error: vi.fn(), warning: vi.fn(), success: vi.fn(), info: vi.fn() };
+  for (const create of Object.values(messages)) create.mockImplementation(() => ({ destroy: vi.fn() }));
   const dialogs = { warning: vi.fn(), error: vi.fn(), create: vi.fn() };
   return {
     messages,
@@ -496,6 +497,34 @@ function receipt(): WriteResult {
   };
 }
 describe('window recovery completion', () => {
+  it.each(['converted', 'already', 'cancelled', 'failed'] as const)(
+    'dismisses only the initiating toast after the encoding issue is resolved: %s',
+    async (outcome) => {
+      const { feedback, messages, dialogs } = showEncodingError();
+      const first = messages.error.mock.results[0]!.value;
+      feedback.error({ code: 'text.invalid_utf8', message: 'other', location: { path: 'M:/mod/other.txt', line: 1, column: 1 } });
+      const other = messages.error.mock.results[1]!.value;
+      mocks.transcode.mockClear();
+      if (outcome === 'cancelled') {
+        dialogs.create.mockReturnValue({ destroy: vi.fn() });
+        await wrapper!.findAll('button')[1]!.trigger('click');
+        dialogs.create.mock.lastCall![0].onClose();
+        await flushPromises();
+      } else {
+        if (outcome === 'already')
+          mocks.transcode.mockRejectedValueOnce({ code: 'text.transcode_not_needed', message: 'utf-8', location: null });
+        else if (outcome === 'failed') mocks.transcode.mockRejectedValueOnce(new Error('write denied'));
+        else mocks.transcode.mockResolvedValueOnce(receipt());
+        await startTranscode(dialogs);
+      }
+      expect(first.destroy).toHaveBeenCalledTimes(outcome === 'converted' || outcome === 'already' ? 1 : 0);
+      expect(other.destroy).not.toHaveBeenCalled();
+      expect(mocks.transcode).toHaveBeenCalledTimes(outcome === 'cancelled' ? 0 : 1);
+      expect(messages.success).toHaveBeenCalledTimes(outcome === 'converted' ? 1 : 0);
+      expect(messages.info).toHaveBeenCalledTimes(outcome === 'already' ? 1 : 0);
+      expect(messages.error).toHaveBeenCalledTimes(outcome === 'failed' ? 3 : 2);
+    },
+  );
   it.each([true, false])('selects an encoding without writing until confirmation: %s', async (confirm) => {
     const { dialogs } = showEncodingError();
     dialogs.create.mockReturnValue({ destroy: vi.fn() });
@@ -516,11 +545,33 @@ describe('window recovery completion', () => {
     if (confirm) expect(mocks.transcode).toHaveBeenLastCalledWith('s1', 'M:/mod', 'M:/mod/notes.txt', 'windows-1252');
     buttons.unmount();
   });
+  it('warns before replacing a recovery file that has no project history', async () => {
+    const { feedback, messages, dialogs } = feedbackHarness();
+    const path = 'M:/outside/error.csv';
+    feedback.error({
+      code: 'text.invalid_utf8',
+      message: 'invalid bytes',
+      location: { path, line: 2, column: 4 },
+      fileTarget: { mode: 'recovery', sessionId: null, modRoot: 'M:/outside', path },
+    });
+    wrapper = mount({ render: messages.error.mock.lastCall![0] });
+    dialogs.create.mockReturnValue({ destroy: vi.fn() });
+    await wrapper.findAll('button')[1]!.trigger('click');
+    const options = dialogs.create.mock.lastCall![0];
+    const body = await selectDialogOption(options, '文件原编码', 'windows-1252');
+    options.onClose();
+    await flushPromises();
+    expect(body).toContain(path);
+    expect(body).toMatch(/替换原文件.*无法.*文件历史.*撤销.*备份/);
+    expect(mocks.transcode).not.toHaveBeenCalled();
+    expect(messages.error.mock.results[0]!.value.destroy).not.toHaveBeenCalled();
+  });
+
   it.each(['session', 'recovery'] as const)('transcodes the captured %s target and opens its latest file', async (mode) => {
     const { feedback, dialogs, messages } = feedbackHarness();
     const path = 'M:/mod/encoding.csv';
     const sessionId = mode === 'session' ? 's1' : null;
-    feedback.warning({
+    const notice = {
       userMessage: 'fixture encoding',
       diagnostic: {
         code: 'text.invalid_utf8',
@@ -528,11 +579,24 @@ describe('window recovery completion', () => {
         location: null,
         fileTarget: { mode, modRoot: 'M:/mod', path, sessionId },
       },
-    });
+    };
+    feedback.warning(notice);
     wrapper = mount({ render: messages.warning.mock.lastCall![0] });
     mocks.transcode.mockResolvedValueOnce(receipt());
     await startTranscode(dialogs);
     expect(mocks.transcode).toHaveBeenLastCalledWith(sessionId, 'M:/mod', path, 'gb18030');
+    expect(messages.warning.mock.results[0]!.value.destroy).toHaveBeenCalledOnce();
+    wrapper.unmount();
+    // A persistent file issue has its own authorized action after the toast goes away.
+    wrapper = mount(
+      {
+        setup() {
+          provideAppFeedback(feedback);
+          return () => h(FeedbackFileActions, { notice, level: 'warning' });
+        },
+      },
+      { global: { stubs: { 'n-button': nButton } } },
+    );
     await wrapper.get('button').trigger('click');
     expect(mocks.open).toHaveBeenLastCalledWith(expect.objectContaining({ mode, path, sessionId }));
     expect(mocks.open.mock.lastCall![0]).not.toHaveProperty('message');
@@ -626,6 +690,7 @@ describe('window recovery completion', () => {
     mocks.sync.mockRejectedValueOnce(new Error('window update failed'));
     await startTranscode(dialogs);
     expect(messages.error).toHaveBeenCalledTimes(2);
+    expect(messages.error.mock.results[0]!.value.destroy).not.toHaveBeenCalled();
     expect(messages.success).not.toHaveBeenCalled();
     wrapper!.unmount();
     wrapper = mount({ render: messages.error.mock.lastCall![0] });
@@ -651,8 +716,10 @@ describe('window recovery completion', () => {
     wrapper!.unmount();
     wrapper = null;
     expect(messages.success).not.toHaveBeenCalled();
+    expect(messages.error.mock.results[0]!.value.destroy).not.toHaveBeenCalled();
     complete();
     await flushPromises();
+    expect(messages.error.mock.results[0]!.value.destroy).toHaveBeenCalledOnce();
     expect(messages.success).toHaveBeenCalledTimes(1);
     expect(messages.error).toHaveBeenCalledTimes(1);
     expect(mocks.transcode).toHaveBeenCalledWith('s1', 'M:/mod', 'M:/mod/notes.txt', 'gb18030');

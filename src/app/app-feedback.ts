@@ -52,7 +52,7 @@ export function createAppFeedback(
       const instance = message[level](
         () =>
           h('div', { class: 'app-toast-content' }, [
-            renderToastContent(text, reference, actions, runFileAction),
+            renderToastContent(text, reference, actions, (action) => runFileAction(action, () => instance.destroy())),
             seconds > 0
               ? h('span', {
                   class: 'app-toast-countdown',
@@ -80,9 +80,9 @@ export function createAppFeedback(
       });
     else present(visible);
   }
-  async function runFileAction(action: FeedbackFileAction) {
+  async function runFileAction(action: FeedbackFileAction, dismiss: () => void) {
     try {
-      await action.run();
+      if ((await action.run()) === 'resolved') dismiss();
     } catch (error) {
       feedback.error(error, '文件操作失败');
     }

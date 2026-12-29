@@ -9,7 +9,8 @@ export interface FeedbackContext {
 export interface FeedbackFileAction {
   label: string;
   type: 'default' | 'success' | 'warning' | 'error';
-  run: () => void | Promise<void>;
+  // Only a completed repair resolves the notification that launched it.
+  run: () => void | Promise<void | 'resolved'>;
 }
 export type FeedbackFileActions = (reference: FileReference, level: FeedbackLevel, code: string) => FeedbackFileAction[];
 

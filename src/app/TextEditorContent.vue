@@ -31,9 +31,9 @@
         <n-button v-if="hasPendingExternalText" secondary type="warning" @click="loadExternalText">{{
           renamePending ? '保留修改并重试' : '载入外部文本'
         }}</n-button>
-        <n-button v-if="isErrorContext && !contentReady" @click="retryFile">重试</n-button>
         <n-button :disabled="!dirty || saving" @click="cancelFileChanges">放弃修改</n-button>
         <n-button type="primary" :loading="saving" :disabled="!canSave" @click="saveFile">保存</n-button>
+        <n-button v-if="isErrorContext && !contentReady" @click="retryFile">重试</n-button>
       </div>
     </header>
 

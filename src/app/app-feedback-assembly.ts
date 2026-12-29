@@ -100,7 +100,7 @@ async function transcodeReference(
   reference: FileReference,
   session: Omit<FeedbackFileTarget, 'path'>,
   accepting: () => boolean,
-): Promise<void> {
+): Promise<void | 'resolved'> {
   const encoding = ref('gb18030');
   const choice = await feedback.choose({
     title: '选择文件的原编码',
@@ -113,7 +113,7 @@ async function transcodeReference(
           { label: 'Windows-1252', value: 'windows-1252' },
         ]),
         `按 ${encoding.value === 'gb18030' ? 'GBK / GB18030' : 'Windows-1252'} 读取这个文件，并写回 UTF-8。`,
-        '这会替换原文件。转换后可在文件历史中撤销。',
+        session.sessionId === null ? '这会替换原文件，无法通过文件历史撤销。请先备份。' : '这会替换原文件。转换后可在文件历史中撤销。',
       ),
     choices: [{ label: '转换并保存', value: 'convert', type: 'warning' }],
     cancelText: '返回',
@@ -124,10 +124,11 @@ async function transcodeReference(
   } catch (error) {
     if (errorCodeOf(error) === 'text.transcode_not_needed') {
       feedback.info('文件已经是 UTF-8，可以直接打开。', { paths: [reference.path] });
-      return;
+      return 'resolved';
     }
     feedback.error(error, '转换文件编码失败');
     return;
   }
   feedback.success('已转码为 UTF-8：' + reference.path, { paths: [reference.path] });
+  return 'resolved';
 }
