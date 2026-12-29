@@ -1,18 +1,21 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { runTestProcess } from './shared/test-process.mjs';
-import { windowsShellEnvironment } from './shared/test-shell.mjs';
+import { shellSetup, windowsShellEnvironment } from './shared/test-shell.mjs';
 import { TestWorkspace } from './shared/test-workspace.mjs';
 
 // Each copy uses a unique image name even if a launcher bypasses these shell functions.
 const processes = String.raw`
+$PSModuleAutoLoadingPreference = 'None'
 [Console]::Error.WriteLine('BUILD_SCRIPT_STARTED')
-if ([Environment]::GetFolderPath('LocalApplicationData') -ne (Join-Path $PSScriptRoot 'home\AppData\Local')) {
+$local = [Environment]::GetFolderPath('LocalApplicationData')
+[Console]::Error.WriteLine('BUILD_PROFILE_READ')
+if ($local -ne [IO.Path]::Combine($PSScriptRoot, 'home', 'AppData', 'Local')) {
     throw 'Build shell escaped its private profile'
 }
 if (-not $env:ProgramFiles -or $env:PSModulePath.Contains('%ProgramFiles%')) {
@@ -63,6 +66,8 @@ for (const entry of ['build.ps1', 'build.bat', 'npm run build']) {
         const image = 'fixture-' + randomUUID();
         const output = join('src-tauri', 'target', 'release', image + '.exe');
         await mkdir(work.path('src-tauri/target/release'), { recursive: true });
+        await mkdir(work.path('scripts/shared'), { recursive: true });
+        await copyFile(shellSetup, work.path('scripts/shared/windows-shell.ps1'));
         await mkdir(work.path('dist'));
         await writeFile(work.path('dist/original'), 'unchanged');
         await writeFile(work.path('package.json'), '{}');
@@ -83,7 +88,6 @@ for (const entry of ['build.ps1', 'build.bat', 'npm run build']) {
           const config = JSON.parse(await readFile(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
           assert.equal(config.build.beforeBuildCommand, entry);
           build = manifest.scripts.build;
-          await mkdir(work.path('scripts'));
           for (const file of build.matchAll(/\bnode (scripts\/[\w.-]+\.mjs)/g)) {
             const name = file[1];
             assert.ok(name);

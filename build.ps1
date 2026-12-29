@@ -3,6 +3,8 @@ param([switch]$StopOnly)
 $OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = "Stop"
 
+. ([IO.Path]::Combine($PSScriptRoot, 'scripts', 'shared', 'windows-shell.ps1'))
+
 $ProjectDir = $PSScriptRoot
 $ExeName = "pyxis-ad-astra.exe"
 $SourceExe = Join-Path $ProjectDir "src-tauri\target\release\$ExeName"

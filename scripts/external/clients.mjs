@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { windowsShellEnvironment } from '../shared/test-shell.mjs';
+import { shellPrelude, windowsShellEnvironment } from '../shared/test-shell.mjs';
 import { invoke } from './process.mjs';
 
 /** @typedef {import('./process.mjs').Launch} Launch */
@@ -121,7 +121,9 @@ export async function hosts({ exe, cwd, env }, project) {
     '-NoProfile',
     '-NonInteractive',
     '-Command',
-    '$OutputEncoding = [Console]::InputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false);' +
+    (await shellPrelude()) +
+      ';' +
+      '$OutputEncoding = [Console]::InputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false);' +
       // Windows PowerShell can start in PSHOME when the working directory contains brackets.
       'Set-Location -LiteralPath $env:PYXIS_CWD -ErrorAction Stop;' +
       '[Console]::In.ReadToEnd() | & $env:PYXIS_EXE ' +

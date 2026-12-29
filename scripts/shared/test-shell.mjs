@@ -1,5 +1,12 @@
-import { mkdir, realpath } from 'node:fs/promises';
+import { mkdir, readFile, realpath } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
+
+export const shellSetup = new URL('./windows-shell.ps1', import.meta.url);
+
+// Only the acceptance processes disable automatic discovery. A missing import must fail in tests.
+export async function shellPrelude() {
+  return "$PSModuleAutoLoadingPreference = 'None';. {\n" + (await readFile(shellSetup, 'utf8')) + '\n}';
+}
 
 // Windows PowerShell resolves known folders from the profile and builds its module search
 // path from machine directories. A sparse environment can fall back to the actual user

@@ -13,7 +13,7 @@
 - `LICENSE`：项目许可文本。
 - `README.md`：应用介绍、安装与使用入口。
 - `build.bat`：Windows 发布命令入口，委托 PowerShell 脚本并返回实际退出码。
-- `build.ps1`：Windows 发布构建及单个可执行文件核对。
+- `build.ps1`：Windows 发布构建、加载内置 PowerShell 模块及单个可执行文件核对。
 - `index.html`：`#app` 挂载点与启动错误呈现容器。
 - `package-lock.json`：前端依赖的固定解析结果。
 - `package.json`：应用依赖及正式开发、检查和构建命令。
@@ -237,7 +237,7 @@
 
 ### Windows 发布与构建版本同步
 
-1. Windows 的 build.ps1 和 build.bat 在清理 dist 前、npm run build 在同步版本前，均强制结束全部 pyxis-ad-astra.exe 进程并复查退出结果，Tauri 通过同一前端构建入口执行。
+1. Windows 构建按当前 PowerShell 安装目录加载 Management 和 Utility。build.ps1 和 build.bat 在清理 dist 前、npm run build 在同步版本前，均强制结束全部 pyxis-ad-astra.exe 进程并复查退出结果。Tauri 使用同一前端构建入口。
 2. build、build:demo 与 npm version 执行同一脚本，按 package.json 的 version 同步 npm 锁文件两处版本及 Rust 主程序清单、锁文件版本，只写入有变化的文件。
 3. Vite 将 package.json 版本注入 `__APP_VERSION__`，Tauri 配置经 `../package.json` 读取应用版本，Rust 经 `CARGO_PKG_VERSION` 读取主程序版本。
 
