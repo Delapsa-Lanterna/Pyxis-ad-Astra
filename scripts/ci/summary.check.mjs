@@ -23,7 +23,19 @@ function job(name, start, seconds, conclusion = 'success') {
 async function exercise(outcome, mode) {
   const work = await TestWorkspace.create(tmpdir(), 'ci-summary');
   return work.run(async (w) => {
-    const current = [job('rust', 0, 80), job('release', 50, 60, outcome), job('check', 110, 7)];
+    const release = job('release', 50, 60, outcome);
+    const compile = release.steps[0];
+    assert.ok(compile);
+    const prepared = new Date(105000).toISOString();
+    compile.started_at = prepared;
+    release.steps.unshift({
+      number: 1,
+      name: 'Run actions/checkout@' + 'a'.repeat(40),
+      started_at: release.started_at,
+      completed_at: prepared,
+      conclusion: 'success',
+    });
+    const current = [job('rust', 0, 80), release, job('check', 110, 7)];
     const api = `
      const prefix='https://api.github.com/repos/Org/Project/actions/';
      globalThis.fetch=async (url,options)=>{
@@ -73,11 +85,12 @@ async function exercise(outcome, mode) {
 test('overlapping jobs use wall time and cumulative time separately and compare the preceding complete run', async () => {
   const { md, status, stderr } = await exercise('success', 'full');
   assert.equal(status, 0, stderr);
-  assert.match(md, /110 s/);
-  assert.match(md, /140 s/);
+  assert.match(md, /1 分 50 秒/);
+  assert.match(md, /2 分 20 秒/);
   assert.match(md, /#138/);
-  assert.match(md, /rust.*80 s.*-15 s.*npm=True, Rust=False/);
-  assert.match(md, /release.*60 s.*\+20 s/);
+  assert.match(md, /rust.*1 分 20 秒.*-15 秒.*npm 命中.*Rust 未命中/);
+  assert.match(md, /release.*1 分 0 秒.*\+20 秒.*Run actions\/checkout.*55 秒/);
+  assert.ok(!md.includes('a'.repeat(40)));
   assert.ok(md.includes('Compile \\| test'));
   assert.doesNotMatch(md, /\/job\/130/);
 });
@@ -87,7 +100,10 @@ test('a failed release keeps the job and failing step link without requiring pre
   assert.equal(status, 1);
   assert.match(stderr, /release.*failure/);
   assert.ok(md.includes('https://github.com/Org/Project/actions/runs/200/job/70#step:2:1'));
-  assert.match(md, /release.*failure/);
+  const overview = md.split('<details>')[0];
+  assert.ok(overview);
+  assert.match(overview, /release.*failure.*#step:2:1.*5 秒/);
+  assert.ok(md.includes('<details>') && md.includes('</details>'));
   assert.doesNotMatch(md, /#138|NaN|undefined/);
 });
 
@@ -98,7 +114,7 @@ test('timing service failures leave check results authoritative including skippe
   assert.match(missing.stderr, /503/);
   const available = await exercise('success', 'history-error');
   assert.equal(available.status, 0, available.stderr);
-  assert.match(available.md, /110 s/);
-  assert.match(available.md, /rust.*80 s/);
+  assert.match(available.md, /1 分 50 秒/);
+  assert.match(available.md, /rust.*1 分 20 秒/);
   assert.match(available.stderr, /403/);
 });

@@ -51,17 +51,22 @@ function seconds(span) {
   if (!span?.started_at || !span.completed_at) return;
   return Math.round((Date.parse(span.completed_at) - Date.parse(span.started_at)) / 1000);
 }
+/** @param {number} value */
+function elapsed(value) {
+  const seconds = Math.abs(value);
+  return (value < 0 ? '-' : '') + (seconds < 60 ? '' : Math.floor(seconds / 60) + ' 分 ') + (seconds % 60) + ' 秒';
+}
 /** @param {Span|undefined} span */
 function duration(span) {
   const value = seconds(span);
-  return value === undefined ? '—' : value + ' s';
+  return value === undefined ? '—' : elapsed(value);
 }
 /** @param {Span|undefined} span @param {Span|undefined} previous */
 function difference(span, previous) {
   const now = seconds(span),
     before = seconds(previous);
   if (now === undefined || before === undefined || span?.conclusion !== 'success' || previous?.conclusion !== 'success') return '—';
-  return (now > before ? '+' : '') + (now - before) + ' s';
+  return (now > before ? '+' : '') + elapsed(now - before);
 }
 /** @param {string} value */
 function cell(value) {
@@ -86,38 +91,54 @@ if (finished.length) {
   const end = Math.max(...finished.map((job) => Date.parse(String(job.completed_at))));
   const total = finished.reduce((sum, job) => sum + (seconds(job) ?? 0), 0);
   lines.push(
-    '本次有计时的 ' +
+    '从第一项开始到最后一项结束共 **' +
+      elapsed(Math.round((end - start) / 1000)) +
+      '**，' +
       finished.length +
-      ' 个作业从开始到结束共用 **' +
-      Math.round((end - start) / 1000) +
-      ' s**，各自用时合计 **' +
-      total +
-      ' s**。汇总作业另计。',
+      ' 个作业累计运行 **' +
+      elapsed(total) +
+      '**。汇总作业另计。',
     '',
   );
 }
 if (previous)
   lines.push(
-    '对照同分支、同触发方式的成功运行 [#' + previous.run.run_number + '](' + base + previous.run.id + ')。仅比较两次都成功的同名项目。',
+    '与同分支、同触发方式的成功运行 [#' + previous.run.run_number + '](' + base + previous.run.id + ') 比较。仅计算两次都成功的同名项目。',
     '',
   );
-lines.push(...warnings, '', '| 作业 | 结果 | 用时 | 变化 | 依赖缓存命中 |', '| --- | --- | ---: | ---: | --- |');
+for (const message of warnings) lines.push(message, '');
+lines.push('| 作业 | 结果 | 用时 | 变化 | 缓存精确命中情况 | 失败或最耗时的步骤 |', '| --- | --- | ---: | ---: | --- | --- |');
 const details = [];
 for (const [name, { result, outputs }] of entries) {
   const job = current.get(name);
   const before = previous?.jobs.get(name);
   const url = base + env.GITHUB_RUN_ID + '/job/' + job?.id;
   const label = job ? '[' + name + '](' + url + ')' : name;
-  lines.push('| ' + [label, result, duration(job), difference(job, before), outputs.cache || '—'].join(' | ') + ' |');
-  if (!job) continue;
-  for (const step of job.steps) {
-    if (step.conclusion === 'skipped') continue;
-    const link = '[' + cell(step.name) + '](' + url + '#step:' + step.number + ':1)';
+  const steps = (job?.steps ?? []).filter((step) => step.conclusion !== 'skipped');
+  const highlight =
+    steps.find((step) => step.conclusion === 'failure') ?? steps.toSorted((a, b) => (seconds(b) ?? 0) - (seconds(a) ?? 0))[0];
+  let focus = '—';
+  for (const step of steps) {
+    const title = cell(step.name.replace(/@[a-f0-9]{40}$/, ''));
+    const link = '[' + title + '](' + url + '#step:' + step.number + ':1)';
+    if (step === highlight) focus = link + ' · ' + duration(step);
     const prior = before?.steps.filter((s) => s.name === step.name);
     const delta = prior?.length === 1 ? difference(step, prior[0]) : '—';
     details.push('| ' + [name, link, step.conclusion ?? '—', duration(step), delta].join(' | ') + ' |');
   }
+  const cache = outputs.cache?.replaceAll('=True', ' 命中').replaceAll('=False', ' 未命中').replaceAll(', ', '，');
+  lines.push('| ' + [label, result, duration(job), difference(job, before), cache || '—', focus].join(' | ') + ' |');
 }
 if (details.length)
-  lines.push('', '### 执行步骤', '', '| 作业 | 步骤 | 结果 | 用时 | 变化 |', '| --- | --- | --- | ---: | ---: |', ...details);
+  lines.push(
+    '',
+    '<details>',
+    '<summary>查看全部 ' + details.length + ' 个步骤</summary>',
+    '',
+    '| 作业 | 步骤 | 结果 | 用时 | 变化 |',
+    '| --- | --- | --- | ---: | ---: |',
+    ...details,
+    '',
+    '</details>',
+  );
 await appendFile(env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n', 'utf8');
