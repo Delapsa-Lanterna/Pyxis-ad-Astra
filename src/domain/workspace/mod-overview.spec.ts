@@ -32,7 +32,8 @@ describe('buildWorkspaceModOverview', () => {
     expect(overview.modName).toBe('Mod 概览');
     expect(overview.modRootText).toBe('未加载');
     expect(overview.coreAvailable).toBe(false);
-    expect(overview.coreResourceText).toContain('未找到');
+    expect(overview.coreResourceText).toContain('未加载');
+    expect(overview.coreResourceText).not.toContain('starsector-core');
     expect(overview.breakdown).toEqual([]);
     expect(overview.tableTotal).toBe(0);
     expect(overview.configTotal).toBe(0);
@@ -71,9 +72,18 @@ describe('buildWorkspaceModOverview', () => {
     expect(overview.breakdown.filter((item) => item.category === 'config')).toHaveLength(4);
   });
 
+  it('points to the game path setting when a standalone Mod has no known game folder', () => {
+    const manifest = { ...manifestFixture(), starsectorRoot: null, coreAvailable: false };
+    const overview = buildWorkspaceModOverview(manifest);
+    expect(overview.coreResourceText).toMatch(/设置.*Starsector 安装路径/);
+    expect(overview.coreResourceText).not.toContain('starsector-core');
+  });
+
   it('reports core absence even when a root path exists', () => {
     const manifest = { ...manifestFixture(), coreAvailable: false };
     const overview = buildWorkspaceModOverview(manifest);
-    expect(overview.coreResourceText).toContain('未找到');
+    expect(overview.coreAvailable).toBe(false);
+    expect(overview.coreResourceText).toContain('D:/games/starsector');
+    expect(overview.coreResourceText).toMatch(/starsector-core.*原版/);
   });
 });

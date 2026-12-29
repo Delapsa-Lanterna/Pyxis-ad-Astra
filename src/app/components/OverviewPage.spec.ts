@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
+import { sessionUpdateFixture } from '@/test/fixtures/write-result';
+import { useProjectStore } from '@/stores/project.store';
+import WorkspaceModOverview from '@/app/components/workspace/WorkspaceModOverview.vue';
 import OverviewPage from '@/app/components/OverviewPage.vue';
 import { nButton } from '@/test/unit/ui-stubs';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -42,7 +45,27 @@ afterEach(() => {
 });
 
 describe('OverviewPage external Mod opening failures', () => {
-  it.each([0, 1])('shows %s actual Mod cards and the exact count while Core is loaded', (count) => {
+  it('lists every counted category and the game path setting for a standalone project', () => {
+    const modRoot = 'M:/mods/test';
+    const workspace = useWorkspaceStore();
+    workspace.registerMod({ modRoot, displayName: 'Example', version: '', status: 'ready' });
+    const manifest = sessionUpdateFixture('current', modRoot).content.manifest;
+    manifest.tableEntitySummaries.shipSystems = 2;
+    manifest.entitySummaries.skins = 3;
+    manifest.entitySummaries.variants = 4;
+    useProjectStore().registerProjectManifest(manifest);
+    workspace.activateModOverview(modRoot);
+    wrapper = mount(WorkspaceModOverview);
+    const cards = wrapper.findAll('.mod-overview-card');
+    expect(cards[0]!.get('strong').text()).toBe('2');
+    expect.soft(cards[0]!.get('p').text()).toContain('战术系统');
+    expect(cards[1]!.get('strong').text()).toBe('7');
+    expect.soft(cards[1]!.get('p').text().split('、')).toEqual(['舰船皮肤', '装配', '势力', '战役']);
+    expect(cards[3]!.get('strong').text()).toBe('不可用');
+    expect(cards[3]!.text()).toContain('Starsector 安装路径');
+  });
+
+  it.each([0, 1])('shows %s actual Mod cards and the exact count while Core is loaded', async (count) => {
     const workspace = useWorkspaceStore();
     workspace.registerMod({ modRoot: 'D:/game/starsector-core', displayName: 'Core', version: '', status: 'ready' });
     workspace.setGameOverview({
@@ -61,7 +84,17 @@ describe('OverviewPage external Mod opening failures', () => {
     expect(wrapper.get('.game-overview-summary').text()).toContain('原版数据可用');
     expect(wrapper.findAll('.overview-mod-card')).toHaveLength(count);
     if (count) expect(wrapper.get('.mod-card-header-value').text()).toBe('Example');
-    else expect(wrapper.get('.game-overview-empty').text()).toContain('没有发现可识别 Mod');
+    else {
+      const empty = wrapper.get('.game-overview-empty');
+      expect(empty.get('h2').text()).toMatch(/未找到.*Mod/);
+      expect(empty.get('p').text()).toMatch(/mods.*mod_info\.json/);
+      await empty
+        .findAll('button')
+        .find((item) => item.text() === '刷新工作区')!
+        .trigger('click');
+      expect(wrapper.emitted('refresh-workspace')).toHaveLength(1);
+      expect(wrapper.emitted('load-mod')).toBeUndefined();
+    }
     expect(workspace.mods.get('D:/game/starsector-core')?.status).toBe('ready');
   });
   it.each([false, true])('dismisses notices until the next detection with game overview %s', async (game) => {

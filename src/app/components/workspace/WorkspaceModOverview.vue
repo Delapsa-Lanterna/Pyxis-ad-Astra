@@ -13,7 +13,7 @@
           tableTotal
         }}</strong>
         <p class="mod-overview-card-description ui-text-description ui-text-reset ui-text-muted ui-text-small">
-          舰船、武器、战机联队、船体插件、工业和技能记录
+          {{ categoryNames('table') }}
         </p>
       </article>
       <article class="mod-overview-card ui-layout-shrink ui-control-border ui-content-surface ui-layout-grid">
@@ -21,7 +21,9 @@
         <strong class="mod-overview-card-value ui-emphasis ui-text-truncate ui-text-wrap ui-text-normal ui-layout-shrink">{{
           configTotal
         }}</strong>
-        <p class="mod-overview-card-description ui-text-description ui-text-reset ui-text-muted ui-text-small">势力与战役配置项</p>
+        <p class="mod-overview-card-description ui-text-description ui-text-reset ui-text-muted ui-text-small">
+          {{ categoryNames('config') }}
+        </p>
       </article>
       <article class="mod-overview-card wide ui-layout-shrink ui-control-border ui-content-surface ui-layout-grid">
         <span class="mod-overview-card-label ui-text-description ui-text-reset ui-text-muted ui-text-small">{{
@@ -41,7 +43,9 @@
           class="mod-overview-card-value wide-value ui-emphasis ui-text-truncate ui-text-wrap ui-text-body ui-text-normal ui-layout-shrink"
           >{{ overview.coreAvailable ? '可用' : '不可用' }}</strong
         >
-        <p class="mod-overview-card-description ui-text-description ui-text-reset ui-text-muted ui-text-small">{{ coreResourceText }}</p>
+        <p class="mod-overview-card-description ui-text-description ui-text-reset ui-text-muted ui-text-small ui-text-wrap">
+          {{ coreResourceText }}
+        </p>
       </article>
     </div>
     <div class="mod-overview-breakdown ui-layout-clip ui-control-border ui-layout-grid ui-content-surface">
@@ -67,6 +71,12 @@ const modName = computed(() => overview.value.modName);
 const modVersion = computed(() => overview.value.modVersion);
 const coreResourceText = computed(() => overview.value.coreResourceText);
 const breakdown = computed(() => overview.value.breakdown);
+function categoryNames(category: 'table' | 'config') {
+  return breakdown.value
+    .filter((item) => item.category === category)
+    .map((item) => item.label)
+    .join('、');
+}
 const tableTotal = computed(() => overview.value.tableTotal);
 const configTotal = computed(() => overview.value.configTotal);
 </script>

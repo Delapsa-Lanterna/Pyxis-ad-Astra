@@ -54,8 +54,10 @@ function overviewBreakdown(manifest: ProjectManifest): WorkspaceModOverviewBreak
 }
 
 function coreResourceText(manifest: ProjectManifest | null | undefined): string {
-  if (!manifest?.coreAvailable) return '找不到 starsector-core，无法读取原版贴图、字段和引用内容';
-  return manifest.starsectorRoot ? gameCoreDirectoryPath(manifest.starsectorRoot) : '已找到 starsector-core';
+  if (!manifest) return 'Mod 尚未加载';
+  if (!manifest.starsectorRoot) return '未找到游戏目录，请在设置中指定 "Starsector 安装路径"。';
+  const path = gameCoreDirectoryPath(manifest.starsectorRoot);
+  return manifest.coreAvailable ? path : `找不到 ${path}，无法读取原版资源。请检查设置中的安装路径。`;
 }
 
 function totalByCategory(items: WorkspaceModOverviewBreakdownItem[], category: WorkspaceModOverviewBreakdownItem['category']): number {
