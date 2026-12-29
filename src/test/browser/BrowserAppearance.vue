@@ -1,5 +1,5 @@
 <template>
-  <div class="browser-appearance ui-control-row" aria-label="夹具外观">
+  <div class="browser-appearance ui-control-row" role="group" aria-label="演示外观">
     <NSwitch
       aria-label="主题明暗"
       :value="settings.theme === 'dark'"

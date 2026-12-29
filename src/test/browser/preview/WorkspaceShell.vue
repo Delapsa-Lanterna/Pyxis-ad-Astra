@@ -1,7 +1,7 @@
 <template>
   <main class="browser-workspace-shell browser-chrome" :style="appearanceStyle">
     <BrowserHeader :title="demo ? '浏览器演示' : '测试工作区'">
-      <template v-if="demo" #status>编辑仅在当前页面会话保留，刷新后恢复样本。</template>
+      <template v-if="demo" #status>修改只在当前页面有效，刷新后恢复样本。</template>
       <details v-if="!demo" class="workbench-menu">
         <summary>打开子窗口</summary>
         <div class="workbench-menu-panel">

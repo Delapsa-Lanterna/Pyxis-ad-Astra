@@ -53,6 +53,10 @@ await runBrowser('preview', values, async ({ newPage, artifacts }) => {
     const entries = /** @type {{id: string}[]} */ (Reflect.get(globalThis, 'browserWorkspaceEntries'));
     return entries.filter(({ id }) => id.startsWith('navigation-table:')).map(({ id }) => id.slice('navigation-table:'.length));
   });
+  if (values.production) {
+    assert.match(await page.locator('.workbench-identity output').innerText(), /修改.*刷新.*恢复样本/);
+    await page.getByRole('group', { name: '演示外观' }).getByRole('switch', { name: '主题明暗' }).waitFor();
+  }
   const inventory = await page.evaluate(() => {
     const workspace = Reflect.get(globalThis, 'browserWorkspace');
     return workspace.projects.map(
@@ -114,6 +118,27 @@ await runBrowser('preview', values, async ({ newPage, artifacts }) => {
     }
   const polaris = inventory.find((/** @type {{id:string}} */ project) => project.id === 'Polaris_Prime');
   assert.ok(polaris);
+  // These are product names, independent of schema translations. Verify the deployed UI as well as the raw CSV keys.
+  for (const table of ['ships', 'weapons'])
+    await check('Tags and Hints in ' + table, async () => {
+      await open({ view: 'table', mod: polaris.id, table });
+      for (const [key, label] of /** @type {const} */ ([
+        ['tags', 'Tags 标签'],
+        ['hints', 'Hints 提示'],
+      ])) {
+        const header = main().locator('[data-header-key="' + key + '"]');
+        await header.scrollIntoViewIfNeeded();
+        await page.mouse.move(1, 1);
+        assert.equal(await header.locator('.csv-th-label').textContent(), label);
+        await header.hover();
+        const tooltip = main().getByRole('tooltip').filter({ hasText: key });
+        await tooltip.waitFor();
+        assert.equal((await tooltip.innerText()).split('\n')[0], key);
+      }
+      await main().getByRole('button', { name: '选择搜索项', exact: true }).click();
+      await main().locator('.n-dropdown-option').getByText('Tags 标签', { exact: true }).click();
+      assert.equal(await main().getByRole('textbox', { name: '搜索表格', exact: true }).getAttribute('placeholder'), '搜索 Tags 标签');
+    });
   await check('CSV ID, row and last column', async () => {
     const table = polaris.tables.find((/** @type {{table:string}} */ entry) => entry.table === 'ships');
     const row = table.rows.find((/** @type {{data:Record<string,string>}} */ entry) => entry.data.id === 'PLSP_blazar');

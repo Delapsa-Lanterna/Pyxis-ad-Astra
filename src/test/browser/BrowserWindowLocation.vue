@@ -377,7 +377,7 @@ onMounted(() => {
     window.addEventListener('focus', focus);
     document.addEventListener('focusin', focus);
     focus();
-  })().catch((error) => feedback.error(error, '初始化链接定位失败'));
+  })().catch((error) => feedback.error(error, '无法打开链接指向的内容'));
 });
 onScopeDispose(() => {
   disposed = true;

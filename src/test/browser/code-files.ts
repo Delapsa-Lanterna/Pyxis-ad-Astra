@@ -79,7 +79,8 @@ export function browserDeployPath(project: WorkspaceProject, relative: string) {
   const { modRoot } = project.manifest;
   const disk = browserDisk(project.manifest.modRoot, project.textFiles, project.directories, project.jars);
   const target = browserPaths(disk, modRoot).path(relative);
-  if (disk.directories.has(target) || disk.images.has(target) || disk.audio.has(target)) throw new Error('请选择本项目的加载目标');
+  if (disk.directories.has(target) || disk.images.has(target) || disk.audio.has(target))
+    throw new Error('部署目标必须是 JAR 文件，请检查这条路径是否已被占用');
   return target;
 }
 

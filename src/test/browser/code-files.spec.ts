@@ -55,15 +55,40 @@ describe('project file operations', () => {
     const { sessionId, modRoot } = project.manifest;
     const revision = project.history.revision;
     const write = save('deploy_java_artifact', { sessionId, modRoot, artifact, target, baseVersions: [project.version(path)] });
-    await expect(write).rejects.toThrow('加载目标');
+    await expect(write).rejects.toThrow(/主 JAR.*mod_info\.json.*jars/);
     expect(project.textFiles.get(path)).toBe(text);
     expect(project.jars.has(path)).toBe(false);
     expect(project.history.revision).toBe(revision);
-    await expect(workspace.invoke(label, 'preview_java_deployment', { target, artifact })).rejects.toThrow('加载目标');
+    await expect(workspace.invoke(label, 'preview_java_deployment', { target, artifact })).rejects.toThrow(/主 JAR.*mod_info\.json.*jars/);
     expect((await run({ kind: 'read' })).deployTargets).toEqual(['lib/main.JAR']);
     await expect(workspace.invoke(label, 'preview_java_deployment', { target: 'lib/main.JAR', artifact })).resolves.toMatchObject({
       declared: true,
     });
+  });
+
+  it('distinguishes a declared folder from an undeclared deployment target', async () => {
+    const { workspace, label, root, project } = await fixture();
+    const target = 'lib/occupied.jar';
+    const content = root + '/' + target + '/keep.txt';
+    project.manifest.modInfo!.jars = [target];
+    project.textFiles.set(content, 'keep');
+    const version = project.history.revision;
+    await expect(workspace.invoke(label, 'inspect_java_deployment', { target })).rejects.toThrow(/部署目标.*JAR 文件/);
+    expect(project.textFiles.get(content)).toBe('keep');
+    expect(project.jars.has(root + '/' + target)).toBe(false);
+    expect(project.history.revision).toBe(version);
+  });
+
+  it('keeps the missing Gradle explanation in sync with the sample project', async () => {
+    const { workspace, label, root, project } = await fixture();
+    const run = (action: JavaProjectAction) => workspace.invoke(label, 'java_project', { action }) as Promise<JavaProjectSnapshot>;
+    const { settings } = await run({ kind: 'read' });
+    const gradle = { kind: 'save', settings: { ...settings, buildMode: 'gradle' } } as const;
+    project.textFiles.delete(root + '/build.gradle');
+    expect(await run(gradle)).toMatchObject({ gradle: null, gradleError: { code: 'java_project.gradle_missing' } });
+    project.textFiles.set(root + '/build.gradle', '');
+    expect(await run({ kind: 'read' })).toMatchObject({ gradle: { source: 'wrapper' }, gradleError: null });
+    expect(await run({ kind: 'save', settings })).toMatchObject({ gradle: null, gradleError: null });
   });
 
   it('retains the last valid settings when a non-JAR primary path is submitted', async () => {
@@ -122,7 +147,9 @@ describe('project file operations', () => {
       (await run({ kind: 'build', tasks: [], arguments: [], online: false, configuration: initial.configuration! })).build!.artifacts[0]!;
     expect(await inspect()).toMatchObject({ bytes: 0, declared: false, previous: null, history: [], target: { path, fingerprint: null } });
     await expect(workspace.invoke('main', 'inspect_java_deployment', { target })).rejects.toThrow('当前项目');
-    await expect(workspace.invoke(label, 'inspect_java_deployment', { target: 'other.jar' })).rejects.toThrow('加载目标');
+    await expect(workspace.invoke(label, 'inspect_java_deployment', { target: 'other.jar' })).rejects.toThrow(
+      /主 JAR.*mod_info\.json.*jars/,
+    );
     const first = await build(),
       capture = await review(first.id);
     const installed = await deploy(capture);

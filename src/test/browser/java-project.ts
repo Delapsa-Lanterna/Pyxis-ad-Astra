@@ -70,7 +70,12 @@ export function createJavaProjectPreview() {
       entry.settings = action.settings;
     }
     entry.mode = root.endsWith('starsector-core') ? 'core' : entry.settings.buildMode;
-    if (entry.mode === 'gradle' && project.textFiles.has(root + '/build.gradle')) {
+    const hasWrapper = entry.mode === 'gradle' && project.textFiles.has(root + '/build.gradle');
+    entry.gradleError =
+      entry.mode === 'gradle' && !hasWrapper
+        ? { code: 'java_project.gradle_missing', message: '浏览器样本没有 Gradle Wrapper', location: null }
+        : null;
+    if (hasWrapper) {
       entry.gradle = { path: root + '/gradlew.bat', source: 'wrapper' };
       entry.buildFiles = [root + '/build.gradle'];
       entry.sources = [];
@@ -78,6 +83,10 @@ export function createJavaProjectPreview() {
         { path: ':inspectAssets', group: 'assets', description: 'Inspect project assets' },
         { path: ':tools:writeIndex', group: null, description: 'Write an asset index' },
       ];
+    } else {
+      entry.gradle = null;
+      entry.buildFiles = [];
+      entry.tasks = [];
     }
     if (action.kind === 'save') {
       entry.phase = 'succeeded';
@@ -136,7 +145,7 @@ export function createJavaProjectPreview() {
   }
   function inspect(project: WorkspaceProject, target: string): JavaDeployState {
     const entry = run(project, { kind: 'read' });
-    if (!entry.deployTargets.includes(target)) throw new Error('请选择本项目的加载目标');
+    if (!entry.deployTargets.includes(target)) throw new Error('请选择主 JAR 或 mod_info.json 的 jars 数组中列出的文件');
     const path = browserDeployPath(project, target);
     const writes = project.history.undoStack;
     let last = writes.length - 1;

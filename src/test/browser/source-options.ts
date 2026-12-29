@@ -174,7 +174,7 @@ function blueprintNames(groups: Group[], group: Group) {
         if (typeof tag !== 'string' || entries.has(tag)) continue;
         const value = tag.trim().toLowerCase();
         if (value.startsWith(id.trim().toLowerCase() + '_') && value.endsWith('_bp'))
-          entries.set(tag, { label: name + '蓝图', description: '由势力 ' + name + ' 推导的蓝图标签。' });
+          entries.set(tag, { label: name + '蓝图', description: '根据势力 ' + name + ' 的配置生成的蓝图标签。' });
       }
     }
   }
