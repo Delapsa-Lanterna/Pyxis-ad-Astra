@@ -6,7 +6,7 @@ import { TestWorkspace } from '../shared/test-workspace.mjs';
 import { output as javaOutput } from '../java-analysis/runtime.mjs';
 import { executable, cacheDirectory, desktopConfiguration, root } from './config.mjs';
 import { fileHash, reserveReport, scriptFingerprints } from '../shared/test-output.mjs';
-import { createTestRun } from '../shared/test-report.mjs';
+import { createTestRun, failureLines } from '../shared/test-report.mjs';
 import { startDesktop } from './runtime.mjs';
 import { prepareSample } from './sample.mjs';
 import { desktopCases } from './cases/registry.mjs';
@@ -191,12 +191,7 @@ export async function runDesktop(port) {
       nativeDesktops: resources.desktops,
       pass: errors.length === 0 && resources.released && checks.every((check) => check.pass) && runs.every((run) => run.pass),
     };
-    if (!report.pass) {
-      for (const check of checks) if (!check.pass) console.error('Failed desktop check: ' + check.name);
-      for (const run of runs) if (!run.pass) console.error('Failed desktop measurement: ' + run.scenario);
-      if (!resources.released) console.error('Desktop resources were not released');
-      for (const message of errors) console.error(message);
-    }
+    if (!report.pass) for (const line of failureLines(report)) console.error(line);
     await output.finish(report);
     console.log(JSON.stringify({ output: output.path, pass: report.pass, checks: checks.length, resourcesReleased: resources.released }));
     process.exitCode = report.pass ? 0 : 1;

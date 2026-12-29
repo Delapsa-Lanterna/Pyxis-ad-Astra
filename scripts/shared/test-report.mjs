@@ -21,6 +21,23 @@ export function createTestRun(input) {
 }
 
 /** @param {TestReport} report */
+export function failureLines(report) {
+  const lines = [];
+  for (const check of report.checks) if (!check.pass) lines.push('Failed ' + report.kind + ' check: ' + JSON.stringify(check));
+  for (const run of report.runs) {
+    if (run.pass) continue;
+    lines.push('Failed ' + report.kind + ' measurement: ' + run.scenario + ' ' + JSON.stringify(run.parameters));
+    for (const sample of run.samples) {
+      const label = sample.phase + ' ' + sample.iteration + ': ';
+      if (sample.error) lines.push(label + sample.error);
+      for (const check of sample.assertions) if (!check.pass) lines.push(label + JSON.stringify(check));
+    }
+  }
+  if (!report.resourcesReleased) lines.push(report.kind + ' resources were not released');
+  return [...lines, ...report.errors];
+}
+
+/** @param {TestReport} report */
 export function markdown(report) {
   const lines = [
     '# 测试报告',

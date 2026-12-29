@@ -1,4 +1,5 @@
 import { chromium } from 'playwright';
+import { failureLines } from '../shared/test-report.mjs';
 import { reserveReport, scriptFingerprints } from '../shared/test-output.mjs';
 
 /**
@@ -121,7 +122,9 @@ export async function runBrowser(kind, options, operation) {
       errors.push('Browser release: ' + String(error));
     }
     const pass = errors.length === 0 && released && result.runs.every((run) => run.pass) && result.checks.every((check) => check.pass);
-    await output.finish({ ...result, kind, pass, errors, resourcesReleased: released, scripts });
+    const report = { ...result, kind, pass, errors, resourcesReleased: released, scripts };
+    if (!pass) for (const line of failureLines(report)) console.error(line);
+    await output.finish(report);
     console.log(
       JSON.stringify({ output: output.path, pass, runs: result.runs.length, checks: result.checks.length, resourcesReleased: released }),
     );

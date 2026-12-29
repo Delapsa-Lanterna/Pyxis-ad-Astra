@@ -66,11 +66,11 @@ async function runPath(pathForm) {
     const child = spawn(command, args, { env: environment, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '',
       stderr = '';
-    child.stdout.on('data', (data) => {
+    child.stdout.setEncoding('utf8').on('data', (data) => {
       stdout += data;
       if (display) process.stdout.write(data);
     });
-    child.stderr.on('data', (data) => {
+    child.stderr.setEncoding('utf8').on('data', (data) => {
       stderr += data;
       if (display) process.stderr.write(data);
     });
@@ -147,7 +147,7 @@ if ($n -eq 0 -or $n -ge 32768) { throw [ComponentModel.Win32Exception]::new([Run
     if (!binaries) {
       const built = await run(
         'cargo',
-        ['test', '--locked', '--manifest-path', 'src-tauri/Cargo.toml', '--no-run', '--message-format', 'json'],
+        ['test', '--locked', '--manifest-path', 'src-tauri/Cargo.toml', '--no-run', '--message-format', 'json-render-diagnostics'],
         false,
       );
       if (built.exitCode) throw new Error(built.stderr);
@@ -217,7 +217,12 @@ if ($n -eq 0 -or $n -ge 32768) { throw [ComponentModel.Win32Exception]::new([Run
         testsExitCode = 1;
       }
     }
-    if (workspaces.some((entry) => entry.errors.length)) testsExitCode = 1;
+    if (failure) console.error('Rust tests (' + pathForm + '): ' + failure);
+    for (const entry of workspaces)
+      for (const message of entry.errors) {
+        console.error('Rust cleanup (' + pathForm + ') ' + entry.test + ': ' + message);
+        testsExitCode ||= 1;
+      }
     const status = testsExitCode ? 'failed' : unavailable.length ? 'incomplete' : 'passed';
     const exitCode = testsExitCode || (values.strict && unavailable.length ? 1 : 0);
     const report = {

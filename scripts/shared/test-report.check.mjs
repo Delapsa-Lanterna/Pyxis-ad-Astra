@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { markdown, createTestRun } from './test-report.mjs';
+import { markdown, createTestRun, failureLines } from './test-report.mjs';
 import { rotation, compare } from './sample-statistics.mjs';
 
 test('balances two and three comparison groups by rotating the first group', () => {
@@ -85,4 +85,44 @@ test('reports completed samples, raw failures and resource state together', () =
   });
   for (const value of ['24', '1234', 'Sample interrupted', 'Window release', 'Transport failed', 'entries'])
     assert.ok(readable.includes(value));
+});
+
+test('only failed operations and samples reach the console with their observed values and original errors', () => {
+  const run = report(12);
+  run.samples.push({
+    iteration: 1,
+    phase: 'measurement',
+    metrics: {},
+    error: 'write failed',
+    assertions: [
+      { name: 'unchanged', pass: true },
+      { name: 'saved', expected: 12, actual: 0, pass: false },
+    ],
+  });
+  const lines = failureLines({
+    kind: 'testbed',
+    pass: false,
+    resourcesReleased: false,
+    checks: [
+      { name: 'read', pass: true },
+      { name: 'restore', pass: false },
+    ],
+    runs: [report(1), createTestRun(run)],
+    errors: ['browser disconnected'],
+  });
+  const log = lines.join('\n');
+  for (const detail of [
+    'restore',
+    'weapons',
+    'measurement 1',
+    'write failed',
+    'saved',
+    '"expected":12',
+    '"actual":0',
+    'resources',
+    'browser disconnected',
+  ])
+    assert.ok(log.includes(detail), log);
+  assert.doesNotMatch(log, /unchanged|read/);
+  assert.deepEqual(failureLines({ kind: 'desktop', pass: true, resourcesReleased: true, runs: [report(3)], checks: [], errors: [] }), []);
 });

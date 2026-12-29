@@ -79,3 +79,37 @@ for (const [scenario, forms, code] of /** @type {const} */ ([
       for (const report of reports) await assert.rejects(access(report.testRoot), { code: 'ENOENT' });
     });
   });
+
+test('a compiler failure names the source and path group in the log even after the runner is gone', async () => {
+  const work = await TestWorkspace.create(tmpdir(), 'rust-compile');
+  await work.run(async () => {
+    await mkdir(work.path('src-tauri/src'), { recursive: true });
+    await writeFile(work.path('src-tauri/Cargo.toml'), '[package]\nname = "ci_probe"\nversion = "0.0.1"\nedition = "2021"\n');
+    await writeFile(work.path('src-tauri/Cargo.lock'), 'version = 4\n\n[[package]]\nname = "ci_probe"\nversion = "0.0.1"\n');
+    await writeFile(work.path('src-tauri/src/lib.rs'), 'compile_error!("expected compiler diagnostic");\n');
+    const run = spawnSync(process.execPath, [resolve('scripts/test-rust.mjs'), '--all-paths'], {
+      cwd: work.root,
+      windowsHide: true,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        CARGO_NET_OFFLINE: 'true',
+        CARGO_TARGET_DIR: work.path('build'),
+        TEMP: work.root,
+        TMP: work.root,
+        TMPDIR: work.root,
+      },
+    });
+    assert.equal(run.status, 1, run.stderr);
+    const reports = run.stdout.split(/\r?\n/).filter((line) => line.startsWith('{"status"'));
+    assert.equal(reports.length, 1, run.stdout);
+    const report = JSON.parse(await readFile(JSON.parse(reports.join('')).report, 'utf8'));
+    assert.equal(report.status, 'failed');
+    assert.equal(report.pathForm, 'Long');
+    assert.ok(report.commands.some((/** @type {{exitCode:number}} */ command) => command.exitCode === 101));
+    assert.match(run.stderr, /Long[\s\S]*expected compiler diagnostic/);
+    assert.match(run.stderr, /src[\\/]lib\.rs:1/);
+    assert.match(report.failure, /expected compiler diagnostic/);
+    await assert.rejects(access(report.testRoot), { code: 'ENOENT' });
+  });
+});

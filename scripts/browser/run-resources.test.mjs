@@ -103,6 +103,7 @@ test('an unmatched performance selection fails with an explicit report', async (
     const output = root.path('empty.json');
     await assert.rejects(execute(process.execPath, ['scripts/browser/testbed.mjs', '--scene', 'settings', '--output', output]), {
       code: 1,
+      stderr: /没有匹配的性能项目.*settings/,
     });
     const report = /** @type {{pass:boolean, errors:string[]}} */ (JSON.parse(await readFile(output, 'utf8')));
     assert.equal(report.pass, false);
@@ -128,7 +129,7 @@ test('browser connection failures retain reports without changing the test works
         '--output',
         output,
       ]),
-      { code: 1 },
+      { code: 1, stderr: /ERR_UNSAFE_PORT|ERR_CONNECTION_REFUSED/ },
     );
     const report = /** @type {{pass:boolean, errors:string[]}} */ (JSON.parse(await readFile(output, 'utf8')));
     assert.equal(report.pass, false);
