@@ -1,6 +1,7 @@
 import { parseArgs } from 'node:util';
 import { resolve, join } from 'node:path';
-import { stat, readFile } from 'node:fs/promises';
+import { stat, readFile, realpath } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { TestWorkspace } from '../shared/test-workspace.mjs';
 import { output as javaOutput } from '../java-analysis/runtime.mjs';
 import { executable, cacheDirectory, desktopConfiguration, root } from './config.mjs';
@@ -137,7 +138,12 @@ export async function runDesktop(port) {
         ...(options.suite === 'external' ? ['scripts/external'] : []),
       ]),
     };
-    work = await TestWorkspace.create(join(cacheDirectory, 'workspaces'), 'run');
+    // The desktop runs under a standard token even on an elevated Windows runner.
+    // Its writes must not depend on permissions inherited from the checkout.
+    work =
+      options.suite === 'external'
+        ? await TestWorkspace.create(await realpath(tmpdir()), 'pyxis-desktop')
+        : await TestWorkspace.create(join(cacheDirectory, 'workspaces'), 'run');
     const fixture = await prepareSample(work, options.suite === 'workspace-opening' ? undefined : options.mod, options.count);
     result = await scenario.run({ launch, close, fixture, check, options, artifacts: output.artifacts, runs });
   } catch (error) {

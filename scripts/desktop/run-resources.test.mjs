@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { readFile, readdir, access, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, readdir, access, realpath, writeFile, mkdir } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
@@ -289,6 +289,34 @@ test('desktop failures identify the exact check and cause in the job log before 
     assert.equal(report.checks[0].pass, true);
     assert.equal(report.checks[1].pass, false);
     assert.match(report.errors[0], /receipt mismatch/);
+  } finally {
+    await work.close();
+  }
+});
+
+test('the unelevated desktop and external clients share a writable sample under the user temp directory', async () => {
+  const work = await TestWorkspace.create(tmpdir(), 'desktop-profile');
+  try {
+    const output = work.path('report.json');
+    const script = `
+      import { desktopCases } from './scripts/desktop/cases/registry.mjs';
+      import { runDesktop } from './scripts/desktop/run.mjs';
+      desktopCases.external.run = async ({fixture}) => ({sample:fixture.game});
+      await runDesktop();
+    `;
+    const prepared = await execute(
+      process.execPath,
+      ['--input-type=module', '-e', script, '--', '--suite', 'external', '--exe', process.execPath, '--output', output],
+      {
+        env: { ...process.env, TMPDIR: work.root, TEMP: work.root, TMP: work.root },
+      },
+    );
+    assert.equal(prepared.stderr, '');
+    const report = JSON.parse(await readFile(output, 'utf8'));
+    assert.equal(report.pass, true);
+    assert.equal(resolve(report.sample, '../..'), await realpath(work.root));
+    await absent(report.sample);
+    assert.equal(report.resourcesReleased, true);
   } finally {
     await work.close();
   }
