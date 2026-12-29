@@ -47,11 +47,13 @@ test('release CI consumes the pinned JDK and dependencies and requires both clie
     'PYXIS_MCP_SDK_ROOT',
     '@modelcontextprotocol/sdk@',
     '@modelcontextprotocol/client@',
-    'npm run test:external',
+    'npm run ci:base',
     'npm run build:desktop',
     'npm run test:desktop -- --suite external --isolated-desktop',
   ])
     assert.ok(check.includes(marker), marker);
+  const { scripts } = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'));
+  assert.match(scripts['ci:base'], /npm run tauri -- build --no-bundle && npm run test:external && git diff --check$/);
   assert.match(workflow, /actions\/upload-artifact@[\da-f]{40}/);
   assert.match(workflow, /path: src-tauri\/target\/java-analysis\/jdt-dependencies\.zip/);
   assert.match(check, /needs: java-analysis/);

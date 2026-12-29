@@ -94,7 +94,7 @@
 4. 架构入口对真实仓库执行全部正式规则。
 5. 展示与标识符入口完成所属检查。
 6. typecheck 依次检查应用、单元测试、Vite 配置、工程脚本、浏览器脚本、桌面脚本、外部接口脚本与审计工具。
-7. 完整 CI 由 typecheck:tools 检查测试和工具，由 Tauri 的前端构建入口检查应用并交付打包资源。
+7. `ci:full` 依次执行 `ci:java-analysis` 和 `ci:base`。GitHub 作业按同一顺序调用这两个入口。Java 专项在临时目录重建并比对已提交的四份宿主资源，逐项确认 JVM 和应用集成测试已执行，将核验后的离线依赖包交给基础检查。基础检查由 typecheck:tools 检查测试和工具，由 Tauri 的前端构建入口检查应用并交付打包资源。
 8. 发布程序验收使用 `JAVA_PROJECT_TEST_JAVA` 和 `JAVA_ANALYSIS_TEST_JAVA` 指向同一 JDK，消费 Java 专项作业核验的依赖包和 `PYXIS_MCP_SDK_ROOT` 下独立安装的两代官方客户端。CLI 由 Node、Python、两代 PowerShell 和 cmd 调用，桌面协作在独立测试版本中验收。
 9. 外部接口验收分别报告已执行、未选中和环境受限。已选中的能力受限时返回失败，完整验收要求全部执行。
 

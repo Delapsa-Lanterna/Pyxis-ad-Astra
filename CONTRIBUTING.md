@@ -70,19 +70,14 @@ npm.cmd run test:desktop -- --suite external --isolated-desktop
 
 ## 提交前检查
 
-提交前请运行与改动范围相符的检查。跨层改动默认使用以下完整集合：
+日常开发按改动范围选择检查。发布前运行 `npm.cmd run ci:full`，按顺序执行以下两组检查。GitHub Actions 在两个作业中使用相同入口，随后用独立测试版验收桌面协作。
 
-```powershell
-npm.cmd run format:check
-npm.cmd run lint
-npm.cmd run lint:rust
-npm.cmd run lint:checks
-npm.cmd run typecheck
-npm.cmd run test
-npm.cmd run test:rust
-npm.cmd run test:checks
-npm.cmd run build
-```
+| 命令                           | 用途                                                                                                              |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `npm.cmd run ci:java-analysis` | 用指定的 JDK 17 和 Maven 在临时目录重建 Java 宿主，核对已提交的资源，运行分析、编译和产物测试，并生成离线依赖包。 |
+| `npm.cmd run ci:base`          | 执行格式、静态检查、类型检查、各类测试、发布构建和 CLI 与 MCP 验收。单独运行时需要已核验的离线依赖包。            |
+
+运行 `ci:full` 或 `ci:base` 前，按上文的桌面、CLI 与 MCP 验收说明准备 `JAVA_PROJECT_TEST_JAVA` 和 `PYXIS_MCP_SDK_ROOT`，并保存所有已打开的草稿。Java 资源有意变更时，先运行 `npm.cmd run build:java-analysis`，核对后将资源和源码一起提交。
 
 涉及交互、主题、文件保存或游戏目录的改动，请结合真实 Mod 和 GUI 验证，并在 Pull Request 中分别说明自动化检查与手动验证结果。
 

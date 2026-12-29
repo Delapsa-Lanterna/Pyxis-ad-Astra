@@ -34,34 +34,7 @@ jobs:
           toolchain: ${{ steps.rust-toolchain.outputs.version }}
           components: rustfmt, clippy, rust-src
       - run: npm ci
-      - run: npm run build:java-analysis
-      - name: Verify checked-in Java analysis resources
-        run: git diff --exit-code HEAD -- src-tauri/java-analysis/resources/engine.jar src-tauri/java-analysis/resources/launcher.jar src-tauri/java-analysis/resources/builtin.json src-tauri/java-analysis/resources/catalog.json
-      - run: npm run check:java-analysis
-      - name: Test live Java runtime lifecycle
-        shell: pwsh
-        run: |
-          $env:JAVA_ANALYSIS_TEST_JAVA = Join-Path $env:JAVA_HOME 'bin/java.exe'
-          cargo test --manifest-path src-tauri/Cargo.toml -p pyxis-java-analysis --test runtime -- --include-ignored
-      - name: Test application Java analysis infrastructure
-        shell: pwsh
-        run: |
-          $env:JAVA_ANALYSIS_TEST_JAVA = Join-Path $env:JAVA_HOME 'bin/java.exe'
-          cargo test --manifest-path src-tauri/Cargo.toml -p pyxis-ad-astra services::java_analysis::tests::live_adapter_routes_configuration_diagnostics_and_shutdown -- --exact --ignored
-      - name: Test Java bindings and build publication in independent processes
-        shell: pwsh
-        run: |
-          $env:JAVA_ANALYSIS_TEST_JAVA = Join-Path $env:JAVA_HOME 'bin/java.exe'
-          $env:JAVA_PROJECT_TEST_JAVA = $env:JAVA_ANALYSIS_TEST_JAVA
-          foreach ($case in @(
-            'services::project::write::config_entity::mission_java_tests::live_mission_java_rename_compiles_in_the_new_package_with_the_original_encoding',
-            'services::java_analysis::headless::tests::live_headless_queries_use_jdt_bindings_utf16_and_fresh_source_versions',
-            'services::java_project::headless::tests::live_headless_build_uses_the_selected_jdk_and_preserves_the_last_successful_jar',
-            'services::java_project::headless::tests::a_failure_after_publication_keeps_the_recorded_build_and_its_jar_together'
-          )) {
-            cargo test --locked --manifest-path src-tauri/Cargo.toml -p pyxis-ad-astra --lib $case -- --exact --ignored
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          }
+      - run: npm run ci:java-analysis
       - name: Share verified JDT dependencies with release acceptance
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -114,53 +87,17 @@ jobs:
           name: jdt-dependencies
           path: src-tauri/target/java-analysis
 
-      - name: Format check
-        run: npm run format:check
-
-      - name: ESLint full check
-        run: npm run lint:full
-
-      - name: Architecture, styles, identifier length and encoding checks
-        run: npm run lint:checks
-
-      - name: Typecheck tests and tools
-        run: npm run typecheck:tools
-
-      - name: Checker tests
-        run: npm run test:checks
-
-      - name: Test file resource lifecycle
+      - name: Run base checks and release acceptance
+        shell: pwsh
         env:
           PYXIS_TEST_USER_DESKTOP: '1'
-        run: npm run test:resources
-
-      - name: Frontend tests
-        run: npm run test
-
-      - name: Rust clippy
-        run: npm run lint:rust
-
-      - name: Rust tests (long paths)
-        run: ./scripts/test-rust-paths.ps1 -PathForm Long
-
-      - name: Rust tests (8.3 short paths)
-        run: ./scripts/test-rust-paths.ps1 -PathForm Short
-
-      - name: Rust tests (paths beyond 260 characters)
-        run: ./scripts/test-rust-paths.ps1 -PathForm Beyond260
-
-      - name: Tauri build and version alignment
-        run: npm run tauri -- build --no-bundle
-
-      - name: Exercise CLI and MCP through the release executable
-        shell: pwsh
         run: |
           $env:JAVA_PROJECT_TEST_JAVA = Join-Path $env:JAVA_HOME 'bin/java.exe'
           $env:JAVA_ANALYSIS_TEST_JAVA = $env:JAVA_PROJECT_TEST_JAVA
           $env:PYXIS_MCP_SDK_ROOT = Join-Path $env:RUNNER_TEMP ('pyxis-sdk-' + [guid]::NewGuid())
           npm install --prefix $env:PYXIS_MCP_SDK_ROOT --ignore-scripts --no-save --package-lock=false --no-fund --no-audit '@modelcontextprotocol/sdk@1.32.3' '@modelcontextprotocol/client@2.6.0'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          npm run test:external
+          npm run ci:base
 
       - name: Build the isolated desktop test executable
         run: npm run build:desktop

@@ -3,10 +3,10 @@ import { dirname, join, relative } from 'node:path';
 import { parseArgs } from 'node:util';
 import { root, component, output, resources, files, writeJson, sha256, run, javaTool, mavenArguments, versions } from './runtime.mjs';
 
-const { values } = parseArgs({ options: { 'dry-run': { type: 'boolean' }, cache: { type: 'string' } } });
+const { values } = parseArgs({ options: { 'dry-run': { type: 'boolean' }, cache: { type: 'string' }, verify: { type: 'boolean' } } });
 const cache = values.cache ?? join(output, 'cache/maven');
 if (values['dry-run']) {
-  console.log(JSON.stringify({ component, output, resources, java: javaTool('java'), cache }));
+  console.log(JSON.stringify({ component, output, resources, java: javaTool('java'), cache, verify: values.verify }));
 } else {
   const env = { ...process.env, JAVA_HOME: process.env.AST_JDK ?? process.env.JAVA_HOME };
   // Maven embeds the POM and resource bytes. Stage LF inputs even when Git considers an older CRLF checkout clean.
@@ -92,20 +92,22 @@ if (values['dry-run']) {
     artifacts,
     bundles,
   };
-  await mkdir(resources, { recursive: true });
+  // CI compares a private rebuild without replacing local edits or stale checked-in files.
+  const destination = values.verify ? join(project.path, 'resources') : resources;
+  await mkdir(destination, { recursive: true });
   for (const entry of [
     { from: 'java-analysis-' + versions.engine + '.jar', to: 'engine.jar' },
     { from: 'java-analysis-' + versions.engine + '-launcher.jar', to: 'launcher.jar' },
   ])
-    await copyFile(join(packaged, entry.from), join(resources, entry.to));
+    await copyFile(join(packaged, entry.from), join(destination, entry.to));
   const ownFiles = await Promise.all(
     ['engine.jar', 'launcher.jar'].map(async (path) => {
-      const data = await readFile(join(resources, path));
+      const data = await readFile(join(destination, path));
       return { path, bytes: data.length, sha256: sha256(data) };
     }),
   );
-  await writeJson(join(resources, 'catalog.json'), catalog);
-  await writeJson(join(resources, 'builtin.json'), {
+  await writeJson(join(destination, 'catalog.json'), catalog);
+  await writeJson(join(destination, 'builtin.json'), {
     version: versions.engine,
     protocol: versions.protocol,
     java: versions.java,
@@ -119,9 +121,17 @@ if (values['dry-run']) {
   await run('java-bytecode', javaTool('java'), [
     join(root, 'scripts/java-analysis/VerifyResources.java'),
     String(versions.java),
-    resources,
+    destination,
     join(thirdParty, 'lib'),
   ]);
+  if (values.verify) {
+    const names = [...ownFiles.map((file) => file.path), 'catalog.json', 'builtin.json'];
+    await run('committed-resources', 'git', ['diff', '--exit-code', 'HEAD', '--', ...names.map((name) => join(resources, name))]);
+    for (const name of names) {
+      const actual = await readFile(join(destination, name));
+      if (!actual.equals(await readFile(join(resources, name)))) throw Error('Rebuilt Java resource differs from the repository: ' + name);
+    }
+  }
   await writeJson(join(output, 'reports/package.json'), {
     dependencySet: version,
     jars: artifacts.length,

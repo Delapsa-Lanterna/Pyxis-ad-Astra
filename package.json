@@ -55,7 +55,9 @@
     "build:desktop": "node scripts/desktop/build.mjs",
     "version": "node scripts/sync-version.mjs",
     "tauri": "tauri",
-    "ci:full": "npm run format:check && npm run lint:full && npm run lint:checks && npm run typecheck:tools && npm run test:checks && npm run test:resources && npm run test && npm run test:demo-locations -- --production && npm run lint:rust && npm run test:rust -- --path-form Long && npm run test:rust -- --path-form Short && npm run test:rust -- --path-form Beyond260 && npm run tauri -- build --no-bundle && npm run test:external && git diff --check"
+    "ci:base": "npm run format:check && npm run lint:full && npm run lint:checks && npm run typecheck:tools && npm run test:checks && npm run test:resources && npm run test && npm run test:demo-locations -- --production && npm run lint:rust && npm run test:rust -- --path-form Long && npm run test:rust -- --path-form Short && npm run test:rust -- --path-form Beyond260 && npm run tauri -- build --no-bundle && npm run test:external && git diff --check",
+    "ci:java-analysis": "npm run build:java-analysis -- --verify && npm run check:java-analysis && node scripts/java-analysis/ci.mjs",
+    "ci:full": "npm run ci:java-analysis && npm run ci:base"
   },
   "dependencies": {
     "@codemirror/autocomplete": "6.20.4",

@@ -63,7 +63,7 @@ cargo test --manifest-path src-tauri/Cargo.toml -p pyxis-ad-astra live_correct_m
 
 构建输出位于 `src-tauri/target/java-analysis/`。Java 源码使用 google-java-format 1.24.0，Rust 和 Node.js 代码沿用主项目格式及检查入口。Java 构建重新核对第三方 JAR 哈希，依赖集合由锁文件决定。
 
-专用 CI 任务使用 `versions.json` 的 `buildJdk` 指定的 Zulu JDK 重建宿主，核对两个 JAR 和两个资源清单的提交内容，并运行宿主测试。真实 Mod 校验接受外部游戏目录。Polaris_Prime、Kratogen_TA 和 Templars 用作合法 Java 正确性基准，同次源码交给 JDT 与 javac 比较四组绑定，并记录前后指纹。
+`npm run ci:java-analysis` 使用 `versions.json` 的 `buildJdk` 指定的 Zulu JDK 在临时目录重建宿主，逐字节核对已提交的两个 JAR 和两个资源清单，并运行宿主、实际 JVM 与应用集成测试。真实 Mod 校验接受外部游戏目录。Polaris_Prime、Kratogen_TA 和 Templars 用作合法 Java 正确性基准，同次源码交给 JDT 与 javac 比较四组绑定，并记录前后指纹。
 
 ## Rust 和开发检查接口
 
