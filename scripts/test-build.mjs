@@ -6,10 +6,19 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { windowsShellEnvironment } from './shared/test-shell.mjs';
 import { TestWorkspace } from './shared/test-workspace.mjs';
 
 // Each copy uses a unique image name even if a launcher bypasses these shell functions.
 const processes = String.raw`
+[Console]::Error.WriteLine('BUILD_SCRIPT_STARTED')
+if ([Environment]::GetFolderPath('LocalApplicationData') -ne (Join-Path $PSScriptRoot 'home\AppData\Local')) {
+    throw 'Build shell escaped its private profile'
+}
+if (-not $env:ProgramFiles -or $env:PSModulePath.Contains('%ProgramFiles%')) {
+    throw 'Unresolved Windows PowerShell module paths'
+}
+[Console]::Error.WriteLine('BUILD_ENVIRONMENT_READY')
 $script:scans = 0
 function Get-Process {
     [CmdletBinding()] param([string]$Name)
@@ -95,7 +104,8 @@ for (const entry of ['build.ps1', 'build.bat', 'npm run build']) {
         const system = process.env.SystemRoot;
         assert.ok(system);
         const shell = join(system, 'System32', 'WindowsPowerShell', 'v1.0');
-        const command = join(system, 'System32', 'cmd.exe');
+        const environment = await windowsShellEnvironment(work.root, shell);
+        const command = environment.ComSpec;
         const batch = entry === 'build.bat';
         const args =
           batch || frontend
@@ -107,18 +117,17 @@ for (const entry of ['build.ps1', 'build.bat', 'npm run build']) {
           encoding: 'utf8',
           timeout: 15000,
           env: {
-            SystemRoot: system,
-            ComSpec: command,
-            PATH: [work.root, shell, join(system, 'System32'), dirname(process.execPath)].join(';'),
+            ...environment,
+            PATH: [work.root, environment.PATH, dirname(process.execPath)].join(';'),
             PATHEXT: '.COM;.EXE;.BAT;.CMD',
-            TEMP: work.root,
-            TMP: work.root,
             BUILD_CASE: scenario,
             BUILD_IMAGE: image,
           },
         });
         if (result.error) throw result.error;
         const log = result.stdout + result.stderr;
+        assert.match(log, /^BUILD_SCRIPT_STARTED$/m, log);
+        assert.match(log, /^BUILD_ENVIRONMENT_READY$/m, log);
         const stopped = ['empty', 'running', 'npm', 'missing'].includes(scenario);
         const success = scenario === 'empty' || scenario === 'running';
         assert.equal(result.status === 0, success, log);

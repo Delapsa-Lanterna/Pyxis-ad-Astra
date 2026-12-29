@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { windowsShellEnvironment } from '../shared/test-shell.mjs';
 import { invoke } from './process.mjs';
 
 /** @typedef {import('./process.mjs').Launch} Launch */
@@ -168,7 +169,9 @@ export async function hosts({ exe, cwd, env }, project) {
       missing.push(name);
       continue;
     }
-    const response = JSON.parse(await invoke({ exe: host, cwd, env: environment }, parameters, { input: request }));
+    const hostEnv =
+      name === 'powershell' || name === 'pwsh' ? { ...environment, ...(await windowsShellEnvironment(cwd, dirname(host))) } : environment;
+    const response = JSON.parse(await invoke({ exe: host, cwd, env: hostEnv }, parameters, { input: request }));
     assert.equal(response.records.length, 1, name);
     assert.deepEqual(response.records[0].fields, { id: 'w', name: '冲量 🌠', OPs: '8' }, name);
     executed.push(name);

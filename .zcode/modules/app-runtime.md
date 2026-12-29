@@ -20,7 +20,7 @@
 - `rust-toolchain.toml`：Rust 工具链版本。
 - `scripts/prepare-build.mjs`：在 Windows 前端构建入口调用发布脚本的进程清理步骤。
 - `scripts/sync-version.mjs`：从 package.json 同步 npm 锁文件与 Rust 主程序版本。
-- `scripts/test-build.mjs`：以隔离进程清单和构建命令验证 Windows 各入口。
+- `scripts/test-build.mjs`：在独立的 Windows 用户目录中，以隔离进程清单和构建命令验证各发布入口。
 - `showcase/`：应用展示图标资产。
 - `src-tauri/Cargo.lock`：原生依赖的固定解析结果。
 - `src-tauri/Cargo.toml`：原生依赖、编译特性与 crate 配置。

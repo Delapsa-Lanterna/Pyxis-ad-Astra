@@ -31,6 +31,14 @@ test(
       [
         "const assert = require('node:assert/strict');",
         "const fs = require('node:fs');",
+        "const path = require('node:path');",
+        'const shell = process.env.PSModulePath;',
+        'if (shell) {',
+        "  assert.ok(process.env.ProgramFiles && !shell.includes('%ProgramFiles%'), shell);",
+        "  assert.equal(process.env.LOCALAPPDATA, path.join(process.env.USERPROFILE, 'AppData', 'Local'));",
+        "  assert.equal(process.env.APPDATA, path.join(process.env.USERPROFILE, 'AppData', 'Roaming'));",
+        '  assert.ok(fs.statSync(process.env.LOCALAPPDATA).isDirectory());',
+        '}',
         "assert.deepEqual(process.argv.slice(2), ['entity', 'get', '--project', " +
           JSON.stringify(project) +
           ", '--access', 'read', '--json', '--stdin']);",
