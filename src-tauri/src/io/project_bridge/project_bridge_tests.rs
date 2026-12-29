@@ -13,13 +13,13 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 use std::{env, process, thread};
-use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
+use windows_sys::Win32::Foundation::{ERROR_SEM_TIMEOUT, ERROR_SHARING_VIOLATION};
 use windows_sys::Win32::Storage::FileSystem::{
     DELETE, FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
     FILE_DISPOSITION_INFO_EX, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_DATA, FILE_SHARE_READ,
     FILE_WRITE_DATA, FileDispositionInfoEx, SYNCHRONIZE, SetFileInformationByHandle,
 };
-use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
+use windows_sys::Win32::System::Pipes::{GetNamedPipeServerProcessId, WaitNamedPipeW};
 
 const PROBE_ROOT: &str = "PYXIS_TEST_PROJECT_BRIDGE_ROOT";
 const PROBE_PIPE: &str = "PYXIS_TEST_PROJECT_BRIDGE_PIPE";
@@ -33,6 +33,19 @@ fn call(
     cancelled: &AtomicBool,
 ) -> AppResult<Option<Value>> {
     io::call_project_bridge(DirectoryId::resolve(root)?, request, timeout, cancelled)
+}
+
+fn open_probe(endpoint: &str, wait: Duration) -> IoResult<File> {
+    // EOF can reach the previous probe before the listener posts its next accept.
+    // Each fixture has one raw client, so wait for readiness and open exactly once.
+    let name: Vec<u16> = endpoint.encode_utf16().chain([0]).collect();
+    let millis = u32::try_from(wait.as_millis()).unwrap();
+    if unsafe { WaitNamedPipeW(name.as_ptr(), millis) } == 0 {
+        return Err(Error::last_os_error());
+    }
+    OpenOptions::new()
+        .access_mode(FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE)
+        .open(endpoint)
 }
 
 fn child(exe: &Path, root: &Path, pipe: &str) -> String {
@@ -51,9 +64,7 @@ fn child(exe: &Path, root: &Path, pipe: &str) -> String {
 fn another_process_can_reach_the_desktop_owning_the_physical_project() {
     if let Some(root) = env::var_os(PROBE_ROOT) {
         assert!(try_claim_project(Path::new(&root)).unwrap().is_none());
-        let pipe = OpenOptions::new()
-            .access_mode(FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE)
-            .open(env::var_os(PROBE_PIPE).unwrap())
+        let pipe = open_probe(&env::var(PROBE_PIPE).unwrap(), WAIT)
             .expect("connect to the desktop owning the project");
         let mut pid = 0;
         assert_ne!(
@@ -321,10 +332,7 @@ fn probe_cleanup_accepts_a_reader_that_shares_delete_access() {
 #[test]
 fn a_different_executable_cannot_read_the_greeting_or_send_a_request() {
     if let Some(root) = env::var_os(PROBE_ROOT) {
-        let mut pipe = OpenOptions::new()
-            .access_mode(FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE)
-            .open(env::var_os(PROBE_PIPE).unwrap())
-            .unwrap();
+        let mut pipe = open_probe(&env::var(PROBE_PIPE).unwrap(), WAIT).unwrap();
         let mut hello = [0; 1];
         assert!(matches!(pipe.read(&mut hello), Ok(0) | Err(_)));
         drop(pipe);
@@ -378,12 +386,12 @@ fn an_unfinished_frame_is_cancelled_on_close_without_a_dispatch() {
         input
     })
     .unwrap();
-    let mut pipe = OpenOptions::new()
-        .access_mode(FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE)
-        .open(endpoint)
-        .unwrap();
+    let mut pipe = open_probe(&endpoint, WAIT).unwrap();
     pipe.read_exact(&mut [0; 1]).unwrap();
     pipe.write_all(&[1, 2]).unwrap();
+    // A half-frame keeps the only instance busy until the listener is closed.
+    let blocked = open_probe(&endpoint, Duration::from_millis(50)).unwrap_err();
+    assert_eq!(blocked.raw_os_error(), Some(ERROR_SEM_TIMEOUT as i32));
     let start = Instant::now();
     drop(bridge);
     assert!(start.elapsed() < Duration::from_secs(3));
@@ -410,10 +418,7 @@ fn the_pipe_rejects_forged_malformed_or_oversized_frames() {
         (process::id(), 8 * 1024 * 1024 + 1, ""),
         (process::id(), 1, "["),
     ] {
-        let mut pipe = OpenOptions::new()
-            .access_mode(FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE)
-            .open(&endpoint)
-            .unwrap();
+        let mut pipe = open_probe(&endpoint, WAIT).unwrap();
         let mut hello = vec![0; greeting.len()];
         pipe.read_exact(&mut hello).unwrap();
         assert_eq!(hello, greeting);
@@ -534,10 +539,7 @@ fn cancellation_is_sampled_at_publication_and_cannot_revoke_a_committed_write() 
 }
 
 fn request_publication(endpoint: &str) -> File {
-    let mut pipe = OpenOptions::new()
-        .access_mode(FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE)
-        .open(endpoint)
-        .unwrap();
+    let mut pipe = open_probe(endpoint, WAIT).unwrap();
     let greeting = concat!("PyxisAdAstra/2/", env!("CARGO_PKG_VERSION")).as_bytes();
     let mut hello = vec![0; greeting.len()];
     pipe.read_exact(&mut hello).unwrap();
