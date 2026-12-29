@@ -92,9 +92,10 @@ const {
 } = useWorkspaceModCreation();
 
 const subtitle = computed(() => {
-  if (workspace.gameOverview) return `${workspace.gameOverview.mods.length} 个 Mod 可用，当前仅显示游戏目录概览`;
-  if (workspace.hasLoadedMods) return `${workspace.loadedModCount} 个 Mod 已打开`;
-  if (workspace.hasModOpeningFailures) return `${workspace.modOpeningFailureList.length} 个 Mod 打开失败`;
-  return '尚未打开工作区';
+  const counts = [];
+  if (workspace.gameOverview) counts.push(`游戏目录中发现 ${workspace.gameOverview.mods.length} 个 Mod`);
+  else if (workspace.hasLoadedMods) counts.push(`工作区共 ${workspace.loadedModCount} 个项目`);
+  if (workspace.hasModOpeningFailures) counts.push(`${workspace.modOpeningFailureList.length} 个 Mod 打开失败`);
+  return counts.join(' · ') || '尚未打开工作区';
 });
 </script>

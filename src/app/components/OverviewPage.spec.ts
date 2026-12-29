@@ -80,7 +80,7 @@ describe('OverviewPage external Mod opening failures', () => {
     wrapper = mount(OverviewPage, {
       global: { stubs: { 'n-button': nButton, 'n-input': true, 'n-modal': true } },
     });
-    expect(wrapper.get('.overview-header').text()).toContain(`${count} 个 Mod 可用`);
+    expect(wrapper.get('.overview-header').text()).toContain(`发现 ${count} 个 Mod`);
     expect(wrapper.get('.game-overview-summary').text()).toContain('原版数据可用');
     expect(wrapper.findAll('.overview-mod-card')).toHaveLength(count);
     if (count) expect(wrapper.get('.mod-card-header-value').text()).toBe('Example');
@@ -96,6 +96,49 @@ describe('OverviewPage external Mod opening failures', () => {
       expect(wrapper.emitted('load-mod')).toBeUndefined();
     }
     expect(workspace.mods.get('D:/game/starsector-core')?.status).toBe('ready');
+  });
+  it('keeps discovery, a failed open, loading and actual readiness distinct on the same card', async () => {
+    const workspace = useWorkspaceStore();
+    const modRoot = 'D:/game/mods/bad';
+    workspace.setGameOverview({
+      starsectorRoot: 'D:/game',
+      modsDir: 'D:/game/mods',
+      coreAvailable: true,
+      warnings: [],
+      mods: [{ modRoot, id: 'bad', name: 'Example', version: '1', description: '', hasModInfo: true }],
+    });
+    wrapper = mount(OverviewPage, { global: { stubs: { 'n-button': nButton, 'n-input': true, 'n-modal': true } } });
+    const card = wrapper.get('.overview-mod-card');
+    const header = wrapper.get('.overview-header');
+    workspace.setModOpeningFailure({
+      modRoot,
+      file: null,
+      message: '势力条目缺少 ID',
+      diagnostic: { code: 'faction.id_missing', message: 'missing faction id', location: null },
+    });
+    await wrapper.vm.$nextTick();
+    expect(header.text()).toMatch(/发现 1 个 Mod.*1 个 Mod 打开失败/);
+    expect(header.text()).not.toContain('可用');
+    expect(card.get('.mod-card-status.error').text()).toBe('读取失败');
+    await card.get('button').trigger('click');
+    expect(wrapper.emitted('load-mod')).toEqual([[modRoot]]);
+    workspace.registerMod({ modRoot, displayName: 'Example', version: '1', status: 'loading' });
+    await wrapper.vm.$nextTick();
+    expect(card.get('.mod-card-status.loading').text()).toBe('加载中');
+    workspace.updateModStatus(modRoot, 'ready');
+    workspace.clearModOpeningFailure(modRoot);
+    await wrapper.vm.$nextTick();
+    expect(card.get('.mod-card-status.ready').text()).toBe('已加载');
+    expect(header.text()).not.toContain('打开失败');
+  });
+  it('counts visible workspace entries without treating a loading card or Core as an opened Mod', () => {
+    const workspace = useWorkspaceStore();
+    workspace.registerMod({ modRoot: 'M:/one', displayName: 'One', version: '1', status: 'loading' });
+    workspace.registerMod({ modRoot: 'D:/game/starsector-core', displayName: 'Core', version: '', status: 'ready' });
+    wrapper = mount(OverviewPage, { global: { stubs: { 'n-button': nButton, 'n-input': true, 'n-modal': true } } });
+    expect(wrapper.findAll('.overview-mod-card')).toHaveLength(2);
+    expect(wrapper.get('.overview-header').text()).toContain('2 个项目');
+    expect(wrapper.get('.overview-header').text()).not.toContain('2 个 Mod 已打开');
   });
   it.each([false, true])('dismisses notices until the next detection with game overview %s', async (game) => {
     const workspace = useWorkspaceStore();
@@ -133,7 +176,8 @@ describe('OverviewPage external Mod opening failures', () => {
       },
     });
 
-    expect(wrapper.get('.overview-header').text()).toContain(game ? '0 个 Mod 可用' : '1 个 Mod 打开失败');
+    if (game) expect(wrapper.get('.overview-header').text()).toContain('发现 0 个 Mod');
+    expect(wrapper.get('.overview-header').text()).toContain('1 个 Mod 打开失败');
     expect(wrapper.get('.mod-opening-failure-item').text()).toContain('解析 CSV 失败');
     const buttons = wrapper.findAll('button').map((button) => button.text());
     expect(buttons).toContain('打开文件');

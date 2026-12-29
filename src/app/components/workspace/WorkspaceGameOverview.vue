@@ -91,13 +91,13 @@ defineEmits<{
 const workspace = useWorkspaceStore();
 const { navigateToModOverview } = useWorkspaceNavigationActions();
 
-function modStatus(modRoot: string): string {
-  return workspace.mods.get(modRoot)?.status ?? 'pending';
+function modStatus(modRoot: string) {
+  return workspace.mods.get(modRoot)?.status ?? (workspace.modOpeningFailures.has(modRoot) ? 'error' : 'pending');
 }
 
 function statusText(modRoot: string): string {
-  const status = workspace.mods.get(modRoot)?.status;
-  return status ? modStatusLabel(status) : '未读取';
+  const status = modStatus(modRoot);
+  return status === 'pending' ? '未打开' : modStatusLabel(status);
 }
 
 function warningKey(warning: GameScanWarning): string {
