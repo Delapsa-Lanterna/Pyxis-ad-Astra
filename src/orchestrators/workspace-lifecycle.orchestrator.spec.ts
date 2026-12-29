@@ -1,6 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { sessionUpdateFixture } from '@/test/fixtures/write-result';
+import { errorDiagnosticOf, formatError } from '@/shared/lib/errors';
 import { useProjectStore } from '@/stores/project.store';
 import {
   closeWorkspaceRuntime,
@@ -95,6 +96,28 @@ describe('workspace close results', () => {
     expect(api.close.mock.lastCall![0]).toEqual({ kind: 'sessions', sessionIds: [loading === 'mod' ? 'core' : 'mod'] });
     expect(workspace.loadedModList).toEqual([]);
     expect(workspace.getModGeneration(root)).toBeNull();
+  });
+  it('reports a failed workspace update after close without losing other releases or either cause', () => {
+    const workspace = isolatedPair();
+    const failures = [new Error('first consumer failed'), new Error('second consumer failed')];
+    const original = workspace.removeLoadedModEntry;
+    const remove = vi.spyOn(workspace, 'removeLoadedModEntry').mockImplementation((root) => {
+      original(root);
+      throw failures[root === external ? 0 : 1];
+    });
+    let failure: unknown;
+    try {
+      acceptReleasedSessions(['mod', 'core']);
+    } catch (error) {
+      failure = error;
+    } finally {
+      remove.mockRestore();
+    }
+    expect(workspace.loadedModList).toEqual([]);
+    expect(failure).toBeInstanceOf(AggregateError);
+    expect(failure).toMatchObject({ errors: failures });
+    expect(formatError(failure)).toMatch(/项目已关闭.*工作区/);
+    for (const error of failures) expect(errorDiagnosticOf(failure).message).toContain(error.message);
   });
   it('accepts released sessions before the final receipt and preserves other sessions', async () => {
     register('alpha');

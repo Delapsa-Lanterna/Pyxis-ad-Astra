@@ -2,6 +2,9 @@
 /// Codes are stable wire identifiers (`AppError::message(code, _)` on the
 /// backend); unmapped codes fall back to the backend diagnostic message.
 const ERROR_MESSAGES: Record<string, string> = {
+  'ui.core_refresh_failed': '部分原版资源未能刷新，请重试',
+  'ui.project_views_failed': '关闭项目后，部分窗口未能更新',
+  'ui.workspace_cleanup_failed': '项目已关闭，工作区可能还显示旧内容',
   'misc_config.shape_invalid': '配置文件格式不正确，请检查字段和层级',
   'schema.key_duplicate': '该名称已存在，请使用其它名称',
   'query.invalidated': '内容在读取时发生了变化，请重新打开',

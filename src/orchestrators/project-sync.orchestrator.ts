@@ -8,7 +8,7 @@ import { useFileHistoryStore } from '@/stores/file-history.store';
 import { useProjectSyncStore, type PendingWriteSync, type PendingContentSync } from '@/stores/project-sync.store';
 import type { SaveAcceptanceTask, AppFeedback, ReferenceSource, ProjectSyncDelivery } from '@/shared/types';
 import { markSessionReady, acceptReferenceRevision, setReferenceReadiness } from '@/services/project-readiness.service';
-import { AppError, errorDiagnosticOf, formatError } from '@/shared/lib/errors';
+import { AppError, AppErrorGroup, errorDiagnosticOf, formatError } from '@/shared/lib/errors';
 import type { InvalidatedResourceScope, CommittedWriteEvent, SessionContentUpdate, EntityEditTarget } from '@/shared/types';
 import {
   registerSaveWindow,
@@ -174,9 +174,9 @@ function consumers() {
               unfinished = unfinished.filter((_, index) => results[index]!.status === 'rejected');
               const failures = results.filter((result) => result.status === 'rejected');
               if (failures.length)
-                throw new AggregateError(
+                throw new AppErrorGroup(
+                  'ui.core_refresh_failed',
                   failures.map((result) => result.reason),
-                  'Core content acceptance failed',
                 );
             },
           ];
@@ -588,7 +588,7 @@ export function releaseProjectContentConsumers(sessionId: string) {
       errors.push(error);
     }
   }
-  if (errors.length) throw new AggregateError(errors, 'Project content release failed');
+  if (errors.length) throw new AppErrorGroup('ui.project_views_failed', errors);
 }
 
 export function retryPendingSessionSyncs(sessionId: string) {

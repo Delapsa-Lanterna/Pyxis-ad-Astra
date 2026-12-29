@@ -9,6 +9,7 @@ import { invalidateCoreCacheForRoot } from '@/services/core-assets.service';
 import { invalidateQueryCacheForSession } from '@/services/query-cache.service';
 import { invalidateResourceMediaForSession } from '@/services/resource-media.service';
 import { recordLogBestEffort } from '@/services/app-log.service';
+import { AppErrorGroup } from '@/shared/lib/errors';
 import { logFields } from '@/shared/lib/log-fields';
 import { useProjectSyncStore } from '@/stores/project-sync.store';
 import type { CloseScope, CloseResult, ProjectManifest } from '@/shared/types';
@@ -40,7 +41,7 @@ export function acceptReleasedSessions(sessionIds: string[]) {
       errors.push(error);
     }
   }
-  if (errors.length) throw new AggregateError(errors, 'Project release failed');
+  if (errors.length) throw new AppErrorGroup('ui.workspace_cleanup_failed', errors);
 }
 
 export function captureWorkspaceCloseTarget(): WorkspaceCloseTarget {

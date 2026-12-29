@@ -2,6 +2,7 @@ import type * as ProjectSyncServiceModule from '@/services/project-sync.service'
 import type * as ResourceMediaServiceModule from '@/services/resource-media.service';
 import type * as QueryCacheServiceModule from '@/services/query-cache.service';
 import type * as WindowEventErrorsOrchestratorModule from '@/orchestrators/window-event-errors.orchestrator';
+import { formatError } from '@/shared/lib/errors';
 import { dialogText } from '@/test/unit/dialog-text';
 import { createPinia, setActivePinia } from 'pinia';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -191,9 +192,58 @@ describe('ordered save consumption', () => {
     expect(fields).toHaveBeenCalledTimes(1);
     expect(graphics).toHaveBeenCalledTimes(1);
     expect(useProjectSyncStore().blocked).toHaveLength(1);
+    const { diagnostic, modRoot } = useProjectSyncStore().blocked[0]!;
+    expect(modRoot).toBe('G:/products');
+    expect(formatError(diagnostic)).toMatch(/原版.*刷新/);
+    expect(diagnostic.message).toContain('fields');
+    expect(diagnostic.message).not.toContain('graphics');
     await retryPendingWrites();
     expect(fields).toHaveBeenCalledTimes(2);
     expect(graphics).toHaveBeenCalledTimes(1);
+    expect(useProjectSyncStore().blocked).toHaveLength(0);
+  });
+  it('keeps separate file positions and retries only the unfinished Core updates', async () => {
+    const release = await startProjectSync();
+    const fields = vi
+      .fn()
+      .mockRejectedValueOnce({
+        code: 'parse.json_syntax',
+        message: 'Expected colon',
+        location: { path: 'G:/data/settings.json', line: 7, column: 9 },
+      })
+      .mockResolvedValue(undefined);
+    const graphics = vi
+      .fn()
+      .mockRejectedValueOnce({
+        code: 'io.unexpected',
+        message: 'Access denied',
+        location: { path: 'G:/graphics/image.png', line: null, column: null },
+      })
+      .mockResolvedValue(undefined);
+    const tables = vi.fn().mockResolvedValue(undefined);
+    const subscription = observeCoreContent(() => [fields, graphics, tables]);
+    onTestFinished(() => {
+      subscription.release();
+      release();
+    });
+    mocks.receive!({
+      kind: 'coreChanged',
+      root: 'G:/',
+      sources: [
+        { source: 'core', relPath: 'data' },
+        { source: 'core', relPath: 'graphics' },
+      ],
+    });
+    await flushPromises();
+    const [work] = useProjectSyncStore().blocked;
+    expect(work!.diagnostic.location).toBeNull();
+    expect(work!.diagnostic.message.split('\n')).toEqual([
+      expect.stringMatching(/parse\.json_syntax.*settings\.json.*第 7 行.*第 9 列.*Expected colon/),
+      expect.stringMatching(/io\.unexpected.*image\.png.*Access denied/),
+    ]);
+    expect(formatError(work!.diagnostic)).not.toContain('Access denied');
+    await retryPendingWrites();
+    expect([fields, graphics, tables].map((update) => update.mock.calls.length)).toEqual([2, 2, 1]);
     expect(useProjectSyncStore().blocked).toHaveLength(0);
   });
   it('source watch review retains and retries a failed Core content step', async () => {
@@ -903,7 +953,15 @@ describe('ordered save consumption', () => {
       throw new Error('release');
     });
     await listenSavedContent(vi.fn(), released);
-    expect(() => releaseProjectContentConsumers('s1')).toThrow(AggregateError);
+    let failure: unknown;
+    try {
+      releaseProjectContentConsumers('s1');
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBeInstanceOf(AggregateError);
+    expect(failure).toMatchObject({ errors: [expect.objectContaining({ message: 'release' })] });
+    expect(formatError(failure)).toMatch(/关闭项目.*窗口/);
     expect(released).toHaveBeenCalledExactlyOnceWith('s1');
   });
   it('projects native waiting status per project', async () => {

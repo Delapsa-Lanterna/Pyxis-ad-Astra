@@ -60,6 +60,21 @@ export function withCause(message: string, cause: unknown, action?: string): App
   return new AppError(message, { action, cause });
 }
 
+// The notice identifies the operation. Its details keep each cause without making one file the target of the whole group.
+export class AppErrorGroup extends AggregateError {
+  constructor(
+    readonly code: string,
+    errors: unknown[],
+  ) {
+    const details = errors.map((error) => {
+      const { code, location, message } = errorDiagnosticOf(error);
+      const at = location?.line ? fileReferenceLocationSuffix(location.line, location.column ?? undefined) : null;
+      return [code, location?.path, at, message].filter(Boolean).join(' · ');
+    });
+    super(errors, details.join('\n'));
+  }
+}
+
 export class MediaReadError extends AppError {
   constructor(readonly failures: readonly (ErrorDiagnostic | AppError)[]) {
     super(`图片读取失败：${failures.length} 项`, { code: 'resource.read_failed', command: 'query_resource_data_urls' });
