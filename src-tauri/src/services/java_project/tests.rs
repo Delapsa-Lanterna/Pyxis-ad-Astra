@@ -29,6 +29,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 #[cfg(windows)]
 use std::process::Child;
 use std::process::Command;
+use std::slice;
 use std::thread;
 use std::time::Duration;
 #[cfg(windows)]
@@ -851,11 +852,15 @@ fn live_build_reads_each_dependency_twice_and_reuses_its_description() {
     let library = game.join("starsector-core/api.jar");
     assert!(
         Command::new(java.parent().unwrap().join("jar.exe"))
-            .args(["--create", "--file"])
-            .arg(&library)
-            .arg("-C")
-            .arg(work.join("empty"))
-            .arg(".")
+            .current_dir(work.as_path())
+            .args([
+                "--create",
+                "--file",
+                "game/starsector-core/api.jar",
+                "-C",
+                "empty",
+                "."
+            ])
             .output()
             .unwrap()
             .status
@@ -921,7 +926,7 @@ fn session_release_leaves_input_registry_available_until_task_finishes() {
 #[ignore = "requires JAVA_PROJECT_TEST_JAVA and installed Gradle"]
 fn live_gradle_model_uses_selected_java_and_preserves_sources() {
     let work = TestWorkspace::new("java_project_gradle");
-    let root = work.join("project 中文 spaces");
+    let root = work.join("project 中文 spaces 🪐");
     fs::create_dir_all(root.join("source/main")).unwrap();
     fs::write(root.join("source/main/Sample.java"), "class Sample {}").unwrap();
     fs::write(root.join("settings.gradle"), "rootProject.name='sample'").unwrap();
@@ -1123,8 +1128,9 @@ fn live_gradle_runs_non_java_projects_tasks_and_arguments() {
 #[ignore = "requires JAVA_PROJECT_TEST_JAVA"]
 fn live_manual_jar_contains_only_classes_at_target_17_and_preserves_errors() {
     let work = TestWorkspace::new("java_manual_build");
-    let root = work.join("project 中文 spaces");
-    for directory in ["first", "second", "output", "failure"] {
+    // Exercise names outside legacy Windows code pages even on a Chinese workstation.
+    let root = work.join("project 中文 日本語 Я 🪐 #");
+    for directory in ["first", "second", "output", "dependent", "failure"] {
         fs::create_dir_all(root.join(directory)).unwrap();
     }
     fs::write(
@@ -1144,8 +1150,8 @@ fn live_manual_jar_contains_only_classes_at_target_17_and_preserves_errors() {
         ],
         java_path: Some(java.to_string_lossy().into()),
         target: DEFAULT_LANGUAGE.into(),
-        game_jars: vec!["jars/sample.jar".into()],
-        primary_jar: Some("jars/sample.jar".into()),
+        game_jars: vec!["jars/结果 日本語 Я 🪐.jar".into()],
+        primary_jar: Some("jars/结果 日本語 Я 🪐.jar".into()),
         ..Default::default()
     };
     let files = inputs::source_files(&snapshot.sources).unwrap();
@@ -1159,8 +1165,12 @@ fn live_manual_jar_contains_only_classes_at_target_17_and_preserves_errors() {
     )
     .unwrap();
     let bin = java.parent().unwrap();
+    assert_eq!(Path::new(&jar), root.join("output/结果 日本語 Я 🪐.jar"));
+    // Do not make the verification tools depend on the argument encoding under test.
+    fs::copy(&jar, work.join("checked.jar")).unwrap();
     let listing = Command::new(bin.join("jar.exe"))
-        .args(["tf", &jar])
+        .current_dir(work.as_path())
+        .args(["tf", "checked.jar"])
         .output()
         .unwrap();
     assert!(listing.status.success());
@@ -1169,7 +1179,8 @@ fn live_manual_jar_contains_only_classes_at_target_17_and_preserves_errors() {
     assert!(!listing.contains(".java") && !listing.contains("resource.txt"));
     let detail = Command::new(bin.join("javap.exe"))
         .args(JAVA_ENCODING.map(|option| format!("-J{option}")))
-        .args(["-verbose", "-classpath", &jar, "Entry"])
+        .current_dir(work.as_path())
+        .args(["-verbose", "-classpath", "checked.jar", "Entry"])
         .output()
         .unwrap();
     assert!(detail.status.success());
@@ -1179,6 +1190,21 @@ fn live_manual_jar_contains_only_classes_at_target_17_and_preserves_errors() {
             .contains("major version: 61")
     );
     let successful = fs::read(&jar).unwrap();
+    let deep = root.join("длинный путь 🪐/".repeat(18));
+    fs::create_dir_all(&deep).unwrap();
+    let source = deep.join("Dependent.java");
+    assert!(source.to_string_lossy().encode_utf16().count() > 260);
+    fs::write(&source, "public class Dependent extends Entry {}").unwrap();
+    let dependent = build::manual(
+        entry.task(),
+        &snapshot,
+        &root.join("dependent"),
+        &root.join("dependent.log"),
+        slice::from_ref(&jar),
+        &[source],
+    )
+    .unwrap();
+    assert!(fs::metadata(dependent).unwrap().len() > 0);
     fs::write(
         root.join("first/Entry.java"),
         "public class Entry { Missing value; }",
@@ -1203,6 +1229,10 @@ fn live_manual_jar_contains_only_classes_at_target_17_and_preserves_errors() {
             .contains("Missing")
     );
     let (_, positions) = process::completed(&root.join("failure.log")).unwrap();
+    assert_eq!(
+        fs::canonicalize(&positions[0].path).unwrap(),
+        fs::canonicalize(root.join("first/Entry.java")).unwrap()
+    );
     assert_eq!(positions[0].line, 1);
     assert_eq!(positions[0].column, Some("public class Entry { ".len() + 1));
     assert!(!positions[0].message.is_empty());

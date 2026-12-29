@@ -336,7 +336,7 @@ fn status_accepts_saved_gradle_fingerprints_for_equivalent_windows_java_paths() 
 fn live_synced_gradle_model_reopens_with_the_same_jdk_under_headless_path_spelling() {
     let work = project_workspace("java_gradle_reopen");
     let root = fixture(&work);
-    let config = work.join("config");
+    let config = work.join("Gradle 配置 🪐");
     let java = PathBuf::from(env::var_os("JAVA_PROJECT_TEST_JAVA").unwrap());
     fs::write(root.join("settings.gradle"), "rootProject.name='sample'").unwrap();
     fs::write(root.join("build.gradle"), "plugins { id 'java' }\nsourceSets.main.java.srcDirs=['src']\njava { sourceCompatibility=JavaVersion.VERSION_17; targetCompatibility=JavaVersion.VERSION_17 }").unwrap();

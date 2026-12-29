@@ -14,6 +14,7 @@ use std::io::Error;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::ptr;
+use tauri::Url;
 #[cfg(windows)]
 use windows_core::w;
 #[cfg(windows)]
@@ -209,6 +210,10 @@ fn execute(
         let script = work.join("model.gradle");
         io::write_utf8_no_bom(&script, include_str!("model.gradle"))?;
         let model = work.join("model.json");
+        // Gradle accepts file URIs. Keep the init script representable on every Windows code page.
+        let script = Url::from_file_path(java_path(&script)).map_err(|_| {
+            AppError::message("java_project.model", "无法定位 Gradle 初始化脚本").at_path(&script)
+        })?;
         let mut command = Command::new(&selected.path);
         command
             .current_dir(root)
@@ -231,11 +236,11 @@ fn execute(
                 "-Dorg.gradle.java.installations.paths={}",
                 home.display()
             ))
-            .arg(format!("-Dpyxis.javaHome={}", home.display()))
+            .env("PYXIS_JAVA_HOME", home)
             .arg(format!("-Dpyxis.target={}", snapshot.target))
-            .arg(format!("-Dpyxis.model={}", model.display()))
+            .env("PYXIS_GRADLE_MODEL", java_path(&model))
             .arg("--init-script")
-            .arg(script);
+            .arg(script.as_str());
         if detect {
             tasks::run_process(task, command.arg("--version"), &log)?;
             if !process::tail(&log)?

@@ -190,19 +190,24 @@ pub(super) fn manual(
     let primary = Path::new(&snapshot.mod_root).join(target);
     let classes = directory.join("classes");
     fs::create_dir(&classes)?;
-    let quoted = |path: &Path| format!("\"{}\"", io::forward_slash_path(&java_path(path)));
+    // JDK 17 on Windows can lose characters before parsing even the @file name.
+    // Keep launcher arguments ASCII and let javac read every input path as UTF-8.
     let arguments = directory.join("sources.args");
-    io::write_utf8_no_bom(
-        &arguments,
-        &files
-            .iter()
-            .map(|path| quoted(path))
-            .collect::<Vec<_>>()
-            .join("\n"),
-    )?;
+    let mut inputs = format!(
+        "-classpath \"{}\"\n",
+        classpath.join(";").replace('\\', "/")
+    );
+    for path in files {
+        inputs.push_str(&format!(
+            "\"{}\"\n",
+            io::forward_slash_path(&java_path(path))
+        ));
+    }
+    io::write_utf8_no_bom(&arguments, &inputs)?;
     tasks::run_process(
         control,
         Command::new(&javac)
+            .current_dir(directory)
             .args(JAVA_ENCODING.map(|option| format!("-J{option}")))
             .args([
                 "--release",
@@ -212,25 +217,21 @@ pub(super) fn manual(
                 "-proc:none",
                 "-implicit:none",
                 "-d",
-            ])
-            .arg(&classes)
-            .arg("-classpath")
-            .arg(classpath.join(";"))
-            .arg(format!("@{}", arguments.display())),
+                "classes",
+                "@sources.args",
+            ]),
         log,
     )?;
     let output = directory.join(primary.file_name().expect("JAR filename"));
     tasks::run_process(
         control,
         Command::new(&jar)
+            .current_dir(directory)
             .args(JAVA_ENCODING.map(|option| format!("-J{option}")))
-            .args(["--create", "--file"])
-            .arg(&output)
-            .arg("-C")
-            .arg(&classes)
-            .arg("."),
+            .args(["--create", "--file", "artifact.tmp", "-C", "classes", "."]),
         log,
     )?;
+    fs::rename(directory.join("artifact.tmp"), &output)?;
     fs::remove_dir_all(classes)?;
     fs::remove_file(arguments)?;
     Ok(io::forward_slash_path(&output))
