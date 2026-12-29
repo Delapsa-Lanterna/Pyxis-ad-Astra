@@ -108,6 +108,7 @@
           >应用全部修改</n-button
         >
         <n-button :disabled="actions.applying.value" @click="actions.cancel">取消</n-button>
+        <span v-if="actions.canApply.value" class="ui-text-muted">应用后可一次撤销，保存时才写入文件</span>
       </footer>
     </section>
     <slot v-else-if="selected === 'log'" name="log" />

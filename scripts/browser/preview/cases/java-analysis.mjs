@@ -59,7 +59,15 @@ export async function verifyJavaAnalysis(page, artifacts) {
       installationPath: 'C:/示例配置/' + '组件目录/'.repeat(26) + 'java-analysis/dependencies/fixed',
     }),
   );
-  await card.getByText('示例网络连接中断', { exact: false }).waitFor();
+  const details = card.locator('details').filter({ hasText: '示例网络连接中断' });
+  await card.getByText(/安装 Java 分析组件时出错.*网络.*安装目录/).waitFor();
+  const reason = details.getByText('示例网络连接中断', { exact: true });
+  await details.getByText('查看错误详情', { exact: true }).waitFor();
+  assert.equal(await reason.isVisible(), false);
+  await details.locator('summary').click();
+  await reason.waitFor();
+  assert.ok(await card.evaluate((node) => node.scrollWidth <= node.clientWidth));
+  checks.push({ installationFailure: 'explained', rawReason: await reason.innerText() });
   await card.screenshot({ path: join(artifacts, 'failure-long-path.png') });
   await page.evaluate(() =>
     Reflect.get(globalThis, 'browserWorkspace').javaAnalysis.publish({
@@ -72,6 +80,8 @@ export async function verifyJavaAnalysis(page, artifacts) {
     }),
   );
   await card.getByText('已安装版本 JDT 3.47.0', { exact: false }).waitFor();
+  assert.equal(await details.count(), 0);
+  assert.equal(await card.getByText(/安装 Java 分析组件时出错/).count(), 0);
   await card.getByText('17.23 MiB', { exact: true }).waitFor();
   assert.equal(await card.getByText('下载大小', { exact: false }).count(), 0);
   assert.equal(await card.getByRole('button', { name: '检查并修复', exact: true }).isDisabled(), true);

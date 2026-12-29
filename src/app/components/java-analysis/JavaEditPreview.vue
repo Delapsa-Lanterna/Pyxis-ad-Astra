@@ -3,7 +3,6 @@
     <div class="action-group">
       <strong>{{ actions.title.value }}</strong>
       <span>{{ plan.files.length }} 个文件 · {{ items.length }} 处修改</span>
-      <span v-if="actions.canApply.value" class="ui-text-muted">应用后可一次撤销，保存时才写入文件</span>
       <span v-if="plan.affectedTypes?.length" class="ui-text-muted">本次只修改 Java 源码，配置和字符串中的类名需手动更新</span>
       <span v-if="plan.purpose === 'implement'" class="ui-text-muted">请按插件逻辑补全新方法的方法体</span>
       <span v-if="actions.stale.value" class="ui-notice" role="status">源码或工程已变化，请重新预览</span>

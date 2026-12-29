@@ -195,7 +195,8 @@ export async function verifySourceActions(page, output) {
     await impact.getByRole('button', { name: '展开配置引用' }).click();
   }
   await showImpact(1);
-  await editor.getByText(/应用后可一次撤销，保存时才写入文件/).waitFor();
+  const actionRow = editor.getByRole('region', { name: '修改预览' }).locator('footer');
+  await actionRow.getByText(/应用后可一次撤销，保存时才写入文件/).waitFor();
   await impact.getByRole('button', { name: /plugins.*mover.*settings\.json/ }).waitFor();
   assert.equal(await impact.locator('button.code-result-entry').count(), 1);
   await editor.getByRole('button', { name: '应用全部修改', exact: true }).click();
@@ -244,7 +245,9 @@ export async function verifySourceActions(page, output) {
     const controls = node.querySelector('footer')?.getBoundingClientRect().top ?? bounds.bottom;
     return { height: bounds.height, top: before.top - bounds.top, bottom: Math.min(controls, bounds.bottom) - after.bottom };
   });
+  // Before any scrolling, the guidance next to Apply must leave both one-line edits readable.
   assert.ok(preview.top >= 0 && preview.bottom >= 0, JSON.stringify(preview));
+  assert.equal(await actionRow.getByRole('button', { name: '应用全部修改', exact: true }).isEnabled(), true);
   assert.match(await surface.innerText(), /class Orbit/);
   await editor.locator('.code-editor').screenshot({ path: join(output, 'java-preview.png') });
   const separator = editor.getByRole('separator', { name: '调整结果面板高度' });
