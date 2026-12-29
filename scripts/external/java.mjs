@@ -19,7 +19,7 @@ const deploy = [...apply, '--allow-deploy'];
 
 /** @param {string} cwd */
 async function fixture(cwd) {
-  const work = join(cwd, 'Java 验收');
+  const work = join(cwd, 'Java 验收 🪐');
   await mkdir(work);
   const project = join(work, 'Mod 工程');
   const game = join(work, '游戏');
@@ -133,15 +133,15 @@ async function analysis(run, sample, executable, catalog) {
   if (!zip) return 'missing-archive';
   // Only a complete, pinned offline archive may be expanded in this private fixture.
   assert.equal(zip.size, catalog.bytes);
-  assert.equal(
-    createHash('sha256')
-      .update(await readFile(archive))
-      .digest('hex'),
-    catalog.sha256,
-  );
+  const bytes = await readFile(archive);
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), catalog.sha256);
   const components = join(sample.config, 'java-analysis/dependencies', catalog.version);
   await mkdir(components, { recursive: true });
-  await jar(sample, executable, ['--extract', '--file', archive], components);
+  // Pass ASCII file names to the JDK tools even when the checkout or project path uses another script.
+  const local = join(components, basename(archive));
+  await writeFile(local, bytes, { flag: 'wx' });
+  await jar(sample, executable, ['--extract', '--file', basename(local)], components);
+  await unlink(local);
   const home = dirname(dirname(executable));
   for (const path of ['lib/jrt-fs.jar', 'lib/modules', 'release']) {
     await copyFile(join(home, path), join(sample.game, 'jre', path), constants.COPYFILE_EXCL);
@@ -343,7 +343,7 @@ async function builds(run, sample, executable) {
   assert.deepEqual(await readFile(dest), installed);
   const original = await readFile(join(sample.config, 'java-project', 'build-' + result.build.id, artifact.name));
   assert.deepEqual(installed, original);
-  const files = (await jar(sample, executable, ['--list', '--file', dest], sample.work)).stdout.split(/\r?\n/);
+  const files = (await jar(sample, executable, ['--list', '--file', basename(dest)], dirname(dest))).stdout.split(/\r?\n/);
   assert.ok(files.includes('Entry.class') && files.includes('Library.class'));
   await run(['mcp', ...selected], {
     async mcp({ call }) {

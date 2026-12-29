@@ -281,8 +281,8 @@ fn live_mission_java_rename_compiles_in_the_new_package_with_the_original_encodi
                     encoding,
                     "-d",
                 ])
-                .arg(&classes)
-                .arg(root.join(&relative).join(FILE))
+                .arg(format!("compiled-{folder}"))
+                .arg(format!("{relative}/{FILE}"))
                 .output()
                 .unwrap();
             assert!(
