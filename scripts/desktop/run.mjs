@@ -185,6 +185,12 @@ export async function runDesktop(port) {
       nativeDesktops: resources.desktops,
       pass: errors.length === 0 && resources.released && checks.every((check) => check.pass) && runs.every((run) => run.pass),
     };
+    if (!report.pass) {
+      for (const check of checks) if (!check.pass) console.error('Failed desktop check: ' + check.name);
+      for (const run of runs) if (!run.pass) console.error('Failed desktop measurement: ' + run.scenario);
+      if (!resources.released) console.error('Desktop resources were not released');
+      for (const message of errors) console.error(message);
+    }
     await output.finish(report);
     console.log(JSON.stringify({ output: output.path, pass: report.pass, checks: checks.length, resourcesReleased: resources.released }));
     process.exitCode = report.pass ? 0 : 1;

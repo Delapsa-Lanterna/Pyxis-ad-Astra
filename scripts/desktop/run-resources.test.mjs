@@ -239,12 +239,56 @@ test('desktop preparation failures retain matching JSON and Markdown diagnostics
   const work = await TestWorkspace.create(tmpdir(), 'desktop-invalid');
   try {
     const output = work.path('report.json');
-    await assert.rejects(execute(process.execPath, [runner, '--suite', 'invalid', '--output', output]), { code: 1 });
+    await assert.rejects(execute(process.execPath, [runner, '--suite', 'invalid', '--output', output]), {
+      code: 1,
+      stderr: /Unknown desktop suite: invalid/,
+    });
     const report = JSON.parse(await readFile(output, 'utf8'));
     assert.equal(report.pass, false);
     assert.equal(report.resourcesReleased, true);
     assert.match(report.errors[0], /Unknown desktop suite/);
     assert.match(await readFile(work.path('report.md'), 'utf8'), /Unknown desktop suite/);
+  } finally {
+    await work.close();
+  }
+});
+
+test('desktop failures identify the exact check and cause in the job log before the report disappears', async () => {
+  const work = await TestWorkspace.create(tmpdir(), 'desktop-failure');
+  try {
+    const output = work.path('report.json');
+    const script = `
+      import { desktopCases } from './scripts/desktop/cases/registry.mjs';
+      import { runDesktop } from './scripts/desktop/run.mjs';
+      desktopCases.external.run = async ({check}) => {
+        await check('Review', async () => {});
+        await check('Publish CLI change', async () => { throw Error('receipt mismatch'); });
+      };
+      await runDesktop();
+    `;
+    await assert.rejects(
+      execute(process.execPath, [
+        '--input-type=module',
+        '-e',
+        script,
+        '--',
+        '--suite',
+        'external',
+        '--exe',
+        process.execPath,
+        '--output',
+        output,
+      ]),
+      {
+        code: 1,
+        stdout: /"pass":false,"checks":2,"resourcesReleased":true/,
+        stderr: /Publish CLI change[\s\S]*receipt mismatch[\s\S]*at /,
+      },
+    );
+    const report = JSON.parse(await readFile(output, 'utf8'));
+    assert.equal(report.checks[0].pass, true);
+    assert.equal(report.checks[1].pass, false);
+    assert.match(report.errors[0], /receipt mismatch/);
   } finally {
     await work.close();
   }
@@ -298,7 +342,7 @@ for (const isolatedDesktop of desktops)
           windowsHide: true,
           env: { ...process.env, APPDATA: roaming, LOCALAPPDATA: local, NODE_OPTIONS: '--require="' + probe.replaceAll('\\', '/') + '"' },
         }),
-        { code: 1, stdout: /"pass":false/, stderr: '' },
+        { code: 1, stdout: /"pass":false/, stderr: /exited before the WebView/ },
       );
       const report = JSON.parse(await readFile(output, 'utf8'));
       assert.equal(report.pass, false);
@@ -342,7 +386,7 @@ test('desktop occupied ports remain owned by the existing listener', async () =>
     assert.ok(address && typeof address !== 'string');
     const { port } = address;
     const output = work.path('report.json');
-    await assert.rejects(execute(process.execPath, probeArgs(port, output)), { code: 1, stdout: /"pass":false/, stderr: '' });
+    await assert.rejects(execute(process.execPath, probeArgs(port, output)), { code: 1, stdout: /"pass":false/, stderr: /EADDRINUSE/ });
     const report = JSON.parse(await readFile(output, 'utf8'));
     assert.ok(
       report.errors.some((/** @type {string} */ error) => error.includes('EADDRINUSE')),
