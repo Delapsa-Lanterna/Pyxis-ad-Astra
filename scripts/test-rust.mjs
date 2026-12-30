@@ -52,7 +52,7 @@ async function runPath(pathForm) {
   /** @type {NodeJS.ProcessEnv & {PYXIS_TEST_ROOT:string, PYXIS_TEST_REPORTS:string}} */
   const environment = { ...process.env, PYXIS_TEST_ROOT: work.root, PYXIS_TEST_REPORTS: reports.path('workspaces') };
   if (values['keep-failed']) environment.PYXIS_KEEP_FAILED = '1';
-  /** @type {Array<{command:string, exitCode:number, milliseconds:number}>} */
+  /** @type {Array<{command:string, exitCode:number, milliseconds:number, releasedWorkers?:string}>} */
   const commands = [];
   /** @type {Array<{test:string, reason:string}>} */
   const unavailable = [];
@@ -64,14 +64,18 @@ async function runPath(pathForm) {
   /** @param {string} command @param {string[]} args @param {boolean} [display] */
   async function run(command, args, display = true) {
     const beginning = performance.now();
+    let releasedWorkers;
     let stdout = '',
       stderr = '',
       exitCode = 1;
     try {
       const result = await runTestProcess({ exe: command, cwd: process.cwd(), env: environment }, args, {
+        compiler: command === 'cargo',
         display,
         timeoutMs: 20 * 60 * 1000,
       });
+      releasedWorkers = result.releasedWorkers;
+      if (releasedWorkers) console.log('Released compiler workers: ' + releasedWorkers);
       exitCode = result.status ?? 1;
       stdout = result.stdout.toString('utf8');
       stderr = result.stderr.toString('utf8');
@@ -80,7 +84,7 @@ async function runPath(pathForm) {
       stderr = String(error);
       throw error;
     } finally {
-      commands.push({ command: [command, ...args].join(' '), exitCode, milliseconds: performance.now() - beginning });
+      commands.push({ command: [command, ...args].join(' '), exitCode, releasedWorkers, milliseconds: performance.now() - beginning });
       await writeFile(reports.path('command-' + commands.length + '.log'), stdout + stderr, 'utf8');
     }
   }

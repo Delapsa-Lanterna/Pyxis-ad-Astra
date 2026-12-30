@@ -43,7 +43,8 @@ internal static class TestCommand {
                 return 1;
             }
         }
-        string id = args[0];
+        bool compiler = args[0] == "compiler";
+        string id = args[1];
         string marker = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, id);
         try {
             // Preserve the exact quoting chosen by libuv, especially cmd /s /c and PowerShell -Command.
@@ -53,7 +54,7 @@ internal static class TestCommand {
             string command = Environment.CommandLine.Substring(offset + delimiter.Length);
             using (var job = new TestJob()) {
                 if (File.Exists(marker)) throw new OperationCanceledException("Command cancelled before startup");
-                job.Start(Path.IsPathRooted(args[1]) ? args[1] : null, command, IntPtr.Zero, new TestJob.StartupInfo {
+                job.Start(Path.IsPathRooted(args[2]) ? args[2] : null, command, IntPtr.Zero, new TestJob.StartupInfo {
                     input = GetStdHandle(-10), output = GetStdHandle(-11), error = GetStdHandle(-12)
                 });
                 while (!job.Exited.WaitOne(50)) {
@@ -65,7 +66,9 @@ internal static class TestCommand {
                 string remaining = job.Describe();
                 if (remaining.Length > 0) {
                     job.Stop();
-                    throw new InvalidOperationException("A test descendant survived its parent: " + remaining);
+                    // Build tools can own resident workers. Record them only after the job is empty.
+                    if (!compiler) throw new InvalidOperationException("A test descendant survived its parent: " + remaining);
+                    File.WriteAllText(marker + ".workers", remaining, new UTF8Encoding(false));
                 }
                 return job.ExitCode;
             }

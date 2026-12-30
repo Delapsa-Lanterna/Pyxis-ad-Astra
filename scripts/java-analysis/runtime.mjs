@@ -39,9 +39,10 @@ export async function run(name, command, args, env = process.env, timeoutMs = 20
   let exitCode = null,
     stdout = '',
     stderr = '';
-  let failure;
+  let failure, releasedWorkers;
   try {
-    const result = await runTestProcess({ exe: command, cwd: root, env }, args, { timeoutMs });
+    const result = await runTestProcess({ exe: command, cwd: root, env }, args, { timeoutMs, compiler: command === 'cargo' });
+    releasedWorkers = result.releasedWorkers;
     exitCode = result.status;
     // A multi-byte character can straddle any two packets from javac or the analysis host.
     stdout = result.stdout.toString('utf8');
@@ -53,6 +54,7 @@ export async function run(name, command, args, env = process.env, timeoutMs = 20
     command,
     args,
     exitCode,
+    releasedWorkers,
     milliseconds: performance.now() - started,
     stdout,
     stderr,
@@ -62,7 +64,7 @@ export async function run(name, command, args, env = process.env, timeoutMs = 20
   await writeJson(join(reports, name + '.json'), result);
   if (failure) throw failure;
   if (exitCode !== 0) throw new Error(command + ' ' + args.join(' ') + '\nexit=' + exitCode + '\n' + stdout + '\n' + stderr);
-  console.log(JSON.stringify({ name, exitCode, milliseconds: result.milliseconds }));
+  console.log(JSON.stringify({ name, exitCode, releasedWorkers, milliseconds: result.milliseconds }));
   return result;
 }
 /** @param {string} directory @returns {Promise<string[]>} */

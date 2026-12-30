@@ -168,3 +168,25 @@ test('protocol failure terminates the owned process and keeps its original error
   assert.ok(peer > 0);
   assert.throws(() => process.kill(peer, 0), { code: 'ESRCH' });
 });
+
+for (const status of [0, 17])
+  test(
+    'a compiler can own temporary workers without changing compiler status ' + status,
+    { skip: process.platform !== 'win32' },
+    async () => {
+      const work = await TestWorkspace.create(tmpdir(), 'compiler workers');
+      await work.run(async () => {
+        const source = `
+      const child=require('node:child_process').spawn(process.execPath,['-e','process.send(process.pid);setTimeout(()=>{},15000)'],{stdio:['inherit','inherit','inherit','ipc'],detached:true,windowsHide:true});
+      child.once('message',pid=>process.stdout.write(String(pid),()=>process.exit(${status})));
+    `;
+        const result = await runTestProcess({ ...launch, cwd: work.root }, ['-e', source], { compiler: true });
+        assert.equal(result.status, status);
+        const pid = Number(result.stdout.toString());
+        assert.ok(pid > 0);
+        assert.ok(result.releasedWorkers?.toLowerCase().includes('node.exe[' + pid + ']'));
+        assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+        assert.equal(result.stderr.length, 0);
+      });
+    },
+  );
