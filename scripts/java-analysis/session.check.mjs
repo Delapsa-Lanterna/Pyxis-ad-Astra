@@ -1,16 +1,23 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { tmpdir } from 'node:os';
 import { writeFile } from 'node:fs/promises';
+import { runTestProcess } from '../shared/test-process.mjs';
 import { TestWorkspace } from '../shared/test-workspace.mjs';
+import { commandTool } from '../shared/windows-test-tool.mjs';
 
-// Use a real line-based peer. Only replace the path of the compiled Java test harness.
+// Point the real session at a line-based peer and reuse the driver's actual Windows launcher.
+// The process deadline must never include another compiler invocation.
 const client = `
  import assert from 'node:assert/strict';
  import {mock} from 'node:test';
  import {join} from 'node:path';
- import * as runtime from './scripts/java-analysis/runtime.mjs';
+ if(process.platform==='win32'){
+    const tool=process.env.SESSION_TOOL;
+    assert.ok(tool);
+    mock.module('./scripts/shared/windows-test-tool.mjs',{exports:{commandTool:()=>tool}});
+ }
+ const runtime=await import('./scripts/java-analysis/runtime.mjs');
  const root=process.env.SESSION_ROOT;
  mock.module('./scripts/java-analysis/runtime.mjs',{exports:{...runtime,root,executable:process.execPath}});
  const {Session}=await import('./scripts/java-analysis/session.mjs');
@@ -40,6 +47,10 @@ const client = `
  console.log('peer-released');
 `;
 const peer = `
+ const assert=require('node:assert/strict');
+ const {join}=require('node:path');
+ const request=JSON.parse(require('node:fs').readFileSync(process.argv[2],'utf8'));
+ assert.deepEqual(request,{configRoot:join(process.env.SESSION_ROOT,'config'),java:process.execPath});
  const reader=require('node:readline').createInterface({input:process.stdin});
  const timer=setTimeout(()=>process.exit(42),10000);
  reader.on('line',line=>{
@@ -61,14 +72,18 @@ for (const kind of ['ok', 'stall', 'malformed', 'wrong-id', 'stuck-close']) {
     const work = await TestWorkspace.create(tmpdir(), 'analysis session 中文');
     await work.run(async () => {
       await writeFile(work.path('run'), peer);
-      const result = spawnSync(process.execPath, ['--experimental-test-module-mocks', '--input-type=module', '-e', client], {
-        windowsHide: true,
-        encoding: 'utf8',
-        timeout: 15000,
-        env: { ...process.env, SESSION_ROOT: work.root, SESSION_CASE: kind },
-      });
-      assert.equal(result.status, 0, result.stderr);
-      assert.match(result.stdout, /peer-released/);
+      const tool = process.platform === 'win32' ? await commandTool() : undefined;
+      const result = await runTestProcess(
+        {
+          exe: process.execPath,
+          cwd: process.cwd(),
+          env: { ...process.env, SESSION_ROOT: work.root, SESSION_CASE: kind, SESSION_TOOL: tool },
+        },
+        ['--experimental-test-module-mocks', '--input-type=module', '-e', client],
+        { timeoutMs: 15000 },
+      );
+      assert.equal(result.status, 0, result.stderr.toString());
+      assert.match(result.stdout.toString(), /peer-released/);
     });
   });
 }
