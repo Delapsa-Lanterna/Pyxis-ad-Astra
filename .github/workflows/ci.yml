@@ -48,9 +48,12 @@ jobs:
         env:
           PYXIS_TEST_USER_DESKTOP: '1'
         run: node scripts/ci/run.mjs resources
+      # Keep independent evidence even when a native resource probe fails this job.
       - name: Frontend unit tests
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
         run: node scripts/ci/run.mjs frontend
       - name: Production demo locations
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
         run: node scripts/ci/run.mjs demo
 
   rust:

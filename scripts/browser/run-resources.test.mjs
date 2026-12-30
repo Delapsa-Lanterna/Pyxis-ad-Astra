@@ -41,12 +41,15 @@ test('location failure retains prior checks and both diagnostics when a screensh
   );
 });
 
-test('location checks wait for routing even with a visible child, retain the failed address and continue', async () => {
+test('location checks wait for routing even with a visible child, retain the failed address and continue', async (t) => {
+  const start = performance.now();
   const browser = await chromium.launch({ channel: process.platform === 'win32' ? 'msedge' : undefined });
+  t.diagnostic('Browser launch ' + Math.round(performance.now() - start) + ' ms');
   const report = { checks: /** @type {import('../shared/test-report.mjs').TestCheck[]} */ ([]), errors: /** @type {string[]} */ ([]) };
   const failures = /** @type {string[]} */ ([]);
   try {
     const context = await browser.newContext();
+    t.diagnostic('First context ready after ' + Math.round(performance.now() - start) + ' ms');
     for (const name of ['code-window', 'spec-window', 'preview-window']) {
       const page = await context.newPage();
       try {
@@ -81,6 +84,7 @@ test('location checks wait for routing even with a visible child, retain the fai
     assert.equal(browser.contexts().length, 0);
   } finally {
     await browser.close();
+    t.diagnostic('Browser released after ' + Math.round(performance.now() - start) + ' ms');
   }
   assert.deepEqual(
     report.checks.map(({ name, pass }) => [name, pass]),

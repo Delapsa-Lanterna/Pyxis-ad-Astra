@@ -124,3 +124,26 @@ test('each hosted job runs the full set of assigned local steps exactly once wit
   assert.match(workflow, /cancel-in-progress: true/);
   assert.doesNotMatch(workflow, /continue-on-error:/);
 });
+
+test('browser and desktop cold starts are isolated, while all frontend checks report independent results', async () => {
+  const suite = scripts['test:resources'];
+  const options = suite.split(' ');
+  assert.equal(options.filter((/** @type {string} */ token) => token.startsWith('--test-concurrency')).length, 1);
+  assert.ok(options.includes('--test-concurrency=1'));
+  assert.deepEqual(options.filter((/** @type {string} */ token) => token.endsWith('.test.mjs')).sort(), [
+    'scripts/browser/run-resources.test.mjs',
+    'scripts/desktop/run-resources.test.mjs',
+  ]);
+  const workflow = await readFile('.github/workflows/ci.yml', 'utf8');
+  const job = workflow.split('\n  frontend:\n')[1]?.split(/\n {2}[\w-]+:\n/)[0];
+  assert.ok(job);
+  const steps = job.split(/\n {6}- /);
+  const setup = steps.find((step) => step.includes('uses: ./.github/actions/ci-setup'));
+  assert.match(setup ?? '', /id: tools/);
+  for (const stage of ['frontend', 'demo']) {
+    const step = steps.find((s) => s.includes('run: node scripts/ci/run.mjs ' + stage));
+    assert.ok(step, stage);
+    assert.ok(step.includes("if: ${{ !cancelled() && steps.tools.outcome == 'success' }}"), step);
+  }
+  assert.doesNotMatch(job, /continue-on-error|--test-rerun-failures/);
+});

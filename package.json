@@ -44,7 +44,7 @@
     "test": "vitest run --reporter=default",
     "test:rust": "node scripts/test-rust.mjs",
     "test:checks": "node --test \"scripts/**/*.check.mjs\" scripts/test-build.mjs",
-    "test:resources": "node --test scripts/browser/run-resources.test.mjs scripts/desktop/run-resources.test.mjs",
+    "test:resources": "node --test --test-concurrency=1 scripts/browser/run-resources.test.mjs scripts/desktop/run-resources.test.mjs",
     "test:browser-preview": "node scripts/browser/preview.mjs",
     "test:demo-locations": "node scripts/browser/locations.mjs",
     "test:browser-testbed": "node scripts/browser/testbed.mjs",
