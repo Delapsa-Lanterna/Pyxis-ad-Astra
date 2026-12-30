@@ -46,7 +46,7 @@ Windows 上的 `build.ps1`、`build.bat`、`npm.cmd run build` 和 Tauri 构建�
 2. 在 `src-tauri/src/external/` 的共用清单和分派入口登记一次，交付命令帮助、工具发现、参数和权限。适配器负责协议和进程寿命。
 3. 使用同一份发布程序比较两个入口的正常结果、诊断、权限拒绝和桌面结果。写入还须覆盖审阅后内容变化、取消或断连、实际落盘与关联文件复核。
 
-完整验收需要 Node.js、Python 3、Windows PowerShell 5.1、PowerShell 7 和 `cmd.exe` 在 `PATH` 中可用。按下文的 Java 分析构建说明设置 `JAVA_HOME` 并运行 `npm.cmd run build:java-analysis`，确认生成 `src-tauri/target/java-analysis/jdt-dependencies.zip`，再按上文构建发布程序。
+完整验收需要 Node.js、Python 3、Windows PowerShell 5.1、PowerShell 7 和 `cmd.exe` 在 `PATH` 中可用。Windows 测试驱动使用系统 .NET Framework 的 `csc.exe` 在临时目录编译进程管理与窗口测试工具，运行结束后清理。按下文的 Java 分析构建说明设置 `JAVA_HOME` 并运行 `npm.cmd run build:java-analysis`，确认生成 `src-tauri/target/java-analysis/jdt-dependencies.zip`，再按上文构建发布程序。
 
 两个版本的官方 MCP 客户端安装到本次验收专用的临时目录。以下命令在同一个 PowerShell 会话中执行，每步成功后再执行下一步。
 

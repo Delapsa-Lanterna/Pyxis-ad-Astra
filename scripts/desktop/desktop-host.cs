@@ -1,28 +1,15 @@
-param([string]$Executable,[string]$Log,[string]$Arguments='',[string]$VerifyDesktop,[switch]$IsolatedDesktop,[switch]$UserDesktop)
-if($IsolatedDesktop -and $UserDesktop){throw "Select only one desktop mode"}
-$ErrorActionPreference = 'Stop'
-Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Threading;
-using System.Threading.Tasks;
+using System.Text;
+using System.IO;
+using System.Web.Script.Serialization;
 
 public static class DesktopHost {
     [StructLayout(LayoutKind.Sequential)]
     struct SecurityAttributes { public int size; public IntPtr descriptor; public int inherit; }
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct StartupInfo {
-        public int size;
-        public string reserved, desktop, title;
-        public int x, y, width, height, columns, rows, fill, flags;
-        public short show, reservedBytes;
-        public IntPtr reservedData, input, output, error;
-    }
-    [StructLayout(LayoutKind.Sequential)]
-    struct ProcessInfo { public IntPtr process, thread; public uint pid, tid; }
     delegate bool WindowCallback(IntPtr window, IntPtr data);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern IntPtr CreateDesktopW(string name, IntPtr device, IntPtr mode, uint flags, uint access, ref SecurityAttributes security);
@@ -36,9 +23,6 @@ public static class DesktopHost {
     static extern bool CloseDesktop(IntPtr desktop);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern IntPtr OpenDesktopW(string name, uint flags, bool inherit, uint access);
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern bool CreateProcessAsUserW(IntPtr token, string application, StringBuilder command, IntPtr processSecurity, IntPtr threadSecurity, bool inherit, uint flags, IntPtr environment, string directory, ref StartupInfo startup, out ProcessInfo process);
-    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr security, uint mode, uint flags, IntPtr template);
     [DllImport("kernel32.dll")] static extern bool SetHandleInformation(IntPtr handle, uint mask, uint flags);
@@ -61,7 +45,41 @@ public static class DesktopHost {
         Console.WriteLine("DESKTOP_RELEASED " + name);
     }
 
-    public static int Run(string executable, string log, string arguments, bool isolatedDesktop) {
+    static readonly Stopwatch clock = Stopwatch.StartNew();
+    static string stage;
+
+    static void Stage(string next) {
+        stage = next;
+        Console.WriteLine("DESKTOP_STAGE " + next + " " + clock.ElapsedMilliseconds);
+    }
+
+    static int Main(string[] args) {
+        Console.OutputEncoding = new UTF8Encoding(false);
+        try {
+            if (args[0] == "sample") {
+                stage = "sample target " + args[1];
+                return ProcessSampler.Run(int.Parse(args[1]));
+            }
+            if (args[0] == "verify") { VerifyReleased(args[1]); return 0; }
+            if (args[0] == "probe") {
+                var result = DesktopProbe.Run(args[2] == "foreign-timer", args[1] == "user");
+                File.WriteAllText(args[3], new JavaScriptSerializer().Serialize(result), new UTF8Encoding(false));
+                return 0;
+            }
+            if (args[0] != "run") throw new ArgumentException("Expected run, probe or verify");
+            string executable = args[3];
+            // The probe uses this same private image. The real application has no test arguments.
+            string command = "\"" + executable + "\"";
+            if (args.Length > 4) command += " probe " + args[1] + " " + args[4] + " \"" + args[5] + "\"";
+            Stage("desktop");
+            return Run(executable, args[2], command, args[1] == "isolated");
+        } catch (Exception error) {
+            Console.Error.WriteLine("Desktop host failed during " + stage + ": " + error);
+            return 1;
+        }
+    }
+
+    static int Run(string executable, string log, string command, bool isolatedDesktop) {
         string name = isolatedDesktop ? "PyxisTesting-" + Guid.NewGuid().ToString("N") : "";
         IntPtr desktop = IntPtr.Zero;
         if (isolatedDesktop) {
@@ -69,7 +87,7 @@ public static class DesktopHost {
             uint descriptorSize;
             string sid = System.Security.Principal.WindowsIdentity.GetCurrent().User.Value;
             if (!ConvertStringSecurityDescriptorToSecurityDescriptorW("D:(A;;GA;;;" + sid + ")(A;;GA;;;RC)(A;;GA;;;AC)S:(ML;;NW;;;LW)", 1, out descriptor, out descriptorSize)) throw new Win32Exception();
-            var security = new SecurityAttributes { size = Marshal.SizeOf<SecurityAttributes>(), descriptor = descriptor, inherit = 1 };
+            var security = new SecurityAttributes { size = Marshal.SizeOf(typeof(SecurityAttributes)), descriptor = descriptor, inherit = 1 };
             try { desktop = CreateDesktopW(name, IntPtr.Zero, IntPtr.Zero, 0, 0x01ff, ref security); }
             finally { LocalFree(descriptor); }
             if (desktop == IntPtr.Zero) throw new Win32Exception();
@@ -77,51 +95,60 @@ public static class DesktopHost {
         IntPtr input = CreateFileW("NUL", 0x80000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
         if (input == new IntPtr(-1)) { if (isolatedDesktop) CloseDesktop(desktop); throw new Win32Exception(); }
         IntPtr output = CreateFileW(log, 0x40000000, 3, IntPtr.Zero, 1, 0, IntPtr.Zero);
-        if (output == new IntPtr(-1)) { CloseHandle(input); if (isolatedDesktop) CloseDesktop(desktop); throw new Win32Exception(); }
+        if (output == new IntPtr(-1)) { TestJob.CloseHandle(input); if (isolatedDesktop) CloseDesktop(desktop); throw new Win32Exception(); }
         try {
             if (!SetHandleInformation(input, 1, 1)) throw new Win32Exception();
             if (!SetHandleInformation(output, 1, 1)) throw new Win32Exception();
             if (isolatedDesktop && !SetHandleInformation(desktop, 1, 1)) throw new Win32Exception();
-            var startup = new StartupInfo {
-                size = Marshal.SizeOf<StartupInfo>(), desktop = isolatedDesktop ? "winsta0\\" + name : null,
-                flags = 0x100, input = input, output = output, error = output
+            Stage("token");
+            var startup = new TestJob.StartupInfo {
+                desktop = isolatedDesktop ? "winsta0\\" + name : null,
+                input = input, output = output, error = output
             };
-            ProcessInfo info;
-            var command = new StringBuilder("\"" + executable + "\" " + arguments);
-            IntPtr level, token = IntPtr.Zero;
-            if (!SaferCreateLevel(1, 0x20000, 1, out level, IntPtr.Zero)) throw new Win32Exception();
-            try {
-                if (!SaferComputeTokenFromLevel(level, IntPtr.Zero, out token, 0, IntPtr.Zero)) throw new Win32Exception();
-                if (!CreateProcessAsUserW(token, executable, command, IntPtr.Zero, IntPtr.Zero, true, 0x08000000, IntPtr.Zero, null, ref startup, out info)) throw new Win32Exception();
-            } finally { CloseHandle(token); SaferCloseLevel(level); }
-            CloseHandle(info.thread);
-            try {
-                using (var application = Process.GetProcessById((int)info.pid)) {
-                    Console.WriteLine("DESKTOP_START {\"name\":\"" + name + "\",\"pid\":" + info.pid + "}");
-                    Task finished = application.WaitForExitAsync();
-                    Task.WhenAny(finished, Task.Run(() => Console.In.ReadLine())).GetAwaiter().GetResult();
-                    if (!application.HasExited) {
-                        WindowCallback close = (window, data) => {
-                            uint owner;
-                            GetWindowThreadProcessId(window, out owner);
-                            if (owner == info.pid) PostMessageW(window, 0x0010, IntPtr.Zero, IntPtr.Zero);
-                            return true;
-                        };
-                        // A startup close request must also reach windows created after the request.
-                        do { EnumDesktopWindows(desktop, close, IntPtr.Zero); }
-                        while (!application.WaitForExit(50));
-                    }
-                    finished.GetAwaiter().GetResult();
-                    return application.ExitCode;
-                }
-            } finally { CloseHandle(info.process); }
+            using (var app = new TestJob()) {
+                IntPtr level, token = IntPtr.Zero;
+                if (!SaferCreateLevel(1, 0x20000, 1, out level, IntPtr.Zero)) throw new Win32Exception();
+                try {
+                    if (!SaferComputeTokenFromLevel(level, IntPtr.Zero, out token, 0, IntPtr.Zero)) throw new Win32Exception();
+                    Stage("create-process");
+                    app.Start(executable, command, token, startup);
+                } finally { TestJob.CloseHandle(token); SaferCloseLevel(level); }
+                Console.WriteLine("DESKTOP_START {\"name\":\"" + name + "\",\"pid\":" + app.Id + "}");
+                Stage("running");
+                WaitForClose(app, desktop);
+                int code = app.ExitCode;
+                Stage("release");
+                app.Stop();
+                return code;
+            }
         } finally {
-            CloseHandle(input);
-            CloseHandle(output);
+            TestJob.CloseHandle(input);
+            TestJob.CloseHandle(output);
             if (isolatedDesktop && !CloseDesktop(desktop)) throw new Win32Exception();
         }
     }
+
+    static void WaitForClose(TestJob app, IntPtr desktop) {
+        // EOF also closes the owned application if the driver goes away.
+        var request = new ManualResetEvent(false);
+        ThreadPool.QueueUserWorkItem(delegate { Console.In.ReadLine(); request.Set(); });
+        if (WaitHandle.WaitAny(new WaitHandle[] { app.Exited, request }) == 0) return;
+        Stage("window-close");
+        var closing = Stopwatch.StartNew();
+        WindowCallback close = delegate(IntPtr window, IntPtr data) {
+            uint owner;
+            GetWindowThreadProcessId(window, out owner);
+            if (owner == app.Id) PostMessageW(window, 0x0010, IntPtr.Zero, IntPtr.Zero);
+            return true;
+        };
+        // An early close must reach windows created after the request as well.
+        do {
+            EnumDesktopWindows(desktop, close, IntPtr.Zero);
+            if (closing.ElapsedMilliseconds >= 10000) {
+                string active = app.Describe();
+                app.Stop();
+                throw new TimeoutException("Native window did not close: " + active);
+            }
+        } while (!app.Exited.WaitOne(50));
+    }
 }
-'@
-if($VerifyDesktop){[DesktopHost]::VerifyReleased($VerifyDesktop);exit 0}
-exit [DesktopHost]::Run($Executable,$Log,$Arguments,(-not $UserDesktop.IsPresent))

@@ -106,8 +106,11 @@ export async function runDesktop(port) {
   }
   /** @param {Awaited<ReturnType<typeof startDesktop>>} app */
   async function close(app) {
-    await app.close();
-    applications.delete(app);
+    try {
+      await app.close();
+    } finally {
+      applications.delete(app);
+    }
   }
   try {
     const scenario = desktopCases[options.suite];

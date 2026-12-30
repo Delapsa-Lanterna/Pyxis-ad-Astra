@@ -1,23 +1,22 @@
 import assert from 'node:assert/strict';
-import { spawn, execFile } from 'node:child_process';
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { dirname, resolve, join } from 'node:path';
-import { createInterface } from 'node:readline';
-import { promisify } from 'node:util';
+import { within } from '../shared/test-deadline.mjs';
+import { launchNative } from './native.mjs';
 import { chromium } from 'playwright';
 import { removeTestTree } from '../shared/test-workspace.mjs';
-import { desktopConfiguration, stores, invoke, root } from './config.mjs';
+import { desktopConfiguration, stores, invoke } from './config.mjs';
 
 export const delay = (/** @type {number} */ ms) => new Promise((done) => setTimeout(done, ms));
 /** @param {() => Promise<unknown> | unknown} predicate @param {string} label @param {number} [timeout] */
 export async function until(predicate, label, timeout = 30000) {
-  const start = performance.now();
-  while (performance.now() - start < timeout) {
-    if (await predicate()) return;
-    await delay(50);
-  }
-  throw Error('Timed out waiting for: ' + label);
+  await within(label, timeout, async (signal) => {
+    while (!signal.aborted) {
+      if (await predicate()) return;
+      await delay(50);
+    }
+  });
 }
 /** @param {import('playwright').Page} page @param {string} expression */
 export async function waitFor(page, expression) {
@@ -72,9 +71,8 @@ export async function startDesktop(options) {
   let browser;
   /** @type {import('playwright').Page | undefined} */
   let main;
-  /** @type {import('node:child_process').ChildProcess | undefined} */
-  let child;
-  let exited = Promise.resolve();
+  /** @type {Awaited<ReturnType<typeof launchNative>>|undefined} */
+  let host;
   /** @type {string[]} */
   const output = [];
   // Windows can reuse both PIDs in one report. A launch owns its logs even if it fails before spawning.
@@ -87,61 +85,60 @@ export async function startDesktop(options) {
   const nativeDesktop = { name: '', pid: 0, port: options.port ?? config.port, released: false, logs };
   options.resources.desktops.push(nativeDesktop);
   async function close() {
+    let graceful;
     try {
-      if (child?.exitCode === null && main && !main.isClosed()) {
-        for (const page of browser?.contexts()[0]?.pages() ?? []) {
-          await page
-            .getByRole('dialog')
-            .getByRole('button', { name: /^(返回编辑|稍后处理)$/ })
-            .evaluateAll((buttons) => {
-              const button = /** @type {HTMLButtonElement|undefined} */ (buttons.at(-1));
-              button?.click();
-            });
-        }
-        await main.evaluate('setTimeout(()=>{void ' + invoke + '("request_close",{scope:{kind:"application"}})},0)');
-        await until(
-          async () => {
-            if (child?.exitCode !== null) return true;
-            for (const page of browser?.contexts()[0]?.pages() ?? []) {
-              // A dialog can disappear between two driver round trips. Select and activate the close decision atomically.
+      if (host && !host.exited && main && !main.isClosed()) {
+        const app = host,
+          page = main;
+        await within('normal desktop application close', 15000, async (signal) => {
+          for (const open of browser?.contexts()[0]?.pages() ?? []) {
+            await open
+              .getByRole('dialog')
+              .getByRole('button', { name: /^(返回编辑|稍后处理)$/ })
+              .evaluateAll((buttons) => {
+                const button = /** @type {HTMLButtonElement|undefined} */ (buttons.at(-1));
+                button?.click();
+              });
+          }
+          if (signal.aborted) return;
+          await page.evaluate('setTimeout(()=>{void ' + invoke + '("request_close",{scope:{kind:"application"}})},0)');
+          while (!app.exited && !signal.aborted) {
+            for (const open of browser?.contexts()[0]?.pages() ?? []) {
+              // A dialog can disappear between two driver round trips.
               try {
-                await page.locator('[role="dialog"] button').evaluateAll((buttons) => {
+                await open.locator('[role="dialog"] button').evaluateAll((buttons) => {
                   const discard = /** @type {HTMLButtonElement|undefined} */ (
                     buttons.find((button) => button.textContent.trim() === '放弃修改并关闭')
                   );
                   discard?.click();
                 });
               } catch (error) {
-                if (!page.isClosed()) throw error;
+                if (!open.isClosed()) throw error;
               }
             }
-            return false;
-          },
-          'normal desktop application close',
-          15000,
-        );
-      } else if (child?.exitCode === null && child.pid) {
-        child.stdin?.end('close\n');
-        await until(() => child?.exitCode !== null, 'startup window close', 15000);
+            if (!app.exited) await delay(50);
+          }
+        });
       }
-      await exited;
-      if (nativeDesktop.name) {
-        await promisify(execFile)(
-          'pwsh',
-          ['-NoProfile', '-File', resolve(root, 'scripts/desktop/desktop-host.ps1'), '-VerifyDesktop', nativeDesktop.name],
-          { windowsHide: true },
-        );
-      }
+    } catch (error) {
+      graceful = error;
+    }
+    try {
+      const code = host ? await host.close() : 0;
       nativeDesktop.released = true;
-      assert.equal(child?.exitCode ?? 0, 0, 'Desktop application exit code');
+      assert.equal(code, 0, 'Desktop application exit code\n' + output.join(''));
+    } catch (error) {
+      if (!nativeDesktop.released) options.resources.released = false;
+      if (graceful) throw new AggregateError([graceful, error], String(graceful) + '\n' + error, { cause: error });
+      throw error;
     } finally {
       try {
-        await browser?.close();
+        if (browser) await within('desktop debugger disconnect', 10000, () => browser?.close() ?? Promise.resolve());
       } catch (error) {
         options.resources.released = false;
         options.errors.push('Debugging connection release: ' + String(error));
       }
-      if (child?.pid) {
+      if (host) {
         try {
           const data = await readFile(join(roaming, 'pyxis-ad-astra.log'));
           await writeFile(join(options.artifacts, logs.application), data, { flag: 'wx' });
@@ -149,7 +146,7 @@ export async function startDesktop(options) {
           if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') options.errors.push('Application log: ' + String(error));
         }
       }
-      if (!child?.pid || child.exitCode !== null) {
+      if (!host || host.exited) {
         for (const directory of owned) {
           let errors = await removeTestTree(directory);
           for (let retry = 0; errors.length && retry < 20; retry++) {
@@ -160,12 +157,12 @@ export async function startDesktop(options) {
           if (errors.length) options.resources.released = false;
         }
       } else {
-        child.unref();
         options.resources.released = false;
-        options.errors.push('Desktop process still owns its test directories: ' + child.pid);
+        options.errors.push('Desktop process still owns its test directories: ' + host.pid);
       }
       await writeFile(join(options.artifacts, logs.process), output.join(''), { flag: 'wx' });
     }
+    if (graceful) throw graceful;
   }
   try {
     const port = createServer();
@@ -184,56 +181,42 @@ export async function startDesktop(options) {
     }
     if (options.performanceMonitor)
       await writeFile(join(roaming, 'settings.json'), JSON.stringify({ performanceMonitorEnabled: true }), 'utf8');
-    child = spawn(
-      'pwsh',
-      [
-        '-NoProfile',
-        '-File',
-        resolve(root, 'scripts/desktop/desktop-host.ps1'),
-        config.isolation === 'win32-desktop' ? '-IsolatedDesktop' : '-UserDesktop',
-        '-Executable',
-        options.exe,
-        '-Log',
-        join(options.artifacts, logs.native),
-      ],
-      {
-        windowsHide: true,
-        stdio: ['pipe', 'pipe', 'pipe'],
-        env: {
-          ...process.env,
-          LOCALAPPDATA: options.localAppData ?? directories[1],
-          WEBVIEW2_USER_DATA_FOLDER: join(directories[1], 'profile-' + Date.now()),
-        },
+    const app = await launchNative({
+      exe: options.exe,
+      isolated: config.isolation === 'win32-desktop',
+      log: join(options.artifacts, logs.native),
+      output,
+      env: {
+        ...process.env,
+        LOCALAPPDATA: options.localAppData ?? directories[1],
+        WEBVIEW2_USER_DATA_FOLDER: join(directories[1], 'profile-' + Date.now()),
       },
-    );
-    assert.ok(child.stdout);
-    createInterface({ input: child.stdout }).on('line', (line) => {
-      if (line.startsWith('DESKTOP_START ')) Object.assign(nativeDesktop, JSON.parse(line.slice(14)));
     });
-    child.stdout?.on('data', (data) => output.push(String(data)));
-    child.stderr?.on('data', (data) => output.push(String(data)));
-    /** @type {Error | undefined} */
-    let launchError;
-    child.once('error', (error) => {
-      launchError = error;
-    });
-    exited = new Promise((done) => child?.once('close', () => done()));
+    host = app;
+    nativeDesktop.name = app.name;
+    nativeDesktop.pid = app.pid;
+    const webview = performance.now();
+    // Process creation and WebView availability have independent clocks. Connect the driver exactly once.
     await until(
       async () => {
-        if (launchError) throw launchError;
-        if (child?.exitCode !== null) throw Error('Desktop application exited before the WebView was ready: ' + child?.exitCode);
+        if (app.exited) throw Error('Desktop application exited before the WebView was ready: ' + app.exitCode);
         try {
-          browser = await chromium.connectOverCDP(config.endpoint, { timeout: 1000 });
+          const result = await fetch(config.endpoint + '/json/version', { signal: AbortSignal.timeout(5000) });
+          if (!result.ok) throw Error('Desktop WebView discovery: ' + result.status);
+          const version = await result.json();
+          if (!version.webSocketDebuggerUrl) throw Error('Desktop debugger did not advertise a WebSocket');
           return true;
         } catch (error) {
-          output.push(String(error) + '\n');
-          return false;
+          if (error instanceof TypeError && /** @type {NodeJS.ErrnoException|undefined} */ (error.cause)?.code === 'ECONNREFUSED')
+            return false;
+          throw error;
         }
       },
-      'desktop debugging connection',
+      'desktop debugging endpoint',
       15000,
     );
-    assert.ok(browser);
+    output.push('WEBVIEW_AVAILABLE ' + Math.round(performance.now() - webview) + ' ms\n');
+    browser = await chromium.connectOverCDP(config.endpoint, { timeout: 15000 });
     const connected = browser;
     const context = connected.contexts()[0];
     assert.ok(context);

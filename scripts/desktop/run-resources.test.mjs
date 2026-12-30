@@ -10,6 +10,8 @@ import { invoke } from '../external/process.mjs';
 import { TestWorkspace } from '../shared/test-workspace.mjs';
 import { desktopConfiguration } from './config.mjs';
 import { reserveReport } from '../shared/test-output.mjs';
+import { within } from '../shared/test-deadline.mjs';
+import { launchNative } from './native.mjs';
 import { startProcessSampler } from './process-sampler.mjs';
 import { delay, startDesktop, until } from './runtime.mjs';
 import { connectDesktopCdp } from './cdp-client.mjs';
@@ -21,83 +23,59 @@ const desktops = process.env.PYXIS_TEST_USER_DESKTOP === '1' ? [true, false] : [
 
 for (const isolatedDesktop of desktops)
   for (const phase of ['ready', 'starting', 'foreign-timer', ...(isolatedDesktop ? ['deadline'] : [])])
-    test(`native windows retain focus and close on the ${isolatedDesktop ? 'isolated' : 'user'} desktop (${phase})`, async () => {
+    test(`native windows retain focus and close on the ${isolatedDesktop ? 'isolated' : 'user'} desktop (${phase})`, async (t) => {
       const work = await TestWorkspace.create(tmpdir(), 'desktop-close');
-      try {
-        const executable = (await execute('pwsh', ['-NoProfile', '-Command', '[Environment]::ProcessPath'])).stdout.trim();
+      await work.run(async () => {
         const log = work.path('native.log');
+        const file = work.path('probe.json');
+        /** @type {string[]} */
+        const output = [];
         const started = performance.now();
-        const child = spawn(
-          'pwsh',
-          [
-            '-NoProfile',
-            '-File',
-            'scripts/desktop/desktop-host.ps1',
-            isolatedDesktop ? '-IsolatedDesktop' : '-UserDesktop',
-            '-Executable',
-            executable,
-            '-Log',
-            log,
-            '-Arguments:-NoProfile -File "' +
-              resolve('scripts/desktop/desktop-probe.ps1') +
-              '" -Output "' +
-              work.path('probe.json') +
-              '" -WaitForClose' +
-              (isolatedDesktop ? '' : ' -UserDesktop') +
-              (phase === 'foreign-timer' || phase === 'deadline' ? ' -ForeignTimer' : ''),
-          ],
-          { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] },
-        );
-        let output = '';
-        child.stdout.on('data', (part) => {
-          output += String(part);
-        });
-        child.stderr.on('data', (part) => {
-          output += String(part);
-        });
-        const finished = new Promise((done, reject) => {
-          child.once('error', reject);
-          child.once('close', done);
+        const host = await launchNative({
+          isolated: isolatedDesktop,
+          log,
+          output,
+          probe: { file, foreign: phase === 'foreign-timer' || phase === 'deadline' },
+          env: { ...process.env, PATH: work.root },
         });
         try {
-          await until(() => {
-            if (child.exitCode !== null) throw Error(output);
-            return output.includes('DESKTOP_START ');
-          }, 'native process ready');
-          if (phase !== 'starting') await until(async () => (await readFile(log, 'utf8')).includes('PROBE_READY'), 'native window ready');
+          if (phase !== 'starting')
+            await until(async () => {
+              const lines = await readFile(log, 'utf8');
+              if (lines.includes('PROBE_READY')) return true;
+              if (host.exited) throw Error('Probe exited before the window was ready: ' + host.exitCode + '\n' + lines);
+              return false;
+            }, 'native window ready');
+          output.push('WINDOW_PHASE ' + phase + ' ' + Math.round(performance.now() - started) + ' ms\n');
           if (phase === 'deadline') {
-            await until(() => child.exitCode !== null, 'probe close deadline', 20000);
-            assert.equal(await finished, 1);
+            const code = await within('probe close deadline', 20000, () => host.finished);
+            assert.equal(code, 1, output.join(''));
             assert.match(await readFile(log, 'utf8'), /Owned window did not close/);
             assert.ok(performance.now() - started >= 10000);
-            await absent(work.path('probe.json'));
+            await absent(file);
             return;
           }
-          child.stdin.end('close\n');
-          assert.equal(await finished, 0, output + '\n' + (await readFile(log, 'utf8')));
-          const probe = JSON.parse(await readFile(work.path('probe.json'), 'utf8'));
+          const status = await host.close();
+          const native = await readFile(log, 'utf8');
+          assert.equal(status, 0, output.join('') + '\n' + native);
+          assert.ok(native.includes('PROBE_READY'), native);
+          const probe = JSON.parse(await readFile(file, 'utf8'));
           assert.equal(probe.desktop === probe.inputDesktop, !isolatedDesktop);
           assert.equal(probe.threadFocus, true);
-          const desktop = JSON.parse(output.slice('DESKTOP_START '.length).trim());
           if (isolatedDesktop) {
+            assert.equal(probe.desktop, host.name);
             assert.match(probe.desktop, /^PyxisTesting-/);
             assert.equal(probe.foregroundAccepted, false);
-            const released = await execute('pwsh', [
-              '-NoProfile',
-              '-File',
-              'scripts/desktop/desktop-host.ps1',
-              '-VerifyDesktop',
-              desktop.name,
-            ]);
-            assert.match(released.stdout, /DESKTOP_RELEASED/);
-          } else assert.equal(desktop.name, '');
+            assert.ok(output.join('').includes('DESKTOP_RELEASED ' + host.name));
+          } else assert.equal(host.name, '');
         } finally {
-          if (!child.stdin.writableEnded) child.stdin.end('close\n');
-          await finished;
+          try {
+            await host.close();
+          } finally {
+            t.diagnostic(output.join('').trim());
+          }
         }
-      } finally {
-        await work.close();
-      }
+      });
     });
 
 test('CDP target discovery reports an unavailable WebView and releases its connection', async () => {
@@ -112,6 +90,75 @@ test('CDP target discovery reports an unavailable WebView and releases its conne
     await assert.rejects(connectDesktopCdp('http://127.0.0.1:' + address.port), /Desktop WebView target is unavailable/);
   } finally {
     await new Promise((done) => server.close(done));
+  }
+});
+
+test('a windowless application cannot keep a desktop or any of its children after the close deadline', async () => {
+  const work = await TestWorkspace.create(tmpdir(), 'desktop-windowless');
+  await work.run(async () => {
+    const source = work.path('windowless.cjs');
+    const marker = work.path('ready');
+    await writeFile(
+      source,
+      `
+       const child=require('node:child_process').spawn(process.execPath,['-e','setTimeout(()=>{},20000)'],{stdio:'inherit',windowsHide:true,detached:true,env:{SystemRoot:process.env.SystemRoot}});
+       require('node:fs').writeFileSync(${JSON.stringify(marker)},String(child.pid));
+       setTimeout(()=>{},20000);
+    `,
+    );
+    const env = { ...process.env, NODE_OPTIONS: '--require="' + source.replaceAll('\\', '/') + '"' };
+    const host = await launchNative({ exe: process.execPath, isolated: true, env, log: work.path('windowless.log'), output: [] });
+    try {
+      await until(async () => {
+        try {
+          await access(marker);
+          return true;
+        } catch (error) {
+          if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return false;
+          throw error;
+        }
+      }, 'windowless child');
+      const nested = Number(await readFile(marker, 'utf8'));
+      assert.ok(Number.isSafeInteger(nested) && nested > 0);
+      process.kill(nested, 0);
+      await assert.rejects(host.close(250), /Timed out waiting for: desktop host exit[\s\S]*PROCESS_READY/);
+      assert.equal(host.exited, true);
+      for (const pid of [host.pid, nested]) assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+    } finally {
+      if (!host.exited) await host.close();
+    }
+  });
+});
+
+test('a sampler whose target is absent must report that target instead of measuring the driver', async () => {
+  // Use an unassignable PID so this also works when Windows recycles IDs immediately.
+  const id = 2147483647;
+  await assert.rejects(startProcessSampler(id), (error) => {
+    assert.ok(error instanceof Error);
+    assert.ok(error.message.includes(String(id)), error.message);
+    return true;
+  });
+});
+
+test('a sampler notices an application exit while waiting for a phase', async () => {
+  const peer = spawn(process.execPath, ['-e', 'process.stdin.resume()'], { windowsHide: true, stdio: 'pipe' });
+  const exit = new Promise((resolve) => peer.once('close', resolve));
+  try {
+    assert.ok(peer.pid);
+    const sampler = await startProcessSampler(peer.pid);
+    try {
+      peer.stdin.end();
+      await exit;
+      await assert.rejects(
+        within('phase watchdog', 4000, () => sampler.phase('after-exit')),
+        /target .*exited/i,
+      );
+    } finally {
+      await assert.rejects(sampler.close(), /target .*exited/i);
+    }
+  } finally {
+    if (!peer.stdin.writableEnded) peer.stdin.end();
+    await exit;
   }
 });
 
@@ -136,6 +183,12 @@ test('process sampling records owned CPU and private bytes and closes normally',
     assert.ok(immediate.samples >= 2);
     assert.ok(immediate.milliseconds > 0);
     assert.equal(immediate.samples, sampler.samples.filter((row) => row.phase === 'immediate').length);
+    const point = sampler.samples.length;
+    await sampler.phase('sample');
+    const second = await sampler.finish('sample');
+    assert.equal(second.samples, sampler.samples.slice(point).filter((row) => row.phase === 'sample').length);
+    assert.ok(second.samples >= 2);
+    assert.deepEqual(sampler.environment.pids, [process.pid], 'the observer must not count its own memory');
   } finally {
     await sampler.close();
   }
@@ -368,7 +421,13 @@ for (const isolatedDesktop of desktops)
       await assert.rejects(
         execute(process.execPath, probeArgs(0, output, isolatedDesktop), {
           windowsHide: true,
-          env: { ...process.env, APPDATA: roaming, LOCALAPPDATA: local, NODE_OPTIONS: '--require="' + probe.replaceAll('\\', '/') + '"' },
+          env: {
+            ...process.env,
+            PATH: work.root,
+            APPDATA: roaming,
+            LOCALAPPDATA: local,
+            NODE_OPTIONS: '--require="' + probe.replaceAll('\\', '/') + '"',
+          },
         }),
         { code: 1, stdout: /"pass":false/, stderr: /exited before the WebView/ },
       );
@@ -441,6 +500,57 @@ test('desktop occupied ports remain owned by the existing listener', async () =>
     if (server.listening) await new Promise((done) => server.close(done));
     await work.close();
   }
+});
+
+test('the readiness deadline still expires when an individual observation never returns', async () => {
+  let releasedByGuard = false;
+  const stalled = new AbortController();
+  const rescue = setTimeout(() => {
+    releasedByGuard = true;
+    stalled.abort();
+  }, 750);
+  try {
+    await assert.rejects(
+      until(
+        () => new Promise((resolve) => stalled.signal.addEventListener('abort', () => resolve(true), { once: true })),
+        'unresponsive renderer',
+        75,
+      ),
+      /unresponsive renderer/,
+    );
+    assert.equal(releasedByGuard, false);
+  } finally {
+    clearTimeout(rescue);
+    stalled.abort();
+  }
+});
+
+test('native startup identifies the failed phase without PowerShell or a working application', async () => {
+  const work = await TestWorkspace.create(tmpdir(), 'desktop-host-missing');
+  await work.run(async () => {
+    const output = work.path('missing.json');
+    const args = probeArgs(0, output);
+    // Hashing succeeds first, but Windows must reject a non-executable image.
+    const invalid = work.path('invalid.exe');
+    await writeFile(invalid, 'invalid executable', { flag: 'wx' });
+    args[args.indexOf('--exe') + 1] = invalid;
+    const roaming = work.path('roaming'),
+      local = work.path('local');
+    await Promise.all([mkdir(roaming), mkdir(local)]);
+    await assert.rejects(
+      execute(process.execPath, args, { env: { ...process.env, PATH: work.root, APPDATA: roaming, LOCALAPPDATA: local } }),
+      { code: 1, stderr: /create-process/ },
+    );
+    const record = JSON.parse(await readFile(output, 'utf8'));
+    assert.equal(record.pass, false);
+    assert.equal(record.resourcesReleased, true);
+    assert.equal(record.nativeDesktops[0].released, true);
+    const logs = await readFile(work.path('missing-artifacts/' + record.nativeDesktops[0].logs.process), 'utf8');
+    assert.match(logs, /DESKTOP_STAGE.*desktop/);
+    assert.match(logs, /create-process/);
+    assert.deepEqual(await readdir(local), []);
+    assert.deepEqual(await readdir(roaming), []);
+  });
 });
 
 test('desktop reports retain results and failed checks while preserving existing outputs', async () => {
