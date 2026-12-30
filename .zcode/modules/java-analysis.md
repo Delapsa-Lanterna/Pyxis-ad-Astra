@@ -19,6 +19,7 @@ Java 分析模块管理 Java 17 语法与语义分析、固定第三方依赖、
 
 ### 消费
 
+- `scripts/shared/test-deadline.mjs`：限制测试会话的请求和关闭时间。
 - `scripts/shared/test-process.mjs`：统一管理验收命令的输出、时限与进程组。
 - `scripts/shared/test-workspace.mjs`：管理独立验收工作区和报告。
 - `scripts/shared/windows-test-tool.mjs`：核对 Windows 路径与进程内存。
@@ -118,6 +119,7 @@ Java 分析模块管理 Java 17 语法与语义分析、固定第三方依赖、
 
 ## 规范
 
+- Java 验收会话按请求编号接纳结果，超时、返回格式错误或宿主异常退出时必须结束待处理请求并回收所属进程。
 - 最低 Java 开发及运行基线为 17，手动选择的 JRE 与 JDK 必须校验实际主版本至少为 17，项目编译目标消费固定版本声明。
 - 配置根必须消费正式工具目录，依赖、工作区和日志必须归模块专属子目录。
 - 依赖集标识必须共同表达 JDT 版本与固定文件清单哈希。
