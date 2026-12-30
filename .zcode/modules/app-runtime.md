@@ -79,6 +79,10 @@
 
 ### 消费
 
+- `scripts/shared/test-command-clock.mjs`：构建超时用例在工具输出进程号后开始计时。
+- `scripts/shared/test-process.mjs`：运行构建入口，收集标准流并释放进程组。
+- `scripts/shared/test-shell.mjs`：为构建测试准备独立 Windows 用户目录与 PowerShell 环境。
+- `scripts/shared/test-workspace.mjs`：管理构建测试的临时目录。
 - `src-tauri/src/commands/`：各业务的桌面命令登记入口。
 - `src-tauri/src/external/cli.rs`：Windows 控制台连接和命令行执行。
 - `src-tauri/src/external/mcp.rs`：标准输入输出上的 MCP 会话。
@@ -227,8 +231,7 @@
 - 全部窗口从 Rust 设置服务读取正式 snapshot，主窗口装配唯一编辑提交队列。
 - 原生设置运行参数装配向项目同步交付 `watchFileChanges`，由来源监听应用实际启停。
 - 原生 bootstrap 提供窗口种类、已接纳上下文和接收代次，启动入口独立装配设置与所属根。
-- 原生创建、复用与事件归窗口能力，启动入口消费已建立的身份参数。
-- 原生启动为已建立窗口设置后台内存目标，窗口焦点事件向窗口能力交付交互状态。
+- 窗口模块负责原生窗口的创建、复用和事件处理。启动入口读取窗口身份，为已创建的窗口设置后台内存目标，并通过焦点事件更新交互状态。
 - 启动失败由 `#app` 错误容器承载，显示能力使已创建窗口可见。
 - 窗口壳装配 Provider、设置、主题、Core、窗口图片运行态、目标交接和中断核对生命周期，主窗口内容由主窗口根注入。
 - 窗口反馈装配向反馈工厂交付当前设置的提示时长读取函数，每条提示独立捕获其创建时的时长。
@@ -238,8 +241,7 @@
 ### Windows 发布与构建版本同步
 
 1. Windows 构建按当前 PowerShell 安装目录加载 Management 和 Utility。build.ps1 和 build.bat 在清理 dist 前、npm run build 在同步版本前，均强制结束全部 pyxis-ad-astra.exe 进程并复查退出结果。Tauri 使用同一前端构建入口。
-2. build、build:demo 与 npm version 执行同一脚本，按 package.json 的 version 同步 npm 锁文件两处版本及 Rust 主程序清单、锁文件版本，只写入有变化的文件。
-3. Vite 将 package.json 版本注入 `__APP_VERSION__`，Tauri 配置经 `../package.json` 读取应用版本，Rust 经 `CARGO_PKG_VERSION` 读取主程序版本。
+2. build、build:demo 和 npm version 按 package.json 的 version 同步 npm 锁文件两处及 Rust 主程序清单和锁文件的版本，只写入有变化的文件。Vite 将该版本注入 `__APP_VERSION__`，Tauri 读取 `../package.json`，Rust 读取 `CARGO_PKG_VERSION`。
 
 ### 主窗口启动
 
@@ -256,9 +258,7 @@
 
 ### 启动失败
 
-1. `bootstrap()` 任一步骤抛错进入统一失败处理。
-2. 失败时经当前窗口 IPC 结束待交付请求并保留诊断，先卸载已挂载的应用，再向 `#app` 挂载独立失败页面，以文本呈现诊断。
-3. 尽力调用显示窗口命令，保证用户能看到失败状态。
+1. `bootstrap()` 任一步骤抛错时，通过当前窗口 IPC 结束待交付请求并保留诊断。卸载已挂载的应用，在 `#app` 挂载独立失败页面，以文本显示诊断并尝试显示窗口。
 
 ### 复制 MCP 提示词
 

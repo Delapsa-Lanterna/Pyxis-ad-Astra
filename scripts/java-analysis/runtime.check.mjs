@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
+import { commandClock } from '../shared/test-command-clock.mjs';
 import { TestWorkspace } from '../shared/test-workspace.mjs';
 import { run, setReportDirectory } from './runtime.mjs';
 
@@ -32,7 +33,8 @@ test('Java test commands retain split UTF-8 characters on stdout and stderr', as
   });
 });
 
-test('Java test commands stop a hung tool and keep its last diagnostic', async () => {
+test('Java test commands stop a hung tool and keep its last diagnostic', async (t) => {
+  await commandClock(t, /stalled=\d+\n/);
   const work = await TestWorkspace.create(tmpdir(), 'analysis-timeout');
   await work.run(async () => {
     setReportDirectory(work.root);

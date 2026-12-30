@@ -24,6 +24,7 @@
 - `scripts/shared/performance-samples.mjs`：与浏览器一致的 CSV、文本、候选及联合编辑文件样本。
 - `scripts/shared/performance-scenarios.mjs`：共同场景身份与沉浸式编辑目标。
 - `scripts/shared/sample-statistics.mjs`：正式测量的统一统计。
+- `scripts/shared/test-command-clock.mjs`：通过子进程实际输出确定超时用例的计时起点。
 - `scripts/shared/test-deadline.mjs`：限制单次异步操作与整段等待的时长。
 - `scripts/shared/test-job.cs`：为本次验收启动的进程持有 Windows 作业对象。
 - `scripts/shared/test-output.mjs`：排他报告、构建哈希及 JSON 与 Markdown 交付。
@@ -93,6 +94,7 @@
 - 窗口测试必须使用独立应用标识、构建目录、工具目录及 WebView 资料目录。原生进程的 `LOCALAPPDATA` 指向本次独占的测试目录。桌面协作场景与同组 CLI 和 MCP 共用样本的本机目录，核对提交完成后中断记录已清除。
 - CLI 与 MCP 独立验收必须使用同一正式发布程序。独立验收与桌面协作验收共用标准流驱动，各自在排他工作区内建立私有用户目录，独立收集标准输出与错误，按预期核对诊断码，超时仅终止本次启动的进程及其子进程。
 - 默认运行和 `--isolated-desktop` 将应用及子窗口放入独立 Windows 桌面，`--user-desktop` 显式选择当前用户桌面。宿主严禁切换用户输入桌面，应用消费正式显示与聚焦流程。
+- 测试启动后卡死的场景时，先取得工具输出或退出信号，再推进测试时钟。收不到约定信号时用例失败。启动后始终没有输出的命令另按真实时限验收。只有持有进程的驱动可以终止它，测试中的进程号只供核对。
 - Windows 测试工具由当前驱动用系统 .NET Framework 编译器一次性生成，编译与启动分别计时。驱动退出时清理测试工具，正式程序和发布附件只使用产品构建。
 - 资源测试默认只在独立桌面启动原生探针，`PYXIS_TEST_USER_DESKTOP=1` 追加当前桌面测试。启动失败测试使用本次工作区独占的漫游与本地目录。资源探针由系统分配回环端口，冲突测试自行持有占用端口并核对所有权。真实 WebView 使用桌面测试配置中的调试端口。
 - 宿主必须使用 Windows 普通用户权限令牌启动测试进程，所属桌面授权覆盖当前用户及 WebView2 沙箱。

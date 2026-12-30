@@ -5,6 +5,7 @@ import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { commandClock } from './shared/test-command-clock.mjs';
 import { runTestProcess } from './shared/test-process.mjs';
 import { shellSetup, windowsShellEnvironment } from './shared/test-shell.mjs';
 import { TestWorkspace } from './shared/test-workspace.mjs';
@@ -189,6 +190,7 @@ test('a timed out build preserves both streams and releases the working director
     "process.stdout.write('tool-started\\n'); process.stderr.write('tool-pid=' + process.pid + '\\n'); setTimeout(() => {}, 10000);",
   );
   const launch = { exe: env.ComSpec, cwd: work.root, env: { ...env, TEST_BUILD: '"' + process.execPath + '" wrapper.cjs' } };
+  await commandClock(t, /tool-pid=\d+\n/);
   await assert.rejects(runTestProcess(launch, ['/d', '/s', '/c', '%TEST_BUILD%'], { timeoutMs: 3000 }), (error) => {
     assert.ok(error instanceof AggregateError, String(error));
     assert.match(error.message, /Timed out after 3000 ms/);

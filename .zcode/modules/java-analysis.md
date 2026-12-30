@@ -19,6 +19,7 @@ Java 分析模块管理 Java 17 语法与语义分析、固定第三方依赖、
 
 ### 消费
 
+- `scripts/shared/test-command-clock.mjs`：工具超时测试在收到进程号后检查诊断与进程退出。
 - `scripts/shared/test-deadline.mjs`：限制测试会话的请求和关闭时间。
 - `scripts/shared/test-process.mjs`：统一管理验收命令的输出、时限与进程组。
 - `scripts/shared/test-workspace.mjs`：管理独立验收工作区和报告。

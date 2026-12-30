@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
+import { commandClock } from './test-command-clock.mjs';
 import { runTestProcess } from './test-process.mjs';
 import { TestWorkspace } from './test-workspace.mjs';
 
@@ -29,7 +30,17 @@ test('an ordinary command failure returns both original byte streams and its exi
   assert.equal(result.stderr.toString(), 'tool failed');
 });
 
-test('a stuck interaction cannot outlive its command deadline, including after a clean child exit', async () => {
+// Exercise the actual command timer before any handshake, independently of tool startup speed.
+test('a command that never speaks still has a real deadline', async () => {
+  await assert.rejects(runTestProcess(launch, ['-e', 'setTimeout(()=>{},10000)'], { timeoutMs: 150 }), (error) => {
+    assert.ok(error instanceof AggregateError);
+    assert.match(error.errors[0].message, /Timed out after 150 ms/);
+    return true;
+  });
+});
+
+test('a stuck interaction cannot outlive its command deadline, including after a clean child exit', async (t) => {
+  await commandClock(t, /peer-ready/, 'exit');
   // A broken protocol handler may never resolve, even after its peer has closed.
   const controller = new AbortController();
   const stalled = new Promise((resolve) => controller.signal.addEventListener('abort', () => resolve(undefined)));
@@ -47,6 +58,7 @@ test('a stuck interaction cannot outlive its command deadline, including after a
         assert.ok(error instanceof AggregateError, String(error));
         assert.match(error.message, /Timed out after 1000 ms/);
         assert.match(error.message, /peer-ready/);
+        assert.match(error.message, /exited with 0/);
         return true;
       },
     );
@@ -91,6 +103,7 @@ test('an exiting parent cannot strand an inheriting tool or its working director
     }
     await work.close();
   });
+  await commandClock(t, /orphan=\d+\n/, 'stdout');
   await assert.rejects(runTestProcess({ ...launch, cwd: work.root }, ['-e', parent], { timeoutMs: 2000 }), (error) => {
     assert.ok(error instanceof AggregateError, String(error));
     const id = /orphan=(\d+)/.exec(error.message);
@@ -107,7 +120,8 @@ test('an exiting parent cannot strand an inheriting tool or its working director
 test(
   'a timed out protocol still reports the byte streams and terminates its descendants',
   { skip: process.platform !== 'win32' },
-  async () => {
+  async (t) => {
+    await commandClock(t, /child=\d+\n/);
     const code = `
    const c=require('node:child_process').spawn(process.execPath,['-e','setTimeout(()=>{},6000)'],{stdio:'inherit',windowsHide:true});
    process.stderr.write('child='+c.pid+'\\n');
