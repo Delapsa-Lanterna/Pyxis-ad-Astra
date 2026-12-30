@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createTestRun } from '../../../shared/test-report.mjs';
-import { execFileSync } from 'node:child_process';
+import { processMemory } from '../../../shared/windows-test-tool.mjs';
 import { createHash } from 'node:crypto';
 import { textSample, editedText } from '../../../shared/performance-samples.mjs';
 
@@ -58,17 +58,7 @@ export async function* measureEditor(entry, options, runs) {
     const ids = (await system.send('SystemInfo.getProcessInfo')).processInfo
       .filter((item) => item.type === 'renderer')
       .map((item) => item.id);
-    run.resources[phase] = JSON.parse(
-      execFileSync(
-        'pwsh',
-        [
-          '-NoProfile',
-          '-Command',
-          'Get-Process -Id ' + ids.join(',') + ' | Select-Object Id,PrivateMemorySize64,WorkingSet64 | ConvertTo-Json -Compress',
-        ],
-        { encoding: 'utf8', windowsHide: true },
-      ),
-    );
+    run.resources[phase] = await processMemory(ids);
   }
   try {
     await surface.waitFor();

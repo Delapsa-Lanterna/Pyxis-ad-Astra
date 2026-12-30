@@ -19,6 +19,9 @@ Java 分析模块管理 Java 17 语法与语义分析、固定第三方依赖、
 
 ### 消费
 
+- `scripts/shared/test-process.mjs`：统一管理验收命令的输出、时限与进程组。
+- `scripts/shared/test-workspace.mjs`：管理独立验收工作区和报告。
+- `scripts/shared/windows-test-tool.mjs`：核对 Windows 路径与进程内存。
 - `src-tauri/src/app_data_dir.rs`：配置根的正式解析能力。
 - `src-tauri/src/diagnostics.rs`：应用诊断的正式交付入口。
 - `src-tauri/src/errors.rs`：应用错误及源码位置的公共数据。

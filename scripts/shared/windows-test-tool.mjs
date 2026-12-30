@@ -60,3 +60,23 @@ export function windowsTestTool(name, sources, references = []) {
     return exe;
   }
 }
+
+export const commandTool = windowsTestTool('test-command', [join(import.meta.dirname, 'test-command.cs')]);
+
+/** @param {string[]} args */
+async function inspect(args) {
+  const { stdout } = await promisify(execFile)(await commandTool(), args, { windowsHide: true, timeout: 15000 });
+  return stdout;
+}
+
+/** @param {'Long'|'Short'} form @param {string} path */
+export function windowsPath(form, path) {
+  return inspect([form, path]);
+}
+
+/** @param {number[]} ids */
+export async function processMemory(ids) {
+  if (!ids.length) throw Error('No processes selected for measurement');
+  const rows = JSON.parse(await inspect(['memory', ...ids.map(String)]));
+  return rows.length === 1 ? rows[0] : rows;
+}

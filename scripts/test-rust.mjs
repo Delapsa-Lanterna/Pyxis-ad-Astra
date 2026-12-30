@@ -1,4 +1,5 @@
-import { spawn } from 'node:child_process';
+import { runTestProcess } from './shared/test-process.mjs';
+import { windowsPath } from './shared/windows-test-tool.mjs';
 import { mkdir, readFile, writeFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join, toNamespacedPath } from 'node:path';
@@ -63,45 +64,25 @@ async function runPath(pathForm) {
   /** @param {string} command @param {string[]} args @param {boolean} [display] */
   async function run(command, args, display = true) {
     const beginning = performance.now();
-    const child = spawn(command, args, { env: environment, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '',
-      stderr = '';
-    child.stdout.setEncoding('utf8').on('data', (data) => {
-      stdout += data;
-      if (display) process.stdout.write(data);
-    });
-    child.stderr.setEncoding('utf8').on('data', (data) => {
-      stderr += data;
-      if (display) process.stderr.write(data);
-    });
-    const exitCode = await new Promise((resolveExit, reject) => {
-      child.on('error', reject);
-      child.on('close', (code) => resolveExit(code ?? 1));
-    });
-    commands.push({ command: [command, ...args].join(' '), exitCode, milliseconds: performance.now() - beginning });
-    await writeFile(reports.path(`command-${commands.length}.log`), stdout + stderr, 'utf8');
-    return { exitCode, stdout, stderr };
-  }
-
-  /** @param {string} form */
-  async function windowsPath(form) {
-    const result = await run(
-      'pwsh',
-      [
-        '-NoProfile',
-        '-Command',
-        `
-Add-Type -TypeDefinition 'using System; using System.Text; using System.Runtime.InteropServices; public static class TestNames { [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] public static extern uint GetLongPathName(string p, StringBuilder b, uint n); [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] public static extern uint GetShortPathName(string p, StringBuilder b, uint n); }'
-$b = [Text.StringBuilder]::new(32768)
-$n = [TestNames]::${form === 'Short' ? 'GetShortPathName' : 'GetLongPathName'}($env:PYXIS_TEST_ROOT, $b, 32768)
-if ($n -eq 0 -or $n -ge 32768) { throw [ComponentModel.Win32Exception]::new([Runtime.InteropServices.Marshal]::GetLastWin32Error()) }
-[Console]::Write($b.ToString())
-`,
-      ],
-      false,
-    );
-    if (result.exitCode) throw new Error(result.stderr);
-    return result.stdout.trim();
+      stderr = '',
+      exitCode = 1;
+    try {
+      const result = await runTestProcess({ exe: command, cwd: process.cwd(), env: environment }, args, {
+        display,
+        timeoutMs: 20 * 60 * 1000,
+      });
+      exitCode = result.status ?? 1;
+      stdout = result.stdout.toString('utf8');
+      stderr = result.stderr.toString('utf8');
+      return { exitCode, stdout, stderr };
+    } catch (error) {
+      stderr = String(error);
+      throw error;
+    } finally {
+      commands.push({ command: [command, ...args].join(' '), exitCode, milliseconds: performance.now() - beginning });
+      await writeFile(reports.path('command-' + commands.length + '.log'), stdout + stderr, 'utf8');
+    }
   }
 
   /** @param {string[]} names @param {Record<string,string|null>} capabilities */
@@ -137,7 +118,7 @@ if ($n -eq 0 -or $n -ge 32768) { throw [ComponentModel.Win32Exception]::new([Run
 
   try {
     await mkdir(environment.PYXIS_TEST_REPORTS);
-    if (process.platform === 'win32') environment.PYXIS_TEST_ROOT = await windowsPath('Long');
+    if (process.platform === 'win32') environment.PYXIS_TEST_ROOT = await windowsPath('Long', work.root);
     if (pathForm === 'Beyond260') {
       const nested = join(environment.PYXIS_TEST_ROOT, ...Array.from({ length: 12 }, (_, i) => `long-directory-${i}-中文 spaces`));
       await mkdir(nested, { recursive: true });
@@ -175,7 +156,7 @@ if ($n -eq 0 -or $n -ge 32768) { throw [ComponentModel.Win32Exception]::new([Run
     if (pathForm === 'Short') {
       if (capabilities.short) {
         unavailable.push({ test: 'path-form:Short', reason: capabilities.short });
-      } else environment.PYXIS_TEST_ROOT = await windowsPath('Short');
+      } else environment.PYXIS_TEST_ROOT = await windowsPath('Short', work.root);
     }
     for (const binary of binaries) {
       const listed = await run(binary, ['--list'], false);

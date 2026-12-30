@@ -7,21 +7,15 @@ import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { TestWorkspace } from './shared/test-workspace.mjs';
 
-// Run the CLI and real report/cleanup paths. Only Cargo, libtest and the path probe are replaced.
+// Only Cargo and libtest responses are replaced. The path spellings, reports and cleanup are real.
 const entry = pathToFileURL(resolve('scripts/test-rust.mjs')).href;
 const fixture = String.raw`
 import { mock } from 'node:test';
-import { EventEmitter } from 'node:events';
-import { PassThrough } from 'node:stream';
-import * as actual from 'node:child_process';
 const scenario = process.env.SCENARIO;
-let probes = 0;
-function spawn(command, args, {env}) {
-  const child = Object.assign(new EventEmitter(), {stdout:new PassThrough(),stderr:new PassThrough()});
-  queueMicrotask(() => {
-    let text = '', code = 0;
-    if (command === 'pwsh') text = env.PYXIS_TEST_ROOT;
-    else if (args.includes('--no-run')) {
+let probes=0;
+async function runTestProcess({exe: command},args) {
+    let text='',code=0;
+    if(args.includes('--no-run')) {
       text = JSON.stringify({reason:'compiler-artifact',profile:{test:true},executable:'pyxis_ad_astra_lib.exe'});
       if (scenario === 'compile') code=101;
     } else if (args.includes('--ignored')) {
@@ -30,11 +24,9 @@ function spawn(command, args, {env}) {
     } else if (args.includes('--list')) text = 'tests::real: test\n';
     else if (command === 'pyxis_ad_astra_lib.exe' && probes===2 && scenario==='failed') code=101;
     else if (command !== 'pyxis_ad_astra_lib.exe' && !args.includes('--doc')) throw Error(command);
-    child.stdout.end(text);child.stderr.end();child.emit('close',code);
-  });
-  return child;
+    return {stdout:Buffer.from(text),stderr:Buffer.alloc(0),status:code};
 }
-mock.module('node:child_process',{exports:{...actual,spawn}});
+mock.module(new URL('./shared/test-process.mjs',process.env.RUNNER),{exports:{runTestProcess}});
 process.argv = [process.execPath,'--all-paths','--strict'];
 await import(process.env.RUNNER);
 `;
@@ -70,6 +62,10 @@ for (const [scenario, forms, code] of /** @type {const} */ ([
       assert.equal(new Set(reports.map((r) => r.testRoot)).size, forms.length);
       const calls = reports.flatMap((r) => r.commands.map((/** @type {{command:string}} */ c) => c.command));
       assert.equal(calls.filter((command) => command.includes('--no-run')).length, 1);
+      assert.ok(
+        !calls.some((command) => command.includes('Add-Type') || command.startsWith('pwsh ')),
+        'Rust path conversion must not depend on PowerShell compilation',
+      );
       if (scenario !== 'compile') {
         assert.equal(calls.filter((command) => command.includes('--ignored')).length, forms.length);
         assert.equal(calls.filter((command) => command.trim() === 'pyxis_ad_astra_lib.exe').length, forms.length);

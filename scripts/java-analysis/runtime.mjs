@@ -1,4 +1,5 @@
-import { spawn, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
+import { runTestProcess } from '../shared/test-process.mjs';
 import { mkdir, readFile, writeFile, readdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { resolve, join, dirname } from 'node:path';
@@ -31,27 +32,36 @@ export async function writeJson(path, value) {
 export function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
 }
-/** @param {string} name @param {string} command @param {string[]} args @param {NodeJS.ProcessEnv} [env] */
-export async function run(name, command, args, env = process.env) {
+/** @param {string} name @param {string} command @param {string[]} args @param {NodeJS.ProcessEnv} [env] @param {number} [timeoutMs] */
+export async function run(name, command, args, env = process.env, timeoutMs = 20 * 60 * 1000) {
   await mkdir(reports, { recursive: true });
   const started = performance.now();
-  const child = spawn(command, args, { cwd: root, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-  let stdout = '',
+  let exitCode = null,
+    stdout = '',
     stderr = '';
-  child.stdout.on('data', (data) => {
-    stdout += data;
-  });
-  child.stderr.on('data', (data) => {
-    stderr += data;
-  });
-  const exitCode = await new Promise((done, fail) => {
-    child.once('error', fail);
-    child.once('close', done);
-  });
-  const result = { command, args, exitCode, milliseconds: performance.now() - started, stdout, stderr };
-  await writeFile(join(reports, name + '.log'), stdout + stderr, 'utf8');
+  let failure;
+  try {
+    const result = await runTestProcess({ exe: command, cwd: root, env }, args, { timeoutMs });
+    exitCode = result.status;
+    // A multi-byte character can straddle any two packets from javac or the analysis host.
+    stdout = result.stdout.toString('utf8');
+    stderr = result.stderr.toString('utf8');
+  } catch (error) {
+    failure = error;
+  }
+  const result = {
+    command,
+    args,
+    exitCode,
+    milliseconds: performance.now() - started,
+    stdout,
+    stderr,
+    ...(failure ? { failure: String(failure) } : {}),
+  };
+  await writeFile(join(reports, name + '.log'), stdout + stderr + (failure ? String(failure) : ''), 'utf8');
   await writeJson(join(reports, name + '.json'), result);
-  if (exitCode !== 0) throw new Error(`${command} ${args.join(' ')}\nexit=${exitCode}\n${stdout}\n${stderr}`);
+  if (failure) throw failure;
+  if (exitCode !== 0) throw new Error(command + ' ' + args.join(' ') + '\nexit=' + exitCode + '\n' + stdout + '\n' + stderr);
   console.log(JSON.stringify({ name, exitCode, milliseconds: result.milliseconds }));
   return result;
 }
@@ -74,7 +84,7 @@ export function mavenArguments() {
   const executable = execFileSync(
     process.platform === 'win32' ? 'where.exe' : 'which',
     [process.platform === 'win32' ? 'mvn.cmd' : 'mvn'],
-    { encoding: 'utf8' },
+    { encoding: 'utf8', timeout: 15000 },
   )
     .trim()
     .split(/\r?\n/)[0];

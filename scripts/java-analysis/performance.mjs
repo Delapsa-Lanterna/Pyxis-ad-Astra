@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { processMemory } from '../shared/windows-test-tool.mjs';
 import { readFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { Session } from './session.mjs';
@@ -119,17 +119,7 @@ export async function performanceComparison(config, java, corpora, libraries, op
           metrics: { update: summarize(samples.map((sample) => sample.update)), query: summarize(samples.map((sample) => sample.query)) },
         };
       });
-      const memory = JSON.parse(
-        execFileSync(
-          'powershell',
-          [
-            '-NoProfile',
-            '-Command',
-            'Get-Process -Id ' + session.pid + ' | Select-Object Id,WorkingSet64,PrivateMemorySize64 | ConvertTo-Json -Compress',
-          ],
-          { encoding: 'utf8', windowsHide: true },
-        ),
-      );
+      const memory = await processMemory([session.pid]);
       const [incremental, full] = measurements;
       assert.ok(incremental && full);
       projects.push({

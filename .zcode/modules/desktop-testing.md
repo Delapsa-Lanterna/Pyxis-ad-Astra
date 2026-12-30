@@ -32,7 +32,7 @@
 - `scripts/shared/test-shell.mjs`：为 PowerShell 启动提供系统路径和本次测试的私有用户目录。
 - `scripts/shared/test-workspace.mjs`：排他工作区、报告预留及目录释放。
 - `scripts/shared/windows-shell.ps1`：按 PowerShell 安装目录加载构建和宿主所需的内置模块。
-- `scripts/shared/windows-test-tool.mjs`：在独占临时目录准备 Windows 测试工具。
+- `scripts/shared/windows-test-tool.mjs`：在独占临时目录准备 Windows 测试工具，读取渲染进程内存。
 - `src-tauri/tauri.conf.json`：正式应用的基础构建与装配配置。
 - `src/app/`：真实桌面窗口、组件与输入。
 - `src/domain/`：页面探针读取的正式展示模型。

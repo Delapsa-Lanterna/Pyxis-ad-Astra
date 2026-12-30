@@ -49,6 +49,9 @@
 - `scripts/shared/rust-source.mjs`：提供保留位置的 Rust 生产源码视图。
 - `scripts/shared/source-position.mjs`：提供原始偏移对应的行列位置。
 - `scripts/shared/style-source.mjs`：提供展示语法与依赖事实的检查。
+- `scripts/shared/test-process.mjs`：运行测试程序与编译命令，记录输出并清理进程组。
+- `scripts/shared/test-workspace.mjs`：创建与释放路径测试样本。
+- `scripts/shared/windows-test-tool.mjs`：按 Windows 实际路径获取长名与短名。
 - `src-tauri/java-analysis/versions.json`：消费 Java 分析模块维护的 CI 运行版本。
 
 ## 边界

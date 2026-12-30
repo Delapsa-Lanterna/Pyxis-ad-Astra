@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { windowsPath } from '../shared/windows-test-tool.mjs';
 import { mkdir, readFile, stat, readdir } from 'node:fs/promises';
 import { join, delimiter, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -216,15 +216,7 @@ else {
     assert.deepEqual(await readdir(paths.workspaces), []);
     assert.ok((await readdir(paths.logs)).length > 0);
     shortWork = await TestWorkspace.create(tmpdir(), 'pyxis-java-short');
-    const alias = execFileSync(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-Command',
-        '[Console]::Write((New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:PYXIS_JAVA_SHORT_ROOT).ShortPath)',
-      ],
-      { windowsHide: true, encoding: 'utf8', env: { ...process.env, PYXIS_JAVA_SHORT_ROOT: shortWork.root } },
-    ).trim();
+    const alias = await windowsPath('Short', shortWork.root);
     assert.ok(alias.includes('~'), 'The system must supply an actual 8.3 path');
     const configs = [alias, work.path('long/' + 'a'.repeat(65) + '/' + 'b'.repeat(65) + '/' + 'c'.repeat(65))];
     for (const selected of configs) {

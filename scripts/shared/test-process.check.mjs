@@ -15,6 +15,7 @@ test('a failed launch preserves the requested executable and system error', asyn
     assert.ok(error instanceof AggregateError);
     assert.ok(error.message.includes(exe));
     assert.equal(error.errors[0].code, 'ENOENT');
+    assert.match(error.message, /ENOENT/);
     return true;
   });
 });

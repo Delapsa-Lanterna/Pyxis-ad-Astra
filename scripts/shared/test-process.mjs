@@ -3,16 +3,14 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, writeFileSync } from 'node:fs';
 import { readFile, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { windowsTestTool } from './windows-test-tool.mjs';
+import { commandTool } from './windows-test-tool.mjs';
 
 /** @typedef {{exe:string,cwd:string,env:NodeJS.ProcessEnv}} Launch */
 /** @typedef {import('node:child_process').ChildProcessWithoutNullStreams} Child */
 
-const commandHost = windowsTestTool('test-command', [join(import.meta.dirname, 'test-command.cs')]);
-
-/** @param {Launch} launch @param {string[]} args @param {{timeoutMs?:number,input?:string|Buffer,interact?:(child:Child)=>Promise<void>}} [options] */
-export async function runTestProcess({ exe, cwd, env }, args, { timeoutMs = 15000, input, interact } = {}) {
-  const host = process.platform === 'win32' ? await commandHost() : undefined;
+/** @param {Launch} launch @param {string[]} args @param {{timeoutMs?:number,input?:string|Buffer,display?:boolean,interact?:(child:Child)=>Promise<void>}} [options] */
+export async function runTestProcess({ exe, cwd, env }, args, { timeoutMs = 15000, input, interact, display } = {}) {
+  const host = process.platform === 'win32' ? await commandTool() : undefined;
   const id = randomUUID();
   const marker = host ? join(dirname(host), id) : undefined;
   const child = spawn(host ?? exe, host ? [id, exe, ...args] : args, { cwd, env, windowsHide: true, stdio: 'pipe' });
@@ -52,8 +50,15 @@ export async function runTestProcess({ exe, cwd, env }, args, { timeoutMs = 1500
   }
   child.on('error', stop);
   for (const stream of [child.stdin, child.stdout, child.stderr]) stream.on('error', stop);
-  child.stderr.on('data', (part) => diagnostics.push(part));
-  if (!interact) child.stdout.on('data', (part) => output.push(part));
+  child.stderr.on('data', (part) => {
+    diagnostics.push(part);
+    if (display) process.stderr.write(part);
+  });
+  if (!interact)
+    child.stdout.on('data', (part) => {
+      output.push(part);
+      if (display) process.stdout.write(part);
+    });
   const timeout = setTimeout(() => stop(Error('Timed out after ' + timeoutMs + ' ms: ' + command)), timeoutMs);
   // Closing the peer cannot unblock a caller waiting for an unrelated editor response.
   if (interact)
@@ -72,8 +77,9 @@ export async function runTestProcess({ exe, cwd, env }, args, { timeoutMs = 1500
     if (existsSync(path)) {
       const text = await readFile(path, 'utf8');
       const [code, ...detail] = text.split('\n');
-      const error = Error(detail.join('\n'));
-      if (code === '2' || code === '3') Object.assign(error, { code: 'ENOENT' });
+      const missing = code === '2' || code === '3';
+      const error = Error((missing ? 'ENOENT: ' : '') + detail.join('\n'));
+      if (missing) Object.assign(error, { code: 'ENOENT' });
       failures.push(error);
       await unlink(path);
     }

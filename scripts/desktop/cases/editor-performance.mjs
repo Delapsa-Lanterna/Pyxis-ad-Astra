@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
-import { execFileSync } from 'node:child_process';
+import { processMemory } from '../../shared/windows-test-tool.mjs';
 import { join } from 'node:path';
 import { createTestRun } from '../../shared/test-report.mjs';
 import { until } from '../runtime.mjs';
@@ -115,17 +115,7 @@ export async function editorPerformance(app, fixture, check, options, runs) {
             const ids = (await system.send('SystemInfo.getProcessInfo')).processInfo
               .filter((item) => item.type === 'renderer')
               .map((item) => item.id);
-            const processes = JSON.parse(
-              execFileSync(
-                'pwsh',
-                [
-                  '-NoProfile',
-                  '-Command',
-                  'Get-Process -Id ' + ids.join(',') + ' | Select-Object Id,PrivateMemorySize64,WorkingSet64 | ConvertTo-Json -Compress',
-                ],
-                { encoding: 'utf8', windowsHide: true },
-              ),
-            );
+            const processes = await processMemory(ids);
             phases.push({ phase, heap, processes });
           }
           try {
