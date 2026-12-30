@@ -63,7 +63,7 @@ internal static class TestCommand {
                     job.Stop();
                     throw new OperationCanceledException("Active test processes: " + active);
                 }
-                string remaining = job.Describe();
+                string remaining = job.RemainingAfterExit();
                 if (remaining.Length > 0) {
                     job.Stop();
                     // Build tools can own resident workers. Record them only after the job is empty.

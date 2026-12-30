@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { copyFile, constants } from 'node:fs/promises';
+import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
 import { commandClock } from './test-command-clock.mjs';
 import { runTestProcess } from './test-process.mjs';
 import { TestWorkspace } from './test-workspace.mjs';
+import { windowsTestTool } from './windows-test-tool.mjs';
+
+const consoleTool = windowsTestTool('test-console-client', [join(import.meta.dirname, 'test-console-client.cs')]);
 
 const launch = { exe: process.execPath, env: { SystemRoot: process.env.SystemRoot }, cwd: process.cwd() };
 
@@ -204,3 +210,77 @@ for (const status of [0, 17])
       });
     },
   );
+
+for (const busy of [false, true])
+  test(
+    'a hidden Windows console ' + (busy ? 'that stays open fails the command' : 'can finish closing after the CLI exits'),
+    { skip: process.platform !== 'win32' },
+    async () => {
+      const holder = await consoleTool();
+      const inner = "console.log(process.pid); process.stdin.once('data',()=>{process.stdin.pause();process.exitCode=17});";
+      const outer =
+        'const status=require("node:child_process").spawnSync(process.execPath,["-e",' +
+        JSON.stringify(inner) +
+        '],{stdio:"inherit",windowsHide:true});process.exitCode=status.status??2;';
+      /** @type {{peer:import('node:child_process').ChildProcessWithoutNullStreams,closed:Promise<number|null>}[]} */
+      const observers = [];
+      let diagnostic = '',
+        state = '';
+      try {
+        const work = runTestProcess(launch, ['-e', outer], {
+          async interact(child) {
+            const [hello] = await once(child.stdout, 'data');
+            const pid = Number(hello.toString().trim());
+            assert.ok(Number.isSafeInteger(pid) && pid > 0);
+            const peer = spawn(holder, [String(pid), busy ? 'hold' : 'release'], { stdio: 'pipe', windowsHide: true });
+            const closed = new Promise(/** @param {(code:number|null)=>void} done */ (done) => peer.once('close', done));
+            observers.push({ peer, closed });
+            peer.stderr.on('data', (chunk) => {
+              diagnostic += String(chunk);
+            });
+            peer.stdout.on('data', (chunk) => {
+              state += String(chunk);
+            });
+            await Promise.race([once(peer.stdout, 'data'), closed]);
+            assert.equal(state.trim(), 'attached', diagnostic);
+            child.stdin.end('exit\n');
+          },
+        });
+        if (busy) {
+          await assert.rejects(work, /A test descendant survived its parent: .*conhost\.exe\[\d+\]/i);
+          return;
+        }
+        const result = await work;
+        assert.equal(result.status, 17, result.stderr.toString());
+        assert.equal(await observers[0]?.closed, 0, diagnostic);
+        assert.deepEqual(state.trim().split(/\r?\n/), ['attached', 'released']);
+      } finally {
+        for (const { peer, closed } of observers) {
+          if (peer.exitCode === null && peer.signalCode === null) peer.kill();
+          await closed;
+        }
+      }
+    },
+  );
+
+// A worker with a matching basename must still count as a real leftover.
+test('a non-system executable named conhost.exe cannot hide a leaked worker', { skip: process.platform !== 'win32' }, async () => {
+  const work = await TestWorkspace.create(tmpdir(), 'console worker');
+  await work.run(async () => {
+    const copy = work.path('conhost.exe');
+    await copyFile(await consoleTool(), copy, constants.COPYFILE_EXCL);
+    const parent = `
+        const worker=require('node:child_process').spawn(process.argv[1],['worker'],{windowsHide:true,detached:true,stdio:['ignore','pipe','inherit']});
+        worker.stdout.once('data',()=>process.stdout.write('ready='+worker.pid+'\\n',()=>process.exit(0)));
+    `;
+    await assert.rejects(runTestProcess({ ...launch, cwd: work.root }, ['-e', parent, copy]), (error) => {
+      assert.ok(error instanceof AggregateError, String(error));
+      const pid = /ready=(\d+)/.exec(error.message);
+      assert.ok(pid, error.message);
+      assert.match(error.message, /A test descendant survived its parent/);
+      assert.ok(error.message.toLowerCase().includes('conhost.exe[' + pid[1] + ']'), error.message);
+      assert.throws(() => process.kill(Number(pid[1]), 0), { code: 'ESRCH' });
+      return true;
+    });
+  });
+});

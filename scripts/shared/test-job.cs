@@ -10,6 +10,7 @@ using Microsoft.Win32.SafeHandles;
 // A process may close its own pipes or exit while a descendant still owns a test directory.
 // Keep ownership in the kernel from the first instruction of the child until the last exit.
 internal sealed class TestJob : IDisposable {
+    const int ReleaseLimit = 5000;
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     internal struct StartupInfo {
         public int size;
@@ -74,7 +75,7 @@ internal sealed class TestJob : IDisposable {
             if (!AssignProcessToJobObject(job, info.process) || ResumeThread(info.thread) == uint.MaxValue) {
                 var failure = new Win32Exception();
                 if (!TerminateProcess(info.process, 1)) throw new AggregateException(failure, new Win32Exception());
-                Exited.WaitOne(5000);
+                Exited.WaitOne(ReleaseLimit);
                 throw failure;
             }
         } finally { CloseHandle(info.thread); }
@@ -105,6 +106,47 @@ internal sealed class TestJob : IDisposable {
         }
     }
 
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern bool QueryFullProcessImageNameW(IntPtr process, uint flags, StringBuilder path, ref int length);
+
+    static bool SystemConsole(Process process) {
+        var path = new StringBuilder(32768);
+        int length = path.Capacity;
+        if (!QueryFullProcessImageNameW(process.Handle, 0, path, ref length)) throw new Win32Exception();
+        return string.Equals(path.ToString(), System.IO.Path.Combine(Environment.SystemDirectory, "conhost.exe"), StringComparison.OrdinalIgnoreCase);
+    }
+
+    // A hidden console can outlive the last CLI instruction. Wait only for confirmed system
+    // console handles, then account for the entire job again. Workers follow the original command policy.
+    internal string RemainingAfterExit() {
+        var consoles = new List<Process>();
+        try {
+            foreach (var id in Members()) {
+                if (id == Id) continue;
+                Process process = null;
+                try {
+                    process = Process.GetProcessById(id);
+                    if (process.HasExited) continue;
+                    if (!string.Equals(process.ProcessName, "conhost", StringComparison.OrdinalIgnoreCase) || !SystemConsole(process)) return Describe();
+                    consoles.Add(process);
+                    process = null;
+                } catch (ArgumentException) { continue; }
+                catch (InvalidOperationException) { continue; }
+                catch (Win32Exception) { if (process == null || !process.HasExited) throw; }
+                finally { if (process != null) process.Dispose(); }
+            }
+            if (consoles.Count == 0) return string.Empty;
+            var watch = Stopwatch.StartNew();
+            foreach (var console in consoles) {
+                int left = ReleaseLimit - (int)watch.ElapsedMilliseconds;
+                if (left <= 0 || !console.WaitForExit(left)) break;
+            }
+            return Describe();
+        } finally {
+            foreach (var console in consoles) console.Dispose();
+        }
+    }
+
     internal string Describe() {
         var names = new List<string>();
         foreach (var id in Members()) {
@@ -129,7 +171,7 @@ internal sealed class TestJob : IDisposable {
         if (!TerminateJobObject(job, 1)) throw new Win32Exception();
         var watch = Stopwatch.StartNew();
         while (Members().Length != 0) {
-            if (watch.ElapsedMilliseconds >= 5000) throw new TimeoutException("Test processes still running: " + Describe());
+            if (watch.ElapsedMilliseconds >= ReleaseLimit) throw new TimeoutException("Test processes still running: " + Describe());
             Thread.Sleep(10);
         }
     }
