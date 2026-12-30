@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { test } from 'node:test';
+import { runTestProcess } from '../shared/test-process.mjs';
+import { TestWorkspace } from '../shared/test-workspace.mjs';
 
 const entry = 'scripts/ci/run.mjs';
 const scripts = JSON.parse(await readFile('package.json', 'utf8')).scripts;
@@ -120,7 +123,7 @@ test('each hosted job runs the full set of assigned local steps exactly once wit
     if (name === 'frontend') assert.match(job, /PYXIS_TEST_USER_DESKTOP: '1'/);
   }
   assert.deepEqual(seen.sort(), local);
-  assert.equal(workflow.split('run: npm run build\n').length - 1, 1);
+  assert.equal(workflow.split('run: npm.cmd run build\n').length - 1, 1);
   assert.match(workflow, /cancel-in-progress: true/);
   assert.doesNotMatch(workflow, /continue-on-error:/);
 });
@@ -147,3 +150,47 @@ test('browser and desktop cold starts are isolated, while all frontend checks re
   }
   assert.doesNotMatch(job, /continue-on-error|--test-rerun-failures/);
 });
+
+test(
+  'Windows workflow forwards the separator, desktop options and one path argument even when npm.ps1 wins lookup',
+  { skip: process.platform !== 'win32' },
+  async () => {
+    const workflow = await readFile('.github/workflows/ci.yml', 'utf8');
+    const calls = [...workflow.matchAll(/^ +run: (npm(?:\.cmd)? run (?:build|test):desktop -- .+)$/gm)].map((m) => m[1] ?? '');
+    assert.equal(calls.length, 2);
+    const work = await TestWorkspace.create(tmpdir(), 'npm wrappers [CI] 中文');
+    await work.run(async () => {
+      await writeFile(work.path('npm.ps1'), '& $env:TEST_NODE capture.cjs @args\n');
+      await writeFile(work.path('npm.cmd'), '@echo off\r\n"%TEST_NODE%" capture.cjs %*\r\n');
+      await writeFile(work.path('capture.cjs'), 'console.log(JSON.stringify(process.argv.slice(2)))');
+      // Use the exact workflow command lines. Only the two fixture launchers are on the package tool path.
+      const probe = await runTestProcess(
+        { exe: 'pwsh.exe', cwd: work.root, env: { ...process.env, TEST_NODE: process.execPath, RUNNER_TEMP: work.root } },
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          [
+            "$ErrorActionPreference='Stop'",
+            "$env:Path=$env:RUNNER_TEMP+';'+$env:SystemRoot+'\\System32'",
+            "if((Get-Command npm).Name -ne 'npm.ps1'){throw 'Missing ambiguous PowerShell entry'}",
+            ...calls,
+          ].join('\n'),
+        ],
+        { timeoutMs: 30000 },
+      );
+      assert.equal(probe.status, 0, probe.stderr.toString());
+      assert.deepEqual(
+        probe.stdout
+          .toString()
+          .trim()
+          .split(/\r?\n/)
+          .map((line) => JSON.parse(line)),
+        [
+          ['run', 'build:desktop', '--', '--ci'],
+          ['run', 'test:desktop', '--', '--suite', 'external', '--isolated-desktop', '--output', work.root + '/pyxis-desktop/report.json'],
+        ],
+      );
+    });
+  },
+);

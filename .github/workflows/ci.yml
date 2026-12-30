@@ -108,7 +108,7 @@ jobs:
       - uses: ./.github/actions/ci-setup
         id: tools
       - name: Typecheck the application and build the shared frontend
-        run: npm run build
+        run: npm.cmd run build
       - name: Bind the frontend to this revision
         id: digest
         run: |
@@ -175,10 +175,10 @@ jobs:
       - name: Build the isolated desktop test executable
         env:
           PYXIS_FRONTEND_SHA256: ${{ needs.assets.outputs.sha256 }}
-        run: npm run build:desktop -- --ci
+        run: npm.cmd run build:desktop -- --ci
       - name: Verify authorized cooperation with an open desktop project
         id: cooperation
-        run: npm run test:desktop -- --suite external --isolated-desktop --output "$env:RUNNER_TEMP/pyxis-desktop/report.json"
+        run: npm.cmd run test:desktop -- --suite external --isolated-desktop --output "$env:RUNNER_TEMP/pyxis-desktop/report.json"
       - name: Retain the desktop failure and process logs
         if: failure() && steps.cooperation.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -223,7 +223,7 @@ jobs:
           "JAVA_ANALYSIS_TEST_JAVA=$java" >> $env:GITHUB_ENV
           $sdk = Join-Path $env:RUNNER_TEMP ('pyxis-sdk-' + [guid]::NewGuid())
           "PYXIS_MCP_SDK_ROOT=$sdk" >> $env:GITHUB_ENV
-          npm install --prefix $sdk --prefer-offline --ignore-scripts --no-save --package-lock=false --no-fund --no-audit '@modelcontextprotocol/sdk@1.32.3' '@modelcontextprotocol/client@2.6.0'
+          npm.cmd install --prefix $sdk --prefer-offline --ignore-scripts --no-save --package-lock=false --no-fund --no-audit '@modelcontextprotocol/sdk@1.32.3' '@modelcontextprotocol/client@2.6.0'
       - name: CLI, MCP and Java release acceptance
         run: node scripts/ci/run.mjs external
 

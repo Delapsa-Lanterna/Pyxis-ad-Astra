@@ -84,4 +84,4 @@ runs:
         "matches=$($cacheStatus -join ', ')" >> $env:GITHUB_OUTPUT
     - name: Install project dependencies
       shell: pwsh
-      run: npm ci --prefer-offline
+      run: npm.cmd ci --prefer-offline

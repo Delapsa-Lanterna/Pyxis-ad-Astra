@@ -66,7 +66,10 @@ test('desktop cooperation uses a separate build and retains the failure report',
   const workflow = await readFile('.github/workflows/ci.yml', 'utf8');
   const desktop = workflow.split('\n  desktop:\n')[1]?.split(/\n {2}[\w-]+:\n/)[0];
   assert.ok(desktop, 'desktop job');
-  assert.match(desktop, /npm run build:desktop -- --ci[\s\S]+npm run test:desktop -- --suite external --isolated-desktop --output/);
+  assert.match(
+    desktop,
+    /npm\.cmd run build:desktop -- --ci[\s\S]+npm\.cmd run test:desktop -- --suite external --isolated-desktop --output/,
+  );
   assert.match(
     desktop,
     /if: failure\(\)[\s\S]+actions\/upload-artifact@[\da-f]{40}[\s\S]+report\.json[\s\S]+report\.md[\s\S]+report-artifacts\/\*\.log/,

@@ -44,16 +44,16 @@ JDT 在 AST 回调内固化紧凑的语义事实、诊断和引用位置，查�
 在仓库根运行：
 
 ```powershell
-npm run build:java-analysis -- --dry-run
-npm run build:java-analysis
-npm run check:java-analysis
-npm run test:java-analysis -- --game D:/Starsector
-npm run test:java-analysis -- --game D:/Starsector --download
-npm run test:browser-preview -- --scene java-queries
-npm run test:browser-testbed -- --scene java-queries
-npm run test:desktop -- --suite java-queries --game D:/Starsector --isolated-desktop
-npm run test:browser-preview -- --scene source-actions
-npm run test:desktop -- --suite source-actions --game D:/Starsector --isolated-desktop
+npm.cmd run build:java-analysis -- --dry-run
+npm.cmd run build:java-analysis
+npm.cmd run check:java-analysis
+npm.cmd run test:java-analysis -- --game D:/Starsector
+npm.cmd run test:java-analysis -- --game D:/Starsector --download
+npm.cmd run test:browser-preview -- --scene java-queries
+npm.cmd run test:browser-testbed -- --scene java-queries
+npm.cmd run test:desktop -- --suite java-queries --game D:/Starsector --isolated-desktop
+npm.cmd run test:browser-preview -- --scene source-actions
+npm.cmd run test:desktop -- --suite source-actions --game D:/Starsector --isolated-desktop
 $env:JAVA_ANALYSIS_TEST_JAVA = 'D:/Starsector/jre/bin/java.exe'
 cargo test --manifest-path src-tauri/Cargo.toml -p pyxis-java-analysis --test runtime -- --include-ignored
 $env:AST_GAME = '<游戏根>'
@@ -126,5 +126,5 @@ $env:JAVA_ANALYSIS_TEST_JAVA_OTHER = '<低于 17 的 Java 运行环境>/bin/java
 cargo test --manifest-path src-tauri/Cargo.toml -p pyxis-ad-astra management_subscriptions_refresh_failure_and_closed_state
 cargo test --manifest-path src-tauri/Cargo.toml -p pyxis-ad-astra queued_component_operations_run_fifo_and_cancel_uses_the_owned_operation
 cargo test --manifest-path src-tauri/Cargo.toml -p pyxis-ad-astra live_management_install_repair_selfcheck_stop_remove_and_release -- --ignored --nocapture
-npm run test:browser -- --suite java-analysis --url <已启动的浏览器验收地址>
+npm.cmd run test:browser-preview -- --scene java-analysis --url 'http://127.0.0.1:1461'
 ```

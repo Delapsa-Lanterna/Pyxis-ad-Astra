@@ -120,7 +120,7 @@
 - 内联类型导入检查必须覆盖 TypeScript、Vue 脚本和测试中的类型语法，并按原始源码位置报告；JSDoc 按注释语义处理。
 - Rust 导入检查必须覆盖生产与测试源码，核对使用点模块路径、局部导入及模块定义后的私有导入，并保留原始位置、条件属性、类型关联项与宏展开语义。
 - 各类源码、文档、导出索引与角色必须在单次执行中建立并复用。
-- CI 的 Node.js、npm 与 Rust 安装分别消费 `.nvmrc`、`package.json` 的 `packageManager` 与 `rust-toolchain.toml`，Java 安装消费 Java 分析模块的版本声明。
+- CI 的 Node.js、npm 与 Rust 安装分别消费 `.nvmrc`、`package.json` 的 `packageManager` 与 `rust-toolchain.toml`，Java 安装消费 Java 分析模块的版本声明。Windows 工作流中的 PowerShell 步骤显式调用 `npm.cmd`，保留脚本参数前的 `--` 分隔符。
 - 新增约束必须覆盖合法与触发输入，断言验证编号、位置、证据与期望职责。
 - 每个 `.check.mjs` 必须以对应实现为主要测试对象，与实现同目录、同主文件名；整体规则调度与命令执行分别归所属入口测试。
 - 直接由 Node 执行的工程脚本采用 NodeNext 解析，Vite 装配采用 Bundler 解析。
