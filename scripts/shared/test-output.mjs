@@ -15,7 +15,7 @@ export async function scriptFingerprints(directories) {
   const paths = [];
   for (const directory of directories)
     for (const relative of await readdir(directory, { recursive: true }))
-      if (/\.(mjs|ps1)$/.test(relative)) paths.push(directory + '/' + relative.replaceAll('\\', '/'));
+      if (/\.(mjs|ps1|cs)$/.test(relative)) paths.push(directory + '/' + relative.replaceAll('\\', '/'));
   return Object.fromEntries(await Promise.all(paths.sort().map(async (path) => [path, await fileHash(path)])));
 }
 
