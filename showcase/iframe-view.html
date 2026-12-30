@@ -6,7 +6,7 @@
     <title>星界罗盘 Pyxis ad Astra · 远行星号 Mod 可视化编辑器</title>
     <meta
       name="description"
-      content="星界罗盘 [Pyxis ad Astra] 是面向 Starsector Mod 作者的 Windows 桌面可视化编辑器。A visual mod editor for Starsector."
+      content="星界罗盘 [Pyxis ad Astra] 支持可视化编辑 Starsector Mod、命令行自动化与 AI 助手协作。A Windows mod editor for Starsector with CLI and MCP support."
     />
     <link
       rel="icon"
@@ -521,7 +521,9 @@
         gap: 2px;
       }
 
-      .list .bar {
+      .list .bar,
+      .rel .bar,
+      .pick .bar {
         margin-bottom: 6px;
       }
 
@@ -618,7 +620,7 @@
         line-height: 1.4;
       }
 
-      .box p + p {
+      .box > p:not(:first-child) {
         margin-top: 8px;
       }
 
@@ -646,10 +648,6 @@
         display: flex;
         flex-direction: column;
         gap: 2px;
-      }
-
-      .rel .bar {
-        margin-bottom: 6px;
       }
 
       /* ======================= screen 3: getting started and playable refit ======================= */
@@ -757,10 +755,6 @@
         flex-direction: column;
         gap: 2px;
         min-width: 0;
-      }
-
-      .pick .bar {
-        margin-bottom: 6px;
       }
 
       .pick p {
@@ -1052,6 +1046,10 @@
         line-height: 1.4;
       }
 
+      #tools > .duo {
+        margin-block: 8px;
+      }
+
       .native {
         margin: 0 2px 10px;
         color: #b7c2c5;
@@ -1286,7 +1284,7 @@
                 height="30"
               />
               <span>明灯已坠 [Delapsa-Lanterna]</span>
-              <small>Pyxis ad Astra 0.1.0</small>
+              <small>Windows</small>
             </a>
             <span>
               <label class="tab" for="lang-zh">中文</label><label class="tab" for="lang-en">English</label>
@@ -1308,6 +1306,7 @@
             >
             <a class="b" href="#codex"><span lang="zh">功能百科</span><span lang="en">Feature codex</span></a>
             <a class="b" href="#start"><span lang="zh">开始使用</span><span lang="en">Getting started</span></a>
+            <a class="b" href="#tools"><span lang="zh">CLI 与 MCP</span><span lang="en">CLI &amp; MCP</span></a>
             <a class="b" href="#manifest"><span lang="zh">支持的内容</span><span lang="en">Supported files</span></a>
             <a class="b" href="https://github.com/Delapsa-Lanterna/Pyxis-ad-Astra" target="_blank" rel="noopener noreferrer"
               ><span lang="zh">GitHub 仓库</span><span lang="en">GitHub repository</span></a
@@ -1330,13 +1329,9 @@
           <div class="frame tips">
             <input class="sw t" type="radio" name="tip" id="t1" aria-label="Tip 1" checked />
             <div class="tip">
-              <p lang="zh">
-                星界罗盘 [Pyxis ad Astra] 是面向 Starsector Mod 作者的 Windows
-                桌面工具。从舰船与武器，到装配、表格与势力配置，都在可视界面中完成编辑。
-              </p>
+              <p lang="zh">在 Windows 上可视化编辑舰船、武器与装配。还可以用 CLI 检查 Mod，或通过 MCP 与 AI 助手协作。</p>
               <p lang="en">
-                Pyxis ad Astra is a Windows desktop tool for Starsector mod authors. Ships and weapons, variants, data tables and faction
-                configs are all edited in a visual interface.
+                Edit ships, weapons and variants visually on Windows. Check your mod with the CLI or work with an AI assistant via MCP.
               </p>
               <label class="b" for="t2"
                 ><span lang="zh">下一个提示</span><span lang="en">Next tip</span> <span class="hk">[<u>N</u>]</span></label
@@ -1458,7 +1453,7 @@
                 ><span class="ty"><span lang="zh">工作区</span><span lang="en">Workspace</span></span></label
               ><input class="sw e" type="radio" name="entry" id="e15" aria-label="Code editor &amp; Java" /><label class="row txt" for="e15"
                 ><span class="nm"><span lang="zh">代码编辑器与 Java 工程</span><span lang="en">Code editor &amp; Java</span></span
-                ><span class="ty"><span lang="zh">main 分支新增</span><span lang="en">New on main</span></span></label
+                ><span class="ty"><span lang="zh">编辑器</span><span lang="en">Editor</span></span></label
               >
               <span class="bar hint"><span lang="zh">方向键切换条目</span><span lang="en">Arrow keys change entry</span></span>
             </div>
@@ -1789,7 +1784,7 @@
                       ><span class="ty"><span lang="zh">工作区</span><span lang="en">Workspace</span></span></label
                     ><label class="row txt" for="e15"
                       ><span class="nm"><span lang="zh">代码编辑器与 Java 工程</span><span lang="en">Code editor &amp; Java</span></span
-                      ><span class="ty"><span lang="zh">main 分支新增</span><span lang="en">New on main</span></span></label
+                      ><span class="ty"><span lang="zh">编辑器</span><span lang="en">Editor</span></span></label
                     >
                   </div>
                 </div>
@@ -2106,18 +2101,15 @@
                   <div class="box">
                     <p>
                       <span class="k"><span lang="zh">类型:</span><span lang="en">Type:</span></span>
-                      <span class="v"
-                        ><span lang="zh">main 分支新增，未列入 0.1.0 更新日志</span
-                        ><span lang="en">New on main, not in the 0.1.0 changelog</span></span
-                      >
+                      <span class="v"><span lang="zh">编辑器</span><span lang="en">Editor</span></span>
                     </p>
                     <p lang="zh">
-                      每个项目一个代码窗口，提供 Java 17 语法与语义分析: 大纲、诊断与引用。可以直接调用 JDK 编译，或交给 Gradle
-                      构建，再把产物部署进 Mod。
+                      在配置表单与原文之间跳转，从游戏日志定位 Java 源码。支持 Java 17 代码分析与重构，可用 JDK 或 Gradle 构建并将产物部署到
+                      Mod。
                     </p>
                     <p lang="en">
-                      One code window per project with Java 17 syntax and semantic analysis: outline, diagnostics and references. Compile
-                      with a JDK directly or build through Gradle, then deploy the output into your mod.
+                      Jump between forms and source files, or follow a stack trace from the game log to Java code. Analyze and refactor Java
+                      17 code, build with the JDK or Gradle, and deploy the result to your mod.
                     </p>
 
                     <h4 class="bar"><span lang="zh">要点</span><span lang="en">Notes</span></h4>
@@ -2155,8 +2147,8 @@
               <li>
                 <h3 class="bar"><span class="y">01</span> / <span lang="zh">获取程序</span><span lang="en">Get the app</span></h3>
                 <div class="term">
-                  <pre><span class="k"># Windows / Node.js ^22.13.0 || >=24.0.0</span>
-<span class="k"># Rust 1.99.1 / MSVC C++ build tools</span>
+                  <pre><span class="k"># Windows / Node.js 26.15.1 / npm 12.2.3</span>
+<span class="k"># Rust 1.101.0 / MSVC C++ build tools</span>
 npm install
 npm.cmd run tauri -- dev
 npm.cmd run tauri -- build --no-bundle
@@ -2224,8 +2216,8 @@ npm.cmd run tauri -- build --no-bundle
                   <ul class="pts">
                     <li lang="zh">右侧详情栏显示贴图与字段速览</li>
                     <li lang="en">The details panel on the right shows the sprite and a field summary</li>
-                    <li lang="zh">"操作" 一栏提供舰船编辑器、沉浸式编辑器和文本编辑器三个入口</li>
-                    <li lang="en">Its "操作" (Actions) block opens the ship editor, the immersive editor or the text editor</li>
+                    <li lang="zh">从 "操作" 栏打开专用编辑器，或在代码编辑器中定位单元格原文</li>
+                    <li lang="en">Use "操作" (Actions) to open a dedicated editor or jump to the cell in the source file</li>
                     <li lang="zh">保存前需要确认的问题会列在右上角</li>
                     <li lang="en">Issues that need confirming before a save are listed at the top right</li>
                   </ul>
@@ -2262,8 +2254,8 @@ npm.cmd run tauri -- build --no-bundle
             </ol>
 
             <h3 class="bar"><span lang="zh">沉浸式装配 / 简化演示</span><span lang="en">Immersive refit / simplified demo</span></h3>
-            <p class="play-off" lang="zh">完整功能请打开在线体验。</p>
-            <p class="play-off" lang="en">The playable refit needs scripts enabled. Open the live demo for the full editor.</p>
+            <p class="play-off" lang="zh">在线体验中可试用装配编辑器。</p>
+            <p class="play-off" lang="en">The playable refit requires JavaScript. Try the refit editor in the live demo.</p>
 
             <div class="play" id="play">
               <div class="pick" id="pick"></div>
@@ -2412,6 +2404,47 @@ npm.cmd run tauri -- build --no-bundle
               }
             }
           </script>
+        </section>
+
+        <!-- ======================= CLI + MCP ======================= -->
+        <section class="screen frame" id="tools">
+          <h2 class="bar"><span lang="zh">CLI 与 MCP / Windows 桌面版</span><span lang="en">CLI &amp; MCP / Windows desktop</span></h2>
+          <div class="duo">
+            <div class="box">
+              <h3 class="v"><span lang="zh">命令行自动化</span><span lang="en">Command-line automation</span></h3>
+              <p lang="zh">用 CLI 查询武器数据、查找引用、校验 Mod 或批量修改配置。结果可输出为 JSON，方便脚本处理。</p>
+              <p lang="en">
+                Use the CLI to look up weapons, trace references, validate a mod or edit records in bulk. Scripts can read the results as
+                JSON.
+              </p>
+              <p lang="zh">在程序所在目录打开 PowerShell，运行以下命令查看帮助。</p>
+              <p lang="en">Open PowerShell in the app folder to list the available commands.</p>
+              <p><code class="y">.\pyxis-ad-astra.exe cli --help | Out-Host</code></p>
+            </div>
+            <div class="box">
+              <h3 class="v"><span lang="zh">与 AI 助手协作</span><span lang="en">Work with an AI assistant</span></h3>
+              <p lang="zh">在桌面版工作区菜单中选择 "复制 MCP 提示词"。把提示词粘贴给支持本地 MCP 的 AI 助手，再指定 Mod 目录。</p>
+              <p lang="en">
+                Choose "复制 MCP 提示词" (Copy MCP prompt) in the desktop workspace menu. Paste it into an AI assistant that supports local
+                MCP servers and specify your mod folder.
+              </p>
+              <p class="y" lang="zh">
+                "把谐振投射器 (PLSP_phonon_s) 的装配点数从 7 调到 8。先列出受影响的装配和文件差异，等我确认后再写入。"
+              </p>
+              <p class="y" lang="en">
+                "Raise the OP cost of PLSP_phonon_s from 7 to 8. Show me the affected variants and file changes first. Wait for my approval
+                before writing."
+              </p>
+            </div>
+          </div>
+          <p class="native" lang="zh">桌面编辑器、CLI 和 MCP 共用同一个程序。CLI 和 MCP 默认可查询和预览修改，写入文件需要另行授权。</p>
+          <p class="native" lang="en">
+            The desktop editor, CLI and MCP share one executable. By default, the CLI and MCP can read data and preview changes. Writing
+            files requires separate permission.
+          </p>
+          <a class="b" href="https://github.com/Delapsa-Lanterna/Pyxis-ad-Astra#cli-与-mcp" target="_blank" rel="noopener noreferrer"
+            ><span lang="zh">查看接入指南</span><span lang="en">Setup guide (Chinese)</span></a
+          >
         </section>
 
         <!-- ======================= MANIFEST ======================= -->
