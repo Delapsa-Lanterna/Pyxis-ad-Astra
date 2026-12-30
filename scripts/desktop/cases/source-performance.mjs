@@ -23,7 +23,63 @@ export function assertSourceNames(written, accepted, published) {
   }
 }
 
-/** @typedef {{kind:string,state?:string,waiting?:boolean,root?:string,modRoot?:string,sessionUpdates?:number,at:number}} SourceEvent */
+/** @typedef {{kind:string,state?:string,waiting?:boolean,sessionUpdates?:number,accepted?:boolean,id?:string}} SourceEvent */
+/** @typedef {{name:string,args:unknown[],after:(callback:()=>void)=>void}} SyncAction */
+
+/** Runs inside the measured WebView. Observe the application's decoded deliveries once.
+ * @param {{isWaiting:(root:string)=>boolean,$onAction:(callback:(action:SyncAction)=>void)=>()=>void}} sync
+ * @param {{modRoot:string,sessionId:string}} target
+ * @param {{events:SourceEvent[],acceptedNames:(string|null)[],marker:string|null}} audit
+ * @param {(marker:string)=>string|null} readName
+ */
+export function observeSourceChanges(sync, target, audit, readName) {
+  /** @type {Map<string,SourceEvent>} */
+  const pending = new Map();
+  return sync.$onAction(({ name, args, after }) => {
+    if (name === 'setWaiting') {
+      const previous = sync.isWaiting(target.modRoot);
+      after(() => {
+        const waiting = sync.isWaiting(target.modRoot);
+        if (previous !== waiting) audit.events.push({ kind: 'waiting', waiting });
+      });
+    } else if (name === 'setSourceStatus') {
+      const state = /** @type {{root:string,state:string}} */ (args[0]);
+      if (state.root === target.modRoot) audit.events.push({ kind: 'sourceStatus', state: state.state });
+    } else if (name === 'receive') {
+      const entry = /** @type {{id:string,event:{reason:string,result:{sessionUpdates:{sessionId:string}[]}}|null}} */ (args[0]);
+      if (entry.event?.reason !== 'refresh') return;
+      const updates = entry.event.result.sessionUpdates;
+      if (!updates.some((update) => update.sessionId === target.sessionId)) return;
+      const record = { kind: 'saved', id: entry.id, sessionUpdates: updates.length, accepted: false };
+      pending.set(entry.id, record);
+      audit.events.push(record);
+    } else if (name === 'complete') {
+      const id = String(args[0]);
+      const record = pending.get(id);
+      if (!record) return;
+      pending.delete(id);
+      record.accepted = true;
+      if (audit.marker && audit.events.includes(record)) audit.acceptedNames.push(readName(audit.marker));
+    }
+  });
+}
+
+/** @param {Array<()=>Promise<unknown>>} tasks @param {unknown} [original] */
+export async function releaseSourceChecks(tasks, original) {
+  const errors = [];
+  for (const release of tasks) {
+    try {
+      await release();
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  if (errors.length) {
+    if (original !== undefined) errors.unshift(original);
+    throw new AggregateError(errors, errors.map(String).join('\n'));
+  }
+}
+
 /** @typedef {{kind:string,sessions:number,round:number,milliseconds:number,afterWriteMs:number,writeOffsetsMs:number[],acceptedNames:(string|null)[],published:number,queries:Record<string,number>}} SourceSample */
 /** @param {{app:Awaited<ReturnType<typeof import('../runtime.mjs').startDesktop>>,fixture:Awaited<ReturnType<typeof import('../sample.mjs').prepareSample>>,check:(name:string,operation:()=>Promise<void>)=>Promise<void>,options:{rounds:number,warmup:number,soak:number},artifacts:string,runs:import('../../shared/test-report.mjs').TestRun[]}} context */
 export async function sourcePerformance({ app, fixture, check, options, artifacts, runs }) {
@@ -63,7 +119,7 @@ export async function sourcePerformance({ app, fixture, check, options, artifact
   await app.session.send('Emulation.setDeviceMetricsOverride', { width: 1360, height: 860, deviceScaleFactor: 1.5, mobile: false });
   await app.session.send('Performance.enable');
   await page.evaluate(`(()=>{
-    const api=window.__TAURI_INTERNALS__,fetch=window.fetch;
+    const fetch=window.fetch;
     window.__sourceAudit={events:[],queries:{}};
     window.fetch=function(input,...args){
       const command=String(input).split('/').at(-1);
@@ -75,11 +131,7 @@ export async function sourcePerformance({ app, fixture, check, options, artifact
       }
       return fetch.call(this,input,...args);
     };
-    for(const [key,callback]of api.callbacks)api.callbacks.set(key,function(data){
-      const e=data?.message;
-      if(e&&['sourceStatus','saved','waiting'].includes(e.kind))window.__sourceAudit.events.push({kind:e.kind,state:e.state,root:e.root,waiting:e.waiting,modRoot:e.event?.modRoot??e.modRoot,sessionUpdates:e.event?.result?.sessionUpdates?.length,at:performance.now()});
-      return callback(data);
-    });
+    window.__restoreSourceFetch=()=>{window.fetch=fetch;};
   })()`);
   const sampler = await startProcessSampler(app.environment.nativeDesktop.pid);
   /** @param {string} key @param {()=>Promise<void>} operation */
@@ -102,6 +154,7 @@ export async function sourcePerformance({ app, fixture, check, options, artifact
       );
     }
   }
+  let failure;
   try {
     await phase('empty-idle', () => delay(15000));
     const manifest = await openMod(page, fixture.mod, fixture.game, 'ships');
@@ -126,13 +179,8 @@ export async function sourcePerformance({ app, fixture, check, options, artifact
     assert.deepEqual(viewport, { width: 1360, height: 860, dpr: 1.5, layoutWidth: 1360, layoutHeight: 860 });
     await send('Performance.enable');
     await evaluate(`(()=>{
-      const audit=window.__sourceAudit;
-      ${stores}.get('project-sync').$onAction(({name})=>{
-        if(name==='complete'&&audit.marker) {
-          const row=Object.values(${state}.rows).find(row=>row.data.name?.startsWith(audit.marker));
-          audit.acceptedNames.push(row?.data.name ?? null);
-        }
-      });
+      window.__stopSourceAudit=(${observeSourceChanges.toString()})(${stores}.get('project-sync'),window.__desktopTarget,window.__sourceAudit,
+        marker=>Object.values(${state}.rows).find(row=>row.data.name?.startsWith(marker))?.data.name??null);
     })()`);
     await evaluate(invoke + '("plugin:window|set_focus",{label:"main"})');
     await delay(3000);
@@ -183,8 +231,7 @@ export async function sourcePerformance({ app, fixture, check, options, artifact
         const started=performance.now();
         while(performance.now()-started<30000){
           const sync=${stores}.get('project-sync'),audit=window.__sourceAudit;
-          const key=path=>String(path).split(String.fromCharCode(92)).join('/').replace('//?/','').toLowerCase();
-          if(audit.events.some(e=>(e.kind==='sourceStatus'&&e.state==='watching'&&e.root===window.__desktopTarget.modRoot)||(e.kind==='waiting'&&e.waiting===false&&key(e.modRoot)===key(window.__desktopTarget.modRoot)))&&!sync.isWaiting(window.__desktopTarget.modRoot)&&sync.pending.length===0&&(${expected})){
+          if(audit.events.some(e=>(e.kind==='sourceStatus'&&e.state==='watching')||(e.kind==='waiting'&&e.waiting===false))&&!sync.isWaiting(window.__desktopTarget.modRoot)&&sync.pending.length===0&&(${expected})){
             await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
             return audit;
           }
@@ -194,10 +241,14 @@ export async function sourcePerformance({ app, fixture, check, options, artifact
       })()`);
       const milliseconds = performance.now() - started;
       const afterWriteMs = milliseconds - (writeOffsetsMs.at(-1) ?? 0);
-      const saved = result.events.filter((event) => event.kind === 'saved' && event.modRoot === manifest.modRoot);
-      if (kind === 'same-content') assert.equal(saved.length, 0);
-      else if (kind !== 'rescan') assert.ok(saved.length > 0);
-      for (const event of saved) assert.equal(event.sessionUpdates, count);
+      const saved = result.events.filter((event) => event.kind === 'saved');
+      const context = JSON.stringify({ kind, count, round, events: result.events, accepted: result.acceptedNames });
+      if (kind === 'same-content') assert.equal(saved.length, 0, context);
+      else if (kind !== 'rescan') assert.ok(saved.length > 0, context);
+      for (const event of saved) {
+        assert.equal(event.sessionUpdates, count, context);
+        assert.equal(event.accepted, true, context);
+      }
       if (editsTable) assertSourceNames(written, result.acceptedNames, saved.length);
       samples.push({
         kind,
@@ -325,10 +376,20 @@ export async function sourcePerformance({ app, fixture, check, options, artifact
       processes,
       heaps,
     };
+  } catch (error) {
+    failure = error;
+    throw error;
   } finally {
-    await sampler.close();
-    for (const sessionId of extraSessions)
-      await evaluate(invoke + '("close_project_session",{payload:{sessionId:' + JSON.stringify(sessionId) + '}})');
-    await cdp?.close();
+    await releaseSourceChecks(
+      [
+        () => sampler.close(),
+        () => evaluate('window.__stopSourceAudit?.();window.__restoreSourceFetch?.()'),
+        ...extraSessions.map(
+          (sessionId) => () => evaluate(invoke + '("close_project_session",{payload:{sessionId:' + JSON.stringify(sessionId) + '}})'),
+        ),
+        async () => cdp?.close(),
+      ],
+      failure,
+    );
   }
 }
